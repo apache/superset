@@ -23,6 +23,7 @@ from typing import Any
 
 from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
+from sqlalchemy.exc import IntegrityError
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand
@@ -72,23 +73,7 @@ class UpdateDatabaseCommand(BaseCommand):
             raise DatabaseNotFoundError()
 
         self.validate()
-
-        credentials_submitted = "masked_encrypted_extra" in self._properties
-        if credentials_submitted:
-            # unmask ``encrypted_extra``
-            self._properties["encrypted_extra"] = (
-                self._model.db_engine_spec.unmask_encrypted_extra(
-                    self._model.encrypted_extra,
-                    self._properties.pop("masked_encrypted_extra"),
-                )
-            )
-
-        # Either BigQuery opt-in can change without a Secure Extra edit.
-        if credentials_submitted or (
-            {"extra", "impersonate_user"} & self._properties.keys()
-            and self._model.backend == "bigquery"
-        ):
-            self._handle_oauth2()
+        self._prepare_credentials()
 
         # The DAO updates the model in place, so compare settings before applying them.
         can_skip_failed_sync = self._can_skip_failed_sync()
@@ -108,6 +93,22 @@ class UpdateDatabaseCommand(BaseCommand):
         # build new DB
         database = DatabaseDAO.update(self._model, self._properties)
         database.set_sqlalchemy_uri(database.sqlalchemy_uri)
+        try:
+            # Surface the UPDATE here rather than at the transaction decorator's
+            # commit, so a duplicate name can be reported as a validation error.
+            db.session.flush()
+        except IntegrityError as ex:
+            # Only a name collision becomes the validation error; anything else
+            # (e.g. a client-supplied ``uuid`` already in use) keeps its own path.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            name = self._properties.get("database_name")
+            if name and not DatabaseDAO.validate_update_uniqueness(
+                self._model_id, name
+            ):
+                raise DatabaseInvalidError(
+                    exceptions=[DatabaseExistsValidationError()]
+                ) from ex
+            raise
 
         new_catalog = database.get_default_catalog()
 
@@ -190,6 +191,25 @@ class UpdateDatabaseCommand(BaseCommand):
                 return False
 
         return True
+
+    def _prepare_credentials(self) -> None:
+        """Apply credential edits before comparing the old and new connection."""
+        assert self._model
+        credentials_submitted = "masked_encrypted_extra" in self._properties
+        if credentials_submitted:
+            self._properties["encrypted_extra"] = (
+                self._model.db_engine_spec.unmask_encrypted_extra(
+                    self._model.encrypted_extra,
+                    self._properties.pop("masked_encrypted_extra"),
+                )
+            )
+
+        # Either BigQuery opt-in can change without a Secure Extra edit.
+        if credentials_submitted or (
+            {"extra", "impersonate_user"} & self._properties.keys()
+            and self._model.backend == "bigquery"
+        ):
+            self._handle_oauth2()
 
     def _handle_oauth2(self) -> None:
         """
@@ -314,13 +334,6 @@ class UpdateDatabaseCommand(BaseCommand):
             )
 
     def validate(self) -> None:
-        if database_name := self._properties.get("database_name"):
-            if not DatabaseDAO.validate_update_uniqueness(
-                self._model_id,
-                database_name,
-            ):
-                raise DatabaseInvalidError(exceptions=[DatabaseExistsValidationError()])
-
         if self._model:
             self._check_no_unsafe_secret_rebind()
 
@@ -340,12 +353,12 @@ class UpdateDatabaseCommand(BaseCommand):
         model = self._model
         assert model is not None
 
-        connection_identity_changed = False
+        destination_changed = False
         submitted_password: str | None = None
 
         if "sqlalchemy_uri" in self._properties:
             submitted_uri = self._properties["sqlalchemy_uri"] or ""
-            connection_identity_changed = uri_identity_changed(
+            destination_changed = uri_identity_changed(
                 model.sqlalchemy_uri,
                 submitted_uri,
                 model.extra,
@@ -359,9 +372,9 @@ class UpdateDatabaseCommand(BaseCommand):
         if "extra" in self._properties and engine_params_changed(
             model.extra, self._properties["extra"]
         ):
-            connection_identity_changed = True
+            destination_changed = True
 
-        if connection_identity_changed:
+        if destination_changed:
             # The URI password is only one of the secrets that can silently
             # carry over onto a changed destination. `encrypted_extra` (e.g.
             # a service-account key or OAuth2 client secret) is reattached

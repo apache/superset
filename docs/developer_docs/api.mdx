@@ -135,6 +135,18 @@ produce `[[value, 1.0]]`. No density count or status columns are added, and the
 existing summary statistics retain their original values. Density metrics must
 be numeric; datetime and timedelta metrics are rejected.
 
+### Filtering list endpoints
+
+List endpoints such as `GET /api/v1/dashboard/` take a [Rison](https://github.com/Nanonid/rison)-encoded
+`q` parameter. The `in` operator takes a Rison list, `!(...)`, not a comma-separated string:
+
+```
+/api/v1/dashboard/?q=(filters:!((col:id,opr:in,value:!(4,5,6))))
+```
+
+All filters in `filters` must match: there is no way to combine filters on different columns
+with OR. URL-encode the `q` value when building it in code.
+
 ### API Endpoints
 
 #### Core Resources

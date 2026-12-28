@@ -64,9 +64,6 @@ export class Textarea {
     return new Textarea(page, locator);
   }
 
-  /**
-   * Gets the textarea element locator
-   */
   get element(): Locator {
     return this.locator;
   }
@@ -79,30 +76,18 @@ export class Textarea {
     await this.locator.fill(text);
   }
 
-  /**
-   * Clears the textarea content
-   */
   async clear(): Promise<void> {
     await this.locator.clear();
   }
 
-  /**
-   * Gets the current value of the textarea
-   */
   async getValue(): Promise<string> {
     return this.locator.inputValue();
   }
 
-  /**
-   * Checks if the textarea is visible
-   */
   async isVisible(): Promise<boolean> {
     return this.locator.isVisible();
   }
 
-  /**
-   * Checks if the textarea is enabled
-   */
   async isEnabled(): Promise<boolean> {
     return this.locator.isEnabled();
   }

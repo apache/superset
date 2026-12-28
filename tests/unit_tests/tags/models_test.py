@@ -43,7 +43,6 @@ def test_get_tag_returns_plain_string_not_markup() -> None:
     # Execute
     result = get_tag(tag_name, mock_session, tag_type)
 
-    # Verify
     assert isinstance(result.name, str), "Tag name should be a plain string"
     assert not isinstance(result.name, Markup), "Tag name should NOT be a Markup object"
     assert result.name == tag_name, f"Tag name should be '{tag_name}'"
@@ -162,7 +161,6 @@ def test_get_tag_returns_existing_tag() -> None:
     # Execute
     result = get_tag("existing-tag", mock_session, TagType.custom)
 
-    # Verify
     assert result is existing_tag, "Should return the existing tag"
     assert result.id == 42, "Should have the existing tag's ID"
     mock_session.add.assert_not_called()
@@ -182,7 +180,6 @@ def test_get_tag_creates_new_tag() -> None:
     # Execute
     get_tag(tag_name, mock_session, tag_type)
 
-    # Verify
     mock_session.add.assert_called_once()
     mock_session.begin_nested.assert_called_once()
     mock_session.flush.assert_called_once()

@@ -2205,7 +2205,6 @@ test('renders the unexpanded "Advanced" tab correctly', async () => {
     }),
   );
   expect(await screen.findByText(/step 2 of 2/i)).toBeInTheDocument();
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
 
   // ---------- Components ----------
@@ -2283,9 +2282,7 @@ test('renders the "Advanced" - SQL LAB tab correctly (unexpanded)', async () => 
     }),
   );
   expect(await screen.findByText(/step 2 of 2/i)).toBeInTheDocument();
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
-  // Click the "SQL Lab" tab
   await userEvent.click(screen.getByTestId('sql-lab-label-test'));
 
   // ----- BEGIN STEP 2 (ADVANCED - SQL LAB)
@@ -2436,7 +2433,6 @@ test('renders the "Advanced" - PERFORMANCE tab correctly', async () => {
       name: /sqlite/i,
     }),
   );
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
   // Click the "Performance" tab
   await userEvent.click(screen.getByTestId('performance-label-test'));
@@ -2493,7 +2489,6 @@ test('renders the "Advanced" - SECURITY tab correctly', async () => {
       name: /sqlite/i,
     }),
   );
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
   // Click the "Security" tab
   await userEvent.click(screen.getByTestId('security-label-test'));
@@ -2569,7 +2564,6 @@ test('renders the "Advanced" - SECURITY tab correctly after selecting Allow file
       name: /sqlite/i,
     }),
   );
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
   // Click the "Security" tab
   await userEvent.click(screen.getByTestId('security-label-test'));
@@ -2647,7 +2641,6 @@ test('renders the "Advanced" - OTHER tab correctly', async () => {
       name: /sqlite/i,
     }),
   );
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
   // Click the "Other" tab
   await userEvent.click(screen.getByTestId('other-label-test'));
@@ -2761,7 +2754,6 @@ test('SQLAlchemy form: enters step 2 of 2 when proper database is selected', asy
 test('runs fetchResource when "Connect" is clicked', () => {
   /* ---------- 🐞 TODO (lyndsiWilliams): function mock is not currently working 🐞 ----------
 
-        // Mock useSingleViewResource
         const mockUseSingleViewResource = jest.fn();
         mockUseSingleViewResource.mockImplementation(useSingleViewResource);
 
@@ -2801,7 +2793,6 @@ test('properly interacts with textboxes', async () => {
 test('runs testDatabaseConnection when "TEST CONNECTION" is clicked', () => {
   /* ---------- 🐞 TODO (lyndsiWilliams): function mock is not currently working 🐞 ----------
 
-          // Mock testDatabaseConnection
           const mockTestDatabaseConnection = jest.fn();
           mockTestDatabaseConnection.mockImplementation(testDatabaseConnection);
 
@@ -3550,7 +3541,6 @@ test('GSheet engine: enters step 2 of 2 when proper database is selected', async
 test('renders the "Advanced" - SECURITY tab without Allow File Upload Checkbox', async () => {
   setup({ dbEngine: 'Google Sheets' });
 
-  // Click the "Advanced" tab
   await userEvent.click(await screen.findByRole('tab', { name: /advanced/i }));
   // Click the "Security" tab
   await userEvent.click(screen.getByTestId('security-label-test'));

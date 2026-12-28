@@ -46,6 +46,7 @@ import {
   EchartsMixedTimeseriesProps,
 } from '../../src/MixedTimeseries/types';
 import { createEchartsTimeseriesTestChartProps } from '../helpers';
+import { DERIVED_SERIES_DASH_PATTERNS } from '../../src/utils/series';
 import type { BarSeriesOption, LineSeriesOption, SeriesOption } from 'echarts';
 
 type LabelFormatterParams = {
@@ -687,63 +688,61 @@ test('keeps the stack total on the topmost series when confidence bands are drop
   ).toEqual({ a: '3', b: '', c: '5' });
 });
 
-describe('legend sorting', () => {
-  const getChartProps = (overrides = {}) =>
-    createEchartsTimeseriesTestChartProps<
-      EchartsMixedTimeseriesFormData,
-      EchartsMixedTimeseriesProps
-    >({
-      ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
-      defaultQueriesData: queriesData,
-      formData: {
-        ...formData,
-        ...overrides,
-        showQueryIdentifiers: true,
-      },
-      queriesData,
-    });
-
-  test('sort legend by data', () => {
-    const chartProps = getChartProps({
-      legendSort: null,
-    });
-    const transformed = transformProps(chartProps);
-
-    expect((transformed.echartOptions.legend as any).data).toEqual([
-      'sum__num (Query A), girl',
-      'sum__num (Query A), boy',
-      'sum__num (Query B), girl',
-      'sum__num (Query B), boy',
-    ]);
+const getChartProps = (overrides = {}) =>
+  createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: queriesData,
+    formData: {
+      ...formData,
+      ...overrides,
+      showQueryIdentifiers: true,
+    },
+    queriesData,
   });
 
-  test('sort legend by label ascending', () => {
-    const chartProps = getChartProps({
-      legendSort: 'asc',
-    });
-    const transformed = transformProps(chartProps);
-
-    expect((transformed.echartOptions.legend as any).data).toEqual([
-      'sum__num (Query A), boy',
-      'sum__num (Query A), girl',
-      'sum__num (Query B), boy',
-      'sum__num (Query B), girl',
-    ]);
+test('legend sorting sort legend by data', () => {
+  const chartProps = getChartProps({
+    legendSort: null,
   });
+  const transformed = transformProps(chartProps);
 
-  test('sort legend by label descending', () => {
-    const chartProps = getChartProps({
-      legendSort: 'desc',
-    });
-    const transformed = transformProps(chartProps);
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    'sum__num (Query A), girl',
+    'sum__num (Query A), boy',
+    'sum__num (Query B), girl',
+    'sum__num (Query B), boy',
+  ]);
+});
 
-    expect((transformed.echartOptions.legend as any).data).toEqual([
-      'sum__num (Query B), girl',
-      'sum__num (Query B), boy',
-      'sum__num (Query A), girl',
-      'sum__num (Query A), boy',
-    ]);
+test('legend sorting sort legend by label ascending', () => {
+  const chartProps = getChartProps({
+    legendSort: 'asc',
   });
+  const transformed = transformProps(chartProps);
+
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    'sum__num (Query A), boy',
+    'sum__num (Query A), girl',
+    'sum__num (Query B), boy',
+    'sum__num (Query B), girl',
+  ]);
+});
+
+test('legend sorting sort legend by label descending', () => {
+  const chartProps = getChartProps({
+    legendSort: 'desc',
+  });
+  const transformed = transformProps(chartProps);
+
+  expect((transformed.echartOptions.legend as any).data).toEqual([
+    'sum__num (Query B), girl',
+    'sum__num (Query B), boy',
+    'sum__num (Query A), girl',
+    'sum__num (Query A), boy',
+  ]);
 });
 
 test('legend margin: top orientation sets grid.top correctly', () => {
@@ -1229,6 +1228,117 @@ test('tooltip resolves per-metric formats for secondary-query series', () => {
   });
 
   expect(html).toContain('2.5');
+});
+
+test('xAxisForceCategorical runtime fallback enables Category axis for unstacked numeric bars when omitted from payload', () => {
+  const ts1 = 1745784000000;
+  const ts2 = 1745870400000;
+  const epochRows = [
+    { __timestamp: ts1, metric: 10 },
+    { __timestamp: ts2, metric: 20 },
+  ];
+  const epochQueryData = createTestQueryData(epochRows, {
+    colnames: ['__timestamp', 'metric'],
+    coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+    label_map: { __timestamp: ['__timestamp'], metric: ['metric'] },
+  });
+
+  const defaultFormDataOmittingFlag = { ...DEFAULT_FORM_DATA } as any;
+  delete defaultFormDataOmittingFlag.xAxisForceCategorical;
+
+  // For unstacked numeric bars, Value axis would be selected if
+  // `xAxisForceCategorical` defaults to false. This test simulates a
+  // legacy/external payload that omits the control entirely.
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultFormData: defaultFormDataOmittingFlag,
+    defaultVizType: 'mixed_timeseries',
+    defaultQueriesData: [epochQueryData, epochQueryData],
+    formData: {
+      ...formData,
+      x_axis: '__timestamp',
+      metrics: ['metric'],
+      metricsB: ['metric'],
+      groupby: [],
+      groupbyB: [],
+      stack: false,
+      stackB: false,
+    },
+    queriesData: [epochQueryData, epochQueryData],
+  });
+
+  const { echartOptions } = transformProps(chartProps);
+  const xAxis = echartOptions.xAxis as { type: string };
+  expect(xAxis.type).toBe(AxisType.Category);
+});
+
+const numericBarAxisType = (
+  formDataOverrides: Partial<EchartsMixedTimeseriesFormData>,
+) => {
+  const rows = [
+    { year: 2001, metric: 10 },
+    { year: 2003, metric: 20 },
+  ];
+  const queryData = createTestQueryData(rows, {
+    colnames: ['year', 'metric'],
+    coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+    label_map: { year: ['year'], metric: ['metric'] },
+  });
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [queryData, queryData],
+    formData: {
+      ...formData,
+      x_axis: 'year',
+      metrics: ['metric'],
+      metricsB: ['metric'],
+      groupby: [],
+      groupbyB: [],
+      stack: false,
+      stackB: false,
+      ...formDataOverrides,
+    },
+    queriesData: [queryData, queryData],
+  });
+  return (transformProps(chartProps).echartOptions.xAxis as { type: string })
+    .type;
+};
+
+test('mixed chart created as Line/Line follows a switch of Query B to Bar', () => {
+  // Explore serializes the stored `false` a Line/Line chart starts with, so
+  // the category default has to come from the current series types, not
+  // from whether the flag is present.
+  expect(
+    numericBarAxisType({
+      seriesType: EchartsTimeseriesSeriesType.Line,
+      seriesTypeB: EchartsTimeseriesSeriesType.Bar,
+      xAxisForceCategorical: false,
+    }),
+  ).toBe(AxisType.Category);
+  expect(
+    numericBarAxisType({
+      seriesType: EchartsTimeseriesSeriesType.Line,
+      seriesTypeB: EchartsTimeseriesSeriesType.Line,
+      xAxisForceCategorical: false,
+    }),
+  ).toBe(AxisType.Value);
+});
+
+test('explicit numeric x-axis opt-out renders mixed bars on a Value axis', () => {
+  expect(
+    numericBarAxisType({
+      seriesType: EchartsTimeseriesSeriesType.Bar,
+      seriesTypeB: EchartsTimeseriesSeriesType.Line,
+      xAxisForceCategorical: false,
+      xAxisContinuousNumeric: true,
+    }),
+  ).toBe(AxisType.Value);
 });
 
 test('temporal x coltype wires the time formatter and Time axis', () => {
@@ -2056,172 +2166,168 @@ test('y-axis title position: non-Left sets nameLocation to end', () => {
   expect(yAxis[1].nameLocation).toEqual('end');
 });
 
-describe('EchartsMixedTimeseries tooltip truncation', () => {
-  const longSeriesName = 'prod-us-east-1-service-checkout-latency-p99';
-  const color = '#1f77b4';
+const longSeriesName = 'prod-us-east-1-service-checkout-latency-p99';
+const color = '#1f77b4';
 
-  const buildTooltip = (tooltipTruncation?: TooltipTruncationMode) => {
-    const chartProps = createEchartsTimeseriesTestChartProps<
-      EchartsMixedTimeseriesFormData,
-      EchartsMixedTimeseriesProps
-    >({
-      ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
-      defaultQueriesData: queriesData,
-      formData: {
-        ...formData,
-        ...(tooltipTruncation ? { tooltipTruncation } : {}),
-      },
-      queriesData,
-    });
-    const { echartOptions } = transformProps(chartProps);
-    const { formatter } = echartOptions.tooltip as {
-      formatter: (params: unknown) => string;
-    };
-    // richTooltip is false in this fixture, so the trigger is 'item' and the
-    // formatter receives a single param object rather than an array.
-    return formatter({
-      seriesId: longSeriesName,
-      seriesName: longSeriesName,
-      value: [599616000000, 1],
-      color,
-    });
+const buildTooltip = (tooltipTruncation?: TooltipTruncationMode) => {
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: queriesData,
+    formData: {
+      ...formData,
+      ...(tooltipTruncation ? { tooltipTruncation } : {}),
+    },
+    queriesData,
+  });
+  const { echartOptions } = transformProps(chartProps);
+  const { formatter } = echartOptions.tooltip as {
+    formatter: (params: unknown) => string;
   };
-
-  test('keeps full text with the CSS cap by default', () => {
-    const html = buildTooltip();
-    expect(html.replace(/\s/g, '')).toContain('max-width:300px');
-    expect(html).toContain(longSeriesName);
+  // richTooltip is false in this fixture, so the trigger is 'item' and the
+  // formatter receives a single param object rather than an array.
+  return formatter({
+    seriesId: longSeriesName,
+    seriesName: longSeriesName,
+    value: [599616000000, 1],
+    color,
   });
+};
 
-  test('removes the cap and keeps full text when off', () => {
-    const html = buildTooltip('off');
-    expect(html).not.toContain('max-width');
-    expect(html).toContain(longSeriesName);
-  });
-
-  test('drops the shared prefix when truncating from the start', () => {
-    const html = buildTooltip('start');
-    expect(html).not.toContain('prod-us-east');
-    expect(html).toContain('latency-p99');
-    expect(html.replace(/\s/g, '')).toContain('style="color:#1f77b4;');
-  });
-
-  test('keeps both ends when truncating the middle', () => {
-    const html = buildTooltip('middle');
-    expect(html).toContain('prod-us-east-1-servi…heckout-latency-p99');
-    expect(html).not.toContain(longSeriesName);
-  });
+test('EchartsMixedTimeseries tooltip truncation keeps full text with the CSS cap by default', () => {
+  const html = buildTooltip();
+  expect(html.replace(/\s/g, '')).toContain('max-width:300px');
+  expect(html).toContain(longSeriesName);
 });
 
-describe('weekly x-axis tick alignment', () => {
-  const WEEK_MS = 7 * 24 * 3600 * 1000;
-  const MONDAYS = Array.from(
-    { length: 6 },
-    (_, i) => Date.UTC(2026, 3, 6) + i * WEEK_MS,
+test('EchartsMixedTimeseries tooltip truncation removes the cap and keeps full text when off', () => {
+  const html = buildTooltip('off');
+  expect(html).not.toContain('max-width');
+  expect(html).toContain(longSeriesName);
+});
+
+test('EchartsMixedTimeseries tooltip truncation drops the shared prefix when truncating from the start', () => {
+  const html = buildTooltip('start');
+  expect(html).not.toContain('prod-us-east');
+  expect(html).toContain('latency-p99');
+  expect(html.replace(/\s/g, '')).toContain('style="color:#1f77b4;');
+});
+
+test('EchartsMixedTimeseries tooltip truncation keeps both ends when truncating the middle', () => {
+  const html = buildTooltip('middle');
+  expect(html).toContain('prod-us-east-1-servi…heckout-latency-p99');
+  expect(html).not.toContain(longSeriesName);
+});
+
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+const MONDAYS = Array.from(
+  { length: 6 },
+  (_, i) => Date.UTC(2026, 3, 6) + i * WEEK_MS,
+);
+const weeklyLabelMap = { ds: ['ds'], sum__num: ['sum__num'] };
+
+const weeklyQuery = (timestamps: number[]) =>
+  createTestQueryData(
+    timestamps.map((ds, i) => ({ ds, sum__num: 10 + i })),
+    {
+      label_map: weeklyLabelMap,
+      colnames: ['ds', 'sum__num'],
+      coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+    },
   );
-  const weeklyLabelMap = { ds: ['ds'], sum__num: ['sum__num'] };
 
-  const weeklyQuery = (timestamps: number[]) =>
-    createTestQueryData(
-      timestamps.map((ds, i) => ({ ds, sum__num: 10 + i })),
-      {
-        label_map: weeklyLabelMap,
-        colnames: ['ds', 'sum__num'],
-        coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
-      },
-    );
-
-  const weeklyChartProps = (
-    queryA: number[],
-    queryB: number[],
-    overrides: Partial<EchartsMixedTimeseriesFormData> = {},
-  ) =>
-    createEchartsTimeseriesTestChartProps<
-      EchartsMixedTimeseriesFormData,
-      EchartsMixedTimeseriesProps
-    >({
-      ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
-      defaultQueriesData: [weeklyQuery(queryA), weeklyQuery(queryB)],
-      formData: {
-        ...formData,
-        groupby: [],
-        groupbyB: [],
-        timeGrainSqla: TimeGranularity.WEEK_STARTING_MONDAY,
-        ...overrides,
-      },
-      queriesData: [weeklyQuery(queryA), weeklyQuery(queryB)],
-    });
-
-  test('pins ticks, labels and gridlines to the weekly buckets', () => {
-    const { xAxis } = transformProps(weeklyChartProps(MONDAYS, MONDAYS))
-      .echartOptions as any;
-
-    expect(xAxis.type).toBe(AxisType.Time);
-    expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
-    // Gridlines follow axisTick.customValues, so splitLine needs no own copy.
-    expect(xAxis.axisTick.customValues).toEqual(MONDAYS);
-    expect(xAxis.splitLine).toBeUndefined();
+const weeklyChartProps = (
+  queryA: number[],
+  queryB: number[],
+  overrides: Partial<EchartsMixedTimeseriesFormData> = {},
+) =>
+  createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [weeklyQuery(queryA), weeklyQuery(queryB)],
+    formData: {
+      ...formData,
+      groupby: [],
+      groupbyB: [],
+      timeGrainSqla: TimeGranularity.WEEK_STARTING_MONDAY,
+      ...overrides,
+    },
+    queriesData: [weeklyQuery(queryA), weeklyQuery(queryB)],
   });
 
-  test('keeps label thinning on when the labels are rotated', () => {
-    const { xAxis } = transformProps(
-      weeklyChartProps(MONDAYS, MONDAYS, { xAxisLabelRotation: 45 }),
-    ).echartOptions as any;
+test('weekly x-axis tick alignment pins ticks, labels and gridlines to the weekly buckets', () => {
+  const { xAxis } = transformProps(weeklyChartProps(MONDAYS, MONDAYS))
+    .echartOptions as any;
 
-    expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
-    expect(xAxis.axisLabel.hideOverlap).toBe(true);
-  });
+  expect(xAxis.type).toBe(AxisType.Time);
+  expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
+  // Gridlines follow axisTick.customValues, so splitLine needs no own copy.
+  expect(xAxis.axisTick.customValues).toEqual(MONDAYS);
+  expect(xAxis.splitLine).toBeUndefined();
+});
 
-  test('keeps the showMaxLabel override at 0° rotation on pinned axes', () => {
-    // hideOverlap stays on for pinned ticks (they label every bucket), but
-    // showMaxLabel still shields the boundary label's immediate neighbour
-    // so the last bucket isn't silently dropped (#39899).
-    const { xAxis } = transformProps(weeklyChartProps(MONDAYS, MONDAYS))
-      .echartOptions as any;
+test('weekly x-axis tick alignment keeps label thinning on when the labels are rotated', () => {
+  const { xAxis } = transformProps(
+    weeklyChartProps(MONDAYS, MONDAYS, { xAxisLabelRotation: 45 }),
+  ).echartOptions as any;
 
-    expect(xAxis.axisLabel.showMaxLabel).toBe(true);
-    expect(xAxis.axisLabel.hideOverlap).toBe(true);
-  });
+  expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
+  expect(xAxis.axisLabel.hideOverlap).toBe(true);
+});
 
-  test('covers buckets contributed by either query', () => {
-    // The two queries share one axis, so a bucket present in only one of them
-    // still needs a tick.
-    const { xAxis } = transformProps(
-      weeklyChartProps(MONDAYS.slice(0, 3), MONDAYS.slice(2)),
-    ).echartOptions as any;
+test('weekly x-axis tick alignment keeps the showMaxLabel override at 0° rotation on pinned axes', () => {
+  // hideOverlap stays on for pinned ticks (they label every bucket), but
+  // showMaxLabel still shields the boundary label's immediate neighbour
+  // so the last bucket isn't silently dropped (#39899).
+  const { xAxis } = transformProps(weeklyChartProps(MONDAYS, MONDAYS))
+    .echartOptions as any;
 
-    expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
-  });
+  expect(xAxis.axisLabel.showMaxLabel).toBe(true);
+  expect(xAxis.axisLabel.hideOverlap).toBe(true);
+});
 
-  test('leaves grains ECharts places correctly untouched', () => {
-    const { xAxis } = transformProps(
-      weeklyChartProps(MONDAYS, MONDAYS, {
-        timeGrainSqla: TimeGranularity.MONTH,
-      }),
-    ).echartOptions as any;
+test('weekly x-axis tick alignment covers buckets contributed by either query', () => {
+  // The two queries share one axis, so a bucket present in only one of them
+  // still needs a tick.
+  const { xAxis } = transformProps(
+    weeklyChartProps(MONDAYS.slice(0, 3), MONDAYS.slice(2)),
+  ).echartOptions as any;
 
-    expect(xAxis.axisLabel.customValues).toBeUndefined();
-    expect(xAxis.axisTick?.customValues).toBeUndefined();
-  });
+  expect(xAxis.axisLabel.customValues).toEqual(MONDAYS);
+});
 
-  test('uncaps axisTick to match axisLabel when interval is "0", past the normal 60-mark cap', () => {
-    // axisTick normally stays capped (at most 60 marks) even when axisLabel
-    // goes uncapped, so a label surviving thinning still lands on a real
-    // tick. "All" wants every label to show, so a capped tick set would
-    // leave labels beyond the cap without a matching gridline.
-    const manyMondays = Array.from(
-      { length: 261 },
-      (_, i) => Date.UTC(2021, 0, 4) + i * WEEK_MS,
-    );
-    const { xAxis } = transformProps(
-      weeklyChartProps(manyMondays, manyMondays, {
-        xAxisLabelInterval: '0',
-      }),
-    ).echartOptions as any;
+test('weekly x-axis tick alignment leaves grains ECharts places correctly untouched', () => {
+  const { xAxis } = transformProps(
+    weeklyChartProps(MONDAYS, MONDAYS, {
+      timeGrainSqla: TimeGranularity.MONTH,
+    }),
+  ).echartOptions as any;
 
-    expect(xAxis.axisLabel.customValues).toEqual(manyMondays);
-    expect(xAxis.axisTick.customValues).toEqual(manyMondays);
-  });
+  expect(xAxis.axisLabel.customValues).toBeUndefined();
+  expect(xAxis.axisTick?.customValues).toBeUndefined();
+});
+
+test('weekly x-axis tick alignment uncaps axisTick to match axisLabel when interval is "0", past the normal 60-mark cap', () => {
+  // axisTick normally stays capped (at most 60 marks) even when axisLabel
+  // goes uncapped, so a label surviving thinning still lands on a real
+  // tick. "All" wants every label to show, so a capped tick set would
+  // leave labels beyond the cap without a matching gridline.
+  const manyMondays = Array.from(
+    { length: 261 },
+    (_, i) => Date.UTC(2021, 0, 4) + i * WEEK_MS,
+  );
+  const { xAxis } = transformProps(
+    weeklyChartProps(manyMondays, manyMondays, {
+      xAxisLabelInterval: '0',
+    }),
+  ).echartOptions as any;
+
+  expect(xAxis.axisLabel.customValues).toEqual(manyMondays);
+  expect(xAxis.axisTick.customValues).toEqual(manyMondays);
 });
 
 function transformWithChrome(
@@ -2345,8 +2451,83 @@ test('should apply a dashed lineStyle to derived (time comparison) series only',
   expect(derivedSeries).toBeDefined();
   // The primary (non-derived) series should not receive a dash pattern
   expect(mainSeries?.lineStyle?.type).toBeUndefined();
-  // The derived (time comparison) series should receive a dash pattern array
-  expect(Array.isArray(derivedSeries?.lineStyle?.type)).toBe(true);
+  // The derived (time comparison) series gets the first offset's pattern
+  // from the same list the Timeseries chart uses
+  expect(derivedSeries?.lineStyle?.type).toEqual(
+    DERIVED_SERIES_DASH_PATTERNS[1],
+  );
+});
+
+test('gives query B derived series the shared dash patterns, one per offset', () => {
+  const comparisonRows = [
+    {
+      sum__num: 100,
+      'sum__num__1 week ago': 80,
+      'sum__num__1 year ago': 60,
+      ds: 599616000000,
+    },
+    {
+      sum__num: 150,
+      'sum__num__1 week ago': 120,
+      'sum__num__1 year ago': 90,
+      ds: 599916000000,
+    },
+  ];
+  const comparisonLabelMap = {
+    ds: ['ds'],
+    sum__num: ['sum__num'],
+    'sum__num__1 week ago': ['sum__num__1 week ago'],
+    'sum__num__1 year ago': ['sum__num__1 year ago'],
+  };
+  const queryData = createTestQueryData(comparisonRows, {
+    label_map: comparisonLabelMap,
+  });
+
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+    defaultQueriesData: [queryData, queryData],
+    formData: {
+      ...formData,
+      metrics: ['sum__num'],
+      metricsB: ['sum__num'],
+      groupby: [],
+      groupbyB: [],
+      time_compare: ['1 week ago', '1 year ago'],
+      comparison_type: ComparisonType.Values,
+      timeShiftColor: true,
+    },
+    queriesData: [queryData, queryData],
+  });
+
+  const series = transformProps(chartProps).echartOptions
+    .series as (SeriesOption & {
+    lineStyle?: { type?: unknown };
+  })[];
+  // Query A's series come first, then query B's, with the same names
+  expect(series).toHaveLength(6);
+  const lineTypesB = Object.fromEntries(
+    series.slice(3).map(s => [s.name, s.lineStyle?.type]),
+  );
+  const lineTypesA = Object.fromEntries(
+    series.slice(0, 3).map(s => [s.name, s.lineStyle?.type]),
+  );
+
+  expect(lineTypesB.sum__num).toBeUndefined();
+  expect(DERIVED_SERIES_DASH_PATTERNS).toContainEqual(
+    lineTypesB['sum__num__1 week ago'],
+  );
+  expect(DERIVED_SERIES_DASH_PATTERNS).toContainEqual(
+    lineTypesB['sum__num__1 year ago'],
+  );
+  // Each offset gets its own pattern...
+  expect(lineTypesB['sum__num__1 week ago']).not.toEqual(
+    lineTypesB['sum__num__1 year ago'],
+  );
+  // ...and keeps it across both queries
+  expect(lineTypesB).toEqual(lineTypesA);
 });
 
 test('should not apply a dashed lineStyle when comparison_type is not Values', () => {

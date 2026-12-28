@@ -74,7 +74,6 @@ test('should delete a dashboard with confirmation', async ({
     timeout: TIMEOUT.API_RESPONSE,
   });
 
-  // Click delete action button
   await dashboardListPage.clickDeleteAction(dashboardName);
 
   // Delete confirmation modal should appear
@@ -89,7 +88,6 @@ test('should delete a dashboard with confirmation', async ({
   // Modal should close
   await deleteModal.waitForHidden();
 
-  // Verify success toast appears.
   const toast = new Toast(page);
   await expect(toast.getSuccess()).toBeVisible();
 
@@ -135,7 +133,6 @@ test('should export a dashboard as a zip file', async ({
   // Set up API response intercept for export endpoint
   const exportResponsePromise = waitForGet(page, ENDPOINTS.DASHBOARD_EXPORT);
 
-  // Click export action button
   await dashboardListPage.clickExportAction(dashboardName);
 
   // Wait for export API response and validate zip contents
@@ -179,11 +176,9 @@ test('should bulk delete multiple dashboards', async ({
   // Enable bulk select mode
   await dashboardListPage.clickBulkSelectButton();
 
-  // Select both dashboards
   await dashboardListPage.selectDashboardCheckbox(dashboard1.name);
   await dashboardListPage.selectDashboardCheckbox(dashboard2.name);
 
-  // Click bulk delete action
   await dashboardListPage.clickBulkAction('delete');
 
   // Delete confirmation modal should appear
@@ -197,7 +192,6 @@ test('should bulk delete multiple dashboards', async ({
   // Modal should close
   await deleteModal.waitForHidden();
 
-  // Verify success toast appears.
   const toast = new Toast(page);
   await expect(toast.getSuccess()).toBeVisible();
 
@@ -310,7 +304,6 @@ test.describe('import dashboard', () => {
     // Delete the dashboard so reimport creates it fresh
     await apiDeleteDashboard(page, dashboardId);
 
-    // Verify it's gone
     await expectDeleted(page, ENDPOINTS.DASHBOARD, dashboardId, {
       label: `Dashboard ${dashboardId}`,
     });
@@ -323,7 +316,6 @@ test.describe('import dashboard', () => {
       { timeout: TIMEOUT.API_RESPONSE },
     );
 
-    // Click the import button
     await dashboardListPage.clickImportButton();
 
     // Reuse ImportDatasetModal (same shared ImportModelsModal UI)
@@ -342,10 +334,8 @@ test.describe('import dashboard', () => {
       pathMatch: true,
     });
 
-    // Click Import button
     await importModal.clickImport();
 
-    // Wait for first import response
     let importResponse = await importResponsePromise;
 
     // Handle overwrite confirmation if dashboard already exists
@@ -367,13 +357,11 @@ test.describe('import dashboard', () => {
       importResponse = await importResponsePromise;
     }
 
-    // Verify import succeeded
     expectStatusOneOf(importResponse, [200]);
 
     // Modal should close on success
     await importModal.waitForHidden({ timeout: TIMEOUT.FILE_IMPORT });
 
-    // Verify success toast appears.
     const toast = new Toast(page);
     await expect(toast.getSuccess()).toBeVisible({
       timeout: TIMEOUT.PAGE_LOAD,

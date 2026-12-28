@@ -36,7 +36,7 @@ import traceback
 import uuid
 import warnings
 import zlib
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -52,7 +52,6 @@ from timeit import default_timer
 from types import TracebackType
 from typing import (
     Any,
-    Callable,
     cast,
     NamedTuple,
     Optional,
@@ -664,7 +663,8 @@ def markdown(raw: str, markup_wrap: bool | None = False) -> str:
     # nh3 preserves supported link attributes and enforces a safe rel value.
     safe = nh3.clean(safe, tags=safe_markdown_tags, attributes=safe_markdown_attrs)
     if markup_wrap:
-        safe = Markup(safe)
+        # Preserve the HTML returned by the sanitizer during template rendering.
+        safe = Markup(safe)  # noqa: S704
     return safe
 
 
@@ -928,7 +928,9 @@ def pessimistic_connection_handling(some_engine: Engine) -> None:
                 # run the same SELECT again - the connection will re-validate
                 # itself and establish a new connection.  The disconnect detection
                 # here also causes the whole connection pool to be invalidated
-                # so that all stale connections are discarded.
+                # so that all stale connections are discarded.  The failed SELECT
+                # began a transaction, which has to be rolled back first.
+                connection.rollback()  # pylint: disable=consider-using-transaction
                 connection.scalar(select(1))
                 connection.rollback()  # pylint: disable=consider-using-transaction
             else:
@@ -1201,6 +1203,26 @@ def _create_temporal_filter(
     return new_filter
 
 
+def merge_custom_form_data(
+    base: dict[str, Any],
+    new: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    Merge two ``custom_form_data`` dicts into a new dict.
+
+    List values present in both dicts are concatenated (base first); any
+    other value from ``new`` overrides the one in ``base``. Neither input
+    is mutated.
+    """
+    merged = dict(base)
+    for key, value in new.items():
+        if key in merged and isinstance(merged[key], list) and isinstance(value, list):
+            merged[key] = merged[key] + value
+        else:
+            merged[key] = value
+    return merged
+
+
 def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
     """
     Merge extra form data (appends and overrides) into the main payload
@@ -1210,13 +1232,25 @@ def merge_extra_form_data(form_data: dict[str, Any]) -> None:  # noqa: C901
     extra_form_data = form_data.pop("extra_form_data", {})
     append_filters: list[QueryObjectFilterClause] = extra_form_data.get("filters", None)
 
-    # merge append extras
+    # merge append extras: list keys append onto the form value, while
+    # custom_form_data merges as a dict (concatenating list values)
     for key in [key for key in EXTRA_FORM_DATA_APPEND_KEYS if key not in filter_keys]:
-        extra_value = getattr(extra_form_data, key, {})
-        form_value = getattr(form_data, key, {})
-        form_value.update(extra_value)
-        if form_value:
-            form_data["key"] = extra_value
+        extra_value = extra_form_data.get(key)
+        if not extra_value:
+            continue
+        form_value = form_data.get(key)
+        if key == "custom_form_data":
+            if not isinstance(extra_value, dict):
+                continue
+            merged = merge_custom_form_data(
+                form_value if isinstance(form_value, dict) else {},
+                extra_value,
+            )
+            if merged:
+                form_data[key] = merged
+        elif isinstance(extra_value, list):
+            existing = form_value if isinstance(form_value, list) else []
+            form_data[key] = existing + extra_value
 
     # map regular extras that apply to form data properties
     for src_key, target_key in EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS.items():
@@ -1328,21 +1362,22 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
                 if time_extra_value and time_extra_value != NO_TIME_RANGE:
                     form_data[time_extra] = time_extra_value
                     form_data["applied_time_extras"][filter_column] = time_extra_value
-            elif filtr["val"]:
-                # Merge column filters
+            elif (val := filtr["val"]) is not None and val != "" and val != []:
+                # Merge column filters. Only empty selections are skipped:
+                # 0 and False are real values and must reach the query.
                 if (filter_key := get_filter_key(filtr)) in existing_filters:
                     # Check if the filter already exists
-                    if isinstance(filtr["val"], list):
+                    if isinstance(val, list):
                         if isinstance(existing_filters[filter_key], list):
                             # Add filters for unequal lists
                             # order doesn't matter
-                            if set(existing_filters[filter_key]) != set(filtr["val"]):
+                            if set(existing_filters[filter_key]) != set(val):
                                 adhoc_filters.append(simple_filter_to_adhoc(filtr))
                         else:
                             adhoc_filters.append(simple_filter_to_adhoc(filtr))
                     else:
                         # Do not add filter if same value already exists
-                        if filtr["val"] != existing_filters[filter_key]:
+                        if val != existing_filters[filter_key]:
                             adhoc_filters.append(simple_filter_to_adhoc(filtr))
                 else:
                     # Filter not found, add it
@@ -1997,6 +2032,76 @@ def extract_dataframe_dtypes(
         generic_types.append(generic_type)
 
     return generic_types
+
+
+def _datasource_verbose_names(datasource: Explorable | None) -> dict[str, str]:
+    """Map dataset column and saved metric names to their display labels.
+
+    Column and metric metadata may be ORM objects or plain dicts; entries without
+    a verbose name map to their own name.
+    """
+    verbose_names: dict[str, str] = {}
+    if not datasource:
+        return verbose_names
+
+    def _items(attr: str) -> list[Any]:
+        # Only real collections count; some explorables (and test doubles) expose
+        # these attributes as non-iterable placeholders.
+        value = getattr(datasource, attr, None)
+        return list(value) if isinstance(value, (list, tuple, set)) else []
+
+    sources: list[tuple[str, list[Any]]] = [
+        ("column_name", _items("columns")),
+        ("metric_name", _items("metrics")),
+    ]
+    for name_key, items in sources:
+        for item in items:
+            if isinstance(item, dict):
+                name = item.get(name_key)
+                verbose_name = item.get("verbose_name")
+            else:
+                name = getattr(item, name_key, None)
+                verbose_name = getattr(item, "verbose_name", None)
+            if isinstance(name, str) and name and name not in verbose_names:
+                verbose_names[name] = (
+                    verbose_name if isinstance(verbose_name, str) else ""
+                ) or name
+    return verbose_names
+
+
+def extract_display_labels(
+    label_map: dict[str, list[str]],
+    colnames: list[str],
+    datasource: Explorable | None = None,
+) -> list[str]:
+    """Extract display labels for a list of column names based on a label map
+    and an optional datasource.
+
+    An output column that is itself a key of ``label_map`` is resolved by its own
+    identity (the verbose name of a matching dataset column or saved metric, else
+    the name itself), so an alias given to a different output column built from
+    the same source expression never leaks onto it.
+    """
+    if not colnames:
+        return []
+
+    label_map = label_map or {}
+
+    # Build column -> label mapping (skip self-references)
+    columns_to_label: dict[str, str] = {}
+    for label, cols in label_map.items():
+        for col in cols:
+            if label != col and col not in columns_to_label:
+                columns_to_label[col] = label
+
+    verbose_names = _datasource_verbose_names(datasource)
+
+    def resolve(col: str) -> str:
+        if col not in label_map and (alias := columns_to_label.get(col)):
+            return alias
+        return verbose_names.get(col, col)
+
+    return [resolve(col) for col in colnames]
 
 
 def extract_column_dtype(col: ColumnMetadata) -> GenericDataType:

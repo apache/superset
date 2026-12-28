@@ -63,6 +63,50 @@ interface ResizableHeaderCellProps extends HTMLAttributes<HTMLTableCellElement> 
   onResetColumn?: () => void;
 }
 
+const HeaderCell = ({
+  resizeWidth,
+  onResizeColumn,
+  onResetColumn,
+  children,
+  ...props
+}: ResizableHeaderCellProps) => {
+  const isSelectionColumn =
+    props.className?.includes('ant-table-selection-column') ?? false;
+  return (
+    <th
+      {...props}
+      data-test={isSelectionColumn ? 'header-toggle-all' : 'sort-header'}
+    >
+      {children}
+      {onResizeColumn && onResetColumn && resizeWidth ? (
+        <ColumnResizeHandle
+          width={resizeWidth}
+          onResize={onResizeColumn}
+          onReset={onResetColumn}
+        />
+      ) : null}
+    </th>
+  );
+};
+
+const BodyRow = (props: HTMLAttributes<HTMLTableRowElement>) => (
+  <tr {...props} data-test="table-row" />
+);
+
+const BodyCell = (props: HTMLAttributes<HTMLTableCellElement>) => (
+  <td {...props} data-test="table-row-cell" />
+);
+
+// The custom cell/row components need stable identities. With new ones, antd
+// treats them as new component types and remounts every row and cell on each
+// render, which would, for example, tear down an open hover popover inside a
+// cell whenever the table re-renders (e.g. when rowClassName changes for row
+// highlighting).
+const TABLE_COMPONENTS = {
+  header: { cell: HeaderCell },
+  body: { row: BodyRow, cell: BodyCell },
+};
+
 export type { ListViewColumn };
 export type { ColumnLayout, ColumnLayoutPreset } from './columnWidths';
 export {
@@ -695,54 +739,6 @@ function TableCollection<T extends object>({
     [highlightRowId, isRowHighlighted],
   );
 
-  // Memoize the custom cell/row components. A fresh `components` object (with
-  // new inner function identities) makes antd treat them as new component types
-  // and remount every row and cell on each render — which would, for example,
-  // tear down an open hover popover inside a cell whenever the table re-renders
-  // (e.g. when rowClassName changes for row highlighting).
-  const tableComponents = useMemo(
-    () => ({
-      header: {
-        cell: ({
-          resizeWidth,
-          onResizeColumn,
-          onResetColumn,
-          children,
-          ...props
-        }: ResizableHeaderCellProps) => {
-          const isSelectionColumn =
-            props.className?.includes('ant-table-selection-column') ?? false;
-          return (
-            <th
-              {...props}
-              data-test={
-                isSelectionColumn ? 'header-toggle-all' : 'sort-header'
-              }
-            >
-              {children}
-              {onResizeColumn && onResetColumn && resizeWidth ? (
-                <ColumnResizeHandle
-                  width={resizeWidth}
-                  onResize={onResizeColumn}
-                  onReset={onResetColumn}
-                />
-              ) : null}
-            </th>
-          );
-        },
-      },
-      body: {
-        row: (props: HTMLAttributes<HTMLTableRowElement>) => (
-          <tr {...props} data-test="table-row" />
-        ),
-        cell: (props: HTMLAttributes<HTMLTableCellElement>) => (
-          <td {...props} data-test="table-row-cell" />
-        ),
-      },
-    }),
-    [],
-  );
-
   const table = (
     <StyledTable
       loading={loading}
@@ -768,7 +764,7 @@ function TableCollection<T extends object>({
         getRowClassName as unknown as TableProps<object>['rowClassName']
       }
       expandable={tableExpandable}
-      components={tableComponents}
+      components={TABLE_COMPONENTS}
       onChange={handleTableChange as unknown as TableProps<object>['onChange']}
     />
   );

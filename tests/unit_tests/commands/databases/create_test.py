@@ -16,12 +16,19 @@
 # under the License.
 
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from superset.commands.database.create import CreateDatabaseCommand
-from superset.commands.database.exceptions import MissingOAuth2TokenError
+from superset.commands.database.exceptions import (
+    DatabaseCreateFailedError,
+    DatabaseInvalidError,
+    MissingOAuth2TokenError,
+)
 from superset.exceptions import OAuth2RedirectError
 from superset.extensions import security_manager
 
@@ -126,6 +133,59 @@ def test_create_permissions_without_catalog(
         ],
         any_order=True,
     )
+
+
+def test_create_duplicate_name_raises_validation_error(
+    mocker: MockerFixture,
+    database_without_catalog: MagicMock,
+) -> None:
+    """
+    A duplicate name caught by the unique constraint on flush is reported as the
+    same validation error the pre-check used to raise.
+    """
+    mocker.patch(
+        "superset.commands.database.create.db.session.flush",
+        side_effect=IntegrityError("INSERT", {}, Exception("UNIQUE constraint")),
+    )
+    mocker.patch(
+        "superset.commands.database.create.DatabaseDAO.validate_uniqueness",
+        return_value=False,
+    )
+
+    with pytest.raises(DatabaseInvalidError) as excinfo:
+        CreateDatabaseCommand(
+            {
+                "database_name": "test_database",
+                "sqlalchemy_uri": "sqlite://",
+            }
+        ).run()
+
+    messages = excinfo.value.normalized_messages()
+    assert str(messages["database_name"]) == (
+        "A database with the same name already exists."
+    )
+
+
+def test_create_uuid_collision_is_not_a_duplicate_name(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    A ``uuid`` collision is not a duplicate name and must keep its own error path.
+    """
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    taken = uuid4()
+    session.add(Database(database_name="taken", sqlalchemy_uri="sqlite://", uuid=taken))
+    session.commit()
+    mocker.patch("superset.commands.database.create.TestConnectionDatabaseCommand")
+    mocker.patch("superset.commands.database.create.add_permissions")
+
+    with pytest.raises(DatabaseCreateFailedError):
+        CreateDatabaseCommand(
+            {"database_name": "new_name", "sqlalchemy_uri": "sqlite://", "uuid": taken}
+        ).run()
 
 
 def test_create_with_oauth2(

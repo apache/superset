@@ -124,12 +124,21 @@ def test_sql_convert_dttm(
     "in_duration,expected_result",
     [
         ("PT1S", "bin(temporal,1s)"),
+        ("PT5S", "bin(temporal,5s)"),
         ("PT1M", "bin(temporal,1m)"),
         ("PT5M", "bin(temporal,5m)"),
+        ("PT10M", "bin(temporal,10m)"),
+        ("PT15M", "bin(temporal,15m)"),
         ("PT1H", "bin(temporal,1h)"),
+        ("PT6H", "bin(temporal,6h)"),
         ("P1D", "startofday(temporal)"),
         ("P1W", "startofweek(temporal)"),
         ("P1M", "startofmonth(temporal)"),
+        (
+            "P3M",
+            "make_datetime(getyear(temporal), "
+            "toint((getmonth(temporal) - 1) / 3 * 3 + 1), 1)",
+        ),
         ("P1Y", "startofyear(temporal)"),
     ],
 )

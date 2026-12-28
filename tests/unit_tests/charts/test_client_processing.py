@@ -19,12 +19,13 @@ import csv
 import warnings
 from io import BytesIO, StringIO
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pandas as pd
 import pytest
 from flask import current_app
 from flask_babel import lazy_gettext as _
+from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset.charts.client_processing import (
@@ -42,6 +43,7 @@ from superset.charts.client_processing import (
     table,
 )
 from superset.common.chart_data import ChartDataResultFormat
+from superset.exceptions import QueryObjectValidationError
 from superset.utils import excel, json
 from superset.utils.core import GenericDataType
 from superset.utils.csv import chart_data_to_dataframe, df_to_escaped_csv
@@ -274,9 +276,59 @@ def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() 
         "groupbyColumns": [],
         "metrics": ["not_a_real_column"],
     }
-    from superset.exceptions import QueryObjectValidationError
-
     with pytest.raises(QueryObjectValidationError):
+        apply_client_processing(result, form_data)
+
+
+def test_apply_client_processing_pivot_stale_column_label_is_a_bad_request() -> None:
+    """A stale ``groupbyColumns`` label absent from the query result is a bad
+    request rather than a silently wrong pivot."""
+    source = pd.DataFrame({"region": ["east", "west"], "sales": [1, 2]})
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.JSON,
+                "data": source.to_dict("records"),
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["stale_column"],
+        "metrics": ["sales"],
+    }
+
+    with pytest.raises(QueryObjectValidationError, match="stale_column"):
+        apply_client_processing(result, form_data)
+
+
+def test_apply_client_processing_pivot_internal_key_error_propagates(
+    mocker: MockerFixture,
+) -> None:
+    """A ``KeyError`` raised inside the pivot, with every label present, is not
+    a bad request: it must reach the error logs as a server error."""
+    source = pd.DataFrame({"region": ["east", "west"], "sales": [1, 2]})
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.JSON,
+                "data": source.to_dict("records"),
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": [],
+        "metrics": ["sales"],
+    }
+    mocker.patch(
+        "superset.charts.client_processing.pivot_df",
+        side_effect=KeyError("internal"),
+    )
+
+    with pytest.raises(KeyError, match="internal"):
         apply_client_processing(result, form_data)
 
 
@@ -7829,3 +7881,90 @@ def test_pivot_table_v2_keeps_an_adhoc_max_rollup_under_its_verbose_name() -> No
     )
     # Divided by the row's MAX (3); a SUM rollup would divide by 4.
     assert result.loc[("east",), ("Peak Sales", "2020")] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize("viz_type", ["pivot_table_v2", "table"])
+def test_apply_client_processing_builds_datasource_data_once(viz_type: str) -> None:
+    """
+    ``datasource.data`` serializes the whole dataset, so one call builds it once
+    and every helper that reads a key from it shares that build.
+    """
+    datasource = MagicMock()
+    datasource.columns = []
+    data = PropertyMock(
+        return_value={
+            "verbose_map": {"region": "Region", "SUM(sales)": "Sales"},
+            "column_formats": {"SUM(sales)": ",.1f"},
+            "metrics": [
+                {
+                    "metric_name": "SUM(sales)",
+                    "currency": {"symbol": "AUTO", "symbolPosition": "prefix"},
+                }
+            ],
+            "currency_code_column": "currency",
+        }
+    )
+    type(datasource).data = data
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.JSON,
+                "data": {
+                    "region": {0: "east", 1: "west"},
+                    "currency": {0: "USD", 1: "USD"},
+                    "SUM(sales)": {0: 1.0, 1: 2.0},
+                },
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": viz_type,
+        "groupbyRows": ["region"],
+        "groupbyColumns": [],
+        "groupby": ["region"],
+        "metrics": ["SUM(sales)"],
+        "aggregateFunction": "Sum",
+    }
+
+    processed = apply_client_processing(result, form_data, datasource)
+
+    assert processed["queries"][0]["rowcount"] == 2
+    data.assert_called_once_with()
+
+    # Outside apply_client_processing nothing is memoized.
+    table(pd.DataFrame({"Sales": [1.0]}), form_data, datasource)
+    assert data.call_count > 2
+
+
+@pytest.mark.parametrize(
+    "aggregate_function", ["Sum as Fraction of Total", "Count as Fraction of Total"]
+)
+def test_pivot_table_v2_fraction_of_total_without_show_values_as(
+    aggregate_function: str,
+) -> None:
+    """
+    A chart saved with a pre-SIP-216 "... as Fraction of Total" aggregate
+    function and no ``showValuesAs`` divides every cell by the grand total,
+    which is a single number rather than a Series.
+    """
+    df = pd.DataFrame(
+        {
+            "nation": ["US", "US", "UK"],
+            "gender": ["boy", "girl", "boy"],
+            "SUM(num)": [1, 3, 4],
+        }
+    )
+
+    result = pivot_table_v2(
+        df,
+        {
+            "groupbyRows": ["nation"],
+            "groupbyColumns": ["gender"],
+            "metrics": ["SUM(num)"],
+            "aggregateFunction": aggregate_function,
+        },
+    )
+
+    assert result.loc[("US",), ("SUM(num)", "boy")] == (
+        "0.125" if aggregate_function.startswith("Sum") else "0.3333"
+    )

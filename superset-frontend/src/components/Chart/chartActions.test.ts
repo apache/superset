@@ -679,6 +679,56 @@ test('dispatches CHART_UPDATE_FAILED with a parsed error when the pre-cache prob
   );
 });
 
+test('shows the time range limit error of the re-sent request after a task fails on the limits', async () => {
+  await runChartActionTest(
+    async () => {
+      const limitError = {
+        error_type: 'TIME_RANGE_LIMIT_ERROR',
+        message: "Range can't be longer than 7 days. This one is 30 days.",
+        level: 'error',
+        extra: { reason_code: 'MAX_SPAN_EXCEEDED', rule: 'max_span' },
+      };
+      fetchMock.removeRoute(MOCK_URL);
+      let calls = 0;
+      fetchMock.post(
+        `glob:*${MOCK_URL}*`,
+        () => {
+          calls += 1;
+          return calls === 1
+            ? { status: 202, body: { task_ids: ['task-1'] } }
+            : { status: 400, body: { errors: [limitError] } };
+        },
+        { name: MOCK_URL },
+      );
+      waitForAsyncDataStub.mockImplementation(
+        (_job: unknown, refetch: () => Promise<unknown>) => refetch(),
+      );
+
+      const actionThunk = actions.postChartFormData(
+        { viz_type: 'my_viz' } as QueryFormData,
+        false,
+        undefined,
+        undefined,
+      );
+      await actionThunk(
+        dispatch as unknown as actions.ChartThunkDispatch,
+        mockGetState as unknown as () => actions.RootState,
+        undefined,
+      );
+
+      expect(calls).toBe(2);
+      const updateFailedAction = dispatch.mock.calls.find(
+        ([action]) => action?.type === actions.CHART_UPDATE_FAILED,
+      )?.[0];
+      expect(updateFailedAction).toBeDefined();
+      expect(updateFailedAction.queriesResponse[0].errors).toEqual([
+        limitError,
+      ]);
+    },
+    { v1: true, asyncQuery: true },
+  );
+});
+
 test('rejects rather than treating a repeat 202 body as chart data', async () => {
   await runChartActionTest(
     async () => {
@@ -1029,3 +1079,68 @@ test('redirectSQLLab shows a toast instead of opening SQL Lab when the response 
     { v1: true },
   );
 });
+
+test.each([
+  ['a signed-in user', { userId: 1 }, true],
+  // Guests and anonymous viewers have no user id to register a run under.
+  ['a viewer without a user id', { username: 'guest_user' }, false],
+  ['no user in state', undefined, false],
+])(
+  'exploreJSON on a dashboard sends a stoppable client_id only when the backend can use it: %s',
+  async (_, user, sendsClientId) => {
+    setupChartActionTest();
+    buildV1ChartDataPayloadStub.mockRestore();
+    mockedGetChartBuildQueryRegistry.mockImplementation(
+      () =>
+        ({ get: () => () => ({ queries: [] }) }) as unknown as ReturnType<
+          typeof getChartBuildQueryRegistry
+        >,
+    );
+    const postSpy = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+      response: { status: 200 },
+      json: { result: [] },
+    } as unknown as Awaited<ReturnType<typeof SupersetClient.post>>);
+    postSpy.mockClear();
+    try {
+      const dispatchMock = jest.fn();
+      const state = {
+        charts: {},
+        common: { conf: { SUPERSET_WEBSERVER_TIMEOUT: 60 } },
+        user,
+      };
+      await actions.exploreJSON(
+        {
+          slice_id: 9,
+          datasource: 'table__1',
+          viz_type: 'my_viz',
+        } as unknown as QueryFormData,
+        false,
+        undefined,
+        9,
+        3,
+      )(
+        dispatchMock as unknown as actions.ChartThunkDispatch,
+        (() => state) as unknown as () => actions.RootState,
+        undefined,
+      );
+
+      expect(postSpy).toHaveBeenCalledTimes(1);
+      const [[{ url, body }]] = postSpy.mock.calls;
+      expect(url).toContain('dashboard_id=3');
+      const { client_id: clientId } = JSON.parse(body as string);
+      // The same id has to be in state, where leaving the dashboard reads it.
+      const started = dispatchMock.mock.calls
+        .map(([action]) => action)
+        .find(action => action?.type === actions.CHART_UPDATE_STARTED);
+      expect(started.latestQueryId).toBe(clientId);
+      if (sendsClientId) {
+        expect(clientId).toEqual(expect.any(String));
+      } else {
+        expect(clientId).toBeUndefined();
+      }
+    } finally {
+      postSpy.mockRestore();
+      teardownChartActionTest();
+    }
+  },
+);

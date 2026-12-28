@@ -24,8 +24,9 @@ import os
 import re
 import traceback
 import unicodedata
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, cast
+from typing import Any, cast
 from urllib.parse import quote, SplitResult, urlsplit
 
 from flask import (
@@ -46,7 +47,7 @@ from flask_appbuilder.security.sqla.models import User
 from flask_babel import get_locale, gettext as __
 from flask_jwt_extended.exceptions import NoAuthorizationError
 from flask_wtf.form import FlaskForm
-from sqlalchemy import and_, or_
+from sqlalchemy import or_
 from sqlalchemy.orm import Query
 from wtforms.fields.core import Field, UnboundField
 
@@ -78,7 +79,10 @@ from superset.themes.utils import (
 from superset.translations.utils import get_language_pack_version
 from superset.utils import core as utils, json
 from superset.utils.file import sanitize_title
-from superset.utils.filters import get_dataset_access_filters
+from superset.utils.filters import (
+    get_dataset_access_filters,
+    get_dataset_editors_clause,
+)
 from superset.utils.version import get_version_metadata, visible_version_metadata
 from superset.views.error_handling import json_error_response
 from superset.websocket.permissions import can_access_realtime_notifications
@@ -726,7 +730,6 @@ def cached_common_bootstrap_data(  # pylint: disable=unused-argument
     }
 
     bootstrap_data.update(app.config["COMMON_BOOTSTRAP_OVERRIDES_FUNC"](bootstrap_data))
-    bootstrap_data.update(get_theme_bootstrap_data())
 
     return bootstrap_data
 
@@ -745,6 +748,11 @@ def common_bootstrap_payload(gate_realtime: bool = True) -> dict[str, Any]:
     # Convert locale to string for proper cache key hashing
     locale_str = str(locale) if locale else None
     payload = dict(cached_common_bootstrap_data(utils.get_user_id(), locale_str))
+    # Resolved outside the memoized payload: the themes come from config values
+    # that a deployment may compute per request (``get_config_value`` calls a
+    # callable), and the cache key is only the user and the locale, so a cached
+    # slice can be the one built for a different request.
+    payload.update(get_theme_bootstrap_data())
     frontend_config = payload.get("conf")
     if (
         gate_realtime
@@ -1022,27 +1030,11 @@ class DatasourceFilter(BaseFilter):  # pylint: disable=too-few-public-methods
             models.Database.id == self.model.database_id,
         )
         access_filter = get_dataset_access_filters(self.model)
-        # Editors keep sight of their own soft-deleted rows regardless of
-        # datasource grants: ``raise_for_access`` counts editorship as
-        # datasource access, and the restore audience is editors/admins.
-        # The leg is inert for live rows (``deleted_at IS NULL`` fails it)
-        # and only ever matters when a deleted-state rison filter has opted
-        # the request in to seeing soft-deleted rows — without that session
-        # bypass, no soft-deleted row reaches this query at all.
-        deleted_at = getattr(self.model, "deleted_at", None)
-        editors = getattr(self.model, "editors", None)
-        user_id = utils.get_user_id()
-        if deleted_at is not None and editors is not None and user_id:
-            from superset.subjects.models import Subject  # noqa: PLC0415
-            from superset.subjects.utils import (  # noqa: PLC0415
-                get_user_subject_ids_subquery,
-            )
-
-            editable_trash = and_(
-                deleted_at.is_not(None),
-                editors.any(Subject.id.in_(get_user_subject_ids_subquery(user_id))),
-            )
-            return query.filter(or_(access_filter, editable_trash))
+        # The editors leg covers live rows and, when a deleted-state rison
+        # filter has opted the request in to seeing soft-deleted rows, the
+        # editor's own trash (the restore audience is editors/admins).
+        if (edited := get_dataset_editors_clause(self.model)) is not None:
+            return query.filter(or_(access_filter, edited))
         return query.filter(access_filter)
 
 

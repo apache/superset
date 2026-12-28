@@ -586,6 +586,34 @@ def test_resample_linear():
     )
 
 
+def test_resample_linear_does_not_extrapolate_beyond_series_ends():
+    # "early" stops reporting after Jan 2 and "late" only starts on Jan 4.
+    # Linear interpolation should fill gaps between known points, not extend
+    # a series past its last (or before its first) value -- that flat
+    # extension is what the separate "ffill" method is for.
+    df = pd.DataFrame(
+        index=pd.to_datetime(
+            ["2019-01-01", "2019-01-02", "2019-01-03", "2019-01-04", "2019-01-05"]
+        ),
+        data={
+            "early": [10.0, 20.0, np.nan, np.nan, np.nan],
+            "gap": [10.0, np.nan, 30.0, np.nan, 50.0],
+            "late": [np.nan, np.nan, np.nan, 40.0, 50.0],
+        },
+    )
+    post_df = pp.resample(df=df, rule="1D", method="linear")
+    assert post_df.equals(
+        pd.DataFrame(
+            index=df.index,
+            data={
+                "early": [10.0, 20.0, np.nan, np.nan, np.nan],
+                "gap": [10.0, 20.0, 30.0, 40.0, 50.0],
+                "late": [np.nan, np.nan, np.nan, 40.0, 50.0],
+            },
+        )
+    )
+
+
 # a handful of points spread over a few hours / a few years, so minute, hour,
 # month, quarter and year bins all stay well under MAX_RESAMPLE_ROWS
 _intraday_df = pd.DataFrame(
@@ -728,3 +756,230 @@ def test_normalize_resample_rule_long_rule_is_linear(
     start = time.perf_counter()
     assert normalize_resample_rule(rule) == rule
     assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize(
+    "rule, start, end, expected_dates",
+    [
+        # Legacy aliases offered directly in the Resample control panel
+        ("1M", "2024-01-01", "2024-02-01", ["2024-01-31"]),
+        (
+            "1M",
+            "2024-01-01",
+            "2025-01-01",
+            pd.date_range("2024-01-01", "2024-12-31", freq="ME")
+            .strftime("%Y-%m-%d")
+            .tolist(),
+        ),
+        (
+            "1Q",
+            "2024-01-01",
+            "2025-01-01",
+            ["2024-03-31", "2024-06-30", "2024-09-30", "2024-12-31"],
+        ),
+        ("1A", "2024-01-01", "2025-01-01", ["2024-12-31"]),
+        ("1Y", "2024-01-01", "2025-01-01", ["2024-12-31"]),
+        # Modern right-closed rules, including anchored and multiplied variants
+        ("1ME", "2024-01-01", "2024-02-01", ["2024-01-31"]),
+        (
+            "1QE",
+            "2024-01-01",
+            "2025-01-01",
+            ["2024-03-31", "2024-06-30", "2024-09-30", "2024-12-31"],
+        ),
+        ("1QE-MAR", "2024-01-01", "2024-04-01", ["2024-03-31"]),
+        ("1YE", "2024-01-01", "2025-01-01", ["2024-12-31"]),
+        ("1YE-JUN", "2024-01-01", "2025-07-01", ["2024-06-30", "2025-06-30"]),
+        ("1W", "2024-01-01", "2024-01-08", ["2024-01-07"]),
+        ("1W-SUN", "2024-01-01", "2024-01-08", ["2024-01-07"]),
+        ("1W-MON", "2024-01-02", "2024-01-09", ["2024-01-08"]),
+        ("1W-FRI", "2024-01-01", "2024-01-06", ["2024-01-05"]),
+        ("2ME", "2024-01-01", "2024-04-01", ["2024-01-31", "2024-03-31"]),
+        # Business period-end rules on weekday and weekend period endings
+        ("1BME", "2024-01-01", "2024-02-01", ["2024-01-31"]),
+        ("1BME", "2024-06-01", "2024-07-01", ["2024-06-28"]),
+        ("1BME", "2025-01-01", "2025-02-02", ["2025-01-31", "2025-02-28"]),
+        ("1BQE", "2024-04-01", "2024-07-01", ["2024-06-28"]),
+        ("1BYE", "2023-01-01", "2024-01-01", ["2023-12-29"]),
+        # Mid-period / non-midnight upper bounds still include the final partial period
+        ("1ME", "2024-01-01", "2024-02-15", ["2024-01-31", "2024-02-29"]),
+        ("1ME", "2024-01-01", "2024-02-01 00:00:01", ["2024-01-31", "2024-02-29"]),
+        ("1BME", "2024-06-01", "2024-07-02", ["2024-06-28", "2024-07-31"]),
+        # Left-closed rules stay unchanged
+        ("1MS", "2024-01-01", "2024-02-01", ["2024-01-01"]),
+        (
+            "1QS",
+            "2024-01-01",
+            "2025-01-01",
+            ["2024-01-01", "2024-04-01", "2024-07-01", "2024-10-01"],
+        ),
+        ("1YS", "2024-01-01", "2025-01-01", ["2024-01-01"]),
+    ],
+)
+def test_resample_time_range_end_no_extra_bucket_for_right_closed_rules(
+    rule: str,
+    start: str,
+    end: str,
+    expected_dates: list[str],
+) -> None:
+    """
+    Exclusive ``time_range_end`` must not spill past the midnight bin edge of
+    right-closed end-anchored rules (``ME``, ``QE``, ``YE``, ``W``, ``BME``,
+    ``BQE``, ``BYE``) into a phantom trailing period.
+    """
+    df = pd.DataFrame({"y": [10.0]}, index=pd.DatetimeIndex([start]))
+    post_df = pp.resample(
+        df=df,
+        rule=rule,
+        method="sum",
+        time_range_start=start,
+        time_range_end=end,
+    )
+    assert post_df.index.strftime("%Y-%m-%d").tolist() == expected_dates
+
+
+@pytest.mark.parametrize(
+    "method, fill_value, expected_values",
+    [
+        ("sum", None, [10.0]),
+        ("ffill", None, [10.0]),
+        ("asfreq", 0, [0.0]),
+    ],
+)
+def test_resample_right_closed_end_boundary_all_fill_methods(
+    method: str,
+    fill_value: int | None,
+    expected_values: list[float],
+) -> None:
+    df = pd.DataFrame({"y": [10.0]}, index=pd.DatetimeIndex(["2024-01-01"]))
+    post_df = pp.resample(
+        df=df,
+        rule="1M",
+        method=method,
+        fill_value=fill_value,
+        time_range_start="2024-01-01",
+        time_range_end="2024-02-01",
+    )
+    assert post_df.index.strftime("%Y-%m-%d").tolist() == ["2024-01-31"]
+    assert post_df["y"].tolist() == expected_values
+
+
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+def test_resample_right_closed_end_boundary_across_resolutions(unit: str) -> None:
+    df = pd.DataFrame(
+        {"y": [10.0]},
+        index=pd.DatetimeIndex(["2024-01-01"], dtype=f"datetime64[{unit}]"),
+    )
+    post_df = pp.resample(
+        df=df,
+        rule="1ME",
+        method="sum",
+        time_range_start="2024-01-01",
+        time_range_end="2024-02-01",
+    )
+    assert post_df.index.strftime("%Y-%m-%d").tolist() == ["2024-01-31"]
+
+
+@pytest.mark.parametrize("tz", ["UTC", "America/New_York"])
+def test_resample_right_closed_end_boundary_tz_aware(tz: str) -> None:
+    df = pd.DataFrame(
+        {"y": [10.0]},
+        index=pd.DatetimeIndex(["2024-06-03"], tz=tz),
+    )
+    post_df = pp.resample(
+        df=df,
+        rule="1BME",
+        method="sum",
+        time_range_start="2024-06-01",
+        time_range_end="2024-07-01",
+    )
+    assert post_df.index.strftime("%Y-%m-%d").tolist() == ["2024-06-28"]
+    assert str(post_df.index.tz) == tz
+
+
+@pytest.mark.parametrize(
+    "rule, start, end, expected_dates",
+    [
+        ("1ME", "2024-01-01", "2024-02-01", ["2024-01-31"]),
+        ("1ME", "2024-01-31", "2024-02-01", ["2024-01-31"]),
+        ("1BME", "2024-06-01", "2024-07-01", ["2024-06-28"]),
+    ],
+)
+def test_resample_empty_frame_right_closed_end_boundary(
+    rule: str,
+    start: str,
+    end: str,
+    expected_dates: list[str],
+) -> None:
+    empty_df = pd.DataFrame(
+        {"y": pd.Series(dtype="float64")},
+        index=pd.DatetimeIndex([], name="__timestamp"),
+    )
+    post_df = pp.resample(
+        df=empty_df,
+        rule=rule,
+        method="asfreq",
+        fill_value=0,
+        time_range_start=start,
+        time_range_end=end,
+    )
+    assert post_df.index.strftime("%Y-%m-%d").tolist() == expected_dates
+
+
+def test_pad_to_time_range_does_not_add_end_anchor_before_start() -> None:
+    module = importlib.import_module("superset.utils.pandas_postprocessing.resample")
+    empty_df = pd.DataFrame(
+        {"y": pd.Series(dtype="float64")},
+        index=pd.DatetimeIndex([], name="__timestamp"),
+    )
+    padded = module._pad_to_time_range(
+        empty_df,
+        pd.Timestamp("2024-06-29"),
+        pd.Timestamp("2024-07-01"),
+        "1BME",
+    )
+    assert padded.index.tolist() == [pd.Timestamp("2024-06-29")]
+
+
+def test_resample_ffill_misaligned_fixed_step_and_multiple_rows() -> None:
+    df = pd.DataFrame(
+        {"y": [10.0, 20.0]},
+        index=pd.DatetimeIndex(["2024-01-01", "2024-01-15"]),
+    )
+    monthly = pp.resample(
+        df=df,
+        rule="1M",
+        method="ffill",
+        time_range_start="2024-01-01",
+        time_range_end="2024-02-01",
+    )
+    assert monthly.index.strftime("%Y-%m-%d").tolist() == ["2024-01-31"]
+    assert monthly["y"].tolist() == [20.0]
+
+    misaligned = pd.DataFrame({"y": [10.0]}, index=pd.DatetimeIndex(["2024-01-03"]))
+    weekly = pp.resample(
+        df=misaligned,
+        rule="7D",
+        method="ffill",
+        time_range_start="2024-01-01",
+        time_range_end="2024-01-16",
+    )
+    assert weekly.index.strftime("%Y-%m-%d").tolist() == [
+        "2024-01-01",
+        "2024-01-08",
+        "2024-01-15",
+    ]
+    assert pd.isna(weekly["y"].iloc[0])
+    assert weekly["y"].iloc[1:].tolist() == [10.0, 10.0]
+
+
+def test_resample_invalid_rule_with_time_range_end_raises() -> None:
+    df = pd.DataFrame({"y": [10.0]}, index=pd.DatetimeIndex(["2024-01-01"]))
+    with pytest.raises(InvalidPostProcessingError, match="Invalid resample rule"):
+        pp.resample(
+            df=df,
+            rule="not_a_rule",
+            method="sum",
+            time_range_start="2024-01-01",
+            time_range_end="2024-02-01",
+        )

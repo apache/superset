@@ -15,8 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 import os
+import sqlite3
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Optional
 from unittest.mock import MagicMock, patch
 
@@ -26,6 +28,7 @@ import pytest
 from flask import current_app, g, session
 from pandas.api.types import is_datetime64_dtype
 from pytest_mock import MockerFixture
+from sqlalchemy import create_engine, event, text
 
 from superset.exceptions import QueryObjectValidationError, SupersetException
 from superset.models.sql_lab import Query
@@ -37,6 +40,7 @@ from superset.utils.core import (
     check_is_safe_zip,
     DateColumn,
     extract_dataframe_dtypes,
+    extract_display_labels,
     FilterOperator,
     generic_find_constraint_name,
     generic_find_fk_constraint_name,
@@ -49,6 +53,7 @@ from superset.utils.core import (
     get_user_agent,
     is_test,
     markdown,
+    merge_custom_form_data,
     merge_extra_filters,
     merge_extra_form_data,
     merge_request_params,
@@ -56,6 +61,7 @@ from superset.utils.core import (
     override_query_log_context,
     parse_boolean_string,
     parse_js_uri_path_item,
+    pessimistic_connection_handling,
     QueryObjectFilterClause,
     QuerySource,
     remove_extra_adhoc_filters,
@@ -1462,16 +1468,96 @@ def test_merge_extra_filters():
     assert form_data == expected
 
 
+def test_merge_custom_form_data():
+    base = {"existing": 1, "groupby": ["country"], "override": "base"}
+    new = {"groupby": ["region"], "override": "new", "added": True}
+    assert merge_custom_form_data(base, new) == {
+        "existing": 1,
+        "groupby": ["country", "region"],
+        "override": "new",
+        "added": True,
+    }
+    # inputs are not mutated
+    assert base == {"existing": 1, "groupby": ["country"], "override": "base"}
+    assert new == {"groupby": ["region"], "override": "new", "added": True}
+    assert merge_custom_form_data({}, {}) == {}
+
+
+def test_merge_extra_form_data_append_keys():
+    form_data = {
+        "viz_type": "table",
+        "custom_form_data": {"existing": 1, "groupby": ["country"]},
+        "interactive_groupby": ["country"],
+        "extra_form_data": {
+            "custom_form_data": {"groupby": ["region"]},
+            "interactive_groupby": ["region"],
+            "interactive_highlight": ["region"],
+            "interactive_drilldown": ["city"],
+            "time_range": "Last 7 days",
+        },
+    }
+    merge_extra_form_data(form_data)
+    assert form_data["custom_form_data"] == {
+        "existing": 1,
+        "groupby": ["country", "region"],
+    }
+    assert form_data["interactive_groupby"] == ["country", "region"]
+    assert form_data["interactive_highlight"] == ["region"]
+    assert form_data["interactive_drilldown"] == ["city"]
+    assert form_data["time_range"] == "Last 7 days"
+    assert "extra_form_data" not in form_data
+    assert "key" not in form_data
+
+
 def test_merge_extra_filters_ignores_empty_filters():
     form_data = {
         "extra_filters": [
             {"col": "a", "op": "in", "val": ""},
             {"col": "B", "op": "==", "val": []},
+            {"col": "c", "op": "==", "val": None},
         ]
     }
     expected = {"adhoc_filters": [], "applied_time_extras": {}}
     merge_extra_filters(form_data)
     assert form_data == expected
+
+
+@pytest.mark.parametrize("val", [0, False, 0.0])
+def test_merge_extra_filters_keeps_falsy_values(val: Any) -> None:
+    # 0/False are real filter values (e.g. a cross-filter on a zero or
+    # boolean column), not empty selections, so they must reach the query.
+    form_data = {"extra_filters": [{"col": "amount", "op": "==", "val": val}]}
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == 1
+    adhoc_filter = form_data["adhoc_filters"][0]
+    assert adhoc_filter["subject"] == "amount"
+    assert adhoc_filter["operator"] == "=="
+    assert adhoc_filter["comparator"] == val
+    assert type(adhoc_filter["comparator"]) is type(val)
+    assert adhoc_filter["isExtra"] is True
+
+
+@pytest.mark.parametrize(
+    "existing,extra,expected_count",
+    [(0, 0, 1), (False, False, 1), (1, 0, 2), (True, False, 2)],
+)
+def test_merge_extra_filters_dedupes_falsy_values(
+    existing: Any, extra: Any, expected_count: int
+) -> None:
+    form_data = {
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "comparator": existing,
+                "expressionType": "SIMPLE",
+                "operator": "==",
+                "subject": "amount",
+            }
+        ],
+        "extra_filters": [{"col": "amount", "op": "==", "val": extra}],
+    }
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == expected_count
 
 
 def test_merge_extra_filters_ignores_nones():
@@ -2485,3 +2571,98 @@ def test_extract_dataframe_dtypes_with_duplicate_columns() -> None:
     df = pd.DataFrame([[1, 2, 3]], columns=["a", "b", "a"])
     result = extract_dataframe_dtypes(df)
     assert len(result) == 3
+
+
+def _display_labels_datasource(
+    columns: list[Any], metrics: list[Any] | None = None
+) -> MagicMock:
+    datasource = MagicMock()
+    datasource.columns = columns
+    datasource.metrics = metrics or []
+    return datasource
+
+
+def test_extract_display_labels_accepts_dict_column_metadata() -> None:
+    """Dict-shaped column metadata resolves to its verbose name without raising."""
+    datasource = _display_labels_datasource(
+        [
+            {"column_name": "revenue", "verbose_name": "Revenue"},
+            {"column_name": "region", "is_dttm": False},
+            {"is_dttm": False},
+        ]
+    )
+    assert extract_display_labels(
+        {"revenue": ["revenue"], "region": ["region"]},
+        ["revenue", "region"],
+        datasource,
+    ) == ["Revenue", "region"]
+
+
+def test_extract_display_labels_uses_orm_column_verbose_name() -> None:
+    """ORM-style columns resolve to verbose_name, falling back to column_name."""
+    datasource = _display_labels_datasource(
+        [
+            MagicMock(column_name="revenue", verbose_name="Revenue"),
+            MagicMock(column_name="region", verbose_name=None),
+        ]
+    )
+    assert extract_display_labels({}, ["revenue", "region", "other"], datasource) == [
+        "Revenue",
+        "region",
+        "other",
+    ]
+
+
+def test_extract_display_labels_does_not_leak_alias_onto_raw_column() -> None:
+    """An adhoc alias of a column does not relabel the raw column itself."""
+    datasource = _display_labels_datasource(
+        [MagicMock(column_name="revenue", verbose_name="Revenue")]
+    )
+    label_map = {"revenue": ["revenue"], "Revenue copy": ["revenue"]}
+    assert extract_display_labels(
+        label_map, ["revenue", "Revenue copy"], datasource
+    ) == ["Revenue", "Revenue copy"]
+
+
+def test_extract_display_labels_handles_missing_label_map() -> None:
+    """A payload without a label map still yields one label per column."""
+    assert extract_display_labels({}, ["a", "b"]) == ["a", "b"]
+    assert extract_display_labels({}, []) == []
+
+
+def test_extract_display_labels_uses_saved_metric_verbose_name() -> None:
+    """Saved metrics resolve to their verbose name, as dicts or objects."""
+    datasource = _display_labels_datasource(
+        [],
+        [
+            {"metric_name": "sum__num", "verbose_name": "Yearly Total"},
+            MagicMock(metric_name="count", verbose_name="Row Count"),
+        ],
+    )
+    assert extract_display_labels(
+        {"sum__num": ["sum__num"], "count": ["count"]},
+        ["sum__num", "count"],
+        datasource,
+    ) == ["Yearly Total", "Row Count"]
+
+
+def test_pessimistic_connection_handling_replaces_dropped_connection(
+    tmp_path: Path,
+) -> None:
+    """A pooled connection the database has dropped is replaced on checkout."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'metadata.db'}")
+    pessimistic_connection_handling(engine)
+
+    with engine.connect() as connection:
+        dropped = connection.connection.driver_connection
+
+    # like a real dropped connection, it only fails once a statement is sent
+    @event.listens_for(engine, "do_execute")
+    def fail_on_dropped_connection(cursor: sqlite3.Cursor, *args: Any) -> None:
+        if cursor.connection is dropped:
+            raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+
+    with engine.connect() as connection:
+        assert connection.connection.driver_connection is not dropped
+        assert not connection.in_transaction()
+        assert connection.scalar(text("SELECT 1")) == 1
