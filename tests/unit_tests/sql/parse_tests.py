@@ -8357,6 +8357,74 @@ def test_rls_predicate_unplaceable_table(sql: str, engine: str, message: str) ->
 
 
 @pytest.mark.parametrize(
+    "sql, engine",
+    [
+        pytest.param("COPY a TO STDOUT", "postgresql", id="copy-table-to"),
+        pytest.param("COPY a (x, y) TO STDOUT", "postgresql", id="copy-columns-to"),
+        pytest.param("COPY a TO 'out.csv'", "duckdb", id="copy-table-to-file"),
+        pytest.param(
+            "UNLOAD ('SELECT * FROM a WHERE s = ''v''') TO 's3://b/p' IAM_ROLE 'r'",
+            "redshift",
+            id="unload-query",
+        ),
+        pytest.param(
+            "unload ('select * from b join a on a.x = b.x') to 's3://b/p'",
+            "redshift",
+            id="unload-query-join",
+        ),
+    ],
+)
+@pytest.mark.parametrize("method", [RLSMethod.AS_PREDICATE, RLSMethod.AS_SUBQUERY])
+def test_rls_opaque_read_with_rule(sql: str, engine: str, method: RLSMethod) -> None:
+    """
+    A table read with no query around it, which no predicate can be attached
+    to, is reported and refused when it has a rule.
+    """
+    statement = SQLStatement(sql, engine)
+    assert Table("a") in statement.opaque_reads
+    with pytest.raises(ValueError, match="no query to filter"):
+        statement.apply_rls(None, None, {Table("a"): [parse_one("r = 1")]}, method)
+
+
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        pytest.param("COPY a TO STDOUT", "postgresql", id="copy-table-to"),
+        pytest.param("COPY a FROM STDIN", "postgresql", id="copy-table-from"),
+        pytest.param(
+            "UNLOAD ('SELECT * FROM a') TO 's3://b/p' IAM_ROLE 'r'",
+            "redshift",
+            id="unload-query",
+        ),
+    ],
+)
+def test_rls_opaque_read_without_rule(sql: str, engine: str) -> None:
+    """
+    A statement whose tables carry no rule runs as written.
+    """
+    statement = SQLStatement(sql, engine)
+    assert not statement.apply_rls(
+        None,
+        None,
+        {Table("other"): [parse_one("r = 1")]},
+        RLSMethod.AS_PREDICATE,
+    )
+    assert SQLStatement(sql, engine).format() == statement.format()
+
+
+def test_rls_opaque_reads_of_other_statements() -> None:
+    """
+    Tables read inside a query, or written by ``COPY ... FROM``, are not opaque.
+    """
+    assert SQLStatement("SELECT * FROM a", "postgresql").opaque_reads == set()
+    assert SQLStatement("COPY a FROM STDIN", "postgresql").opaque_reads == set()
+    assert (
+        SQLStatement("COPY (SELECT * FROM a) TO STDOUT", "postgresql").opaque_reads
+        == set()
+    )
+
+
+@pytest.mark.parametrize(
     "sql, table, expected",
     [
         (

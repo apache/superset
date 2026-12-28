@@ -37,6 +37,7 @@ from superset.app import SupersetApp
 from superset.common.db_query_status import QueryStatus
 from superset.db_engine_specs import BaseEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
+from superset.db_engine_specs.redshift import RedshiftEngineSpec
 from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
 from superset.errors import ErrorLevel, SupersetErrorType
 from superset.exceptions import OAuth2Error, SupersetErrorException
@@ -2605,6 +2606,46 @@ def test_apply_rls_values_rows(
 
     assert apply_rls(database, "examples", "public", parsed_statement)
     assert _on_one_line(parsed_statement) == expected
+
+
+@pytest.mark.parametrize(
+    "sql, engine_spec",
+    [
+        pytest.param("COPY t1 TO STDOUT", PostgresEngineSpec, id="copy-to"),
+        pytest.param(
+            "UNLOAD ('SELECT * FROM t1') TO 's3://b/p' IAM_ROLE 'r'",
+            RedshiftEngineSpec,
+            id="unload",
+        ),
+    ],
+)
+def test_apply_rls_opaque_read(
+    mocker: MockerFixture, sql: str, engine_spec: type[BaseEngineSpec]
+) -> None:
+    """
+    Test that ``apply_rls`` looks up the rules of a table read with no query
+    around it, and refuses the statement when it has one instead of running it
+    as written.
+    """
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = "examples"
+    database.db_engine_spec = engine_spec
+    rules = {"t1": ["c1 = 1"]}
+    get_predicates_for_table = mocker.patch(
+        "superset.utils.rls.get_predicates_for_table",
+        side_effect=lambda table, *args, **kwargs: rules.get(table.table, []),
+    )
+
+    parsed_statement = SQLStatement(sql, engine_spec.engine)
+
+    with pytest.raises(ValueError, match="no query to filter"):
+        apply_rls(database, "examples", "public", parsed_statement)
+    assert get_predicates_for_table.call_args.args[0] == Table(
+        "t1", "public", "examples"
+    )
+
+    rules.clear()
+    assert not apply_rls(database, "examples", "public", parsed_statement)
 
 
 def test_apply_rls_values_rows_excluded_dataset(mocker: MockerFixture) -> None:

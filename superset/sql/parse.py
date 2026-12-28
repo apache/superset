@@ -1243,6 +1243,16 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
         """
         raise NotImplementedError()
 
+    @property
+    def opaque_reads(self) -> set[Table]:
+        """
+        The tables the statement reads rows from with no query around the read.
+
+        These are not in ``tables`` and no predicate can be attached to them, so
+        ``apply_rls`` refuses the statement when one of them has a rule.
+        """
+        return set()
+
     def __str__(self) -> str:
         return self.format()
 
@@ -2570,6 +2580,51 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         parsed = self._parsed
         return parsed.name.upper() if isinstance(parsed, exp.Command) else None
+
+    def _opaque_read_nodes(self) -> list[exp.Table]:
+        """
+        Return the table nodes read with no query around the read.
+
+        That is the table of ``COPY <table> [(columns)] TO ...`` and the tables
+        read by the query ``UNLOAD ('<query>') TO ...`` keeps as a string literal,
+        parsed on its own (nothing is found when it doesn't parse). These nodes are
+        not part of the statement's tree, so they must not be rewritten.
+        """
+        parsed = self._parsed
+        if isinstance(parsed, exp.Copy) and parsed.args.get("kind") is False:
+            target = parsed.this
+            if isinstance(target, exp.Schema):
+                target = target.this
+            return [target] if isinstance(target, exp.Table) else []
+
+        if self._command_head() == "UNLOAD" and isinstance(
+            body := parsed.expression, exp.Literal
+        ):
+            try:
+                tokens = Dialect.get_or_raise(self._dialect).tokenize(body.name)
+                if (
+                    len(tokens) < 2
+                    or tokens[0].token_type != TokenType.L_PAREN
+                    or tokens[1].token_type != TokenType.STRING
+                ):
+                    return []
+                query = sqlglot.parse_one(tokens[1].text, dialect=self._dialect)
+            except Exception:  # pylint: disable=broad-except
+                return []
+            return _find_table_sources(
+                query,
+                self._dialect,
+                self.engine in CTE_FORWARD_REFERENCE_ENGINES,
+            )
+
+        return []
+
+    @property
+    def opaque_reads(self) -> set[Table]:
+        return {
+            Table(node.name, node.db or None, node.catalog or None)
+            for node in self._opaque_read_nodes()
+        }
 
     @cached_property
     def _nested_body_text(self) -> str | None:
@@ -4642,6 +4697,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 catalog, schema, subquery_predicates, catalog_schemas
             )
             subquery_scopes = _find_subquery_scopes(scopes)
+        self._check_opaque_reads(transformer, subquery_transformer)
 
         # Rewrite the real table reads -- the same set ``extract_tables_from_statement``
         # authorizes -- so the filtered set equals the authorized set. (A CTE reference
@@ -4675,6 +4731,22 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 node.replace(replacement)
 
         return applied
+
+    def _check_opaque_reads(self, *transformers: RLSTransformer) -> None:
+        """
+        Refuse a rule on a table read with no clause a predicate can go in.
+
+        ``COPY <table> TO`` and ``UNLOAD ('<query>')`` read rows with nothing to
+        attach a predicate to (the ``UNLOAD`` query is a string literal), so a rule
+        on one of those tables is an error rather than a read left without it. No
+        enclosing query constrains such a read, so the sub-query rules count too.
+        """
+        for node in self._opaque_read_nodes():
+            if any(t.get_predicate(node) is not None for t in transformers):
+                raise ValueError(
+                    "Cannot apply a predicate to a table read by a statement "
+                    "with no query to filter"
+                )
 
 
 class KQLSplitState(enum.Enum):

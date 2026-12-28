@@ -460,7 +460,7 @@ def unqualified_tables(statements: Iterable[BaseSQLStatement[Any]]) -> set[Table
     return {
         Table(table.table, catalog=table.catalog)
         for statement in statements
-        for table in statement.tables
+        for table in (*statement.tables, *statement.opaque_reads)
         if not table.schema
     }
 
@@ -588,7 +588,10 @@ def get_rls_predicates(
         predicates: dict[Table, list[str]] = {}
         # In a fixed order, as ``tables`` is a set whose order varies with the
         # process, so what a key ends up with doesn't.
-        for table in sorted(parsed_statement.tables, key=str):
+        # A table read with no query around it can't carry a rule, but is looked
+        # up so ``apply_rls`` can refuse the statement when it has one.
+        tables = {*parsed_statement.tables, *parsed_statement.opaque_reads}
+        for table in sorted(tables, key=str):
             key = rls_key(table, catalog, schema, catalog_schemas)
             # Tables sharing a key (a search path of several schemas keys its
             # tables without one, as does an unknown schema of a catalog) share
