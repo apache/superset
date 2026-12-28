@@ -2533,6 +2533,7 @@ def test_get_df_payload_invalidates_cache_missing_applied_filter_columns():
     class MockCache:
         def __init__(self):
             self.is_loaded = True
+            self.consumed_time_grains: set[str] | None = None
             self.applied_filter_columns = []  # Empty = missing
             self.df = pd.DataFrame()
             self.query = ""

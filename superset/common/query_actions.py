@@ -87,6 +87,7 @@ def _filter_status(
     query_obj: QueryObject,
     applied_filter_columns: list[Any],
     rejected_filter_columns: list[Any],
+    consumed_time_grains: set[str] | None = None,
 ) -> dict[str, Any]:
     """Describe which of the query's filters reached the generated SQL.
 
@@ -103,15 +104,18 @@ def _filter_status(
             and col.get("columnType") == "BASE_AXIS"
             and col.get("timeGrain") == grain
         ]
-        # BASE_AXIS.timeGrain is only consumed for temporal expressions. A
-        # categorical metadata column remains categorical even when another
-        # column in the dataset is temporal. Unknown SQL expressions retain
-        # the engine's type-probe behavior rather than being guessed here.
-        categorical_axes = axes and all(
-            (column := columns_by_name.get(col.get("sqlExpression", "").strip()))
-            is not None
-            and not getattr(column, "is_temporal", column.is_dttm)
-            for col in axes
+        # Trust the compiler's consumption evidence for custom SQL expressions.
+        # Older cache entries have no carrier: metadata can confirm physical
+        # axes, but unknown expressions must remain unconfirmed.
+        axis_grain_is_effective = (
+            grain in consumed_time_grains
+            if consumed_time_grains is not None
+            else any(
+                (column := columns_by_name.get(col.get("sqlExpression", "").strip()))
+                is not None
+                and getattr(column, "is_temporal", column.is_dttm)
+                for col in axes
+            )
         )
         legacy_grain_is_effective = (
             query_obj.extras.get("time_grain_sqla") == grain
@@ -126,7 +130,7 @@ def _filter_status(
                 )
             )
         )
-        if categorical_axes and not legacy_grain_is_effective:
+        if axes and not axis_grain_is_effective and not legacy_grain_is_effective:
             applied_time_extras = dict(applied_time_extras)
             applied_time_extras.pop("__time_grain")
     applied_time_columns, rejected_time_columns = get_time_filter_status(
@@ -177,6 +181,7 @@ def _get_query(
                     query_obj,
                     extended.applied_filter_columns,
                     extended.rejected_filter_columns,
+                    extended.consumed_time_grains,
                 )
             )
         else:
@@ -325,6 +330,7 @@ def _materialize_full_payload(
             query_obj,
             applied_filter_columns,
             rejected_filter_columns,
+            payload.pop("consumed_time_grains", None),
         )
     )
 

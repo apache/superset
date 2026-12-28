@@ -2824,6 +2824,7 @@ class SqlaTable(
         template_processor: BaseTemplateProcessor | None = None,
         apply_dataset_offset: bool = False,
         sql_shifted_temporal_labels: set[str] | None = None,
+        consumed_time_grains: set[str] | None = None,
     ) -> tuple[ColumnElement, utils.GenericDataType | None]:
         """
         Turn an adhoc column into a sqlalchemy column.
@@ -2835,6 +2836,7 @@ class SqlaTable(
         :param template_processor: template_processor instance
         :param apply_dataset_offset: shift the selected axis before truncation
         :param sql_shifted_temporal_labels: labels shifted before truncation
+        :param consumed_time_grains: collector for grains applied to temporal SQL
         :returns: A tuple of (SQLAlchemy column, generic column type). The
             generic type is populated when the column type is resolved
             (either because the adhoc column matches a physical column, or
@@ -2843,6 +2845,9 @@ class SqlaTable(
             Python type (e.g. numeric casts for numeric adhoc expressions).
         :rtype: tuple[sqlalchemy.sql.ColumnElement, Optional[GenericDataType]]
         """
+        consumed_time_grains = (
+            set() if consumed_time_grains is None else consumed_time_grains
+        )
         label = utils.get_column_name(col)
         sql_expression = col["sqlExpression"]
         time_grain = col.get("timeGrain")
@@ -2930,6 +2935,7 @@ class SqlaTable(
                 )
 
         if is_dttm and has_timegrain:
+            consumed_time_grains.add(str(time_grain))
             if (
                 apply_dataset_offset
                 and self.db_engine_spec.supports_temporal_column_shift

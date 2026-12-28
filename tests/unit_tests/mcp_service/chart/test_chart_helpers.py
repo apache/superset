@@ -2619,14 +2619,15 @@ def test_time_grain_marker_requires_consuming_query_shape(
 
 @pytest.mark.parametrize("viz_type", ["waterfall", "echarts_timeseries_line"])
 @pytest.mark.parametrize("path", ["form_data", "saved_query_context"])
+@pytest.mark.parametrize("custom_sql", [False, True])
 def test_modern_axis_time_grain_override_is_applied(
-    session: Session, viz_type: str, path: str
+    session: Session, viz_type: str, path: str, custom_sql: bool
 ) -> None:
     """Strict mode accepts axis grains that change SQL and SQLite buckets."""
     import sqlite3
 
     from superset.charts.schemas import ChartDataQueryObjectSchema
-    from superset.common.query_actions import _filter_status
+    from superset.common.query_actions import _get_query
     from superset.common.query_object import QueryObject
     from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
     from superset.mcp_service.common.result_evidence import (
@@ -2634,6 +2635,7 @@ def test_modern_axis_time_grain_override_is_applied(
         strict_filter_error,
     )
     from superset.models.core import Database
+    from superset.utils.core import GenericDataType
 
     SqlaTable.metadata.create_all(session.get_bind())
     dataset = SqlaTable(
@@ -2647,7 +2649,15 @@ def test_modern_axis_time_grain_override_is_applied(
     form_data = {
         "viz_type": viz_type,
         "datasource": "7__table",
-        "x_axis": "order_date",
+        "x_axis": (
+            {
+                "expressionType": "SQL",
+                "sqlExpression": "datetime(order_date)",
+                "label": "custom_date",
+            }
+            if custom_sql
+            else "order_date"
+        ),
         "metric": "count",
         "metrics": ["count"],
         "time_grain_sqla": "P1M",
@@ -2681,8 +2691,20 @@ def test_modern_axis_time_grain_override_is_applied(
         assert query["columns"][0]["timeGrain"] == grain
         loaded = ChartDataQueryObjectSchema().load(query)
         query_object = QueryObject(datasource=dataset, **loaded)
-        sql_by_grain[grain] = dataset.get_query_str(query_object.to_dict())
-        reports_by_grain[grain] = [_filter_status(dataset, query_object, [], [])]
+        with patch.object(
+            SqlaTable,
+            "_probe_adhoc_column",
+            return_value=[
+                {
+                    "is_dttm": True,
+                    "type": "TIMESTAMP",
+                    "type_generic": GenericDataType.TEMPORAL,
+                }
+            ],
+        ):
+            report = _get_query(MagicMock(datasource=dataset), query_object, False)
+        sql_by_grain[grain] = report["query"]
+        reports_by_grain[grain] = [report]
 
     assert sql_by_grain["P1D"] != sql_by_grain["P1W"]
     with sqlite3.connect(":memory:") as connection:
@@ -2709,14 +2731,15 @@ def test_modern_axis_time_grain_override_is_applied(
 
 @pytest.mark.parametrize("viz_type", ["waterfall", "echarts_timeseries_line"])
 @pytest.mark.parametrize("path", ["form_data", "saved_query_context"])
+@pytest.mark.parametrize("custom_sql", [False, True])
 def test_categorical_axis_time_grain_override_is_unresolved(
-    session: Session, viz_type: str, path: str
+    session: Session, viz_type: str, path: str, custom_sql: bool
 ) -> None:
     """An unrelated temporal column cannot confirm a categorical axis grain."""
     import sqlite3
 
     from superset.charts.schemas import ChartDataQueryObjectSchema
-    from superset.common.query_actions import _filter_status
+    from superset.common.query_actions import _get_query
     from superset.common.query_object import QueryObject
     from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
     from superset.mcp_service.common.result_evidence import (
@@ -2724,6 +2747,7 @@ def test_categorical_axis_time_grain_override_is_unresolved(
         strict_filter_error,
     )
     from superset.models.core import Database
+    from superset.utils.core import GenericDataType
 
     SqlaTable.metadata.create_all(session.get_bind())
     dataset = SqlaTable(
@@ -2740,7 +2764,15 @@ def test_categorical_axis_time_grain_override_is_unresolved(
     form_data = {
         "viz_type": viz_type,
         "datasource": "7__table",
-        "x_axis": "region",
+        "x_axis": (
+            {
+                "expressionType": "SQL",
+                "sqlExpression": "UPPER(region)",
+                "label": "region_upper",
+            }
+            if custom_sql
+            else "region"
+        ),
         "metric": "count",
         "metrics": ["count"],
         "time_grain_sqla": "P1M",
@@ -2774,8 +2806,20 @@ def test_categorical_axis_time_grain_override_is_unresolved(
         assert query["columns"][0]["timeGrain"] == grain
         loaded = ChartDataQueryObjectSchema().load(query)
         query_object = QueryObject(datasource=dataset, **loaded)
-        sql_by_grain[grain] = dataset.get_query_str(query_object.to_dict())
-        reports_by_grain[grain] = [_filter_status(dataset, query_object, [], [])]
+        with patch.object(
+            SqlaTable,
+            "_probe_adhoc_column",
+            return_value=[
+                {
+                    "is_dttm": False,
+                    "type": "VARCHAR",
+                    "type_generic": GenericDataType.STRING,
+                }
+            ],
+        ):
+            report = _get_query(MagicMock(datasource=dataset), query_object, False)
+        sql_by_grain[grain] = report["query"]
+        reports_by_grain[grain] = [report]
 
     assert sql_by_grain["P1D"] == sql_by_grain["P1W"]
     with sqlite3.connect(":memory:") as connection:
@@ -2831,3 +2875,13 @@ def test_time_grain_marker_uses_consumed_axis_grain(
     assert query["applied_time_extras"].get("__time_grain") == (
         "P1D" if column_type == "BASE_AXIS" and axis_grain == "P1D" else None
     )
+
+
+def test_dashboard_metric_expression_describes_provider_definition() -> None:
+    """Dashboard metadata must not promise SQL for provider expressions."""
+    from superset.mcp_service.dashboard.schemas import DashboardDatasetMetric
+
+    description = DashboardDatasetMetric.model_fields["expression"].description
+    assert description is not None
+    assert "provider" in description
+    assert "may not be SQL" in description

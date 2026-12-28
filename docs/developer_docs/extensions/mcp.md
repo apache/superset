@@ -1058,6 +1058,16 @@ retry rather than treat them as an invalid choice or a partial result.
 `query_not_executed` distinguishes failures before execution from `query_failed`.
 OAuth errors return the existing database authentication guidance for the call.
 
+## Chart filter evidence
+
+Custom SQL chart axes report a time-grain override as applied only when the
+query compiler consumes that grain for a temporal expression. A categorical
+expression (for example, `UPPER(region)`) does not confirm a grain merely because
+the dataset also contains a timestamp column. This evidence survives result
+caching; older cache entries without expression evidence remain unconfirmed.
+URL previews cannot apply relative time bounds or a time-column override: these
+are reported unresolved, and `strict_filters` refuses the link.
+
 ## Saved metric display formats
 
 Dataset metadata (including paged metric discovery), `list_metrics`, and

@@ -4015,7 +4015,14 @@ class DashboardDatasetMetric(BaseModel):
 
     metric_name: str = Field(..., description="Saved metric name")
     verbose_name: str | None = Field(None, description="Verbose (display) name")
-    expression: str | None = Field(None, description="SQL expression")
+    expression: str | None = Field(
+        None,
+        description=(
+            "Definition of a saved metric: SQL for a dataset, or the provider's "
+            "own expression for a semantic view (may not be SQL); null when the "
+            "source does not expose it"
+        ),
+    )
 
 
 class DashboardDatasetDatabaseInfo(BaseModel):

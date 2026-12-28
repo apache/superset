@@ -1702,8 +1702,21 @@ class TestGetChartPreview:
             assert content.preview_url.endswith("/explore/?slice_id=42")
 
     @pytest.mark.parametrize("strict", [False, True])
+    @pytest.mark.parametrize(
+        "override,column",
+        [
+            ({"time_range": "No filter"}, "__time_range"),
+            ({"relative_start": "2025-01-01"}, "relative_start"),
+            ({"relative_end": "2025-02-01"}, "relative_end"),
+            ({"time_column": "order_date"}, "__time_col"),
+        ],
+    )
     def test_url_preview_reset_only_is_unresolved(
-        self, monkeypatch: pytest.MonkeyPatch, strict: bool
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        strict: bool,
+        override: dict[str, str],
+        column: str,
     ) -> None:
         """A slice-only link cannot remove the saved chart's restrictive range."""
         module = importlib.import_module(
@@ -1723,7 +1736,7 @@ class TestGetChartPreview:
             GetChartPreviewRequest(
                 identifier=42,
                 format="url",
-                extra_form_data={"time_range": "No filter"},
+                extra_form_data=override,
                 strict_filters=strict,
             ),
         )
@@ -1732,7 +1745,7 @@ class TestGetChartPreview:
 
         assert len(generator.filter_status) == 1
         status = generator.filter_status[0]
-        assert status.col == "__time_range"
+        assert status.col == column
         assert status.status == "unresolved"
         assert status.reason == module.URL_PREVIEW_FILTER_REASON
         if strict:

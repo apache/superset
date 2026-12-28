@@ -665,3 +665,43 @@ def test_null_guidance_provider_refusal_preserves_successful_payload(
     assert result["status"] == QueryStatus.SUCCESS
     assert result["semantic_cache_status"] == reported_cache_status
     assert result["warning"] == "Existing warning"
+
+
+@pytest.mark.parametrize(
+    "grains,applied", [(None, False), (set(), False), ({"P1D"}, True)]
+)
+def test_custom_axis_grain_data_payload_requires_compiler_evidence(
+    grains: set[str] | None, applied: bool
+) -> None:
+    """Data and old-cache payloads cannot infer SQL axis types from the dataset."""
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    datasource = SqlaTable(
+        columns=[TableColumn(column_name="order_date", is_dttm=True, type="TIMESTAMP")]
+    )
+    query = QueryObject(
+        columns=[
+            {
+                "sqlExpression": "UPPER(region)",
+                "label": "region_upper",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            }
+        ],
+        applied_time_extras={"__time_grain": "P1D"},
+    )
+    context = MagicMock(datasource=datasource, result_type=ChartDataResultType.FULL)
+    result = query_actions._materialize_full_payload(
+        context,
+        query,
+        {
+            "df": None,
+            "status": QueryStatus.FAILED,
+            "applied_filter_columns": [],
+            "rejected_filter_columns": [],
+            "consumed_time_grains": grains,
+        },
+    )
+    assert ({"column": "__time_grain"} in result["applied_filters"]) is applied
+    assert "consumed_time_grains" not in result

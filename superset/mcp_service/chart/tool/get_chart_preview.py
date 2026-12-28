@@ -374,6 +374,22 @@ class URLPreviewStrategy(PreviewFormatStrategy):
             )
             for status in chart_filter_statuses(self.request.extra_form_data, [])
         ]
+        # Relative bounds and time-column aliases are not represented by the
+        # query filter extractor, but a slice-only URL cannot carry them either.
+        self.filter_status.extend(
+            FilterStatus(
+                col=column,
+                op="==",
+                status=FILTER_UNRESOLVED,
+                reason=URL_PREVIEW_FILTER_REASON,
+            )
+            for key, column in (
+                ("relative_start", "relative_start"),
+                ("relative_end", "relative_end"),
+                ("time_column", "__time_col"),
+            )
+            if key in (self.request.extra_form_data or {})
+        )
         if self.request.strict_filters and (
             refusal := strict_filter_error(self.filter_status)
         ):
