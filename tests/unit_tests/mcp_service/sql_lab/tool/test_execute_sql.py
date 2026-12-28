@@ -2072,6 +2072,15 @@ class TestPostgresRound:
             query_chain.filter_by.return_value.first.return_value = database
             yield database
 
+    def test_round_retry_schema_explains_rendered_values(self) -> None:
+        """The saving guidance in the response schema must preserve templates."""
+        from superset.mcp_service.sql_lab.schemas import ExecuteSqlResponse
+
+        description = ExecuteSqlResponse.model_fields["rewritten_sql"].description
+        assert description is not None
+        assert "Saving freezes template values" in description
+        assert "original template" in description
+
     @pytest.mark.parametrize("engine", ["postgresql", "greenplum"])
     async def test_missing_round_retries_postgres_and_greenplum(
         self, round_mocks: Mock, mcp_server: FastMCP, engine: str
@@ -2180,6 +2189,7 @@ class TestPostgresRound:
         assert "LIMIT 10" not in response["rewritten_sql"]
         assert "retry" in response["sql_rewrite_warning"].lower()
         assert "query history" in response["sql_rewrite_warning"]
+        assert "freezes" not in response["sql_rewrite_warning"]
 
     @pytest.mark.parametrize(
         "sql",
@@ -2230,6 +2240,77 @@ class TestPostgresRound:
             )
         round_mocks.execute.assert_called_once()
         assert round_mocks.execute.call_args.args[0] == sql
+
+    @pytest.mark.parametrize("operand_type", ["double precision", "real"])
+    @pytest.mark.parametrize("source", ["function_body", "quoted_error"])
+    async def test_round_error_from_elsewhere_does_not_retry(
+        self, round_mocks: Mock, mcp_server: FastMCP, operand_type: str, source: str
+    ) -> None:
+        """Only a missing signature in the submitted statement permits a retry."""
+        signature = f"function round({operand_type}, integer) does not exist"
+        error = (
+            f"postgresql error: {signature}\n"
+            "QUERY: SELECT round(1.5::float8, 2)\n"
+            "CONTEXT: PL/pgSQL function f() line 2 at PERFORM\n"
+            if source == "function_body"
+            else "postgresql error: invalid input syntax for type integer: "
+            f'"{signature}"'
+        )
+        sql = "SELECT ROUND(amount, 2), f() FROM t"
+        round_mocks.execute.return_value = _create_error_result(error)
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+        round_mocks.execute.assert_called_once()
+        assert result.structured_content["success"] is False
+        assert result.structured_content["rewritten_sql"] is None
+
+    @pytest.mark.parametrize(
+        "sql, template_params",
+        [
+            ("SELECT ROUND({{ amount }}::float8, 2)", {"amount": 1.234}),
+            ("SELECT ROUND({{ 1.234 }}::float8, 2)", None),
+            ("{% set amount = 1.234 %}SELECT ROUND({{ amount }}::float8, 2)", None),
+        ],
+    )
+    async def test_round_retry_warns_before_saving_rendered_templates(
+        self,
+        round_mocks: Mock,
+        mcp_server: FastMCP,
+        sql: str,
+        template_params: dict[str, float] | None,
+    ) -> None:
+        """Saving a retry must disclose that rendered template values are frozen."""
+        round_mocks.execute.side_effect = [
+            _create_error_result(
+                "postgresql error: function round(double precision, integer) "
+                "does not exist"
+            ),
+            _create_select_result(rows=[{"s": 1.23}], columns=["s"]),
+        ]
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "execute_sql",
+                {
+                    "request": {
+                        "database_id": 1,
+                        "sql": sql,
+                        "template_params": template_params,
+                    }
+                },
+            )
+        response = result.structured_content
+        assert response["success"] is True
+        assert round_mocks.execute.call_count == 2
+        assert "1.234" in round_mocks.execute.call_args_list[0].args[0]
+        assert "{{" not in response["rewritten_sql"]
+        assert "1.234" in response["rewritten_sql"]
+        assert response["statements"][0]["original_sql"] == sql
+        warning = response["sql_rewrite_warning"]
+        assert "rendered" in warning
+        assert "freezes" in warning
+        assert "original template" in warning
 
     async def test_round_retry_failure_is_not_retried_again(
         self, round_mocks: Mock, mcp_server: FastMCP

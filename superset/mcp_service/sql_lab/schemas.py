@@ -230,8 +230,8 @@ class ExecuteSqlResponse(BaseModel):
     rewritten_sql: str | None = Field(
         None,
         description=(
-            "SQL used for a floating-point ROUND retry, before execution-time "
-            "RLS and limits. Use this SQL when saving or reusing the query."
+            "Rendered ROUND retry SQL before RLS/limits. Saving freezes template "
+            "values; apply the cast to the original template to keep it dynamic."
         ),
     )
     sql_rewrite_warning: str | None = Field(

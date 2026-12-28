@@ -734,14 +734,21 @@ def test_text_filter_lookup_uses_database_identifier_quoting() -> None:
     assert 'SELECT DISTINCT "<column>"' not in instructions
 
 
-def test_text_filter_lookup_searches_beyond_the_first_page() -> None:
+@pytest.mark.parametrize(
+    "disabled_tools",
+    [{"query_dataset"}, {"execute_sql"}, {"query_dataset", "execute_sql"}],
+)
+def test_text_filter_lookup_searches_beyond_the_first_page(
+    disabled_tools: set[str],
+) -> None:
     """A limited sample cannot establish that a requested value is absent."""
     instructions = get_default_instructions()
     assert "A 50-row sample is not exhaustive" in instructions
     assert "truncated" in instructions
     assert "ILIKE" in instructions
     assert "Only after a targeted lookup" in instructions
-    disabled = get_default_instructions(disabled_tools={"query_dataset"})
-    assert "query_dataset" not in disabled
+    disabled = get_default_instructions(disabled_tools=disabled_tools)
+    for tool in disabled_tools:
+        assert tool not in disabled
     assert "A 50-row sample is not exhaustive" in disabled
     assert "Only after a targeted lookup" in disabled

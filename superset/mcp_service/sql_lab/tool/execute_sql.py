@@ -189,10 +189,14 @@ def _round_retry_sql(database: "Database", sql: str, result: QueryResult) -> str
         or database.db_engine_spec.supports_round_numeric_retry is not True
     ):
         return None
-    if not (
-        match := re.search(
-            r"\bfunction round\((double precision|real), integer\) does not exist\b",
-            result.error_message or "",
+    message = result.error_message or ""
+    # CONTEXT indicates a function body may have run before the error;
+    # replaying the statement could repeat its side effects.
+    if "\nCONTEXT:" in message or not (
+        match := re.match(
+            r"(?:\w+ error: )?function round\((double precision|real), integer\)"
+            r" does not exist\b",
+            message,
         )
     ):
         return None
@@ -229,6 +233,24 @@ def _execute_with_round_retry(
         for statement in result.statements:
             statement.original_sql = original_sql
     return result, rewritten_sql
+
+
+def _round_retry_warning(*, template_rendered: bool) -> str:
+    """Explain retry provenance and the risk of saving rendered template values."""
+    warning = (
+        "The database rejected floating-point ROUND(value, n). "
+        "A single read-only retry cast the value to NUMERIC. "
+        "The original attempt and retry have separate query history "
+        "entries. rewritten_sql excludes execution-time RLS and limits; "
+        "executed_sql includes them."
+    )
+    if template_rendered:
+        warning += (
+            " rewritten_sql contains rendered SQL. For templated queries, "
+            "saving it freezes template values; apply the numeric cast "
+            "to the original template to keep it dynamic."
+        )
+    return warning
 
 
 @tool(
@@ -359,12 +381,8 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
             response = _convert_to_response(result)
             if rewritten_sql:
                 response.rewritten_sql = rewritten_sql
-                response.sql_rewrite_warning = (
-                    "The database rejected floating-point ROUND(value, n). "
-                    "A single read-only retry cast the value to NUMERIC. "
-                    "The original attempt and retry have separate query history "
-                    "entries. Use rewritten_sql when saving or reusing this query; "
-                    "executed_sql also includes execution-time RLS and limits."
+                response.sql_rewrite_warning = _round_retry_warning(
+                    template_rendered=rendered_sql != request.sql
                 )
 
         # Surface a warning when template_params is supplied but Jinja

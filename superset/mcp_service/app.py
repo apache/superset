@@ -406,8 +406,8 @@ To filter a chart or query on a text column (==, !=, IN, NOT IN):
 2. Use the returned value exactly as shown in the filter.
 3. A 50-row sample is not exhaustive. If nothing matches, search for the user's
    term and narrow the lookup before concluding that a value is absent.
-   - query_dataset: check truncated; narrow with an ILIKE filter and retry
-   - execute_sql: add a dialect-appropriate text search predicate and retry
+   - with query_dataset, check truncated; narrow with an ILIKE filter and retry
+   - with execute_sql, add a dialect-appropriate text search predicate and retry
 4. Only after a targeted lookup finds no match, explain the search limits and
    ask which value to use instead of filtering on a guess.
 
