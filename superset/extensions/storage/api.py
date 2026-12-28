@@ -42,7 +42,11 @@ from flask.wrappers import Response
 from flask_appbuilder.api import expose, protect, safe
 from superset_core.extensions.storage.access import FRONTEND_ACCESS_LEVELS
 
-from superset.exceptions import AcquireDistributedLockFailedException
+from superset import db, security_manager
+from superset.exceptions import (
+    AcquireDistributedLockFailedException,
+    SupersetSecurityException,
+)
 from superset.extensions.storage.access import ExtensionStorageAccessDenied
 from superset.extensions.storage.codecs import DEFAULT_CODEC, get_codec, SAFE_CODECS
 from superset.extensions.storage.ephemeral_dao import (
@@ -61,6 +65,7 @@ from superset.extensions.storage.persistent_dao import (
 )
 from superset.extensions.storage.utils import get_extension_or_404, parse_ttl
 from superset.key_value.exceptions import KeyValueCodecEncodeException
+from superset.utils.core import get_user_id
 from superset.utils.decorators import transaction
 from superset.views.base_api import BaseSupersetApi
 
@@ -191,16 +196,77 @@ def storage_route(write: bool) -> Callable[..., Any]:
             if not extension:
                 return self.response_404("Extension not found")
 
-            kwargs["storage"] = StorageRequest(extension_id, _is_shared_request())
+            shared = _is_shared_request()
+            # A write of any kind, and any user-scoped (non-shared) request,
+            # is tied to one signed-in user: a user-scoped route reads and
+            # writes rows keyed by that user's id. A caller with no stable
+            # user id (an embedded guest, an anonymous principal) has none to
+            # scope by and may not change stored state, so answer those here
+            # with 403 rather than let a user-scoped handler dereference a
+            # missing id.
+            if (write or not shared) and get_user_id() is None:
+                return self.response(
+                    403, message="A signed-in user is required for this request."
+                )
+
+            kwargs["storage"] = StorageRequest(extension_id, shared)
             return func(self, publisher, name, *args, **kwargs)
 
-        # Only a marker: `write` changes nothing at request time. The guard
-        # test in tests/unit_tests/extensions/test_api_registration.py reads
-        # it to check that every route is wrapped and is marked as it should.
+        # `write` is both read above (a caller with no user id may not write)
+        # and set here as a marker the guard test in
+        # tests/unit_tests/extensions/test_api_registration.py reads to check
+        # that every route is wrapped and marked as it should be.
         setattr(wrapper, STORAGE_ROUTE_ACCESS_ATTR, "write" if write else "read")
         return wrapper
 
     return decorator
+
+
+#: REST `resource_type` values a shared listing can authorize, mapped to the
+#: model whose row carries the referenced object and the
+#: `raise_for_access` keyword that gates reading it. A type absent here cannot
+#: be authorized, so a shared listing scoped to it is refused.
+_RESOURCE_READ_CHECKS: dict[str, tuple[str, str]] = {
+    "dashboard": ("superset.models.dashboard:Dashboard", "dashboard"),
+    "chart": ("superset.models.slice:Slice", "chart"),
+    "dataset": ("superset.connectors.sqla.models:SqlaTable", "datasource"),
+}
+
+
+def _caller_may_read_resource(
+    resource_type: str | None, resource_uuid: str | None
+) -> bool:
+    """Whether the caller may read the object a shared listing is scoped to.
+
+    Returns False for an unknown resource type, a missing or malformed
+    reference, an object that does not resolve, or one the caller may not
+    read, so a shared resource-scoped listing never serves entries attached
+    to an object outside the caller's reach. Built-in types are resolved by
+    uuid and checked with `security_manager.raise_for_access`; the raw model
+    is queried directly rather than through a DAO, whose base filter would
+    quietly admit rows the read check is meant to gate.
+    """
+    import importlib
+    import uuid as uuid_module
+
+    check = _RESOURCE_READ_CHECKS.get(resource_type or "")
+    if check is None or not resource_uuid:
+        return False
+    target, access_kwarg = check
+    module_name, class_name = target.split(":")
+    model = getattr(importlib.import_module(module_name), class_name)
+    try:
+        parsed_uuid = uuid_module.UUID(resource_uuid)
+    except (ValueError, TypeError):
+        return False
+    obj = db.session.query(model).filter(model.uuid == parsed_uuid).one_or_none()
+    if obj is None:
+        return False
+    try:
+        security_manager.raise_for_access(**{access_kwarg: obj})
+    except SupersetSecurityException:
+        return False
+    return True
 
 
 class ExtensionStorageRestApi(BaseSupersetApi):
@@ -641,6 +707,17 @@ class ExtensionStorageRestApi(BaseSupersetApi):
         user_fk = None if shared else g.user.id
         resource_type = request.args.get("resource_type")
         resource_uuid = request.args.get("resource_uuid")
+        # A shared listing scoped to a resource is served only to callers who
+        # may read that resource. User-scoped listings already match the
+        # caller's own rows, so the extra check applies to the shared scope.
+        if (
+            shared
+            and (resource_type is not None or resource_uuid is not None)
+            and not _caller_may_read_resource(resource_type, resource_uuid)
+        ):
+            return self.response(
+                403, message="You do not have access to the requested resource."
+            )
         try:
             page = int(request.args.get("page", 0))
             page_size = int(request.args.get("page_size", 10))

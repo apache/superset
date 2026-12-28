@@ -1055,10 +1055,11 @@ def test_list_persistent_flags_binary_entries_as_base64(
         ]
 
 
+@patch("superset.extensions.storage.api._caller_may_read_resource")
 @patch("superset.extensions.storage.api.ExtensionStorageDAO")
 @patch("superset.extensions.storage.utils.get_extensions")
 def test_list_persistent_passes_query_params_to_dao(
-    mock_get_ext: MagicMock, mock_dao: MagicMock, app: Flask
+    mock_get_ext: MagicMock, mock_dao: MagicMock, mock_may_read: MagicMock, app: Flask
 ) -> None:
     """Query params (resource_type, resource_uuid, page, page_size, shared)
     are parsed and passed through to the DAO."""
@@ -1067,6 +1068,7 @@ def test_list_persistent_passes_query_params_to_dao(
     app.appbuilder.sm.is_item_public.return_value = True
     mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
     mock_dao.list_entries.return_value = ([], 0)
+    mock_may_read.return_value = True
 
     with app.test_request_context(
         "/api/v1/extensions/acme/dashboard/storage/persistent"
@@ -1335,3 +1337,200 @@ def test_set_rejects_unknown_frontend_access(
     assert status_code == 400
     assert eph_dao.set.call_count == 0
     assert dao.set.call_count == 0
+
+
+# ── Resource-scoped read authorization + signed-in-user requirement ──────────
+
+_VALID_UUID = "12345678-1234-5678-1234-567812345678"
+
+
+def _no_identity_user() -> object:
+    """A principal with no stable user id (anonymous / embedded guest), for
+    which `get_user_id()` resolves to None."""
+    from flask_login import AnonymousUserMixin
+
+    return AnonymousUserMixin()
+
+
+def _resource_access_error() -> Exception:
+    """A read-access refusal of the kind `raise_for_access` raises."""
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+
+    return SupersetSecurityException(
+        SupersetError(
+            message="denied",
+            error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            level=ErrorLevel.ERROR,
+        )
+    )
+
+
+@patch("superset.extensions.storage.api.security_manager", new_callable=MagicMock)
+@patch("superset.extensions.storage.api.db")
+@patch("superset.extensions.storage.api.ExtensionStorageDAO")
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_list_persistent_denies_unauthorized_resource_scoped_shared_read(
+    mock_get_ext: MagicMock,
+    mock_dao: MagicMock,
+    mock_db: MagicMock,
+    mock_sm: MagicMock,
+    app: Flask,
+) -> None:
+    """A shared listing scoped to a resource the caller may not read returns
+    403 and never reaches the DAO, even though the entry's own frontend
+    access would otherwise serve it."""
+    Babel(app)
+    app.appbuilder = MagicMock()
+    app.appbuilder.sm.is_item_public.return_value = True
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
+    mock_sm.raise_for_access.side_effect = _resource_access_error()
+
+    with app.test_request_context(
+        "/api/v1/extensions/acme/dashboard/storage/persistent"
+        f"?shared=true&resource_type=dashboard&resource_uuid={_VALID_UUID}"
+    ):
+        g.user = MagicMock(id=42)
+
+        body, status_code = ExtensionStorageRestApi().list_persistent(
+            "acme", "dashboard"
+        )
+
+        assert status_code == 403
+        mock_dao.list_entries.assert_not_called()
+
+
+@patch("superset.extensions.storage.api.ExtensionStorageDAO")
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_list_persistent_fails_closed_on_unknown_resource_type(
+    mock_get_ext: MagicMock, mock_dao: MagicMock, app: Flask
+) -> None:
+    """A shared listing scoped to a resource type the API cannot authorize is
+    refused rather than served."""
+    Babel(app)
+    app.appbuilder = MagicMock()
+    app.appbuilder.sm.is_item_public.return_value = True
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
+
+    with app.test_request_context(
+        "/api/v1/extensions/acme/dashboard/storage/persistent"
+        f"?shared=true&resource_type=made-up&resource_uuid={_VALID_UUID}"
+    ):
+        g.user = MagicMock(id=42)
+
+        body, status_code = ExtensionStorageRestApi().list_persistent(
+            "acme", "dashboard"
+        )
+
+        assert status_code == 403
+        mock_dao.list_entries.assert_not_called()
+
+
+@patch("superset.extensions.storage.api.security_manager", new_callable=MagicMock)
+@patch("superset.extensions.storage.api.db")
+@patch("superset.extensions.storage.api.ExtensionStorageDAO")
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_list_persistent_allows_authorized_resource_scoped_shared_read(
+    mock_get_ext: MagicMock,
+    mock_dao: MagicMock,
+    mock_db: MagicMock,
+    mock_sm: MagicMock,
+    app: Flask,
+) -> None:
+    """A shared listing scoped to a resource the caller may read is served."""
+    Babel(app)
+    app.appbuilder = MagicMock()
+    app.appbuilder.sm.is_item_public.return_value = True
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
+    mock_sm.raise_for_access.return_value = None
+    mock_dao.list_entries.return_value = ([], 0)
+
+    with app.test_request_context(
+        "/api/v1/extensions/acme/dashboard/storage/persistent"
+        f"?shared=true&resource_type=dashboard&resource_uuid={_VALID_UUID}"
+    ):
+        g.user = MagicMock(id=42)
+
+        body, status_code = ExtensionStorageRestApi().list_persistent(
+            "acme", "dashboard"
+        )
+
+        assert status_code == 200
+        mock_dao.list_entries.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("handler", "args", "suffix", "body"),
+    [
+        ("set_persistent", ("cfg",), "storage/persistent/cfg", {"value": 1}),
+        (
+            "set_ephemeral",
+            ("cfg",),
+            "storage/ephemeral/cfg",
+            {"value": 1, "ttl": 60},
+        ),
+        ("delete_persistent", ("cfg",), "storage/persistent/cfg", None),
+        ("delete_ephemeral", ("cfg",), "storage/ephemeral/cfg", None),
+    ],
+)
+@patch("superset.extensions.storage.api.ExtensionStorageDAO")
+@patch("superset.extensions.storage.api.ExtensionEphemeralDAO")
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_write_without_user_id_is_refused(
+    mock_get_ext: MagicMock,
+    eph_dao: MagicMock,
+    dao: MagicMock,
+    handler: str,
+    args: tuple[str, ...],
+    suffix: str,
+    body: dict[str, object] | None,
+    app: Flask,
+) -> None:
+    """A caller with no stable user id (anonymous / embedded guest) may not
+    write shared storage, and the handler never reaches the DAO."""
+    Babel(app)
+    app.appbuilder = MagicMock()
+    app.appbuilder.sm.is_item_public.return_value = True
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
+
+    with app.test_request_context(
+        f"/api/v1/extensions/acme/dashboard/{suffix}?shared=true",
+        method="PUT" if body is not None else "DELETE",
+        json=body,
+    ):
+        g.user = _no_identity_user()
+
+        _, status_code = getattr(ExtensionStorageRestApi(), handler)(
+            "acme", "dashboard", *args
+        )
+
+    assert status_code == 403
+    assert dao.set.call_count == 0
+    assert dao.delete_by_key.call_count == 0
+    assert eph_dao.set.call_count == 0
+    assert eph_dao.delete.call_count == 0
+
+
+@patch("superset.extensions.storage.api.ExtensionStorageDAO")
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_user_scoped_read_without_user_id_is_refused_cleanly(
+    mock_get_ext: MagicMock, mock_dao: MagicMock, app: Flask
+) -> None:
+    """A user-scoped (non-shared) read by a caller with no user id returns a
+    clean 403 instead of raising on a missing id, and never reaches the DAO."""
+    Babel(app)
+    app.appbuilder = MagicMock()
+    app.appbuilder.sm.is_item_public.return_value = True
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
+
+    with app.test_request_context(
+        "/api/v1/extensions/acme/dashboard/storage/persistent/cfg"
+    ):
+        g.user = _no_identity_user()
+
+        _, status_code = ExtensionStorageRestApi().get_persistent(
+            "acme", "dashboard", "cfg"
+        )
+
+    assert status_code == 403
+    mock_dao.get.assert_not_called()
