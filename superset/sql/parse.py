@@ -5422,7 +5422,7 @@ def _find_pragma_statement_tables(
     if isinstance(arg, exp.Literal) and arg.is_string:
         try:
             arg = exp.to_table(arg.this, dialect=dialect)
-        except ParseError:
+        except (ParseError, sqlglot.errors.TokenError):
             return {Table(arg.this, schema)}
     if isinstance(arg, exp.Column):
         return {Table(arg.name, arg.table or schema, arg.db or None)}

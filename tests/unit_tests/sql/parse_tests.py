@@ -4132,10 +4132,15 @@ def test_read_only_pragmas_stay_read() -> None:
         ("PRAGMA main.table_info(t)", {Table("t", "main")}),
         ("PRAGMA foreign_key_list('t')", {Table("t")}),
         ("PRAGMA index_list('t')", {Table("t")}),
+        ("PRAGMA table_info('x.')", {Table("x.")}),
+        ("PRAGMA table_info('\"')", {Table('"')}),
+        ("PRAGMA table_info(1)", set()),
         ("PRAGMA version", set()),
     ],
 )
-def test_table_scoped_pragma_tables(engine: str, sql: str, expected: set) -> None:
+def test_table_scoped_pragma_tables(
+    engine: str, sql: str, expected: set[Table]
+) -> None:
     """
     A table-scoped pragma names its target table as an argument (string literal
     or identifier), which is reported as a referenced table.
