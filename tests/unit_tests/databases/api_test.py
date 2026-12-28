@@ -4857,7 +4857,8 @@ def test_schemas_dialect_initialize_error_is_marked(
         connection.exec_driver_sql("SHOW standard_conforming_strings")
 
     mocker.patch.object(SQLiteDialect_pysqlite, "initialize", failing_initialize)
-    database = Database(id=1, database_name="db", sqlalchemy_uri="sqlite://")
+    # A transient database forces a fresh dialect instead of reusing a cached engine.
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
     mocker.patch.object(DatabaseRestApi, "datamodel").get.return_value = database
 
     response = client.get("/api/v1/database/1/schemas/")

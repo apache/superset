@@ -44,6 +44,8 @@ from superset.utils.date_parser import (
 )
 from tests.unit_tests.conftest import with_feature_flags
 
+pytestmark = pytest.mark.usefixtures("utc_timezone")
+
 
 def mock_parse_human_datetime(s: str) -> Optional[datetime]:  # noqa: C901
     if s == "now":

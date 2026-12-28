@@ -55,7 +55,8 @@ def native_query(mocker: MockerFixture, app_context: None) -> dict[str, Any]:
     dataset = SqlaTable(
         id=5,
         table_name="sales",
-        database=Database(id=1, database_name="test", sqlalchemy_uri="sqlite://"),
+        # Keep this database transient so mocked specs cannot populate the engine cache.
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
     )
     dataset.columns = [
         TableColumn(column_name="region", type="VARCHAR"),

@@ -40,6 +40,8 @@ from tests.fixtures.time_range_policy import (
     set_limits_flag,
 )
 
+pytestmark = pytest.mark.usefixtures("utc_timezone")
+
 NOW = datetime(2026, 10, 16, 14, 30)
 DEEPLY_NESTED_JSON = "[" * 1100 + "]" * 1100
 HUGE_INTEGER_JSON = '{"a": ' + "1" * 4301 + "}"

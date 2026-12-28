@@ -63,6 +63,25 @@ pytest tests/unit_tests/
 pytest tests/integration_tests/
 ```
 
+## Reproducing the CI unit-test order
+
+Backend unit-test CI opts in to `pytest-randomly` with a fixed seed to expose order-dependent tests while making the shuffled collection order reproducible. The plugin is disabled by default, so integration tests and plain `pytest` runs are not shuffled.
+
+From the repository root with the development virtual environment activated:
+
+```bash
+SUPERSET_TESTENV=true SUPERSET_SECRET_KEY=not-a-secret \
+  pytest -p randomly --randomly-seed=42 -n auto --dist loadfile tests/common tests/unit_tests
+```
+
+Use the same seed and test selection to reproduce the CI collection order, or try another seed when checking for order dependencies. To limit local resource use, replace `-n auto` with a fixed worker count such as `-n 3`.
+
+To enable tests that are skipped in a minimal development environment:
+
+- Run `playwright install chromium` for browser-backed screenshot tests.
+- Set `REPORT_CLAIM_TEST_DATABASE_URI` to a disposable PostgreSQL database for report claim concurrency tests. Each test creates and drops its own schema in that database. Do not point this variable at a running Superset instance's metadata database.
+- Set `NODE_PATH` to a `node_modules` directory containing `vega@5` and `vega-lite@5` for the Node renderer tests.
+
 ## Testing Alerts & Reports with Celery and MailHog
 
 The Alerts & Reports feature relies on Celery for task scheduling and execution. To test it locally, you need Redis (message broker), Celery Beat (scheduler), a Celery Worker (executor), and an SMTP server to receive email notifications.

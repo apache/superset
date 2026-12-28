@@ -67,7 +67,7 @@ def _make_pending_user(username: str) -> User:
     )
 
 
-def _make_persisted_user(username: str) -> User:
+def _make_persisted_user(username: str, *, admin: bool = True) -> User:
     """A ``User`` already committed, standing in for one an earlier request
     created -- the starting point for a ``put``/``pre_update`` flow.
     """
@@ -76,7 +76,7 @@ def _make_persisted_user(username: str) -> User:
         last_name="Guy",
         email=f"{username}@example.org",
         username=username,
-        roles=[_admin_role()],
+        roles=[_admin_role()] if admin else [],
     )
     db.session.add(user)
     db.session.commit()
@@ -240,7 +240,7 @@ def test_pre_delete_clears_self_referencing_audit_column(
     such a row (``CircularDependencyError``). ``pre_delete`` clears it so the
     delete through ``SupersetUserApi`` succeeds.
     """
-    user = _make_persisted_user(f"self_ref_{column}")
+    user = _make_persisted_user(f"self_ref_{column}", admin=False)
     user_id = user.id
     setattr(user, column, user_id)
     db.session.commit()

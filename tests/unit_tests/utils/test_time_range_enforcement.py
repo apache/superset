@@ -53,6 +53,8 @@ from tests.fixtures.time_range_enforcement import (
 from tests.fixtures.time_range_policy import policy
 from tests.unit_tests.conftest import with_feature_flags
 
+pytestmark = pytest.mark.usefixtures("utc_timezone")
+
 NOW = "2026-10-21 12:00:00"
 OPEN = (None, None, None)
 FLAG_ON = {FEATURE_FLAG: True}

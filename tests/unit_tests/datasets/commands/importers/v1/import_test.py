@@ -2754,6 +2754,12 @@ def test_import_column_allowed_data_url(
     """
     Test importing a dataset when using data key to fetch data from a URL.
     """
+    data_url = "https://some-external-url.com/data.csv"
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=[f"^{re.escape(data_url)}$"],
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=False,
+    )
     mock_opener = Mock()
     mock_opener.open.return_value = io.StringIO("col1\nvalue1\nvalue2\n")
     mock_build_opener.return_value = mock_opener
@@ -2805,7 +2811,7 @@ def test_import_column_allowed_data_url(
             }
         ],
         "database_uuid": database.uuid,
-        "data": "https://some-external-url.com/data.csv",
+        "data": data_url,
     }
 
     # the Marshmallow schema should convert strings to objects
@@ -3445,6 +3451,7 @@ def test_import_soft_deleted_dataset_ignore_permissions_restores_in_place(
     ],
 )
 def test_validate_data_uri(
+    mocker: MockerFixture,
     allowed_urls: list[str],
     data_uri: str,
     expected: bool,
@@ -3453,8 +3460,11 @@ def test_validate_data_uri(
     """Tests allowlist pattern matching. is_safe_host is stubbed out so that
     fake/unresolvable test hostnames do not interfere with DNS-based checks
     (those are covered by the dedicated is_safe_host tests below)."""
-    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = allowed_urls
-    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=allowed_urls,
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=False,
+    )
     with patch(
         "superset.commands.dataset.importers.v1.utils.is_safe_host",
         return_value=True,
@@ -3466,7 +3476,7 @@ def test_validate_data_uri(
                 validate_data_uri(data_uri)
 
 
-def test_validate_data_uri_file_scheme_examples_allowed() -> None:
+def test_validate_data_uri_file_scheme_examples_allowed(mocker: MockerFixture) -> None:
     """file:// URIs pointing inside the examples folder are permitted."""
     import os
 
@@ -3476,8 +3486,11 @@ def test_validate_data_uri_file_scheme_examples_allowed() -> None:
     uri_in_examples = (
         f"file://{os.path.join(examples_folder, 'birth_names', 'data.parquet')}"
     )
-    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = []
-    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=[],
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=False,
+    )
     # Should not raise
     validate_data_uri(uri_in_examples)
 
@@ -3497,10 +3510,15 @@ def test_dataset_forbidden_data_uri_is_a_client_error_not_500() -> None:
     assert exc.status == 400
 
 
-def test_validate_data_uri_file_scheme_outside_examples_blocked() -> None:
+def test_validate_data_uri_file_scheme_outside_examples_blocked(
+    mocker: MockerFixture,
+) -> None:
     """file:// URIs outside the examples folder are blocked."""
-    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = []
-    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=[],
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=False,
+    )
     with pytest.raises(DatasetForbiddenDataURI):
         validate_data_uri("file:///etc/passwd")
 
@@ -3509,12 +3527,17 @@ def test_validate_data_uri_file_scheme_outside_examples_blocked() -> None:
     "data_uri",
     ["FiLe:///etc/passwd", "FILE:///etc/passwd", "file:/etc/passwd"],
 )
-def test_validate_data_uri_file_scheme_case_insensitive(data_uri: str) -> None:
+def test_validate_data_uri_file_scheme_case_insensitive(
+    mocker: MockerFixture, data_uri: str
+) -> None:
     """Mixed-case / single-slash file URIs still go through the sandbox check
     and are blocked when outside the examples folder, so they cannot skip the
     local-file check via a case-sensitive scheme gate."""
-    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = []
-    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=[],
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=False,
+    )
     with pytest.raises(DatasetForbiddenDataURI):
         validate_data_uri(data_uri)
 
@@ -3529,11 +3552,16 @@ def test_validate_data_uri_file_scheme_case_insensitive(data_uri: str) -> None:
         "https://allowed.example.com@127.0.0.1/admin",
     ],
 )
-def test_validate_data_uri_blocks_userinfo_ssrf_injection(data_uri: str) -> None:
+def test_validate_data_uri_blocks_userinfo_ssrf_injection(
+    mocker: MockerFixture, data_uri: str
+) -> None:
     """Userinfo-injected private IPs must be rejected even when the leading
     hostname matches an allowlist pattern."""
-    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
-    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=[r".*"],
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=False,
+    )
     with patch(
         "superset.commands.dataset.importers.v1.utils.is_safe_host",
         return_value=False,
@@ -3542,11 +3570,16 @@ def test_validate_data_uri_blocks_userinfo_ssrf_injection(data_uri: str) -> None
             validate_data_uri(data_uri)
 
 
-def test_validate_data_uri_allow_internal_flag_bypasses_host_check() -> None:
+def test_validate_data_uri_allow_internal_flag_bypasses_host_check(
+    mocker: MockerFixture,
+) -> None:
     """When DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS is True, internal hosts
     must be permitted to support air-gapped / on-premises deployments."""
-    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
-    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = True
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=[r".*"],
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=True,
+    )
     with patch(
         "superset.commands.dataset.importers.v1.utils.is_safe_host",
         return_value=False,
@@ -3555,11 +3588,14 @@ def test_validate_data_uri_allow_internal_flag_bypasses_host_check() -> None:
         mock_check.assert_not_called()
 
 
-def test_validate_data_uri_no_hostname_raises() -> None:
+def test_validate_data_uri_no_hostname_raises(mocker: MockerFixture) -> None:
     """A URI that produces no parseable hostname (e.g. opaque data: URIs) must
     be rejected — fail-closed: no hostname means no safe host confirmation."""
-    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
-    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=[r".*"],
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=False,
+    )
     # urlparse("data:text/csv,...").hostname is None, which fails the
     # "not hostname or not is_safe_host(hostname)" guard.
     with pytest.raises(DatasetForbiddenDataURI):
@@ -3574,12 +3610,17 @@ def test_validate_data_uri_no_hostname_raises() -> None:
         "gopher://files.example.com/data.csv",
     ],
 )
-def test_validate_data_uri_rejects_non_http_schemes(data_uri: str) -> None:
+def test_validate_data_uri_rejects_non_http_schemes(
+    mocker: MockerFixture, data_uri: str
+) -> None:
     """Remote fetches are constrained to http and https; other schemes are
     rejected even when the host would pass the allowlist and host checks, so
     the fetch always goes through the http/https openers."""
-    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
-    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=[r".*"],
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=False,
+    )
     with patch(
         "superset.commands.dataset.importers.v1.utils.is_safe_host",
         return_value=True,
@@ -3595,11 +3636,16 @@ def test_validate_data_uri_rejects_non_http_schemes(data_uri: str) -> None:
         "https://files.example.com/data.csv",
     ],
 )
-def test_validate_data_uri_allows_http_and_https_schemes(data_uri: str) -> None:
+def test_validate_data_uri_allows_http_and_https_schemes(
+    mocker: MockerFixture, data_uri: str
+) -> None:
     """http and https URLs that pass the allowlist and host checks remain
     permitted after the scheme constraint is applied."""
-    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
-    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=[r".*"],
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=False,
+    )
     with patch(
         "superset.commands.dataset.importers.v1.utils.is_safe_host",
         return_value=True,
@@ -3608,15 +3654,18 @@ def test_validate_data_uri_allows_http_and_https_schemes(data_uri: str) -> None:
         validate_data_uri(data_uri)
 
 
-def test_redirect_handler_rejects_non_http_scheme_target() -> None:
+def test_redirect_handler_rejects_non_http_scheme_target(mocker: MockerFixture) -> None:
     """A redirect pointing at a non-http(s) scheme is rejected by re-running
     validate_data_uri() on the new URL before it is followed."""
     from superset.commands.dataset.importers.v1.utils import (
         _ValidatingRedirectHandler,
     )
 
-    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
-    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=[r".*"],
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=False,
+    )
 
     handler = _ValidatingRedirectHandler()
     with patch(
@@ -3654,15 +3703,20 @@ def test_import_dataset_schema_rejects_non_http_data_url() -> None:
         assert loaded["data"] == f"{scheme}://files.example.com/data.csv"
 
 
-def test_redirect_handler_blocks_disallowed_redirect_target() -> None:
+def test_redirect_handler_blocks_disallowed_redirect_target(
+    mocker: MockerFixture,
+) -> None:
     """The redirect handler must reject a redirect to a disallowed host by
     re-running validate_data_uri() on the new URL before following it."""
     from superset.commands.dataset.importers.v1.utils import (
         _ValidatingRedirectHandler,
     )
 
-    current_app.config["DATASET_IMPORT_ALLOWED_DATA_URLS"] = [r".*"]
-    current_app.config["DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS"] = False
+    mocker.patch.dict(
+        current_app.config,
+        DATASET_IMPORT_ALLOWED_DATA_URLS=[r".*"],
+        DATASET_IMPORT_ALLOW_INTERNAL_DATA_URLS=False,
+    )
 
     handler = _ValidatingRedirectHandler()
     with patch(

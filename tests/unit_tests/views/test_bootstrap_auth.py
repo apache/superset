@@ -122,14 +122,15 @@ def test_bootstrap_oauth_providers(app_context: None) -> None:
 def test_recaptcha_not_shown_for_external_auth(
     app_context: None,
     auth_type: int,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Recaptcha should not be shown for LDAP, OAuth, or SAML auth types."""
-    from flask import current_app
-
-    current_app.config["AUTH_TYPE"] = auth_type
-    current_app.config["AUTH_USER_REGISTRATION"] = True
-    current_app.config["AUTH_USER_REGISTRATION_ROLE"] = "Public"
-    current_app.config["RECAPTCHA_PUBLIC_KEY"] = "test-key"
+    monkeypatch.setitem(current_app.config, "AUTH_TYPE", auth_type)
+    monkeypatch.setitem(current_app.config, "AUTH_USER_REGISTRATION", True)
+    monkeypatch.setitem(current_app.config, "AUTH_USER_REGISTRATION_ROLE", "Public")
+    monkeypatch.setitem(current_app.config, "RECAPTCHA_PUBLIC_KEY", "test-key")
+    if auth_type == AUTH_OAUTH:
+        monkeypatch.setitem(current_app.config, "OAUTH_PROVIDERS", [])
 
     payload = _get_bootstrap()
 

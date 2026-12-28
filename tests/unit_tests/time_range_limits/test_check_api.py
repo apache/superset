@@ -70,6 +70,7 @@ def post(client: Any, body: Any) -> Any:
     return client.post(URI, json=body)
 
 
+@pytest.mark.usefixtures("utc_timezone")
 @freeze_time(NOW)
 @with_feature_flags(**FLAG_ON)
 def test_check_answers_limits_and_every_failure_of_each_range(

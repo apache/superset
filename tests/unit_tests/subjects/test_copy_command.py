@@ -256,6 +256,7 @@ def test_copy_dashboard_replaces_a_fixed_default_with_a_rolling_range(
     assert mask["extraFormData"]["time_range"] == change["new"]
 
 
+@pytest.mark.usefixtures("utc_timezone")
 @with_feature_flags(TIME_RANGE_LIMITS=True)
 def test_copy_dashboard_proposal_does_not_move_with_the_clock(
     session: Session, mocker: MockerFixture
@@ -294,6 +295,7 @@ def test_copy_dashboard_proposal_does_not_move_with_the_clock(
     assert mask["filterState"]["value"] == 'DATEADD(DATETIME("now"), -6, hour) : now'
 
 
+@pytest.mark.usefixtures("utc_timezone")
 @with_feature_flags(TIME_RANGE_LIMITS=True)
 def test_copy_dashboard_asks_again_when_the_reviewed_changes_are_no_longer_needed(
     session: Session, mocker: MockerFixture

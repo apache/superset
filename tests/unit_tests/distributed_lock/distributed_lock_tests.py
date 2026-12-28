@@ -297,14 +297,12 @@ def test_distributed_lock_kv_release_only_deletes_own_lock() -> None:
     Simulates holder A's TTL lapsing and holder B acquiring the same key: A's
     release must not delete B's lock (ownership check on the stored token).
     """
-    from superset.commands.distributed_lock.acquire import AcquireDistributedLock
     from superset.commands.distributed_lock.release import ReleaseDistributedLock
 
     session = _get_other_session()
 
-    with patch(BACKEND_DEFINED, return_value=False):
-        # Holder B currently owns the lock.
-        AcquireDistributedLock("ns", {"a": 1, "b": 2}).run()
+    with patch(BACKEND_DEFINED, return_value=False), DistributedLock("ns", a=1, b=2):
+        # Holder B owns the lock for the duration of this test.
         b_value = _get_lock(MAIN_KEY, session)
         assert _held(b_value)
 

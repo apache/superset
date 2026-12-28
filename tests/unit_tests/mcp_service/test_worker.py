@@ -45,10 +45,21 @@ class SleepRequest(BaseModel):
     delay: float = 1.0
 
 
+@pytest.fixture
+def sql_sleep() -> Mock:
+    """Provide a per-test callback for SQLite's blocking SQL function."""
+    return Mock(side_effect=time.sleep)
+
+
 @pytest.fixture(params=["chart", "sql_lab", "sync_chart", "sync_sql_lab"])
-def server(app: Any, request: pytest.FixtureRequest) -> Iterator[FastMCP]:
+def server(
+    app: Any,
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    sql_sleep: Mock,
+) -> Iterator[FastMCP]:
     """Use the real transport and auth wrapper, mocking only user resolution."""
-    app.config["MCP_TOOL_WORKERS"] = 2
+    monkeypatch.setitem(app.config, "MCP_TOOL_WORKERS", 2)
     install_mcp_session_scoping()
     mcp = FastMCP("worker regression")
 
@@ -67,7 +78,7 @@ def server(app: Any, request: pytest.FixtureRequest) -> Iterator[FastMCP]:
             """Create and close the warehouse connection on its owning thread."""
             conn = sqlite3.connect(":memory:")
             try:
-                conn.create_function("sleep", 1, time.sleep)
+                conn.create_function("sleep", 1, sql_sleep)
                 yield conn
             finally:
                 conn.close()
@@ -157,19 +168,36 @@ async def test_deadline_reply_names_the_recorded_query(app: Any) -> None:
 
 
 @pytest.mark.asyncio
-async def test_second_request_finishes_during_sleeping_query(server: FastMCP) -> None:
-    """On master the sleep blocks even scheduling the second request."""
+async def test_second_request_finishes_during_sleeping_query(
+    server: FastMCP, sql_sleep: Mock
+) -> None:
+    """A second request can finish before the first leaves the SQL driver."""
+    entered = threading.Event()
+    release = threading.Event()
+    exited = threading.Event()
+
+    def block_in_sql(_delay: float) -> None:
+        """Stay inside SQLite until the test lets the query return."""
+        entered.set()
+        try:
+            if not release.wait(15):
+                raise TimeoutError("The test did not release the SQLite callback")
+        finally:
+            exited.set()
+
+    sql_sleep.side_effect = block_in_sql
     async with Client(server) as client:
-        started = time.monotonic()
         slow = asyncio.create_task(
-            client.call_tool("sleep_query", {"request": {"timeout": 2}})
+            client.call_tool("sleep_query", {"request": {"timeout": 20}})
         )
-        await asyncio.sleep(0.05)
-        result = await client.call_tool("quick_query", {})
-        elapsed = time.monotonic() - started
-        await slow
-        assert result.data == "quick"
-        assert elapsed < 0.7
+        try:
+            assert await asyncio.to_thread(entered.wait, 5)
+            result = await asyncio.wait_for(client.call_tool("quick_query", {}), 5)
+            assert result.data == "quick"
+            assert not exited.is_set()
+        finally:
+            release.set()
+            await slow
 
 
 @pytest.mark.asyncio

@@ -185,6 +185,7 @@ EXPECTED_FIELDS = {
 }
 
 
+@pytest.mark.usefixtures("utc_timezone")
 @freeze_time(NOW)
 @with_feature_flags(**FLAG_ON)
 @pytest.mark.parametrize("rule", RULE_CASES)
