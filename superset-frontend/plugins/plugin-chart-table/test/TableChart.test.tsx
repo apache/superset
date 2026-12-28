@@ -5336,6 +5336,11 @@ test('a column header keeps the keyboard focus when it sorts the table', () => {
 
   expect(header).toHaveClass('is-sorted');
   expect(header).toHaveFocus();
+
+  // holding the key down doesn't keep sorting
+  const calls = onChartStateChange.mock.calls.length;
+  fireEvent.keyDown(header, { key: 'Enter', repeat: true });
+  expect(onChartStateChange).toHaveBeenCalledTimes(calls);
 });
 
 test('a cell keeps the keyboard focus when it becomes the active filter', () => {

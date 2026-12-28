@@ -1758,6 +1758,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               ...style,
             }}
             onKeyDown={(e: ReactKeyboardEvent<HTMLElement>) => {
+              if (e.repeat) return;
               // programatically sort column on keypress
               if (col.canSort && Object.values(ACTION_KEYS).includes(e.key)) {
                 col.toggleSortBy();
