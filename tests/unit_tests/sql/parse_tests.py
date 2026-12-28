@@ -8422,6 +8422,22 @@ def test_rls_opaque_reads_of_other_statements() -> None:
         SQLStatement("COPY (SELECT * FROM a) TO STDOUT", "postgresql").opaque_reads
         == set()
     )
+    assert KustoKQLStatement("foo | take 100", "kustokql").opaque_reads == set()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("UNLOAD foo TO 's3://b/p'", id="no-parenthesis"),
+        pytest.param("UNLOAD (a) TO 's3://b/p'", id="no-string-query"),
+        pytest.param("UNLOAD ('SELECT * FROM (') TO 's3://b/p'", id="unparsable"),
+    ],
+)
+def test_rls_opaque_reads_of_unload_without_a_query(sql: str) -> None:
+    """
+    An ``UNLOAD`` whose body is not a parsable quoted query reports no reads.
+    """
+    assert SQLStatement(sql, "redshift").opaque_reads == set()
 
 
 @pytest.mark.parametrize(
