@@ -5436,11 +5436,60 @@ def _find_table_sources(
         # of blowing up the whole statement.
         return list(statement.find_all(exp.Table))
 
-    return [
+    sources = [
         source
         for scope in scopes
         for source in _find_scope_table_reads(scope, dialect, cte_forward_references)
+        if not _is_scopeless_cte_reference(source, scope)
     ]
+    return _add_pivot_and_summarize_tables(statement, sources)
+
+
+def _is_scopeless_cte_reference(source: exp.Table, scope: Scope) -> bool:
+    """
+    Whether ``source`` names a CTE whose body is a ``PIVOT``/``UNPIVOT`` or
+    ``SUMMARIZE`` statement.
+
+    Scope traversal builds no CTE scope for such a body, so a reference to it is
+    listed as a table. Its own reads are collected by
+    ``_add_pivot_and_summarize_tables``.
+    """
+    if source.db or source.catalog:
+        return False
+    name = source.name.lower()
+    current: Scope | None = scope
+    while current is not None:
+        with_ = current.expression.args.get("with_") or current.expression.args.get(
+            "with"
+        )
+        if isinstance(with_, exp.With):
+            for cte in with_.expressions:
+                if cte.alias_or_name.lower() == name and isinstance(
+                    cte.this, (exp.Pivot, exp.Summarize)
+                ):
+                    return True
+        current = current.parent
+    return False
+
+
+def _add_pivot_and_summarize_tables(
+    statement: exp.Expression,
+    sources: list[exp.Table],
+) -> list[exp.Table]:
+    """
+    Add the tables read under ``PIVOT``/``UNPIVOT`` and ``SUMMARIZE`` nodes.
+
+    Scope traversal builds no scope for a DuckDB-style ``PIVOT``/``UNPIVOT``
+    statement (standalone or as a sub-query/CTE body) or for ``SUMMARIZE``, so
+    the tables they read are collected off those nodes directly.
+    """
+    seen = {id(source) for source in sources}
+    for node in statement.find_all(exp.Pivot, exp.Summarize):
+        for table in node.find_all(exp.Table):
+            if id(table) not in seen:
+                seen.add(id(table))
+                sources.append(table)
+    return sources
 
 
 def _traverse_statement_scopes(statement: exp.Expression) -> list[Scope]:
