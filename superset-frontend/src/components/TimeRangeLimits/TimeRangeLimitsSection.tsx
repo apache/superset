@@ -56,6 +56,7 @@ import {
 import {
   TimeRangeLimitsFailure,
   TimeRangeLimitsState,
+  goneUnits,
   loadFailureText,
   ruleChanged,
   toDraft,
@@ -417,6 +418,7 @@ export default function TimeRangeLimitsSection({
   const disabled = state !== 'ready' || noTimeColumn;
   const shown = noTimeColumn ? toDraft(stored) : value;
   const answer = saveCheck?.result;
+  const unitsGone = goneUnits(shown, eligibleTimeGrains);
 
   useEffect(() => {
     if (fromRetry.current && attempt) {
@@ -555,8 +557,17 @@ export default function TimeRangeLimitsSection({
       title: t('Effective'),
       dataIndex: 'rule',
       key: 'effective',
-      render: (rule: RuleName) =>
-        state === 'loading' ? null : (answer?.effective?.[rule].label ?? null),
+      render: (rule: RuleName) => {
+        if (state === 'loading') {
+          return null;
+        }
+        // The save check reads a rule on a removed unit as blank, so its
+        // "No limit" is not the state of the rule: its queries are paused.
+        if (unitsGone[rule]) {
+          return t('Paused: unit no longer available');
+        }
+        return answer?.effective?.[rule].label ?? null;
+      },
       width: 110,
       onCell: wrapCell,
     },

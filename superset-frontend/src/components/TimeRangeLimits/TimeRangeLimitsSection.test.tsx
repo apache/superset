@@ -729,6 +729,30 @@ test('an hour limit under a day-based global is accepted until it gets longer', 
   expect(quantity('Longest range')).toHaveAttribute('aria-invalid', 'true');
 });
 
+test('a rule on a removed unit shows its queries as paused, not "No limit"', () => {
+  const stored = policy({ max_span: rule(3, 'P2W') });
+  const props = {
+    stored,
+    failure: {
+      attempt: 1,
+      source: 'dashboard' as const,
+      unitValue: 'P2W',
+    },
+    timeGrainLabels: { P2W: '2 weeks' },
+    errors: { 'max_span.time_grain': 'This unit is no longer available.' },
+    // The save check reads the rule with the removed unit as blank.
+    saveCheck: checked({ effective: effective({}) }, null),
+  };
+  render(<Harness {...props} />);
+
+  expect(cells(/Longest range/)[3]).toHaveTextContent(
+    'Paused: unit no longer available',
+  );
+  expect(cells(/Longest range/)[3]).not.toHaveTextContent('No limit');
+  expect(cells(/Earliest start/)[3]).toHaveTextContent('No limit');
+  expect(cells(/Latest end/)[3]).toHaveTextContent('No limit');
+});
+
 test('removing replaces the load failure, and the apply note hides', () => {
   const { rerender } = render(
     <Harness
