@@ -48,7 +48,10 @@ Index creation is dialect-specific:
   every request, a plain ``CREATE INDEX`` would hold an exclusive lock on
   the live table for the duration of the build; ``CONCURRENTLY`` avoids that
   at the cost of not being runnable inside a transaction, hence the
-  autocommit block. ``IF NOT EXISTS`` keeps re-runs idempotent.
+  autocommit block. ``IF NOT EXISTS`` keeps re-runs idempotent. A failed
+  concurrent build leaves an INVALID index that ``IF NOT EXISTS`` would keep,
+  so an existing index with ``pg_index.indisvalid`` false is dropped
+  (``DROP INDEX CONCURRENTLY``) and built again.
 * **PostgreSQL (offline / ``--sql``)** -- ``CONCURRENTLY`` and
   ``autocommit_block()`` cannot be used when Alembic only emits SQL, so a
   plain ``CREATE INDEX IF NOT EXISTS`` is generated instead. Operators
@@ -79,6 +82,7 @@ from __future__ import annotations
 
 import logging
 
+import sqlalchemy as sa
 from alembic import op
 
 from superset.migrations.shared.utils import (
@@ -107,7 +111,9 @@ def upgrade() -> None:
             # Offline (--sql) mode: CONCURRENTLY / autocommit_block cannot be
             # used when Alembic only emits SQL, so fall back to a plain
             # CREATE INDEX. The generated statement is still valid; operators
-            # applying it online can switch to CONCURRENTLY by hand.
+            # applying it online can switch to CONCURRENTLY by hand. There is
+            # no live database to check for an INVALID index left by a failed
+            # concurrent build; if one exists, drop it by hand first.
             op.execute(
                 f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} "
                 f"ON {TABLE_NAME} (lower(username))"
@@ -119,6 +125,21 @@ def upgrade() -> None:
             # transaction, so it must live in an autocommit block. IF NOT
             # EXISTS keeps the migration idempotent across re-runs.
             with ctx.autocommit_block():
+                # A failed concurrent build leaves an INVALID index behind
+                # that IF NOT EXISTS would keep, so drop it and build it again.
+                invalid = bind.scalar(
+                    sa.text(
+                        "SELECT 1 FROM pg_index "
+                        "WHERE indexrelid = to_regclass(:name) AND NOT indisvalid"
+                    ),
+                    {"name": INDEX_NAME},
+                )
+                if invalid:
+                    logger.warning(
+                        "Rebuilding %s: an earlier concurrent build left it INVALID",
+                        INDEX_NAME,
+                    )
+                    op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {INDEX_NAME}")
                 op.execute(
                     f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {INDEX_NAME} "
                     f"ON {TABLE_NAME} (lower(username))"

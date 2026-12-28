@@ -22,10 +22,17 @@ import type { SupersetTheme } from '@apache-superset/core/theme';
 
 type Option = Record<string, unknown>;
 
+// ECharts' own axis-label size, set explicitly so the label layout measures
+// the size that is drawn.
+const AXIS_LABEL_FONT_SIZE = 12;
+
 const axis = (theme: SupersetTheme) => ({
   nameTextStyle: { color: theme.colorTextSecondary },
   axisLine: { lineStyle: { color: theme.colorSplit } },
-  axisLabel: { color: theme.colorTextSecondary },
+  axisLabel: {
+    color: theme.colorTextSecondary,
+    fontSize: AXIS_LABEL_FONT_SIZE,
+  },
   splitLine: { lineStyle: { color: theme.colorSplit } },
   minorSplitLine: { lineStyle: { color: theme.colorBorderSecondary } },
   breakArea: {
@@ -69,7 +76,9 @@ const items = (value: unknown): Option[] =>
 /**
  * A cartesian grid as tight as Superset's own ECharts charts, with axis
  * labels kept inside it and flush with the card's title on the left. Room is
- * left for a legend or a slider zoom where the option has one.
+ * left for a legend or a slider zoom where the option has one. Axis names
+ * are not contained, so a long name never shrinks the plot; the label
+ * layout pass makes an overflowing name yield instead.
  */
 const grid = (option: Option, theme: SupersetTheme): Option => {
   const edge = theme.sizeUnit * 5;
@@ -231,6 +240,48 @@ export function withLabelColors(
 }
 
 /**
+ * ECharts steps wrapped axis-label lines by the font size when no line
+ * height is set. Making that explicit per axis, from the axis' own size,
+ * keeps drawn and measured lines equal, including for an authored size.
+ */
+function withLabelLineHeight(axes: unknown): unknown {
+  const apply = (item: unknown): unknown => {
+    if (!isPlainObject(item)) return item;
+    const axisItem = item as Option;
+    const label = isPlainObject(axisItem.axisLabel)
+      ? (axisItem.axisLabel as Option)
+      : {};
+    if (label.lineHeight !== undefined || typeof label.fontSize !== 'number')
+      return item;
+    return {
+      ...axisItem,
+      axisLabel: { ...label, lineHeight: label.fontSize },
+    };
+  };
+  return Array.isArray(axes) ? axes.map(apply) : apply(axes);
+}
+
+// Value axes keep ECharts' tick count however short the plot, so a chart a
+// few rows tall would draw its labels on top of each other. As in Superset's
+// own charts, labels that would overlap are left out instead.
+const VALUE_AXIS_TYPES = new Set(['value', 'log']);
+
+function withValueLabelOverlap(axes: unknown, defaultType: string): unknown {
+  const apply = (item: unknown): unknown => {
+    if (!isPlainObject(item)) return item;
+    const axisItem = item as Option;
+    if (!VALUE_AXIS_TYPES.has(String(axisItem.type ?? defaultType)))
+      return item;
+    const label = isPlainObject(axisItem.axisLabel)
+      ? (axisItem.axisLabel as Option)
+      : {};
+    if (label.hideOverlap !== undefined) return item;
+    return { ...axisItem, axisLabel: { ...label, hideOverlap: true } };
+  };
+  return Array.isArray(axes) ? axes.map(apply) : apply(axes);
+}
+
+/**
  * An ECharts option styled by the Superset theme: text, tooltips, legends and
  * the coordinate systems the option uses follow the theme (dark mode
  * included), the canvas's color scheme is the default palette, and the
@@ -277,6 +328,13 @@ export function themedOption(
     defaults.grid = grid(merge(option, overrides), theme);
   }
   const themed = merge(defaults, option, overrides);
+  (['xAxis', 'yAxis'] as const).forEach(key => {
+    if (themed[key] !== undefined)
+      themed[key] = withValueLabelOverlap(
+        withLabelLineHeight(themed[key]),
+        key === 'xAxis' ? 'category' : 'value',
+      );
+  });
   const { series } = themed;
   const side = legendSide(themed.legend);
   const style = (item: unknown) => pieLayout(themedSeries(item, theme), side);

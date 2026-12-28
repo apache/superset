@@ -678,8 +678,10 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     # totals below so each total divides by its own rollup, as the chart does.
     if not percent_mode:
         if aggfunc.endswith(" as Fraction of Total"):
+            # The grand total is a single number, so there are no per-column
+            # dtypes to cast to; dividing already gives fractions
             total = df.sum().sum()
-            df = df.astype(total.dtypes) / total
+            df = df / total
         elif aggfunc.endswith(" as Fraction of Columns"):
             total = df.sum(axis=axis["rows"])
             df = df.astype(total.dtypes).div(total, axis=axis["columns"])
@@ -1282,31 +1284,16 @@ def get_datasource_currency_formats(
     ``currency`` property in ``hydrateExplore.ts``. Report processing receives
     the raw datasource payload, so it performs the same derivation here.
     """
+    from superset.utils.excel_display import metric_currency_formats
+
     if not datasource:
         return {}, {}
 
     datasource_data = _get_datasource_data(datasource)
-    stored_currency_formats = datasource_data.get("currency_formats")
-    currency_formats: dict[str, dict[str, Any]] = (
-        {
-            metric: currency
-            for metric, currency in stored_currency_formats.items()
-            if isinstance(metric, str) and isinstance(currency, dict)
-        }
-        if isinstance(stored_currency_formats, dict)
-        else {}
+    return (
+        metric_currency_formats(datasource_data),
+        datasource_data.get("verbose_map") or {},
     )
-    currency_formats.update(
-        {
-            metric["metric_name"]: metric["currency"]
-            for metric in datasource_data.get("metrics") or []
-            if isinstance(metric, dict)
-            and isinstance(metric.get("metric_name"), str)
-            and isinstance(metric.get("currency"), dict)
-            and metric["currency"].get("symbol")
-        }
-    )
-    return currency_formats, datasource_data.get("verbose_map") or {}
 
 
 def get_datasource_currency_column(

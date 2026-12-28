@@ -15,8 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 import os
+import sqlite3
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Optional
 from unittest.mock import MagicMock, patch
 
@@ -26,6 +28,7 @@ import pytest
 from flask import current_app, g, session
 from pandas.api.types import is_datetime64_dtype
 from pytest_mock import MockerFixture
+from sqlalchemy import create_engine, event, text
 
 from superset.exceptions import QueryObjectValidationError, SupersetException
 from superset.models.sql_lab import Query
@@ -58,6 +61,7 @@ from superset.utils.core import (
     override_query_log_context,
     parse_boolean_string,
     parse_js_uri_path_item,
+    pessimistic_connection_handling,
     QueryObjectFilterClause,
     QuerySource,
     remove_extra_adhoc_filters,
@@ -1510,11 +1514,50 @@ def test_merge_extra_filters_ignores_empty_filters():
         "extra_filters": [
             {"col": "a", "op": "in", "val": ""},
             {"col": "B", "op": "==", "val": []},
+            {"col": "c", "op": "==", "val": None},
         ]
     }
     expected = {"adhoc_filters": [], "applied_time_extras": {}}
     merge_extra_filters(form_data)
     assert form_data == expected
+
+
+@pytest.mark.parametrize("val", [0, False, 0.0])
+def test_merge_extra_filters_keeps_falsy_values(val: Any) -> None:
+    # 0/False are real filter values (e.g. a cross-filter on a zero or
+    # boolean column), not empty selections, so they must reach the query.
+    form_data = {"extra_filters": [{"col": "amount", "op": "==", "val": val}]}
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == 1
+    adhoc_filter = form_data["adhoc_filters"][0]
+    assert adhoc_filter["subject"] == "amount"
+    assert adhoc_filter["operator"] == "=="
+    assert adhoc_filter["comparator"] == val
+    assert type(adhoc_filter["comparator"]) is type(val)
+    assert adhoc_filter["isExtra"] is True
+
+
+@pytest.mark.parametrize(
+    "existing,extra,expected_count",
+    [(0, 0, 1), (False, False, 1), (1, 0, 2), (True, False, 2)],
+)
+def test_merge_extra_filters_dedupes_falsy_values(
+    existing: Any, extra: Any, expected_count: int
+) -> None:
+    form_data = {
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "comparator": existing,
+                "expressionType": "SIMPLE",
+                "operator": "==",
+                "subject": "amount",
+            }
+        ],
+        "extra_filters": [{"col": "amount", "op": "==", "val": extra}],
+    }
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == expected_count
 
 
 def test_merge_extra_filters_ignores_nones():
@@ -2601,3 +2644,25 @@ def test_extract_display_labels_uses_saved_metric_verbose_name() -> None:
         ["sum__num", "count"],
         datasource,
     ) == ["Yearly Total", "Row Count"]
+
+
+def test_pessimistic_connection_handling_replaces_dropped_connection(
+    tmp_path: Path,
+) -> None:
+    """A pooled connection the database has dropped is replaced on checkout."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'metadata.db'}")
+    pessimistic_connection_handling(engine)
+
+    with engine.connect() as connection:
+        dropped = connection.connection.driver_connection
+
+    # like a real dropped connection, it only fails once a statement is sent
+    @event.listens_for(engine, "do_execute")
+    def fail_on_dropped_connection(cursor: sqlite3.Cursor, *args: Any) -> None:
+        if cursor.connection is dropped:
+            raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+
+    with engine.connect() as connection:
+        assert connection.connection.driver_connection is not dropped
+        assert not connection.in_transaction()
+        assert connection.scalar(text("SELECT 1")) == 1

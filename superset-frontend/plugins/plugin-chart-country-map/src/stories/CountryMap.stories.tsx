@@ -118,6 +118,5 @@ BasicCountryMapStory.argTypes = {
     control: 'select',
     options: SequentialD3.map(x => x.id),
     description: 'Choose a color schema',
-    defaultValue: 'schemeOranges',
   },
 };
