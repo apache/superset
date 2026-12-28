@@ -41,6 +41,15 @@ flowchart LR
     C --> D[("Database<br/>(Postgres)")]
 ```
 
+## Column display names
+
+MCP data responses distinguish each column's raw `name` from its `display_name`.
+Generated display names replace underscores with single spaces, trim surrounding
+whitespace, and use title case. For example, `order_id__customer__customer_name`
+is displayed as `Order Id Customer Customer Name`. Configured labels supplied by
+a tool are preserved verbatim. Use the raw `name` to identify columns and match
+row keys; display names are presentation text and need not be unique.
+
 ## Tool deadlines and concurrency
 
 PNG chart previews require `MCP_PNG_PREVIEW_ENABLED = True`, Playwright with
