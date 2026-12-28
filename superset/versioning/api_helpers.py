@@ -177,6 +177,11 @@ def current_entity_version_info(
             else None
         )
     except sa.exc.SQLAlchemyError:
+        if lock_for_stale_check:
+            # The If-Match path needs the error (e.g. lock contention) to
+            # answer a retryable 409/412; degrading to empty info would
+            # yield a ``None`` token and skip the stale-write check.
+            raise
         # This is a best-effort response decoration (version numbers/etag),
         # not the write/read the caller actually asked for -- a transient DB
         # hiccup here (e.g. a connection timeout) shouldn't turn an
@@ -188,6 +193,10 @@ def current_entity_version_info(
             entity_id,
             exc_info=True,
         )
+        # A failed statement leaves the session unusable (e.g. Postgres
+        # "current transaction is aborted"); reset it so later same-request
+        # queries still work.
+        db.session.rollback()  # pylint: disable=consider-using-transaction
         return EntityVersionInfo()
     return EntityVersionInfo(
         version=version,
