@@ -95,9 +95,15 @@ test.each(layers)(
       { position: [0, 0], radius: 0 },
       { position: [1, 1], radius: 5 },
     ]);
+    const { radiusMinPixels } = createLayer({
+      ...layerParams,
+      formData: { ...layerParams.formData, min_radius: 0 },
+    }).props;
 
     expect(zero).toBe(0);
     expect(five).toBeGreaterThan(0);
+    // The 0 stays visible, even with a minimum radius of 0
+    expect(radiusMinPixels).toBe(1);
   },
 );
 

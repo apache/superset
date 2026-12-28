@@ -132,7 +132,8 @@ export const getLayer: GetLayerType<ScatterplotLayer> = function ({
     getFillColor: (d: ScatterDataItem): [number, number, number, number] =>
       d.color as [number, number, number, number],
     getRadius: (d: ScatterDataItem): number => d.radius,
-    radiusMinPixels: Number(fd.min_radius) || undefined,
+    // Without a minimum, a point with a value of 0 would not be drawn at all
+    radiusMinPixels: Number(fd.min_radius) || 1,
     radiusMaxPixels: Number(fd.max_radius) || undefined,
     stroked: false,
     ...commonLayerProps({
@@ -170,7 +171,7 @@ export const getHighlightLayer: GetLayerType<ScatterplotLayer> = function ({
     fp64: true,
     getFillColor: () => HIGHLIGHT_COLOR_ARRAY,
     getRadius: (d: any) => d.radius,
-    radiusMinPixels: Number(fd.min_radius) || undefined,
+    radiusMinPixels: Number(fd.min_radius) || 1,
     radiusMaxPixels: Number(fd.max_radius) || undefined,
     stroked: false,
   });
