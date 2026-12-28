@@ -928,7 +928,9 @@ def pessimistic_connection_handling(some_engine: Engine) -> None:
                 # run the same SELECT again - the connection will re-validate
                 # itself and establish a new connection.  The disconnect detection
                 # here also causes the whole connection pool to be invalidated
-                # so that all stale connections are discarded.
+                # so that all stale connections are discarded.  The failed SELECT
+                # began a transaction, which has to be rolled back first.
+                connection.rollback()  # pylint: disable=consider-using-transaction
                 connection.scalar(select(1))
                 connection.rollback()  # pylint: disable=consider-using-transaction
             else:
