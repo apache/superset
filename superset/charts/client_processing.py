@@ -338,7 +338,16 @@ def _apply_rollup_totals(  # pylint: disable=too-many-arguments,too-many-locals
             if row not in row_prefix_depth and column not in column_prefix_depth:
                 continue  # a leaf cell, already carrying its own value
             found, value = lookup(row, column)
-            if found:
+            if not found:
+                continue
+            try:
+                df.iloc[row_position, column_position] = value
+            except TypeError:
+                # The leaf-derived totals are numbers, but this one is text, a date
+                # or the placeholder of an empty total. pandas 3 no longer widens
+                # the column for it.
+                as_objects = df.iloc[:, column_position].astype(object)
+                df.isetitem(column_position, as_objects)
                 df.iloc[row_position, column_position] = value
     return df
 
