@@ -26,11 +26,13 @@ from __future__ import annotations
 
 import io
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any, Mapping
+from typing import Any
 
 import pandas as pd
+from flask import current_app
 from openpyxl.reader.excel import load_workbook
 from openpyxl.styles import Alignment
 
@@ -121,6 +123,12 @@ def d3_number_to_excel(
     if ntype == "%":
         body = f"{body}%"
 
+    if "$" in d3_format and not (currency and currency.get("symbol")):
+        # d3 takes the symbol from D3_FORMAT, and a set currency replaces it
+        symbols = current_app.config["D3_FORMAT"].get("currency", ["$", ""])
+        prefix, suffix = (f'"{text}"' if text else "" for text in symbols)
+        body = f"{prefix}{body}{suffix}"
+
     sign = match.group(3)
     if sign == "+":
         body = f"+{body};-{body}"
@@ -183,9 +191,40 @@ def _currency_excel_format(number_body: str, currency: Mapping[str, Any] | None)
         return number_body
     symbol = _CURRENCY_EXCEL_SYMBOL.get(code, code)
     quoted = f'"{symbol}"'
+    # Excel formats negatives with the section after ";", so each one needs it
+    sections = number_body.split(";")
     if str(currency.get("symbolPosition") or "prefix").lower() == "suffix":
-        return f"{number_body}{quoted}"
-    return f"{quoted}{number_body}"
+        return ";".join(f"{section}{quoted}" for section in sections)
+    return ";".join(f"{quoted}{section}" for section in sections)
+
+
+def metric_currency_formats(
+    datasource_data: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Map metric names to their saved currency; a metric's own currency wins."""
+    stored = datasource_data.get("currency_formats") or datasource_data.get(
+        "currencyFormats"
+    )
+    currency_formats: dict[str, dict[str, Any]] = (
+        {
+            metric: currency
+            for metric, currency in stored.items()
+            if isinstance(metric, str) and isinstance(currency, dict)
+        }
+        if isinstance(stored, dict)
+        else {}
+    )
+    currency_formats.update(
+        {
+            metric["metric_name"]: metric["currency"]
+            for metric in datasource_data.get("metrics") or []
+            if isinstance(metric, dict)
+            and isinstance(metric.get("metric_name"), str)
+            and isinstance(metric.get("currency"), dict)
+            and metric["currency"].get("symbol")
+        }
+    )
+    return currency_formats
 
 
 def attach_datasource_formats(
@@ -203,9 +242,7 @@ def attach_datasource_formats(
         if column_formats:
             merged["columnFormats"] = column_formats
     if not merged.get("currencyFormats") and not merged.get("currency_formats"):
-        currency_formats = datasource_data.get(
-            "currency_formats"
-        ) or datasource_data.get("currencyFormats")
+        currency_formats = metric_currency_formats(datasource_data)
         if currency_formats:
             merged["currencyFormats"] = currency_formats
     if "currency_code_column" not in merged:

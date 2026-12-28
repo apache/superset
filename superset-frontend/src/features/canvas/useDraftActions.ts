@@ -26,6 +26,7 @@ import {
 } from 'src/logger/LogUtils';
 import { DRAFT_TOKEN_HEADER } from './useCanvasDefinition';
 import { useCanvasLogger } from './useCanvasLogger';
+import { isCanvasChanged } from './draftRebase';
 import type { DraftSaveNotes } from './types';
 
 export interface DraftActions {
@@ -57,6 +58,12 @@ export function useDraftActions(
   onClosed: () => void,
   onBusyChange?: (busy: boolean) => void,
   canvasId?: number,
+  /**
+   * A publish was refused because the canvas was published since the draft
+   * started. Left to this rather than reported, so the draft can be carried
+   * onto the new canvas instead of stranding its changes.
+   */
+  onCanvasChanged?: () => Promise<unknown> | void,
 ): DraftActions {
   const { addSuccessToast, addDangerToast } = useToasts();
   const [busy, setBusy] = useState(false);
@@ -86,6 +93,11 @@ export function useDraftActions(
           status: error.status,
           has_err: true,
         });
+        if (outcome === 'commit' && onCanvasChanged && isCanvasChanged(error)) {
+          // Busy until the rebase answers, or an edit races it.
+          await onCanvasChanged();
+          return;
+        }
         // The server's wording is the API's, which agents read too.
         addDangerToast(
           (error.status === 409 &&
@@ -110,7 +122,15 @@ export function useDraftActions(
         onBusyChange?.(false);
       }
     },
-    [addSuccessToast, addDangerToast, log, onClosed, onBusyChange, revision],
+    [
+      addSuccessToast,
+      addDangerToast,
+      log,
+      onClosed,
+      onBusyChange,
+      revision,
+      onCanvasChanged,
+    ],
   );
 
   const headers = { [DRAFT_TOKEN_HEADER]: token ?? '' };

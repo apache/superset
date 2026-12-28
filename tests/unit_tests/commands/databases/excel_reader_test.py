@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import io
+import zipfile
 from datetime import datetime
 from typing import Any
 
@@ -292,3 +293,30 @@ def test_excel_reader_file_metadata_invalid_file():
     with pytest.raises(DatabaseUploadFailed) as ex:
         excel_reader.file_metadata(FileStorage(io.BytesIO(b"1")))
     assert str(ex.value) == ("Excel file format cannot be determined")
+
+
+def test_excel_reader_file_metadata_zip_without_workbook():
+    """A valid zip that is not a workbook is reported as an upload failure."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("not_a_workbook.txt", "hello")
+    buffer.seek(0)
+
+    excel_reader = ExcelReader(
+        options=ExcelReaderOptions(),
+    )
+    with pytest.raises(DatabaseUploadFailed) as ex:
+        excel_reader.file_metadata(FileStorage(buffer, filename="test.xlsx"))
+    assert str(ex.value) == "Error reading Excel file"
+
+
+def test_excel_reader_file_metadata_truncated_zip():
+    """A truncated zip payload is reported as an upload failure."""
+    excel_reader = ExcelReader(
+        options=ExcelReaderOptions(),
+    )
+    with pytest.raises(DatabaseUploadFailed) as ex:
+        excel_reader.file_metadata(
+            FileStorage(io.BytesIO(b"PK\x03\x04" + b"\x00" * 20), filename="t.xlsx")
+        )
+    assert str(ex.value) == "Error reading Excel file"

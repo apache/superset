@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from flask import Flask
+from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
@@ -3987,6 +3988,42 @@ def test_get_viz_annotation_data_filters_interval_layer_on_overlap(
     assert source.to_dttm is None
 
 
+@pytest.mark.parametrize("interval", [False, True])
+def test_get_viz_annotation_data_resolves_on_the_source_dataset_clock(
+    app_context: Any, interval: bool
+) -> None:
+    """At 00:30 UTC on July 2 a Chicago source's "Current day" is still July 1."""
+    source: QueryObject = _source_query()
+    source.datasource = MagicMock(
+        **{"get_dataset_timezone.return_value": "America/Chicago"}
+    )
+    layer: dict[str, Any] = {"overrides": {"time_range": None}}
+    if interval:
+        layer |= {"annotationType": "INTERVAL", "intervalEndColumn": "end_date"}
+    host = _host_query(
+        filters=[{"col": "order_date", "op": "TEMPORAL_RANGE", "val": "Current day"}]
+    )
+
+    with freeze_time("2026-07-02T00:30:00"):
+        _run_layer(
+            layer,
+            [source],
+            host,
+            column_names=["order_date", "end_date", "status"],
+        )
+
+    if interval:
+        assert [flt["val"] for flt in source.filter] == [
+            " : 2026-07-02 00:00:00",
+            "2026-07-01 00:00:00 : ",
+        ]
+    else:
+        assert (source.from_dttm, source.to_dttm) == (
+            datetime(2026, 7, 1),
+            datetime(2026, 7, 2),
+        )
+
+
 def test_get_viz_annotation_data_interval_keeps_other_temporal_filters(
     app_context: Any,
 ) -> None:
@@ -4784,6 +4821,7 @@ def test_ensure_totals_available_runs_the_totals_query_cancellably() -> None:
     totals_query = QueryObject(datasource=mock_datasource, columns=["state"])
     query_context = MagicMock()
     query_context.client_id = "client-1"
+    query_context.honor_stop_intent = False
     query_context.queries = [totals_query]
     query_context.get_query_result.return_value = _stub_result()
     processor = QueryContextProcessor(query_context)
@@ -4801,7 +4839,9 @@ def test_ensure_totals_available_runs_the_totals_query_cancellably() -> None:
     ):
         processor.ensure_totals_available(queries_needing_totals=[0], totals_idx=0)
 
-    scope.assert_called_once_with("client-1", mock_datasource.database)
+    scope.assert_called_once_with(
+        "client-1", mock_datasource.database, honor_stop_intent=False
+    )
     scope.return_value.__enter__.assert_called_once()
     query_context.get_query_result.assert_called_once_with(totals_query)
 
@@ -4813,6 +4853,7 @@ def test_main_query_runs_inside_the_cancel_scope() -> None:
     mock_query_context = MagicMock()
     mock_query_context.force = False
     mock_query_context.client_id = "client-1"
+    mock_query_context.honor_stop_intent = False
     mock_datasource = MagicMock()
     mock_datasource.column_names = ["col1"]
     processor = QueryContextProcessor(mock_query_context)
@@ -4845,7 +4886,9 @@ def test_main_query_runs_inside_the_cancel_scope() -> None:
         cache_manager.get.return_value = cache
         processor.get_df_payload(query_obj)
 
-    scope.assert_called_once_with("client-1", mock_datasource.database)
+    scope.assert_called_once_with(
+        "client-1", mock_datasource.database, honor_stop_intent=False
+    )
     scope.return_value.__enter__.assert_called_once()
     get_query_result.assert_called_once_with(query_obj)
 
@@ -4854,6 +4897,7 @@ def test_get_payload_result_scopes_the_run_for_cancellation() -> None:
     """The run-level scope wraps the whole payload, clearing the intent after."""
     query_context = MagicMock()
     query_context.client_id = "client-1"
+    query_context.honor_stop_intent = False
     query_context.queries = []
     query_context.prepare_contribution_totals.return_value = ([], None)
     query_context.cache_values = {"queries": []}
@@ -4863,7 +4907,7 @@ def test_get_payload_result_scopes_the_run_for_cancellation() -> None:
     with patch("superset.common.query_context_processor.chart_query_run", run):
         result = processor.get_payload_result(force_cached=True)
 
-    run.assert_called_once_with("client-1")
+    run.assert_called_once_with("client-1", honor_stop_intent=False)
     run.return_value.__enter__.assert_called_once()
     run.return_value.__exit__.assert_called_once()
     assert result.queries == ()

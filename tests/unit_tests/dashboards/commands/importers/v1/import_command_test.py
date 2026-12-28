@@ -23,6 +23,7 @@ This addresses GitHub issue #22127.
 """
 
 import copy
+from types import SimpleNamespace
 from typing import Any
 
 from pytest_mock import MockerFixture
@@ -231,6 +232,7 @@ def test_dashboard_import_database_failure_has_asset_context(
     from superset import db, security_manager
     from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
     from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.databases.error_provenance import mark_database_engine_error
     from superset.models.dashboard import Dashboard
 
     mocker.patch.object(security_manager, "can_access", return_value=True)
@@ -242,13 +244,16 @@ def test_dashboard_import_database_failure_has_asset_context(
         **copy.deepcopy(dashboards_config_1),
     }
     configs["databases/examples.yaml"]["sqlalchemy_uri"] = "postgresql://user@host/db"
+    error = OperationalError(
+        None,
+        None,
+        Exception('password authentication failed for user "hidden-user"'),
+    )
+    # Raised by the imported connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
     mocker.patch(
-        "superset.commands.dashboard.importers.v1.import_database",
-        side_effect=OperationalError(
-            None,
-            None,
-            Exception('password authentication failed for user "hidden-user"'),
-        ),
+        "superset.commands.database.importers.v1.utils.import_database",
+        side_effect=error,
     )
     with pytest.raises(ImportAssetError) as caught:
         ImportDashboardsCommand._import(configs)
@@ -345,7 +350,7 @@ def test_missing_bundled_dataset_is_a_format_error(
         **copy.deepcopy(dashboards_config_1),
     }
     create_database = mocker.patch(
-        "superset.commands.dashboard.importers.v1.import_database"
+        "superset.commands.database.importers.v1.utils.import_database"
     )
     with pytest.raises(ImportBundleError) as caught:
         with import_error_context("dashboard bundle"):

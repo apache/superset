@@ -18,7 +18,7 @@
  */
 
 import { ScreenGridLayer } from '@deck.gl/aggregation-layers';
-import { Color } from '@deck.gl/core';
+import { Color, Layer } from '@deck.gl/core';
 import { t } from '@apache-superset/core/translation';
 import {
   JsonObject,
@@ -45,6 +45,55 @@ const MoreRecordsIndicator = styled.div`
   font-size: ${({ theme }) => theme.fontSizeSM}px;
   color: ${({ theme }) => theme.colorTextSecondary};
 `;
+
+// deck.gl samples the color range between texel centers, so a two-color range
+// clamps the lowest and highest quarter of the scale. Enough steps make the
+// opacity ramp linear over the whole scale.
+const FIXED_COLOR_STEPS = 64;
+
+// Keeps the lightest cells visible: a cell with a negative weight, or a small
+// one next to an outlier, still responds to hover, so it must not be
+// transparent.
+const FIXED_COLOR_MIN_OPACITY = 0.1;
+
+const getOpacityRamp = ([r, g, b, a = 255]: Color): Color[] =>
+  Array.from({ length: FIXED_COLOR_STEPS }, (_, step) => [
+    r,
+    g,
+    b,
+    Math.round(
+      a *
+        (FIXED_COLOR_MIN_OPACITY +
+          ((1 - FIXED_COLOR_MIN_OPACITY) * step) / (FIXED_COLOR_STEPS - 1)),
+    ),
+  ]);
+
+/**
+ * Colors cells from zero to the highest cell weight. By default the domain
+ * starts at the lowest cell weight, which would hide the lightest cells, and is
+ * empty when every cell has the same weight. The highest weight is only known
+ * after the aggregation, so it cannot be passed as a `colorDomain` prop.
+ */
+export class ZeroBasedScreenGridLayer<
+  DataT = unknown,
+  ExtraProps extends object = object,
+> extends ScreenGridLayer<DataT, ExtraProps> {
+  static layerName = 'ZeroBasedScreenGridLayer';
+
+  renderLayers() {
+    const cellLayer = super.renderLayers() as Layer<{
+      colorDomain: () => [number, number];
+    }>;
+    const { aggregator } = this.state;
+    return cellLayer.clone({
+      colorDomain: () => {
+        const [, max] = aggregator.getResultDomain(0);
+        // An empty or reversed domain can't be sampled
+        return [0, max > 0 ? max : 1];
+      },
+    });
+  }
+}
 
 export function getPoints(data: JsonObject[]) {
   return data.map(d => d.position);
@@ -127,6 +176,16 @@ export const getLayer: GetLayerType<ScreenGridLayer> = function ({
     colorScale,
   });
 
+  // The weight of a cell drives the opacity of the fixed color. Charts saved
+  // before `color_scheme_type` existed have no value for it, and
+  // `getColorRange` gives those the fixed color too.
+  const isFixedColor =
+    !colorSchemeType || colorSchemeType === COLOR_SCHEME_TYPES.fixed_color;
+  const fixedColorRange =
+    isFixedColor && colorRange?.length
+      ? getOpacityRamp(colorRange[0])
+      : undefined;
+
   const aggFunc = (d: JsonObject) => d.weight || 0;
 
   const defaultScreenGridColorRange = [
@@ -186,7 +245,11 @@ export const getLayer: GetLayerType<ScreenGridLayer> = function ({
     return true;
   };
 
-  return new ScreenGridLayer({
+  const GridLayer = fixedColorRange
+    ? ZeroBasedScreenGridLayer
+    : ScreenGridLayer;
+
+  return new GridLayer({
     id: `screengrid-layer-${fd.slice_id}` as const,
     data,
     cellSizePixels: fd.grid_size,
@@ -195,7 +258,9 @@ export const getLayer: GetLayerType<ScreenGridLayer> = function ({
         ? [0, colorRange.length]
         : undefined,
     colorRange:
-      colorSchemeType === 'default' ? defaultScreenGridColorRange : colorRange,
+      colorSchemeType === 'default'
+        ? defaultScreenGridColorRange
+        : (fixedColorRange ?? colorRange),
     outline: false,
     ...commonLayerProps({
       formData: fd,
@@ -207,7 +272,8 @@ export const getLayer: GetLayerType<ScreenGridLayer> = function ({
       emitCrossFilters,
     }),
     getWeight: aggFunc,
-    colorScaleType: colorSchemeType === 'default' ? 'linear' : 'quantize',
+    colorScaleType:
+      colorSchemeType === 'default' || fixedColorRange ? 'linear' : 'quantize',
     onHover: customOnHover,
     pickable: true,
     opacity: filterState?.value ? 0.3 : 1,

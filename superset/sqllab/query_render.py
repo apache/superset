@@ -17,7 +17,8 @@
 # pylint: disable=invalid-name, too-few-public-methods, too-many-arguments
 from __future__ import annotations
 
-from typing import Any, Callable, NoReturn, TYPE_CHECKING
+from collections.abc import Callable
+from typing import Any, NoReturn, TYPE_CHECKING
 
 from flask_babel import gettext as __, lazy_gettext as _, ngettext
 from flask_babel.speaklater import LazyString
@@ -61,7 +62,7 @@ class SqlQueryRenderImpl(SqlQueryRender):
         query_model = execution_context.query
         try:
             sql_template_processor = self._sql_template_processor_factory(
-                database=query_model.database, query=query_model
+                query_model.database, None, query_model
             )
             # Macros resolve unqualified table names where the query runs, and
             # partition macros only read the tables the access check covered.

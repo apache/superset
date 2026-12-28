@@ -23,134 +23,121 @@ import {
   createSmartDateVerboseFormatter,
 } from '@superset-ui/core';
 
-describe('smartDateVerboseFormatter', () => {
-  describe('when locale is default', () => {
-    const formatter = createSmartDateVerboseFormatter();
+const formatter = createSmartDateVerboseFormatter();
 
-    test('is a function', () => {
-      expect(formatter).toBeInstanceOf(TimeFormatter);
-    });
+test('smartDateVerboseFormatter when locale is default is a function', () => {
+  expect(formatter).toBeInstanceOf(TimeFormatter);
+});
 
-    test('shows only year when 1st day of the year', () => {
-      expect(formatter(new Date('2020-01-01'))).toBe('2020');
-    });
+test('smartDateVerboseFormatter when locale is default shows only year when 1st day of the year', () => {
+  expect(formatter(new Date('2020-01-01'))).toBe('2020');
+});
 
-    test('shows month and year when 1st of month', () => {
-      expect(formatter(new Date('2020-03-01'))).toBe('Mar 2020');
-    });
+test('smartDateVerboseFormatter when locale is default shows month and year when 1st of month', () => {
+  expect(formatter(new Date('2020-03-01'))).toBe('Mar 2020');
+});
 
-    test('shows weekday with year when any day of the month', () => {
-      expect(formatter(new Date('2020-03-03'))).toBe('Tue Mar 3 2020');
-      expect(formatter(new Date('2020-03-15'))).toBe('Sun Mar 15 2020');
-    });
+test('smartDateVerboseFormatter when locale is default shows weekday with year when any day of the month', () => {
+  expect(formatter(new Date('2020-03-03'))).toBe('Tue Mar 3 2020');
+  expect(formatter(new Date('2020-03-15'))).toBe('Sun Mar 15 2020');
+});
 
-    // Regression test for #44149: tooltips on charts spanning multiple years
-    // (e.g. a 2014-2026 scatter) must include the year, otherwise points in
-    // different years are indistinguishable without looking at the axis.
-    test('shows the year for daily-granularity dates', () => {
-      expect(formatter(new Date('2014-03-20'))).toBe('Thu Mar 20 2014');
-    });
+// Regression test for #44149: tooltips on charts spanning multiple years
+// (e.g. a 2014-2026 scatter) must include the year, otherwise points in
+// different years are indistinguishable without looking at the axis.
+test('smartDateVerboseFormatter when locale is default shows the year for daily-granularity dates', () => {
+  expect(formatter(new Date('2014-03-20'))).toBe('Thu Mar 20 2014');
+});
 
-    test('distinguishes the same day of the year across years', () => {
-      expect(formatter(new Date('2014-03-20'))).not.toBe(
-        formatter(new Date('2026-03-20')),
-      );
-    });
+test('smartDateVerboseFormatter when locale is default distinguishes the same day of the year across years', () => {
+  expect(formatter(new Date('2014-03-20'))).not.toBe(
+    formatter(new Date('2026-03-20')),
+  );
+});
 
-    // Review feedback on #44212: the sub-day tiers had the same ambiguity, so
-    // hourly-or-finer tooltips spanning multiple years also need the year.
-    test('shows the year for hourly-granularity dates', () => {
-      expect(formatter(new Date('2014-03-20T15:00:00Z'))).toBe(
-        'Thu Mar 20 2014, 03 PM',
-      );
-    });
+// Review feedback on #44212: the sub-day tiers had the same ambiguity, so
+// hourly-or-finer tooltips spanning multiple years also need the year.
+test('smartDateVerboseFormatter when locale is default shows the year for hourly-granularity dates', () => {
+  expect(formatter(new Date('2014-03-20T15:00:00Z'))).toBe(
+    'Thu Mar 20 2014, 03 PM',
+  );
+});
 
-    test('shows the year for minute-granularity dates', () => {
-      expect(formatter(new Date('2014-03-20T15:45:00Z'))).toBe(
-        'Thu Mar 20 2014, 03:45 PM',
-      );
-    });
+test('smartDateVerboseFormatter when locale is default shows the year for minute-granularity dates', () => {
+  expect(formatter(new Date('2014-03-20T15:45:00Z'))).toBe(
+    'Thu Mar 20 2014, 03:45 PM',
+  );
+});
 
-    test('shows the year for second-granularity dates', () => {
-      expect(formatter(new Date('2014-03-20T15:45:12Z'))).toBe(
-        'Thu Mar 20 2014, 03:45:12 PM',
-      );
-    });
-  });
-  describe('when locale is not default', () => {
-    const locale: TimeLocaleDefinition = {
-      dateTime: '%A, %e de %B de %Y. %X',
-      date: '%d/%m/%Y',
-      time: '%H:%M:%S',
-      periods: ['AM', 'PM'],
-      days: [
-        'Domingo',
-        'Segunda',
-        'Terça',
-        'Quarta',
-        'Quinta',
-        'Sexta',
-        'Sábado',
-      ],
-      shortDays: ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'],
-      months: [
-        'Janeiro',
-        'Fevereiro',
-        'Março',
-        'Abril',
-        'Maio',
-        'Junho',
-        'Julho',
-        'Agosto',
-        'Setembro',
-        'Outubro',
-        'Novembro',
-        'Dezembro',
-      ],
-      shortMonths: [
-        'Jan',
-        'Fev',
-        'Mar',
-        'Abr',
-        'Mai',
-        'Jun',
-        'Jul',
-        'Ago',
-        'Set',
-        'Out',
-        'Nov',
-        'Dez',
-      ],
-    };
-    const formatter = createSmartDateVerboseFormatter(locale);
+test('smartDateVerboseFormatter when locale is default shows the year for second-granularity dates', () => {
+  expect(formatter(new Date('2014-03-20T15:45:12Z'))).toBe(
+    'Thu Mar 20 2014, 03:45:12 PM',
+  );
+});
 
-    test('is a function', () => {
-      expect(formatter).toBeInstanceOf(TimeFormatter);
-    });
+const locale: TimeLocaleDefinition = {
+  dateTime: '%A, %e de %B de %Y. %X',
+  date: '%d/%m/%Y',
+  time: '%H:%M:%S',
+  periods: ['AM', 'PM'],
+  days: ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'],
+  shortDays: ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'],
+  months: [
+    'Janeiro',
+    'Fevereiro',
+    'Março',
+    'Abril',
+    'Maio',
+    'Junho',
+    'Julho',
+    'Agosto',
+    'Setembro',
+    'Outubro',
+    'Novembro',
+    'Dezembro',
+  ],
+  shortMonths: [
+    'Jan',
+    'Fev',
+    'Mar',
+    'Abr',
+    'Mai',
+    'Jun',
+    'Jul',
+    'Ago',
+    'Set',
+    'Out',
+    'Nov',
+    'Dez',
+  ],
+};
+const localeFormatter = createSmartDateVerboseFormatter(locale);
 
-    test('shows only year when 1st day of the year', () => {
-      expect(formatter(new Date('2020-01-01'))).toBe('2020');
-    });
+test('smartDateVerboseFormatter when locale is not default is a function', () => {
+  expect(localeFormatter).toBeInstanceOf(TimeFormatter);
+});
 
-    test('shows month and year when 1st of month', () => {
-      expect(formatter(new Date('2020-04-01'))).toBe('Abr 2020');
-    });
+test('smartDateVerboseFormatter when locale is not default shows only year when 1st day of the year', () => {
+  expect(localeFormatter(new Date('2020-01-01'))).toBe('2020');
+});
 
-    test('shows weekday with year when any day of the month', () => {
-      expect(formatter(new Date('2020-03-03'))).toBe('Ter Mar 3 2020');
-      expect(formatter(new Date('2020-03-15'))).toBe('Dom Mar 15 2020');
-    });
+test('smartDateVerboseFormatter when locale is not default shows month and year when 1st of month', () => {
+  expect(localeFormatter(new Date('2020-04-01'))).toBe('Abr 2020');
+});
 
-    test('shows the year for sub-day granularity dates', () => {
-      expect(formatter(new Date('2020-03-03T15:00:00Z'))).toBe(
-        'Ter Mar 03 2020, 03 PM',
-      );
-      expect(formatter(new Date('2020-03-03T15:45:00Z'))).toBe(
-        'Ter Mar 03 2020, 03:45 PM',
-      );
-      expect(formatter(new Date('2020-03-03T15:45:12Z'))).toBe(
-        'Ter Mar 03 2020, 03:45:12 PM',
-      );
-    });
-  });
+test('smartDateVerboseFormatter when locale is not default shows weekday with year when any day of the month', () => {
+  expect(localeFormatter(new Date('2020-03-03'))).toBe('Ter Mar 3 2020');
+  expect(localeFormatter(new Date('2020-03-15'))).toBe('Dom Mar 15 2020');
+});
+
+test('smartDateVerboseFormatter when locale is not default shows the year for sub-day granularity dates', () => {
+  expect(localeFormatter(new Date('2020-03-03T15:00:00Z'))).toBe(
+    'Ter Mar 03 2020, 03 PM',
+  );
+  expect(localeFormatter(new Date('2020-03-03T15:45:00Z'))).toBe(
+    'Ter Mar 03 2020, 03:45 PM',
+  );
+  expect(localeFormatter(new Date('2020-03-03T15:45:12Z'))).toBe(
+    'Ter Mar 03 2020, 03:45:12 PM',
+  );
 });

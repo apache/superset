@@ -37,7 +37,7 @@ from sqlalchemy.orm.session import Session
 
 from superset import db, security_manager
 from superset.commands.database.export import ExportDatabasesCommand
-from superset.commands.dataset.exceptions import DatasetImportError
+from superset.commands.dataset.exceptions import DatasetRLSWriteRequiredError
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.dataset.importers.v1 import ImportDatasetsCommand
 from superset.commands.dataset.importers.v1.utils import import_dataset
@@ -46,6 +46,7 @@ from superset.commands.exceptions import (
     ForbiddenError,
     ImportRefusedError,
 )
+from superset.commands.importers.v1.errors import ImportAssetError
 from superset.commands.importers.v1.examples import ImportExamplesCommand
 from superset.commands.security.exceptions import RLSDatasourceForbiddenError
 from superset.connectors.sqla.models import RowLevelSecurityFilter, SqlaTable
@@ -364,7 +365,7 @@ def test_without_rls_write_a_missing_rule_reads_like_one_to_link(
     to_link = refusal_without_rls_write(database, mocker, existing, names)
 
     assert missing == to_link
-    assert missing[:2] == (ForbiddenError, 403)
+    assert missing[:2] == (DatasetRLSWriteRequiredError, 403)
     assert "rules REGION_RLS requires can_write" in missing[2]
     assert "Ask a user who can manage row level security rules" in missing[2]
     assert region.tables == []
@@ -467,7 +468,7 @@ def test_without_rls_write_links_of_an_inaccessible_match_are_not_revealed(
     assert missing == refusal(existing, both) == no_match["both"]
     assert refusal(existing, ["TENANT_RLS"]) == no_match["tenant"]
     assert refusal(existing, ["REGION_RLS"]) == no_match["region"]
-    assert missing[:2] == (ForbiddenError, 403)
+    assert missing[:2] == (DatasetRLSWriteRequiredError, 403)
     assert "rules REGION_RLS, TENANT_RLS requires" in missing[2]
     assert linked_names(tenant) == ["orders"]
     # Refused before the import, so a soft-deleted match is not restored.
@@ -840,7 +841,11 @@ def test_bundle_drops_loaded_tables_when_a_later_load_fails(
         fail_on="third.csv",
     )
 
-    with pytest.raises(DatasetImportError):
+    # The failed load is reported against its own dataset file.
+    with pytest.raises(
+        ImportAssetError,
+        match=r'Could not import datasets/third\.yaml \(database "imported_database"\)',
+    ):
         ImportDatasetsCommand(contents).run()
 
     # The table the import created is dropped; one that was already there
