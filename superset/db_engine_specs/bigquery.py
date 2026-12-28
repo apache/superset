@@ -21,6 +21,7 @@ import logging
 import re
 import sys
 import urllib
+from collections.abc import Sequence
 from contextlib import closing
 from datetime import datetime
 from re import Pattern
@@ -927,12 +928,13 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
 
     @staticmethod
     def _create_upload_table(
-        client: bigquery.Client, destination: str, df: pd.DataFrame, exists_ok: bool
+        client: bigquery.Client,
+        destination: str,
+        schema: Sequence[bigquery.SchemaField],
+        exists_ok: bool,
     ) -> None:
         from google.api_core.exceptions import Conflict
-        from pandas_gbq.schema.pandas_to_bigquery import dataframe_to_bigquery_fields
 
-        schema = dataframe_to_bigquery_fields(df)
         try:
             client.create_table(
                 bigquery.Table(destination, schema=schema), exists_ok=exists_ok
@@ -950,6 +952,7 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
     ) -> None:
         from google.api_core.exceptions import NotFound
         from pandas_gbq.load.core import cast_dataframe_for_parquet
+        from pandas_gbq.schema.pandas_to_bigquery import dataframe_to_bigquery_fields
 
         dispositions = {
             "fail": bigquery.WriteDisposition.WRITE_EMPTY,
@@ -962,26 +965,32 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         try:
             existing = client.get_table(destination)
         except NotFound:
+            existing = None
             cls._ensure_upload_dataset(client, destination)
-            # WRITE_EMPTY accepts existing empty tables. Reserve the name
-            # atomically to catch a concurrent creation in fail mode.
-            if if_exists == "fail" or (df.empty and if_exists == "append"):
-                cls._create_upload_table(
-                    client, destination, df, exists_ok=if_exists == "append"
-                )
-                if df.empty:
-                    return
         else:
             if if_exists == "fail":
                 raise ValueError(f"Table {destination} already exists")
-            if if_exists == "append":
-                if df.empty:
-                    return
-                # Keep pandas-gbq's conversions for existing STRING, NUMERIC
-                # and DATE columns without using its global credential cache.
-                df = cast_dataframe_for_parquet(
-                    df, pandas_gbq.schema.to_pandas_gbq(existing.schema)
-                )
+            if if_exists == "append" and df.empty:
+                return
+
+        # Match pandas-gbq's Parquet conversions without its global credential
+        # cache. Only appends must conform to an existing table's schema.
+        if existing is not None and if_exists == "append":
+            schema = existing.schema
+        else:
+            schema = dataframe_to_bigquery_fields(df)
+        df = cast_dataframe_for_parquet(df, pandas_gbq.schema.to_pandas_gbq(schema))
+
+        # WRITE_EMPTY accepts existing empty tables. Reserve the name
+        # atomically to catch a concurrent creation in fail mode.
+        if existing is None and (
+            if_exists == "fail" or (df.empty and if_exists == "append")
+        ):
+            cls._create_upload_table(
+                client, destination, schema, exists_ok=if_exists == "append"
+            )
+            if df.empty:
+                return
 
         # WRITE_TRUNCATE also replaces existing rows for a header-only upload.
         # Bill the client's project independently of the data project's table.

@@ -2928,3 +2928,46 @@ def test_upload_casts_values_to_existing_column_types() -> None:
         "amount": Decimal("12.34"),
         "day": date(2026, 1, 15),
     }
+
+
+@pytest.mark.parametrize(
+    ("mode", "exists"),
+    [("fail", False), ("replace", True), ("append", False), ("append", True)],
+)
+def test_upload_mixed_column_as_string(
+    mocker: MockerFixture, mode: str, exists: bool
+) -> None:
+    """Excel can supply text and numbers in the same column."""
+    import pyarrow.parquet as pq
+    from google.api_core.exceptions import NotFound
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud import bigquery
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    client = bigquery.Client(project="project", credentials=AnonymousCredentials())
+    destination = "project.dataset.tbl"
+    existing = bigquery.Table(
+        destination,
+        schema=[SchemaField("code", "INTEGER" if mode == "replace" else "STRING")],
+    )
+    get_table = mocker.patch.object(client, "get_table", return_value=existing)
+    if not exists:
+        get_table.side_effect = NotFound("missing table")
+    mocker.patch.object(client, "get_dataset")
+    create = mocker.patch.object(client, "create_table")
+
+    def verify_payload(file: Any, *args: Any, **kwargs: Any) -> mock.Mock:
+        assert pq.read_table(file).to_pydict() == {"code": ["A12", "345", None]}
+        return mock.Mock()
+
+    load = mocker.patch.object(
+        client, "load_table_from_file", side_effect=verify_payload
+    )
+    df = pd.DataFrame({"code": ["A12", 345, None]})
+    BigQueryEngineSpec._upload_with_client(client, destination, df, mode)
+
+    assert load.call_args.kwargs["job_config"].schema[0].field_type == "STRING"
+    if mode == "fail":
+        assert create.call_args.args[0].schema[0].field_type == "STRING"
+    assert df["code"].tolist() == ["A12", 345, None]
