@@ -412,3 +412,102 @@ class TestCssTemplateApi(SupersetTestCase):
         uri = f"api/v1/css_template/?q={rison.dumps(css_template_ids)}"
         rv = self.delete_assert_metric(uri, "bulk_delete")
         assert rv.status_code == 404
+
+    def test_non_creator_cannot_mutate_css_template(self):
+        """
+        CSS Template API: Writes are scoped to the template creator
+
+        A non-admin user that did not create a template cannot update or
+        delete it (single or bulk), while reads of the shared library stay
+        open to everyone.
+        """
+        creator = self.create_user(
+            "css_alpha1", "password", "Alpha", email="css_alpha1@superset.org"
+        )
+        other = self.create_user(
+            "css_alpha2", "password", "Alpha", email="css_alpha2@superset.org"
+        )
+        template = self.insert_css_template(
+            template_name="owned_by_css_alpha1",
+            css="css_owned",
+            created_by_username="css_alpha1",
+        )
+
+        self.login(username="css_alpha2", password="password")  # noqa: S106
+
+        # Reads remain shared: the non-creator can list and fetch the template.
+        rv = self.client.get("api/v1/css_template/")
+        assert rv.status_code == 200
+        listed_ids = [
+            row["id"] for row in json.loads(rv.data.decode("utf-8"))["result"]
+        ]
+        assert template.id in listed_ids
+        rv = self.client.get(f"api/v1/css_template/{template.id}")
+        assert rv.status_code == 200
+
+        # Update is refused and leaves the template untouched.
+        put_data = {"template_name": "renamed", "css": "css_renamed"}
+        rv = self.client.put(f"api/v1/css_template/{template.id}", json=put_data)
+        assert rv.status_code == 404
+        model = db.session.query(CssTemplate).get(template.id)
+        assert model.template_name == "owned_by_css_alpha1"
+        assert model.css == "css_owned"
+
+        # Single delete is refused.
+        rv = self.client.delete(f"api/v1/css_template/{template.id}")
+        assert rv.status_code == 404
+        assert db.session.query(CssTemplate).get(template.id) is not None
+
+        # Bulk delete is refused.
+        rv = self.client.delete(f"api/v1/css_template/?q={rison.dumps([template.id])}")
+        assert rv.status_code == 404
+        assert db.session.query(CssTemplate).get(template.id) is not None
+
+        # Cleanup
+        self.login(ADMIN_USERNAME)
+        db.session.delete(db.session.query(CssTemplate).get(template.id))
+        db.session.delete(other)
+        db.session.delete(creator)
+        db.session.commit()
+
+    def test_creator_and_admin_can_mutate_css_template(self):
+        """
+        CSS Template API: Creator and admins can update a template
+
+        The creator may edit their own template, and an admin may edit any
+        template regardless of creator.
+        """
+        creator = self.create_user(
+            "css_alpha3", "password", "Alpha", email="css_alpha3@superset.org"
+        )
+        template = self.insert_css_template(
+            template_name="owned_by_css_alpha3",
+            css="css_owned",
+            created_by_username="css_alpha3",
+        )
+
+        # Creator can update their own template.
+        self.login(username="css_alpha3", password="password")  # noqa: S106
+        rv = self.client.put(
+            f"api/v1/css_template/{template.id}",
+            json={"template_name": "owned_renamed", "css": "css_renamed"},
+        )
+        assert rv.status_code == 200
+        assert db.session.query(CssTemplate).get(template.id).css == "css_renamed"
+
+        # Admin can update a template created by someone else.
+        self.login(ADMIN_USERNAME)
+        rv = self.client.put(
+            f"api/v1/css_template/{template.id}",
+            json={"template_name": "admin_renamed", "css": "css_admin"},
+        )
+        assert rv.status_code == 200
+        assert (
+            db.session.query(CssTemplate).get(template.id).template_name
+            == "admin_renamed"
+        )
+
+        # Cleanup
+        db.session.delete(db.session.query(CssTemplate).get(template.id))
+        db.session.delete(creator)
+        db.session.commit()

@@ -16,10 +16,12 @@
 # under the License.
 from typing import Any
 
+from flask import g, has_request_context, request
 from flask_babel import lazy_gettext as _
 from sqlalchemy import or_
 from sqlalchemy.orm.query import Query
 
+from superset import security_manager
 from superset.models.core import CssTemplate
 from superset.views.base import BaseFilter
 
@@ -38,3 +40,22 @@ class CssTemplateAllTextFilter(BaseFilter):  # pylint: disable=too-few-public-me
                 CssTemplate.css.ilike(ilike_value),
             )
         )
+
+
+class CssTemplateAccessFilter(BaseFilter):  # pylint: disable=too-few-public-methods
+    def apply(self, query: Query, value: Any) -> Query:
+        """
+        Scope CSS template writes to the template's creator.
+
+        Templates are a shared library: any user may read and apply every
+        template, so reads pass through unfiltered. Edits and deletes are
+        limited to the creator, while admins may manage every template
+        (including ones whose creator has since been removed).
+
+        :returns: flask-sqlalchemy query
+        """
+        is_read = not has_request_context() or request.method == "GET"
+        if is_read or security_manager.is_admin():
+            return query
+        owned = CssTemplate.created_by == g.user  # pylint: disable=comparison-with-callable
+        return query.filter(owned)
