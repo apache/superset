@@ -3623,7 +3623,9 @@ class TestSavedChartExtraFormDataFilters:
         extra_form_data: dict[str, Any],
         mcp_server: Any,
         rejected_filter_columns: list[str] | None = None,
-        command_result: dict[str, Any] | None = None,
+        command_result: dict[str, Any]
+        | Callable[[dict[str, Any]], dict[str, Any]]
+        | None = None,
         request_overrides: dict[str, Any] | None = None,
         queries: list[dict[str, Any]] | None = None,
     ) -> tuple[Any, Any]:
@@ -3665,6 +3667,8 @@ class TestSavedChartExtraFormDataFilters:
                 # Mirror the payload ChartDataCommand actually returns:
                 # _materialize_full_payload has already converted
                 # rejected_filter_columns into rejected_filters entries.
+                if callable(command_result):
+                    return command_result(captured["loaded_query_context_json"])
                 if command_result is not None:
                     return command_result
                 result = chart_data_command_result(
@@ -3914,6 +3918,74 @@ class TestSavedChartExtraFormDataFilters:
         data = json.loads(result.content[0].text)
 
         assert any("excludes its end" in insight for insight in data["insights"])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "key,column,value",
+        [
+            ("time_grain_sqla", "__time_grain", "P1D"),
+            ("granularity_sqla", "__time_col", "ship_date"),
+        ],
+    )
+    async def test_strict_time_override_confirmed_by_engine_report(
+        self, mcp_server: Any, mock_auth: Any, key: str, column: str, value: str
+    ) -> None:
+        """A time grain or column override reaches the engine filter report.
+
+        The engine report is built from the query the tool sent, through the
+        chart-data query schema and ``QueryObject``, so strict mode accepts
+        the override only if the tool propagated it.
+        """
+        from superset.charts.schemas import ChartDataQueryObjectSchema
+        from superset.common.query_actions import _filter_status
+        from superset.common.query_object import QueryObject
+        from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+        dataset = SqlaTable(
+            table_name="sales",
+            columns=[
+                TableColumn(column_name="order_date", is_dttm=1),
+                TableColumn(column_name="ship_date", is_dttm=1),
+                TableColumn(column_name="country"),
+            ],
+        )
+
+        def engine(loaded: dict[str, Any]) -> dict[str, Any]:
+            result = chart_data_command_result(
+                [{"country": "USA"}],
+                columns=["country"],
+                coltypes=[GenericDataType.STRING],
+            )
+            query_object = QueryObject(
+                datasource=dataset,
+                **ChartDataQueryObjectSchema().load(loaded["queries"][0]),
+            )
+            result["queries"][0].update(_filter_status(dataset, query_object, [], []))
+            return result
+
+        _, result = await self._run(
+            {key: value},
+            mcp_server,
+            command_result=engine,
+            request_overrides={"strict_filters": True},
+            queries=[
+                {
+                    "columns": ["country"],
+                    "metrics": ["count"],
+                    "granularity": "order_date",
+                    "extras": {"time_grain_sqla": "P1W"},
+                    "filters": [],
+                    "row_limit": 100,
+                }
+            ],
+        )
+        data = json.loads(result.content[0].text)
+
+        assert data.get("error_type") is None, data.get("error")
+        assert data["filter_status"] == [
+            {"col": column, "op": "==", "status": "applied", "reason": None}
+        ]
+        assert data["data"] == [{"country": "USA"}]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("strict", [False, True])

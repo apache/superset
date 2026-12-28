@@ -40,7 +40,9 @@ assists people when migrating to a new version.
   `strict_filters` per chart, marking a chart with an unconfirmed filter
   `error_type: "FilterNotApplied"` and still returning the others, and the
   `url` preview format reports its filters `unresolved` because it runs no
-  query. `get_dashboard_data` `charts[].filtered` now means the engine applied
+  query. A `time_grain_sqla` or `granularity_sqla` override is reported as
+  `__time_grain` or `__time_col` and is confirmed by the engine through the
+  query's `applied_time_extras`. `get_dashboard_data` `charts[].filtered` now means the engine applied
   at least one of the chart's filters instead of echoing the request. `apply_dashboard_filters` reports
   each filter's per-chart scope (`in_scope`, `out_of_scope`, `excluded`).
 - MCP `get_dataset_info` reports `total_column_count`, `total_metric_count`,

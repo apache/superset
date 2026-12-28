@@ -2490,3 +2490,87 @@ def test_build_query_dicts_from_form_data_passes_enum_values_as_strings(
     assert type(grain) is str
     assert form_data["time_grain_sqla"] is TimeGrain.MONTH
     assert form_data["future_option"][0]["nested"] is _FutureEnum.VALUE
+
+
+@pytest.mark.parametrize("path", ["form_data", "saved_query_context"])
+@pytest.mark.parametrize(
+    "key,column,value",
+    [
+        ("time_grain_sqla", "__time_grain", "P1D"),
+        ("granularity_sqla", "__time_col", "ship_date"),
+    ],
+)
+def test_time_override_reaches_engine_filter_report(
+    path: str, key: str, column: str, value: str
+) -> None:
+    """A request time override built by MCP is confirmed by the engine report.
+
+    The query dict goes through the chart-data query schema into a
+    ``QueryObject``; the engine filter report built from it then feeds the MCP
+    filter status, so strict mode accepts the override.
+    """
+    from superset.charts.schemas import ChartDataQueryObjectSchema
+    from superset.common.query_actions import _filter_status
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.mcp_service.common.result_evidence import (
+        chart_filter_statuses,
+        strict_filter_error,
+    )
+    from superset.models.core import Database
+
+    dataset = SqlaTable(
+        id=7,
+        table_name="orders",
+        columns=[
+            TableColumn(column_name="order_date", is_dttm=1, type="TIMESTAMP"),
+            TableColumn(column_name="ship_date", is_dttm=1, type="TIMESTAMP"),
+            TableColumn(column_name="region", type="VARCHAR"),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+        main_dttm_col="order_date",
+        database=Database(id=1, database_name="db", sqlalchemy_uri="sqlite://"),
+    )
+    extra_form_data = {key: value}
+    with patch(
+        "superset.mcp_service.chart.chart_helpers.resolve_datasource_engine",
+        return_value="sqlite",
+    ):
+        if path == "form_data":
+            queries = build_query_dicts_from_form_data(
+                {
+                    "viz_type": "table",
+                    "datasource": "7__table",
+                    "metrics": ["count"],
+                    "groupby": ["region"],
+                    "granularity_sqla": "order_date",
+                    "time_grain_sqla": "P1W",
+                    "adhoc_filters": [],
+                },
+                7,
+                "table",
+                extra_form_data=extra_form_data,
+            )
+        else:
+            queries = [
+                {
+                    "columns": ["region"],
+                    "metrics": ["count"],
+                    "granularity": "order_date",
+                    "extras": {"time_grain_sqla": "P1W"},
+                    "filters": [],
+                }
+            ]
+            merge_extra_form_data_filters_into_query(
+                queries[0], extra_form_data, 7, "table"
+            )
+
+    reports = []
+    for query in queries:
+        loaded = ChartDataQueryObjectSchema().load(query)
+        query_object = QueryObject(datasource=dataset, **loaded)
+        reports.append(_filter_status(dataset, query_object, [], []))
+
+    statuses = chart_filter_statuses(extra_form_data, reports)
+    assert [(status.col, status.status) for status in statuses] == [(column, "applied")]
+    assert strict_filter_error(statuses) is None

@@ -464,6 +464,40 @@ def merge_extra_form_data_filters_into_query(
 
         # Like a dashboard range, it is extra only over unbounded saved ranges.
         mark_dashboard_time_range_filters(query.get("filters") or [])
+    record_applied_time_overrides(query, extra_form_data)
+
+
+# Request-level temporal overrides the engine reports through
+# ``applied_time_extras``, keyed by its pseudo-filter column.
+TIME_OVERRIDE_REPORT_COLUMNS = (
+    ("time_grain_sqla", "__time_grain"),
+    ("granularity_sqla", "__time_col"),
+)
+
+
+def record_applied_time_overrides(
+    query: dict[str, Any], extra_form_data: dict[str, Any] | None
+) -> None:
+    """Report a request's time grain or time column override to the engine.
+
+    The engine builds ``__time_grain`` and ``__time_col`` filter status only
+    from ``applied_time_extras``, which Explore fills from legacy extra filters
+    alone. Each override is recorded only when the built query carries it, so
+    an override a chart drops (for example a dormant grain) stays unconfirmed.
+    """
+    if not extra_form_data:
+        return
+    carried = {
+        "time_grain_sqla": (query.get("extras") or {}).get("time_grain_sqla"),
+        "granularity_sqla": query.get("granularity"),
+    }
+    applied = dict(query.get("applied_time_extras") or {})
+    for key, column in TIME_OVERRIDE_REPORT_COLUMNS:
+        value = extra_form_data.get(key)
+        if value and carried[key] == value:
+            applied[column] = value
+    if applied:
+        query["applied_time_extras"] = applied
 
 
 def _deck_gl_spatial_cols(spatial: dict[str, Any] | None) -> list[str]:
@@ -1311,6 +1345,8 @@ def build_query_dicts_from_form_data(
             query.setdefault("extras", {})["semantic_selection_version"] = (
                 selection_version
             )
+    for query in queries:
+        record_applied_time_overrides(query, extra_form_data)
     return queries
 
 
