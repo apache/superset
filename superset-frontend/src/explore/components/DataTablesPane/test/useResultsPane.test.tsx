@@ -204,6 +204,46 @@ test("warns about this pane's own row limit, not the chart's, when the pane's se
   expect(tooltip).not.toHaveTextContent('for the chart');
 });
 
+test('requests the rows of a server-paginated table, whose chart holds a single page', async () => {
+  mockedGetChartDataRequest.mockReset();
+  mockedGetChartDataRequest.mockResolvedValue({
+    json: {
+      result: [
+        {
+          colnames: ['genre'],
+          coltypes: [1],
+          data: [{ genre: 'Action' }, { genre: 'Horror' }, { genre: 'Drama' }],
+          rowcount: 3,
+        },
+      ],
+    },
+  });
+  const props = createResultsPaneOnDashboardProps({
+    sliceId: 209,
+    queriesResponse: [
+      {
+        colnames: ['genre'],
+        coltypes: [1],
+        data: [{ genre: 'Action' }],
+        rowcount: 1,
+      },
+      { colnames: ['rowcount'], coltypes: [0], data: [{ rowcount: 3 }] },
+    ],
+  });
+
+  render(
+    <ResultsPaneOnDashboard
+      {...props}
+      queryFormData={{ ...props.queryFormData, server_pagination: true }}
+    />,
+    { useRedux: true },
+  );
+
+  expect(await screen.findByText('3 rows')).toBeVisible();
+  expect(screen.getByText('Drama')).toBeVisible();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
+});
+
 test('renders an empty (0 rows) result from reused data without an API call', async () => {
   mockedGetChartDataRequest.mockReset();
   const props = createResultsPaneOnDashboardProps({

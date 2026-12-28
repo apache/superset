@@ -118,8 +118,13 @@ export const useResultsPane = ({
     // chart's data instead of a second request. The chart always ran with a
     // row_limit >= effectiveRowLimit, so its first `effectiveRowLimit` rows
     // match what a dedicated results query would return — slice locally to keep
-    // the row-limit dropdown working without a duplicate query.
-    if (queriesResponse?.length && queriesResponse.every(isV1QueryResult)) {
+    // the row-limit dropdown working without a duplicate query. With server
+    // pagination the chart holds a single page, so request the rows instead.
+    if (
+      !queryFormData?.server_pagination &&
+      queriesResponse?.length &&
+      queriesResponse.every(isV1QueryResult)
+    ) {
       const mapped = queriesResponse.map(q => {
         const result = q as ChartDataResponseResult;
         const limitedData = ensureIsArray(result.data).slice(
