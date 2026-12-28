@@ -93,6 +93,7 @@ def test_oauth2_refresh_with_occupied_pool(
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.DistributedLock")
     spec = mocker.MagicMock()
+    spec.oauth2_exception = ValueError
     spec.get_oauth2_fresh_token.return_value = {
         "access_token": "new-token",
         "expires_in": 3600,
@@ -138,6 +139,7 @@ def test_oauth2_sqlite_outer_write_does_not_rotate_provider_token(
         return_value=False,
     )
     spec = mocker.MagicMock()
+    spec.oauth2_exception = ValueError
     spec.get_oauth2_fresh_token.return_value = {
         "access_token": "new-token",
         "refresh_token": "rotated-token",
@@ -164,3 +166,176 @@ def test_oauth2_sqlite_outer_write_does_not_rotate_provider_token(
     with sessionmaker(bind=engine)() as observer:
         assert observer.query(token_model).count() == 1
         assert observer.query(token_model).one().access_token == "expired-token"  # noqa: S105
+
+
+@pytest.mark.parametrize("bounded_token_store", [2], indirect=True)
+@pytest.mark.parametrize("operation", ["get", "force"])
+@pytest.mark.parametrize("commit_outer", [False, True])
+def test_oauth2_sqlite_outer_transaction_refresh(
+    mocker: MockerFixture,
+    bounded_token_store: tuple[Engine, type[Any]],
+    app_context: None,
+    operation: str,
+    commit_outer: bool,
+) -> None:
+    """Commit the KV lock and rotated token without flushing pending caller work."""
+    from flask import g
+
+    from superset import db
+    from superset.key_value.models import KeyValueEntry
+
+    engine, token_model = bounded_token_store
+    KeyValueEntry.__table__.create(engine)
+    mocker.patch(
+        "superset.commands.distributed_lock.acquire.CoordinationService.is_backend_defined",
+        return_value=False,
+    )
+    spec = mocker.MagicMock()
+    spec.oauth2_exception = ValueError
+
+    def exchange(*args: Any) -> dict[str, Any]:
+        """An independent worker must see the acquired lock, not caller writes."""
+        from superset.distributed_lock import DistributedLock
+        from superset.exceptions import LockAlreadyHeldException
+
+        with sessionmaker(bind=engine)() as observer:
+            assert observer.query(KeyValueEntry).count() == 1
+            assert observer.query(token_model).count() == 1
+        with sessionmaker(bind=engine)() as contender:
+            with (
+                pytest.raises(LockAlreadyHeldException),
+                DistributedLock(
+                    "refresh_oauth2_token", session=contender, user_id=2, database_id=1
+                ),
+            ):
+                pytest.fail("An independent worker must not acquire the held lock")
+            assert not contender.in_transaction()
+        return {
+            "access_token": "new-token",
+            "refresh_token": "rotated-token",
+            "expires_in": 3600,
+        }
+
+    spec.get_oauth2_fresh_token.side_effect = exchange
+    with sessionmaker(bind=engine)() as caller:
+        mocker.patch.object(db, "session", caller)
+        pending = token_model(user_id=3, database_id=1)
+        caller.add(pending)
+        commit = mocker.spy(caller, "commit")
+        rollback = mocker.spy(caller, "rollback")
+        g.in_transaction = True
+        try:
+            if operation == "get":
+                assert get_oauth2_access_token({}, 1, 2, spec) == "new-token"
+            else:
+                assert (
+                    refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 2, spec, force=True)
+                    == "new-token"
+                )
+            spec.get_oauth2_fresh_token.assert_called_once()
+            commit.assert_not_called()
+            rollback.assert_not_called()
+            assert pending in caller.new
+            assert caller.in_transaction()
+            # Release and token persistence are visible before the outer transaction
+            # ends, even if that transaction subsequently rolls back.
+            with sessionmaker(bind=engine)() as observer:
+                assert observer.query(KeyValueEntry).count() == 0
+                token = observer.query(token_model).one()
+                assert token.access_token == "new-token"  # noqa: S105
+                assert token.refresh_token == "rotated-token"  # noqa: S105
+            if commit_outer:
+                caller.commit()
+            else:
+                caller.rollback()
+        finally:
+            g.in_transaction = False
+    with sessionmaker(bind=engine)() as observer:
+        assert observer.query(token_model).count() == (2 if commit_outer else 1)
+        assert observer.query(KeyValueEntry).count() == 0
+
+
+@pytest.mark.parametrize("bounded_token_store", [2], indirect=True)
+@pytest.mark.parametrize("operation", ["create", "refresh"])
+def test_oauth2_sqlite_dataset_command_refresh(
+    mocker: MockerFixture,
+    bounded_token_store: tuple[Engine, type[Any]],
+    app_context: None,
+    operation: str,
+) -> None:
+    """Dataset commands can finish with an expired token and pending metadata."""
+    from flask import current_app, g
+    from sqlalchemy_continuum import versioning_manager
+
+    from superset import db
+    from superset.commands.dataset.create import CreateDatasetCommand
+    from superset.commands.dataset.refresh import RefreshDatasetCommand
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.key_value.models import KeyValueEntry
+
+    engine, token_model = bounded_token_store
+    KeyValueEntry.__table__.create(engine)
+    SqlaTable.__table__.create(engine)
+    TableColumn.__table__.create(engine)
+    # Version history is independent of OAuth2 transaction ownership.
+    mocker.patch.dict(versioning_manager.options, versioning=False)
+    mocker.patch.object(SqlaTable, "load_database")
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.dataset_after_insert"
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.dataset_before_update"
+    )
+    mocker.patch(
+        "superset.commands.distributed_lock.acquire.CoordinationService.is_backend_defined",
+        return_value=False,
+    )
+    mocker.patch.dict(current_app.config, DATASET_AUTO_DETECT_DATETIME_FORMATS=False)
+    spec = mocker.MagicMock()
+    spec.oauth2_exception = ValueError
+    spec.get_oauth2_fresh_token.return_value = {
+        "access_token": "new-token",
+        "refresh_token": "rotated-token",
+        "expires_in": 3600,
+    }
+
+    def fetch_metadata(dataset: SqlaTable) -> None:
+        """Stand in for the source metadata fetch, retaining the real token flow."""
+        assert g.in_transaction
+        assert get_oauth2_access_token({}, 1, 2, spec) == "new-token"
+        dataset.description = "metadata fetched"
+
+    mocker.patch.object(SqlaTable, "fetch_metadata", fetch_metadata)
+    with sessionmaker(bind=engine)() as caller:
+        mocker.patch.object(db, "session", caller)
+        if operation == "create":
+            create = CreateDatasetCommand(
+                {"table_name": "oauth_dataset", "database_id": 1}
+            )
+            mocker.patch.object(create, "validate")
+            mocker.patch.object(create, "_validate_partition_mapping_after_sync")
+            dataset = create.run()
+        else:
+            dataset = SqlaTable(table_name="oauth_dataset", database_id=1, columns=[])
+            caller.add(dataset)
+            caller.commit()
+            dataset_id = dataset.id
+            dataset.description = "pending change"
+            refresh = RefreshDatasetCommand(dataset_id)
+            refresh._model = dataset
+            mocker.patch.object(refresh, "validate")
+            mocker.patch(
+                "superset.commands.dataset.refresh.DatasetDAO.clear_unmapped_partition_transforms"
+            )
+            mocker.patch(
+                "superset.commands.dataset.refresh.DatasetDAO.clear_dangling_partition_mapping"
+            )
+            dataset = refresh.run()
+        assert dataset.description == "metadata fetched"
+        spec.get_oauth2_fresh_token.assert_called_once()
+    with sessionmaker(bind=engine)() as observer:
+        assert observer.query(SqlaTable).one().description == "metadata fetched"
+        token = observer.query(token_model).one()
+        assert token.access_token == "new-token"  # noqa: S105
+        assert token.refresh_token == "rotated-token"  # noqa: S105
+        assert observer.query(KeyValueEntry).count() == 0

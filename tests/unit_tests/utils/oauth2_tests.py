@@ -534,7 +534,10 @@ def test_refresh_oauth2_token_deletes_token_on_oauth2_exception(
     """
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.DistributedLock")
-    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
+    lock_session = mocker.MagicMock()
+    mocker.patch(
+        "superset.utils.oauth2.Session", side_effect=[db.session, lock_session]
+    )
 
     class OAuth2ExceptionError(Exception):
         pass
@@ -558,6 +561,7 @@ def test_refresh_oauth2_token_deletes_token_on_oauth2_exception(
 
     db.session.commit.assert_called_once_with()
     db.session.close.assert_called_once_with()
+    lock_session.close.assert_called_once_with()
     db.session.delete.assert_called_with(token)
     db.session.flush.assert_called_once()
     assert (
@@ -876,7 +880,10 @@ def test_refresh_oauth2_token_deletes_when_no_refresh_token_under_lock(
     """
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.DistributedLock")
-    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
+    lock_session = mocker.MagicMock()
+    mocker.patch(
+        "superset.utils.oauth2.Session", side_effect=[db.session, lock_session]
+    )
     db_engine_spec = mocker.MagicMock()
     token = mocker.MagicMock()
     token.access_token = "expired-token"  # noqa: S105
@@ -890,6 +897,7 @@ def test_refresh_oauth2_token_deletes_when_no_refresh_token_under_lock(
     assert result is None
     db.session.commit.assert_called_once_with()
     db.session.close.assert_called_once_with()
+    lock_session.close.assert_called_once_with()
     db.session.delete.assert_called_with(token)
     db_engine_spec.get_oauth2_fresh_token.assert_not_called()
 

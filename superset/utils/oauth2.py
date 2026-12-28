@@ -123,11 +123,14 @@ def get_oauth2_access_token(
     # pylint: disable=import-outside-toplevel
     from superset.models.core import DatabaseUserOAuth2Tokens
 
-    token = (
-        db.session.query(DatabaseUserOAuth2Tokens)
-        .filter_by(user_id=user_id, database_id=database_id)
-        .one_or_none()
-    )
+    # Looking up a token must not flush a pending dataset write before refresh
+    # has had a chance to persist its rotating credentials independently.
+    with db.session.no_autoflush:
+        token = (
+            db.session.query(DatabaseUserOAuth2Tokens)
+            .filter_by(user_id=user_id, database_id=database_id)
+            .one_or_none()
+        )
     if token is None:
         return None
 
@@ -214,12 +217,28 @@ def _refresh_oauth2_token_locked(  # noqa: C901
     # pylint: disable=import-outside-toplevel
     from superset.models.core import DatabaseUserOAuth2Tokens
 
+    if db.session.get_bind().dialect.name == "sqlite" and getattr(
+        db.session.connection().connection.driver_connection,
+        "in_transaction",
+        False,
+    ):
+        # SQLite cannot durably store a rotated token on another connection
+        # while the caller owns the writer. Never consume that credential or
+        # commit unrelated caller work to make room for the token update.
+        raise OAuth2Error(
+            "Refresh the OAuth2 token before starting a SQLite transaction"
+        )
+
     # Use longer TTL for OAuth2 token refresh (may involve network calls)
-    with DistributedLock(
-        namespace="refresh_oauth2_token",
-        ttl_seconds=30,
-        user_id=user_id,
-        database_id=database_id,
+    with (
+        _oauth2_token_session() as lock_session,
+        DistributedLock(
+            namespace="refresh_oauth2_token",
+            session=lock_session,
+            ttl_seconds=30,
+            user_id=user_id,
+            database_id=database_id,
+        ),
     ):
         # Short circuit in case another request already deleted the token
         token = (
@@ -246,18 +265,6 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             and datetime.now() < token.access_token_expiration
         ):
             return token.access_token
-
-        if db.session.get_bind().dialect.name == "sqlite" and getattr(
-            db.session.connection().connection.driver_connection,
-            "in_transaction",
-            False,
-        ):
-            # SQLite cannot durably store a rotated token on another connection
-            # while the caller owns the writer. Never consume that credential or
-            # commit unrelated caller work to make room for the token update.
-            raise OAuth2Error(
-                "Refresh the OAuth2 token before starting a SQLite transaction"
-            )
 
         if not token.refresh_token:
             token_session.delete(token)
