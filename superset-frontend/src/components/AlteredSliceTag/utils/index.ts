@@ -48,11 +48,12 @@ export const formatValueHandler = (
 
     return value
       .map((v: FilterItemType): string => {
-        const filterVal: string | string[] | undefined =
+        const filterVal: FilterItemType['comparator'] =
           v.comparator && v.comparator.constructor === Array
             ? `[${v.comparator.join(', ')}]`
             : v.comparator;
-        return filterVal
+        // 0 and false are real filter values, so test for a missing one
+        return filterVal !== undefined && filterVal !== null && filterVal !== ''
           ? `${v.subject} ${v.operator} ${filterVal}`
           : `${v.subject} ${v.operator}`;
       })

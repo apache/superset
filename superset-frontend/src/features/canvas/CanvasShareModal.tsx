@@ -82,14 +82,13 @@ export default function CanvasShareModal({
   // well enough to write them back: saving a set it never held would undo
   // whatever changed in the meantime.
   const [loaded, setLoaded] = useState(false);
-  // A canvas that could not be read leaves the form on the caller's copy
-  // rather than stranded: it says what it is showing, and still writes the
-  // fields it does know.
+  // A canvas that could not be read leaves the form showing the caller's
+  // copy: it says so, but does not write that copy back.
   const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
-  // Ready to be used at all -- either the canvas was read, or reading it
-  // failed and the caller's copy is what there is.
-  const ready = loaded || loadFailed;
+  // Usable only once the canvas has been read: saving the caller's copy
+  // after a failed read could restore access removed since it was loaded.
+  const ready = loaded;
   // Viewers are only safe to write back when their current value is known:
   // from the canvas itself, or from a caller that carried them.
   const viewersKnown = loaded || viewers !== undefined;
