@@ -6061,6 +6061,9 @@ def test_process_sql_expression_rejects_disallowed_table(
     from superset.exceptions import SupersetDisallowedSQLTableException
     from superset.models.helpers import SqlExpressionContext
 
+    # The caller is authorized for the referenced table; this test isolates the
+    # denylist message, which is applied after the per-table access check.
+    mocker.patch("superset.models.helpers.security_manager.raise_for_access")
     _patch_disallowed(
         mocker, tables={"postgresql": {"pg_authid", "pg_shadow", "pg_stat_activity"}}
     )
@@ -6076,6 +6079,59 @@ def test_process_sql_expression_rejects_disallowed_table(
     assert "pg_authid" in message
     assert "pg_shadow" not in message
     assert "pg_stat_activity" not in message
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_validate_adhoc_subquery_authorizes_referenced_tables(
+    mocker: MockerFixture, database: Database
+) -> None:
+    """A sub-query inside an adhoc expression must have every table it
+    references checked against the caller's access, qualified with the
+    dataset's catalog/schema. A table the caller cannot reach propagates the
+    access exception; a reachable table passes. Only exercised with
+    ``ALLOW_ADHOC_SUBQUERY=True`` (otherwise the sub-query is rejected up
+    front)."""
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+    from superset.models.helpers import validate_adhoc_subquery
+    from superset.sql.parse import Table
+
+    raise_for_access = mocker.patch(
+        "superset.models.helpers.security_manager.raise_for_access"
+    )
+
+    # Reachable table: the referenced table is authorized and qualified with
+    # the dataset's catalog/schema before the access check runs.
+    validate_adhoc_subquery(
+        "(SELECT b FROM secrets)",
+        database,
+        "ctx",
+        "analytics",
+        "sqlite",
+    )
+    raise_for_access.assert_called_once()
+    checked = raise_for_access.call_args.kwargs
+    assert checked["database"] is database
+    assert checked["allow_editorship"] is False
+    assert checked["table"] == Table(table="secrets", schema="analytics", catalog="ctx")
+
+    # Unreachable table: the access exception from the check propagates, so the
+    # sub-query cannot read a sibling table the caller lacks access to.
+    raise_for_access.side_effect = SupersetSecurityException(
+        SupersetError(
+            error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+            message="denied",
+            level=ErrorLevel.ERROR,
+        )
+    )
+    with pytest.raises(SupersetSecurityException):
+        validate_adhoc_subquery(
+            "(SELECT b FROM secrets)",
+            database,
+            "ctx",
+            "analytics",
+            "sqlite",
+        )
 
 
 def test_process_sql_expression_allows_benign_expression(

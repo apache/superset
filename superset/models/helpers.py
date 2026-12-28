@@ -887,6 +887,18 @@ def validate_adhoc_subquery(
             parsed_statement = SQLStatement(f"SELECT {sql}", engine)
             wrapped = True
 
+        # Confirm access to every table the sub-query references, qualified with
+        # the dataset's catalog/schema, so an adhoc expression stays scoped to
+        # the tables the caller can already reach on this database rather than
+        # reaching a sibling table through a nested select. Mirrors
+        # ``_authorize_request_resolved_tables``.
+        for table in parsed_statement.tables:
+            security_manager.raise_for_access(
+                database=database,
+                table=table.qualify(catalog=catalog, schema=default_schema or None),
+                allow_editorship=False,
+            )
+
         # enforce RLS rules in any relevant tables
         rls_schema = get_rls_schema(database, catalog, default_schema, sql)
         rls_applied = apply_rls(database, catalog, rls_schema, parsed_statement)
