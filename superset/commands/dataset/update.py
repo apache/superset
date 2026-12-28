@@ -731,8 +731,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             if not DatasetDAO.validate_columns_exist(self._model_id, columns_ids):
                 exceptions.append(DatasetColumnNotFoundValidationError())
 
-            # Existing names are rejected by the database unique constraint
-            # during the column sync; this avoids a racy pre-check.
+            # Let the child sync's unique constraint reject occupied names;
+            # a read-before-write check here would race with concurrent inserts.
 
     def _validate_metrics(
         self, metrics: list[dict[str, Any]], exceptions: list[ValidationError]
@@ -746,8 +746,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             ]
             if not DatasetDAO.validate_metrics_exist(self._model_id, metrics_ids):
                 exceptions.append(DatasetMetricsNotFoundValidationError())
-            # Existing names are rejected by the database unique constraint
-            # during the metric sync; this avoids a racy pre-check.
+            # Let the child sync's unique constraint reject occupied names;
+            # a read-before-write check here would race with concurrent inserts.
 
     def _validate_expressions(
         self,

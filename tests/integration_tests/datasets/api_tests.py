@@ -1638,6 +1638,40 @@ class TestDatasetApi(SupersetTestCase):
 
         self.items_to_delete = [dataset]
 
+    def test_update_dataset_update_column_uniqueness(self):
+        """Updating an existing column name without its ID keeps returning 422."""
+
+        dataset = self.insert_default_dataset()
+
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/dataset/{dataset.id}"
+        data = {"columns": [{"column_name": "id", "type": "INTEGER"}]}
+        rv = self.put_assert_metric(uri, data, "put")
+        assert rv.status_code == 422
+        data = json.loads(rv.data.decode("utf-8"))
+        expected_result = {
+            "message": {"columns": ["One or more columns already exist"]}
+        }
+        assert data == expected_result
+        self.items_to_delete = [dataset]
+
+    def test_update_dataset_update_metric_uniqueness(self):
+        """Updating an existing metric name without its ID keeps returning 422."""
+
+        dataset = self.insert_default_dataset()
+
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/dataset/{dataset.id}"
+        data = {"metrics": [{"metric_name": "count", "expression": "COUNT(*)"}]}
+        rv = self.put_assert_metric(uri, data, "put")
+        assert rv.status_code == 422
+        data = json.loads(rv.data.decode("utf-8"))
+        expected_result = {
+            "message": {"metrics": ["One or more metrics already exist"]}
+        }
+        assert data == expected_result
+        self.items_to_delete = [dataset]
+
     def test_update_dataset_update_column_duplicate(self):
         """
         Dataset API: Test update dataset columns duplicate

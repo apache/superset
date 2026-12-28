@@ -599,10 +599,13 @@ def test_update_metrics_can_reuse_a_renamed_metric_name(session: Session) -> Non
     )
 
 
-def test_update_metrics_can_reuse_a_deleted_name(session: Session) -> None:
-    """A new metric can reuse the name of a metric removed in the same PUT."""
+def test_update_metrics_rejects_recreating_a_name_without_an_id(
+    session: Session,
+) -> None:
+    """A same-name metric without its ID must keep the existing 422 behavior."""
     from superset import db
     from superset.connectors.sqla.models import SqlaTable, SqlMetric
+    from superset.daos.exceptions import DatasetMetricUniqueConstraintError
     from superset.models.core import Database
 
     SqlaTable.metadata.create_all(session.get_bind())
@@ -611,18 +614,12 @@ def test_update_metrics_can_reuse_a_deleted_name(session: Session) -> None:
     table.metrics = [SqlMetric(metric_name="reused", expression="COUNT(*)")]
     db.session.add_all([database, table])
     db.session.flush()
-    old_uuid = table.metrics[0].uuid
-
-    DatasetDAO.update(
-        table,
-        {"metrics": [{"metric_name": "reused", "expression": "SUM(value)"}]},
-    )
-
-    metrics = db.session.query(SqlMetric).filter_by(table_id=table.id).all()
-    assert len(metrics) == 1
-    assert metrics[0].uuid != old_uuid
-    assert metrics[0].metric_name == "reused"
-    assert metrics[0].expression == "SUM(value)"
+    with pytest.raises(DatasetMetricUniqueConstraintError):
+        DatasetDAO.update(
+            table,
+            {"metrics": [{"metric_name": "reused", "expression": "SUM(value)"}]},
+        )
+    db.session.rollback()
 
 
 def test_explicit_metric_delete_can_be_replaced_by_name(session: Session) -> None:

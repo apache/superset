@@ -809,6 +809,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                     database=attributes.get("database"),
                 )
                 db.session.flush()
+                db.session.expire(item, ["columns"])
             except IntegrityError as ex:
                 if not is_unique_constraint_violation(
                     ex,
@@ -830,6 +831,7 @@ class DatasetDAO(BaseDAO[SqlaTable]):
                 else:
                     cls.update_metrics(item, metrics)
                 db.session.flush()
+                db.session.expire(item, ["metrics"])
             except IntegrityError as ex:
                 if not is_unique_constraint_violation(
                     ex,
@@ -1059,14 +1061,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         columns_to_delete = [
             column for column in model.columns if column.id not in ids_to_keep
         ]
-        for column in columns_to_delete:
-            db.session.delete(column)
-        if columns_to_delete:
-            # A new column may legitimately reuse a name removed by this same
-            # payload. Delete first so the replacement is not blocked by the
-            # unit-of-work INSERT-before-DELETE flush order.
-            db.session.flush()
-            db.session.expire(model, ["columns"])
 
         name_updates = [
             (columns_by_id[properties["id"]], properties["column_name"])
@@ -1074,6 +1068,23 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             if isinstance(properties.get("column_name"), str)
             and properties["column_name"] != columns_by_id[properties["id"]].column_name
         ]
+        renamed_column_names = {name.casefold() for _, name in name_updates}
+        columns_to_delete_for_renames = [
+            column
+            for column in columns_to_delete
+            if column.column_name.casefold() in renamed_column_names
+        ]
+        deleted_column_ids = {column.id for column in columns_to_delete_for_renames}
+        for column in columns_to_delete_for_renames:
+            db.session.delete(column)
+        if columns_to_delete_for_renames:
+            # A column explicitly renamed by ID can take the name of a column
+            # omitted from the replacement payload. Keep other omitted rows
+            # until after inserts so an id-less replacement cannot silently
+            # delete and recreate an existing column.
+            db.session.flush()
+            db.session.expire(model, ["columns"])
+
         used_names = {
             column.column_name
             for column in columns_by_id.values()
@@ -1110,6 +1121,10 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             # A partial update may omit ``column_name``, in which case the
             # column keeps the name it already had.
             surviving_column_names.add(col.column_name)
+
+        for column in columns_to_delete:
+            if column.id not in deleted_column_ids:
+                db.session.delete(column)
 
         return surviving_column_names
 
@@ -1177,18 +1192,12 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             if "id" in properties
         }
 
+        metrics_to_delete: list[SqlMetric] = []
         if not preserve_existing:
             ids_to_keep = set(property_metrics_by_id)
             metrics_to_delete = [
                 metric for metric in model.metrics if metric.id not in ids_to_keep
             ]
-            for metric in metrics_to_delete:
-                db.session.delete(metric)
-            if metrics_to_delete:
-                # A replacement metric may reuse a name that the payload
-                # removed. Flush removals before inserting the replacement.
-                db.session.flush()
-                db.session.expire(model, ["metrics"])
 
         name_updates = [
             (metrics_by_id[properties["id"]], properties["metric_name"])
@@ -1196,6 +1205,22 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             if isinstance(properties.get("metric_name"), str)
             and properties["metric_name"] != metrics_by_id[properties["id"]].metric_name
         ]
+        renamed_metric_names = {name.casefold() for _, name in name_updates}
+        metrics_to_delete_for_renames = [
+            metric
+            for metric in metrics_to_delete
+            if metric.metric_name.casefold() in renamed_metric_names
+        ]
+        deleted_metric_ids = {metric.id for metric in metrics_to_delete_for_renames}
+        for metric in metrics_to_delete_for_renames:
+            db.session.delete(metric)
+        if metrics_to_delete_for_renames:
+            # An explicitly renamed metric can take the name of an omitted
+            # metric; leave other omitted rows in place to reject id-less
+            # replacements through the unique constraint.
+            db.session.flush()
+            db.session.expire(model, ["metrics"])
+
         used_names = {
             metric.metric_name
             for metric in metrics_by_id.values()
@@ -1228,6 +1253,13 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             metric = metrics_by_id[properties["id"]]
             for key, value in properties.items():
                 setattr(metric, key, value)
+
+        # Leave omitted rows in place until the new rows flush. The unique
+        # constraint then rejects an id-less replacement of an existing metric
+        # instead of silently deleting its metadata and creating a new row.
+        for metric in metrics_to_delete:
+            if metric.id not in deleted_metric_ids:
+                db.session.delete(metric)
 
     @classmethod
     def find_dataset_column(cls, dataset_id: int, column_id: int) -> TableColumn | None:
