@@ -15,11 +15,13 @@
 # specific language governing permissions and limitations
 # under the License.
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy import event
 from sqlalchemy.orm.session import Session
 
 from superset.utils import json
@@ -198,6 +200,155 @@ def test_text_search_does_not_widen_what_a_restricted_user_sees(
 
     assert sorted(row["title"] for row in listed["result"]) == ["edited", "viewed"]
     assert listed["count"] == 2
+
+
+@CANVAS_ENABLED
+@pytest.mark.parametrize(
+    "can_write, expected",
+    [
+        (True, {"edited": True, "viewed": False}),
+        (False, {"edited": False, "viewed": False}),
+    ],
+    ids=["editor-of-one", "no-route-write"],
+)
+def test_list_rows_say_which_canvases_the_caller_may_change(
+    client: Any,
+    full_api_access: None,
+    api_session: None,
+    session: Session,
+    shared: dict[str, Any],
+    mocker: MockerFixture,
+    can_write: bool,
+    expected: dict[str, bool],
+) -> None:
+    """
+    The list offers a canvas's share and delete actions on the terms its page
+    offers Share: ``can_write`` on Canvas and editorship of that canvas. A
+    viewer who holds ``can_write`` is not offered a dialog whose save is
+    refused.
+    """
+    session.commit()
+    as_list_caller(mocker, can_write)
+
+    listed = client.get("/api/v1/canvas/").json
+
+    assert {row["title"]: row["can_edit"] for row in listed["result"]} == expected
+
+
+def as_list_caller(mocker: MockerFixture, can_write: bool) -> None:
+    """The user of subject 1, whose role has ``can_write`` on Canvas or not."""
+    as_user(mocker)
+    mocker.patch("superset.security.manager.get_user_id", return_value=7)
+    mocker.patch("superset.subjects.utils.get_user_subject_ids", return_value=[1])
+    mocker.patch(
+        "superset.canvas.api.security_manager.can_access",
+        side_effect=lambda permission, view: (
+            can_write or (permission, view) != ("can_write", "Canvas")
+        ),
+    )
+
+
+@contextmanager
+def statements(session: Session) -> Iterator[list[str]]:
+    """The SQL statements run on ``session``'s engine inside the block."""
+    ran: list[str] = []
+
+    def record(connection: Any, cursor: Any, statement: str, *args: Any) -> None:
+        ran.append(statement)
+
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield ran
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
+@CANVAS_ENABLED
+@pytest.mark.parametrize(
+    "query", ["", "?q=(select_columns:!(id))"], ids=["default", "ids-only"]
+)
+def test_can_edit_never_reads_a_canvas_definition(
+    client: Any,
+    full_api_access: None,
+    api_session: None,
+    session: Session,
+    shared: dict[str, Any],
+    mocker: MockerFixture,
+    query: str,
+) -> None:
+    """
+    ``can_edit`` needs a row's editors, not its definition, which can be large
+    and which the list response leaves out.
+    """
+    session.commit()
+    as_list_caller(mocker, can_write=True)
+
+    with statements(session) as ran:
+        listed = client.get(f"/api/v1/canvas/{query}").json
+
+    assert {row["id"]: row["can_edit"] for row in listed["result"]} == {
+        shared["edited"].id: True,
+        shared["viewed"].id: False,
+    }
+    # What each statement returns, before its first FROM: the list's count
+    # names every column in a subquery but returns only the count.
+    returned = [statement.split("FROM", 1)[0] for statement in ran]
+    assert [columns for columns in returned if "canvases.definition" in columns] == []
+
+
+@CANVAS_ENABLED
+@pytest.mark.parametrize(
+    "can_write, most", [(True, 2), (False, 0)], ids=["writer", "no-route-write"]
+)
+def test_can_edit_costs_no_statement_per_row(
+    client: Any,
+    full_api_access: None,
+    api_session: None,
+    session: Session,
+    shared: dict[str, Any],
+    mocker: MockerFixture,
+    can_write: bool,
+    most: int,
+) -> None:
+    """
+    A list that leaves ``editors`` out still has them read for every row at
+    once, and a caller without ``can_write`` may change no canvas, so nothing
+    is read for them.
+    """
+    from superset.canvas.api import CanvasRestApi
+    from superset.models.canvas import Canvas
+
+    me = shared["edited"].editors[0]
+    session.add_all(
+        Canvas(
+            title=f"more {number}",
+            definition=shared["edited"].definition,
+            definition_version=1,
+            editors=[me],
+        )
+        for number in range(4)
+    )
+    as_list_caller(mocker, can_write)
+    url = "/api/v1/canvas/?q=(select_columns:!(id))"
+
+    def run() -> list[str]:
+        # Expire what the previous request loaded, so each one starts cold.
+        session.commit()
+        with statements(session) as ran:
+            assert len(client.get(url).json["result"]) == 6
+        return ran
+
+    run()
+    with_can_edit = run()
+    mocker.patch.object(
+        CanvasRestApi,
+        "pre_get_list",
+        super(CanvasRestApi, CanvasRestApi).pre_get_list,
+    )
+    without_can_edit = run()
+
+    assert len(with_can_edit) - len(without_can_edit) <= most
 
 
 @pytest.mark.parametrize(

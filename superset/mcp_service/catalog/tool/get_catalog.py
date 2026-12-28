@@ -201,6 +201,7 @@ def encode_cursor(
 ) -> str:
     """Encode an opaque keyset cursor bound to the asset type and search.
 
+    For a nonempty search, the cursor also binds the ``search_metadata`` mode.
     The cursor only positions the next page; it carries no authorization.
     Every page is re-filtered for the calling user.
     """
@@ -221,8 +222,8 @@ def decode_cursor(
 ) -> int:
     """Return the last-seen ID encoded in ``cursor``.
 
-    Raises ValueError for malformed cursors or cursors issued for a different
-    asset type or search.
+    Raises MCPValidationError for malformed cursors or a different asset type
+    or search. For a nonempty search, ``search_metadata`` must also match.
     """
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
