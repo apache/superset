@@ -24,6 +24,11 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
+  entry for the resolved schema, even when no row-level security rule applies.
+  Affected charts are recomputed once after upgrading; subsequent requests reuse
+  the new cache entry while the schema and other cache-key inputs remain unchanged.
+
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means

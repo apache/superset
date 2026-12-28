@@ -1135,6 +1135,39 @@ def test_schema_less_keys_differ_by_resolved_schema(
     assert datasource.get_inner_rls_cache_key() == first
 
 
+@pytest.mark.parametrize("datasource_type", ["virtual", "query"])
+def test_schema_less_no_rule_key_changes_once_on_upgrade(
+    virtual_dataset: SqlaTable,
+    viewer: SimpleNamespace,
+    mocker: MockerFixture,
+    datasource_type: str,
+) -> None:
+    """A no-rule key gains a schema entry and stays stable on repeated requests."""
+    from superset.models.sql_lab import Query
+    from superset.utils import json
+
+    virtual_dataset.schema = None
+    virtual_dataset.sql = "SELECT tenant, name FROM u"
+    datasource = (
+        virtual_dataset
+        if datasource_type == "virtual"
+        else Query(
+            database=virtual_dataset.database,
+            sql=virtual_dataset.sql,
+            client_id="client",
+        )
+    )
+    mocker.patch.object(
+        datasource.database, "resolve_query_default_schema", return_value="main"
+    )
+
+    key = datasource.get_inner_rls_cache_key()
+
+    # Before schema partitioning, a table without rules contributed no entry.
+    assert key == [json.dumps(["resolved-schema", None, ["main"]])]
+    assert datasource.get_inner_rls_cache_key() == key
+
+
 def test_chart_cache_key_differs_by_resolved_schema(
     virtual_dataset: SqlaTable,
     viewer: SimpleNamespace,
