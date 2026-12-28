@@ -2261,7 +2261,10 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
   A `time_grain_sqla` or `granularity_sqla` override in `extra_form_data` is
   reported as `__time_grain` or `__time_col`. It is `applied` only when the
   executed query carried the override and the engine found a temporal column
-  for it. A grain retained only in query extras, without a timeseries or
+  for it. Modern chart axes, including Waterfall and ECharts Time-series,
+  carry the consumed grain in `BASE_AXIS.timeGrain`; they do not require
+  legacy `granularity` or `is_timeseries` fields to confirm that override.
+  A grain retained only in query extras, without a timeseries or
   grouped temporal column using it, remains `unresolved`; strict mode refuses
   that dormant override.
   It lists each requested filter (for charts, each

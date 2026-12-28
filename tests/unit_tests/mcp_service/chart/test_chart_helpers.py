@@ -2615,3 +2615,126 @@ def test_time_grain_marker_requires_consuming_query_shape(
         "P1D" if effective else None
     )
     assert query["applied_time_extras"]["__time_col"] == "order_date"
+
+
+@pytest.mark.parametrize("viz_type", ["waterfall", "echarts_timeseries_line"])
+@pytest.mark.parametrize("path", ["form_data", "saved_query_context"])
+def test_modern_axis_time_grain_override_is_applied(
+    session: Session, viz_type: str, path: str
+) -> None:
+    """Strict mode accepts axis grains that change SQL and SQLite buckets."""
+    import sqlite3
+
+    from superset.charts.schemas import ChartDataQueryObjectSchema
+    from superset.common.query_actions import _filter_status
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.mcp_service.common.result_evidence import (
+        chart_filter_statuses,
+        strict_filter_error,
+    )
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    dataset = SqlaTable(
+        id=7,
+        table_name="orders",
+        columns=[TableColumn(column_name="order_date", is_dttm=1, type="TIMESTAMP")],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+        main_dttm_col="order_date",
+        database=Database(id=1, database_name="db", sqlalchemy_uri="sqlite://"),
+    )
+    form_data = {
+        "viz_type": viz_type,
+        "datasource": "7__table",
+        "x_axis": "order_date",
+        "metric": "count",
+        "metrics": ["count"],
+        "time_grain_sqla": "P1M",
+        "adhoc_filters": [],
+    }
+    sql_by_grain: dict[str, str] = {}
+    reports_by_grain: dict[str, list[dict[str, Any]]] = {}
+    for grain in ("P1D", "P1W"):
+        extra_form_data = {"time_grain_sqla": grain}
+        with patch(
+            "superset.mcp_service.chart.chart_helpers.resolve_datasource_engine",
+            return_value="sqlite",
+        ):
+            queries = build_query_dicts_from_form_data(
+                form_data,
+                7,
+                "table",
+                extra_form_data=extra_form_data if path == "form_data" else None,
+            )
+            if path == "saved_query_context":
+                for query in queries:
+                    merge_extra_form_data_filters_into_query(
+                        query, extra_form_data, 7, "table"
+                    )
+
+        assert len(queries) == 1
+        query = queries[0]
+        assert not query.get("granularity")
+        assert not query.get("is_timeseries")
+        assert query["columns"][0]["columnType"] == "BASE_AXIS"
+        assert query["columns"][0]["timeGrain"] == grain
+        loaded = ChartDataQueryObjectSchema().load(query)
+        query_object = QueryObject(datasource=dataset, **loaded)
+        sql_by_grain[grain] = dataset.get_query_str(query_object.to_dict())
+        reports_by_grain[grain] = [_filter_status(dataset, query_object, [], [])]
+
+    assert sql_by_grain["P1D"] != sql_by_grain["P1W"]
+    with sqlite3.connect(":memory:") as connection:
+        connection.execute("CREATE TABLE orders (order_date TIMESTAMP)")
+        connection.executemany(
+            "INSERT INTO orders VALUES (?)",
+            [
+                ("2025-01-06 12:00:00",),
+                ("2025-01-06 17:00:00",),
+                ("2025-01-07 12:00:00",),
+            ],
+        )
+        for grain, counts in (("P1D", [1, 2]), ("P1W", [3])):
+            rows = connection.execute(sql_by_grain[grain]).fetchall()
+            assert sorted(row[1] for row in rows) == counts
+            statuses = chart_filter_statuses(
+                {"time_grain_sqla": grain}, reports_by_grain[grain]
+            )
+            assert [(status.col, status.status) for status in statuses] == [
+                ("__time_grain", "applied")
+            ]
+            assert strict_filter_error(statuses) is None
+
+
+@pytest.mark.parametrize("column_type", ["BASE_AXIS", "SERIES", None])
+@pytest.mark.parametrize("axis_grain", ["P1D", "P1W", None])
+@pytest.mark.parametrize("column_key", ["columns", "groupby"])
+@pytest.mark.parametrize("extras_grain", ["P1D", "P1W", None])
+def test_time_grain_marker_uses_consumed_axis_grain(
+    column_type: str | None,
+    axis_grain: str | None,
+    column_key: str,
+    extras_grain: str | None,
+) -> None:
+    """Only matching BASE_AXIS grains count, independent of extras or position."""
+    from superset.mcp_service.chart.chart_helpers import record_applied_time_overrides
+
+    query: dict[str, Any] = {
+        column_key: [
+            "region",
+            {
+                "columnType": column_type,
+                "sqlExpression": "order_date",
+                "label": "order_date",
+                "expressionType": "SQL",
+                "timeGrain": axis_grain,
+            },
+        ],
+        "extras": {"time_grain_sqla": extras_grain},
+        "applied_time_extras": {"__time_grain": "P1W"},
+    }
+    record_applied_time_overrides(query, {"time_grain_sqla": "P1D"})
+    assert query["applied_time_extras"].get("__time_grain") == (
+        "P1D" if column_type == "BASE_AXIS" and axis_grain == "P1D" else None
+    )

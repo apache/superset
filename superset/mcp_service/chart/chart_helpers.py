@@ -482,8 +482,8 @@ def record_applied_time_overrides(
 
     The engine builds ``__time_grain`` and ``__time_col`` filter status only
     from ``applied_time_extras``, which Explore fills from legacy extra filters
-    alone. A grain retained in extras is not evidence of time grouping: only
-    a timeseries query or a grouped granularity column consumes that grain.
+    alone. Legacy queries consume the extras grain through time grouping;
+    modern axes consume their own ``BASE_AXIS.timeGrain`` instead.
     """
     if not extra_form_data:
         return
@@ -497,16 +497,30 @@ def record_applied_time_overrides(
     is_timeseries = query.get("is_timeseries")
     if is_timeseries is None:
         is_timeseries = DTTM_ALIAS in columns
-    grain_is_effective = bool(query.get("granularity")) and (
+    legacy_grain_is_effective = bool(query.get("granularity")) and (
         is_timeseries
         or (query.get("metrics") is not None and query["granularity"] in columns)
     )
     applied = dict(query.get("applied_time_extras") or {})
     for key, column in TIME_OVERRIDE_REPORT_COLUMNS:
-        if key == "time_grain_sqla" and not grain_is_effective:
-            applied.pop(column, None)
-            continue
         value = extra_form_data.get(key)
+        if key == "time_grain_sqla":
+            # Match adhoc_column_to_sqla's grain carrier, not a dormant
+            # extras value or an unrelated adhoc column's timeGrain.
+            axis_consumes_grain = any(
+                isinstance(col, dict)
+                and col.get("columnType") == "BASE_AXIS"
+                and col.get("timeGrain") == value
+                for col in columns
+            )
+            if value and (
+                axis_consumes_grain
+                or (legacy_grain_is_effective and carried[key] == value)
+            ):
+                applied[column] = value
+            else:
+                applied.pop(column, None)
+            continue
         if value and carried[key] == value:
             applied[column] = value
     if applied or "applied_time_extras" in query:

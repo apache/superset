@@ -3920,7 +3920,7 @@ class TestSavedChartExtraFormDataFilters:
         assert any("excludes its end" in insight for insight in data["insights"])
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("is_timeseries", [False, True])
+    @pytest.mark.parametrize("axis", ["categorical", "legacy_time", "base_axis"])
     @pytest.mark.parametrize(
         "key,column,value",
         [
@@ -3935,7 +3935,7 @@ class TestSavedChartExtraFormDataFilters:
         key: str,
         column: str,
         value: str,
-        is_timeseries: bool,
+        axis: str,
     ) -> None:
         """A time grain or column override reaches the engine filter report.
 
@@ -3970,26 +3970,37 @@ class TestSavedChartExtraFormDataFilters:
             result["queries"][0].update(_filter_status(dataset, query_object, [], []))
             return result
 
+        query: dict[str, Any] = {
+            "columns": ["country"],
+            "metrics": ["count"],
+            "extras": {"time_grain_sqla": "P1W"},
+            "filters": [],
+            "row_limit": 100,
+        }
+        if axis == "base_axis":
+            query["columns"] = [
+                {
+                    "columnType": "BASE_AXIS",
+                    "sqlExpression": "order_date",
+                    "label": "order_date",
+                    "expressionType": "SQL",
+                    "isColumnReference": True,
+                    "timeGrain": "P1W",
+                }
+            ]
+        else:
+            query.update(granularity="order_date", is_timeseries=axis == "legacy_time")
+
         _, result = await self._run(
             {key: value},
             mcp_server,
             command_result=engine,
             request_overrides={"strict_filters": True},
-            queries=[
-                {
-                    "columns": ["country"],
-                    "metrics": ["count"],
-                    "granularity": "order_date",
-                    "is_timeseries": is_timeseries,
-                    "extras": {"time_grain_sqla": "P1W"},
-                    "filters": [],
-                    "row_limit": 100,
-                }
-            ],
+            queries=[query],
         )
         data = json.loads(result.content[0].text)
 
-        if key == "time_grain_sqla" and not is_timeseries:
+        if key == "time_grain_sqla" and axis == "categorical":
             assert data["error_type"] == "FilterNotApplied"
             assert not data.get("data")
             return
