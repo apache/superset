@@ -391,8 +391,12 @@ function ThemesList({
   const bootstrapData = getBootstrapData();
   const themeData = bootstrapData?.common?.theme || {};
 
+  // The API only lets admins change the system themes, even though other roles
+  // (Alpha, for one) can hold write access to themes.
   const canSetSystemThemes =
-    canEdit && (themeData as any)?.enableUiThemeAdministration;
+    canEdit &&
+    isUserAdmin(currentUser) &&
+    (themeData as any)?.enableUiThemeAdministration;
 
   // No dark theme in the configuration means no dark mode at all, so a theme
   // designated as the system dark theme would never be served.
@@ -560,9 +564,11 @@ function ThemesList({
             // confirm modal from closing, the list refresh, or the toast.
             refreshSystemThemes();
           } catch (err: any) {
-            addDangerToast(
-              t('Failed to set system default theme: %s', err.message),
-            );
+            await createErrorHandler(errMsg =>
+              addDangerToast(
+                t('Failed to set system default theme: %s', errMsg),
+              ),
+            )(err);
           }
         },
       });
@@ -609,9 +615,9 @@ function ThemesList({
             // confirm modal from closing, the list refresh, or the toast.
             refreshSystemThemes();
           } catch (err: any) {
-            addDangerToast(
-              t('Failed to set system dark theme: %s', err.message),
-            );
+            await createErrorHandler(errMsg =>
+              addDangerToast(t('Failed to set system dark theme: %s', errMsg)),
+            )(err);
           }
         },
       });
@@ -641,9 +647,11 @@ function ThemesList({
           // confirm modal from closing, the list refresh, or the toast.
           refreshSystemThemes();
         } catch (err: any) {
-          addDangerToast(
-            t('Failed to remove system default theme: %s', err.message),
-          );
+          await createErrorHandler(errMsg =>
+            addDangerToast(
+              t('Failed to remove system default theme: %s', errMsg),
+            ),
+          )(err);
         }
       },
     });
@@ -671,9 +679,9 @@ function ThemesList({
           // confirm modal from closing, the list refresh, or the toast.
           refreshSystemThemes();
         } catch (err: any) {
-          addDangerToast(
-            t('Failed to remove system dark theme: %s', err.message),
-          );
+          await createErrorHandler(errMsg =>
+            addDangerToast(t('Failed to remove system dark theme: %s', errMsg)),
+          )(err);
         }
       },
     });

@@ -36,7 +36,7 @@ import traceback
 import uuid
 import warnings
 import zlib
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -52,7 +52,6 @@ from timeit import default_timer
 from types import TracebackType
 from typing import (
     Any,
-    Callable,
     cast,
     NamedTuple,
     Optional,
@@ -664,7 +663,8 @@ def markdown(raw: str, markup_wrap: bool | None = False) -> str:
     # nh3 preserves supported link attributes and enforces a safe rel value.
     safe = nh3.clean(safe, tags=safe_markdown_tags, attributes=safe_markdown_attrs)
     if markup_wrap:
-        safe = Markup(safe)
+        # Preserve the HTML returned by the sanitizer during template rendering.
+        safe = Markup(safe)  # noqa: S704
     return safe
 
 
@@ -928,7 +928,9 @@ def pessimistic_connection_handling(some_engine: Engine) -> None:
                 # run the same SELECT again - the connection will re-validate
                 # itself and establish a new connection.  The disconnect detection
                 # here also causes the whole connection pool to be invalidated
-                # so that all stale connections are discarded.
+                # so that all stale connections are discarded.  The failed SELECT
+                # began a transaction, which has to be rolled back first.
+                connection.rollback()  # pylint: disable=consider-using-transaction
                 connection.scalar(select(1))
                 connection.rollback()  # pylint: disable=consider-using-transaction
             else:
@@ -1360,21 +1362,22 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
                 if time_extra_value and time_extra_value != NO_TIME_RANGE:
                     form_data[time_extra] = time_extra_value
                     form_data["applied_time_extras"][filter_column] = time_extra_value
-            elif filtr["val"]:
-                # Merge column filters
+            elif (val := filtr["val"]) is not None and val != "" and val != []:
+                # Merge column filters. Only empty selections are skipped:
+                # 0 and False are real values and must reach the query.
                 if (filter_key := get_filter_key(filtr)) in existing_filters:
                     # Check if the filter already exists
-                    if isinstance(filtr["val"], list):
+                    if isinstance(val, list):
                         if isinstance(existing_filters[filter_key], list):
                             # Add filters for unequal lists
                             # order doesn't matter
-                            if set(existing_filters[filter_key]) != set(filtr["val"]):
+                            if set(existing_filters[filter_key]) != set(val):
                                 adhoc_filters.append(simple_filter_to_adhoc(filtr))
                         else:
                             adhoc_filters.append(simple_filter_to_adhoc(filtr))
                     else:
                         # Do not add filter if same value already exists
-                        if filtr["val"] != existing_filters[filter_key]:
+                        if val != existing_filters[filter_key]:
                             adhoc_filters.append(simple_filter_to_adhoc(filtr))
                 else:
                     # Filter not found, add it

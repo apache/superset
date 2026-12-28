@@ -20,11 +20,11 @@ from __future__ import annotations
 import builtins
 import logging
 from collections import defaultdict
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cache
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING, Union
+from typing import Any, cast, Optional, TYPE_CHECKING, Union
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
@@ -1872,7 +1872,7 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
             and (offset_hours := self.table.offset or 0)
             # The stored zone, not the resolved one: with the feature flag off it is
             # still applied in pandas, and the offset must not be added to it.
-            and not self.table.get_dataset_timezone()
+            and not self.table._has_valid_dataset_timezone()
         ):
             effective_offset_hours = get_effective_hours_offset(
                 self.db_engine_spec,
@@ -3034,7 +3034,7 @@ class SqlaTable(
                 apply_dataset_offset
                 and self.db_engine_spec.supports_temporal_column_shift
                 and (offset_hours := self.offset or 0)
-                and not self.get_dataset_timezone()
+                and not self._has_valid_dataset_timezone()
             ):
                 effective_offset_hours = get_effective_hours_offset(
                     self.db_engine_spec,
@@ -3692,6 +3692,7 @@ class SqlaTable(
             include_global_guest_rls=False,
             resolve_catalog=resolve_catalog,
             resolve_schema=resolve_schema or self._get_rls_schema,
+            key_resolved_schema=True,
         )
 
     @property

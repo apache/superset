@@ -72,9 +72,10 @@ class ZoneSource(str, Enum):
     NONE = "none"
 
 
-# A tzdata placeholder meaning "no zone configured". ZoneInfo accepts it, but
-# offering it in a picker invites a silent mistake.
-_NOT_A_REAL_ZONE = frozenset({"Factory"})
+# "Factory" is a tzdata placeholder meaning "no zone configured", and "localtime" is a
+# link to the zone of the server that some systems, such as Debian, keep in the tz
+# database. ZoneInfo accepts both, but neither names a zone.
+_NOT_A_REAL_ZONE = frozenset({"Factory", "localtime"})
 
 
 @lru_cache(maxsize=1)

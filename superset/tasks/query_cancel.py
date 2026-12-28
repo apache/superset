@@ -46,9 +46,10 @@ query simply misses.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
-from typing import Any, Callable, cast, Iterator, TYPE_CHECKING
+from typing import Any, cast, TYPE_CHECKING
 
 from flask import current_app
 from flask_babel import gettext as _

@@ -227,7 +227,8 @@ def _without_calendar_units(phrase: str) -> str:
     tokens = re.findall(r"[\d.]+|[a-z]+|[^a-z\d.]+", phrase.lower())
     for index, token in enumerate(tokens):
         if token in _CALENDAR_WORDS and index:
-            amount = index - 2 if tokens[index - 1].isspace() else index - 1
+            # A space or a hyphen can stand between the amount and the unit.
+            amount = index - 1 if tokens[index - 1][-1].isalnum() else index - 2
             tokens[max(amount, 0)] = "0"
     return "".join(tokens)
 

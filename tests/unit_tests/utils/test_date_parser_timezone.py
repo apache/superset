@@ -34,6 +34,7 @@ import pytest
 
 from superset.utils.date_parser import (
     _ANCHOR_ZONE,
+    _without_calendar_units,
     get_since_until,
     parse_human_datetime,
     parse_human_timedelta,
@@ -491,3 +492,28 @@ def test_wrapper_default_relative_start_still_anchors_on_midnight_in_a_zone() ->
     assert get_since_until(
         "Last hour", relative_start="today", relative_end="today", zone=LA
     ) == (datetime(2024, 6, 13, 23), datetime(2024, 6, 14))
+
+
+@pytest.mark.parametrize(
+    "phrase,expected",
+    [
+        ("1 day 2 hours ago", "0 day 2 hours ago"),
+        ("1-day 2 hours ago", "0-day 2 hours ago"),
+        ("1.5day 2 hours ago", "0day 2 hours ago"),
+        ("1.5-day 2 hours ago", "0-day 2 hours ago"),
+        ("-1d2h", "-0d2h"),
+        ("a week, 2 hours ago", "0 week, 2 hours ago"),
+    ],
+)
+def test_the_amount_of_a_calendar_unit_is_replaced_not_its_separator(
+    phrase: str, expected: str
+) -> None:
+    assert _without_calendar_units(phrase) == expected
+
+
+def test_a_hyphenated_unit_does_not_move_the_hours_across_a_clock_change() -> None:
+    """The parser does not read "1-day", so only the 2 hours are left."""
+    noon = "2026-03-06T12:00:00 : 2026-03-06T12:00:00"
+    for phrase in ("1-day 2 hours ago", "2 hours ago"):
+        bounds = _bounds_at("2026-03-10T00:00", time_range=noon, time_shift=phrase)
+        assert bounds == ["03-06 15:00"] * 2

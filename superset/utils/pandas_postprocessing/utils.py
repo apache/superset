@@ -15,9 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial, wraps
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 import pandas as pd
