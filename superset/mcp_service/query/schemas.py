@@ -34,6 +34,9 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from superset.daos.base import ColumnOperator, ColumnOperatorEnum
+from superset.mcp_service.common.integer_filter_values import (
+    coerce_integer_id_filter_value,
+)
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
@@ -94,7 +97,7 @@ class QueryFilter(ColumnOperator):
         description=(
             "Value to filter by (type depends on col and opr). For start_time, "
             "use a numeric epoch timestamp in milliseconds (not an ISO date "
-            "string)."
+            "string). For database_id and user_id, use an integer ID."
         ),
     )
 
@@ -127,6 +130,13 @@ class QueryFilter(ColumnOperator):
             self.value = _to_number(self.value)
         return self
 
+    @model_validator(mode="after")
+    def _validate_integer_id_values(self) -> QueryFilter:
+        """database_id and user_id are integer columns; reject other values
+        instead of letting the database raise a DataError."""
+        coerce_integer_id_filter_value(self, ("database_id", "user_id"))
+        return self
+
 
 class QueryInfo(BaseModel):
     id: int | None = Field(None, description="Query ID")
@@ -136,10 +146,10 @@ class QueryInfo(BaseModel):
     )
     status: str | None = Field(None, description="Query execution status")
     start_time: float | None = Field(
-        None, description="Query start time (seconds since epoch)"
+        None, description="Query start time (milliseconds since epoch)"
     )
     end_time: float | None = Field(
-        None, description="Query end time (seconds since epoch)"
+        None, description="Query end time (milliseconds since epoch)"
     )
     rows: int | None = Field(None, description="Number of rows returned or affected")
     database_id: int | None = Field(None, description="Database connection ID")
