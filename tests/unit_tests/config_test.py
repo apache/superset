@@ -906,6 +906,25 @@ def test_config_fingerprint_under_fips() -> None:
             for engine in ("hive", "spark", "databricks")
             for f in ("reflect", "java_method", "try_reflect")
         ),
+        # File and URL table functions.
+        *(
+            (engine, f)
+            for engine in ("duckdb", "motherduck")
+            for f in (
+                "read_text",
+                "read_blob",
+                "read_csv",
+                "read_csv_auto",
+                "read_parquet",
+                "parquet_scan",
+                "read_json",
+                "read_json_auto",
+                "read_ndjson",
+                "glob",
+                "sniff_csv",
+                "st_read",
+            )
+        ),
     ],
 )
 def test_default_disallowed_functions(engine: str, function: str) -> None:
@@ -952,6 +971,11 @@ def test_default_disallowed_functions(engine: str, function: str) -> None:
         ("spark", "SELECT java_method('a', 'b')", {"java_method"}),
         ("databricks", "SELECT try_reflect('a', 'b')", {"try_reflect"}),
         ("databricks", "SELECT count(*) FROM t", set()),
+        ("duckdb", "SELECT * FROM read_csv('a.csv')", {"read_csv"}),
+        ("duckdb", "SELECT content FROM read_text('a.txt')", {"read_text"}),
+        ("duckdb", "SELECT * FROM glob('*')", {"glob"}),
+        ("motherduck", "SELECT * FROM read_parquet('a.parquet')", {"read_parquet"}),
+        ("duckdb", "SELECT * FROM t WHERE name GLOB 'a*'", set()),
     ],
 )
 def test_default_disallowed_functions_match_queries(
