@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Integers beyond JavaScript's safe range (`9007199254740991`) that are nested
+  inside array or JSON column values are now sent to the browser as strings,
+  like top-level big integers already were. Previously they were sent as bare
+  JSON numbers, which `JSON.parse` silently rounded to a different value.
+  API consumers reading such nested values should expect strings for
+  out-of-range integers.
+
 - [47807](https://github.com/apache/superset/pull/47807): **Breaking:** JWT access and
   refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
   the way browser sessions do: after a password change or reset, an admin
