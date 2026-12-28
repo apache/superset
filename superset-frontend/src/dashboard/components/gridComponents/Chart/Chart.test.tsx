@@ -1761,6 +1761,14 @@ test('builds a paginated table PDF from all the rows of its query and warns when
       dashboardInfo: {
         ...defaultState.dashboardInfo,
         superset_can_download: true,
+        common: {
+          ...defaultState.dashboardInfo.common,
+          conf: {
+            ...defaultState.dashboardInfo.common?.conf,
+            // below the chart's row limit, so it is what the query asks for
+            TABLE_PDF_EXPORT_MAX_ROWS: 3000,
+          },
+        },
       },
     },
   );
@@ -1775,7 +1783,7 @@ test('builds a paginated table PDF from all the rows of its query and warns when
   expect(request).toMatchObject({
     resultType: 'results',
     resultFormat: 'json',
-    formData: { row_limit: 5000, dashboardId: 111 },
+    formData: { row_limit: 3000, dashboardId: 111 },
   });
   // the page on screen is the second one, the export starts from the first row
   expect(
@@ -1786,7 +1794,7 @@ test('builds a paginated table PDF from all the rows of its query and warns when
         hooks: { setCachedChanges() {}, setDataMask() {} },
       },
     ).queries[0],
-  ).toMatchObject({ row_offset: 0, row_limit: 5000 });
+  ).toMatchObject({ row_offset: 0, row_limit: 3000 });
   const [[table, , totalRows]] = build.mock.calls;
   expect(table.rows.map(row => row[0])).toEqual(['CA', 'off screen']);
   expect(table.footerRows).toEqual([['Summary', '3']]);

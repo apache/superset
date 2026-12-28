@@ -62,6 +62,24 @@ test('formats, hides, strips links and replaces undrawable characters', () => {
   ]);
 });
 
+test('applies column settings saved under an older key, as the table does', () => {
+  const table = tablePdfFromData(
+    'T',
+    {
+      colnames: ['__timestamp'],
+      coltypes: [GenericDataType.Temporal],
+      data: [{ __timestamp: Date.UTC(2026, 11, 18) }],
+    },
+    {
+      column_config: {
+        Time: { customColumnName: 'Paid on', d3TimeFormat: '%m/%d/%Y' },
+      },
+    },
+  );
+  expect(table.headers).toEqual(['Paid on']);
+  expect(table.rows).toEqual([['12/18/2026']]);
+});
+
 test('draws every row when the page limit is lifted', () => {
   const rows = Array.from({ length: 1000 }, (_, i) => [`${i}`]);
   const table = { title: 'T', headers: ['n'], rows };
@@ -79,16 +97,22 @@ test('says on the page when the limit cut the rows', () => {
   );
 });
 
-test('cuts at the most generous of the three limits', () => {
+test('cuts at whichever of the page and size limits is reached first', () => {
   const rows = Array.from({ length: 2000 }, (_, i) => [`${i}`]);
   const table = { title: 'T', headers: ['n'], rows };
-  const onePage = buildTablePdf(table, 1, 2000);
-  const shown = (maxRows: number, maxPages: number, maxBytes: number) =>
-    buildTablePdfWithin(table, { maxRows, maxPages, maxBytes }, 2000).shownRows;
-  expect(shown(1, 1, 1)).toBe(onePage.shownRows);
-  expect(shown(1500, 1, 1)).toBe(1500);
-  expect(shown(1, 3, 1)).toBeGreaterThan(onePage.shownRows * 2);
-  expect(shown(1, 1, 50 * 1024 * 1024)).toBe(2000);
+  const build = (maxPages: number, maxBytes: number) =>
+    buildTablePdfWithin(table, { maxPages, maxBytes }, 2000);
+  const unlimited = 50 * 1024 * 1024;
+
+  expect(build(Infinity, unlimited).shownRows).toBe(2000);
+  expect(build(3, unlimited).doc.getNumberOfPages()).toBe(3);
+
+  const maxBytes = build(5, unlimited).doc.output('arraybuffer').byteLength;
+  const sized = build(Infinity, maxBytes).doc;
+  expect(sized.output('arraybuffer').byteLength).toBeLessThanOrEqual(maxBytes);
+  expect(sized.getNumberOfPages()).toBeGreaterThan(1);
+  // one page is always kept
+  expect(build(Infinity, 1).doc.getNumberOfPages()).toBe(1);
 });
 
 test('writes dates and unformatted metrics as the table does', () => {

@@ -306,31 +306,21 @@ export default function buildTablePdf(
 }
 
 /**
- * buildTablePdf within the export limits. The most generous of the three wins:
- * the PDF keeps maxRows rows, maxPages pages or maxBytes, whichever holds more.
+ * buildTablePdf within the page and size limits, whichever is reached first.
+ * The row limit is applied by the query.
  */
 export function buildTablePdfWithin(
   table: Parameters<typeof buildTablePdf>[0],
-  {
-    maxRows,
-    maxPages,
-    maxBytes,
-  }: { maxRows: number; maxPages: number; maxBytes: number },
+  { maxPages, maxBytes }: { maxPages: number; maxBytes: number },
   totalRows: number,
 ) {
-  let built = buildTablePdf(table, maxPages, totalRows);
-  if (built.shownRows === table.rows.length) return built;
-  // pages are about the same size, so this is how many fit in maxBytes
-  const { byteLength } = built.doc.output('arraybuffer');
-  const sizePages = Math.floor(
-    (built.doc.getNumberOfPages() * maxBytes) / byteLength,
-  );
-  if (sizePages > maxPages) {
-    built = buildTablePdf(table, sizePages, totalRows);
+  let pages = maxPages;
+  for (;;) {
+    const built = buildTablePdf(table, pages, totalRows);
+    const { byteLength } = built.doc.output('arraybuffer');
+    const drawn = built.doc.getNumberOfPages();
+    if (byteLength <= maxBytes || drawn <= 1) return built;
+    // pages are about the same size, so this is how many fit in maxBytes
+    pages = Math.max(1, Math.floor((drawn * maxBytes) / byteLength));
   }
-  if (built.shownRows < Math.min(maxRows, table.rows.length)) {
-    const rows = table.rows.slice(0, maxRows);
-    built = buildTablePdf({ ...table, rows }, Infinity, totalRows);
-  }
-  return built;
 }

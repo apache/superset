@@ -31,6 +31,10 @@ import {
 import { GenericDataType } from '@apache-superset/core/common';
 import { t } from '@apache-superset/core/translation';
 import {
+  getKnownColumnConfigKeys,
+  normalizeColumnConfigKeys,
+} from '@superset-ui/chart-controls';
+import {
   formatColumnValue,
   getColumnFormatter,
 } from '@superset-ui/plugin-chart-table';
@@ -56,6 +60,8 @@ interface DatasourceFormats {
   column_formats?: Record<string, string>;
   currency_formats?: Record<string, ColumnSettings['currencyFormat']>;
   currency_code_column?: string;
+  columns?: { column_name?: string }[];
+  metrics?: { metric_name?: string }[];
 }
 
 // outside what the built-in PDF fonts can draw (see tableToPdf)
@@ -81,13 +87,18 @@ export default function tablePdfFromData(
   datasource: DatasourceFormats = {},
   totals?: Record<string, unknown>,
 ): PdfTable {
-  const settings = formData.column_config ?? {};
   const {
     verbose_map: verboseMap = {},
     column_formats: columnFormats = {},
     currency_formats: currencyFormats = {},
     currency_code_column: currencyCodeColumn,
   } = datasource;
+  // as the table does, so settings saved under older keys still apply
+  const settings = normalizeColumnConfigKeys(
+    formData.column_config,
+    colnames,
+    getKnownColumnConfigKeys(colnames, datasource),
+  );
   const records = data as DataRecord[];
   const metrics = new Set((formData.metrics ?? []).map(getMetricLabel));
   const rawPercentMetrics = new Set(

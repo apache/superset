@@ -357,7 +357,7 @@ Enable the `ALLOW_FULL_CSV_EXPORT` feature flag to show **Export to full .CSV** 
 
 ## PDF export of server-paginated tables
 
-On a dashboard, **Export as PDF** of a Table chart with server pagination queries the rows and draws them, instead of printing the page on screen. The chart's row limit always applies to that query. Three settings decide how much of the result the PDF keeps:
+On a dashboard, **Export as PDF** of a Table chart with server pagination queries the rows and draws them, instead of printing the page on screen. Three settings limit the PDF:
 
 | Setting | Default |
 | --- | --- |
@@ -365,7 +365,7 @@ On a dashboard, **Export as PDF** of a Table chart with server pagination querie
 | `TABLE_PDF_EXPORT_MAX_PAGES` | `500` |
 | `TABLE_PDF_EXPORT_MAX_MB` | `25` |
 
-The most generous one wins: the PDF holds this many rows, pages or megabytes, whichever keeps the most rows. To shorten PDFs, lower all three. The limits apply after the rows are fetched, so use the chart's row limit to bound the query. A PDF that was cut says so, both on screen and on its pages.
+Each is a maximum, and the PDF stops at whichever is reached first. The query asks for the smaller of the chart's row limit and `TABLE_PDF_EXPORT_MAX_ROWS`; the page and size limits can cut the result further. The size limit is checked on the finished file, and a single page is always kept. A PDF that was cut says so, both on screen and on its pages.
 
 ## Enabling the language picker
 
