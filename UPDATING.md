@@ -30,6 +30,11 @@ assists people when migrating to a new version.
   chart. Previously the server-side denominator added every metric together,
   so exported percentages for such charts were shares of a combined total
   and did not match Explore.
+  
+- Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
+  entry for the resolved schema, even when no row-level security rule applies.
+  Affected charts are recomputed once after upgrading; subsequent requests reuse
+  the new cache entry while the schema and other cache-key inputs remain unchanged.
 
 - [47807](https://github.com/apache/superset/pull/47807): **Breaking:** JWT access and
   refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
