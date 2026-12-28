@@ -63,7 +63,9 @@ the connection (**Advanced** tab, **Security**).
 
 Token refresh commits its KV lock and token updates independently of the caller's
 metadata transaction. Pending, unflushed dataset changes are not committed by the
-refresh and can still be rolled back by the caller.
+refresh and can still be rolled back by the caller. Dataset metadata discovery
+suppresses autoflush while loading database relationships and contacting the source,
+so those reads do not turn pending changes into a SQLite writer before refresh.
 
 If an expired token needs refreshing after the metadata session has already flushed
 a SQLite write (or explicitly started a SQLite transaction), Superset
@@ -71,7 +73,9 @@ rejects the refresh before contacting the provider. This avoids consuming a
 rotating refresh token that cannot be saved independently of the pending metadata
 write. Superset does not commit that unrelated work to make room for the token.
 Refresh the token outside the metadata write transaction before retrying the
-operation. This limitation does not apply to a token that is still valid.
+operation. This includes command steps that explicitly flush metadata, such as
+partition-mapping cleanup when enabled. This limitation does not apply to a token
+that is still valid.
 
 ## Configuring a client
 

@@ -21,7 +21,7 @@ from typing import Optional
 from flask import current_app
 from flask_appbuilder.models.sqla import Model
 
-from superset import security_manager
+from superset import db, security_manager
 from superset.commands.base import BaseCommand
 from superset.commands.dataset.exceptions import (
     DatasetForbiddenError,
@@ -57,7 +57,9 @@ class RefreshDatasetCommand(BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=DatasetRefreshFailedError))
     def run(self) -> Model:
-        self.validate()
+        # Validation reads must not flush pending writes before OAuth2 refresh.
+        with db.session.no_autoflush:
+            self.validate()
         assert self._model
         # Before the metadata lands as well as after, the way `DatasetDAO.update`
         # does it -- and for the reason spelled out on
