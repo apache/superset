@@ -55,3 +55,11 @@ def test_the_explore_payload_has_the_column() -> None:
         timezone="Asia/Kolkata",
     )
     assert table.data["timezone"] == "Asia/Kolkata"
+
+
+def test_the_mcp_service_reports_the_zone() -> None:
+    from superset.mcp_service.dataset.schemas import serialize_dataset_object
+
+    info = serialize_dataset_object(SqlaTable(table_name="t", timezone="Asia/Tokyo"))
+    assert info is not None
+    assert info.timezone == "Asia/Tokyo"

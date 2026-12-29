@@ -2022,6 +2022,8 @@ With the feature flag on:
 - Timezone names must match the IANA name exactly. `europe/berlin` and names under
   `posix/` or `right/`, which work on some systems, are ignored, and so are `Factory`,
   `localtime` and `posixrules`.
+  Older names, such as `US/Eastern`, are used as the current one, `America/New_York`.
+  They are also saved that way in the `timezone` field, with the flag off too.
 - No database can group in a time zone yet. Charts with a time grain fail for a dataset
   that has its own time zone, unless it is UTC. `DATASET_TIMEZONE_DEFAULT` has no
   effect, unless it is UTC.

@@ -269,6 +269,13 @@ class DatasetInfo(BaseModel):
         ),
     )
     offset: float | None = Field(None, description="Offset")
+    timezone: str | None = Field(
+        None,
+        description=(
+            "IANA time zone of the dataset; null means the deployment default, "
+            "an empty string none"
+        ),
+    )
     cache_timeout: int | None = Field(None, description="Cache timeout")
     params: dict[str, Any | None] | None = Field(None, description="Extra params")
     template_params: dict[str, Any | None] | None = Field(
@@ -1955,6 +1962,9 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         partition_column=getattr(dataset, "partition_column", None),
         partition_mapped_column=getattr(dataset, "partition_mapped_column", None),
         offset=getattr(dataset, "offset", None),
+        timezone=zone
+        if isinstance(zone := getattr(dataset, "timezone", None), str)
+        else None,
         cache_timeout=getattr(dataset, "cache_timeout", None),
         params=params,
         template_params=_parse_json_field(dataset, "template_params"),
