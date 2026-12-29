@@ -26,6 +26,7 @@ import pytest
 from superset.utils.temporal_semantics import (
     _warn_unusable_zone,
     _zone_names,
+    parse_dataset_zone,
     parse_zone,
     resolve_temporal_semantics,
     series_to_local,
@@ -91,6 +92,21 @@ def test_the_zone_of_the_server_is_not_a_zone_name(
         assert parse_zone("UTC") is not None
     finally:
         _zone_names.cache_clear()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_names_the_system_can_load_keep_working_with_the_flag_off(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    """``Factory`` loads on every system, and is not the name of a zone."""
+    monkeypatch.setattr(
+        "superset.extensions.feature_flag_manager.is_feature_enabled",
+        lambda flag: enabled,
+    )
+    assert (parse_dataset_zone("Factory") is None) is enabled
+    assert parse_dataset_zone("Asia/Tokyo") == ZoneInfo("Asia/Tokyo")
+    for name in (None, "", "America", "Not/AZone", "../../etc/passwd", 5):
+        assert parse_dataset_zone(name) is None
 
 
 @pytest.mark.parametrize(

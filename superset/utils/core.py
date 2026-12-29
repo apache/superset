@@ -130,7 +130,7 @@ from superset.utils.date_parser import (
 )
 from superset.utils.hashing import hash_from_dict, hash_from_str
 from superset.utils.pandas import detect_datetime_format
-from superset.utils.temporal_semantics import parse_zone, series_to_local
+from superset.utils.temporal_semantics import parse_dataset_zone, series_to_local
 
 if TYPE_CHECKING:
     from superset.explorables.base import ColumnMetadata, Explorable
@@ -2473,7 +2473,7 @@ def normalize_dttm_col(
         _process_datetime_column(df, _col)
 
         if _col.timezone and isinstance(_col.timezone, str):
-            tz = parse_zone(_col.timezone)
+            tz = parse_dataset_zone(_col.timezone)
             if tz is None:
                 logger.warning(
                     "Unknown timezone %r, falling back to offset", _col.timezone

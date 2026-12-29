@@ -231,7 +231,7 @@ from superset.utils.rls import (
 from superset.utils.temporal_semantics import (
     CONFIG_DEFAULT_KEY,
     FEATURE_FLAG,
-    parse_zone,
+    parse_dataset_zone,
     resolve_temporal_semantics,
     TemporalSemantics,
 )
@@ -2554,7 +2554,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         Whether the dataset timezone resolves. ``normalize_dttm_col`` applies the
         Hours offset instead when it does not, so filters must invert it too.
         """
-        return parse_zone(self.get_dataset_timezone()) is not None
+        return parse_dataset_zone(self.get_dataset_timezone()) is not None
 
     @property
     def temporal_semantics(self) -> "TemporalSemantics":
@@ -7233,7 +7233,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """
         tz = None
         if dataset_timezone := self.get_dataset_timezone():
-            tz = parse_zone(dataset_timezone)
+            tz = parse_dataset_zone(dataset_timezone)
             if tz is None:
                 logger.warning(
                     "Invalid timezone %r in dataset extra; falling back to Hour "

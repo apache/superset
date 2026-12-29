@@ -1246,7 +1246,7 @@ def test_grained_drill_matches_every_bucket_with_hours_offset(
 
 @pytest.mark.parametrize("supports_sql_shift", [True, False])
 @pytest.mark.parametrize("axis_kind", ["physical", "expression"])
-@pytest.mark.parametrize("zone", ["America", "Factory", "posix/Asia/Tokyo"])
+@pytest.mark.parametrize("zone", ["America", "Not/AZone"])
 def test_an_ignored_timezone_name_leaves_the_hours_offset_everywhere(
     mocker: MockerFixture, zone: str, axis_kind: str, supports_sql_shift: bool
 ) -> None:
