@@ -16,6 +16,7 @@
 # under the License.
 
 import json  # noqa: TID251
+from typing import Any
 
 import pytest
 from flask import current_app
@@ -606,3 +607,159 @@ def test_upgrade_catalog_perms_simplified_migration(
         ("[my_db].[my_table](id:1)",),
         ("[my_db].[public]",),
     ]
+
+
+def test_upgrade_catalog_perms_dataset_without_schema(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    Test that charts on datasets without a schema get their catalog permission.
+
+    A dataset with no schema has no schema permission, but it still belongs to the
+    default catalog, so both the dataset and its charts should get `catalog_perm` on
+    upgrade and lose it on downgrade.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+    from superset.models.slice import Slice
+
+    engine = session.get_bind()
+    Database.metadata.create_all(engine)
+
+    mocker.patch("superset.migrations.shared.catalogs.op")
+    db = mocker.patch("superset.migrations.shared.catalogs.db")
+    db.Session.return_value = session
+
+    mocker.patch.object(Database, "get_all_schema_names", return_value=["public"])
+    mocker.patch.object(Database, "get_all_catalog_names", return_value=["db"])
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri="postgresql://localhost/db",
+    )
+    dataset = SqlaTable(
+        table_name="my_table",
+        database=database,
+        catalog=None,
+        schema=None,
+        catalog_perm=None,
+        schema_perm=None,
+    )
+    # a dataset in another database, which the migration should leave alone
+    other_dataset = SqlaTable(
+        table_name="other_table",
+        database=Database(database_name="other_db", sqlalchemy_uri="sqlite://"),
+        catalog=None,
+        schema=None,
+    )
+    session.add_all([dataset, other_dataset])
+    session.commit()
+
+    chart = Slice(
+        slice_name="my_chart",
+        datasource_type="table",
+        datasource_id=dataset.id,
+    )
+    other_chart = Slice(
+        slice_name="other_chart",
+        datasource_type="table",
+        datasource_id=other_dataset.id,
+    )
+    session.add_all([chart, other_chart])
+    session.commit()
+
+    assert dataset.catalog_perm is None
+    assert chart.catalog_perm is None
+    assert chart.schema_perm is None
+
+    upgrade_catalog_perms()
+    session.commit()
+
+    assert dataset.catalog == "db"
+    assert dataset.catalog_perm == "[my_db].[db]"
+    assert dataset.schema_perm is None
+    assert chart.catalog_perm == "[my_db].[db]"
+    assert chart.schema_perm is None
+    assert other_dataset.catalog_perm is None
+    assert other_chart.catalog_perm is None
+
+    downgrade_catalog_perms()
+    session.commit()
+
+    assert dataset.catalog is None
+    assert dataset.catalog_perm is None
+    assert dataset.schema_perm is None
+    assert chart.catalog_perm is None
+    assert chart.schema_perm is None
+    assert other_chart.catalog_perm is None
+
+
+def test_catalog_perms_multiple_batches(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    Test that every row is processed when there is more than one batch.
+
+    The upgrade walks a set that keeps its size, while the downgrade walks sets that
+    shrink as rows are updated or deleted. Both have to reach every row.
+    """
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query, SavedQuery, TableSchema, TabState
+
+    engine = session.get_bind()
+    Database.metadata.create_all(engine)
+
+    mocker.patch("superset.migrations.shared.catalogs.op")
+    db = mocker.patch("superset.migrations.shared.catalogs.db")
+    db.Session.return_value = session
+    mocker.patch("superset.migrations.shared.catalogs.get_batch_size", return_value=2)
+
+    mocker.patch.object(Database, "get_all_schema_names", return_value=["public"])
+    mocker.patch.object(
+        Database,
+        "get_all_catalog_names",
+        return_value=["db", "other_catalog"],
+    )
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri="postgresql://localhost/db",
+    )
+    session.add(database)
+    session.commit()
+
+    def add_rows(catalog: str | None, prefix: str) -> None:
+        for i in range(5):
+            session.add_all(
+                [
+                    Query(client_id=f"{prefix}{i}", database=database, catalog=catalog),
+                    SavedQuery(database=database, sql="SELECT 1", catalog=catalog),
+                    TabState(database=database, catalog=catalog),
+                    TableSchema(database=database, catalog=catalog),
+                ]
+            )
+        session.commit()
+
+    def catalogs(model: Any) -> list[str | None]:
+        return [row.catalog for row in session.query(model).order_by(model.id)]
+
+    models = [Query, SavedQuery, TabState, TableSchema]
+    add_rows(None, "a")
+
+    upgrade_catalog_perms()
+    session.commit()
+
+    for model in models:
+        assert catalogs(model) == ["db"] * 5
+
+    # rows in another catalog, which the downgrade deletes
+    add_rows("other_catalog", "b")
+
+    downgrade_catalog_perms()
+    session.commit()
+    session.expire_all()
+
+    for model in models:
+        assert catalogs(model) == [None] * 5

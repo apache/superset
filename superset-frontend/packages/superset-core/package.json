@@ -1,6 +1,6 @@
 {
   "name": "@apache-superset/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "This package contains UI elements, APIs, and utility functions used by Superset.",
   "license": "Apache-2.0",
   "author": "Apache Software Foundation",
@@ -110,7 +110,7 @@
   },
   "devDependencies": {
     "@babel/cli": "^7.29.20",
-    "@babel/core": "^7.29.20",
+    "@babel/core": "^7.29.21",
     "@babel/preset-env": "^7.29.20",
     "@babel/preset-react": "^7.29.17",
     "@babel/preset-typescript": "^7.29.17",

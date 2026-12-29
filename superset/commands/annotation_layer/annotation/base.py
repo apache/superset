@@ -37,16 +37,18 @@ class BaseAnnotationCommand(BaseCommand, ABC):
 
     _properties: dict[str, Any]
     _model_id: Optional[int] = None
-    _model: Optional[Annotation] = None
 
     def _resolve_layer_and_validate_uniqueness(
-        self, exceptions: list[ValidationError]
+        self,
+        properties: dict[str, Any],
+        exceptions: list[ValidationError],
+        model: Optional[Annotation] = None,
     ) -> None:
-        layer_id: Optional[int] = self._properties.get("layer")
-        short_descr: str = self._properties.get("short_descr", "")
+        layer_id: Optional[int] = properties.get("layer")
+        short_descr: str = properties.get("short_descr", "")
 
-        if self._model is not None and (not isinstance(layer_id, int) or not layer_id):
-            self._properties["layer"] = self._model.layer
+        if model is not None and (not isinstance(layer_id, int) or not layer_id):
+            properties["layer"] = model.layer
             return
         if not isinstance(layer_id, int):
             raise AnnotationLayerNotFoundError()
@@ -54,7 +56,7 @@ class BaseAnnotationCommand(BaseCommand, ABC):
         annotation_layer = AnnotationLayerDAO.find_by_id(layer_id)
         if not annotation_layer:
             raise AnnotationLayerNotFoundError()
-        self._properties["layer"] = annotation_layer
+        properties["layer"] = annotation_layer
 
         if not AnnotationDAO.validate_update_uniqueness(
             layer_id,
@@ -63,7 +65,12 @@ class BaseAnnotationCommand(BaseCommand, ABC):
         ):
             exceptions.append(AnnotationUniquenessValidationError())
 
-    def _validate_dates(self, exceptions: list[ValidationError]) -> None:
+    def _validate_dates(
+        self,
+        properties: dict[str, Any],
+        exceptions: list[ValidationError],
+        model: Optional[Annotation] = None,
+    ) -> None:
         # Validate date time sanity against the effective range, so a
         # partial update cannot invert the stored start/end dates. Only
         # run the range check when one of the dates is actually in the
@@ -73,25 +80,31 @@ class BaseAnnotationCommand(BaseCommand, ABC):
         # comparing (and persisting) so the comparison cannot raise
         # TypeError.
         for field in ("start_dttm", "end_dttm"):
-            if self._properties.get(field) is not None:
-                self._properties[field] = to_naive_utc(self._properties[field])
-        start_dttm: Optional[datetime] = self._properties.get("start_dttm") or (
-            self._model.start_dttm if self._model else None
+            if properties.get(field) is not None:
+                properties[field] = to_naive_utc(properties[field])
+        start_dttm: Optional[datetime] = properties.get("start_dttm") or (
+            model.start_dttm if model else None
         )
-        end_dttm: Optional[datetime] = self._properties.get("end_dttm") or (
-            self._model.end_dttm if self._model else None
+        end_dttm: Optional[datetime] = properties.get("end_dttm") or (
+            model.end_dttm if model else None
         )
 
         dates_changed = any(
-            self._properties.get(field) is not None
-            for field in ("start_dttm", "end_dttm")
+            properties.get(field) is not None for field in ("start_dttm", "end_dttm")
         )
         if dates_changed and start_dttm and end_dttm and end_dttm < start_dttm:
             exceptions.append(AnnotationDatesValidationError())
 
-    def validate(self) -> None:
+    def _validate_properties(
+        self, model: Optional[Annotation] = None
+    ) -> dict[str, Any]:
         exceptions: list[ValidationError] = []
-        self._resolve_layer_and_validate_uniqueness(exceptions)
-        self._validate_dates(exceptions)
+        properties = self._properties.copy()
+        self._resolve_layer_and_validate_uniqueness(properties, exceptions, model=model)
+        self._validate_dates(properties, exceptions, model=model)
         if exceptions:
             raise AnnotationInvalidError(exceptions=exceptions)
+        return properties
+
+    def validate(self) -> None:
+        self._validate_properties()

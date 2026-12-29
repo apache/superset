@@ -331,7 +331,7 @@ the corresponding catalog asset type, subject to the caller's permissions.
 | `get_dataset_info`       | Get dataset metadata (columns, metrics, schema details)                                                                      |
 | `create_dataset`         | Register a physical table as a dataset on an existing database connection (requires write access)                             |
 | `create_virtual_dataset` | Create a virtual dataset from a SQL query                                                                                    |
-| `update_dataset`         | Update a dataset's name, SQL (virtual datasets), description, default datetime column or cache timeout; columns are re-synced when the SQL changes (requires dataset ownership) |
+| `update_dataset`         | Update a dataset's name, SQL (virtual datasets), description, default datetime column, currency code column or cache timeout; columns are re-synced when the SQL changes (requires dataset ownership) |
 | `query_dataset`          | Query a dataset through its saved metrics, dimensions and filters, without a saved chart                                     |
 | `delete_dataset`         | Delete a dataset by ID or UUID. Destructive: charts built on it stop working. Soft-deletes to trash when `SOFT_DELETE` is enabled, permanent otherwise (requires editor rights: owner or Admin) |
 | `restore_dataset`        | Restore a soft-deleted dataset from trash by ID or UUID; only datasets trashed under `SOFT_DELETE` can be restored (requires editor rights: owner or Admin) |
@@ -428,7 +428,7 @@ to see which columns are calculated.
 | `list_dashboard_versions`         | List a dashboard's saved versions, newest first; same shape and gating as `list_chart_versions` |
 | `restore_dashboard_version`       | Restore a dashboard's settings and chart membership to an earlier version (chart content is not changed); reports the chart ids removed, re-attached, and skipped because they no longer exist. Same refusals as `restore_chart_version`, plus `RetryableConflict` (with `retryable`) if a chart was deleted during the restore |
 
-Chart and dashboard version lists fit within the configured MCP response-size limit.
+Chart, dashboard and canvas version lists fit within the configured MCP response-size limit.
 `returned_count` tells you how many versions arrived; `truncated` is true when the
 byte budget cut the page or a version's change details. Use the returned
 `next_offset` as `offset` in the next call, keeping the same `page_size`, until
