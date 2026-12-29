@@ -23,6 +23,7 @@ from flask import current_app
 from flask_caching import Cache
 from flask_caching.backends import NullCache, SimpleCache
 
+from superset.common.chart_data import ChartDataResultType
 from superset.common.chart_data_timing import QueryDataResult, QueryTiming
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_context_processor import QueryContextProcessor
@@ -79,30 +80,40 @@ def _processor() -> QueryContextProcessor:
 def test_contribution_totals_receive_resolved_cache_policy(
     timeout: int, force: bool, expected_force: bool
 ) -> None:
-    """Direct totals dispatch honors the same disabled/forced cache policy."""
+    """Totals acquisition honors the shared disabled/forced cache policy."""
     processor: QueryContextProcessor = _processor()
     main: MagicMock = _query_obj()
+    main.result_type = None
     main.post_processing = [{"operation": "contribution", "options": {}}]
     totals: MagicMock = _query_obj()
-    context: MagicMock = MagicMock()
+    context = processor._query_context
     context.queries = [main, totals]
-    context.get_query_result.return_value.df = pd.DataFrame({"revenue": [5.0]})
-    processor._query_context = context
+    context.result_type = ChartDataResultType.FULL
+    context.client_id = None
+    cache = MagicMock(
+        is_loaded=False,
+        df=pd.DataFrame({"revenue": [5.0]}),
+        status=QueryStatus.SUCCESS,
+        bq_memory_limited=False,
+    )
 
     def execute(query: MagicMock) -> MagicMock:
         assert query is totals
         assert query.cache_timeout == timeout
         assert query.force_query is expected_force
-        return context.get_query_result.return_value
+        return MagicMock(df=cache.df, status=QueryStatus.SUCCESS)
 
-    context.get_query_result.side_effect = execute
     with (
         patch.object(processor, "get_cache_timeout", return_value=timeout),
         patch.object(processor, "query_cache_key", return_value="totals-key"),
         patch.object(processor, "_resolve_forced_query", return_value=force),
+        patch.object(processor, "_read_result_cache", return_value=cache) as read,
+        patch.object(processor, "get_annotation_data", return_value={}),
+        patch.object(processor, "get_query_result", side_effect=execute) as acquire,
     ):
         processor.ensure_totals_available([0], 1)
-    context.get_query_result.assert_called_once_with(totals)
+    acquire.assert_called_once_with(totals)
+    assert read.call_args.kwargs["force_query"] is expected_force
     assert main.post_processing[0]["options"]["contribution_totals"] == {"revenue": 5.0}
 
 

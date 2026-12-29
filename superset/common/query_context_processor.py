@@ -1641,43 +1641,37 @@ class QueryContextProcessor:
         if not queries_needing_totals or totals_idx is None:
             return
 
-        totals_query = self._query_context.queries[totals_idx]
-        totals_timeout: int = self.get_cache_timeout()
-        totals_query.cache_timeout = totals_timeout
-        totals_query.force_query = (
-            self._resolve_forced_query(totals_query, self.query_cache_key(totals_query))
-            or totals_timeout == CACHE_DISABLED_TIMEOUT
-        )
+        queries_needing_totals = [
+            idx
+            for idx in queries_needing_totals
+            if (
+                self._query_context.queries[idx].result_type
+                or self._query_context.result_type
+            )
+            != ChartDataResultType.QUERY
+        ]
+        if not queries_needing_totals:
+            return
 
-        if totals_query.is_window_totals:
-            # Read through the result cache: every page of the window shares
-            # this one entry, and the request's own read of the window query
-            # below is a cache hit. A forced refresh, or a disabled cache, runs
-            # it twice, as it does the all-records totals query.
-            payload = self.get_df_payload(totals_query)
-            if payload["status"] == QueryStatus.FAILED:
+        totals_query = self._query_context.queries[totals_idx]
+        # Totals share the chart result-cache path, including force and Stop handling.
+        payload = self.get_df_payload(totals_query)
+        self._honor_recorded_stop()
+        if self._stop_requested():
+            return
+        if payload["status"] == QueryStatus.FAILED:
+            if totals_query.is_window_totals:
+                error = payload["error"] or _("Unknown error")
                 raise QueryObjectValidationError(
                     _(
                         "Could not compute percentages over the row limit: %(error)s",
-                        error=payload["error"],
+                        error=error,
                     )
                 )
-            df = payload["df"]
-        else:
-            # The totals query is a warehouse query of its own, run before the
-            # chart's main queries; give Stop the same reach over it.
-            with cancellable_chart_query(
-                self._query_context.client_id,
-                getattr(self._qc_datasource, "database", None),
-                honor_stop_intent=self._query_context.honor_stop_intent,
-            ):
-                result = self._query_context.get_query_result(totals_query)
-            self._honor_recorded_stop()
-            if result.status == QueryStatus.FAILED and not self._stop_requested():
-                raise SupersetGenericDBErrorException(
-                    result.error_message or _("Totals query failed")
-                )
-            df = result.df
+            raise SupersetGenericDBErrorException(
+                payload["error"] or _("Totals query failed")
+            )
+        df = payload["df"]
 
         totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
 

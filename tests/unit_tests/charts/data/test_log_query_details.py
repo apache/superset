@@ -181,15 +181,12 @@ def test_logging_does_not_change_the_response(
     assert with_logging == without_logging
 
 
-def test_all_records_totals_query_runs_on_a_cached_request(
+def test_all_records_totals_query_uses_the_result_cache(
     table: SqlaTable, data_cache: Cache
 ) -> None:
     """
-    A contribution query over all records gets its totals from a separate query
-    that ``ensure_totals_available`` sends to the database on every request,
-    outside the result cache. That query's time is not in ``query_ms``: a
-    request served from the cache is logged as all hits, with no ``query_ms``,
-    although one database query ran.
+    Totals populate the shared result cache before the chart queries run.
+    Their later read is a cache hit, including on the first request.
     """
     contribution = {
         **GROUPED,
@@ -206,8 +203,9 @@ def test_all_records_totals_query_runs_on_a_cached_request(
     totals = {"columns": [], "metrics": ["revenue_sum"]}
 
     cold, _ = _request(table, [contribution, totals])
-    assert cold["is_cached"] == [None, None]
-    assert all(isinstance(value, float) for value in cold["query_ms"])
+    assert cold["is_cached"] == [None, True]
+    assert isinstance(cold["query_ms"][0], float)
+    assert cold["query_ms"][1] is None
 
     get_query_result = SqlaTable.get_query_result
     with patch.object(
@@ -218,7 +216,7 @@ def test_all_records_totals_query_runs_on_a_cached_request(
     assert cached["is_cached"] == [True, True]
     assert cached["query_ms"] == [None, None]
     assert cached["row_count"] == [len(SALES), 1]
-    assert spy.call_count == 1
+    spy.assert_not_called()
 
 
 def test_window_totals_query_is_logged_as_a_hit(
