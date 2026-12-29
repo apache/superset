@@ -449,6 +449,10 @@ msgid "%(suggestion)s instead of \"%(undefinedParameter)s\"?"
 msgstr ""
 
 #, python-format
+msgid "%(timezone)s, %(hour)s twice: %(first)s, %(second)s"
+msgstr ""
+
+#, python-format
 msgid "%(total)s %(children)s"
 msgstr ""
 

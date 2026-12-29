@@ -49,6 +49,20 @@ test('gives both hours a place, and names their offset', () => {
   );
 });
 
+test('names the hour that is shown twice in the title of the axis', () => {
+  const title = (times: string[]) =>
+    getRepeatedHourAxis(
+      [{ ...instants, data: times.map(time => ({ ts: at(time) })) }],
+      'ts',
+    )!.zoneTitle;
+  expect(title(['11-01T06:30', '11-01T05:00', '11-01T05:30'])).toBe(
+    'America/New_York, 01:00 twice: -04:00, -05:00',
+  );
+  // Only one of the two is in the chart.
+  expect(title(['11-01T04:00', '11-01T05:00'])).toBe('America/New_York');
+  expect(title([])).toBe('America/New_York');
+});
+
 test('reads the values of a category axis', () => {
   const axis = getRepeatedHourAxis([instants], 'ts')!;
   const place = String(at('11-01T02:00'));

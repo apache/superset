@@ -6955,4 +6955,7 @@ test('draws both hours when clocks go back', () => {
     '01:00 -05:00 (America/New_York)',
     '02:00 (America/New_York)',
   ].forEach((title, index) => expect(titles[index]).toContain(title));
+  expect(echartOptions.xAxis).toMatchObject({
+    name: 'America/New_York, 01:00 twice: -04:00, -05:00',
+  });
 });

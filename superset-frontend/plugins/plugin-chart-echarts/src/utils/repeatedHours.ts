@@ -17,6 +17,7 @@
  * under the License.
  */
 
+import { t } from '@apache-superset/core/translation';
 import {
   type ChartDataResponseResult,
   type DataRecord,
@@ -45,6 +46,34 @@ export interface RepeatedHourAxis {
   toWallTime: <T>(value: T) => T;
   /** Formats the wall clock time, with the UTC offset in a repeated hour. */
   withOffset: <F>(formatter: F) => F;
+  /**
+   * The time zone for the title of the axis, and the hour that the chart shows twice.
+   * The labels of that hour can be hidden when bars are narrow, and an image has no
+   * tooltips.
+   */
+  zoneTitle: string;
+}
+
+function getZoneTitle(instants: unknown[], timezone: string): string {
+  const offsets = new Set<number>();
+  let hour = Infinity;
+  instants.forEach(instant => {
+    if (typeof instant !== 'number') return;
+    const offset = getTimeZoneOffset(instant, timezone);
+    const wall = instant + offset;
+    if (getWallTimeOffsets(wall, timezone).length < 2) return;
+    offsets.add(offset);
+    hour = Math.min(hour, new Date(wall).getUTCHours());
+  });
+  if (offsets.size < 2) return timezone;
+  // Clocks go back, so the first of the two has the larger offset.
+  const [first, second] = [...offsets].sort((a, b) => b - a);
+  return t('%(timezone)s, %(hour)s twice: %(first)s, %(second)s', {
+    timezone,
+    hour: `${String(hour).padStart(2, '0')}:00`,
+    first: formatUtcOffset(first),
+    second: formatUtcOffset(second),
+  });
 }
 
 /** The axis of `column`, or `undefined` if no hour repeats on it. */
@@ -80,6 +109,7 @@ export function getRepeatedHourAxis(
     typeof value === 'number' && Number.isFinite(value);
 
   return {
+    zoneTitle: getZoneTitle(instants.flat(), timezone),
     data: queries.map((query, index) =>
       (query.data ?? []).map((row, rowIndex) => {
         const instant = instants[index][rowIndex];

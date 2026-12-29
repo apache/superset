@@ -669,7 +669,7 @@ export default function transformProps(
   const { title: xAxisTitle, margin: xAxisTitleMargin } = getTimeAxisTitle(
     customXAxisTitle,
     customXAxisTitleMargin,
-    timezone,
+    repeatedHourAxis?.zoneTitle ?? timezone,
   );
   let xAxisLabel = xAxisColumn;
   if (

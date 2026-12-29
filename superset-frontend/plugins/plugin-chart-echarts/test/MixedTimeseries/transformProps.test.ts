@@ -2736,6 +2736,9 @@ test('shows both hours when clocks go back', () => {
   );
   expect(titles[0]).toContain('01:00 -04:00');
   expect(titles[1]).toContain('01:00 -05:00');
+  expect(echartOptions.xAxis).toMatchObject({
+    name: 'America/New_York, 01:00 twice: -04:00, -05:00',
+  });
   expect(places.map(place => xAxis.toWallTime?.(place))).toEqual([
     places[0],
     places[0],
