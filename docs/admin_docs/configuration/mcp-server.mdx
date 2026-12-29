@@ -2376,7 +2376,11 @@ created. Recorded runs include execution timestamps, the executed statement,
 status and row count. A worker deadline or client disconnect finishes the run as
 `timed_out`; a concurrent Stop keeps its `stopped` outcome. A Stop issued while
 the statement is running commits immediately: the run holds no pending metadata
-write while it waits for the warehouse. It does not cancel the warehouse query.
+write while it waits for the warehouse. For engines that provide a cancellation
+handle before execution, Stop also requests warehouse cancellation. ClickHouse
+Connect receives the same query ID stored in query history. A connection retry
+replaces the previous connection's handle; if no new handle is available, Stop
+only marks the run as stopped. Synchronous execution deadlines still apply.
 
 When a worker deadline ends the tool call, the error reply names the run as
 `Query history id: <id>` if the run was recorded before the deadline. A reply

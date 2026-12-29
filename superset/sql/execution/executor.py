@@ -418,6 +418,10 @@ def publish_cancel_handle(database: Database, cursor: Any, query: Any) -> bool:
     from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
     from superset.sql.execution.utils import commit_query_unless_stopped
 
+    # OAuth retries reuse the row, but the handle belongs to this cursor only.
+    extra = query.extra
+    extra.pop(QUERY_CANCEL_KEY, None)
+    query.extra = extra
     cancel_query_id = None
     try:
         cancel_query_id = database.db_engine_spec.get_cancel_query_id(cursor, query)
@@ -456,8 +460,8 @@ def execute_sql_with_cursor(
     :param check_stopped_fn: Optional function to check if query was stopped.
         Should return True if stopped. Used by async execution for cancellation.
     :param execute_fn: Optional custom execute function. If not provided, uses
-        database.db_engine_spec.execute(cursor, sql, database). Custom function
-        should accept (cursor, sql) and handle execution.
+        database.db_engine_spec.execute_sync_with_cursor(cursor, sql, query).
+        Custom function should accept (cursor, sql) and handle execution.
     :param is_split: Whether `statements` are individual split-out statements (True)
         or a single un-split block (False, e.g. when the engine spec runs multiple
         statements as one). Passed to the SQL mutator so `MUTATE_AFTER_SPLIT` can
@@ -504,7 +508,7 @@ def execute_sql_with_cursor(
         if execute_fn:
             execute_fn(cursor, stmt_sql)
         else:
-            database.db_engine_spec.execute(cursor, stmt_sql, database)
+            database.db_engine_spec.execute_sync_with_cursor(cursor, stmt_sql, query)
 
         query_executed()
         stmt_execution_time = (time.time() - stmt_start_time) * 1000

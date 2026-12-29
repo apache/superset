@@ -645,6 +645,10 @@ def _execute_sql_statements(
     ) as conn:
         cursor = conn.cursor()
 
+        # OAuth retries reuse the row with a different cursor.
+        extra = query.extra
+        extra.pop(QUERY_CANCEL_KEY, None)
+        query.extra = extra
         cancel_query_id = db_engine_spec.get_cancel_query_id(cursor, query)
         # Dispatch does not imply the engine provides a cancellation handle.
         query.set_extra_json_key(QUERY_DISPATCHED_KEY, True)

@@ -926,6 +926,16 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
         return str(uuid.uuid4())
 
     @classmethod
+    def execute_sync_with_cursor(
+        cls,
+        cursor: Any,
+        sql: str,
+        query: Query,
+    ) -> None:
+        """Forward the published cancellation ID for synchronous execution."""
+        cls.execute_with_cursor(cursor, sql, query)
+
+    @classmethod
     def execute_with_cursor(
         cls,
         cursor: Any,

@@ -4191,3 +4191,32 @@ def test_execute_sql_task_oauth2_connection_prompt(
         for r in records
     )
     assert not any(r.levelno >= logging.WARNING or r.exc_info for r in records)
+
+
+def test_celery_retry_clears_previous_cursor_handle(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+) -> None:
+    """A retry without a handle must not publish the previous cursor's ID."""
+    from superset.constants import QUERY_CANCEL_KEY
+    from superset.sql.execution import celery_task
+
+    from .conftest import setup_mock_raw_connection
+
+    mock_query.database = mock_database
+    mock_query.extra = {QUERY_CANCEL_KEY: "previous-cursor", "unrelated": True}
+    mock_database.db_engine_spec.get_cancel_query_id.return_value = None
+    setup_mock_raw_connection(mock_database)
+    mocker.patch.object(celery_task, "_get_query", return_value=mock_query)
+    mocker.patch.object(celery_task.db, "session")
+
+    def execute(**kwargs: Any) -> list[Any]:
+        """Inspect the metadata before the replacement cursor executes."""
+        assert QUERY_CANCEL_KEY not in mock_query.extra
+        assert mock_query.extra["unrelated"] is True
+        return []
+
+    mocker.patch.object(celery_task, "execute_sql_with_cursor", side_effect=execute)
+    celery_task._execute_sql_statements(123, "SELECT 1", None)
