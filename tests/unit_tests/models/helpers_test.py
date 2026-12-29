@@ -3472,6 +3472,61 @@ def test_calculated_column_non_boolean_filter_is_parenthesized(
     )
 
 
+@pytest.mark.parametrize("op", [FilterOperator.IN, FilterOperator.NOT_IN])
+@pytest.mark.parametrize(
+    "column_type,selected,matches",
+    [
+        ("NUMERIC", [9007199254740993, 0], {"large", "zero"}),
+        ("NUMERIC", [9007199254740993, 1.5], {"large", "fraction"}),
+        ("NUMERIC", [1.5, 9007199254740993], {"large", "fraction"}),
+        ("NUMERIC", ["9007199254740993", "1.5"], {"large", "fraction"}),
+        ("NUMERIC", [None, 9007199254740993, 1.5], {"null", "large", "fraction"}),
+        ("NUMERIC", [True, 0, -1, 1.5], {"one", "zero", "negative", "fraction"}),
+        (None, [21, 21.8, 25.35], {"whole", "tenths", "hundredths"}),
+    ],
+)
+def test_mixed_numeric_filter_preserves_exact_matches(
+    database: Database,
+    op: FilterOperator,
+    column_type: str | None,
+    selected: list[Any],
+    matches: set[str],
+) -> None:
+    """Compare row labels so reading back a rounded number cannot hide a mismatch."""
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        table_name="numbers",
+        columns=[
+            TableColumn(column_name="n", type=column_type),
+            TableColumn(column_name="label", type="TEXT"),
+        ],
+    )
+    statement = table.get_sqla_query(
+        columns=["label"],
+        filter=[{"col": "n", "op": op, "val": selected}],
+        metrics=[],
+        extras={},
+        is_timeseries=False,
+    ).sqla_query
+    sql = database.compile_sqla_query(statement)
+    with database.get_sqla_engine() as engine, engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE numbers (n NUMERIC, label TEXT)")
+        connection.exec_driver_sql(
+            "INSERT INTO numbers VALUES "
+            "(9007199254740993, 'large'), (9007199254740992, 'neighbor'), "
+            "(1.5, 'fraction'), (NULL, 'null'), (1, 'one'), (0, 'zero'), "
+            "(-1, 'negative'), (21, 'whole'), (21.8, 'tenths'), (25.35, 'hundredths')"
+        )
+        expected = matches
+        if op == FilterOperator.NOT_IN:
+            labels = connection.exec_driver_sql("SELECT label FROM numbers").scalars()
+            expected = set(labels) - matches
+        assert set(connection.exec_driver_sql(sql).scalars()) == expected
+        assert set(connection.execute(statement).scalars()) == expected
+
+
 def test_get_sqla_query_in_filter_preserves_float_precision(
     database: Database,
 ) -> None:
@@ -3526,8 +3581,8 @@ def test_get_sqla_query_in_filter_preserves_float_precision_with_null(
 ) -> None:
     """
     Test that mixing integer and float values with a NULL in an "IN" filter
-    does not truncate the float value's decimal precision, even though this
-    triggers the separate `eq_without_none` code path (see #33206).
+    does not truncate the float value's decimal precision when the NULL
+    condition is split out (see #33206).
     """
     from superset.connectors.sqla.models import SqlaTable, TableColumn
 

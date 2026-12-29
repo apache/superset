@@ -585,14 +585,14 @@ def cast_to_num(value: float | int | str | None) -> float | int | None:
     True
 
     :param value: value to be converted to numeric representation
-    :returns: value cast to `int` if value is all digits, `float` if `value` is
-              decimal value and `None`` if it can't be converted
+    :returns: value cast to `int` for optionally signed digits, `float` for a
+              decimal value and `None` if it can't be converted
     """
     if value is None:
         return None
     if isinstance(value, (int, float)):
         return value
-    if value.isdecimal():
+    if re.fullmatch(r"[+-]?\d+", value):
         return int(value)
     try:
         return float(value)
