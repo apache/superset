@@ -31,13 +31,18 @@ from superset.commands.chart.utils import (
     raise_for_chart_datasource_access,
     raise_for_saved_query_ownership,
 )
+from superset.commands.exceptions import DatasourceNotFoundValidationError
 from superset.commands.utils import get_datasource_by_id
 from superset.commands.version_restore import BaseRestoreVersionCommand
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import db
 from superset.models.slice import Slice
+from superset.utils.core import DatasourceType
 from superset.versioning.queries import resolve_version
-from superset.versioning.restore import lock_snapshot_datasource
+from superset.versioning.restore import (
+    lock_snapshot_datasource,
+    MissingDatasourceError,
+)
 
 
 class RestoreChartVersionCommand(BaseRestoreVersionCommand):
@@ -85,10 +90,10 @@ class RestoreChartVersionCommand(BaseRestoreVersionCommand):
         (``lock_snapshot_datasource`` reads under ``skip_visibility_filter``),
         so the row authorized here is the exact row the write path binds,
         including an archived (soft-deleted) data source the visibility-filtered
-        lookup would hide. When that resolution raises instead of returning a
-        row (nothing bindable at all, or a data source that cannot back a chart
-        such as a saved query with no associated database), there is no data
-        source that can be authorized, so the restore fails closed.
+        lookup would hide. A data source that no longer exists is refused with
+        the same ``MissingDatasourceError`` the write path raises. One that
+        exists but cannot back a chart (such as a saved query with no
+        associated database) cannot be authorized, so the restore fails closed.
         """
         # pylint: disable=import-outside-toplevel
         from superset.daos.datasource import DatasourceDAO
@@ -100,22 +105,40 @@ class RestoreChartVersionCommand(BaseRestoreVersionCommand):
         if snapshot.datasource_id is None or not snapshot.datasource_type:
             return
         src_class = DatasourceDAO.sources.get(snapshot.datasource_type)
-        lookup_scope = (
-            skip_visibility_filter(db.session, src_class)
-            if src_class is not None
-            else skip_visibility_filter(db.session)
+        label = (
+            "semantic view"
+            if snapshot.datasource_type == DatasourceType.SEMANTIC_VIEW.value
+            else "dataset"
         )
+        if src_class is None:
+            # Same refusal the write path raises for a type it cannot resolve.
+            raise MissingDatasourceError(label)
         try:
-            with lookup_scope:
+            with skip_visibility_filter(db.session, src_class):
                 datasource = get_datasource_by_id(
                     snapshot.datasource_id, snapshot.datasource_type
                 )
+        except DatasourceNotFoundValidationError as ex:
+            with skip_visibility_filter(db.session, src_class):
+                exists = (
+                    db.session.query(src_class.id)
+                    .filter_by(id=snapshot.datasource_id)
+                    .first()
+                    is not None
+                )
+            if not exists:
+                # Nothing to bind: refuse the way the write path does, so
+                # callers get the same "no longer exists" outcome either way.
+                raise MissingDatasourceError(label) from ex
+            # The row exists but cannot back a chart (e.g. a saved query with
+            # no associated database): there is nothing to authorize, so fail
+            # closed rather than bind an unchecked data source.
+            raise self.forbidden_exc() from ex
         except ValidationError as ex:
-            # Resolving as the write path does either found nothing bindable or
-            # refused a data source that cannot back a chart (e.g. a saved query
-            # with no associated database). Either way there is no data source
-            # to authorize, so fail closed rather than let the restore bind an
-            # unchecked data source that an equivalent update would reject.
+            # The data source exists but cannot back a chart (e.g. a saved
+            # query with no associated database), so there is nothing to
+            # authorize: fail closed rather than bind an unchecked data source
+            # that an equivalent update would reject.
             raise self.forbidden_exc() from ex
         try:
             raise_for_saved_query_ownership(datasource)
