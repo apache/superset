@@ -31,7 +31,7 @@ assists people when migrating to a new version.
   `1 hour` on DuckDB). This applies to existing datasets without a re-sync.
   Engines with their own interval mapping (ClickHouse, Postgres, Presto/Trino)
   are unaffected.
-  
+
 - [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
   and MariaDB connections that use the `mariadbconnector` driver
   (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
