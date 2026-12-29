@@ -675,11 +675,13 @@ class CanvasRestApi(BaseSupersetModelRestApi):
           summary: Duplicate a canvas
           description: >-
             Creates a copy of the canvas owned by the caller, carrying its
-            definition, description, CSS and theme. The copy does not carry
-            the source's slug, certification, external management, editors
-            or viewers. A canvas the caller cannot read is reported as not
-            found, and a placed widget the caller cannot read refuses the
-            duplicate.
+            definition, description, CSS and theme, so a viewer of a shared
+            canvas may duplicate it. The copy does not carry the source's
+            slug, certification, external management, editors or viewers.
+            A placed widget that was not shared with the caller directly is
+            copied into a new widget the caller edits, which the copy
+            places instead. A canvas the caller cannot read is reported as
+            not found.
           parameters:
           - in: path
             schema:

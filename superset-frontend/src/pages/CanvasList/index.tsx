@@ -104,11 +104,13 @@ function CanvasModifiedCell({
 
 function CanvasActionsCell({
   canvas: original,
+  duplicating,
   onDuplicate,
   onShare,
   onDelete,
 }: {
   canvas: CanvasObject;
+  duplicating: boolean;
   onDuplicate: (canvas: CanvasObject) => void;
   onShare: (canvas: CanvasObject) => void;
   onDelete: (canvas: CanvasObject) => void;
@@ -123,6 +125,8 @@ function CanvasActionsCell({
       tooltip: t('Duplicate canvas'),
       placement: 'bottom',
       icon: 'CopyOutlined',
+      // One copy per click: disabled while its request is in flight.
+      disabled: duplicating,
       onClick: () => onDuplicate(original),
     },
   ];
@@ -237,20 +241,37 @@ function CanvasList({
     );
   };
 
+  // Canvases with a duplicate request in flight, by id: the row action
+  // is disabled for them, and the ref drops a second click that lands
+  // before the disabled state renders.
+  const [duplicatingIds, setDuplicatingIds] = useState<ReadonlySet<number>>(
+    new Set(),
+  );
+  const duplicatingRef = useRef<Set<number>>(new Set());
+
   const duplicateCanvas = useCallback(
     ({ id, title }: CanvasObject) => {
+      if (duplicatingRef.current.has(id)) return;
+      duplicatingRef.current.add(id);
+      setDuplicatingIds(new Set(duplicatingRef.current));
+      const settle = () => {
+        duplicatingRef.current.delete(id);
+        setDuplicatingIds(new Set(duplicatingRef.current));
+      };
       SupersetClient.post({
         endpoint: `/api/v1/canvas/${id}/duplicate`,
         jsonPayload: {},
       }).then(
         ({ json }) => {
+          settle();
           history.push(`/canvas/${json.id}/`);
         },
-        createErrorHandler(errMsg =>
+        createErrorHandler(errMsg => {
+          settle();
           addDangerToast(
             t('There was an issue duplicating %s: %s', title, errMsg),
-          ),
-        ),
+          );
+        }),
       );
     },
     [history, addDangerToast],
@@ -289,12 +310,13 @@ function CanvasList({
     ({ row: { original } }: any) => (
       <CanvasActionsCell
         canvas={original}
+        duplicating={duplicatingIds.has(original.id)}
         onDuplicate={duplicateCanvas}
         onShare={setCanvasSharing}
         onDelete={setCanvasDeleting}
       />
     ),
-    [duplicateCanvas],
+    [duplicateCanvas, duplicatingIds],
   );
 
   const initialSort = [{ id: 'changed_on', desc: true }];

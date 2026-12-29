@@ -285,3 +285,23 @@ test('duplicates a canvas the user can only view, then opens the copy', async ()
 
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/canvas/42/'));
 });
+
+test('a second duplicate click while one is in flight makes no second copy', async () => {
+  let resolveDuplicate: (value: unknown) => void = () => {};
+  const reply = new Promise(resolve => {
+    resolveDuplicate = resolve;
+  });
+  fetchMock.post('glob:*/api/v1/canvas/0/duplicate', () => reply);
+  renderList();
+
+  await screen.findByRole('link', { name: 'canvas 0' });
+  const row = screen.getByRole('row', { name: /canvas 0/ });
+  const action = within(row).getByTestId('duplicate-action');
+  fireEvent.click(action);
+  fireEvent.click(action);
+
+  expect(fetchMock.callHistory.calls('glob:*/api/v1/canvas/0/duplicate')).toHaveLength(1);
+  resolveDuplicate({ id: 42 });
+  await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/canvas/42/'));
+  expect(fetchMock.callHistory.calls('glob:*/api/v1/canvas/0/duplicate')).toHaveLength(1);
+});

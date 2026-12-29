@@ -1332,16 +1332,16 @@ def test_duplicate_a_canvas_the_caller_cannot_see(
     assert client.post(f"{BASE}/999/duplicate", json={}).status_code == 404
 
 
-def test_duplicate_refuses_a_widget_the_caller_cannot_place(
+def test_duplicate_refuses_a_widget_that_does_not_exist(
     client: Any, full_api_access: None, canvas: Any, mocker: MockerFixture
 ) -> None:
-    """Duplicating never widens access to a placed widget."""
+    """A placed widget that is gone is refused, not silently dropped."""
     from superset import db
     from superset.models.canvas import Canvas
     from tests.unit_tests.canvas.fixtures import canvas as definition, node
 
     mocker.patch("superset.commands.canvas.create.populate_subjects")
-    canvas.definition = json.dumps(definition({"a": node("chart-secret")}))
+    canvas.definition = json.dumps(definition({"a": node("missing-1")}))
     db.session.commit()
 
     response = client.post(f"{BASE}/100/duplicate", json={})

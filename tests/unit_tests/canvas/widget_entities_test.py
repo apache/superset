@@ -1609,3 +1609,88 @@ def test_table_legacy_column_formats_survive_unrelated_draft_saves(
             assert widget.props["dataBinding"]["filters"] == [
                 {"column": "region", "op": "=", "value": "FR"}
             ]
+
+
+def test_a_canvas_viewer_duplicates_widgets_shared_only_through_the_canvas(
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    session: Session,
+    mocker: MockerFixture,
+) -> None:
+    """The typical shared canvas: viewer of the canvas, not of its widgets.
+
+    The definition read presents the widget through the canvas, so the
+    duplicate copies it into a widget the viewer edits rather than
+    refusing, and the original keeps its own sharing.
+    """
+    from uuid import uuid4
+
+    from sqlalchemy import select
+
+    from superset.models.canvas import Canvas
+    from superset.subjects.models import Subject
+    from superset.widgets.models import Widget
+    from tests.unit_tests.canvas.fixtures import canvas as definition, node
+
+    owner = Subject(id=6, label="owner", type=1)
+    viewer = Subject(id=7, label="viewer", type=1)
+    widget = Widget(
+        uuid=uuid4(),
+        widget_type="chart",
+        schema_version=1,
+        name="Sales",
+        description="Quarterly sales",
+        props={"title": "Sales"},
+        revision=1,
+        editors=[owner],
+    )
+    canvas.viewers = [viewer]
+    canvas.definition = json.dumps(
+        definition(
+            {
+                "a": node(
+                    str(widget.uuid),
+                    layout={"col": 1, "row": 1, "colSpan": 12, "rowSpan": 4},
+                )
+            }
+        )
+    )
+    session.add(widget)
+    session.commit()
+
+    # The caller is the canvas viewer: no direct access to the widget.
+    mocker.patch(
+        "superset.widgets.filters.security_manager.is_admin", return_value=False
+    )
+    mocker.patch("superset.widgets.filters.get_user_id", return_value=7)
+    mocker.patch("superset.subjects.filters.get_user_id", return_value=7)
+    mocker.patch(
+        "superset.subjects.utils.get_user_subject_ids_subquery",
+        return_value=select(Subject.id).where(Subject.id == viewer.id),
+    )
+
+    def caller_owns(properties: dict[str, Any], exceptions: Any, **_: Any) -> None:
+        properties["editors"] = [viewer]
+
+    mocker.patch("superset.commands.canvas.create.populate_subjects", caller_owns)
+    mocker.patch("superset.commands.canvas.duplicate.populate_subjects", caller_owns)
+
+    definition_response = client.get(URL)
+    assert definition_response.status_code == 200, definition_response.json
+    response = client.post("/api/v1/canvas/100/duplicate", json={})
+
+    assert response.status_code == 201
+    duplicate = session.get(Canvas, response.json["id"])
+    assert duplicate is not None
+    placed = json.loads(duplicate.definition)["nodes"]["a"]["widgetId"]
+    assert placed != str(widget.uuid)
+    clone = saved_widget(session, placed)
+    assert clone.widget_type == "chart"
+    assert clone.name == "Sales"
+    assert clone.description == "Quarterly sales"
+    assert clone.props == {"title": "Sales"}
+    assert [subject.id for subject in clone.editors] == [viewer.id]
+    assert clone.viewers == []
+    session.refresh(widget)
+    assert [subject.id for subject in widget.editors] == [owner.id]
