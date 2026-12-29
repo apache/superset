@@ -360,3 +360,35 @@ test('does not notify the Home activity feed when a chart delete fails', async (
   });
   expect(onActivityRefresh).not.toHaveBeenCalled();
 });
+
+const userWithPermissions = (permissions: [string, string][]) => ({
+  ...mockedProps.user,
+  roles: { TestRole: permissions },
+});
+
+test('offers the create actions to a user who can write charts', async () => {
+  await renderChartTable({
+    ...mockedProps,
+    user: userWithPermissions([['can_write', 'Chart']]),
+  });
+
+  // One in the section header, one in the empty state.
+  expect(screen.getAllByRole('button', { name: /chart$/i })).toHaveLength(2);
+  expect(screen.getByText('View All »')).toBeInTheDocument();
+});
+
+test('hides the create actions from a user who cannot write charts', async () => {
+  await renderChartTable({
+    ...mockedProps,
+    user: userWithPermissions([
+      ['can_read', 'Chart'],
+      ['can_write', 'Dashboard'],
+    ]),
+  });
+
+  expect(screen.getByText(/nothing here yet/i)).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /chart$/i }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText('View All »')).toBeInTheDocument();
+});

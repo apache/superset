@@ -876,19 +876,19 @@ const errorAreas = (result: { current: ReturnType<typeof useChildren> }) =>
 /** Every distinct state one area shows across renders; `undefined` once it closes. */
 const areaHistory = (key: string) => {
   const history: (AreaState | undefined)[] = [];
-  const track = (props: UseChildrenParams) => {
+  const useTrackedChildren = (props: UseChildrenParams) => {
     const value = useChildren(props);
     const area = value.areas.get(key);
     if (JSON.stringify(area) !== JSON.stringify(history.at(-1)))
       history.push(area);
     return value;
   };
-  return { history, track };
+  return { history, useTrackedChildren };
 };
 
 test('each open area exposes its path, level, state, counts and who started it', async () => {
-  const { history, track } = areaHistory('["s5"]');
-  const { result, rerender } = renderHook(track, {
+  const { history, useTrackedChildren } = areaHistory('["s5"]');
+  const { result, rerender } = renderHook(useTrackedChildren, {
     initialProps: moreParams({ expanded: new Set() }),
   });
   const expand = (keys: string[]) =>
@@ -970,8 +970,8 @@ test('an Expand all pick on 50 parents sends one request and settles every area'
   const manyData = keys.map(session_id => ({ session_id }));
   const many = (expanded: Set<string>) =>
     params({ pageKeys: keys, data: manyData, expanded });
-  const { history, track } = areaHistory('["p7"]');
-  const { result, rerender } = renderHook(track, {
+  const { history, useTrackedChildren } = areaHistory('["p7"]');
+  const { result, rerender } = renderHook(useTrackedChildren, {
     initialProps: many(new Set()),
   });
   act(() => result.current.expandAll(1, keys, []));

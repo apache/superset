@@ -1450,19 +1450,17 @@ msgstr ""
 msgid "A Big Number"
 msgstr "Un número grande"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-brace-format
+#, python-brace-format
 msgid ""
 "A JavaScript object that adheres to the ECharts options specification, "
 "overriding other control options with higher precedence. (i.e. { title: {"
 " text: \"My Chart\" }, tooltip: { trigger: \"item\" } }). Details: "
 "https://echarts.apache.org/en/option.html. "
 msgstr ""
-"Un objeto JavaScript que se adhiere a la especificación de opciones de "
-"ECharts, anulando otras opciones de control con mayor precedencia. (p. "
-"ej. { title: { text: \"Mi gráfico\" }, tooltip: { trigger: \"item\" } })."
-" Detalles: https://echarts.apache.org/en/option.html. "
+"Un objeto JavaScript que sigue la especificación de opciones de ECharts y"
+" tiene prioridad sobre las opciones de los demás controles (p. ej. { "
+"title: { text: \"Mi gráfico\" }, tooltip: { trigger: \"item\" } }). "
+"Detalles: https://echarts.apache.org/en/option.html. "
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid ""
@@ -1574,8 +1572,6 @@ msgstr "Ya existe una base de datos con el mismo nombre."
 msgid "A date is required when using custom date shift"
 msgstr "Se requiere una fecha cuando se utiliza el cambio de fecha personalizado"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "A description for your dashboard"
 msgstr "Una descripción para tu panel"
 
@@ -3488,8 +3484,6 @@ msgstr "Aplicar formato de color condicional a las métricas"
 msgid "Apply conditional color formatting to numeric columns"
 msgstr "Aplicar formato de color condicional a las columnas numéricas"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Apply custom CSS to the dashboard. Use class names or element selectors "
 "to target specific components."
@@ -3779,19 +3773,13 @@ msgstr "Automático"
 msgid "Auto Zoom"
 msgstr "«Zoom» automático"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "Auto refresh paused (set to %s seconds)"
-msgstr "Actualización automática en pausa (establecida en %s segundos)"
+msgstr "Actualización automática (cada %s segundos) en pausa"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "Auto refresh paused - tab inactive (set to %s seconds)"
-msgstr ""
-"Actualización automática en pausa - pestaña inactiva (establecida en %s "
-"segundos)"
+msgstr "Actualización automática (cada %s segundos) en pausa: pestaña inactiva"
 
 #, python-format
 msgid "Auto refresh set to %s seconds"
@@ -3950,12 +3938,9 @@ msgstr ""
 "Estilo del mapa de la capa base. Acepta una URL de estilo compatible con "
 "MapLibre."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Base layer map style. Accepts a Mapbox style URL (mapbox://styles/...)."
 msgstr ""
-"Estilo del mapa de capa base. Acepta una URL de estilo Mapbox "
+"Estilo del mapa de la capa base. Acepta una URL de estilo de Mapbox "
 "(mapbox://styles/...)."
 
 #, python-format
@@ -4084,16 +4069,14 @@ msgstr ""
 "función del mínimo/máximo de los datos. Recuerda que esta función solo "
 "ampliará el intervalo del eje, no reducirá la extensión de los datos."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Bounds for the X-axis. Selected time merges with min/max date of the "
 "data. When left empty, bounds dynamically defined based on the min/max of"
 " the data."
 msgstr ""
-"Límites para el eje X. El tiempo seleccionado se combina con la fecha "
-"mín/máx de los datos. Si se deja vacío, los límites se definen "
-"dinámicamente según el mín/máx de los datos."
+"Límites para el eje X. La hora seleccionada se combina con la fecha "
+"mínima/máxima de los datos. Si se deja vacío, los límites se definen "
+"dinámicamente en función del mínimo/máximo de los datos."
 
 msgid ""
 "Bounds for the Y-axis. When left empty, the bounds are dynamically "
@@ -4266,9 +4249,6 @@ msgstr "Plantillas CSS"
 msgid "CSS applied to the chart"
 msgstr "CSS aplicado al gráfico"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
 "CSS styles may be removed by server-side HTML sanitization. If styles are"
 " not applying, ask your Superset administrator to adjust the HTML "
@@ -4636,8 +4616,6 @@ msgstr "Tamaño de celda"
 msgid "Cell content"
 msgstr "Contenido de la celda"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid "Cell layout & styling"
 msgstr "Diseño y estilo de celda"
 
@@ -4779,10 +4757,8 @@ msgstr ""
 msgid "Changes saved."
 msgstr "Cambios guardados."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Changes the sort value of the items in the legend only"
-msgstr "Cambia el valor de orden de los elementos solo en la leyenda"
+msgstr "Cambia el orden de los elementos solo en la leyenda"
 
 msgid "Changing one or more of these dashboards is forbidden"
 msgstr "No se permite cambiar uno o más de estos paneles de control"
@@ -5184,8 +5160,6 @@ msgstr ""
 "Elige entre los filtros del panel existentes y selecciona un valor para "
 "refinar los resultados del informe."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Choose how many X-Axis labels to show"
 msgstr "Elige cuántas etiquetas del eje X mostrar"
 
@@ -5195,14 +5169,12 @@ msgstr ""
 msgid "Choose index column"
 msgstr "Elige la columna de índice"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [no refs]
-#, fuzzy
 msgid ""
 "Choose layers to hide from all deck.gl Multiple Layer charts in this "
 "dashboard."
 msgstr ""
-"Elige las capas que quieres ocultar de todos los gráficos de múltiples "
-"capas de deck.gl en este panel."
+"Elige las capas que quieres ocultar en todos los gráficos de múltiples "
+"capas de deck.gl de este panel."
 
 msgid "Choose notification method and recipients."
 msgstr "Elige el método de notificación y los destinatarios."
@@ -5351,10 +5323,8 @@ msgstr "Borrar búsqueda"
 msgid "Clear selection"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Clear the selection to revert to the system default theme"
-msgstr "Borrar la selección para volver al tema predeterminado del sistema"
+msgstr "Borra la selección para volver al tema predeterminado del sistema"
 
 #, python-format
 msgid "Cleared '%s'"
@@ -5557,15 +5527,9 @@ msgstr "Tipo de esquema de color"
 msgid "Color Steps"
 msgstr "Pasos de color"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Color bars by x-axis"
 msgstr "Colorear barras por eje X"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Color bars by y-axis"
 msgstr "Colorear barras por eje Y"
 
@@ -5581,9 +5545,6 @@ msgstr "Color por"
 msgid "Color by direction"
 msgstr "Color por dirección"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Color field must be a hex color (#rrggbb) or 'rgb(r, g, b)'"
 msgstr "El campo de color debe ser un color hexadecimal (#rrggbb) o 'rgb(r, g, b)'"
 
@@ -5973,13 +5934,9 @@ msgstr "Configurar el intervalo de tiempo: último..."
 msgid "Configure Time Range: Previous..."
 msgstr "Configurar Rango de Tiempo: Anteriores..."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Configure automatic dashboard refresh"
 msgstr "Configurar la actualización automática del panel"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Configure caching and performance settings"
 msgstr "Configurar los ajustes de caché y rendimiento"
 
@@ -5989,8 +5946,6 @@ msgstr ""
 msgid "Configure custom time range"
 msgstr "Configurar intervalo de tiempo personalizado"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Configure dashboard appearance, colors, and custom CSS"
 msgstr "Configurar la apariencia del panel, los colores y el CSS personalizado"
 
@@ -6114,9 +6069,7 @@ msgstr "Contiene todos"
 msgid "Contains any"
 msgstr "Contiene alguno"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "Contains text (ILIKE %x%)"
 msgstr "Contiene texto (ILIKE %x%)"
 
@@ -6705,12 +6658,10 @@ msgstr "Formato condicional personalizado"
 msgid "Custom date"
 msgstr "Fecha personalizada"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid "Custom fields not available in aggregated heatmap cells"
 msgstr ""
-"Los campos personalizados no están disponibles en las celdas del mapa de "
-"calor agregado"
+"Los campos personalizados no están disponibles en las celdas agregadas "
+"del mapa de calor"
 
 msgid "Custom time filter plugin"
 msgstr "«Plugin» de filtro de tiempo personalizado"
@@ -7004,8 +6955,6 @@ msgstr ""
 msgid "Dashboard maximum span must be %(limit)s or less."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Dashboard name and URL configuration"
 msgstr "Nombre del panel y configuración de URL"
 
@@ -7635,13 +7584,11 @@ msgstr ""
 msgid "Definition"
 msgstr "Definición"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, ja, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid "Delayed (missed %s refresh)"
 msgid_plural "Delayed (missed %s refreshes)"
-msgstr[0] "Retrasado (se omitió %s actualización)"
-msgstr[1] "Retrasado (se omitieron %s actualizaciones)"
+msgstr[0] "Con retraso (%s actualización fallida)"
+msgstr[1] "Con retraso (%s actualizaciones fallidas)"
 
 msgid "Delete"
 msgstr "Eliminar"
@@ -8059,20 +8006,17 @@ msgstr "Detalles de la certificación"
 msgid "Details of the dataset certification"
 msgstr "Detalles de la certificación del conjunto de datos"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
 "Determines how the filter matches values. \"Exact match\" uses the IN "
 "operator (default). ILIKE options enable partial text matching with a "
 "free-text input. Warning: ILIKE queries may be slow on large datasets as "
 "they cannot use indexes effectively."
 msgstr ""
-"Determina cómo el filtro hace coincidir los valores. \"Coincidencia "
-"exacta\" usa el operador IN (predeterminado). Las opciones ILIKE permiten"
-" la coincidencia parcial de texto con una entrada de texto libre. "
+"Determina cómo el filtro hace coincidir los valores. «Coincidencia "
+"exacta» usa el operador IN (predeterminado). Las opciones ILIKE permiten "
+"la coincidencia parcial de texto con una entrada de texto libre. "
 "Advertencia: las consultas ILIKE pueden ser lentas en conjuntos de datos "
-"grandes, ya que no pueden utilizar índices de manera efectiva."
+"grandes, ya que no pueden usar índices de manera efectiva."
 
 msgid "Determines how whiskers and outliers are calculated."
 msgstr "Determina cómo se calculan los bigotes y los valores atípicos."
@@ -8099,18 +8043,16 @@ msgstr "Gris tenue"
 msgid "Dimension"
 msgstr "Dimensión"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
 "Dimension column emitted as a cross-filter when a feature is clicked. "
 "Other charts on the dashboard match against this column. If unset, falls "
 "back to the geometry column (legacy behavior, often unmatchable)."
 msgstr ""
-"Columna de dimensión emitida como filtro cruzado al hacer clic en un "
-"elemento. Otros gráficos del panel coinciden con esta columna. Si no se "
-"establece, se recurre a la columna de geometría (comportamiento heredado,"
-" a menudo sin coincidencia)."
+"Columna de dimensión que se emite como filtro cruzado al hacer clic en "
+"una entidad. Los demás gráficos del panel buscan coincidencias con esta "
+"columna. Si no se establece, se recurre a la columna de geometría "
+"(comportamiento heredado que a menudo no permite encontrar "
+"coincidencias)."
 
 msgid "Dimension is required"
 msgstr "La dimensión es obligatoria"
@@ -8281,13 +8223,9 @@ msgstr ""
 msgid "Display format"
 msgstr "Formato de visualización"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Display headers for each column at the top of the matrix"
 msgstr "Mostrar encabezados para cada columna en la parte superior de la matriz"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Display labels for each row on the left side of the matrix"
 msgstr "Mostrar etiquetas para cada fila en el lado izquierdo de la matriz"
 
@@ -8313,8 +8251,6 @@ msgstr "Mostrar subtotal a nivel de fila"
 msgid "Display row level total"
 msgstr "Mostrar total a nivel de fila"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [no refs]
-#, fuzzy
 msgid "Display the last queried timestamp on charts in the dashboard view"
 msgstr ""
 "Mostrar la marca de tiempo de la última consulta en los gráficos de la "
@@ -8347,8 +8283,6 @@ msgstr ""
 msgid "Divider"
 msgstr "Separador"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Divides each category into subcategories based on the values in the "
 "dimension. It can be used to exclude intersections."
@@ -8428,16 +8362,14 @@ msgstr "Arrastrar y soltar componentes y gráficos en el panel de control"
 msgid "Drag and drop components to this tab"
 msgstr "Arrastrar y soltar componentes en esta pestaña"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid ""
 "Drag columns and metrics here to customize tooltip content. Order matters"
 " - items will appear in the same order in tooltips. Click the button to "
 "manually select columns and metrics."
 msgstr ""
 "Arrastra columnas y métricas aquí para personalizar el contenido de la "
-"información emergente. El orden importa: los elementos aparecerán en el "
-"mismo orden en las sugerencias. Haz clic en el botón para seleccionar "
+"información sobre herramientas. El orden importa: los elementos "
+"aparecerán en ese mismo orden. Haz clic en el botón para seleccionar "
 "manualmente columnas y métricas."
 
 msgid "Drag to reorder"
@@ -8641,8 +8573,6 @@ msgstr "Duración en ms (66 000 => 1 m 6 s)"
 msgid "Duration in seconds"
 msgstr "Duración en segundos"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid "Dynamic"
 msgstr "Dinámico"
 
@@ -8673,9 +8603,6 @@ msgstr "Seleccionar dinámicamente columnas de agrupación de un conjunto de dat
 msgid "ECharts"
 msgstr "ECharts"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "ECharts Options (JS object literals)"
 msgstr "Opciones de ECharts (literales de objeto JS)"
 
@@ -8993,8 +8920,6 @@ msgstr ""
 "Habilitar «Permitir subidas de archivos a la base de datos» en la "
 "configuración de cualquier base de datos"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Enable Matrixify"
 msgstr "Habilitar Matrixify"
 
@@ -9034,8 +8959,6 @@ msgstr "Habilitar iconos"
 msgid "Enable labels"
 msgstr "Habilitar etiquetas"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Enable matrixify"
 msgstr "Habilitar Matrixify"
 
@@ -9460,9 +9383,6 @@ msgstr "Evolución"
 msgid "Exact"
 msgstr "Exacto"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Exact match (IN)"
 msgstr "Coincidencia exacta (IN)"
 
@@ -10433,10 +10353,8 @@ msgstr "Primer guardado registrado"
 msgid "Fit columns dynamically"
 msgstr "Ajustar columnas dinámicamente"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: lv]
-#, fuzzy
 msgid "Fit data"
-msgstr "Ajustar datos"
+msgstr "Encajar datos"
 
 msgid "Fix the Extra JSON to edit certification"
 msgstr "Corrige el JSON extra para editar la certificación"
@@ -10721,8 +10639,6 @@ msgstr ""
 msgid "Gantt Chart"
 msgstr "Diagrama de Gantt"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Gantt chart visualizes important events over a time span. Every data "
 "point displayed as a separate event along a horizontal line."
@@ -10878,10 +10794,8 @@ msgstr "Agrupar columnas"
 msgid "Group name"
 msgstr "Nombre del grupo"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Group remaining as \"Others\""
-msgstr "Agrupar restantes como \"Otros\""
+msgstr "Agrupar el resto como «Others»"
 
 msgid ""
 "Group remaining as \"Others\" cannot be calculated for this metric on a "
@@ -10904,15 +10818,13 @@ msgstr "Agrupación"
 msgid "Groups"
 msgstr "Grupos"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Groups remaining series into an \"Others\" category when series limit is "
 "reached. This prevents incomplete time series data from being displayed."
 msgstr ""
-"Agrupa las series restantes en una categoría \"Otros\" cuando se alcanza "
-"el límite de series. Esto evita que se muestren datos de series "
-"temporales incompletos."
+"Agrupa las series restantes en una categoría «Others» cuando se alcanza "
+"el límite de series. Esto evita que se muestren datos incompletos de "
+"series temporales."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Guest"
@@ -11112,8 +11024,6 @@ msgid ""
 "level rows (children collapsed)."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "How many top values to select"
 msgstr "Cuántos valores principales seleccionar"
 
@@ -11236,10 +11146,8 @@ msgstr ""
 msgid "If you did not request this, you can ignore this email."
 msgstr "Si no solicitaste esto, puedes ignorar este correo electrónico."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "If you don't save, changes will be lost."
-msgstr "Si no guarda, los cambios se perderán."
+msgstr "Si no guardas, los cambios se perderán."
 
 msgid "Ignore cache when generating report"
 msgstr "Ignorar el caché al generar un informe"
@@ -11852,8 +11760,6 @@ msgstr "JSON en la celda"
 msgid "JSON metadata"
 msgstr "Metadatos JSON"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "JSON metadata and advanced configuration"
 msgstr "Metadatos JSON y configuración avanzada"
 
@@ -12300,9 +12206,6 @@ msgstr ""
 msgid "Levels"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Liberty (OpenFreeMap)"
 msgstr "Liberty (OpenFreeMap)"
 
@@ -12761,16 +12664,13 @@ msgstr "Gestionar editores del panel de control y permisos de acceso"
 msgid "Manage email report"
 msgstr "Gestionar informe de correo electrónico"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
 "Manage filters and customizations to set scoping, descriptions, and "
 "limitations. Create new elements for better dashboard insights."
 msgstr ""
-"Gestiona los filtros y personalizaciones para establecer el alcance, las "
-"descripciones y las limitaciones. Crea nuevos elementos para obtener "
-"mejores perspectivas del panel."
+"Gestiona los filtros y las personalizaciones para establecer el alcance, "
+"las descripciones y las limitaciones. Crea nuevos elementos para obtener "
+"mejor información del panel."
 
 msgid "Mandatory"
 msgstr "Obligatorio"
@@ -12804,15 +12704,9 @@ msgstr ""
 "Asigna colores a etiquetas específicas. Esto actualiza automáticamente el"
 " JSON de abajo."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "MapLibre (open-source)"
 msgstr "MapLibre (código abierto)"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
 "MapLibre is open-source and requires no API key. Mapbox requires "
 "MAPBOX_API_KEY to be configured on the server."
@@ -12823,9 +12717,6 @@ msgstr ""
 msgid "Mapbox (API key required)"
 msgstr "Mapbox (requiere clave API)"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Mapbox requires a MAPBOX_API_KEY to be configured on the server."
 msgstr "Mapbox requiere que se configure una MAPBOX_API_KEY en el servidor."
 
@@ -12914,8 +12805,6 @@ msgstr[1] ""
 msgid "Materialize cluster to run queries on."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Matrixify"
 msgstr "Matrixify"
 
@@ -13088,18 +12977,16 @@ msgstr "Metros"
 msgid "Method"
 msgstr "Método"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Method to compute the displayed value. \"Overall value\" calculates a "
 "single metric across the entire filtered time period, ideal for non-"
 "additive metrics like ratios, averages, or distinct counts. Other methods"
 " operate over the time series data points."
 msgstr ""
-"Método para calcular el valor mostrado. «Valor global» calcula una "
-"métrica única sobre todo el período de tiempo filtrado, ideal para "
-"métricas no aditivas como proporciones, promedios o recuentos distintos. "
-"Los demás métodos operan sobre los puntos de datos de la serie temporal."
+"Método para calcular el valor mostrado. «Overall value» calcula una sola "
+"métrica en todo el período de tiempo filtrado, ideal para métricas no "
+"aditivas como proporciones, promedios o recuentos de valores únicos. Los "
+"demás métodos operan sobre los puntos de datos de la serie temporal."
 
 msgid "Metric"
 msgstr "Métrica"
@@ -13210,9 +13097,6 @@ msgstr "Métricas"
 msgid "Metrics (%s)"
 msgstr "Métricas (%s)"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Metrics can't be used for both rows and columns at the same time"
 msgstr "Las métricas no se pueden usar para filas y columnas al mismo tiempo"
 
@@ -13545,15 +13429,12 @@ msgid ""
 "between %s and %s."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
 "Must be a chart editor to overwrite this chart. Save as a new chart "
 "instead."
 msgstr ""
-"Debes ser editor del gráfico para sobrescribir este gráfico. Guárdalo "
-"como un gráfico nuevo."
+"Debes ser editor de este gráfico para sobrescribirlo. Guárdalo como un "
+"gráfico nuevo."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Must be between 1 and 10"
@@ -13913,9 +13794,6 @@ msgstr "No hay filtros aplicados"
 msgid "No filters are currently added to this dashboard."
 msgstr "Actualmente no se han añadido filtros a este panel de control."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "No filters or customizations created yet"
 msgstr "Aún no se han creado filtros ni personalizaciones"
 
@@ -14356,13 +14234,11 @@ msgstr "Formato de número"
 msgid "Number of buckets to group data"
 msgstr "Número de «buckets» para agrupar datos"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Number of charts per row when not fitting dynamically"
-msgstr "Número de gráficos por fila cuando no se ajusta dinámicamente"
+msgstr ""
+"Número de gráficos por fila cuando las columnas no se ajustan "
+"dinámicamente"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Number of charts to display per row"
 msgstr "Número de gráficos a mostrar por fila"
 
@@ -14462,9 +14338,6 @@ msgstr "Octubre"
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Off"
 msgstr "Desactivado"
-
-msgid "Offline"
-msgstr "Sin conexión"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 msgid "Older history exists but is beyond what can be shown here."
@@ -14577,9 +14450,6 @@ msgstr ""
 "Solo se pueden usar como destinatarios las direcciones de correo "
 "electrónico de usuarios activos existentes."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Only exact match is available for non-string columns."
 msgstr ""
 "Solo la coincidencia exacta está disponible para columnas que no son de "
@@ -15191,9 +15061,6 @@ msgstr "Tamaño de la ruta"
 msgid "Pattern"
 msgstr "Patrón"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Pause auto refresh if tab is inactive"
 msgstr "Pausar la actualización automática si la pestaña está inactiva"
 
@@ -15792,8 +15659,6 @@ msgstr "Continuar"
 msgid "Processing export for %s"
 msgstr "Procesando exportación para %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Processing export..."
 msgstr "Procesando exportación..."
 
@@ -16130,8 +15995,7 @@ msgstr "Actualización retrasada"
 msgid "Refresh frequency"
 msgstr "Frecuencia de actualización"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid "Refresh frequency must be at least %s seconds"
 msgstr "La frecuencia de actualización debe ser de al menos %s segundos"
 
@@ -17017,8 +16881,6 @@ msgstr "Fila"
 msgid "Row Level Security"
 msgstr "Seguridad a nivel de fila"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Row Limit: percentages are calculated based on the subset of data "
 "retrieved, respecting the row limit. All Records: Percentages are "
@@ -17852,10 +17714,8 @@ msgstr ""
 "Selecciona una métrica a mostrar. Puedes usar una función de agregación "
 "en una columna o escribir SQL personalizado para crear una métrica."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid "Select a predefined CSS template to apply to your dashboard"
-msgstr "Selecciona una plantilla CSS predefinida para aplicar a tu panel"
+msgstr "Selecciona una plantilla CSS predefinida para aplicarla a tu panel"
 
 msgid "Select a schema"
 msgstr "Selecciona un esquema"
@@ -18175,15 +18035,11 @@ msgstr ""
 msgid "Select the color used for values that indicate an increase in the chart"
 msgstr "Selecciona el color para los valores que indican un aumento en el gráfico"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid "Select the color used for values that represent total bars in the chart"
 msgstr ""
-"Selecciona el color para los valores que representan las barras totales "
-"en el gráfico"
+"Selecciona el color para los valores que representan las barras de "
+"totales en el gráfico"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid "Select the color used for values ​​that indicate a decrease in the chart."
 msgstr ""
 "Selecciona el color para los valores que indican una disminución en el "
@@ -18210,9 +18066,6 @@ msgstr "Selecciona la columna geojson"
 msgid "Select the legend series to fade."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
 "Select the map tile provider. MapLibre is open-source and requires no API"
 " key. Mapbox requires MAPBOX_API_KEY to be configured in Superset."
@@ -18508,8 +18361,7 @@ msgstr "Longitud de página del servidor"
 msgid "Server pagination"
 msgstr "Paginación del servidor"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid "Server pagination needs to be enabled for values over %s"
 msgstr ""
 "La paginación del servidor debe estar habilitada para valores superiores "
@@ -18570,24 +18422,18 @@ msgstr "Establecer tema local para pruebas"
 msgid "Set local theme for testing (preview only)"
 msgstr "Establecer tema local para pruebas (solo vista previa)"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Set refresh frequency for current session only."
-msgstr "Establecer la frecuencia de actualización solo para la sesión actual."
+msgstr "Establece la frecuencia de actualización solo para la sesión actual."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Set the automatic refresh frequency for this dashboard."
-msgstr "Establecer la frecuencia de actualización automática para este panel."
+msgstr "Establece la frecuencia de actualización automática para este panel."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Set the automatic refresh frequency for this dashboard. The dashboard "
 "will reload its data at the specified interval."
 msgstr ""
-"Establecer la frecuencia de actualización automática para este panel. El "
-"panel recargará sus datos en el intervalo especificado."
+"Establece la frecuencia de actualización automática para este panel. El "
+"panel recargará sus datos según el intervalo especificado."
 
 msgid "Set up an email report"
 msgstr "Configurar un informe de correo electrónico"
@@ -19206,12 +19052,9 @@ msgstr "No se pudieron cargar algunas capas"
 msgid "Some permissions could not be resolved and are shown as IDs."
 msgstr "Algunos permisos no pudieron resolverse y se muestran como IDs."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Some required filters on other tabs have values and will not be cleared"
 msgstr ""
-"Algunos filtros obligatorios en otras pestañas tienen valores y no se "
+"Algunos filtros obligatorios de otras pestañas tienen valores que no se "
 "borrarán"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -19467,8 +19310,6 @@ msgstr ""
 msgid "Split number"
 msgstr "Dividir número"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Split stack by"
 msgstr "Dividir apilamiento por"
 
@@ -19484,8 +19325,6 @@ msgstr "Millas cuadradas"
 msgid "Stack"
 msgstr "Pila"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Stack in groups, where each group corresponds to a dimension"
 msgstr "Apilar en grupos, donde cada grupo corresponde a una dimensión"
 
@@ -19647,6 +19486,9 @@ msgstr "Detener ejecución (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "Detener ejecución (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "Se ha detenido una conexión de base de datos insegura"
 
@@ -19672,8 +19514,6 @@ msgstr "Calles"
 msgid "Streets (Carto)"
 msgstr "Calles (Carto)"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy
 msgid "Streets (OSM)"
 msgstr "Calles (OSM)"
 
@@ -20162,16 +20002,14 @@ msgstr ""
 msgid "Template"
 msgstr "Plantilla"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Template for cell titles. Use Handlebars templating syntax (a popular "
 "templating library that uses double curly brackets for variable "
 "substitution): {{row}}, {{column}}, {{rowLabel}}, {{columnLabel}}"
 msgstr ""
-"Plantilla para los títulos de celda. Usa la sintaxis de plantillas "
-"Handlebars (una popular biblioteca de plantillas que utiliza dobles "
-"llaves para la sustitución de variables): {{row}}, {{column}}, "
+"Plantilla para los títulos de celda. Usa la sintaxis de plantillas de "
+"Handlebars (una popular biblioteca de plantillas que utiliza llaves "
+"dobles para la sustitución de variables): {{row}}, {{column}}, "
 "{{rowLabel}}, {{columnLabel}}"
 
 msgid "Template parameters"
@@ -22275,9 +22113,7 @@ msgstr ""
 "No hay suficiente espacio para este componente. Intenta disminuir su "
 "anchura o aumentar la anchura del destino."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "There was a problem refreshing your dashboard. We'll try again in %s, as "
 "scheduled."
@@ -23154,8 +22990,6 @@ msgstr ""
 msgid "This export was requested on %(when)s UTC."
 msgstr "Esta exportación se solicitó el %(when)s UTC."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "This feature is experimental and may change or have limitations"
 msgstr "Esta función es experimental y puede cambiar o tener limitaciones"
 
@@ -24116,13 +23950,12 @@ msgstr ""
 msgid "Too many requests. Please wait and try again."
 msgstr "Demasiadas solicitudes. Espera e inténtalo de nuevo."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Too many sub-slices requested. The maximum allowed is %(max)s, but "
 "%(count)s were requested."
 msgstr ""
-"Se solicitaron demasiados sub-segmentos. El máximo permitido es %(max)s, "
+"Se solicitaron demasiados subgráficos. El máximo permitido es %(max)s, "
 "pero se solicitaron %(count)s."
 
 #, python-format
@@ -24402,8 +24235,6 @@ msgstr "El tipo es obligatorio"
 msgid "Type of Google Sheets allowed"
 msgstr "Tipo de hojas de Google permitido"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Type of chart to display in sparkline"
 msgstr "Tipo de gráfico para mostrar en el minigráfico"
 
@@ -24413,9 +24244,6 @@ msgstr "Tipo de comparación, diferencia de valor o porcentaje"
 msgid "Type to search (contains)..."
 msgstr "Escribe para buscar (contiene)..."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Type to search (ends with)..."
 msgstr "Escribe para buscar (termina con)..."
 
@@ -24989,15 +24817,13 @@ msgstr "Usa :value para el límite del filtro."
 msgid "Use Area Proportions"
 msgstr "Usar proporciones de área"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
-#, fuzzy
 msgid ""
 "Use Handlebars syntax to create custom tooltips. Available variables are "
 "based on your tooltip contents selection above."
 msgstr ""
-"Usa la sintaxis de Handlebars para crear información emergente "
-"personalizada. Las variables disponibles se basan en la selección de "
-"contenido de información emergente anterior."
+"Usa la sintaxis de Handlebars para crear información sobre herramientas "
+"personalizada. Las variables disponibles dependen de lo que hayas "
+"seleccionado arriba en «Contenido de la información sobre herramientas»."
 
 msgid "Use a dynamic title"
 msgstr ""
@@ -25226,9 +25052,6 @@ msgstr ""
 " valor. Resulta útil para embudos y canalizaciones de visualización de "
 "múltiples etapas y múltiples grupos."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Uses the first 25 values if the dimension has more."
 msgstr "Usa los primeros 25 valores si la dimensión tiene más."
 
@@ -25466,17 +25289,14 @@ msgid ""
 " can always view it."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ca, cs, de,
-# fr, it, ja, lv, mi, nl, ru, sk, sl, tr, uk]
-#, fuzzy
 msgid ""
 "Viewers is a list of subjects who can view the dashboard. If no viewers "
 "are defined, the dashboard is accessible to all users with appropriate "
 "datasource permissions."
 msgstr ""
-"Los espectadores son una lista de sujetos que pueden ver el panel. Si no "
-"se definen espectadores, el panel es accesible para todos los usuarios "
-"con los permisos de fuente de datos adecuados."
+"Los visualizadores son una lista de sujetos que pueden ver el panel. Si "
+"no se define ninguno, el panel es accesible para todos los usuarios con "
+"los permisos de fuente de datos adecuados."
 
 #, python-format
 msgid "Viewing %s"
@@ -25640,9 +25460,6 @@ msgstr "WMS"
 msgid "Waiting for a valid time range"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "Waiting for first refresh"
 msgstr "Esperando la primera actualización"
 
@@ -25674,15 +25491,12 @@ msgstr ""
 "¡Cuidado! Cambiar el conjunto de datos puede descomponer el gráfico si "
 "los metadatos no existen."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid ""
 "Warning: ILIKE queries may be slow on large datasets as they cannot use "
 "indexes effectively."
 msgstr ""
-"Advertencia: Las consultas ILIKE pueden ser lentas en conjuntos de datos "
-"grandes ya que no pueden usar índices de manera efectiva."
+"Advertencia: las consultas ILIKE pueden ser lentas en conjuntos de datos "
+"grandes, ya que no pueden usar índices de manera efectiva."
 
 msgid "Was unable to check your query"
 msgstr "No se ha podido comprobar tu consulta"
@@ -27732,8 +27546,6 @@ msgstr "correo electrónico no válido"
 msgid "is"
 msgstr "es"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "is expected to be a Mapbox/OSM URL (eg. mapbox://styles/...) or a tile "
 "server URL (eg. tile://http...)"
@@ -27961,8 +27773,6 @@ msgstr "numérico"
 msgid "numeric type icon"
 msgstr "icono de tipo numérico"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "of"
 msgstr "de"
 
@@ -28249,9 +28059,6 @@ msgstr "color del texto"
 msgid "textarea"
 msgstr "textarea"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "the Handlebars chart documentation"
 msgstr "la documentación del gráfico Handlebars"
 
@@ -28420,8 +28227,5 @@ msgid_plural "…and %s more charts"
 msgstr[0] "…y %s gráfico más"
 msgstr[1] "…y %s gráficos más"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
-# sr_Latn]
-#, fuzzy
 msgid "№"
 msgstr "№"

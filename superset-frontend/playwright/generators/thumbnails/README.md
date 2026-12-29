@@ -41,7 +41,9 @@ generator, not a test. CI never runs it, and it skips itself unless
 4. Dark images are rendered with `prefers-color-scheme: dark` and written only
    where the plugin declares a dark variant. If the theme doesn't go dark with
    the system scheme, the run says so once and writes no dark files. A chart
-   whose dark render is identical to its light one keeps its dark file.
+   whose dark render is identical to its light one keeps its dark file. Map
+   charts keep their saved base map in either theme, so for dark images the
+   light CARTO and OpenStreetMap base maps are swapped for CARTO Dark Matter.
 
 At the end it lists viz types with no example chart on any dashboard, gallery
 slots it left alone for lack of another distinct chart, and images that show the
