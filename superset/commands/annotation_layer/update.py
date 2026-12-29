@@ -16,7 +16,7 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Any, Optional
+from typing import Any
 
 from flask_appbuilder.models.sqla import Model
 
@@ -36,18 +36,20 @@ class UpdateAnnotationLayerCommand(BaseAnnotationLayerCommand):
     def __init__(self, model_id: int, data: dict[str, Any]) -> None:
         self._model_id = model_id
         self._properties = data.copy()
-        self._model: Optional[AnnotationLayer] = None
 
     @transaction(on_error=partial(on_error, reraise=AnnotationLayerUpdateFailedError))
     def run(self) -> Model:
-        self.validate()
-        assert self._model
-        return AnnotationLayerDAO.update(self._model, self._properties)
+        model = self._validate()
+        return AnnotationLayerDAO.update(model, self._properties)
 
     def validate(self) -> None:
+        self._validate()
+
+    def _validate(self) -> AnnotationLayer:
         model_id = self._model_id
         assert model_id is not None
-        self._model = AnnotationLayerDAO.find_by_id(model_id)
-        if not self._model:
+        model = AnnotationLayerDAO.find_by_id(model_id)
+        if not model:
             raise AnnotationLayerNotFoundError()
         super().validate()
+        return model
