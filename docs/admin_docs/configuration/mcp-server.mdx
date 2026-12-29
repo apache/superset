@@ -1740,10 +1740,32 @@ carries one envelope, `result_status`, also in the result `_meta` key
 }
 ```
 
-`completeness` and `filters` are present for data tools only. Multi-query chart
-classification includes non-primary query rows and known row cuts. Canvas data
+`completeness` and `filters` are present for data tools only. The three filter
+lists are present only when the tool reports filter outcomes (including ignored
+`extra_form_data` keys); otherwise `filters` has just a `status`, plus a
+`reason` when it is `unverified`. Clients should read optional lists with a
+default, for example `filters.get("rejected", [])`. With no requested filters:
+
+```json
+{"filters": {"status": "none_requested"}}
+```
+
+With requested filters but no engine enforcement report:
+
+```json
+{"filters": {"status": "unverified", "reason": "the tool did not report which filters the engine applied"}}
+```
+
+Multi-query chart
+classification includes non-primary query rows and known row cuts. Dashboard
+coverage is complete only when the chart list is not capped and every chart and
+query layer explicitly reports complete coverage. Ignored `extra_form_data`
+keys from chart and dashboard results are rejected filters and make the result
+partial. Canvas data
 classification warns on truncated widget rows, skipped or unread placements, and
-widget query errors. A Canvas result without these signals still has unknown
+widget query errors when some widgets remain usable. If every widget fails,
+the result is a failure and blocks reporting, like an all-failed dashboard.
+A Canvas result without these signals still has unknown
 source-query completeness, not proven complete coverage. Calendar-date
 filters (`start_date` and `end_date`) count as requested filters even when the
 tool does not report engine enforcement. Failures are also

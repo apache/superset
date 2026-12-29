@@ -23,6 +23,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+from superset.mcp_service.result_status import all_results_failed, is_failed_payload
 from superset.mcp_service.storage import get_mcp_store
 
 logger = logging.getLogger(__name__)
@@ -97,10 +98,6 @@ def _is_filter_value_discovery_call(
     )
 
 
-# Error schemas that mean "the query ran and matched no rows".
-NO_ROWS_ERROR_TYPES = frozenset({"NoData", "NoDataError"})
-
-
 def is_failed_tool_result(result: Any) -> bool:
     """Return True for a tool result that reports a failure.
 
@@ -119,23 +116,8 @@ def is_failed_tool_result(result: Any) -> bool:
         """Recognize failure contracts without treating warnings as errors."""
         if not isinstance(payload, dict):
             return False
-        charts = payload.get("charts")
-        # A chart whose query ran and matched no rows (NoData) is an empty
-        # result, not a failure: a dashboard of such charts is cacheable. Any
-        # other chart error with no chart data to show is a failure to retry.
-        all_charts_failed = (
-            isinstance(charts, list)
-            and bool(charts)
-            and all(isinstance(chart, dict) and chart.get("error") for chart in charts)
-            and any(
-                chart.get("error_type") not in NO_ROWS_ERROR_TYPES for chart in charts
-            )
-        )
-        return (
-            bool(payload.get("error_type"))
-            or bool(payload.get("error"))
-            or payload.get("success") is False
-            or all_charts_failed
+        return is_failed_payload(payload) or any(
+            all_results_failed(payload.get(key)) for key in ("charts", "widgets")
         )
 
     structured = getattr(result, "structured_content", None)

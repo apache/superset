@@ -75,6 +75,11 @@ from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.server.transforms.search.base import BaseSearchTransform
 from fastmcp.tools import ToolResult
 
+from superset.mcp_service.result_status import (
+    all_results_failed,
+    is_failed_payload,
+    NO_ROWS_ERROR_TYPES,
+)
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
@@ -126,7 +131,7 @@ _SECURITY_ERROR_TOKENS = (
 _ERROR_CODES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("filter_not_applied", ("filternotapplied",)),
     ("auth_required", ("oauth2",)),
-    ("rate_limited", ("ratelimit", "toomany")),
+    ("rate_limited", ("ratelimit", "toomany", "serverbusy")),
     ("permission_denied", _SECURITY_ERROR_TOKENS),
     ("not_found", ("notfound", "doesnotexist")),
     ("timeout", ("timeout", "timedout", "timebudget")),
@@ -142,11 +147,6 @@ _ERROR_CODES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 TOOL_ERROR = "tool_error"
-
-# Error schemas that mean "the query ran and matched no rows". That is an
-# empty result, not a failure: keep no-rows and query-failed distinct.
-_NO_ROWS_ERROR_TYPES = frozenset({"NoData", "NoDataError"})
-
 
 # Set while a call is being classified, so the nested pass of a search-proxy
 # call leaves the result for the outer pass.
@@ -196,6 +196,7 @@ def error_code_for(error_type: Any) -> str:  # noqa: C901
         "logicalduplicate",
         "reportsexist",
         "contradictoryfilters",
+        "timerangelimiterror",
         "disabledcharttype",
         "savedmetricnotmarked",
         "emptyresultwarning",
@@ -504,7 +505,7 @@ def _completeness(  # noqa: C901
             continue
         if widget.get("truncated") is True:
             reasons.append("rows_not_returned")
-        if widget.get("error"):
+        if is_failed_payload(widget):
             reasons.append("widget_failed")
     for key in ("skipped", "unread"):
         count = payload.get(f"{key}_count")
@@ -525,14 +526,16 @@ def _completeness(  # noqa: C901
     chart_coverage_unknown = False
     for chart in payload.get("charts") or []:
         if not isinstance(chart, dict):
+            chart_coverage_unknown = True
             continue
         for coverage in [chart, *(chart.get("queries") or [])]:
             if not isinstance(coverage, dict):
+                chart_coverage_unknown = True
                 continue
             count, total = coverage.get("row_count"), coverage.get("total_rows")
             if isinstance(count, int) and isinstance(total, int) and total > count:
                 reasons.append("row_limit")
-            elif coverage.get("truncated") is True:
+            elif coverage.get("truncated") is not False:
                 chart_coverage_unknown = True
     total_rows = payload.get("total_rows")
     if (
@@ -544,7 +547,10 @@ def _completeness(  # noqa: C901
         reasons.append("rows_not_returned")
     if reasons:
         status = "truncated"
-    elif payload.get("truncated") is False and not chart_coverage_unknown:
+    elif not chart_coverage_unknown and (
+        payload.get("truncated") is False
+        or (payload.get("charts") and payload.get("charts_truncated") is False)
+    ):
         status = "complete"
     else:
         # Superset's row counts are counts of returned rows, so a result at
@@ -559,13 +565,20 @@ def _completeness(  # noqa: C901
 
 
 def _filters(arguments: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    grouped: dict[str, list[str]] = {
+        "applied": [],
+        "rejected": [],
+        "unresolved": [],
+    }
+    ignored = {
+        key
+        for source in [payload, *(payload.get("charts") or [])]
+        if isinstance(source, dict)
+        for key in source.get("ignored_extra_form_data_keys") or []
+        if isinstance(key, str)
+    }
     statuses = payload.get("filter_status")
-    if isinstance(statuses, list) and statuses:
-        grouped: dict[str, list[str]] = {
-            "applied": [],
-            "rejected": [],
-            "unresolved": [],
-        }
+    if isinstance(statuses, list):
         for entry in statuses:
             if not isinstance(entry, dict):
                 continue
@@ -573,6 +586,8 @@ def _filters(arguments: dict[str, Any], payload: dict[str, Any]) -> dict[str, An
             column = entry.get("col")
             if state in grouped and isinstance(column, str):
                 grouped[state].append(column)
+    if ignored or (isinstance(statuses, list) and statuses):
+        grouped["rejected"] = sorted(set(grouped["rejected"]) | ignored)
         verified = not grouped["rejected"] and not grouped["unresolved"]
         return {"status": "verified" if verified else "unverified", **grouped}
     if not _requested_filters(arguments):
@@ -634,22 +649,6 @@ async def _forbids_extra_structured_properties(
     return False
 
 
-def _is_failure(result: ToolResult, payload: dict[str, Any] | None) -> bool:
-    if result.is_error:
-        return True
-    if payload is None or payload.get("error_type") in _NO_ROWS_ERROR_TYPES:
-        return False
-    # Mutation schemas also return a populated ``error`` without error_type.
-    # Successful partial updates report warnings instead; do not classify those
-    # (or empty data arrays) as failures.
-    return (
-        bool(payload.get("error_type"))
-        or bool(payload.get("error"))
-        or payload.get("success") is False
-        or payload.get("permission_denied") is True
-    )
-
-
 def _is_empty(tool_name: str, payload: dict[str, Any]) -> bool:
     if tool_name == "execute_sql":
         # The last row-returning result is promoted to the top level; earlier
@@ -685,8 +684,10 @@ def build_result_status(  # noqa: C901
 ) -> dict[str, Any]:
     """Classify one tool result. Pure: reads the result, changes nothing."""
     envelope: dict[str, Any] = {"contract_version": RESULT_CONTRACT_VERSION}
-    if _is_failure(result, payload) or (
-        tool_name == "health_check" and (payload or {}).get("status") == "error"
+    if (
+        result.is_error
+        or is_failed_payload(payload)
+        or (tool_name == "health_check" and (payload or {}).get("status") == "error")
     ):
         envelope["status"] = STATUS_FAILURE
         error_type = (payload or {}).get("error_type")
@@ -702,7 +703,7 @@ def build_result_status(  # noqa: C901
     if payload is None:
         envelope["status"] = STATUS_SUCCESS
         return envelope
-    if payload.get("error_type") in _NO_ROWS_ERROR_TYPES:
+    if payload.get("error_type") in NO_ROWS_ERROR_TYPES:
         envelope["status"] = STATUS_EMPTY
         if tool_name in DATA_TOOLS:
             envelope["completeness"] = _completeness(arguments, payload)
@@ -720,16 +721,14 @@ def build_result_status(  # noqa: C901
         ]
         errored = [bool(chart.get("error")) for chart in charts]
         no_rows = [
-            error and chart.get("error_type") in _NO_ROWS_ERROR_TYPES
+            error and chart.get("error_type") in NO_ROWS_ERROR_TYPES
             for chart, error in zip(charts, errored, strict=False)
         ]
-        chart_failures = [
-            error and not empty for error, empty in zip(errored, no_rows, strict=False)
-        ]
+        chart_failures = [is_failed_payload(chart) for chart in charts]
         all_charts_empty = bool(charts) and all(no_rows)
         # NoData charts are valid outcomes: one empty chart beside a failed one
         # is partial, not a failed call.
-        if chart_failures and all(chart_failures):
+        if all_results_failed(charts):
             envelope["status"] = STATUS_FAILURE
             codes = {
                 error_code_for(chart.get("error_type"))
@@ -738,6 +737,14 @@ def build_result_status(  # noqa: C901
             }
             envelope["error_code"] = codes.pop() if len(codes) == 1 else TOOL_ERROR
             return envelope
+
+    if tool_name == "get_canvas_data" and all_results_failed(payload.get("widgets")):
+        envelope["status"] = STATUS_FAILURE
+        codes = {
+            error_code_for(widget.get("error_type")) for widget in payload["widgets"]
+        }
+        envelope["error_code"] = codes.pop() if len(codes) == 1 else TOOL_ERROR
+        return envelope
 
     partial = bool(payload.get("_response_truncated")) or any(chart_failures)
     if tool_name in DATA_TOOLS:

@@ -856,7 +856,7 @@ def test_dashboard_without_total_failure_remains_cacheable(
                 {"error": "No data", "error_type": "NoData"},
                 {"error": "warehouse timeout", "error_type": "ExecutionError"},
             ],
-            True,
+            False,
         ),
         ([{"error": "warehouse timeout"}, {"error": "warehouse timeout"}], True),
     ],

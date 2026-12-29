@@ -751,7 +751,7 @@ def test_empty_result_retains_uncertainty_rules(strict: bool, action: str) -> No
         ),
         ({"widgets": [], "skipped_count": 2}, "widgets_skipped"),
         ({"widgets": [], "unread_count": 1}, "widgets_unread"),
-        ({"widgets": [{"error": "Query failed"}]}, "widget_failed"),
+        ({"widgets": [{"error": "Query failed"}, {"rows": ROWS}]}, "widget_failed"),
     ],
 )
 @pytest.mark.parametrize("strict", [False, True])
@@ -774,3 +774,166 @@ def test_canvas_without_coverage_evidence_remains_unknown() -> None:
     assert envelope["status"] == "success"
     assert envelope["completeness"]["status"] == "unknown"
     assert client_action(envelope, strict=True) == ("block", ["completeness_unknown"])
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("count", [1, 2])
+def test_all_failed_canvas_blocks_reporting(strict: bool, count: int) -> None:
+    """No usable widget result must block, just like an all-failed dashboard."""
+    payload = {"widgets": [{"error": "Query failed"} for _ in range(count)]}
+    result = apply_result_contract("get_canvas_data", {}, _tool_result(payload))
+    envelope = result.meta[RESULT_STATUS_META_KEY]
+    assert result.is_error
+    assert envelope["status"] == "failure"
+    assert client_action(envelope, strict=strict) == ("block", ["tool_error"])
+
+
+@pytest.mark.parametrize("tool", ["get_chart_data", "get_dashboard_data"])
+@pytest.mark.parametrize("reported", [False, True])
+def test_ignored_filter_keys_are_partial(tool: str, reported: bool) -> None:
+    """Known ignored keys remain rejected alongside engine filter outcomes."""
+    chart = {
+        "ignored_extra_form_data_keys": ["time_range", "adhoc_filters", "time_range"]
+    }
+    payload: dict[str, Any] = (
+        {"charts": [chart]} if tool == "get_dashboard_data" else chart
+    )
+    if reported:
+        payload["filter_status"] = [{"col": "region", "status": "applied"}]
+    envelope = _status(payload, tool, {"extra_form_data": {"time_range": "Last week"}})
+    assert envelope["status"] == "partial"
+    assert envelope["filters"] == {
+        "status": "unverified",
+        "applied": ["region"] if reported else [],
+        "rejected": ["adhoc_filters", "time_range"],
+        "unresolved": [],
+    }
+    assert "filters_rejected" in client_action(envelope)[1]
+    assert client_action(envelope, strict=True)[0] == "block"
+
+
+@pytest.mark.parametrize(
+    ("chart", "charts_truncated", "expected"),
+    [
+        ({"truncated": False}, False, "complete"),
+        ({"truncated": False, "queries": [{"truncated": False}]}, False, "complete"),
+        ({"truncated": False, "queries": [{"truncated": True}]}, False, "unknown"),
+        ({"truncated": False, "queries": [{}]}, False, "unknown"),
+        ({}, False, "unknown"),
+        ({"truncated": True}, False, "unknown"),
+        ({"truncated": False}, None, "unknown"),
+        ({"truncated": False}, True, "truncated"),
+    ],
+)
+def test_dashboard_completeness_requires_every_query(
+    chart: dict[str, Any], charts_truncated: bool | None, expected: str
+) -> None:
+    """Only explicit coverage for every returned chart/query proves completeness."""
+    payload = {"charts": [chart], "charts_truncated": charts_truncated}
+    envelope = _status(payload, "get_dashboard_data")
+    assert envelope["completeness"]["status"] == expected
+    assert (
+        client_action(envelope, strict=True)[0]
+        == {
+            "complete": "continue",
+            "unknown": "block",
+            "truncated": "warn",
+        }[expected]
+    )
+
+
+@pytest.mark.parametrize(
+    ("error_type", "code"),
+    [("ServerBusy", "rate_limited"), ("TIME_RANGE_LIMIT_ERROR", "invalid_request")],
+)
+def test_returned_capacity_and_time_range_errors(error_type: str, code: str) -> None:
+    """Returned preview capacity and query validation errors use stable codes."""
+    envelope = _status({"error_type": error_type, "error": "Request failed"})
+    assert envelope["error_code"] == code
+    assert client_action(envelope, strict=True) == ("block", [code])
+
+
+@pytest.mark.parametrize(
+    "tool, key",
+    [
+        ("get_chart_data", None),
+        ("get_dashboard_data", "charts"),
+        ("get_canvas_data", "widgets"),
+    ],
+)
+@pytest.mark.parametrize("transport", ["text", "structured", "union"])
+@pytest.mark.parametrize(
+    "payload, failed",
+    [
+        ({"error_type": "NoData", "error": "No rows"}, False),
+        ({"error_type": "NoDataError", "error": "No rows"}, False),
+        ({"permission_denied": True}, True),
+        ({"success": False, "error_type": None}, True),
+        ({"error": "Query failed"}, True),
+        ({"data": [], "warnings": ["No preview"]}, False),
+    ],
+)
+def test_cache_and_contract_share_failure_semantics(
+    tool: str, key: str | None, transport: str, payload: dict[str, Any], failed: bool
+) -> None:
+    """Caching and reporting agree for returned errors, no rows and warnings."""
+    from superset.mcp_service.caching import is_failed_tool_result
+
+    payload = {key: [payload]} if key else payload
+    result = _tool_result(payload)
+    if transport != "text":
+        result.structured_content = (
+            {"result": payload} if transport == "union" else payload
+        )
+    assert is_failed_tool_result(result) is failed
+    assert (_status(payload, tool)["status"] == "failure") is failed
+
+
+@pytest.mark.parametrize(
+    "tool, key", [("get_dashboard_data", "charts"), ("get_canvas_data", "widgets")]
+)
+def test_empty_and_failed_children_are_partial(tool: str, key: str) -> None:
+    """An empty query is a usable outcome beside a failed query, not total failure."""
+    from superset.mcp_service.caching import is_failed_tool_result
+
+    payload = {
+        key: [
+            {"error": "No rows", "error_type": "NoData"},
+            {"error": "Query failed", "error_type": "QueryError"},
+        ]
+    }
+    assert not is_failed_tool_result(_tool_result(payload))
+    assert _status(payload, tool)["status"] == "partial"
+
+
+def test_strict_reporting_distinguishes_known_cuts_from_unknown_coverage() -> None:
+    """The version-one policy warns on known cuts but blocks unknown coverage."""
+    for status, action in [("truncated", "warn"), ("unknown", "block")]:
+        envelope = (
+            _status({"data": ROWS, "truncated": True})
+            if status == "truncated"
+            else _status({"data": ROWS})
+        )
+        assert client_action(envelope, strict=True)[0] == action
+
+
+def test_documented_filter_shapes_match_contract() -> None:
+    """Examples cover optional filter lists without teaching direct key access."""
+    import re
+    from pathlib import Path
+
+    docs = (
+        Path(__file__).parents[3] / "docs/admin_docs/configuration/mcp-server.mdx"
+    ).read_text()
+    section = docs.split("### Result status contract", 1)[1].split(
+        "### Error Sanitization", 1
+    )[0]
+    examples = [
+        json.loads(block)
+        for block in re.findall(r"```json\n(.*?)\n```", section, re.DOTALL)
+    ]
+    minimal = [example for example in examples if set(example) == {"filters"}]
+    assert minimal == [
+        {"filters": _status({"data": ROWS})["filters"]},
+        {"filters": _status({"data": ROWS}, arguments=FILTERED)["filters"]},
+    ]
