@@ -7412,6 +7412,65 @@ def test_pivot_report_keeps_fields_with_the_same_label_apart() -> None:
 
 
 @pytest.mark.parametrize(
+    ("source", "options", "labels", "columns", "index", "values"),
+    [
+        (
+            {"region": ["West"], "gross": [11], "Amount": [22]},
+            {"groupbyRows": ["region"], "metrics": ["gross", "Amount"]},
+            {"gross": "Amount"},
+            [("Amount",), ("Amount",)],
+            [("West",)],
+            [["11", "22"]],
+        ),
+        (
+            {"region": ["West"], "gross": [11], "Amount": [22]},
+            {
+                "groupbyRows": ["region"],
+                "metrics": ["gross", "Amount"],
+                "metricsLayout": "ROWS",
+            },
+            {"gross": "Amount"},
+            [("Total (Sum)",)],
+            [("Amount", "West"), ("Amount", "West")],
+            [["11"], ["22"]],
+        ),
+        (
+            {"area": ["New York", "New"], "part": ["City", "York City"], "n": [1, 2]},
+            {"groupbyRows": ["area", "part"], "metrics": ["n"]},
+            {},
+            [("n",)],
+            [("New", "York City"), ("New York", "City")],
+            [["2"], ["1"]],
+        ),
+    ],
+    ids=["metrics_on_columns", "metrics_on_rows", "rows_that_read_the_same"],
+)
+def test_pivot_report_keeps_every_value_when_labels_repeat(
+    source: dict[str, list[Any]],
+    options: dict[str, Any],
+    labels: dict[str, str],
+    columns: list[tuple[str, ...]],
+    index: list[tuple[str, ...]],
+    values: list[list[str]],
+) -> None:
+    """Labels that end up the same don't overwrite each other in the JSON."""
+    query: dict[str, Any] = _process_labelled(
+        ChartDataResultFormat.JSON,
+        pd.DataFrame(source),
+        {"viz_type": "pivot_table_v2", "groupbyColumns": [], **options},
+        labels,
+    )
+    report: pd.DataFrame | None = chart_data_to_dataframe(
+        json.dumps({"result": [query]}).encode()
+    )
+
+    assert report is not None
+    assert report.columns.tolist() == columns
+    assert report.index.tolist() == index
+    assert report.to_numpy().tolist() == values
+
+
+@pytest.mark.parametrize(
     ("column", "values", "columns"),
     [("Category", ["Books", "Games"], []), (2024, [0, 1], ["2024"])],
 )

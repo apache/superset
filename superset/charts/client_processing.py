@@ -2302,6 +2302,24 @@ def _pivot_by_query_name(
     return pivoted
 
 
+def _unique_json_keys(labels: list[Any]) -> list[Any]:
+    """
+    Number the labels that repeat, since a JSON object keeps one value per key.
+
+    The labels as displayed are in the ``colnames`` and ``indexnames`` of the query.
+    """
+    keys: list[Any] = []
+    used: set[str] = set()
+    for label in labels:
+        key, count = label, 1
+        while str(key) in used:
+            count += 1
+            key = f"{label} ({count})"
+        used.add(str(key))
+        keys.append(key)
+    return keys
+
+
 @event_logger.log_this
 def apply_client_processing(
     result: dict[Any, Any],
@@ -2495,6 +2513,8 @@ def _apply_client_processing(  # noqa: C901
             )
 
         if query["result_format"] == ChartDataResultFormat.JSON:
+            processed_df.columns = _unique_json_keys(list(processed_df.columns))
+            processed_df.index = _unique_json_keys(list(processed_df.index))
             query["data"] = processed_df.to_dict()
         elif query["result_format"] == ChartDataResultFormat.CSV:
             # Route through the formula-escaping CSV writer, consistent with the
