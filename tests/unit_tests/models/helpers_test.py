@@ -4511,6 +4511,74 @@ def test_calculated_column_with_trailing_comment_closes_paren_on_new_line(
     )
 
 
+def _commented_metric_table(database: Database) -> SqlaTable:
+    """A table whose ``total_a`` saved metric ends in a line comment."""
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    return SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a", type="INTEGER")],
+        metrics=[
+            SqlMetric(metric_name="total_a", expression="SUM(a) -- revenue"),
+            SqlMetric(metric_name="total_b", expression="COUNT(*)"),
+        ],
+    )
+
+
+def test_saved_metric_with_trailing_comment_keeps_following_metric(
+    database: Database,
+) -> None:
+    """
+    A saved metric ending in a line comment must not comment out its own
+    alias or the metrics selected after it. The expression is parenthesized
+    with the closing paren on the line after the comment, like a calculated
+    column, so every selected metric reaches the result.
+    """
+    table = _commented_metric_table(database)
+
+    sqla_query = table.get_sqla_query(
+        columns=[],
+        metrics=["total_a", "total_b"],
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "-- revenue\n) AS total_a" in sql, (
+        f"Metric alias must not be swallowed by the trailing comment. SQL: {sql}"
+    )
+    assert "AS total_b" in sql.split("-- revenue", 1)[1].split("\n", 1)[1], (
+        f"Following metric must not be commented out. SQL: {sql}"
+    )
+
+
+def test_saved_metric_with_trailing_comment_keeps_having_filter(
+    database: Database,
+) -> None:
+    """
+    A metric filter on a saved metric ending in a line comment becomes a
+    HAVING comparison after the expression. Without parentheses the comment
+    swallows the comparison, so the filter silently returns every group.
+    """
+    table = _commented_metric_table(database)
+
+    sqla_query = table.get_sqla_query(
+        columns=[],
+        metrics=["total_b"],
+        filter=[{"col": "total_a", "op": ">", "val": 50}],
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    having = sql.split("HAVING", 1)[1]
+    assert "-- revenue\n) > 50" in having, (
+        f"HAVING comparison must not be swallowed by the comment. SQL: {sql}"
+    )
+
+
 TEMPORAL_CALC_EXPR = "a + b"
 
 
