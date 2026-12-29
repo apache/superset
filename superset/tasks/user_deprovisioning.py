@@ -169,28 +169,32 @@ def plan(
     return result
 
 
+def _record(user: Any) -> UserRecord:
+    return {
+        "id": user.id,
+        "username": user.username or "",
+        "email": user.email or "",
+        "active": bool(user.active),
+        # Includes roles granted through groups, as UserDAO.check_can_delete.
+        "roles": [role.name for role in security_manager.get_user_roles(user)],
+    }
+
+
 def _load_users() -> list[UserRecord]:
     from superset import db
 
     user_model = security_manager.user_model
-    records: list[UserRecord] = [
-        {
-            "id": user.id,
-            "username": user.username or "",
-            "email": user.email or "",
-            "active": bool(user.active),
-            # Includes roles granted through groups, as UserDAO.check_can_delete.
-            "roles": [role.name for role in security_manager.get_user_roles(user)],
-        }
-        for user in db.session.query(user_model).all()
-    ]
+    records = [_record(user) for user in db.session.query(user_model).all()]
     # End the read transaction: the provider call can be slow, and a later
     # call must see rows committed since.
     db.session.commit()  # pylint: disable=consider-using-transaction
     return records
 
 
-def _apply(user_ids: Collection[int]) -> int:
+def _apply(
+    user_ids: Collection[int], status: DeprovisioningStatus, options: dict[str, Any]
+) -> int:
+    """Deactivate users one transaction at a time; earlier ones stay committed."""
     from superset import db
     from superset.daos.user import UserDAO, UserDeletionBlockedError
 
@@ -211,6 +215,23 @@ def _apply(user_ids: Collection[int]) -> int:
             logger.warning(
                 "user_deprovisioning: user id=%s is a service account or the "
                 "last active administrator, needs manual review",
+                user_id,
+            )
+            continue
+        # Earlier users took time: decide again on this user's current email and
+        # roles, with the row locked until the commit below. The guard above has
+        # already covered the last administrator, which needs every user.
+        db.session.expire_all()
+        user = db.session.get(user_model, user_id, with_for_update=True)
+        if (
+            user is None
+            or not plan(
+                [_record(user)], status, **(options | {"admin_role": ""})
+            ).deactivate
+        ):
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            logger.warning(
+                "user_deprovisioning: user id=%s changed during the run, skipped",
                 user_id,
             )
             continue
@@ -323,7 +344,9 @@ def deprovision_users() -> dict[str, Any]:
                         )
                         decision.excluded.extend(late)
                     keep = set(fresh.deactivate)
-                    deactivated = _apply([i for i in decision.deactivate if i in keep])
+                    deactivated = _apply(
+                        [i for i in decision.deactivate if i in keep], status, options
+                    )
             except LockAlreadyHeldException:
                 logger.warning("user_deprovisioning: another run is applying")
                 return {"skipped": 1}

@@ -60,7 +60,7 @@ Logs contain user ids only, not emails or names.
 | Unknown users | Emails the adapter does not mention are never touched. |
 | Match ratio | If fewer than `USER_DEPROVISIONING_MIN_MATCH_RATIO` of active users appear in the adapter's answer, the run aborts. This catches truncated or wrong responses. |
 | Per-run cap | If more than `USER_DEPROVISIONING_MAX_PER_RUN` users match, the run aborts instead of deactivating a subset. |
-| Protected accounts | Users with a role in `USER_DEPROVISIONING_EXCLUDED_ROLES` (default `Admin`), the accounts named in the `*_EXECUTORS` settings or `SUPERSET_CACHE_WARMUP_USER`, and the last active user with the `AUTH_ROLE_ADMIN` role are logged for manual review, never deactivated. A user whose role changes while the run waits for the provider is checked again before deactivation. |
+| Protected accounts | Users with a role in `USER_DEPROVISIONING_EXCLUDED_ROLES` (default `Admin`), the accounts named in the `*_EXECUTORS` settings or `SUPERSET_CACHE_WARMUP_USER`, and the last active user with the `AUTH_ROLE_ADMIN` role are logged for manual review, never deactivated. Each user's current email and roles are checked again, in the transaction that deactivates them. |
 | Already inactive | Skipped. |
 
 ## Configuration
@@ -104,6 +104,17 @@ celery --app=superset.tasks.celery_app:app call users.deprovision
 
 The worker log shows the result, and each deactivation also adds a `user_deprovisioning_deactivate` entry to **Settings > Action Log** with the user's id only. To undo a mistaken deactivation, first stop the adapter from reporting the user as deprovisioned, or give them a role in `USER_DEPROVISIONING_EXCLUDED_ROLES`; otherwise the next run deactivates them again. Then re-enable the user in **Settings > List Users** and turn back on the alerts and reports the run switched off for them in **Alerts & Reports**.
 
+### If a run fails part way
+
+Users are deactivated one at a time, and each one is committed together with their alerts and reports. If an update fails, that user is rolled back and the run stops, but users deactivated earlier in the run stay deactivated. The task returns `{"failed": 1}` without a count.
+
+To find the affected users, look at the time of the failed run in either place:
+
+- **Settings > Action Log**: one `user_deprovisioning_deactivate` entry per user.
+- The worker log: `user_deprovisioning: deactivated user id=...` for each user. At `INFO` level it also has `Deactivated report schedule ...` for each alert or report that was switched off.
+
+The worker log is the complete record, because a failure to write the Action Log entry does not stop the run. The next run continues with the remaining users.
+
 ## Built-in Slack adapter
 
 `SlackUserDeprovisioningProvider` treats a deactivated Slack account as a departed user. It reuses the Slack connection of Alerts & Reports (`SLACK_API_TOKEN`, proxy, timeout and rate-limit retries), so it adds no dependency and no token setting.
@@ -140,7 +151,7 @@ class UserDeprovisioningProvider(Protocol):
 - `emails` are the lowercase emails of active Superset users.
 - Return `{email: True}` for deprovisioned and `{email: False}` for still active.
 - Leave out emails you cannot judge. They are never touched.
-- Raise on any error. A failed run changes nothing, so never return a partial or empty answer.
+- Raise on any error, and never return a partial or empty answer. An exception from the adapter stops the run before any user is changed.
 
 Set an instance in `superset_config.py`:
 
@@ -183,10 +194,10 @@ class GoogleDirectory:
             params["pageToken"] = body["nextPageToken"]
         if not gone:
             raise RuntimeError("empty directory")
-        return {e: gone.get(e, True) for e in emails if e.endswith("@" + self.domain)}
+        return {e: gone[e] for e in emails if e.endswith("@" + self.domain) and e in gone}
 ```
 
-Note: the API reference does not say where secondary-domain addresses appear. Check that your alias-domain addresses are in the directory output before relying on this, because an address that is missing is reported as deprovisioned.
+Note: an address that is missing from the directory output is unknown, so its user is never touched. Deleted Google accounts are missing too: suspend an account and let the task run before you delete it, or deactivate that Superset user by hand. The API reference does not say where secondary-domain addresses appear, so check that your alias-domain addresses are in the output.
 
 ### Okta
 

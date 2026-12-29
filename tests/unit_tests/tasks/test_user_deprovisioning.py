@@ -203,7 +203,7 @@ def test_task_applies_when_dry_run_disabled(app: Flask) -> None:
     load, apply, stats = _patched([user(1)])
     with app.app_context(), load, apply as applied, stats:
         out = deprovision_users()
-    applied.assert_called_once_with([1])
+    assert applied.call_args.args[0] == [1]
     assert out["deactivated"] == 1
 
 
@@ -218,7 +218,7 @@ def test_task_protects_service_accounts_and_last_admin(app: Flask) -> None:
     load, apply, stats = _patched(users)
     with app.app_context(), load, apply as applied, stats:
         out = deprovision_users()
-    applied.assert_called_once_with([3])
+    assert applied.call_args.args[0] == [3]
     assert out["excluded"] == 2
 
 
@@ -230,7 +230,7 @@ def test_task_skips_users_whose_roles_changed_during_the_run(app: Flask) -> None
     _, apply, stats = _patched(before)
     with app.app_context(), load, apply as applied, stats:
         out = deprovision_users()
-    applied.assert_called_once_with([1])
+    assert applied.call_args.args[0] == [1]
     # Excluded only by the fresh plan, so it is reported for review too.
     assert out["excluded"] == 1
 
@@ -298,11 +298,34 @@ def test_task_provider_failure_changes_nothing(app: Flask) -> None:
     stats_manager.instance.incr.assert_called_once_with("user_deprovisioning.failed")
 
 
-def test_apply_deactivates_through_fab_without_its_log() -> None:
-    target = MagicMock(active=True)
-    gone = MagicMock(active=False)
+OPTIONS: dict[str, Any] = {
+    "max_per_run": 10,
+    "min_match_ratio": 0.8,
+    "excluded_roles": ["Admin"],
+}
+
+
+def db_user(uid: int, active: bool = True) -> MagicMock:
+    row = MagicMock(id=uid, username=f"user{uid}", active=active)
+    row.email = f"u{uid}@example.com"
+    return row
+
+
+def session_with(*rows: MagicMock) -> MagicMock:
+    by_id = {row.id: row for row in rows}
     session = MagicMock()
-    session.get.side_effect = [target, gone, None]
+    session.get.side_effect = lambda _model, uid, **_: by_id.get(uid)
+    return session
+
+
+def apply_users(*user_ids: int) -> int:
+    status = {f"u{uid}@example.com": True for uid in user_ids}
+    return module._apply(user_ids, status, OPTIONS)
+
+
+def test_apply_deactivates_through_fab_without_its_log() -> None:
+    target, gone = db_user(1), db_user(2, active=False)
+    session = session_with(target, gone)
     with (
         patch.object(module, "security_manager", new=MagicMock()) as sm,
         patch("superset.db") as db,
@@ -313,7 +336,7 @@ def test_apply_deactivates_through_fab_without_its_log() -> None:
         patch.object(module, "event_logger", new=MagicMock()) as event_logger,
     ):
         db.session = session
-        assert module._apply([1, 2, 3]) == 1
+        assert apply_users(1, 2, 3) == 1
     guard.assert_called_once_with(target)
     orphans.assert_called_once_with(target)
     assert target.active is False
@@ -328,9 +351,8 @@ def test_apply_deactivates_through_fab_without_its_log() -> None:
 
 
 def test_apply_keeps_going_when_the_action_log_fails() -> None:
-    first, second = MagicMock(active=True), MagicMock(active=True)
-    session = MagicMock()
-    session.get.side_effect = [first, second]
+    first, second = db_user(1), db_user(2)
+    session = session_with(first, second)
     with (
         patch.object(module, "security_manager", new=MagicMock()),
         patch("superset.db") as db,
@@ -340,7 +362,7 @@ def test_apply_keeps_going_when_the_action_log_fails() -> None:
     ):
         event_logger.log_with_context.side_effect = RuntimeError("logs table down")
         db.session = session
-        assert module._apply([1, 2]) == 2
+        assert apply_users(1, 2) == 2
     assert first.active is False
     assert second.active is False
     assert session.commit.call_count == 2
@@ -358,9 +380,8 @@ def test_apply_keeps_going_when_the_action_log_fails() -> None:
 def test_apply_rolls_back_and_raises_when_update_fails(
     update_user: dict[str, Any],
 ) -> None:
-    target = MagicMock(active=True)
-    session = MagicMock()
-    session.get.side_effect = [target]
+    target = db_user(1)
+    session = session_with(target)
     with (
         patch.object(module, "security_manager", new=MagicMock()) as sm,
         patch("superset.db") as db,
@@ -370,7 +391,7 @@ def test_apply_rolls_back_and_raises_when_update_fails(
         sm.update_user.configure_mock(**update_user)
         db.session = session
         with pytest.raises(RuntimeError, match="id=1"):
-            module._apply([1])
+            apply_users(1)
     session.commit.assert_not_called()
     session.rollback.assert_called_once_with()
 
@@ -378,9 +399,8 @@ def test_apply_rolls_back_and_raises_when_update_fails(
 def test_apply_skips_users_the_delete_guard_protects() -> None:
     from superset.daos.user import UserDeletionBlockedError
 
-    last_admin, other = MagicMock(active=True), MagicMock(active=True)
-    session = MagicMock()
-    session.get.side_effect = [last_admin, other]
+    last_admin, other = db_user(1), db_user(2)
+    session = session_with(last_admin, other)
     with (
         patch.object(module, "security_manager", new=MagicMock()) as sm,
         patch("superset.db") as db,
@@ -394,7 +414,7 @@ def test_apply_skips_users_the_delete_guard_protects() -> None:
         patch.object(module, "event_logger", new=MagicMock()),
     ):
         db.session = session
-        assert module._apply([1, 2]) == 1
+        assert apply_users(1, 2) == 1
     assert last_admin.active is True
     assert other.active is False
     orphans.assert_called_once_with(other)
