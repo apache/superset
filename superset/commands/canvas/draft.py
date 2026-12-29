@@ -332,22 +332,35 @@ def open_draft_canvas_ids(canvas_ids: Iterable[int]) -> set[int]:
     """
     Which of ``canvas_ids`` the caller has unsaved changes to, for a list.
 
+    The caller passes only canvases it may edit, so this reads the cache and
+    nothing else: two batched reads for the whole page.
+
     A draft with no steps is skipped: opening one, by Edit or by clicking the
     title, changes nothing yet.
     """
-    if (user_id := get_user_id()) is None:
+    ids = list(canvas_ids)
+    if not ids or (user_id := get_user_id()) is None:
         return set()
     cache = cache_manager.explore_form_data_cache
+    tokens = cache.get_many(*(_open_key(user_id, canvas_id) for canvas_id in ids))
+    opened = [
+        (canvas_id, token)
+        for canvas_id, token in zip(ids, tokens, strict=True)
+        if isinstance(token, str)
+    ]
+    if not opened:
+        return set()
+    raws = cache.get_many(*(_cache_key(token) for _, token in opened))
     found = set()
-    for canvas_id in canvas_ids:
-        token = cache.get(_open_key(user_id, canvas_id))
-        if not isinstance(token, str):
+    for (canvas_id, _), raw in zip(opened, raws, strict=True):
+        if not isinstance(raw, str):
             continue
-        try:
-            draft = load_draft(token)
-        except (CanvasDraftNotFoundError, CanvasForbiddenError, CanvasNotFoundError):
-            continue
-        if draft.canvas_id == canvas_id and draft.steps:
+        value = json.loads(raw)
+        if (
+            value.get("ownerId") == user_id
+            and value.get("canvasId") == canvas_id
+            and value.get("steps")
+        ):
             found.add(canvas_id)
     return found
 

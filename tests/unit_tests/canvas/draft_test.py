@@ -50,6 +50,9 @@ class Store:
     def get(self, key: str) -> Any:
         return self.entries.get(key)
 
+    def get_many(self, *keys: str) -> list[Any]:
+        return [self.entries.get(key) for key in keys]
+
     def set(self, key: str, value: Any, timeout: int | None = None) -> bool:
         self.entries[key] = value
         return True
