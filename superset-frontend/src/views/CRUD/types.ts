@@ -147,6 +147,7 @@ export enum QueryObjectColumns {
 }
 
 export type ImportResourceName =
+  | 'canvas'
   | 'chart'
   | 'dashboard'
   | 'database'

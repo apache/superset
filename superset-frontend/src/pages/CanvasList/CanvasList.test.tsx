@@ -264,3 +264,19 @@ test('shares a canvas by setting its editors from the list row', async () => {
   });
   expect(JSON.parse(call.options.body as string)).toEqual({ editors: [7] });
 });
+
+test('offers import and per-row export with write and export permissions', async () => {
+  fetchMock.removeRoutes();
+  fetchMock.get('glob:*/api/v1/canvas/_info*', {
+    permissions: ['can_write', 'can_export'],
+  });
+  fetchMock.get('glob:*/api/v1/canvas/related/*', { count: 0, result: [] });
+  fetchMock.get('glob:*/api/v1/canvas/?*', { result: canvases, count: 2 });
+  renderList();
+
+  await screen.findByRole('link', { name: 'canvas 1' });
+  expect(await screen.findAllByTestId('export-action')).toHaveLength(2);
+
+  fireEvent.click(screen.getByTestId('import-button'));
+  expect(await screen.findByRole('dialog')).toBeInTheDocument();
+});
