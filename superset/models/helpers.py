@@ -27,7 +27,7 @@ import logging
 import math
 import re
 import uuid
-from collections.abc import Hashable, Iterable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -35,7 +35,6 @@ from enum import Enum
 from functools import cache, partial
 from typing import (
     Any,
-    Callable,
     cast,
     ClassVar,
     Literal,
@@ -274,14 +273,55 @@ def is_date_column_type(
     return isinstance(sqla_type, sa.Date)
 
 
+def resolve_python_date_format(
+    column_name: str,
+    python_date_format: str | None,
+    db_extra: dict[str, Any] | None = None,
+) -> str | None:
+    """A column's own date format, or the one its database's extra sets for it."""
+    return python_date_format or (db_extra or {}).get(
+        "python_date_format_by_column_name", {}
+    ).get(column_name)
+
+
+def is_date_only_text_column(
+    db_engine_spec: type["BaseEngineSpec"],
+    column_type: str | None,
+    python_date_format: str | None,
+    db_extra: dict[str, Any] | None = None,
+) -> bool:
+    """
+    Return whether a text column holds dates with no time of day, and is compared
+    with bounds that hold none either.
+
+    Engines whose ``convert_dttm`` answers for text, such as SQLite, compare it
+    with bounds that keep their time of day, so it isn't one there.
+    """
+    if not column_type or not is_date_only_format(python_date_format):
+        return False
+    if not db_engine_spec.is_string_column_type(column_type, db_extra=db_extra):
+        return False
+    return not db_engine_spec.convert_dttm(
+        column_type, datetime(2000, 1, 1), db_extra=db_extra
+    )
+
+
 def get_effective_hours_offset(
     db_engine_spec: type["BaseEngineSpec"],
     column_type: str | None,
     offset_hours: float,
     db_extra: dict[str, Any] | None = None,
+    python_date_format: str | None = None,
 ) -> float:
-    """Return the dataset offset representable by a temporal column's type."""
-    if is_date_column_type(db_engine_spec, column_type, db_extra=db_extra):
+    """
+    Return the dataset offset a temporal column can represent: only whole days
+    for a ``DATE`` column, or for text in a date-only ``python_date_format``.
+    """
+    if is_date_column_type(
+        db_engine_spec, column_type, db_extra=db_extra
+    ) or is_date_only_text_column(
+        db_engine_spec, column_type, python_date_format, db_extra=db_extra
+    ):
         # int() deliberately truncates toward zero; // would turn -1h into -24h.
         return int(offset_hours / 24) * 24
     return offset_hours
@@ -3981,16 +4021,21 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             )
             if axis == DTTM_ALIAS:
                 axis = query_object.granularity
-            column_type = next(
-                (column.type for column in self.columns if column.column_name == axis),
+            axis_col = next(
+                (column for column in self.columns if column.column_name == axis),
                 None,
             )
             hour_offset = timedelta(
                 hours=get_effective_hours_offset(
                     self.db_engine_spec,
-                    column_type,
+                    axis_col.type if axis_col else None,
                     self.offset,
                     db_extra=self.db_extra,
+                    python_date_format=resolve_python_date_format(
+                        axis_col.column_name, axis_col.python_date_format, self.db_extra
+                    )
+                    if axis_col
+                    else None,
                 )
             )
             start += hour_offset
@@ -5625,10 +5670,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if discovery:
                 return processor.render_for_discovery(
                     raw_sql,
-                    overrides={
-                        name: stub
-                        for name in JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS
-                    },
+                    overrides=dict.fromkeys(
+                        JinjaTemplateProcessor.REQUEST_CONTROLLABLE_MACROS, stub
+                    ),
                 )
             return processor.process_template(raw_sql)
         except Exception:  # pylint: disable=broad-except  # noqa: BLE001
@@ -7120,10 +7164,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 return False
         if time_col is None:
             return False
-        fmt = time_col.python_date_format or (self.db_extra or {}).get(
-            "python_date_format_by_column_name", {}
-        ).get(time_col.column_name)
-        return is_date_only_format(fmt)
+        return is_date_only_format(
+            resolve_python_date_format(
+                time_col.column_name, time_col.python_date_format, self.db_extra
+            )
+        )
 
     def adjust_time_bounds(
         self,
@@ -7179,6 +7224,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 column_type,
                 offset_hours,
                 db_extra=self.db_extra,
+                python_date_format=resolve_python_date_format(
+                    time_col.column_name, time_col.python_date_format, self.db_extra
+                )
+                if time_col is not None
+                else None,
             )
         return (
             normalize_time_bound(
@@ -9392,22 +9442,22 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             qry = sa.select(*sums).select_from(window)
             labels_expected = [metric.key for metric in metrics_exprs]
 
-        filter_columns = [flt.get("col") for flt in filter] if filter else []
+        filter_columns = [
+            col
+            for flt in filter or []
+            if (col := flt.get("col")) and not is_adhoc_column(col)
+        ]
+        column_names = self.column_names if filter_columns else []
         rejected_filter_columns = [
             col
             for col in filter_columns
-            if col
-            and not is_adhoc_column(col)
-            and col not in self.column_names
-            and col not in applied_template_filters
+            if col not in column_names and col not in applied_template_filters
         ] + rejected_adhoc_filters_columns
 
         applied_filter_columns = [
             col
             for col in filter_columns
-            if col
-            and not is_adhoc_column(col)
-            and (col in self.column_names or col in applied_template_filters)
+            if col in column_names or col in applied_template_filters
         ] + applied_adhoc_filters_columns
 
         return SqlaQuery(
