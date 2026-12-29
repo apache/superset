@@ -20,6 +20,8 @@ import { jsPDF } from 'jspdf';
 
 export interface PdfTable {
   title: string;
+  /** Lines printed under the title on the first page. */
+  subtitles?: string[];
   headers: string[];
   rows: string[][];
   /** Totals rows, drawn after the body rows and kept when the page limit cuts them. */
@@ -43,6 +45,7 @@ export const PDF_MAX_COLUMNS = 30;
 export const PDF_MAX_ROWS = 1000;
 
 const MARGIN = 36;
+const SUBTITLE_SIZE = 8;
 const CELL_PADDING = 4;
 const FONT_SIZES = [8, 7, 6];
 const MIN_COLUMN_WIDTH = 36;
@@ -81,8 +84,15 @@ const isSupportedChar = (char: string) => {
 };
 const isSupportedText = (text: string) => [...text].every(isSupportedChar);
 
-export const canDrawInPdf = ({ headers, rows, footerRows = [] }: PdfTable) =>
-  [...headers, ...rows.flat(), ...footerRows.flat()].every(isSupportedText);
+export const canDrawInPdf = ({
+  subtitles = [],
+  headers,
+  rows,
+  footerRows = [],
+}: PdfTable) =>
+  [...subtitles, ...headers, ...rows.flat(), ...footerRows.flat()].every(
+    isSupportedText,
+  );
 
 /**
  * Draws a table as real PDF content (sharp, selectable text) rather than a
@@ -93,6 +103,7 @@ export const canDrawInPdf = ({ headers, rows, footerRows = [] }: PdfTable) =>
  */
 export default function buildTablePdf({
   title,
+  subtitles = [],
   headers,
   rows,
   footerRows = [],
@@ -235,12 +246,22 @@ export default function buildTablePdf({
     doc.setFontSize(11);
     doc.setTextColor(PDF_PRINT_GRAYS.text);
     doc.text(title, MARGIN, MARGIN, { baseline: 'top' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(SUBTITLE_SIZE);
+    if (first && subtitleLines.length) {
+      doc.text(subtitleLines, MARGIN, MARGIN + 18, { baseline: 'top' });
+    }
     doc.setFontSize(fontSize);
   };
 
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(SUBTITLE_SIZE);
+  const subtitleLines: string[] = subtitles.flatMap(line =>
+    doc.splitTextToSize(line, usableWidth),
+  );
   startPage(true);
   const headerLayout = layoutRow(headers, true);
-  let y = topOfTable;
+  let y = topOfTable + subtitleLines.length * (SUBTITLE_SIZE + 3);
   drawRow(headerLayout, y, { header: true });
   y += headerLayout.height;
 

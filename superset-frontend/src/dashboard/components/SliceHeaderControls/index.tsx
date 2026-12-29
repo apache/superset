@@ -45,13 +45,15 @@ import {
 } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
 import { css, useTheme, styled } from '@apache-superset/core/theme';
-import { useSelector } from 'react-redux';
+import { useSelector, useStore } from 'react-redux';
+import getAppliedFilterSummary from 'src/dashboard/util/getAppliedFilterSummary';
 import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import {
   NoAnimationDropdown,
   Tooltip,
   Button,
   Input,
+  Checkbox,
   ModalTrigger,
 } from '@superset-ui/core/components';
 import { useShareMenuItems } from 'src/dashboard/components/menu/ShareMenuItems';
@@ -125,6 +127,26 @@ const DownloadFilenameInput = ({
   );
 };
 
+const IncludeFiltersCheckbox = ({
+  onChange,
+}: {
+  onChange: (checked: boolean) => void;
+}) => {
+  const [checked, setChecked] = useState(true);
+  return (
+    <Checkbox
+      checked={checked}
+      onChange={e => {
+        setChecked(e.target.checked);
+        onChange(e.target.checked);
+      }}
+      onClick={e => e.stopPropagation()}
+    >
+      {t('Include applied filters (PDF, Excel)')}
+    </Checkbox>
+  );
+};
+
 // A bare button around the exit icon, so it keeps the icon's footprint and
 // inherited color while staying focusable and keyboard-operable.
 const ExitFullscreenButton = styled.button`
@@ -190,8 +212,16 @@ export interface SliceHeaderControlsProps {
   exportCSV?: (sliceId: number, filename?: string) => void;
   exportPivotCSV?: (sliceId: number, filename?: string) => void;
   exportFullCSV?: (sliceId: number, filename?: string) => void;
-  exportXLSX?: (sliceId: number, filename?: string) => void;
-  exportFullXLSX?: (sliceId: number, filename?: string) => void;
+  exportXLSX?: (
+    sliceId: number,
+    filename?: string,
+    includeFilters?: boolean,
+  ) => void;
+  exportFullXLSX?: (
+    sliceId: number,
+    filename?: string,
+    includeFilters?: boolean,
+  ) => void;
   handleToggleFullSize: () => void;
   exportPivotExcel?: (tableSelector: string, sliceName: string) => void;
 
@@ -235,6 +265,8 @@ const SliceHeaderControls = (
   // setting openKeys undefined falls back to uncontrolled behaviour
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const downloadFilenameRef = useRef('');
+  const includeFiltersRef = useRef(true);
+  const store = useStore<RootState>();
   const [openScopingModal, scopingModal] = useCrossFiltersScopingModal(
     props.slice.slice_id,
   );
@@ -380,11 +412,19 @@ const SliceHeaderControls = (
         break;
       case MenuKeys.ExportFullXlsx:
         // eslint-disable-next-line no-unused-expressions
-        props.exportFullXLSX?.(props.slice.slice_id, getDownloadFilename());
+        props.exportFullXLSX?.(
+          props.slice.slice_id,
+          getDownloadFilename(),
+          includeFiltersRef.current,
+        );
         break;
       case MenuKeys.ExportXlsx:
         // eslint-disable-next-line no-unused-expressions
-        props.exportXLSX?.(props.slice.slice_id, getDownloadFilename());
+        props.exportXLSX?.(
+          props.slice.slice_id,
+          getDownloadFilename(),
+          includeFiltersRef.current,
+        );
         break;
       case MenuKeys.DownloadAsImage: {
         // Hide the dropdown menu so it is not captured in the screenshot
@@ -464,6 +504,12 @@ const SliceHeaderControls = (
             props.addWarningToast,
             undefined,
             getDownloadFilename(),
+            includeFiltersRef.current
+              ? getAppliedFilterSummary(
+                  store.getState(),
+                  props.slice.slice_id,
+                ).map(([name, value]) => `${name}: ${value}`)
+              : [],
           )(domEvent),
         ).finally(() => {
           if (menu) {
@@ -814,6 +860,16 @@ const SliceHeaderControls = (
                   />
                 ),
                 style: { height: 'auto', lineHeight: 'initial' },
+              },
+              {
+                key: 'download_include_filters',
+                label: (
+                  <IncludeFiltersCheckbox
+                    onChange={checked => {
+                      includeFiltersRef.current = checked;
+                    }}
+                  />
+                ),
               },
             ]
           : []),

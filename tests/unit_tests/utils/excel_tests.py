@@ -816,3 +816,21 @@ def test_df_to_excel_blank_sheet_name_uses_pandas() -> None:
     assert _workbook_parts(contents) == _workbook_parts(
         _pandas_workbook(df.copy(), index=False, sheet_name="")
     )
+
+
+def test_df_to_excel_lists_applied_filters_on_a_second_sheet() -> None:
+    workbook = load_workbook(
+        io.BytesIO(
+            df_to_excel(
+                pd.DataFrame({"a": [1]}),
+                index=False,
+                applied_filters=[["Provider", "=1+1"]],
+            )
+        )
+    )
+
+    assert workbook.sheetnames == ["Sheet1", "Applied filters"]
+    assert list(workbook["Applied filters"].values) == [
+        ("Filter", "Value"),
+        ("Provider", "'=1+1"),
+    ]

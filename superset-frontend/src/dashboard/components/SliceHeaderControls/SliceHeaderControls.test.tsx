@@ -354,7 +354,7 @@ test('Should "export to Excel"', async () => {
   await userEvent.hover(screen.getByText('Download'));
   await userEvent.click(await screen.findByText('Export to Excel'));
   expect(props.exportXLSX).toHaveBeenCalledTimes(1);
-  expect(props.exportXLSX).toHaveBeenCalledWith(371, undefined);
+  expect(props.exportXLSX).toHaveBeenCalledWith(371, undefined, true);
 });
 
 test('Export full CSV is under featureflag', async () => {
@@ -415,7 +415,11 @@ test.each([
   await openMenu();
   await userEvent.hover(screen.getByText('Download'));
   await userEvent.click(await screen.findByText(label));
-  expect(props[exportHook]).toHaveBeenCalledWith(371, undefined);
+  expect(props[exportHook]).toHaveBeenCalledWith(
+    371,
+    undefined,
+    ...(exportHook.endsWith('XLSX') ? [true] : []),
+  );
 });
 
 test('Should not show export full CSV if report is not table', async () => {
@@ -452,7 +456,7 @@ test('Should "export full Excel"', async () => {
   await userEvent.hover(screen.getByText('Download'));
   await userEvent.click(await screen.findByText('Export to full Excel'));
   expect(props.exportFullXLSX).toHaveBeenCalledTimes(1);
-  expect(props.exportFullXLSX).toHaveBeenCalledWith(371, undefined);
+  expect(props.exportFullXLSX).toHaveBeenCalledWith(371, undefined, true);
 });
 
 test('Should "export full Excel" for ag-grid table', async () => {
@@ -466,7 +470,7 @@ test('Should "export full Excel" for ag-grid table', async () => {
   await userEvent.hover(screen.getByText('Download'));
   await userEvent.click(await screen.findByText('Export to full Excel'));
   expect(props.exportFullXLSX).toHaveBeenCalledTimes(1);
-  expect(props.exportFullXLSX).toHaveBeenCalledWith(371, undefined);
+  expect(props.exportFullXLSX).toHaveBeenCalledWith(371, undefined, true);
 });
 
 test('Should not show export full Excel if report is not table', async () => {
@@ -1192,6 +1196,7 @@ test('Clicking "Export as PDF" calls downloadAsPdf and logEvent', async () => {
     props.addWarningToast,
     undefined,
     undefined,
+    [],
   );
   expect(props.logEvent).toHaveBeenCalledWith(
     expect.anything(),
@@ -1220,6 +1225,7 @@ test('Custom download filename is passed to the PDF export', async () => {
     props.addWarningToast,
     undefined,
     'MyChart',
+    [],
   );
 });
 
@@ -1722,4 +1728,16 @@ test('Without granular export controls, can_export_image does not add a Download
 
   expect(screen.getByText('Force refresh')).toBeInTheDocument();
   expect(screen.queryByText('Download')).not.toBeInTheDocument();
+});
+
+test('unticking "Include applied filters" leaves them out of the download', async () => {
+  const props = createProps();
+  renderWrapper(props);
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await userEvent.click(
+    await screen.findByRole('checkbox', { name: /Include applied filters/ }),
+  );
+  await userEvent.click(screen.getByText('Export to Excel'));
+  expect(props.exportXLSX).toHaveBeenCalledWith(371, undefined, false);
 });

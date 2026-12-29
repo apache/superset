@@ -16,7 +16,7 @@
 # under the License.
 import io
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Optional
@@ -478,6 +478,7 @@ def df_to_excel(
     *,
     column_formats: Optional[Mapping[int, tuple[Optional[str], Optional[str]]]] = None,
     data_bars: Optional[Mapping[int, str]] = None,
+    applied_filters: Optional[Sequence[Sequence[Any]]] = None,
     **kwargs: Any,
 ) -> Any:
     """
@@ -492,6 +493,8 @@ def df_to_excel(
            exports do not reload the workbook.
     :param data_bars: optional per data-column data-bar color (``#RRGGBB``),
            keyed the same way as ``column_formats``.
+    :param applied_filters: optional ``(name, value)`` pairs listed on a second
+           sheet, so the data sheet stays a plain table.
     """
     output = io.BytesIO()
 
@@ -520,6 +523,12 @@ def df_to_excel(
                 column_formats,
                 data_bars,
             )
+
+        if applied_filters:
+            # Added last: the formats above target the first sheet.
+            quote_formulas(
+                pd.DataFrame(applied_filters, columns=["Filter", "Value"], dtype=str)
+            ).to_excel(writer, sheet_name="Applied filters", index=False)
 
         # Reset workbook document properties so the exported file does not
         # carry identifying details (authoring info, generation timestamps).

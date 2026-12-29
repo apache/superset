@@ -1195,6 +1195,19 @@ def xlsxwriter_explore_decorations(
     return column_formats, data_bars
 
 
+def _applied_filters(form_data: dict[str, Any]) -> list[list[str]]:
+    """The client-supplied filter summary, keeping only well-formed pairs."""
+    summary = form_data.get("applied_filter_summary")
+    if not isinstance(summary, list):
+        return []
+    return [
+        [str(name), str(value)]
+        for name, value in (
+            pair for pair in summary if isinstance(pair, list) and len(pair) == 2
+        )
+    ]
+
+
 def write_explore_xlsx(
     df: pd.DataFrame,
     form_data: dict[str, Any],
@@ -1224,6 +1237,7 @@ def write_explore_xlsx(
         number_format=number_format,
         column_formats=column_formats,
         data_bars=data_bars,
+        applied_filters=_applied_filters(form_data),
         **dict(export_kwargs),
     )
     if decorations is not None:

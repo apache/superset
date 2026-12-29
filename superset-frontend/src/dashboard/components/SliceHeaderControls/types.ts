@@ -55,8 +55,16 @@ export interface SliceHeaderControlsProps {
   exportCSV?: (sliceId: number, filename?: string) => void;
   exportPivotCSV?: (sliceId: number, filename?: string) => void;
   exportFullCSV?: (sliceId: number, filename?: string) => void;
-  exportXLSX?: (sliceId: number, filename?: string) => void;
-  exportFullXLSX?: (sliceId: number, filename?: string) => void;
+  exportXLSX?: (
+    sliceId: number,
+    filename?: string,
+    includeFilters?: boolean,
+  ) => void;
+  exportFullXLSX?: (
+    sliceId: number,
+    filename?: string,
+    includeFilters?: boolean,
+  ) => void;
   handleToggleFullSize: () => void;
 
   addDangerToast: (message: string) => void;

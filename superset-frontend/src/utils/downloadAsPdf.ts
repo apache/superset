@@ -318,6 +318,7 @@ export async function renderElementToPdf(
  *   export while charts are being forced into view.
  * @param fileStem file name to use as-is (".pdf" is appended) instead of the
  *   name generated from `description` and the date.
+ * @param subtitles lines printed under the title of a table chart's PDF.
  * @returns event handler
  */
 export default function downloadAsPdf(
@@ -327,6 +328,7 @@ export default function downloadAsPdf(
   addWarningToast?: (message: string) => void,
   addInfoToast?: (message: string) => void,
   fileStem?: string,
+  subtitles?: string[],
 ) {
   return async (event: SyntheticEvent) => {
     const elementToPrint = isExactSelector
@@ -357,11 +359,10 @@ export default function downloadAsPdf(
       elementToPrint as HTMLElement,
       description,
     );
-    if (tableExport && canDrawInPdf(tableExport.table)) {
+    const table = tableExport && { ...tableExport.table, subtitles };
+    if (tableExport && table && canDrawInPdf(table)) {
       try {
-        const { doc, shownRows, shownColumns } = buildTablePdf(
-          tableExport.table,
-        );
+        const { doc, shownRows, shownColumns } = buildTablePdf(table);
         doc.save(filename);
         const warning = truncationWarning(
           shownRows < tableExport.totalRows
