@@ -1365,8 +1365,10 @@ redis:
     ## it through to Superset's cache and Celery broker connections. Point this
     ## at your own Secret to take full ownership of the Redis password.
     existingSecret: '{{ include "superset.redis.authSecretName" . }}'
-    ## Name of the key containing the secret.
-    existingSecretKey: ""
+    ## Key of the password inside existingSecret (default: redis-password).
+    ## Also used for the chart-managed Secret; when changing it on an existing
+    ## release, set password below as well.
+    existingSecretPasswordKey: ""
     ## Redis password. With the chart-managed existingSecret above, a value
     ## here is copied into that Secret (cache.password takes precedence);
     ## empty means generate one. Ignored when existingSecret points elsewhere.

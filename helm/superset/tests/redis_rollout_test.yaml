@@ -1,0 +1,66 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Pins the checksum with auth disabled and with one password, then requires a
+# different value after each change. If the Redis env entries change, update the
+# pinned values. The backend overrides keep the password out of
+# superset_config.py, so its checksum cannot stand in for this one.
+suite: pods roll on Redis setting changes
+templates:
+  - deployment.yaml
+  - deployment-worker.yaml
+  - deployment-beat.yaml
+  - deployment-flower.yaml
+  - deployment-mcp.yaml
+  - deployment-ws.yaml
+release:
+  name: my-superset
+  namespace: default
+set:
+  supersetCeleryBeat.enabled: true
+  supersetCeleryFlower.enabled: true
+  supersetMcp.enabled: true
+  supersetWebsockets.enabled: true
+  config.resultsBackend: custom_backend
+  config.GLOBAL_ASYNC_QUERIES_CACHE_BACKEND.CACHE_TYPE: NullCache
+  config.GLOBAL_ASYNC_QUERIES_RESULTS_BACKEND.backend: custom
+tests:
+  - it: checksum with Redis auth disabled
+    set:
+      redis.auth.enabled: false
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/redis"]
+          value: &authDisabled d062f0b501dcbf55e6fb348b27f30a03dbccafbbe38c78a4fe7d72ff75c163a5
+  - it: checksum changes when Redis auth is enabled
+    set:
+      redis.auth.password: pw-a
+    asserts:
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/redis"]
+          value: *authDisabled
+      - equal:
+          path: spec.template.metadata.annotations["checksum/redis"]
+          value: &passwordA 7f9167a90d09a5cfddd3e380c8c63366410247ff57ff488405bb55627581d51f
+  - it: checksum changes when the Redis password changes
+    set:
+      redis.auth.password: pw-b
+    asserts:
+      - exists:
+          path: spec.template.metadata.annotations["checksum/redis"]
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/redis"]
+          value: *passwordA

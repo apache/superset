@@ -46,8 +46,13 @@ connections automatically. No action is needed for the default setup.
   your externally managed env Secret. Set `cache.password` (and `REDIS_PASSWORD`
   in that Secret) or point `redis.auth.existingSecret` at a Secret you manage.
 - To manage the Secret entirely yourself, point `redis.auth.existingSecret` at
-  your own Secret (key `redis-password`) and set `cache.password` so Superset
+  your own Secret (key `redis-password`, or the one named by
+  `redis.auth.existingSecretPasswordKey`) and set `cache.password` so Superset
   can authenticate.
+- To rename the key in the managed Secret on an existing release, set
+  `redis.auth.password` together with `redis.auth.existingSecretPasswordKey`.
+  Without it the Redis subchart looks up the new key in the stored Secret and
+  the upgrade fails to render.
 - A bring-your-own Redis (`redis.enabled: false`) is unaffected; configure
   `cache.password` / `cache.user` as before.
 
@@ -61,7 +66,8 @@ connections automatically. No action is needed for the default setup.
 > **Changing the password later:** the Redis pods read the managed Secret only
 > at startup and their pod spec does not change with it. After changing
 > `cache.password` on an existing release, restart Redis as well, e.g.
-> `kubectl rollout restart statefulset/<release>-redis-master`.
+> `kubectl rollout restart statefulset/<release>-redis-master`. The Superset
+> pods, including the WebSocket server, roll on their own.
 
 ### 2. Pods run as a non-root user by default (breaking for some bootstrap scripts)
 

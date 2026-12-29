@@ -188,6 +188,14 @@ Derived from the release name so both this chart and the Redis subchart
 {{- end -}}
 
 {{/*
+Key of the password inside the managed Secret. Mirrors the Redis subchart's
+redis.secretPasswordKey, which is the key its pods read.
+*/}}
+{{- define "superset.redis.authSecretKey" -}}
+{{- default "redis-password" .Values.redis.auth.existingSecretPasswordKey -}}
+{{- end -}}
+
+{{/*
 Whether this chart manages the bundled Redis password automatically.
 True when the bundled Redis is deployed with auth on and
 redis.auth.existingSecret still points at the chart-managed Secret. This
@@ -212,10 +220,11 @@ Argo CD) generate a new value on every render, so set cache.password there.
 {{- define "superset.redis.managedPassword" -}}
 {{- if not (hasKey $ "_supersetRedisPassword") -}}
 {{- $secretName := include "superset.redis.authSecretName" . -}}
+{{- $secretKey := include "superset.redis.authSecretKey" . -}}
 {{- $existing := lookup "v1" "Secret" .Release.Namespace $secretName -}}
 {{- $pw := "" -}}
-{{- if and $existing $existing.data (index $existing.data "redis-password") -}}
-{{- $pw = index $existing.data "redis-password" | b64dec -}}
+{{- if and $existing $existing.data (index $existing.data $secretKey) -}}
+{{- $pw = index $existing.data $secretKey | b64dec -}}
 {{- else -}}
 {{- $pw = randAlphaNum 40 -}}
 {{- end -}}
@@ -237,7 +246,11 @@ redis.auth.password, the stored Secret value, or a generated one.
 {{- if $explicit -}}
 {{- $explicit -}}
 {{- else if include "superset.redis.manageAuth" . -}}
-{{- coalesce .Values.redis.auth.password (include "superset.redis.managedPassword" .) -}}
+{{- if .Values.redis.auth.password -}}
+{{- .Values.redis.auth.password -}}
+{{- else -}}
+{{- include "superset.redis.managedPassword" . -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -262,6 +275,28 @@ redis.auth.password, the stored Secret value, or a generated one.
 {{- define "superset.redis.proto" -}}
 {{- $conn := include "_superset.legacyConn" . | fromJson -}}
 {{- if .Values.cache.driver }}{{ .Values.cache.driver }}{{- else if index $conn "redis_driver" }}{{ index $conn "redis_driver" }}{{- else if .Values.cache.ssl.enabled }}rediss{{- else }}redis{{- end -}}
+{{- end -}}
+
+{{/*
+Redis entries of the env Secret; empty when cache.enabled is false. Also hashed
+into the pod templates, because pods read them through envFrom only at startup.
+*/}}
+{{- define "superset.redis.env" -}}
+{{- if .Values.cache.enabled -}}
+REDIS_HOST: {{ include "superset.redis.host" . | quote }}
+REDIS_PORT: {{ include "superset.redis.port" . | quote }}
+REDIS_USER: {{ include "superset.redis.user" . | quote }}
+{{- $redisPassword := include "superset.redis.password" . }}
+{{- if $redisPassword }}
+REDIS_PASSWORD: {{ $redisPassword | quote }}
+{{- end }}
+REDIS_DB: {{ include "superset.redis.cacheDb" . | quote }}
+REDIS_CELERY_DB: {{ include "superset.redis.celeryDb" . | quote }}
+REDIS_PROTO: {{ include "superset.redis.proto" . | quote }}
+{{- if .Values.cache.driver }}
+REDIS_DRIVER: {{ .Values.cache.driver | quote }}
+{{- end }}
+{{- end -}}
 {{- end -}}
 
 {{- define "superset.config" }}

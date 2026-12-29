@@ -22,6 +22,7 @@ Skipped when the Redis subchart renders its own NetworkPolicy
 */}}
 {{- if and .Values.redis.enabled (.Values.networkPolicies).enabled (not (.Values.redis.networkPolicy).enabled) }}
 {{- $redisLabels := dict "app.kubernetes.io/name" (default "redis" .Values.redis.nameOverride) "app.kubernetes.io/instance" .Release.Name }}
+{{- $masterPort := ((.Values.redis.master).containerPorts).redis | default 6379 }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -48,9 +49,9 @@ spec:
       ports:
         # NetworkPolicy matches the destination pod port, not the Service port.
         - protocol: TCP
-          port: {{ (((.Values.redis.master).containerPorts).redis) | default 6379 }}
+          port: {{ $masterPort }}
         {{- $replicaPort := ((.Values.redis.replica).containerPorts).redis | default 6379 }}
-        {{- if and (eq (.Values.redis.architecture | default "") "replication") (ne (int $replicaPort) (int ((((.Values.redis.master).containerPorts).redis) | default 6379))) }}
+        {{- if and (eq (.Values.redis.architecture | default "") "replication") (ne (int $replicaPort) (int $masterPort)) }}
         - protocol: TCP
           port: {{ $replicaPort }}
         {{- end }}
