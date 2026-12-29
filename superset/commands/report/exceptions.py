@@ -231,6 +231,10 @@ class ReportScheduleDeleteFailedError(CommandException):
     message = _("Report Schedule delete failed.")
 
 
+class ReportScheduleDuplicateFailedError(CommandException):
+    message = _("Report Schedule duplicate failed.")
+
+
 class PruneReportScheduleLogFailedError(CommandException):
     message = _("Report Schedule log prune failed.")
 

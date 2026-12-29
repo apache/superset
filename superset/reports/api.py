@@ -37,12 +37,14 @@ from superset.commands.dashboard.exceptions import (
 )
 from superset.commands.report.create import CreateReportScheduleCommand
 from superset.commands.report.delete import DeleteReportScheduleCommand
+from superset.commands.report.duplicate import DuplicateReportScheduleCommand
 from superset.commands.report.exceptions import (
     ReportConfigConflictError,
     ReportConfigUpdateFailedError,
     ReportScheduleCeleryNotConfiguredError,
     ReportScheduleCreateFailedError,
     ReportScheduleDeleteFailedError,
+    ReportScheduleDuplicateFailedError,
     ReportScheduleExecuteNowFailedError,
     ReportScheduleForbiddenError,
     ReportScheduleInvalidError,
@@ -127,6 +129,7 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
         "slack_channels",  # not using RouteMethod since locally defined
         "subscribe",
         "execute",  # not using RouteMethod since locally defined
+        "duplicate",  # not using RouteMethod since locally defined
         "get_configuration",
         "put_configuration",
         "rendered_charts",
@@ -138,6 +141,7 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
         "teams_destinations": "read",
         "rendered_charts": "read",
         "put_configuration": "write",
+        "duplicate": "write",
     }
     resource_name = "report"
     allow_browser_login = True
@@ -1068,6 +1072,85 @@ class ReportScheduleRestApi(BaseSupersetModelRestApi):
             # Transient listing failures (rate limits, transport errors) mean
             # Slack is unavailable, so keep ERROR to preserve an actionable signal.
             logger.error("Error fetching slack channels %s", str(ex))
+            return self.response_422(message=str(ex))
+
+    @expose("/<int:pk>/duplicate", methods=("POST",))
+    @protect()
+    @safe
+    @permission_name("write")
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.duplicate",
+        log_to_statsd=False,
+    )
+    def duplicate(self, pk: int) -> Response:
+        """Duplicate a report schedule.
+        ---
+        post:
+          summary: Duplicate a report schedule
+          description: >-
+            Creates an inactive copy of the schedule with the same
+            configuration, recipients and editors. Only a user who can
+            edit the original may duplicate it.
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: pk
+            description: The report schedule pk
+          responses:
+            201:
+              description: Report schedule duplicated
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      id:
+                        type: number
+                      result:
+                        type: object
+                        properties:
+                          id:
+                            type: number
+                          name:
+                            type: string
+                          type:
+                            type: string
+                          active:
+                            type: boolean
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        try:
+            duplicate = DuplicateReportScheduleCommand(pk).run()
+            return self.response(
+                201,
+                id=duplicate.id,
+                result={
+                    "id": duplicate.id,
+                    "name": duplicate.name,
+                    "type": duplicate.type,
+                    "active": duplicate.active,
+                },
+            )
+        except ReportScheduleNotFoundError:
+            return self.response_404()
+        except ReportScheduleForbiddenError:
+            return self.response_403()
+        except ReportScheduleDuplicateFailedError as ex:
+            logger.error(
+                "Error duplicating report schedule %s: %s",
+                self.__class__.__name__,
+                str(ex),
+                exc_info=True,
+            )
             return self.response_422(message=str(ex))
 
     @expose("/<int:pk>/execute", methods=("POST",))
