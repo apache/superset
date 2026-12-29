@@ -186,7 +186,10 @@ function resolvedBody(branch, hasMigrations) {
 }
 
 const isBot = comment => comment.user && comment.user.login === BOT_LOGIN;
-const isOurs = comment => isBot(comment) && comment.body.includes(MARKER);
+// This workflow's own comments: written by the bot account, with the marker
+// as the first thing in the body. A comment that only quotes the marker
+// further down is not one of them, whoever wrote it.
+const isOurs = comment => isBot(comment) && comment.body.startsWith(MARKER);
 // Comments the earlier version of this workflow posted, without a marker.
 const isLegacy = comment =>
   isBot(comment) && !comment.body.includes(MARKER) &&
@@ -247,9 +250,34 @@ async function warnedPulls({ github, context, core }, branch) {
   }
 }
 
+// Deletes this workflow's own comments in `ours`, except `keep`. Every one
+// is tried, so a delete that fails does not stop the others; a comment that
+// is already gone (404) counts as deleted. Any other failure is thrown once
+// all were tried, so the PR is reported as an error, and the next run finds
+// the comment again and retries.
+async function deleteOthers({ github, context }, ours, keep) {
+  const failed = [];
+  for (const comment of ours) {
+    if (keep && comment.id === keep.id) continue;
+    try {
+      await github.rest.issues.deleteComment({
+        ...context.repo,
+        comment_id: comment.id,
+      });
+    } catch (error) {
+      if (error.status !== 404) failed.push(`${comment.id} (${error.message})`);
+    }
+  }
+  if (failed.length) {
+    throw new Error(`could not delete comment ${failed.join(', ')}`);
+  }
+}
+
 // `conflicts` is empty when the PR has none, or adds no migrations at all
-// (`hasMigrations` false): then the only possible write is marking this
-// workflow's own unresolved comment as resolved.
+// (`hasMigrations` false): then the only possible writes are marking this
+// workflow's own unresolved comment as resolved and deleting its older
+// ones. On every path the newest of this workflow's comments is the one
+// kept, and older ones a previous run failed to delete are deleted.
 async function notify(
   { github, context, core },
   pull,
@@ -274,6 +302,7 @@ async function notify(
         body: resolvedBody(branch, hasMigrations),
       });
     }
+    await deleteOthers({ github, context }, ours, current);
     return 'clear';
   }
 
@@ -281,6 +310,7 @@ async function notify(
   const body = conflictBody(pull, branch, conflicts);
   if (current && reportedKey(current) === key) {
     core.info(`PR #${pull.number}: conflict already reported`);
+    await deleteOthers({ github, context }, ours, current);
     return 'reported';
   }
   const legacy = comments.filter(isLegacy);
@@ -297,16 +327,14 @@ async function notify(
     return 'adopted';
   }
   // A new comment rather than an edit, so the author is notified. The
-  // comment it replaces is deleted, leaving one per PR.
+  // comments it replaces are deleted, leaving one per PR.
   core.info(`PR #${pull.number}: new conflict ${key}`);
   await github.rest.issues.createComment({
     ...context.repo,
     issue_number: pull.number,
     body,
   });
-  for (const old of ours) {
-    await github.rest.issues.deleteComment({ ...context.repo, comment_id: old.id });
-  }
+  await deleteOthers({ github, context }, ours);
   return 'notified';
 }
 

@@ -68,13 +68,20 @@ function branchTree(extra = {}) {
 
 // `pulls` maps a PR number to { files: [{ filename, status, content }],
 // comments: [...] }; `failContent` lists PR numbers whose reads throw, and
-// `failSearch` makes the search for warned PRs throw. The search returns the
+// `failSearch` makes the search for warned PRs throw. `failDelete` maps a
+// comment id to the HTTP status its delete fails with. The search returns the
 // PRs with a comment containing the query's quoted phrase, as GitHub's does.
-function fakeGithub(pulls, { failContent = [], failSearch = false } = {}) {
+function fakeGithub(
+  pulls,
+  { failContent = [], failSearch = false, failDelete = {} } = {},
+) {
   const calls = {
     created: [],
     updated: [],
+    // Deletes that went through, and every delete that was tried.
     deleted: [],
+    deleteAttempts: [],
+    warnings: [],
     contentReads: 0,
     commentLists: [],
     searches: [],
@@ -118,6 +125,12 @@ function fakeGithub(pulls, { failContent = [], failSearch = false } = {}) {
         calls.updated.push({ comment_id, body });
       },
       deleteComment: async ({ comment_id }) => {
+        calls.deleteAttempts.push(comment_id);
+        if (failDelete[comment_id]) {
+          throw Object.assign(new Error('delete failed'), {
+            status: failDelete[comment_id],
+          });
+        }
         calls.deleted.push(comment_id);
       },
     },
@@ -166,7 +179,11 @@ const botComment = (id, body) => ({
 
 async function run(pulls, options, extra) {
   const { github, calls } = fakeGithub(pulls, options);
-  const results = await check({ github, context, core }, branchTree(extra));
+  const warning = message => calls.warnings.push(message);
+  const results = await check(
+    { github, context, core: { ...core, warning } },
+    branchTree(extra),
+  );
   return { calls, results };
 }
 
@@ -249,6 +266,137 @@ test('a new conflict replaces the old comment with one new comment', async () =>
   assert.deepEqual(calls.deleted, [5]);
   assert.deepEqual(calls.updated, []);
   assert.deepEqual(results, { 100: 'notified' });
+});
+
+test('a replaced comment whose delete failed is deleted by the next run', async () => {
+  // Reported against ccc; another migration then lands on bbb as well.
+  const first = await run({ 100: { files: [added('ddd', 'bbb')] } });
+  const oldest = botComment(5, first.calls.created[0].body);
+  const old = botComment(6, first.calls.created[0].body);
+  const pull = comments => ({ 100: { files: [added('ddd', 'bbb')], comments } });
+  const sibling = { '2026-01-04_00-00_fff_sibling.py': script('fff', 'bbb') };
+
+  const second = await run(pull([oldest, old]), { failDelete: { 5: 500 } }, sibling);
+  assert.equal(second.calls.created.length, 1);
+  // The failed delete does not stop the next one, and the PR is not
+  // counted as done.
+  assert.deepEqual(second.calls.deleteAttempts, [5, 6]);
+  assert.deepEqual(second.calls.deleted, [6]);
+  assert.deepEqual(second.results, { 100: 'error' });
+  assert.equal(second.calls.warnings.length, 1);
+  assert.match(second.calls.warnings[0], /PR #100: .*comment 5/);
+
+  // The next run finds the conflict reported by the newest comment and
+  // deletes the one left behind.
+  const replacement = botComment(1000, second.calls.created[0].body);
+  const third = await run(pull([oldest, replacement]), {}, sibling);
+  assert.deepEqual(third.calls.created, []);
+  assert.deepEqual(third.calls.updated, []);
+  assert.deepEqual(third.calls.deleted, [5]);
+  assert.deepEqual(third.results, { 100: 'reported' });
+
+  // While the delete keeps failing, nothing is posted again and the PR
+  // stays an error.
+  const stuck = await run(
+    pull([oldest, replacement]),
+    { failDelete: { 5: 403 } },
+    sibling,
+  );
+  assert.deepEqual(stuck.calls.created, []);
+  assert.deepEqual(stuck.calls.deleted, []);
+  assert.deepEqual(stuck.results, { 100: 'error' });
+});
+
+test('a comment left behind is deleted when the conflict is resolved', async () => {
+  const first = await run({ 100: { files: [added('ddd', 'bbb')] } });
+  const warning = first.calls.created[0].body;
+  const comments = [botComment(5, warning), botComment(1000, warning)];
+
+  // Re-pointed at the head: the newest comment is edited, the older deleted.
+  const repointed = await run({
+    100: { files: [added('ddd', 'ccc')], comments },
+  });
+  assert.deepEqual(repointed.calls.created, []);
+  assert.deepEqual(repointed.calls.updated.map(u => u.comment_id), [1000]);
+  assert.match(repointed.calls.updated[0].body, /conflict resolved/);
+  assert.deepEqual(repointed.calls.deleted, [5]);
+  assert.deepEqual(repointed.results, { 100: 'clear' });
+
+  // The same for a PR that dropped its migrations.
+  const dropped = await run({ 100: { files: [], comments } });
+  assert.deepEqual(dropped.calls.updated.map(u => u.comment_id), [1000]);
+  assert.deepEqual(dropped.calls.deleted, [5]);
+  assert.deepEqual(dropped.results, { 100: 'clear' });
+
+  // A delete that fails here leaves the edit in place and the PR an error.
+  const failed = await run(
+    { 100: { files: [], comments } },
+    { failDelete: { 5: 500 } },
+  );
+  assert.deepEqual(failed.calls.updated.map(u => u.comment_id), [1000]);
+  assert.deepEqual(failed.calls.deleted, []);
+  assert.deepEqual(failed.results, { 100: 'error' });
+
+  // The next run finds the PR through the old warning, with the newest
+  // comment already resolved, and deletes the old one without another edit.
+  const resolved = botComment(1000, failed.calls.updated[0].body);
+  const retried = await run({
+    100: { files: [], comments: [botComment(5, warning), resolved] },
+  });
+  assert.deepEqual(retried.calls.commentLists, [100]);
+  assert.deepEqual(retried.calls.updated, []);
+  assert.deepEqual(retried.calls.deleted, [5]);
+  assert.deepEqual(retried.results, { 100: 'clear' });
+});
+
+test('a comment that is already gone counts as deleted', async () => {
+  const first = await run({ 100: { files: [added('ddd', 'bbb')] } });
+  const warning = first.calls.created[0].body;
+  const { calls, results } = await run(
+    {
+      100: {
+        files: [added('ddd', 'bbb')],
+        comments: [botComment(5, warning), botComment(1000, warning)],
+      },
+    },
+    { failDelete: { 5: 404 } },
+  );
+  assert.deepEqual(calls.deleteAttempts, [5]);
+  assert.deepEqual(calls.warnings, []);
+  assert.deepEqual(results, { 100: 'reported' });
+});
+
+test('cleanup deletes only the workflow\'s own marked comments', async () => {
+  const first = await run({ 100: { files: [added('ddd', 'bbb')] } });
+  const warning = first.calls.created[0].body;
+  const comments = [
+    botComment(3, LEGACY_BODY),
+    botComment(5, warning),
+    botComment(1000, warning),
+    // A person's copy of the whole comment, and a comment by the bot account
+    // from another workflow that quotes it: newer than the workflow's own,
+    // and neither is taken for it.
+    { id: 1001, body: warning, user: { login: 'someone' } },
+    botComment(1002, `Quoting the check:\n\n${warning}`),
+  ];
+
+  const reported = await run({ 100: { files: [added('ddd', 'bbb')], comments } });
+  assert.deepEqual(reported.calls.deleteAttempts, [5]);
+  assert.deepEqual(reported.calls.updated, []);
+  assert.deepEqual(reported.results, { 100: 'reported' });
+
+  const cleared = await run({ 100: { files: [added('ddd', 'ccc')], comments } });
+  assert.deepEqual(cleared.calls.deleteAttempts, [5]);
+  assert.deepEqual(cleared.calls.updated.map(u => u.comment_id), [1000]);
+
+  const replaced = await run(
+    { 100: { files: [added('ddd', 'bbb')], comments } },
+    {},
+    { '2026-01-04_00-00_fff_sibling.py': script('fff', 'bbb') },
+  );
+  assert.equal(replaced.calls.created.length, 1);
+  assert.deepEqual(replaced.calls.deleteAttempts, [5, 1000]);
+  assert.deepEqual(replaced.calls.updated, []);
 });
 
 test('a conflict the earlier workflow already warned about takes over its newest comment', async () => {
