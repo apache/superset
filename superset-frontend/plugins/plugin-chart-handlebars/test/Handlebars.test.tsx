@@ -17,6 +17,7 @@
  * under the License.
  */
 import { render, screen } from '@superset-ui/core/spec';
+import HandlebarsRuntime from 'handlebars';
 import Handlebars from '../src/Handlebars';
 import { HandlebarsProps } from '../src/types';
 
@@ -191,4 +192,39 @@ test('renders no style block when no CSS is configured', async () => {
   expect(await screen.findByText('Cell')).toBeInTheDocument();
 
   expect(container.querySelector('style')).toBeNull();
+});
+
+test('explains the failure when the Content Security Policy blocks template rendering', async () => {
+  // Handlebars compiles lazily: `compile()` returns a wrapper, and the first
+  // call to it generates the template function with `new Function`. Under a
+  // script-src without 'unsafe-eval' the browser throws an EvalError there.
+  // jsdom enforces no CSP, so the test raises what the browser would.
+  const browserMessage =
+    "Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script";
+  const compile = jest
+    .spyOn(HandlebarsRuntime, 'compile')
+    .mockImplementation(() => () => {
+      throw new EvalError(browserMessage);
+    });
+
+  try {
+    const { container } = renderChart({ handlebarsTemplate: TABLE_TEMPLATE });
+
+    expect(
+      await screen.findByText(
+        /Content Security Policy blocks the code Handlebars generates from templates/,
+      ),
+    ).toBeInTheDocument();
+    expect(chartText(container)).toContain("'unsafe-eval' in script-src");
+    expect(chartText(container)).not.toContain(browserMessage);
+  } finally {
+    compile.mockRestore();
+  }
+});
+
+test('shows the original message for other template errors', async () => {
+  const { container } = renderChart({ handlebarsTemplate: '{{#if}}' });
+
+  expect(await screen.findByText(/Parse error/)).toBeInTheDocument();
+  expect(chartText(container)).not.toContain('Content Security Policy');
 });

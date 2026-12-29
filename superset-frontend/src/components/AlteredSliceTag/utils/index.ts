@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { ExpressionTypes } from 'src/explore/components/controls/FilterControl/types';
 import { DiffItemType, DiffType, FilterItemType } from 'src/types/DiffType';
 import { safeStringify } from 'src/utils/safeStringify';
 import { ControlMap, RowType } from '../types';
@@ -48,6 +49,11 @@ export const formatValueHandler = (
 
     return value
       .map((v: FilterItemType): string => {
+        // Custom SQL filters can have a null or leftover subject and operator,
+        // so prefer the expression. Without one, use the simple parts below.
+        if (v.expressionType === ExpressionTypes.Sql && v.sqlExpression)
+          return v.sqlExpression;
+
         const filterVal: FilterItemType['comparator'] =
           v.comparator && v.comparator.constructor === Array
             ? `[${v.comparator.join(', ')}]`
