@@ -95,6 +95,7 @@ DATA_TOOLS = frozenset(
         "query_dataset",
         "get_chart_data",
         "get_dashboard_data",
+        "get_canvas_data",
         "execute_sql",
         "get_table",
     }
@@ -476,7 +477,7 @@ def _row_limit(arguments: dict[str, Any], payload: dict[str, Any]) -> int | None
     if isinstance(payload.get("row_limit"), int):
         return payload["row_limit"]
     request = _request(arguments)
-    for key in ("row_limit", "limit"):
+    for key in ("row_limit", "limit", "max_rows"):
         if isinstance(request.get(key), int):
             return request[key]
     return None
@@ -497,6 +498,18 @@ def _completeness(  # noqa: C901
         for statement in payload.get("statements") or []
     ):
         reasons.append("row_limit")
+    # Canvas marks both per-widget row caps and response-size cuts here.
+    for widget in payload.get("widgets") or []:
+        if not isinstance(widget, dict):
+            continue
+        if widget.get("truncated") is True:
+            reasons.append("rows_not_returned")
+        if widget.get("error"):
+            reasons.append("widget_failed")
+    for key in ("skipped", "unread"):
+        count = payload.get(f"{key}_count")
+        if isinstance(count, int) and count > 0:
+            reasons.append(f"widgets_{key}")
     if payload.get("charts_truncated") is True:
         reasons.append("chart_limit")
     # Chart data keeps non-primary query results outside the top-level alias.

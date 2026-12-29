@@ -1737,7 +1737,10 @@ carries one envelope, `result_status`, also in the result `_meta` key
 ```
 
 `completeness` and `filters` are present for data tools only. Multi-query chart
-classification includes non-primary query rows and known row cuts. Calendar-date
+classification includes non-primary query rows and known row cuts. Canvas data
+classification warns on truncated widget rows, skipped or unread placements, and
+widget query errors. A Canvas result without these signals still has unknown
+source-query completeness, not proven complete coverage. Calendar-date
 filters (`start_date` and `end_date`) count as requested filters even when the
 tool does not report engine enforcement. Failures are also
 flagged `isError: true`. A tool whose output schema forbids extra properties

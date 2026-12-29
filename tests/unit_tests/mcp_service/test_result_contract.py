@@ -740,3 +740,37 @@ def test_empty_result_retains_uncertainty_rules(strict: bool, action: str) -> No
         action,
         ["completeness_unknown", "filters_unverified", "no_rows"],
     )
+
+
+@pytest.mark.parametrize(
+    ("payload", "reason"),
+    [
+        (
+            {"widgets": [{"row_count": 2, "rows": ROWS[:1], "truncated": True}]},
+            "rows_not_returned",
+        ),
+        ({"widgets": [], "skipped_count": 2}, "widgets_skipped"),
+        ({"widgets": [], "unread_count": 1}, "widgets_unread"),
+        ({"widgets": [{"error": "Query failed"}]}, "widget_failed"),
+    ],
+)
+@pytest.mark.parametrize("strict", [False, True])
+def test_canvas_partial_data_warns_reporting_client(
+    payload: dict[str, Any], reason: str, strict: bool
+) -> None:
+    """Known missing Canvas data must not be silently usable for reporting."""
+    envelope = _status(payload, "get_canvas_data", {"max_rows": 1})
+
+    assert envelope["status"] == "partial"
+    assert envelope["completeness"]["status"] == "truncated"
+    assert reason in envelope["completeness"]["reasons"]
+    assert client_action(envelope, strict=strict) == ("warn", [reason])
+
+
+def test_canvas_without_coverage_evidence_remains_unknown() -> None:
+    """Returned widget rows do not establish source-query completeness."""
+    envelope = _status({"widgets": [{"row_count": 2, "rows": ROWS}]}, "get_canvas_data")
+
+    assert envelope["status"] == "success"
+    assert envelope["completeness"]["status"] == "unknown"
+    assert client_action(envelope, strict=True) == ("block", ["completeness_unknown"])
