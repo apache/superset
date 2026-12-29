@@ -24,6 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
+  and MariaDB connections that use the `mariadbconnector` driver
+  (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
+  enforced connection arguments as the `mysqldb` and `mysqlconnector` drivers.
+  A SQLAlchemy URI with `local_infile` in its query string is rejected with
+  `Forbidden query parameter(s)`, including one that is already saved, and a
+  `local_infile` value in `connect_args` is replaced with `0`. Remove the
+  parameter from the URI to keep the connection working.
+
 - Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
   entry for the resolved schema, even when no row-level security rule applies.
   Affected charts are recomputed once after upgrading; subsequent requests reuse
