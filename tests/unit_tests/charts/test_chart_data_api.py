@@ -49,7 +49,12 @@ from superset.common.query_context_factory import QueryContextFactory
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.constants import CACHE_DISABLED_TIMEOUT
-from superset.exceptions import QueryObjectValidationError, SupersetException
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import (
+    QueryObjectValidationError,
+    SupersetException,
+    SupersetSecurityException,
+)
 from superset.jinja_context import ExtraCache
 from superset.models.core import Database
 from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
@@ -1142,7 +1147,9 @@ def test_raw_rows_refused_before_totals_or_async_submission(
             json={"force": forced_async, "async_mode": forced_async},
         ),
         patch.object(api, "_create_query_context_from_form", return_value=context),
-        patch.object(context, "raise_for_access") as access,
+        patch(
+            "superset.common.query_context_processor.security_manager.raise_for_access"
+        ) as access,
         patch.object(api, "_should_run_async", return_value=forced_async),
         patch(
             "superset.common.query_context_processor.QueryContextProcessor"
@@ -1156,7 +1163,7 @@ def test_raw_rows_refused_before_totals_or_async_submission(
 
     assert response.status_code == 400
     assert response.json == {"message": message}
-    access.assert_called_once_with()
+    access.assert_called_once_with(query_context=context)
     totals.assert_not_called()
     submit.assert_not_called()
 
@@ -2849,3 +2856,124 @@ def test_data_logs_async_read_back_marker(
     else:
         assert "async_read_back" not in log_kwargs["records"][0]
         assert "async_read_back" not in log_kwargs["curated_payload"]
+
+
+RAW_ROW_REFUSALS: list[tuple[ChartDataResultType, str]] = [
+    (
+        ChartDataResultType.SAMPLES,
+        "Samples are not available for this datasource type.",
+    ),
+    (
+        ChartDataResultType.DRILL_DETAIL,
+        "Drill to detail is not available for this datasource type.",
+    ),
+]
+
+
+def _semantic_raw_row_context(
+    result_type: ChartDataResultType,
+    per_query: bool = False,
+    **query_kwargs: Any,
+) -> QueryContext:
+    """A semantic view request for raw rows, with extra query arguments."""
+    view: SemanticView = SemanticView()
+    return QueryContext(
+        datasource=view,
+        queries=[
+            QueryObject(
+                datasource=view,
+                columns=["region"],
+                metrics=["count"],
+                result_type=result_type if per_query else None,
+                **query_kwargs,
+            )
+        ],
+        slice_=None,
+        form_data=None,
+        result_type=ChartDataResultType.FULL if per_query else result_type,
+        result_format=ChartDataResultFormat.JSON,
+        cache_values={"queries": [{}]},
+    )
+
+
+@pytest.mark.parametrize("per_query", [False, True])
+@pytest.mark.parametrize(
+    "query_kwargs",
+    [
+        {"extras": {"where": "1 = 1"}},
+        {"extras": {"having": "COUNT(*) > 1"}},
+        {"time_offsets": ["1 year ago"]},
+    ],
+    ids=["where", "having", "time_shift"],
+)
+@pytest.mark.parametrize(("result_type", "message"), RAW_ROW_REFUSALS)
+def test_semantic_raw_rows_refused_before_query_validation(
+    app: SupersetApp,
+    result_type: ChartDataResultType,
+    message: str,
+    query_kwargs: dict[str, Any],
+    per_query: bool,
+) -> None:
+    """The raw-row refusal wins over semantic query validation."""
+    context: QueryContext = _semantic_raw_row_context(
+        result_type, per_query, **query_kwargs
+    )
+    access: MagicMock
+    with (
+        patch(
+            "superset.common.query_context_processor.security_manager.raise_for_access"
+        ) as access,
+        pytest.raises(QueryObjectValidationError) as excinfo,
+    ):
+        ChartDataCommand(context).validate()
+
+    assert excinfo.value.message == message
+    access.assert_called_once_with(query_context=context)
+
+
+@pytest.mark.parametrize(("result_type", "message"), RAW_ROW_REFUSALS)
+def test_semantic_raw_rows_access_refusal_comes_first(
+    app: SupersetApp, result_type: ChartDataResultType, message: str
+) -> None:
+    """A caller without access gets the access refusal, not the raw-row one."""
+    context: QueryContext = _semantic_raw_row_context(
+        result_type, extras={"where": "1 = 1"}
+    )
+    denied: SupersetSecurityException = SupersetSecurityException(
+        SupersetError(
+            message="denied",
+            error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            level=ErrorLevel.WARNING,
+        )
+    )
+    with (
+        patch(
+            "superset.common.query_context_processor.security_manager.raise_for_access",
+            side_effect=denied,
+        ),
+        patch(
+            "superset.common.query_context_processor.validate_raw_row_support"
+        ) as capability,
+        pytest.raises(SupersetSecurityException) as excinfo,
+    ):
+        ChartDataCommand(context).validate()
+
+    assert excinfo.value is denied
+    capability.assert_not_called()
+
+
+def test_semantic_aggregate_query_keeps_query_validation(app: SupersetApp) -> None:
+    """A request for aggregates still gets the query validation refusal."""
+    context: QueryContext = _semantic_raw_row_context(
+        ChartDataResultType.FULL, extras={"where": "1 = 1"}
+    )
+    with (
+        patch(
+            "superset.common.query_context_processor.security_manager.raise_for_access"
+        ),
+        pytest.raises(QueryObjectValidationError) as excinfo,
+    ):
+        ChartDataCommand(context).validate()
+
+    assert "Samples" not in excinfo.value.message
+    assert "Drill to detail" not in excinfo.value.message
