@@ -416,7 +416,14 @@ def _filter_clause(
     )
 
     if is_list:
-        return _in_list_clause(sqla_col, op, value, column.column_name, db_engine_spec)
+        return _in_list_clause(
+            sqla_col,
+            op,
+            value,
+            column.column_name,
+            db_engine_spec,
+            bind_numbers=target_type == GenericDataType.NUMERIC or column_spec is None,
+        )
     if op in (FilterOperator.IS_NULL, FilterOperator.IS_NOT_NULL):
         return db_engine_spec.handle_null_filter(sqla_col, op)
     if op in (FilterOperator.LIKE, FilterOperator.ILIKE):
@@ -443,12 +450,19 @@ def _filter_clause(
 
 
 def _in_list_clause(
-    sqla_col: Any, op: Any, value: Any, name: str, db_engine_spec: Any
+    sqla_col: Any,
+    op: Any,
+    value: Any,
+    name: str,
+    db_engine_spec: Any,
+    *,
+    bind_numbers: bool,
 ) -> Any:
     """IN / NOT IN with the dataset path's NULL handling (``IN (x, NULL)``
     matches NULL rows; ``NOT IN (x)`` without NULL keeps NULL rows)."""
     import sqlalchemy as sa
 
+    from superset.connectors.sqla.partition_mapping import bind_mixed_numbers
     from superset.utils.core import FilterOperator
 
     values = list(value) if isinstance(value, (list, tuple)) else [value]
@@ -458,6 +472,8 @@ def _in_list_clause(
             _SQL_GUIDANCE,
         )
     non_null = [item for item in values if item is not None]
+    if bind_numbers:
+        non_null = bind_mixed_numbers(non_null)
     is_not_in = op == FilterOperator.NOT_IN
     if not non_null:
         condition = sqla_col.is_(None)

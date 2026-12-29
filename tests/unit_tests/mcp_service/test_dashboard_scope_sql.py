@@ -391,6 +391,44 @@ def test_in_list_null_handling(
     ) == [(expected_total,)]
 
 
+@pytest.mark.parametrize("op", ["IN", "NOT IN"])
+@pytest.mark.parametrize(
+    "values,matches",
+    [
+        ([33, 29.02], {"whole", "fraction"}),
+        ([29.02, 33], {"whole", "fraction"}),
+        (["9007199254740993", 29.02], {"large", "fraction"}),
+        ([29.02, "9007199254740993"], {"large", "fraction"}),
+        ([None, 33, 29.02], {"null", "whole", "fraction"}),
+    ],
+)
+def test_mixed_numeric_in_list_preserves_exact_matches(
+    database: Any,
+    warehouse: sa.engine.Engine,
+    op: str,
+    values: list[Any],
+    matches: set[str],
+) -> None:
+    """Select row labels so a rounded or truncated value matches a visible neighbor."""
+    with warehouse.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO refunds (client, amount) VALUES "
+            "('whole', 33), ('fraction', 29.02), ('truncated', 29), "
+            "('large', 9007199254740993), ('neighbor', 9007199254740992), "
+            "('null', NULL)"
+        )
+
+    constraints = DashboardConstraints(
+        ({"col": "amount", "op": op, "val": values},), None, None
+    )
+    sql = "SELECT client FROM refunds"
+    expected = matches
+    if op == "NOT IN":
+        expected = {row[0] for row in run(warehouse, sql)} - matches
+    filtered = scoped(database, sql, constraints)
+    assert {row[0] for row in run(warehouse, filtered)} == expected
+
+
 def test_not_in_null_check_uses_the_engine_spec_hook() -> None:
     """
     The NULL check that keeps NULL rows for ``NOT IN`` goes through the engine
@@ -403,7 +441,12 @@ def test_not_in_null_check_uses_the_engine_spec_hook() -> None:
 
     def render(spec: Any) -> str:
         clause = _in_list_clause(
-            sa.column("client"), FilterOperator.NOT_IN, ["A"], "client", spec
+            sa.column("client"),
+            FilterOperator.NOT_IN,
+            ["A"],
+            "client",
+            spec,
+            bind_numbers=False,
         )
         return str(clause.compile(compile_kwargs={"literal_binds": True}))
 
