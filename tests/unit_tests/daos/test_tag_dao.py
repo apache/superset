@@ -217,6 +217,33 @@ def test_delete_tagged_object_missing_association_raises_no_result_found(
     )
 
 
+def test_delete_tagged_object_preserves_spaces_in_tag_name(session: Session) -> None:
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType, Tag, TaggedObject, TagType
+
+    Tag.metadata.create_all(session.get_bind())
+    padded = Tag(name=" legacy ", type=TagType.custom)
+    unpadded = Tag(name="legacy", type=TagType.custom)
+    session.add_all([padded, unpadded])
+    session.flush()
+    associations = [
+        TaggedObject(tag_id=tag.id, object_id=1, object_type=ObjectType.dashboard)
+        for tag in [padded, unpadded]
+    ]
+    session.add_all(associations)
+    session.flush()
+
+    TagDAO.delete_tagged_object(ObjectType.dashboard, 1, padded.name)
+    session.flush()
+
+    assert TagDAO.find_tagged_object(ObjectType.dashboard, 1, padded.id) is None
+    assert (
+        TagDAO.find_tagged_object(ObjectType.dashboard, 1, unpadded.id)
+        is associations[1]
+    )
+    assert TagDAO.find_by_name(padded.name) is padded
+
+
 def test_delete_tags_missing_tag_raises_no_result_found(
     session: Session,
 ) -> None:

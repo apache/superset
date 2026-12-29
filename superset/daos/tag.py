@@ -100,19 +100,11 @@ class TagDAO(BaseDAO[Tag]):
         """
         deletes a tagged object by the object_id, object_type, and tag_name
         """
-        tag = TagDAO.find_by_name(tag_name.strip())
+        tag = TagDAO.find_by_name(tag_name)
         if not tag:
             raise NoResultFound(f"Tag with name {tag_name} does not exist.")
 
-        tagged_object = (
-            db.session.query(TaggedObject)
-            .filter(
-                TaggedObject.tag_id == tag.id,
-                TaggedObject.object_type == object_type,
-                TaggedObject.object_id == object_id,
-            )
-            .one_or_none()
-        )
+        tagged_object = TagDAO.find_tagged_object(object_type, object_id, tag.id)
         if tagged_object is None:
             raise NoResultFound(
                 f"Tagged object with object_id: {object_id} "
