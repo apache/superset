@@ -9212,3 +9212,85 @@ def test_get_sqla_query_reads_column_names_at_most_once(
     assert result.rejected_filter_columns == [
         col for col in filter_columns if col == "missing"
     ]
+
+
+def _base_axis_column(time_grain: str | None = "P1M") -> AdhocColumn:
+    column: AdhocColumn = {
+        "sqlExpression": "ds",
+        "label": "ds",
+        "columnType": "BASE_AXIS",
+    }
+    if time_grain is not None:
+        column["timeGrain"] = time_grain
+    return column
+
+
+def _get_time_grain(columns: list[Any], extras: dict[str, Any] | None = None) -> Any:
+    from superset.common.query_object import QueryObject
+    from superset.models.helpers import ExploreMixin
+
+    query_object = QueryObject(
+        datasource=MagicMock(),
+        columns=columns,
+        metrics=[],
+        extras=extras or {},
+    )
+    return ExploreMixin.get_time_grain(query_object)
+
+
+@pytest.mark.parametrize(
+    "columns,extras,expected",
+    [
+        # BASE_AXIS first: the order the old implementation assumed.
+        ([_base_axis_column()], {}, "P1M"),
+        # BASE_AXIS after an adhoc column: the grain must still be found.
+        (
+            [
+                {"sqlExpression": "region", "label": "region"},
+                _base_axis_column(),
+            ],
+            {},
+            "P1M",
+        ),
+        # BASE_AXIS after a plain column name.
+        (["region", _base_axis_column()], {}, "P1M"),
+        # A non-axis adhoc column's stray timeGrain is never applied in SQL
+        # (adhoc_column_to_sqla only honours grain on BASE_AXIS), so it must
+        # not win over the axis grain.
+        (
+            [
+                {
+                    "sqlExpression": "region",
+                    "label": "region",
+                    "timeGrain": "P1D",
+                },
+                _base_axis_column(),
+            ],
+            {},
+            "P1M",
+        ),
+        # Legacy chart: no BASE_AXIS, grain in extras. A leading adhoc
+        # column must not suppress the extras fallback.
+        (
+            [{"sqlExpression": "region", "label": "region"}],
+            {"time_grain_sqla": "P1W"},
+            "P1W",
+        ),
+        # BASE_AXIS without a grain falls back to extras.
+        ([_base_axis_column(None)], {"time_grain_sqla": "P1W"}, "P1W"),
+        # Multiple BASE_AXIS columns: the first grain wins, matching
+        # get_x_axis_label.
+        ([_base_axis_column(), _base_axis_column("P1D")], {}, "P1M"),
+        # An empty grain on the axis does not count as a grain.
+        ([_base_axis_column("")], {"time_grain_sqla": "P1W"}, "P1W"),
+        # No grain anywhere.
+        (["region"], {}, None),
+        ([], {"time_grain_sqla": "P1W"}, "P1W"),
+    ],
+)
+def test_get_time_grain_reads_base_axis_column(
+    columns: list[Any],
+    extras: dict[str, Any],
+    expected: str | None,
+) -> None:
+    assert _get_time_grain(columns, extras) == expected
