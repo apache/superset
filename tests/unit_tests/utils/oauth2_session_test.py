@@ -182,6 +182,7 @@ def test_oauth2_sqlite_outer_transaction_refresh(
     from flask import g
 
     from superset import db
+    from superset.commands.distributed_lock.release import ReleaseDistributedLock
     from superset.key_value.models import KeyValueEntry
 
     engine, token_model = bounded_token_store
@@ -216,6 +217,20 @@ def test_oauth2_sqlite_outer_transaction_refresh(
             "expires_in": 3600,
         }
 
+    release = ReleaseDistributedLock.run
+
+    def release_after_commit(command: ReleaseDistributedLock) -> None:
+        """Observe durable credentials while the real KV lock is still held."""
+        with sessionmaker(bind=engine)() as observer:
+            assert observer.query(KeyValueEntry).count() == 1
+            token = observer.query(token_model).one()
+            assert token.access_token == "new-token"  # noqa: S105
+            assert token.refresh_token == "rotated-token"  # noqa: S105
+        release(command)
+
+    release_spy = mocker.patch.object(
+        ReleaseDistributedLock, "run", autospec=True, side_effect=release_after_commit
+    )
     spec.get_oauth2_fresh_token.side_effect = exchange
     with sessionmaker(bind=engine)() as caller:
         mocker.patch.object(db, "session", caller)
@@ -233,6 +248,7 @@ def test_oauth2_sqlite_outer_transaction_refresh(
                     == "new-token"
                 )
             spec.get_oauth2_fresh_token.assert_called_once()
+            release_spy.assert_called_once()
             commit.assert_not_called()
             rollback.assert_not_called()
             assert pending in caller.new
