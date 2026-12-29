@@ -3571,7 +3571,7 @@ msgstr ""
 msgid "Can make limits stricter, never looser"
 msgstr ""
 
-msgid "Can not disconnect from a proxied quack session."
+msgid "CONNECT and DISCONNECT can not be used in a proxied Quack session."
 msgstr ""
 
 msgid "Can not move top level tab into nested tabs"

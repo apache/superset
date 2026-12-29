@@ -562,24 +562,6 @@ def test_extended_aggregation_func_median_stddev_var_executes() -> None:
             assert result == pytest.approx(expected_value)
 
 
-def test_register_engine_events_disables_backslash_escaping() -> None:
-    """
-    The duckdb dialect inherits ``_backslash_escapes = True`` from the
-    psycopg2 PostgreSQL dialect and never probes a live connection to correct
-    it, so string literals compiled with ``literal_binds`` double every
-    backslash. A filter value like ``name\\email`` then matches zero rows
-    (#38453). DuckDB has no escape character; the flag must be off.
-    """
-    from sqlalchemy import create_engine
-
-    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
-
-    engine = create_engine("duckdb:///:memory:")
-    DuckDBEngineSpec.register_engine_events(engine)
-
-    assert engine.dialect._backslash_escapes is False
-
-
 def test_backslash_filter_value_compiles_verbatim_and_matches() -> None:
     """
     End-to-end: a string filter value containing a backslash compiles to a
@@ -1190,7 +1172,10 @@ def test_disconnect(
     assert response.status_code != 200
     error = response.json["errors"][0]
     assert error["error_type"] == SupersetErrorType.GENERIC_DB_ENGINE_ERROR
-    assert error["message"] == "Can not disconnect from a proxied quack session."
+    assert (
+        error["message"]
+        == "CONNECT and DISCONNECT can not be used in a proxied Quack session."
+    )
 
 
 def test_dml(
@@ -1252,7 +1237,10 @@ def test_allow_dml(
     assert response.status_code != 200
     error = response.json["errors"][0]
     assert error["error_type"] == SupersetErrorType.GENERIC_DB_ENGINE_ERROR
-    assert error["message"] == "Can not disconnect from a proxied quack session."
+    assert (
+        error["message"]
+        == "CONNECT and DISCONNECT can not be used in a proxied Quack session."
+    )
 
 
 @pytest.mark.parametrize(

@@ -4376,7 +4376,7 @@
           },
           {
             "regex_name": "QUACK_SESSION_CHANGE_REGEX",
-            "message_template": "Can not disconnect from a proxied quack session.",
+            "message_template": "CONNECT and DISCONNECT can not be used in a proxied Quack session.",
             "error_type": "GENERIC_DB_ENGINE_ERROR",
             "category": "General",
             "description": "Database engine error",
@@ -4501,7 +4501,7 @@
           },
           {
             "regex_name": "QUACK_SESSION_CHANGE_REGEX",
-            "message_template": "Can not disconnect from a proxied quack session.",
+            "message_template": "CONNECT and DISCONNECT can not be used in a proxied Quack session.",
             "error_type": "GENERIC_DB_ENGINE_ERROR",
             "category": "General",
             "description": "Database engine error",
@@ -6539,7 +6539,7 @@
           },
           {
             "regex_name": "QUACK_SESSION_CHANGE_REGEX",
-            "message_template": "Can not disconnect from a proxied quack session.",
+            "message_template": "CONNECT and DISCONNECT can not be used in a proxied Quack session.",
             "error_type": "GENERIC_DB_ENGINE_ERROR",
             "category": "General",
             "description": "Database engine error",

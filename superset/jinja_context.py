@@ -214,7 +214,7 @@ def _normalize_postgresql_backslash_escapes(dialect: Dialect) -> None:
     Other dialects (for example MySQL/MariaDB, which do treat the backslash
     as an escape character) are left untouched.
     """
-    if dialect.name in {"postgresql"}:
+    if dialect.name == "postgresql":
         dialect._backslash_escapes = False
 
 
