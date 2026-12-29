@@ -723,6 +723,7 @@ const SliceHeaderControls = (
             <ChartResultsPane
               chartId={slice.slice_id}
               queryFormData={props.formData}
+              ownState={props.ownState}
               dataSize={20}
               isVisible
               canDownload={!!props.supersetCanDownload}

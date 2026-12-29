@@ -1682,6 +1682,28 @@ test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/H
   expect(query.extras?.having).toBe('(SUM(revenue)) > 1000');
 });
 
+test.each([
+  ['where', 'agGridComplexWhere'],
+  ['having', 'agGridHavingClause'],
+] as const)(
+  'plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should resolve a label in %s only once when the own state is used again',
+  (clause, ownStateKey) => {
+    const ownState = {
+      [ownStateKey]: 'revenue > 1000',
+      metricSqlExpressions: { revenue: 'SUM(revenue)' },
+    };
+    const build = (currentPage: number) =>
+      buildQuery(
+        { ...basicFormData, server_pagination: true },
+        { ownState: Object.assign(ownState, { currentPage }) },
+      ).queries[0].extras?.[clause];
+
+    expect(build(0)).toBe('(SUM(revenue)) > 1000');
+    expect(build(1)).toBe('(SUM(revenue)) > 1000');
+    expect(ownState[ownStateKey]).toBe('revenue > 1000');
+  },
+);
+
 test('plugin-chart-ag-grid-table buildQuery - label-to-SQL resolution in WHERE/HAVING should resolve adhoc column SQL expressions in WHERE clause', () => {
   const adhocColumn = createAdhocColumn('UPPER(city)', 'City Upper');
 

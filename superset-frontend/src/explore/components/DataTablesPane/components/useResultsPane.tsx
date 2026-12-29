@@ -100,10 +100,10 @@ const isV1QueryResult = (query: QueryData): query is ChartDataResponseResult =>
 
 export const useResultsPane = ({
   isRequest,
-  queryFormData,
+  queryFormData: latestFormData,
   queryForce,
   chartStatus,
-  ownState,
+  ownState: latestOwnState,
   errorMessage,
   setForceQuery,
   isVisible,
@@ -111,6 +111,18 @@ export const useResultsPane = ({
   columnDisplayNames,
   queriesResponse,
 }: ResultsPaneProps): ReactElement[] => {
+  const lastChartData = useRef<
+    (ChartQuery & Pick<ResultsPaneProps, 'queriesResponse'>) | null
+  >(null);
+  // While a query runs, and after it was stopped, the chart still shows the data
+  // of the query before it. The rows have to match that data.
+  const isDataOfLastQuery =
+    chartStatus === 'loading' || chartStatus === 'stopped';
+  const { queryFormData, ownState } =
+    isDataOfLastQuery && lastChartData.current?.queriesResponse
+      ? lastChartData.current
+      : { queryFormData: latestFormData, ownState: latestOwnState };
+
   const metadata = getChartMetadataRegistry().get(
     queryFormData?.viz_type || queryFormData?.vizType,
   );
@@ -129,10 +141,8 @@ export const useResultsPane = ({
   const runningLoad = useRef<{
     id: number;
     formData: typeof queryFormData;
+    rowsQuery: ReturnType<typeof getRowsQuery>;
   } | null>(null);
-  const lastChartData = useRef<
-    (ChartQuery & Pick<ResultsPaneProps, 'queriesResponse'>) | null
-  >(null);
 
   const noOpInputChange = useCallback(() => {}, []);
 
@@ -161,14 +171,6 @@ export const useResultsPane = ({
     }
     return lastFormData.current as typeof formData;
   }, [queryFormData, effectiveRowLimit]);
-
-  const handleRowLimitChange = useCallback(
-    (limit: number) => {
-      setRowLimit(limit);
-      cache.delete(cappedFormData);
-    },
-    [cappedFormData],
-  );
 
   // Whether the chart's current query is forced. This can't be told when its data
   // arrives, because Explore clears `queryForce` after the first request of this
@@ -233,10 +235,10 @@ export const useResultsPane = ({
     const isSuperseded = () => loadId !== latestLoadId.current;
 
     // The chart query and the results query produce identical SQL, so reuse the
-    // chart's data instead of a second request. The chart always ran with a
-    // row_limit >= effectiveRowLimit, so its first `effectiveRowLimit` rows
-    // match what a dedicated results query would return — slice locally to keep
-    // the row-limit dropdown working without a duplicate query. With server
+    // chart's data instead of a second request, and slice it locally to keep the
+    // row-limit dropdown working. The chart's own row_limit is already applied to
+    // this data. Don't apply it again: the second query of a mixed chart has a
+    // limit of its own, and resampling adds rows after the limit. With server
     // pagination the chart holds a single page, so request the rows instead.
     // Tree mode hides that setting, but a saved chart can still have it, and
     // its results query returns a single page too.
@@ -247,10 +249,7 @@ export const useResultsPane = ({
     ) {
       const mapped = queriesResponse.map(q => {
         const result = q as ChartDataResponseResult;
-        const limitedData = ensureIsArray(result.data).slice(
-          0,
-          effectiveRowLimit,
-        );
+        const limitedData = ensureIsArray(result.data).slice(0, rowLimit);
         return {
           colnames: result.colnames,
           collabels: result.collabels,
@@ -283,17 +282,33 @@ export const useResultsPane = ({
 
     // Fallback: fetch from API (legacy charts without queriesResponse)
     const limits = limitsSinceFreshData.current;
-    runningLoad.current = { id: loadId, formData: cappedFormData };
+    const rowsQuery = getRowsQuery({ queryFormData: cappedFormData, ownState });
+    runningLoad.current = { id: loadId, formData: cappedFormData, rowsQuery };
     setIsLoading(true);
     getChartDataRequest({
       formData: cappedFormData,
       force: !!limits && !limits.has(effectiveRowLimit),
       resultFormat: 'json',
       resultType: 'results',
-      ownState,
+      // The grid's own copy of the header filters. The chart's query leaves it
+      // out as well, because the same filters are also in the state as SQL.
+      ownState: omit(ownState, 'agGridFilterModel'),
     })
       .then(({ json }) => {
-        if (isSuperseded()) return;
+        if (isSuperseded()) {
+          // Show these rows until a newer request for the same ones answers.
+          // With an auto-refresh that is faster than the requests, there is
+          // always a newer one, and the pane would never stop loading.
+          if (
+            runningLoad.current?.id === latestLoadId.current &&
+            isEqual(runningLoad.current.rowsQuery, rowsQuery)
+          ) {
+            setResultResp(ensureIsArray(json.result) as QueryResultInterface[]);
+            setResponseError('');
+            setIsLoading(false);
+          }
+          return;
+        }
         setResultResp(ensureIsArray(json.result) as QueryResultInterface[]);
         setResponseError('');
         cache.set(cappedFormData, json.result);
@@ -313,7 +328,7 @@ export const useResultsPane = ({
         if (isSuperseded()) return;
         setIsLoading(false);
       });
-  }, [cappedFormData, isRequest, queriesResponse, effectiveRowLimit]);
+  }, [cappedFormData, isRequest, queriesResponse, rowLimit]);
 
   useEffect(() => {
     if (errorMessage) {
@@ -388,7 +403,7 @@ export const useResultsPane = ({
         rowLimitOptions={ROW_LIMIT_OPTIONS}
         effectiveRowLimit={effectiveRowLimit}
         limitReachedMessage={limitReachedMessage}
-        onRowLimitChange={handleRowLimitChange}
+        onRowLimitChange={setRowLimit}
       />
     </StyledDiv>
   ));

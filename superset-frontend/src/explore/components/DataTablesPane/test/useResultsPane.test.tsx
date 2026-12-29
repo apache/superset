@@ -150,8 +150,10 @@ test('falls back to the API when queriesResponse has colnames but not the full v
   expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
 });
 
-test('reuse path honors the effective row limit (slices Redux data, no extra query)', async () => {
+test("reuse path doesn't apply the chart's row limit again (no extra query)", async () => {
   mockedGetChartDataRequest.mockReset();
+  // Resampling adds rows after the limit, and the second query of a mixed chart
+  // has a limit of its own.
   const props = createResultsPaneOnDashboardProps({
     sliceId: 204,
     rowLimit: 2,
@@ -174,17 +176,59 @@ test('reuse path honors the effective row limit (slices Redux data, no extra que
   render(<ResultsPaneOnDashboard {...props} />, { useRedux: true });
 
   expect(await screen.findByText('Action')).toBeVisible();
-  expect(screen.getByText('Horror')).toBeVisible();
-  expect(screen.queryByText('Comedy')).not.toBeInTheDocument();
-  expect(screen.queryByText('Sci-Fi')).not.toBeInTheDocument();
-  expect(screen.getByText('2 rows')).toBeVisible();
+  expect(screen.getByText('Sci-Fi')).toBeVisible();
+  expect(screen.getByText('5 rows')).toBeVisible();
   expect(mockedGetChartDataRequest).not.toHaveBeenCalled();
 
-  await userEvent.hover(screen.getByText('2 rows'));
+  await userEvent.hover(screen.getByText('5 rows'));
   expect(await screen.findByRole('tooltip')).toHaveTextContent(
     'The row limit set for the chart was reached',
   );
 });
+
+test.each<[string, number, boolean, string, string, number]>([
+  ['shows more of the data it reuses', 231, false, '1k rows', '1.5k rows', 0],
+  ['does not request the same rows again', 232, true, '3 rows', '3 rows', 1],
+])(
+  "a row limit above the chart's own %s (chart %i, server pagination: %s)",
+  async (_, sliceId, isServerPaginated, before, after, requestCount) => {
+    const createResult = (length: number) => ({
+      colnames: ['genre'],
+      coltypes: [1],
+      data: Array.from({ length }, (_, i) => ({ genre: `genre-${i}` })),
+      rowcount: length,
+    });
+    mockedGetChartDataRequest.mockReset();
+    mockedGetChartDataRequest.mockResolvedValue({
+      json: { result: [createResult(3)] },
+    });
+    const props = createResultsPaneOnDashboardProps({
+      sliceId,
+      rowLimit: 100,
+      queriesResponse: [createResult(1500)],
+    });
+    render(
+      <ResultsPaneOnDashboard
+        {...props}
+        queryFormData={{
+          ...props.queryFormData,
+          server_pagination: isServerPaginated,
+        }}
+      />,
+      { useRedux: true },
+    );
+    const rowCountLabel = await screen.findByTestId('row-count-label');
+    expect(rowCountLabel).toHaveTextContent(before);
+
+    await userEvent.click(screen.getByRole('combobox'));
+    await userEvent.click(await screen.findByText('5k rows'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('row-count-label')).toHaveTextContent(after),
+    );
+    expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(requestCount);
+  },
+);
 
 test("warns about this pane's own row limit, not the chart's, when the pane's selector is what caps the result", async () => {
   mockedGetChartDataRequest.mockReset();
@@ -258,9 +302,14 @@ test('requests the rows of a server-paginated table, whose chart holds a single 
   expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
 });
 
-test.each(['finishes', 'fails'])(
-  'keeps loading when an earlier request %s before the latest one',
-  async outcome => {
+test.each([
+  ['finishes', 'before'],
+  ['fails', 'before'],
+  ['finishes', 'after'],
+  ['fails', 'after'],
+])(
+  'only shows the latest request when an earlier one %s %s it',
+  async (outcome, order) => {
     const requests: {
       resolve: (genre: string) => void;
       reject: (error: Error) => void;
@@ -298,6 +347,9 @@ test.each(['finishes', 'fails'])(
       />,
     );
     expect(requests).toHaveLength(2);
+    if (order === 'after') {
+      await act(async () => requests[1].resolve('New'));
+    }
 
     await act(async () => {
       if (outcome === 'finishes') requests[0].resolve('Old');
@@ -307,9 +359,10 @@ test.each(['finishes', 'fails'])(
         setTimeout(resolve, 0);
       });
     });
-    expect(screen.getByTestId('loading-indicator')).toBeInTheDocument();
-
-    requests[1].resolve('New');
+    if (order === 'before') {
+      expect(screen.getByTestId('loading-indicator')).toBeInTheDocument();
+      requests[1].resolve('New');
+    }
     expect(await screen.findByText('New')).toBeVisible();
     expect(screen.queryByText('Old')).not.toBeInTheDocument();
   },
@@ -431,6 +484,10 @@ const setupServerPaginatedTable = async (sliceId: number) => {
           currentPage: 1,
           columnOrder: ['genre'],
           agGridFilterModel: {},
+          chartState: { currentPage: 1 },
+          clientView: { rows: [], columns: [], count: 0 },
+          lastFilteredColumn: 'genre',
+          lastFilteredInputPosition: 'first',
           ...(sortBy && { sortBy: [{ id: sortBy.key, ...sortBy }] }),
         },
         controls,
@@ -515,6 +572,20 @@ test.each<[string, number, JsonObject | undefined]>([
   },
 );
 
+test('requests the results again when the user comes back after a failed request', async () => {
+  const { startQuery, finishQuery } = await setupServerPaginatedTable(234);
+  mockedGetChartDataRequest.mockRejectedValueOnce(new Error('Too slow'));
+  await startQuery();
+  await finishQuery();
+  expect(await screen.findByText('Failed to load results')).toBeInTheDocument();
+
+  await userEvent.click(screen.getByText('Samples'));
+  await userEvent.click(screen.getByText('Results'));
+
+  expect(await screen.findByText('New')).toBeInTheDocument();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(3);
+});
+
 test('uses the server cache for the results when the chart did', async () => {
   const { startQuery, finishQuery, selectRowLimit } =
     await setupServerPaginatedTable(219);
@@ -559,6 +630,36 @@ test('ignores results that were requested before the chart got new data', async 
   expect(screen.queryByText('Late')).not.toBeInTheDocument();
 });
 
+test('ignores results that were requested before the chart got all of its rows', async () => {
+  const { startForceRefresh, startQuery, finishQuery } =
+    await setupServerPaginatedTable(233);
+  let finishRequest: (response: unknown) => void = () => {};
+  mockedGetChartDataRequest.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finishRequest = resolve;
+      }),
+  );
+  await startForceRefresh();
+  await finishQuery();
+  // Without server pagination, the results are the data of the chart.
+  await startQuery(undefined, { server_pagination: false });
+  await finishQuery();
+  expect(await screen.findByText('One page')).toBeInTheDocument();
+
+  await act(async () =>
+    finishRequest({
+      json: {
+        result: [
+          { colnames: ['genre'], coltypes: [1], data: [{ genre: 'Late' }] },
+        ],
+      },
+    }),
+  );
+  expect(screen.getByText('One page')).toBeInTheDocument();
+  expect(screen.queryByText('Late')).not.toBeInTheDocument();
+});
+
 test('a stopped refresh keeps the results and does not force the next request', async () => {
   const { startForceRefresh, stopQuery, startQuery, finishQuery } =
     await setupServerPaginatedTable(214);
@@ -576,6 +677,86 @@ test('a stopped refresh keeps the results and does not force the next request', 
     expect.objectContaining({ force: false }),
   );
 });
+
+test('a stopped query with a changed control is not requested for the results', async () => {
+  const { startQuery, stopQuery, finishQuery, selectRowLimit } =
+    await setupServerPaginatedTable(227);
+  const changed = { time_range: 'Last year' };
+  const getRequestedFormData = () =>
+    mockedGetChartDataRequest.mock.calls.map(([{ formData }]) => formData);
+  await startQuery(undefined, changed);
+  await stopQuery();
+  expect(await screen.findByText('Old')).toBeInTheDocument();
+  expect(getRequestedFormData()).toHaveLength(1);
+
+  // The chart still shows the data of the query before it.
+  await selectRowLimit('1k rows', '5k rows');
+  await waitFor(() => expect(getRequestedFormData()).toHaveLength(2));
+  expect(getRequestedFormData()[1]).not.toMatchObject(changed);
+
+  await startQuery(undefined, changed);
+  await finishQuery();
+  await waitFor(() => expect(getRequestedFormData()).toHaveLength(3));
+  expect(getRequestedFormData()[2]).toMatchObject(changed);
+});
+
+test("leaves the grid's own copy of the header filters out of the request", async () => {
+  const { startQuery, finishQuery } = await setupServerPaginatedTable(228);
+  const filters = { agGridHavingClause: 'Total Visits = 20' };
+  await startQuery({
+    ...filters,
+    agGridFilterModel: {
+      'Total Visits': { filterType: 'number', type: 'equals', filter: 20 },
+    },
+  });
+  await finishQuery();
+
+  await waitFor(() =>
+    expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2),
+  );
+  const [, [{ ownState }]] = mockedGetChartDataRequest.mock.calls;
+  expect(ownState).toMatchObject(filters);
+  expect(ownState).not.toHaveProperty('agGridFilterModel');
+});
+
+test.each<[string, number, JsonObject | undefined, boolean]>([
+  ['shows', 229, undefined, true],
+  ['does not show', 230, { searchText: 'Hor', searchColumn: 'genre' }, false],
+])(
+  '%s the results of a request that a refresh overtook, until the newer one answers (chart %i, state: %s)',
+  async (_, sliceId, ownState, isShown) => {
+    const { startForceRefresh, startQuery, finishQuery } =
+      await setupServerPaginatedTable(sliceId);
+    const requests: ((genre: string) => void)[] = [];
+    mockedGetChartDataRequest.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          requests.push(genre =>
+            resolve({
+              json: {
+                result: [
+                  { colnames: ['genre'], coltypes: [1], data: [{ genre }] },
+                ],
+              },
+            }),
+          );
+        }),
+    );
+    await startForceRefresh();
+    await finishQuery();
+    if (ownState) await startQuery(ownState);
+    else await startForceRefresh();
+    await finishQuery();
+    expect(requests).toHaveLength(2);
+
+    await act(async () => requests[0]('First'));
+    expect(screen.queryAllByText('First')).toHaveLength(isShown ? 1 : 0);
+
+    await act(async () => requests[1]('Second'));
+    expect(await screen.findByText('Second')).toBeInTheDocument();
+    expect(screen.queryByText('First')).not.toBeInTheDocument();
+  },
+);
 
 test('a second Force refresh renews the results while the first one still requests them', async () => {
   const { startForceRefresh, finishQuery } =

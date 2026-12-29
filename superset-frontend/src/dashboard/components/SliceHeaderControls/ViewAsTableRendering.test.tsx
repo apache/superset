@@ -552,8 +552,14 @@ test.each([
       ),
     );
     const props = createProps();
+    // The search, sort and filters of the viewer
+    const ownState = { searchColumn: 'speciality', searchText: 'E' };
     renderWrapper(
-      { ...props, formData: { ...props.formData, server_pagination: true } },
+      {
+        ...props,
+        formData: { ...props.formData, server_pagination: true },
+        ownState,
+      },
       store,
     );
     await openViewAsTable();
@@ -561,13 +567,17 @@ test.each([
     await waitFor(() => expect(screen.getByText('3 rows')).toBeVisible());
     expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1);
     expect(mockGetChartDataRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ force: !isCached, resultType: 'results' }),
+      expect.objectContaining({
+        force: !isCached,
+        resultType: 'results',
+        ownState,
+      }),
     );
   },
 );
 
 test('"View as table" shows the current page of a Tree mode table that was saved with server pagination', async () => {
-  // The dashboard doesn't pass the page on, so a request gets the first one.
+  // The results query of Tree mode returns a single page too.
   mockResultsRequest({ Dental: 111 });
   const store = createDashboardStore();
   store.dispatch(startQuery());
