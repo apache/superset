@@ -43,6 +43,7 @@ from superset.mcp_service.dashboard.tool.governance_utils import (
     dashboard_url,
     find_and_authorize_dashboard,
     managed_dashboard_refusal,
+    refresh_policy_refusal,
 )
 from superset.utils import json
 
@@ -104,6 +105,10 @@ def move_dashboard_component(  # noqa: C901
     if refusal := managed_dashboard_refusal(dashboard):
         return MoveDashboardComponentResponse(
             dashboard_id=request.dashboard_id, managed_externally=True, error=refusal
+        )
+    if policy_refusal := refresh_policy_refusal(dashboard):
+        return MoveDashboardComponentResponse(
+            dashboard_id=request.dashboard_id, error=policy_refusal
         )
     try:
         with event_logger.log_context(action="mcp.move_dashboard_component.validation"):

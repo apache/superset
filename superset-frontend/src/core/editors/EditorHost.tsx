@@ -39,7 +39,10 @@ type EditorHandle = editors.EditorHandle;
  * Props for EditorHost component.
  * Uses the generic EditorProps interface that all editor implementations support.
  */
-export type EditorHostProps = EditorProps;
+export type EditorHostProps = EditorProps & {
+  /** IDs of error messages describing the editor input. */
+  inputErrorIds?: string;
+};
 
 /**
  * EditorHost component that dynamically resolves and renders the appropriate editor.

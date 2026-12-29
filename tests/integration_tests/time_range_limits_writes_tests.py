@@ -1647,7 +1647,8 @@ class TestLimitsApi(LimitsTestCase):
 
         def schema_ref(path: str) -> str:
             response = paths[path]["post"]["responses"]["422"]
-            return response["content"]["application/json"]["schema"]["$ref"]
+            schema = response["content"]["application/json"]["schema"]
+            return schema.get("allOf", [schema])[0]["$ref"]
 
         assert schema_ref(copy_path).endswith("/TimeRangeAdjustmentsResponseSchema")
         for path in ("/api/v1/dashboard/import/", "/api/v1/assets/import/"):

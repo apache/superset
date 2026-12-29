@@ -569,7 +569,7 @@ def _restore_success_message(skipped_slice_ids: list[int]) -> str:
     )
 
 
-def restore_version_endpoint(
+def restore_version_endpoint(  # noqa: C901
     api: Any,
     model_cls: type[Model],
     command_cls: type[Any],
@@ -598,6 +598,9 @@ def restore_version_endpoint(
     # pylint: disable=import-outside-toplevel
     # Deferred: restore.py pulls the model/versioning graph (same
     # bootstrap-cycle rationale as this module's other local imports).
+    from superset.commands.dashboard.exceptions import (
+        DashboardRefreshPolicyInvalidError,
+    )
     from superset.commands.exceptions import TimeRangeLimitsRestoreError
     from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
     from superset.versioning.restore import (
@@ -626,6 +629,8 @@ def restore_version_endpoint(
             ),
             ex.current_version_uuid,
         )
+    except DashboardRefreshPolicyInvalidError as ex:
+        return api.response(422, message=ex.normalized_messages(), errors=ex.errors)
     except command_cls.not_found_exc:
         return api.response_404()
     except command_cls.forbidden_exc:

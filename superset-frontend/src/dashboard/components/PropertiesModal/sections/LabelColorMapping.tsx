@@ -20,7 +20,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
-import stringify from 'json-stringify-pretty-compact';
+import {
+  parseDashboardMetadata,
+  stringifyDashboardMetadata as stringify,
+} from 'src/dashboard/util/dashboardMetadata';
 import ColorPickerControl from 'src/explore/components/controls/ColorPickerControl';
 
 const Container = styled.div`
@@ -216,7 +219,7 @@ const parseMetadata = (
   }
 
   try {
-    const parsed: unknown = JSON.parse(jsonMetadata);
+    const parsed: unknown = parseDashboardMetadata(jsonMetadata);
 
     if (
       parsed !== null &&

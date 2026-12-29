@@ -40,6 +40,7 @@ import {
   CLEAR_ALL_PENDING_CHART_CUSTOMIZATIONS,
   CLEAR_ALL_CHART_CUSTOMIZATIONS,
 } from '../actions/chartCustomizationActions';
+import { VERSION_RESTORED } from 'src/features/versionHistory/reducer';
 import { HYDRATE_DASHBOARD } from '../actions/hydrate';
 import {
   DashboardInfo,
@@ -139,6 +140,11 @@ export default function dashboardInfoReducer(
   action: DashboardInfoReducerAction,
 ): DashboardInfoState {
   switch (action.type) {
+    case VERSION_RESTORED:
+      return state.uuid &&
+        state.uuid === (action as DashboardInfoAction).entityUuid
+        ? { ...state, restorePending: true }
+        : state;
     case REPLACE_DASHBOARD_SEMANTIC_DATASETS: {
       const {
         dashboardId,

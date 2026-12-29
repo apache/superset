@@ -331,6 +331,7 @@ def _mock_dependencies(
         css=existing_css,
         dashboard_title=existing_title,
         is_managed_externally=False,
+        params_dict={},
     )
     mocker.patch(
         "superset.commands.dashboard.update.DashboardDAO.find_by_id",

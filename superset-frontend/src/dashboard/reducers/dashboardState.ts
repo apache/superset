@@ -45,6 +45,7 @@ import {
   ON_FILTERS_REFRESH_SUCCESS,
   SET_DATASETS_STATUS,
   SET_OVERRIDE_CONFIRM,
+  SET_COPY_REFRESH_ADJUST,
   SET_COPY_ADJUST_CONFIRM,
   SAVE_DASHBOARD_STARTED,
   SAVE_DASHBOARD_FINISHED,
@@ -108,6 +109,7 @@ interface DashboardStateShape {
   fullSizeChartId?: number | null;
   datasetsStatus?: string;
   overwriteConfirmMetadata?: JsonObject;
+  copyRefreshAdjustMetadata?: JsonObject;
   copyAdjustConfirmMetadata?: JsonObject;
   nativeFiltersBarOpen?: boolean;
   chartStates?: Record<string, ChartStateEntry>;
@@ -149,6 +151,7 @@ interface DashboardStateAction {
   inactiveTabs?: string[];
   prevTabId?: string;
   overwriteConfirmMetadata?: JsonObject;
+  copyRefreshAdjustMetadata?: JsonObject;
   copyAdjustConfirmMetadata?: JsonObject;
   isOpen?: boolean;
   vizType?: string;
@@ -305,6 +308,7 @@ export default function dashboardStateReducer(
         maxUndoHistoryExceeded: false,
         editMode: false,
         updatedColorScheme: false,
+        shouldPersistRefreshFrequency: false,
         // server-side returns last_modified_time for latest change
         lastModifiedTime: action.lastModifiedTime,
         versionHistoryRevision: (state.versionHistoryRevision ?? 0) + 1,
@@ -397,6 +401,12 @@ export default function dashboardStateReducer(
       return {
         ...state,
         overwriteConfirmMetadata: action.overwriteConfirmMetadata,
+      };
+    },
+    [SET_COPY_REFRESH_ADJUST](): DashboardStateShape {
+      return {
+        ...state,
+        copyRefreshAdjustMetadata: action.copyRefreshAdjustMetadata,
       };
     },
     [SET_COPY_ADJUST_CONFIRM](): DashboardStateShape {

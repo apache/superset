@@ -69,6 +69,7 @@ test('requests update dashboard api when save button is clicked', async () => {
     dashboardLayout: { present: {} },
     dashboardFilters: {},
     dashboardInfo: { metadata: {} },
+    dashboardState: {},
     charts: {},
   });
   const { findByTestId } = render(

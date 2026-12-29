@@ -162,11 +162,10 @@ test('Popover opens with "Horizontal" selected', async () => {
   ).toBeInTheDocument();
 });
 
-test('On selection change, send request and update checked value', async () => {
+test('On selection change, send only the orientation and update checked value', async () => {
   fetchMock.put('glob:*/api/v1/dashboard/1', {
     result: {
       json_metadata: JSON.stringify({
-        ...initialState.dashboardInfo.metadata,
         filter_bar_orientation: 'HORIZONTAL',
       }),
     },
@@ -199,7 +198,6 @@ test('On selection change, send request and update checked value', async () => {
     expect(fetchMock.callHistory.lastCall()?.options?.body).toEqual(
       JSON.stringify({
         json_metadata: JSON.stringify({
-          ...initialState.dashboardInfo.metadata,
           filter_bar_orientation: 'HORIZONTAL',
         }),
       }),
@@ -274,6 +272,57 @@ test('On failed request, restore previous selection', async () => {
   });
 });
 
+const PROHIBITED =
+  'Auto-refresh isn\'t allowed on this dashboard. Set refresh frequency to "Don\'t refresh".';
+
+const refusal = () =>
+  new Response(
+    JSON.stringify({
+      errors: [
+        {
+          code: 'auto_refresh_prohibited',
+          field: 'json_metadata.refresh_frequency',
+          message: PROHIBITED,
+        },
+      ],
+      message: { 'json_metadata.refresh_frequency': [PROHIBITED] },
+    }),
+    { status: 422, statusText: 'UNPROCESSABLE ENTITY' },
+  );
+
+test('Refused cross-filtering change shows the server reason and restores the checkbox', async () => {
+  fetchMock.put('glob:*/api/v1/dashboard/1', refusal);
+  const dangerToastSpy = jest.spyOn(mockedMessageActions, 'addDangerToast');
+
+  await setup();
+  await userEvent.click(screen.getByRole('button', { name: 'setting' }));
+  await userEvent.click(screen.getByRole('checkbox'));
+
+  await waitFor(() => {
+    expect(dangerToastSpy).toHaveBeenCalledWith(
+      `Sorry, there was an error saving this dashboard: ${PROHIBITED}`,
+    );
+  });
+  await userEvent.click(screen.getByLabelText('setting'));
+  expect(await screen.findByRole('checkbox')).toBeChecked();
+});
+
+test('Refused orientation change shows the server reason, not the status text', async () => {
+  fetchMock.put('glob:*/api/v1/dashboard/1', refusal);
+  const dangerToastSpy = jest.spyOn(mockedMessageActions, 'addDangerToast');
+
+  await setup();
+  await userEvent.click(screen.getByRole('img', { name: /setting/i }));
+  await userEvent.hover(await screen.findByText('Orientation of filter bar'));
+  await userEvent.click(await screen.findByText('Horizontal (Top)'));
+
+  await waitFor(() => {
+    expect(dangerToastSpy).toHaveBeenCalledWith(
+      `Sorry, there was an error saving this dashboard: ${PROHIBITED}`,
+    );
+  });
+});
+
 test('restores the cross-filtering checkbox when saving fails', async () => {
   fetchMock.put('glob:*/api/v1/dashboard/1', 400);
   const dangerToastSpy = jest.spyOn(mockedMessageActions, 'addDangerToast');
@@ -297,10 +346,7 @@ test('restores the cross-filtering checkbox when saving fails', async () => {
   await waitFor(() => expect(fetchMock.callHistory.calls()).toHaveLength(2));
   expect(fetchMock.callHistory.lastCall()?.options?.body).toEqual(
     JSON.stringify({
-      json_metadata: JSON.stringify({
-        ...initialState.dashboardInfo.metadata,
-        cross_filters_enabled: false,
-      }),
+      json_metadata: JSON.stringify({ cross_filters_enabled: false }),
     }),
   );
 });

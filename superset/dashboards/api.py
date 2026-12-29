@@ -81,6 +81,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardInvalidError,
     DashboardNativeFiltersUpdateFailedError,
     DashboardNotFoundError,
+    DashboardRefreshPolicyInvalidError,
     DashboardRestoreFailedError,
     DashboardSlugConflictError,
     DashboardTimeRangeLimitsShapeError,
@@ -1190,6 +1191,8 @@ class DashboardRestApi(
               $ref: '#/components/responses/401'
             404:
               $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
             503:
@@ -1209,6 +1212,10 @@ class DashboardRestApi(
         except DashboardTimeRangeLimitsShapeError as ex:
             return self.response_400(message=ex.normalized_messages())
         except DashboardInvalidError as ex:
+            if ex.errors is not None:
+                return self.response(
+                    422, message=ex.normalized_messages(), errors=ex.errors
+                )
             return self.response_422(message=ex.normalized_messages())
         except TimeRangeLimitsUnavailableError as ex:
             return json_error_response([ex.error], status=ex.status)
@@ -1358,6 +1365,10 @@ class DashboardRestApi(
         except DashboardTimeRangeLimitsShapeError as ex:
             return self.response_400(message=ex.normalized_messages())
         except DashboardInvalidError as ex:
+            if ex.errors is not None:
+                return self.response(
+                    422, message=ex.normalized_messages(), errors=ex.errors
+                )
             return self.response_422(message=ex.normalized_messages())
         except TimeRangeLimitsUnavailableError as ex:
             return json_error_response([ex.error], status=ex.status)
@@ -1441,6 +1452,10 @@ class DashboardRestApi(
         except TagForbiddenError as ex:
             response = self.response(403, message=str(ex))
         except DashboardInvalidError as ex:
+            if ex.errors is not None:
+                return self.response(
+                    422, message=ex.normalized_messages(), errors=ex.errors
+                )
             return self.response_422(message=ex.normalized_messages())
         except TimeRangeLimitsUnavailableError as ex:
             return json_error_response(
@@ -1529,6 +1544,10 @@ class DashboardRestApi(
         except TagForbiddenError as ex:
             response = self.response(403, message=str(ex))
         except DashboardInvalidError as ex:
+            if ex.errors is not None:
+                return self.response(
+                    422, message=ex.normalized_messages(), errors=ex.errors
+                )
             return self.response_422(message=ex.normalized_messages())
         except DashboardChartCustomizationsUpdateFailedError as ex:
             logger.error(
@@ -1611,6 +1630,10 @@ class DashboardRestApi(
         except DashboardForbiddenError:
             response = self.response_403()
         except DashboardInvalidError as ex:
+            if ex.errors is not None:
+                return self.response(
+                    422, message=ex.normalized_messages(), errors=ex.errors
+                )
             return self.response_422(message=ex.normalized_messages())
         except DashboardColorsConfigUpdateFailedError as ex:
             logger.error(
@@ -4029,14 +4052,44 @@ class DashboardRestApi(
               $ref: '#/components/responses/404'
             422:
               description: >-
-                Invalid parameters, with message mapping fields to errors, or
-                time ranges that need changes to fit the time range limits and
-                that the request has not agreed to: message describes them,
-                time_range_adjustments lists them, and nothing is copied.
+                Invalid parameters, with message mapping fields to errors and
+                errors listing each refresh setting with its code. A copy is a
+                new dashboard, so with AUTO_REFRESH_POLICY enabled its refresh
+                settings must fit the administrator's current limits. When only
+                those limits are broken and a valid standard interval is
+                available, refresh_policy_adjustments lists the changes
+                ({field, old, new}, in seconds) that fit them, and
+                adjusted_refresh_settings holds the auto_refresh_policy and
+                refresh_frequency to send in json_metadata to copy within them.
+                Once the refresh settings are valid, a copy is also refused
+                when its time ranges need changes to fit the time range limits
+                and the request has not agreed to them. Then message describes
+                the changes and time_range_adjustments lists them. Nothing is
+                copied.
               content:
                 application/json:
                   schema:
-                    $ref: '#/components/schemas/TimeRangeAdjustmentsResponseSchema'
+                    allOf:
+                    - $ref: '#/components/schemas/TimeRangeAdjustmentsResponseSchema'
+                    - type: object
+                      properties:
+                        errors:
+                          type: array
+                          items:
+                            type: object
+                        refresh_policy_adjustments:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              field:
+                                type: string
+                              old:
+                                type: integer
+                              new:
+                                type: integer
+                        adjusted_refresh_settings:
+                          type: object
             500:
               $ref: '#/components/responses/500'
             503:
@@ -4053,9 +4106,27 @@ class DashboardRestApi(
             dash = CopyDashboardCommand(original_dash, data).run()
         except DashboardForbiddenError:
             return self.response_403()
+        except DashboardRefreshPolicyInvalidError as ex:
+            fitted = (
+                {
+                    "refresh_policy_adjustments": [
+                        adjustment.payload() for adjustment in ex.fitted.adjustments
+                    ],
+                    "adjusted_refresh_settings": ex.fitted.settings,
+                }
+                if ex.fitted
+                else {}
+            )
+            return self.response(
+                422, message=ex.normalized_messages(), errors=ex.errors, **fitted
+            )
         except DashboardTimeRangeLimitsShapeError as ex:
             return self.response_400(message=ex.normalized_messages())
         except DashboardInvalidError as ex:
+            if ex.errors is not None:
+                return self.response(
+                    422, message=ex.normalized_messages(), errors=ex.errors
+                )
             return self.response_422(message=ex.normalized_messages())
         except TimeRangeAdjustmentsRequiredError as ex:
             return self.response(

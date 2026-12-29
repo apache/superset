@@ -368,13 +368,14 @@ const restoreClient = () =>
 
 const FLAG_OFF_KEY = storedKey({ max_span: weeks(9) });
 
-// The list-view PUT body without the time range limits section.
+// The list-view PUT body without the time range limits section. An untouched
+// refresh_frequency is left out, and the server keeps the stored one.
 const FLAG_OFF_BODY = {
   dashboard_title: 'Limits',
   description: null,
   slug: 'limits',
   json_metadata:
-    '{\n  "color_scheme": "supersetColors",\n  "label_colors": {},\n  "refresh_frequency": 0,\n  "time_range_limits": {\n    "schema_version": 1,\n    "max_span": {"quantity": 9, "time_grain": "P1W"},\n    "max_look_back": null,\n    "max_look_forward": null\n  },\n  "show_chart_timestamps": false,\n  "custom_time_presets": []\n}',
+    '{\n  "color_scheme": "supersetColors",\n  "label_colors": {},\n  "time_range_limits": {\n    "schema_version": 1,\n    "max_span": {"quantity": 9, "time_grain": "P1W"},\n    "max_look_back": null,\n    "max_look_forward": null\n  },\n  "show_chart_timestamps": false,\n  "custom_time_presets": []\n}',
   editors: [],
   certified_by: null,
   certification_details: null,
@@ -2047,4 +2048,94 @@ test('a save check timeout shows the same load error and never blocks Save', asy
   });
   expect(within(region).queryByText(LOOSER)).not.toBeInTheDocument();
   expect(saveButton()).toBeEnabled();
+});
+
+const bothFeaturesOn = () =>
+  mockedIsFeatureEnabled.mockImplementation((flag: FeatureFlag) =>
+    [FeatureFlag.TimeRangeLimits, FeatureFlag.AutoRefreshPolicy].includes(flag),
+  );
+const REFRESH_POLICY = {
+  auto_refresh_allowed: true,
+  minimum_refresh_interval: 60,
+  maximum_refresh_interval: 3600,
+};
+const refreshPolicyMetadata = {
+  ...metadataWith(),
+  refresh_frequency: 60,
+  auto_refresh_policy: REFRESH_POLICY,
+};
+
+test('a refused save shows the limits error and the refresh error, and opens the refresh section', async () => {
+  bothFeaturesOn();
+  const limitsError = 'Dashboard maximum span must be 12 weeks or less.';
+  const refreshError = 'Refresh frequency must be at least 5 minutes.';
+  routes({
+    metadata: refreshPolicyMetadata,
+    dashboardPut: {
+      status: 422,
+      body: {
+        message: {
+          'json_metadata.time_range_limits.max_span.quantity': [limitsError],
+          'json_metadata.refresh_frequency': [refreshError],
+        },
+      },
+    },
+  });
+  const props = renderList();
+  await openLimits();
+  await rowsReady();
+  await setSpan('5', 'Week');
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  await userEvent.click(saveButton());
+
+  expect(await screen.findByText(refreshError)).toBeVisible();
+  await waitFor(() =>
+    expect(
+      screen.getByRole('radiogroup', { name: 'Default refresh frequency' }),
+    ).toContainElement(document.activeElement as HTMLElement),
+  );
+  expect(sentKey()).toEqual(storedKey({ max_span: weeks(5) }));
+  await userEvent.click(screen.getByText('Time range limits'));
+  expect(await screen.findByText(limitsError)).toBeInTheDocument();
+  expect(saveButton()).toBeDisabled();
+  expect(props.onSubmit).not.toHaveBeenCalled();
+});
+
+test('Retry after a failed limits save does not send an invalid refresh setting', async () => {
+  bothFeaturesOn();
+  routes({
+    metadata: refreshPolicyMetadata,
+    dashboardPut: { status: 500, body: {} },
+  });
+  renderList();
+  await openLimits();
+  await rowsReady();
+  await setSpan('5', 'Week');
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  await userEvent.click(saveButton());
+  await screen.findByText(SAVE_ERROR);
+  expect(dashboardPuts()).toHaveLength(1);
+
+  await userEvent.click(screen.getByText('Advanced settings'));
+  fireEvent.change(await jsonEditor(), {
+    target: {
+      value: JSON.stringify({
+        ...refreshPolicyMetadata,
+        auto_refresh_policy: {
+          ...REFRESH_POLICY,
+          minimum_refresh_interval: 300,
+        },
+      }),
+    },
+  });
+  await userEvent.click(screen.getByText('Time range limits'));
+  await limitsRegion();
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+  await waitFor(() =>
+    expect(
+      screen.getByRole('radiogroup', { name: 'Default refresh frequency' }),
+    ).toContainElement(document.activeElement as HTMLElement),
+  );
+  expect(dashboardPuts()).toHaveLength(1);
 });

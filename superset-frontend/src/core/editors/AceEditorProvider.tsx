@@ -27,6 +27,7 @@
 
 import {
   useRef,
+  useState,
   useEffect,
   useCallback,
   useImperativeHandle,
@@ -46,9 +47,9 @@ import {
   type AceCompleterKeyword,
 } from '@superset-ui/core/components';
 import { Disposable } from '../models';
+import type { EditorHostProps } from './EditorHost';
 
 type EditorKeyword = editors.EditorKeyword;
-type EditorProps = editors.EditorProps;
 type EditorHandle = editors.EditorHandle;
 type Position = editors.Position;
 type Range = editors.Range;
@@ -250,7 +251,7 @@ export const toAceKeyword = (
  * Implements the standard EditorProps interface while wrapping the existing
  * Ace editor components.
  */
-const AceEditorProvider = forwardRef<EditorHandle, EditorProps>(
+const AceEditorProvider = forwardRef<EditorHandle, EditorHostProps>(
   (props, ref) => {
     const {
       id,
@@ -271,12 +272,40 @@ const AceEditorProvider = forwardRef<EditorHandle, EditorProps>(
       width = '100%',
       fontSize,
       onReady,
+      inputErrorIds,
     } = props;
 
     const aceEditorRef = useRef<AceEditor>(null);
     const completionProviders = useRef<Map<string, CompletionProvider>>(
       new Map(),
     );
+
+    const [input, setInput] = useState<HTMLTextAreaElement>();
+    useEffect(() => {
+      if (!input || !inputErrorIds) return undefined;
+      const describedBy = input.getAttribute('aria-describedby');
+      const invalid = input.getAttribute('aria-invalid');
+      const existing = new Set(describedBy?.split(/\s+/));
+      const added = inputErrorIds.split(' ').filter(id => !existing.has(id));
+      input.setAttribute(
+        'aria-describedby',
+        [describedBy, ...added].filter(Boolean).join(' '),
+      );
+      input.setAttribute('aria-invalid', 'true');
+      return () => {
+        const remaining = input
+          .getAttribute('aria-describedby')
+          ?.split(/\s+/)
+          .filter(id => !added.includes(id))
+          .join(' ');
+        if (remaining) input.setAttribute('aria-describedby', remaining);
+        else input.removeAttribute('aria-describedby');
+        if (input.getAttribute('aria-invalid') === 'true') {
+          if (invalid === null) input.removeAttribute('aria-invalid');
+          else input.setAttribute('aria-invalid', invalid);
+        }
+      };
+    }, [inputErrorIds, input]);
 
     // Use refs to store latest callbacks to avoid stale closures in event listeners
     const onCursorPositionChangeRef = useRef(onCursorPositionChange);
@@ -309,6 +338,7 @@ const AceEditorProvider = forwardRef<EditorHandle, EditorProps>(
     // Handle editor load
     const onEditorLoad = useCallback(
       (editor: AceEditor['editor']) => {
+        setInput(editor.textInput?.getElement());
         // Register hotkeys
         if (hotkeys) {
           hotkeys.forEach(hotkey => {

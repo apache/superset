@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AriaAttributes,
+  ChangeEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
@@ -134,15 +141,7 @@ export const getRefreshFrequencyOptions = (
     : REFRESH_FREQUENCY_OPTIONS;
 };
 
-export const getCustomValue = (
-  frequency: number,
-  options: RefreshFrequencyOption[] = REFRESH_FREQUENCY_OPTIONS,
-) =>
-  !isPresetValue(frequency, options) && frequency > 0
-    ? frequency.toString()
-    : '';
-
-const normalizeRefreshLimitSeconds = (
+export const normalizeRefreshLimitSeconds = (
   refreshLimit?: number,
 ): number | undefined => {
   if (!refreshLimit || refreshLimit <= 0) {
@@ -156,10 +155,121 @@ const normalizeRefreshLimitSeconds = (
   return refreshLimit;
 };
 
-export interface RefreshFrequencySelectProps {
+/** Parse a policy bound as positive whole seconds. */
+export const getBoundSeconds = (bound: unknown): number | null =>
+  typeof bound === 'number' && Number.isInteger(bound) && bound > 0
+    ? bound
+    : null;
+
+const POLICY_SWITCH_KEYS = ['auto_refresh_allowed'];
+const POLICY_BOUND_KEYS = [
+  'minimum_refresh_interval',
+  'maximum_refresh_interval',
+];
+
+/**
+ * Whether a stored policy has a shape the server refuses with 422: not an
+ * object, an unknown field, a switch that isn't a boolean or a bound that
+ * isn't null or positive whole seconds. Values are never coerced.
+ */
+export const isMalformedRefreshPolicy = (policy: unknown): boolean => {
+  if (policy === null || policy === undefined) {
+    return false;
+  }
+  if (typeof policy !== 'object' || Array.isArray(policy)) {
+    return true;
+  }
+  return Object.entries(policy as Record<string, unknown>).some(
+    ([key, value]) => {
+      if (POLICY_SWITCH_KEYS.includes(key)) {
+        return typeof value !== 'boolean';
+      }
+      if (POLICY_BOUND_KEYS.includes(key)) {
+        return value !== null && getBoundSeconds(value) === null;
+      }
+      return true;
+    },
+  );
+};
+
+/**
+ * Filter standard runtime choices by the saved dashboard policy and, under a
+ * policy, the administrator's minimum. A malformed policy turns auto-refresh
+ * off.
+ */
+export const getAllowedRefreshOptions = (
+  policy: unknown,
+  configuredIntervals?: unknown,
+  refreshLimit?: number,
+): RefreshFrequencyOption[] => {
+  const options = getRefreshFrequencyOptions(configuredIntervals);
+  if (policy === null || policy === undefined) {
+    return options;
+  }
+  if (isMalformedRefreshPolicy(policy)) {
+    return [];
+  }
+  const {
+    auto_refresh_allowed: autoRefreshAllowed,
+    minimum_refresh_interval: minimumBound,
+    maximum_refresh_interval: maximumBound,
+  } = policy as Record<string, unknown>;
+  if (autoRefreshAllowed === false) {
+    return [];
+  }
+  const minimum = getBoundSeconds(minimumBound);
+  const maximum = getBoundSeconds(maximumBound);
+  const adminMinimum = normalizeRefreshLimitSeconds(refreshLimit) ?? 0;
+  const dontRefresh = options.find(option => option.value === 0) ?? {
+    value: 0,
+    label: t("Don't refresh"),
+  };
+  if (minimum !== null && maximum !== null && minimum > maximum) {
+    return [dontRefresh];
+  }
+  return [
+    dontRefresh,
+    ...options.filter(
+      ({ value }) =>
+        value > 0 &&
+        Number.isInteger(value) &&
+        value >= adminMinimum &&
+        (minimum === null || value >= minimum) &&
+        (maximum === null || value <= maximum),
+    ),
+  ];
+};
+
+/** Fall back to no refresh when the policy excludes the selected interval. */
+export const getEffectiveRefreshFrequency = (
+  frequency: number,
+  allowedOptions: RefreshFrequencyOption[],
+): number => {
+  if (allowedOptions.some(({ value }) => value === CUSTOM_REFRESH_FREQUENCY)) {
+    return frequency;
+  }
+  return frequency === 0 ||
+    allowedOptions.some(({ value }) => value === frequency)
+    ? frequency
+    : 0;
+};
+
+export const getCustomValue = (
+  frequency: number,
+  options: RefreshFrequencyOption[] = REFRESH_FREQUENCY_OPTIONS,
+) =>
+  !isPresetValue(frequency, options) && frequency > 0
+    ? frequency.toString()
+    : '';
+
+export interface RefreshFrequencySelectProps extends Pick<
+  AriaAttributes,
+  'aria-label' | 'aria-describedby' | 'aria-invalid'
+> {
   value: number;
   onChange: (value: number) => void;
   options?: [number, string][];
+  showCustom?: boolean;
 }
 
 /**
@@ -170,6 +280,8 @@ export const RefreshFrequencySelect = ({
   value,
   onChange,
   options: optionsProp,
+  showCustom = true,
+  ...ariaProps
 }: RefreshFrequencySelectProps) => {
   const configuredIntervals = useSelector(
     (state: RootState) =>
@@ -262,28 +374,34 @@ export const RefreshFrequencySelect = ({
   const isCustomSelected = radioSelection === CUSTOM_REFRESH_FREQUENCY;
 
   return (
-    <StyledRadioGroup value={radioSelection} onChange={handleRadioChange}>
+    <StyledRadioGroup
+      {...ariaProps}
+      value={radioSelection}
+      onChange={handleRadioChange}
+    >
       {presets.map(option => (
         <Radio key={option.value} value={option.value}>
           {option.label}
         </Radio>
       ))}
 
-      <Radio value={CUSTOM_REFRESH_FREQUENCY}>
-        <CustomContent>
-          {t('Custom')}
-          <Input
-            type="number"
-            min={MINIMUM_REFRESH_INTERVAL}
-            value={customValue}
-            onChange={handleCustomInputChange}
-            placeholder={`${MINIMUM_REFRESH_INTERVAL}+`}
-            disabled={!isCustomSelected}
-            onClick={e => e.stopPropagation()}
-          />
-          <span>{t('seconds')}</span>
-        </CustomContent>
-      </Radio>
+      {showCustom && (
+        <Radio value={CUSTOM_REFRESH_FREQUENCY}>
+          <CustomContent>
+            {t('Custom')}
+            <Input
+              type="number"
+              min={MINIMUM_REFRESH_INTERVAL}
+              value={customValue}
+              onChange={handleCustomInputChange}
+              placeholder={`${MINIMUM_REFRESH_INTERVAL}+`}
+              disabled={!isCustomSelected}
+              onClick={e => e.stopPropagation()}
+            />
+            <span>{t('seconds')}</span>
+          </CustomContent>
+        </Radio>
+      )}
     </StyledRadioGroup>
   );
 };

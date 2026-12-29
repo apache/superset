@@ -21,15 +21,24 @@ from typing import Any
 
 from marshmallow import ValidationError
 
-from superset import security_manager
+from superset import is_feature_enabled, security_manager
 from superset.commands.base import BaseCommand
 from superset.commands.dashboard.exceptions import (
     DashboardCopyError,
     DashboardForbiddenError,
     DashboardInvalidError,
+    DashboardRefreshPolicyInvalidError,
     DashboardTimeRangeLimitsShapeError,
 )
 from superset.daos.dashboard import DashboardDAO
+from superset.dashboards.refresh_policy import (
+    check_refresh_policy,
+    fit_new_dashboard_refresh_settings,
+    log_refresh_policy_change,
+    merge_stored_policy,
+    POLICY_KEY,
+    stored_metadata,
+)
 from superset.models.dashboard import Dashboard
 from superset.time_range_limits.adjustments import (
     check_consent,
@@ -79,6 +88,14 @@ class CopyDashboardCommand(BaseCommand):
 
         db.session.info[ACTION_KIND_KEY] = ACTION_KIND_CLONE
         dashboard = DashboardDAO.copy_dashboard(self._original_dash, self._properties)
+        if is_feature_enabled("AUTO_REFRESH_POLICY"):
+            metadata = dashboard.params_dict
+            if POLICY_KEY in metadata and metadata[POLICY_KEY] is None:
+                metadata.pop(POLICY_KEY)
+                dashboard.json_metadata = json.dumps(metadata)
+        log_refresh_policy_change(
+            dashboard.id, None, dashboard.params_dict.get(POLICY_KEY), "copy"
+        )
         if errors := fit_copy_filter_defaults(
             dashboard, datetime.now(), self._adjustments, self._source_key
         ):
@@ -93,6 +110,11 @@ class CopyDashboardCommand(BaseCommand):
             raise DashboardInvalidError()
         if not security_manager.is_editor(self._original_dash):
             raise DashboardForbiddenError()
+
+        self._validate_time_range_limits()
+        self._validate_refresh_policy()
+
+    def _validate_time_range_limits(self) -> None:
         metadata = json.loads(self._properties["json_metadata"])
         if (
             TIME_RANGE_LIMITS_KEY not in metadata
@@ -136,3 +158,21 @@ class CopyDashboardCommand(BaseCommand):
                 self._source_key,
             )
         self._properties["json_metadata"] = json.dumps(metadata)
+
+    def _validate_refresh_policy(self) -> None:
+        if not is_feature_enabled("AUTO_REFRESH_POLICY"):
+            return
+
+        source_metadata = stored_metadata(self._original_dash.json_metadata)
+        stored_policy = source_metadata.get(POLICY_KEY)
+        submitted = json.loads(self._properties["json_metadata"])
+        replace = bool(self._properties.get("replace_metadata"))
+        merged = not replace and merge_stored_policy(submitted, stored_policy)
+        metadata = {} if replace else source_metadata
+        metadata.update(submitted)
+        if errors := check_refresh_policy(metadata):
+            raise DashboardRefreshPolicyInvalidError(
+                [], errors, fit_new_dashboard_refresh_settings(metadata)
+            )
+        if merged:
+            self._properties["json_metadata"] = json.dumps(submitted)

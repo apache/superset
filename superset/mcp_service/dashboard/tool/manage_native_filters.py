@@ -54,6 +54,7 @@ from superset.mcp_service.dashboard.schemas import (
 )
 from superset.mcp_service.dashboard.tool.governance_utils import (
     managed_dashboard_refusal,
+    save_error_reason,
 )
 from superset.mcp_service.utils.tool_errors import internal_error_response
 from superset.mcp_service.utils.url_utils import get_superset_base_url
@@ -997,7 +998,7 @@ def _pre_filter_update_refusal(
         openWorldHint=False,
     ),
 )
-def manage_native_filters(
+def manage_native_filters(  # noqa: C901
     request: ManageNativeFiltersRequest, ctx: Context
 ) -> ManageNativeFiltersResponse:
     """
@@ -1033,6 +1034,7 @@ def manage_native_filters(
         DashboardInvalidError,
         DashboardNativeFiltersUpdateFailedError,
         DashboardNotFoundError,
+        DashboardRefreshPolicyInvalidError,
     )
     from superset.commands.dashboard.update import (
         UpdateDashboardNativeFiltersCommand,
@@ -1110,6 +1112,11 @@ def manage_native_filters(
             dashboard_id=request.dashboard_id,
             permission_denied=True,
             error=str(exc),
+        )
+    except DashboardRefreshPolicyInvalidError as exc:
+        return ManageNativeFiltersResponse(
+            dashboard_id=request.dashboard_id,
+            error=f"Invalid dashboard update: {save_error_reason(exc)}",
         )
     except DashboardInvalidError as exc:
         return ManageNativeFiltersResponse(

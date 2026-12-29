@@ -23,11 +23,11 @@ from datetime import datetime
 from functools import partial
 from typing import Any, Optional
 
-from flask_babel import lazy_gettext as _
+from flask_babel import gettext as __, lazy_gettext as _
 from marshmallow import ValidationError
 from sqlalchemy.orm import make_transient
 
-from superset import db, security_manager
+from superset import db, is_feature_enabled, security_manager
 from superset.commands.base import BaseCommand
 from superset.commands.dataset.importers.v0 import (
     extra_limits_errors,
@@ -37,6 +37,12 @@ from superset.commands.dataset.importers.v0 import (
 )
 from superset.commands.exceptions import CommandInvalidError, ImportFailedError
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+from superset.dashboards.refresh_policy import (
+    check_refresh_policy,
+    log_refresh_policy_change,
+    merge_stored_policy,
+    POLICY_KEY,
+)
 from superset.exceptions import DashboardImportException
 from superset.migrations.shared.native_filters import migrate_dashboard
 from superset.models.core import Database
@@ -461,7 +467,21 @@ def import_dashboard(  # noqa: C901
 
     alter_native_filters(dashboard_to_import)
 
+    old_policy = (
+        existing_dashboard.params_dict.get(POLICY_KEY) if existing_dashboard else None
+    )
     if existing_dashboard:
+        metadata = dashboard_to_import.params_dict
+        if merge_stored_policy(metadata, old_policy):
+            if refresh_errors := check_refresh_policy(metadata):
+                field_errors: dict[str, list[str]] = {}
+                for error in refresh_errors:
+                    field_errors.setdefault(error.field, [error.message])
+                raise CommandInvalidError(
+                    "Error importing dashboard",
+                    [ValidationError({"json_metadata": field_errors})],
+                )
+            dashboard_to_import.json_metadata = json.dumps(metadata)
         existing_dashboard.override(dashboard_to_import)
     else:
         db.session.add(dashboard_to_import)
@@ -492,6 +512,9 @@ def import_dashboard(  # noqa: C901
         else:
             adjustments.extend(changes)
     db.session.flush()
+    log_refresh_policy_change(
+        dashboard.id, old_policy, dashboard.params_dict.get(POLICY_KEY), "import_v0"
+    )
     return dashboard.id
 
 
@@ -562,6 +585,35 @@ def import_dashboards(
         adjustments.extend(changes)
 
 
+def _dashboard_metadata(dashboard: Any) -> dict[str, Any]:
+    """Read legacy dashboard metadata or reject malformed entries."""
+    if not isinstance(dashboard, dict) or not isinstance(
+        columns := dashboard.get("__Dashboard__"), dict
+    ):
+        raise ValueError("Invalid dashboard entry")
+    metadata = json.loads(columns.get("json_metadata") or "{}")
+    if not isinstance(metadata, dict):
+        raise ValueError("Dashboard metadata must be an object")
+    return metadata
+
+
+def _refresh_policy_errors(content: str) -> dict[str, Any]:
+    """The refresh policy errors of the dashboards in a V0 file."""
+    data = json.loads(content)
+    errors: dict[str, list[str]] = {}
+    dashboards = data.get("dashboards") if isinstance(data, dict) else None
+    for dashboard in dashboards if isinstance(dashboards, list) else []:
+        try:
+            metadata = _dashboard_metadata(dashboard)
+        except (ValueError, TypeError):
+            if is_feature_enabled("AUTO_REFRESH_POLICY"):
+                errors.setdefault("json_metadata", [__("Invalid dashboard metadata.")])
+            continue
+        for error in check_refresh_policy(metadata):
+            errors.setdefault(error.field, [error.message])
+    return {"json_metadata": errors} if errors else {}
+
+
 class ImportDashboardsCommand(BaseCommand):
     """
     Import dashboard in JSON format.
@@ -605,7 +657,12 @@ class ImportDashboardsCommand(BaseCommand):
         exceptions = [
             ValidationError({file_name: errors})
             for file_name, content in self.contents.items()
-            if (errors := _limits_errors(content, self.database_id, earlier))
+            if (
+                errors := {
+                    **_refresh_policy_errors(content),
+                    **_limits_errors(content, self.database_id, earlier),
+                }
+            )
         ]
         if exceptions:
             raise CommandInvalidError(_("Error importing dashboard"), exceptions)
