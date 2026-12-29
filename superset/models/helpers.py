@@ -504,6 +504,117 @@ def grouped_literal_column(
     return Grouping(literal_column(expression, type_=type_))
 
 
+# A leading DISTINCT/ALL is a select-list modifier, not an operand:
+# ``(DISTINCT b)`` is invalid SQL, while ``DISTINCT (b)`` keeps the grouping
+# benefit for the projected expression. Leading block comments (line
+# comments are converted to block form during metric normalization) may
+# precede the modifier.
+_PROJECTION_MODIFIER_RE = re.compile(
+    r"^(?P<comments>\s*(?:/\*.*?\*/\s*)*)"
+    r"(?P<modifier>DISTINCT|ALL)\b\s*"
+    r"(?P<rest>\S.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_GROUPED_PROJECTION_RE = re.compile(
+    r"^(DISTINCT|ALL)\s*\((.*)\)$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _split_distinct_on(rest: str) -> tuple[str, str] | None:
+    """Split a leading ``ON (...)`` from a DISTINCT projection, if present."""
+    on_match = re.match(r"ON\b\s*\(", rest, re.IGNORECASE)
+    if not on_match:
+        return "", rest
+    depth = 0
+    for index in range(on_match.end() - 1, len(rest)):
+        if rest[index] == "(":
+            depth += 1
+        elif rest[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return rest[: index + 1], rest[index + 1 :].lstrip()
+    return None
+
+
+def _has_top_level_comma(expression: str) -> bool:
+    """Return True when ``expression`` is a list at parenthesis depth zero."""
+    depth = 0
+    for char in expression:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            return True
+    return False
+
+
+def _split_projection_modifier(expression: str) -> tuple[str, str] | None:
+    """Split ``DISTINCT [ON (...)] <expr>`` into (modifier prefix, expr).
+
+    Returns ``None`` when the expression has no projection modifier or what
+    follows it cannot be a projected expression (an operator, as in a column
+    actually named ``distinct``). A projection list (a top-level comma),
+    which grouping cannot wrap, returns an empty expression.
+    """
+    match = _PROJECTION_MODIFIER_RE.match(expression)
+    if not match:
+        return None
+    prefix = match.group("comments") + match.group("modifier").upper()
+    rest = match.group("rest")
+    if match.group("modifier").upper() == "DISTINCT":
+        if (split_on := _split_distinct_on(rest)) is None:
+            return None
+        on_clause, rest = split_on
+        if on_clause:
+            prefix = f"{prefix} {on_clause}"
+    if not rest or rest[0] in "+-*/%<>=!&|^~.,;":
+        return None
+    if _has_top_level_comma(rest):
+        return prefix, ""
+    return prefix, rest
+
+
+def grouped_metric_literal_column(expression: str) -> ColumnElement:
+    """
+    Embed a saved-metric expression wrapped in parentheses.
+
+    Like ``grouped_literal_column``, except a leading ``DISTINCT``/``ALL``
+    projection modifier stays outside the parentheses, since grouping it
+    would produce invalid SQL (``(DISTINCT b)``). A projection list that
+    cannot be grouped is embedded as written, as before.
+    """
+    if split := _split_projection_modifier(expression):
+        prefix, rest = split
+        if not rest or (rest.startswith("(") and rest.endswith(")")):
+            return literal_column(expression)
+        if any(marker in rest for marker in ("--", "#", "//")):
+            rest = f"{rest}
+"
+        return literal_column(f"{prefix} ({rest})")
+    return grouped_literal_column(expression)
+
+
+def _metric_expression_key(col: ColumnElement) -> str:
+    """
+    Lookup key for matching an adhoc metric to a selected saved metric.
+
+    The key is the metric expression itself, independent of how it renders:
+    labels, the grouping parentheses added around saved metrics, and a
+    grouped projection modifier (``DISTINCT (b)``) are all unwrapped, so an
+    adhoc ``COUNT(*)`` still matches the saved metric rendered
+    ``(COUNT(*))``.
+    """
+    element: ColumnElement = col.element if isinstance(col, Label) else col
+    if isinstance(element, Grouping):
+        element = element.element
+    key = str(element).strip()
+    if match := _GROUPED_PROJECTION_RE.match(key):
+        key = f"{match.group(1).upper()} {match.group(2).strip()}"
+    return key
+
+
 def _normalize_mssql_virtual_dataset_sql(
     sql: str, parsed_script: SQLScript, engine: str
 ) -> str:
@@ -7838,7 +7949,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         # metric instance if defined in the SELECT clause.
         # use the key of the ColumnClause for the expected label
         metrics_exprs_by_label = {m.key: m for m in metrics_exprs}
-        metrics_exprs_by_expr = {str(m): m for m in metrics_exprs}
+        metrics_exprs_by_expr = {_metric_expression_key(m): m for m in metrics_exprs}
         adhoc_columns_by_label: dict[str, AdhocColumn] = {}
         for selected in columns:
             if not utils.is_adhoc_column(selected):
@@ -7880,7 +7991,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         processed=True,
                     )
                     # use the existing instance, if possible
-                    col = metrics_exprs_by_expr.get(str(col), col)
+                    col = metrics_exprs_by_expr.get(_metric_expression_key(col), col)
                     need_groupby = True
             elif col in metrics_exprs_by_label:
                 col = metrics_exprs_by_label[col]
