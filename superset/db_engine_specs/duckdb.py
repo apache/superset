@@ -283,7 +283,7 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
             DatabaseCategory.ANALYTICAL_DATABASES,
             DatabaseCategory.OPEN_SOURCE,
         ],
-        "pypi_packages": ["duckdb-sqlalchemy"],
+        "pypi_packages": ["duckdb", "duckdb-sqlalchemy"],
         "connection_string": "duckdb:////path/to/duck.db",
         "drivers": [
             {
@@ -483,6 +483,47 @@ class QuackEngineSpec(DuckDBEngineSpec):
 
     engine_name = "DuckDB (Quack)"
     drivers = {"quack": "DuckDB over the Quack protocol"}
+
+    metadata = {
+        "description": (
+            "Quack is DuckDB's client-server protocol. Superset connects to a "
+            "remote DuckDB server over Quack, so queries run on the server "
+            "instead of in the Superset process."
+        ),
+        "logo": DuckDBEngineSpec.metadata["logo"],
+        "homepage_url": DuckDBEngineSpec.metadata["homepage_url"],
+        "docs_url": "https://duckdb.org/docs/current/core_extensions/quack",
+        "categories": DuckDBEngineSpec.metadata["categories"],
+        "pypi_packages": DuckDBEngineSpec.metadata["pypi_packages"],
+        "version_requirements": "duckdb-sqlalchemy>=2.0.1.4",
+        "connection_string": "duckdb+quack://:{token}@{host}:{port}/{database}",
+        "parameters": {
+            "token": "Token the Quack server was started with (the URL password)",
+            "host": "Host name of the Quack server",
+            "port": "Port the Quack server listens on",
+            "database": "Database (catalog) on the server to use",
+        },
+        "drivers": [
+            {
+                "name": "duckdb-sqlalchemy",
+                "pypi_package": "duckdb-sqlalchemy",
+                "connection_string": (
+                    "duckdb+quack://:{token}@{host}:{port}/{database}"
+                ),
+                "is_recommended": True,
+            },
+        ],
+        "ssl_configuration": {
+            "disable_ssl": (
+                "Add disable_ssl=true to the connection URL when the server "
+                "does not have SSL enabled."
+            ),
+            "self_signed_certificate": (
+                "Add the certificate's fingerprint to the connection URL as "
+                "ssl_fingerprint when the server uses a self-signed certificate."
+            ),
+        },
+    }
     sqlalchemy_uri_placeholder = "duckdb+quack://:token@host:port/database"
 
     supports_catalog = True
