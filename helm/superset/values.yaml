@@ -1364,6 +1364,8 @@ redis:
     ## generates a random password (or uses cache.password if set) and wires
     ## it through to Superset's cache and Celery broker connections. Point this
     ## at your own Secret to take full ownership of the Redis password.
+    ## Renderers without cluster access (`helm template`, Argo CD) generate a
+    ## new password on every render: set cache.password when deploying that way.
     existingSecret: '{{ include "superset.redis.authSecretName" . }}'
     ## Key of the password inside existingSecret (default: redis-password).
     ## Also used for the chart-managed Secret; when changing it on an existing

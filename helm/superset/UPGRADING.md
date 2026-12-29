@@ -55,6 +55,21 @@ connections automatically. No action is needed for the default setup.
   the upgrade fails to render.
 - A bring-your-own Redis (`redis.enabled: false`) is unaffected; configure
   `cache.password` / `cache.user` as before.
+- If `cache.host` (or the legacy `supersetNode.connections.redis_host` /
+  `cluster.redisServiceName`) points at anything other than the bundled Redis
+  Services, Superset does not receive the bundled Redis password, even with
+  `redis.enabled: true`. Set `cache.password` if that host needs one,
+  including when it is an alias or IP address of the bundled Redis.
+- `cache.cacheUrl` and `cache.celeryUrl` are rendered as-is. If they point at
+  the bundled Redis, set `cache.password` and add the same password
+  (URL-encoded) to both URLs before upgrading, e.g.
+  `redis://:<password>@<release>-redis-headless:6379/1`.
+- With `redis.sentinel.enabled: true`, the bundled sentinels require the same
+  password. If `cache.sentinel` points at them, set `cache.password` and
+  `cache.sentinel.password` to the same value.
+- With `redis.serviceBindings.enabled: true`, set `redis.auth.password` to the
+  same value as `cache.password`, because the Redis subchart builds the binding
+  Secret from `redis.auth.password`.
 
 > **Template-only renderers (`helm template`, Argo CD):** the generated
 > password is reused by reading the stored Secret with `lookup`, which needs
@@ -81,9 +96,16 @@ official image) instead of `0`, and the web pod asserts `runAsNonRoot: true`.
 > without those packages. Set `runAsUser: 0` to restore the previous behavior,
 > or bake the packages into a custom image.
 
+> **Web pods with a root container** (for example a root entry in
+> `supersetNode.extraInitContainers` or `supersetNode.extraContainers`) do not
+> start with `runAsNonRoot: true`. Set
+> `supersetNode.podSecurityContext.runAsNonRoot: false` for them. This is not
+> needed when `supersetNode.podSecurityContext.runAsUser` is `0`, as the chart
+> then leaves `runAsNonRoot` out.
+
 ### 3. NetworkPolicy for the bundled Redis
 
-A NetworkPolicy (`<release>-redis-ingress`) restricting ingress to the bundled
+A NetworkPolicy (`<fullname>-redis-ingress`) restricting ingress to the bundled
 Redis to the Superset pods (and to other Redis pods, for replication and
 sentinel) is created by default (`networkPolicies.enabled: true`). It only
 takes effect with a CNI that enforces NetworkPolicy and has no effect on a

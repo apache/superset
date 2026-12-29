@@ -79,8 +79,12 @@ spec:
       serviceAccountName: {{ template "superset.serviceAccountName" . }}
       {{- end }}
       securityContext:
+        {{- $podSecurityContext := .Values.supersetNode.podSecurityContext | default dict }}
+        {{- if not (hasKey $podSecurityContext "runAsUser") }}
         runAsUser: {{ .Values.runAsUser }}
-        {{- if and (ne (int .Values.runAsUser) 0) (not (hasKey (.Values.supersetNode.podSecurityContext | default dict) "runAsNonRoot")) }}
+        {{- end }}
+        {{- $effectiveUser := ternary $podSecurityContext.runAsUser .Values.runAsUser (hasKey $podSecurityContext "runAsUser") }}
+        {{- if and (ne (int $effectiveUser) 0) (not (hasKey $podSecurityContext "runAsNonRoot")) }}
         runAsNonRoot: true
         {{- end }}
         {{- if .Values.supersetNode.podSecurityContext }}

@@ -159,9 +159,16 @@ Helper to safely read .Values.supersetNode.connections.<key> without erroring wh
 {{- coalesce .Values.database.driver (index $conn "db_type") "postgresql+psycopg2" -}}
 {{- end -}}
 
-{{- define "superset.redis.host" -}}
+{{/*
+Redis host set by the operator; empty when the bundled default applies.
+*/}}
+{{- define "superset.redis.configuredHost" -}}
 {{- $conn := include "_superset.legacyConn" . | fromJson -}}
-{{- tpl (coalesce .Values.cache.host (index $conn "redis_host") .Values.cluster.redisServiceName (printf "%s-redis-headless" .Release.Name)) $ -}}
+{{- tpl (coalesce .Values.cache.host (index $conn "redis_host") .Values.cluster.redisServiceName | default "") $ -}}
+{{- end -}}
+
+{{- define "superset.redis.host" -}}
+{{- include "superset.redis.configuredHost" . | default (printf "%s-redis-headless" .Release.Name) -}}
 {{- end -}}
 
 {{- define "superset.redis.port" -}}
@@ -222,35 +229,63 @@ Argo CD) generate a new value on every render, so set cache.password there.
 {{- $secretName := include "superset.redis.authSecretName" . -}}
 {{- $secretKey := include "superset.redis.authSecretKey" . -}}
 {{- $existing := lookup "v1" "Secret" .Release.Namespace $secretName -}}
-{{- $pw := "" -}}
-{{- if and $existing $existing.data (index $existing.data $secretKey) -}}
-{{- $pw = index $existing.data $secretKey | b64dec -}}
-{{- else -}}
-{{- $pw = randAlphaNum 40 -}}
-{{- end -}}
+{{- $pw := get ($existing.data | default dict) $secretKey | b64dec | default (randAlphaNum 40) -}}
 {{- $_ := set $ "_supersetRedisPassword" $pw -}}
 {{- end -}}
 {{- index $ "_supersetRedisPassword" -}}
 {{- end -}}
 
 {{/*
-Effective Redis password, shared by Superset (REDIS_PASSWORD, results and
-async-query backends) and the chart-managed Redis auth Secret so both sides
-always agree. Precedence: cache.password, legacy
-supersetNode.connections.redis_password, then (managed bundled Redis only)
+Whether superset.redis.host is the bundled Redis: either no host is configured,
+or it names one of the Redis subchart's Services (mirroring its
+common.names.fullname), optionally qualified with the release namespace.
+*/}}
+{{- define "superset.redis.hostIsBundled" -}}
+{{- $host := include "superset.redis.configuredHost" . | trimSuffix "." -}}
+{{- if not $host -}}
+true
+{{- else -}}
+{{- $name := default "redis" .Values.redis.nameOverride -}}
+{{- $fullname := default (ternary .Release.Name (printf "%s-%s" .Release.Name $name) (contains $name .Release.Name)) .Values.redis.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- $clusterDomain := default "cluster.local" .Values.redis.clusterDomain -}}
+{{- $pattern := printf "^%s(-headless|-master|-replicas)?(\\.%s(\\.svc(\\.%s)?)?)?$" (regexQuoteMeta $fullname) (regexQuoteMeta .Release.Namespace) (regexQuoteMeta $clusterDomain) -}}
+{{- if regexMatch $pattern $host -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Redis password set by the operator for Superset: cache.password, then legacy
+supersetNode.connections.redis_password.
+*/}}
+{{- define "superset.redis.explicitPassword" -}}
+{{- $conn := include "_superset.legacyConn" . | fromJson -}}
+{{- coalesce .Values.cache.password (index $conn "redis_password") | default "" -}}
+{{- end -}}
+
+{{/*
+Password of the bundled Redis, stored in the chart-managed auth Secret. Empty
+when the chart does not manage it. Precedence: explicit password,
 redis.auth.password, the stored Secret value, or a generated one.
 */}}
+{{- define "superset.redis.bundledPassword" -}}
+{{- if include "superset.redis.manageAuth" . -}}
+{{- coalesce (include "superset.redis.explicitPassword" .) .Values.redis.auth.password (include "superset.redis.managedPassword" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Password Superset connects with (REDIS_PASSWORD, results and async-query
+backends). Falls back to the bundled Redis password only when the host is the
+bundled Redis, so that password is not sent to an external one.
+*/}}
 {{- define "superset.redis.password" -}}
-{{- $conn := include "_superset.legacyConn" . | fromJson -}}
-{{- $explicit := coalesce .Values.cache.password (index $conn "redis_password") "" -}}
+{{- $explicit := include "superset.redis.explicitPassword" . -}}
 {{- if $explicit -}}
 {{- $explicit -}}
-{{- else if include "superset.redis.manageAuth" . -}}
-{{- if .Values.redis.auth.password -}}
-{{- .Values.redis.auth.password -}}
-{{- else -}}
-{{- include "superset.redis.managedPassword" . -}}
-{{- end -}}
+{{- else if include "superset.redis.hostIsBundled" . -}}
+{{- include "superset.redis.bundledPassword" . -}}
 {{- end -}}
 {{- end -}}
 
