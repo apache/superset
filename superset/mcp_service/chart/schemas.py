@@ -4005,6 +4005,21 @@ class TableColumnConfig(UnknownFieldCheckMixin, OmittedMeansUnchanged):
         min_length=1,
         max_length=100,
     )
+    currency_format: CurrencyFormat | None = Field(
+        None,
+        alias="currencyFormat",
+        description=(
+            "Currency symbol for a numeric column. No effect on percent metrics, "
+            "text or dates."
+        ),
+    )
+
+    def to_form_data(self) -> dict[str, Any]:
+        """Return only the settings that were given, with the frontend's names."""
+        settings = self.model_dump(by_alias=True, exclude_unset=True)
+        if self.currency_format is not None:
+            settings["currencyFormat"] = self.currency_format.to_form_data()
+        return settings
 
 
 class TableChartConfig(BaseChartConfig):
@@ -4059,8 +4074,9 @@ class TableChartConfig(BaseChartConfig):
             "Per-column display settings, keyed by the result column label "
             "(for a raw column this is usually its column name; for a metric, use "
             "its label). Use columnWidth for minimum width in pixels, "
-            "d3NumberFormat for D3 number formats such as ',.2f' or '.1%', and "
-            "d3TimeFormat for D3 time formats such as '%Y-%m-%d'. Example: "
+            "d3NumberFormat for D3 number formats such as ',.2f' or '.1%', "
+            "d3TimeFormat for D3 time formats such as '%Y-%m-%d', and "
+            "currencyFormat for a currency symbol. Example: "
             "{'Total Sales': {'columnWidth': 120, 'd3NumberFormat': ',.2f'}, "
             "'Order Date': {'d3TimeFormat': '%Y-%m-%d'}}."
         ),
