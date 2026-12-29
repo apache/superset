@@ -16,8 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState } from 'react';
-import { omit } from 'lodash-es';
+import { useEffect, useState } from 'react';
+import { cloneDeep, omit } from 'lodash-es';
 import {
   act,
   screen,
@@ -364,7 +364,7 @@ const setupServerPaginatedTable = async (sliceId: number) => {
     ],
   });
   const props = createDataTablesPaneProps(sliceId);
-  const queryFormData = { ...props.queryFormData, server_pagination: true };
+  const initialFormData = { ...props.queryFormData, server_pagination: true };
   let updateChart: (chart: Partial<DataTablesPaneProps>) => void = () => {};
   let setForce: (force: boolean) => void = () => {};
   const Explore = () => {
@@ -372,6 +372,11 @@ const setupServerPaginatedTable = async (sliceId: number) => {
       ...createChartData(),
       ownState: { currentPage: 0, pageSize: 10 },
     }));
+    const chartFormData = chart.queryFormData ?? initialFormData;
+    const [queryFormData, setQueryFormData] = useState(chartFormData);
+    useEffect(() => {
+      setQueryFormData(chartFormData);
+    }, [chartFormData]);
     const [queryForce, setQueryForce] = useState(false);
     updateChart = change => setChart(prev => ({ ...prev, ...change }));
     setForce = setQueryForce;
@@ -393,22 +398,47 @@ const setupServerPaginatedTable = async (sliceId: number) => {
 
   const update = (chart: Partial<DataTablesPaneProps>) =>
     act(async () => updateChart(chart));
+  // Explore can pass a new form data object even if its content is the same. The
+  // pane gets it one render after the query started.
+  const startLoading = (controls?: JsonObject) =>
+    update({
+      chartStatus: 'loading',
+      queryFormData: cloneDeep({ ...initialFormData, ...controls }),
+    });
+  // What the user does in the chart, or its "Update chart" button without any
+  // change. Explore passes the state on before the query starts, and the query
+  // is not forced even if a Force refresh came right before it.
+  const startQuery = async (ownState?: JsonObject, controls?: JsonObject) => {
+    genre = 'New';
+    act(() => setForce(false));
+    if (ownState) {
+      await update({
+        ownState: { pageSize: 10, currentPage: 0, ...ownState },
+      });
+    }
+    await startLoading(controls);
+  };
   return {
+    startQuery,
+    // The table then writes its state as Explore converted it, which gives the
+    // sorted column another `id` than sorting it did.
+    turnPage: (
+      sortBy?: { key: string; desc: boolean },
+      controls?: JsonObject,
+    ) =>
+      startQuery(
+        {
+          currentPage: 1,
+          columnOrder: ['genre'],
+          agGridFilterModel: {},
+          ...(sortBy && { sortBy: [{ id: sortBy.key, ...sortBy }] }),
+        },
+        controls,
+      ),
     startForceRefresh: async () => {
       genre = 'New';
       act(() => setForce(true));
-      await update({ chartStatus: 'loading' });
-    },
-    // What the user does in the chart, or its "Update chart" button without
-    // any change. Explore passes the state on before the query starts.
-    startQuery: async (ownState?: JsonObject) => {
-      genre = 'New';
-      if (ownState) {
-        await update({
-          ownState: { pageSize: 10, currentPage: 0, ...ownState },
-        });
-      }
-      await update({ chartStatus: 'loading' });
+      await startLoading();
     },
     finishQuery: (isCached?: boolean) => update(createChartData(isCached)),
     stopQuery: () => update({ chartStatus: 'stopped' }),
@@ -470,9 +500,9 @@ test.each<[string, number, JsonObject | undefined]>([
 ])(
   'requests the results of a server-paginated table again when it is %s',
   async (_, sliceId, ownState) => {
-    const { startQuery, finishQuery } =
+    const { startQuery, turnPage, finishQuery } =
       await setupServerPaginatedTable(sliceId);
-    await startQuery({ currentPage: 1 });
+    await turnPage();
     await finishQuery();
     expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
 
@@ -581,15 +611,33 @@ test('a second Force refresh renews the results while the first one still reques
   ).toEqual([true, true, true]);
 });
 
+test('Force refresh renews the results after a page turn was stopped', async () => {
+  const { startForceRefresh, turnPage, stopQuery, finishQuery } =
+    await setupServerPaginatedTable(225);
+  // The request after the first refresh is still running at the second one.
+  mockedGetChartDataRequest.mockImplementationOnce(() => new Promise(() => {}));
+  await startForceRefresh();
+  await finishQuery();
+  await turnPage();
+  await stopQuery();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
+
+  await startForceRefresh();
+  await finishQuery();
+
+  expect(await screen.findByText('New')).toBeInTheDocument();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(3);
+});
+
 test.each<[string, number, boolean]>([
   ['a sorted table', 223, false],
   ['a Force refresh', 224, true],
 ])(
   'turning a page keeps the running request for the results of %s',
   async (_, sliceId, isForced) => {
-    const { startForceRefresh, startQuery, finishQuery } =
+    const { startForceRefresh, startQuery, turnPage, finishQuery } =
       await setupServerPaginatedTable(sliceId);
-    const sortBy = [{ key: 'genre', desc: true }];
+    const sortBy = { key: 'genre', desc: true };
     let finishRequest: (response: unknown) => void = () => {};
     mockedGetChartDataRequest.mockImplementationOnce(
       () =>
@@ -598,11 +646,11 @@ test.each<[string, number, boolean]>([
         }),
     );
     if (isForced) await startForceRefresh();
-    else await startQuery({ sortBy });
+    else await startQuery({ sortBy: [{ id: '0', ...sortBy }] });
     await finishQuery();
     expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
 
-    await startQuery({ ...(isForced ? {} : { sortBy }), currentPage: 1 });
+    await turnPage(isForced ? undefined : sortBy);
     await finishQuery();
     expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
 
@@ -623,6 +671,18 @@ test.each<[string, number, boolean]>([
     expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
   },
 );
+
+test('turning a page with a changed control renews the results', async () => {
+  const { turnPage, finishQuery } = await setupServerPaginatedTable(226);
+  await turnPage(undefined, { time_range: 'Last year' });
+  await finishQuery();
+
+  expect(await screen.findByText('New')).toBeInTheDocument();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
+  expect(mockedGetChartDataRequest).toHaveBeenLastCalledWith(
+    expect.objectContaining({ force: true }),
+  );
+});
 
 test('renders an empty (0 rows) result from reused data without an API call', async () => {
   mockedGetChartDataRequest.mockReset();

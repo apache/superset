@@ -32,7 +32,6 @@ import {
   ensureIsArray,
   getChartMetadataRegistry,
   getClientErrorObject,
-  JsonObject,
   QueryData,
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
@@ -64,21 +63,32 @@ const cache = new WeakMap();
 // every time "View as table" is opened.
 const renewedLimits = new WeakMap<QueryData[], Set<number>>();
 
+type ChartQuery = Pick<ResultsPaneProps, 'queryFormData' | 'ownState'>;
+
 const PAGE_STATE = ['currentPage', 'pageSize'];
-// State that only the browser uses
+// State that doesn't change which rows the table has
 const VIEW_STATE = [
   'clientView',
   'chartState',
+  'columnOrder',
   'lastFilteredColumn',
   'lastFilteredInputPosition',
 ];
 
-const isPageTurn = (previous?: JsonObject, current?: JsonObject) =>
-  !isEqual(pick(previous, PAGE_STATE), pick(current, PAGE_STATE)) &&
-  isEqual(
-    omit(previous, [...PAGE_STATE, ...VIEW_STATE]),
-    omit(current, [...PAGE_STATE, ...VIEW_STATE]),
-  );
+// What decides which rows the table has. Explore can write the same state in
+// two ways: with another `id` for the sorted column, and `{}` for no filters.
+const getRowsQuery = ({ queryFormData, ownState }: ChartQuery) => ({
+  ...omit(ownState, [...PAGE_STATE, ...VIEW_STATE]),
+  queryFormData,
+  sortBy: ensureIsArray(ownState?.sortBy).map(({ key, desc }) => [key, desc]),
+  agGridFilterModel: ownState?.agGridFilterModel ?? {},
+});
+
+const isPageTurn = (previous: ChartQuery, current: ChartQuery) =>
+  !isEqual(
+    pick(previous.ownState, PAGE_STATE),
+    pick(current.ownState, PAGE_STATE),
+  ) && isEqual(getRowsQuery(previous), getRowsQuery(current));
 
 // `queriesResponse` is the loose `QueryData`; only reuse it when every entry is
 // a full v1 result (colnames/coltypes/data arrays), else fall back to the API.
@@ -118,12 +128,10 @@ export const useResultsPane = ({
   const runningLoad = useRef<{
     id: number;
     formData: typeof queryFormData;
-    isForced: boolean;
   } | null>(null);
-  const lastChartData = useRef<Pick<
-    ResultsPaneProps,
-    'queriesResponse' | 'ownState'
-  > | null>(null);
+  const lastChartData = useRef<
+    (ChartQuery & Pick<ResultsPaneProps, 'queriesResponse'>) | null
+  >(null);
 
   const noOpInputChange = useCallback(() => {}, []);
 
@@ -141,10 +149,17 @@ export const useResultsPane = ({
         )
       : undefined;
 
-  const cappedFormData = useMemo(
-    () => ({ ...queryFormData, row_limit: effectiveRowLimit }),
-    [queryFormData, effectiveRowLimit],
-  );
+  // Explore can pass a new form data object with the same content, such as after
+  // a control was changed and changed back. Keep the last one then, because the
+  // rows are cached by it.
+  const lastFormData = useRef<typeof queryFormData>();
+  const cappedFormData = useMemo(() => {
+    const formData = { ...queryFormData, row_limit: effectiveRowLimit };
+    if (!isEqual(lastFormData.current, formData)) {
+      lastFormData.current = formData;
+    }
+    return lastFormData.current as typeof formData;
+  }, [queryFormData, effectiveRowLimit]);
 
   const handleRowLimitChange = useCallback(
     (limit: number) => {
@@ -165,16 +180,11 @@ export const useResultsPane = ({
   // it only shows another page of them.
   useEffect(() => {
     const previous = lastChartData.current;
-    lastChartData.current = { queriesResponse, ownState };
-    // A forced page turn asks for the rows again, unless a forced request for
-    // them is still running: its answer is as new as a second one would be.
-    const isRenewing =
-      runningLoad.current?.id === latestLoadId.current &&
-      runningLoad.current.isForced;
+    lastChartData.current = { queriesResponse, queryFormData, ownState };
     if (
-      (!isForcedQuery.current || isRenewing) &&
+      !isForcedQuery.current &&
       previous?.queriesResponse &&
-      isPageTurn(previous.ownState, ownState)
+      isPageTurn(previous, { queryFormData, ownState })
     ) {
       return;
     }
@@ -270,16 +280,11 @@ export const useResultsPane = ({
 
     // Fallback: fetch from API (legacy charts without queriesResponse)
     const limits = limitsSinceFreshData.current;
-    const force = !!limits && !limits.has(effectiveRowLimit);
-    runningLoad.current = {
-      id: loadId,
-      formData: cappedFormData,
-      isForced: force,
-    };
+    runningLoad.current = { id: loadId, formData: cappedFormData };
     setIsLoading(true);
     getChartDataRequest({
       formData: cappedFormData,
-      force,
+      force: !!limits && !limits.has(effectiveRowLimit),
       resultFormat: 'json',
       resultType: 'results',
       ownState,
