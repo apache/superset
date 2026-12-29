@@ -21,7 +21,7 @@ from typing import Any, TYPE_CHECKING
 
 from flask import current_app as app, g, has_app_context
 from flask_babel import gettext as __
-from sqlalchemy.exc import PendingRollbackError
+from sqlalchemy.exc import PendingRollbackError, SQLAlchemyError
 from sqlalchemy.sql import compiler
 
 from superset.constants import EXAMPLES_DB_UUID
@@ -125,6 +125,29 @@ def warm_and_release_connection(instance: Any, *relationships: str) -> None:
         session.commit()  # pylint: disable=consider-using-transaction
     finally:
         session.expire_on_commit = True
+
+
+def try_release_connection(database: Database) -> None:
+    """
+    Return the metadata connection to the pool before slow work on ``database``.
+
+    Skipped inside ``@transaction()`` or a savepoint, where committing would
+    persist only part of the caller's change. A failure is logged rather than
+    raised, since the slow work doesn't depend on the release.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+
+    if getattr(g, "in_transaction", False) or db.session().in_nested_transaction():
+        return
+
+    try:
+        # An earlier commit may have expired ``database``. Reading its engine spec
+        # reloads it, so that using it later doesn't take a connection again.
+        warm_and_release_connection(database, "db_engine_spec")
+    except SQLAlchemyError:
+        db.session.rollback()  # pylint: disable=consider-using-transaction
+        logger.warning("Could not release the metadata connection", exc_info=True)
 
 
 def find_user_for_impersonation(username: str) -> User | None:

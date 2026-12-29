@@ -72,6 +72,13 @@ def session_engine() -> Engine:
     return create_engine("sqlite://")
 
 
+class CallableSession(Session):
+    """A session that can stand in for the app's ``scoped_session`` proxy."""
+
+    def __call__(self) -> Session:
+        return self
+
+
 @pytest.fixture
 def get_session(
     mocker: MockerFixture, session_engine: Engine
@@ -84,7 +91,9 @@ def get_session(
 
     def get_session() -> Session:
         """Create and patch a session owned by this fixture's cleanup stack."""
-        Session_: sessionmaker[Session] = sessionmaker(bind=engine)  # pylint: disable=invalid-name  # noqa: N806
+        Session_: sessionmaker[Session] = sessionmaker(  # pylint: disable=invalid-name  # noqa: N806
+            bind=engine, class_=CallableSession
+        )
         in_memory_session: Session = Session_()
         cleanup.callback(in_memory_session.close)
         cleanup.callback(in_memory_session.rollback)

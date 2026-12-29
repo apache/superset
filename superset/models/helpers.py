@@ -3149,6 +3149,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 self.catalog,
                 self.schema,
                 mutator=assign_column_label,
+                release_metadata_connection=True,
             )
 
         # The statements actually sent, last one last. The partition mirror
