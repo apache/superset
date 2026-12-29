@@ -2887,12 +2887,23 @@ def test_a_mapping_that_emits_nothing_emits_no_bare_null_check(app: Flask) -> No
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("is_literal", [False, True])
+@pytest.mark.parametrize(
+    "values,is_literal,expected_int,expected_float",
+    [
+        (["9007199254740993", "1.5"], False, 9007199254740993, 1.5),
+        ([9007199254740993, 1.5], True, 9007199254740993, 1.5),
+        ([True, 2.5], False, 1, 2.5),
+        ([False, 2.5], False, 0, 2.5),
+    ],
+)
 def test_a_mixed_number_in_list_is_probed_as_the_predicate_binds_it(
     app: Flask,
+    values: list[Any],
     is_literal: bool,
+    expected_int: int,
+    expected_float: float,
 ) -> None:
-    """The mirror and predicate must use the same exact integer above 2^53."""
+    """The mirror must probe the same numeric values and types the predicate binds."""
     table = _table(
         transform="lower(:value)",
         monotonic=False,
@@ -2923,16 +2934,16 @@ def test_a_mixed_number_in_list_is_probed_as_the_predicate_binds_it(
                     {
                         "col": "metric_value",
                         "op": FilterOperator.IN.value,
-                        "val": [9007199254740993, 1.5]
-                        if is_literal
-                        else ["9007199254740993", "1.5"],
+                        "val": values,
                         "is_literal": is_literal,
                     }
                 ],
             )
 
-    assert probed == [[9007199254740993, 1.5]]
-    assert "metric_value IN (9007199254740993, 1.5)" in sql
+    assert probed == [[expected_int, expected_float]]
+    # True == 1 and False == 0, but a transform can distinguish their SQL types.
+    assert [type(value) for value in probed[0]] == [int, float]
+    assert f"metric_value IN ({expected_int}, {expected_float})" in sql
     assert "region_key IN ('a', 'b')" in sql
 
 

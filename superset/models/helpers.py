@@ -8530,6 +8530,15 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     elif type(eq) is bool:
                         eq = db_engine_spec.coerce_boolean_for_sql(eq)
 
+                if (
+                    not literal_filter
+                    and target_generic_type == GenericDataType.NUMERIC
+                    and op in {utils.FilterOperator.IN, utils.FilterOperator.NOT_IN}
+                    and isinstance(eq, (list, tuple))
+                ):
+                    # The mirror has to probe the 0/1 that the predicate binds.
+                    eq = [int(v) if isinstance(v, bool) else v for v in eq]
+
                 # Mirror the coerced values before wrapping individual IN members
                 # as SQL expressions. The probe needs the exact Python scalars.
                 # `TEMPORAL_RANGE` is collected in its own branch below, where
