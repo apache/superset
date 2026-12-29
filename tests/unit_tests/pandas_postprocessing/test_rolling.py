@@ -124,6 +124,28 @@ def test_rolling_rejects_window_over_max():
         )
 
 
+@pytest.mark.parametrize("rolling_type", ["corr", "cov"])
+@pytest.mark.parametrize(
+    "columns",
+    [{"a": "a2", "b": "b2"}, {"a": "a", "b": "b"}],
+)
+def test_rolling_rejects_pairwise_types(rolling_type, columns):
+    """
+    ``corr``/``cov`` are pairwise: pandas returns a frame indexed by
+    (row, column) pairs rather than one value per row and column. Appending
+    that frame column-wise unioned the indexes, so a 3-row result came back
+    with 9 rows (the originals plus one per pair, mostly null), and the
+    in-place mapping silently replaced every value with null. The
+    source-to-target mapping cannot express a pairwise result, so these
+    types are rejected like any other unsupported rolling type.
+    """
+    df = pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": [2.0, 4.0, 5.0]})
+    with pytest.raises(
+        InvalidPostProcessingError, match=f"Invalid rolling_type: {rolling_type}"
+    ):
+        pp.rolling(df=df, columns=columns, rolling_type=rolling_type, window=2)
+
+
 def test_rolling_min_periods_trims_correctly():
     pivot_df = pp.pivot(
         df=single_metric_df,
