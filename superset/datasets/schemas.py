@@ -485,6 +485,22 @@ class DatasetPurgeImpactSchema(Schema):
     )
 
 
+def _parse_exported_extra(data: dict[str, Any]) -> None:
+    """
+    Parse ``extra`` in place if it was exported as a string.
+
+    The API stores any text in this field, and export writes one it cannot parse
+    unchanged. A text that is empty or not JSON is therefore read as no value, so
+    that a dataset can always be imported from its own export.
+    """
+    extra = data.get("extra")
+    if isinstance(extra, str):
+        try:
+            data["extra"] = json.loads(extra) if extra.strip() else None
+        except ValueError:
+            data["extra"] = None
+
+
 class ImportV1ColumnSchema(Schema):
     # pylint: disable=unused-argument
     @pre_load
@@ -492,8 +508,7 @@ class ImportV1ColumnSchema(Schema):
         """
         Fix for extra initially being exported as a string.
         """
-        if isinstance(data.get("extra"), str):
-            data["extra"] = json.loads(data["extra"])
+        _parse_exported_extra(data)
 
         return data
 
@@ -541,8 +556,7 @@ class ImportV1MetricSchema(Schema):
         """
         Fix for extra and currency initially being exported as a string.
         """
-        if isinstance(data.get("extra"), str):
-            data["extra"] = json.loads(data["extra"])
+        _parse_exported_extra(data)
 
         return data
 
@@ -580,12 +594,7 @@ class ImportV1DatasetSchema(Schema):
         Fix for extra initially being exported as a string.
         And fixed bug when exporting template_params as empty string.
         """
-        if isinstance(data.get("extra"), str):
-            try:
-                extra = data["extra"]
-                data["extra"] = json.loads(extra) if extra.strip() else None
-            except ValueError:
-                data["extra"] = None
+        _parse_exported_extra(data)
 
         if "template_params" in data and data["template_params"] == "":
             data["template_params"] = None

@@ -707,6 +707,35 @@ def test_import_v1_dataset_schema_accepts_valid_extra(extra: Any) -> None:
         assert loaded["extra"] is None
 
 
+@pytest.mark.parametrize(
+    "extra, expected",
+    [
+        ("", None),
+        ("  ", None),
+        ("not json", None),
+        ("{}", {}),
+        ('{"warning_markdown": "careful"}', {"warning_markdown": "careful"}),
+        ({"warning_markdown": "careful"}, {"warning_markdown": "careful"}),
+        (None, None),
+    ],
+)
+def test_import_v1_dataset_schema_reads_child_extra(
+    extra: Any, expected: dict[str, Any] | None
+) -> None:
+    """A column or metric whose extra is empty or not JSON can still be imported."""
+    from superset.datasets.schemas import ImportV1DatasetSchema
+
+    loaded = ImportV1DatasetSchema().load(
+        import_v1_dataset_config(
+            columns=[{"column_name": "a", "extra": extra}],
+            metrics=[{"metric_name": "m", "expression": "COUNT(*)", "extra": extra}],
+        )
+    )
+
+    assert loaded["columns"][0]["extra"] == expected
+    assert loaded["metrics"][0]["extra"] == expected
+
+
 def test_import_v1_dataset_schema_keys_errors_by_field(
     mocker: MockerFixture, session: Session
 ) -> None:
