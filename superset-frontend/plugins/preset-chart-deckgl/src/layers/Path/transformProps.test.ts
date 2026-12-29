@@ -440,3 +440,40 @@ test('Path transformProps should not let a source column named cat_color overrid
 
   expect(features.map(f => f.cat_color)).toEqual([NULL_CATEGORY_KEY]);
 });
+
+test.each([
+  ['a metric', { type: 'metric', value: 'traffic' }, [undefined, 200, 100]],
+  ['a fixed value', { type: 'fix', value: 5 }, [5, 5, 5]],
+])(
+  'Path transformProps should not let source columns replace what it draws when the width is %s',
+  (_, line_width, widths) => {
+    const own = { width: 9, metric: 8, path: 'main road', timestamp: 'noon' };
+    const result = transformProps({
+      ...mockChartProps,
+      rawFormData: {
+        ...mockChartProps.rawFormData,
+        line_width,
+        breakpoint_metric: 'sum__cars',
+      },
+      queriesData: [
+        {
+          data: [100, 200, null].map(traffic => ({
+            path_json: samplePath1,
+            traffic,
+            sum__cars: 7,
+            ...own,
+          })),
+        },
+      ],
+    } as ChartProps);
+    const features = result.payload.data.features as PathFeature[];
+
+    expect(features.map(feature => feature.width)).toEqual(widths);
+    features.forEach(feature => {
+      expect(feature.path).toEqual(JSON.parse(samplePath1));
+      expect(feature.metric).toBe(7);
+      // Tooltips read the columns from here
+      expect(feature.extraProps).toMatchObject(own);
+    });
+  },
+);

@@ -763,3 +763,35 @@ test.each([
     ).toEqual(expected);
   },
 );
+
+test.each([
+  ['a metric', { type: 'metric', value: 'size' }, [100, undefined]],
+  ['a fixed value', { type: 'fix', value: 5 }, [5, 5]],
+])(
+  'Scatter transformProps should not let source columns replace what it draws when the radius is %s',
+  (_, point_radius_fixed, radii) => {
+    const own = { radius: 9, metric: 8 };
+    const result = transformProps({
+      ...mockChartProps,
+      rawFormData: { ...mockChartProps.rawFormData, point_radius_fixed },
+      queriesData: [
+        {
+          data: [100, null].map(size => ({
+            LATITUDE: 37.8,
+            LONGITUDE: -122.4,
+            size,
+            ...own,
+          })),
+        },
+      ],
+    } as ChartProps);
+    const features = result.payload.data.features as ScatterFeature[];
+
+    expect(features.map(feature => feature.radius)).toEqual(radii);
+    features.forEach(feature => {
+      expect(feature.metric).not.toBe(own.metric);
+      // Tooltips read the columns from here
+      expect(feature.extraProps).toMatchObject(own);
+    });
+  },
+);
