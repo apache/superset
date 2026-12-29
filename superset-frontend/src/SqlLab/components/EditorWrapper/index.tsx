@@ -181,7 +181,7 @@ const EditorWrapper = ({
   );
 
   const onAltEnter = useCallback(() => {
-    onBlur(currentSql);
+    onBlur(editorHandleRef.current?.getValue() ?? currentSql);
   }, [onBlur, currentSql]);
 
   const onChangeText = useCallback(
