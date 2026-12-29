@@ -78,8 +78,10 @@ def _retain_sort(existing: dict[str, Any], merged: dict[str, Any]) -> None:
         saved = same_label if same_label in relabeled else relabeled[0]
     elif label in displayed and identity is None:
         saved = displayed[label]
-    elif label in displayed or label in map(
-        _metric_label, as_list(existing.get("metrics") or [])
+    elif label in displayed or any(
+        _metric_label(metric) == label
+        or (identity and _metric_query_identity(metric) == identity)
+        for metric in as_list(existing.get("metrics") or [])
     ):
         return
     merged["timeseries_limit_metric"] = saved

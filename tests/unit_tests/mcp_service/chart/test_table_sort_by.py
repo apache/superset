@@ -285,6 +285,20 @@ def test_update_drops_the_sort_when_only_a_different_metric_remains(
     assert _orderby(merged) == [("SUM(sales)", False)]
 
 
+def test_update_drops_the_sort_with_a_metric_displayed_under_another_label() -> None:
+    """The saved sort metric can be the displayed one without its custom label."""
+    saved = map_table_config(
+        _config([REGION, {**SALES, "label": "Revenue"}, PROFIT], sort_by=["Revenue"])
+    )
+    unlabeled = map_table_config(_config([REGION, SALES]))["metrics"][0]
+    saved["timeseries_limit_metric"] = unlabeled
+    assert _orderby(saved) == [("SUM(sales)", False)]
+    config = _config([REGION, PROFIT])
+    merged = merge_form_data_for_update(saved, map_table_config(config), config)
+    assert "timeseries_limit_metric" not in merged
+    assert _orderby(merged) == [("Avg Profit", False)]
+
+
 def test_update_keeps_an_undisplayed_sort_metric() -> None:
     saved = map_table_config(
         _config([REGION, SALES], sort_by=[{"column": "margin", "saved_metric": True}])
