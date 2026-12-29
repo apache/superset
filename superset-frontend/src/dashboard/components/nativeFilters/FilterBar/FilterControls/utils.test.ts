@@ -16,7 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { DataMask, Divider, Filter, NativeFilterType } from '@superset-ui/core';
+import {
+  DataMask,
+  DataMaskStateWithId,
+  Divider,
+  Filter,
+  NativeFilterType,
+} from '@superset-ui/core';
 import {
   canHideWhenEmpty,
   excludeEmptyHiddenFilters,
@@ -50,7 +56,11 @@ const divider = {
 const visibleIds = (
   filters: (Filter | Divider)[],
   emptyFilterIds: ReadonlySet<string>,
-) => excludeEmptyHiddenFilters(filters, emptyFilterIds).map(({ id }) => id);
+  appliedDataMask: DataMaskStateWithId = {},
+) =>
+  excludeEmptyHiddenFilters(filters, emptyFilterIds, appliedDataMask).map(
+    ({ id }) => id,
+  );
 
 test('the option is only enabled on select filters', () => {
   expect(isHideWhenEmptyEnabled('filter_select', { hideWhenEmpty: true })).toBe(
@@ -66,7 +76,7 @@ test('the option is only enabled on select filters', () => {
 test('returns the same array when no filter has empty options', () => {
   const filters = [makeFilter('a')];
 
-  expect(excludeEmptyHiddenFilters(filters, new Set())).toBe(filters);
+  expect(excludeEmptyHiddenFilters(filters, new Set(), {})).toBe(filters);
 });
 
 test('hides a select filter with the option on whose options are empty', () => {
@@ -112,15 +122,37 @@ test.each([
 ])('never hides a filter that could still filter: %s', (_, overrides) => {
   const filter = makeFilter('a', overrides as Partial<Filter>);
 
-  expect(canHideWhenEmpty(filter)).toBe(false);
+  expect(canHideWhenEmpty(filter, undefined)).toBe(false);
   expect(visibleIds([filter], new Set(['a']))).toEqual(['a']);
 });
 
-test('an empty default or selection does not keep the filter visible', () => {
+test('keeps a filter whose applied value still filters after its selection is cleared', () => {
+  const filter = makeFilter('a', {
+    dataMask: { filterState: { value: null } },
+  });
+  const appliedDataMask = {
+    a: { id: 'a', filterState: { value: ['US'] } },
+    b: { id: 'b', filterState: { value: ['CA'] } },
+  };
+
+  expect(canHideWhenEmpty(filter, appliedDataMask.a)).toBe(false);
+  expect(visibleIds([filter], new Set(['a']), appliedDataMask)).toEqual(['a']);
+});
+
+test("another filter's applied value does not keep a filter visible", () => {
+  const appliedDataMask = { b: { id: 'b', filterState: { value: ['CA'] } } };
+
+  expect(
+    visibleIds([makeFilter('a')], new Set(['a']), appliedDataMask),
+  ).toEqual([]);
+});
+
+test('an empty default, selection or applied value does not keep the filter visible', () => {
   const filter = makeFilter('a', {
     defaultDataMask: { filterState: { value: null } },
     dataMask: { filterState: { value: [] } },
   });
 
-  expect(canHideWhenEmpty(filter)).toBe(true);
+  expect(canHideWhenEmpty(filter, { filterState: { value: null } })).toBe(true);
+  expect(canHideWhenEmpty(filter, undefined)).toBe(true);
 });

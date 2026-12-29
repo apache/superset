@@ -29,6 +29,7 @@ import {
 import { Constants } from '@superset-ui/core/components';
 import {
   DataMask,
+  DataMaskStateWithId,
   Divider,
   Filter,
   ensureIsArray,
@@ -47,17 +48,21 @@ export const isHideWhenEmptyEnabled = (
 /**
  * Whether a filter may be left out of the filter bar because its options
  * query returned no values. A filter that could still filter the data
- * (a required value, a default value or a current selection) is never hidden,
- * even when the configuration modal was bypassed.
+ * (a required value, a default value, a selection or an applied value) is never
+ * hidden, even when the configuration modal was bypassed. The applied value is
+ * checked separately because it filters the charts until a pending change that
+ * clears the selection is applied.
  */
 export const canHideWhenEmpty = (
   filter: Filter & { dataMask?: DataMask },
+  appliedDataMask: DataMask | undefined,
 ): boolean =>
   isHideWhenEmptyEnabled(filter.filterType, filter.controlValues) &&
   !filter.controlValues?.enableEmptyFilter &&
   !filter.controlValues?.defaultToFirstItem &&
   ensureIsArray(filter.defaultDataMask?.filterState?.value).length === 0 &&
-  ensureIsArray(filter.dataMask?.filterState?.value).length === 0;
+  ensureIsArray(filter.dataMask?.filterState?.value).length === 0 &&
+  ensureIsArray(appliedDataMask?.filterState?.value).length === 0;
 
 /**
  * Removes the filters that opted into "Hide filter when it has no values" and
@@ -66,6 +71,7 @@ export const canHideWhenEmpty = (
 export const excludeEmptyHiddenFilters = <T extends Filter | Divider>(
   filters: T[],
   emptyFilterIds: ReadonlySet<string>,
+  appliedDataMask: DataMaskStateWithId,
 ): T[] =>
   emptyFilterIds.size === 0
     ? filters
@@ -74,7 +80,7 @@ export const excludeEmptyHiddenFilters = <T extends Filter | Divider>(
           !(
             isNativeFilter(filter) &&
             emptyFilterIds.has(filter.id) &&
-            canHideWhenEmpty(filter)
+            canHideWhenEmpty(filter, appliedDataMask[filter.id])
           ),
       );
 

@@ -229,8 +229,9 @@ const FilterControls: FC<FilterControlsProps> = ({
     handleOptionsEmptyChange,
   );
   const visibleFiltersWithValues = useMemo(
-    () => excludeEmptyHiddenFilters(filtersWithValues, emptyFilterIds),
-    [filtersWithValues, emptyFilterIds],
+    () =>
+      excludeEmptyHiddenFilters(filtersWithValues, emptyFilterIds, dataMask),
+    [filtersWithValues, emptyFilterIds, dataMask],
   );
   const portalNodes = useMemo(
     () =>

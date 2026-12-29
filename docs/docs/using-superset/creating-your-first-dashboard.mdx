@@ -310,7 +310,9 @@ its options come back empty for the current viewer. It is off by default.
 - A hidden filter must not filter the data, so the option is not available
   together with a default value, **Filter value is required** or **Select first
   filter value by default**. A filter that still has a value of its own, such as
-  one restored from a shared link, is never hidden.
+  one restored from a shared link, is never hidden. If a pending parent change
+  clears the filter, it stays visible until you apply the change, because its
+  applied value still filters the charts.
 - The filter bar is not shown while the dashboard is edited, and the filter is
   always listed in the filter settings.
 

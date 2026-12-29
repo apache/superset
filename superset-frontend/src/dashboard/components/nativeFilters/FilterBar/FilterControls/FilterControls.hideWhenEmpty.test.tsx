@@ -21,7 +21,7 @@ import { Provider } from 'react-redux';
 import { Store } from 'redux';
 import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
-import { NativeFilterType } from '@superset-ui/core';
+import { DataMaskStateWithId, NativeFilterType } from '@superset-ui/core';
 import { FilterBarOrientation } from 'src/dashboard/types';
 import type { FilterControlProps } from './types';
 import FilterControls from './FilterControls';
@@ -66,7 +66,10 @@ const filters = [
   }),
 ];
 
-const getState = (orientation: FilterBarOrientation) => ({
+const getState = (
+  orientation: FilterBarOrientation,
+  appliedDataMask: DataMaskStateWithId = {},
+) => ({
   dashboardInfo: {
     id: 1,
     filterBarOrientation: orientation,
@@ -84,7 +87,7 @@ const getState = (orientation: FilterBarOrientation) => ({
     },
   },
   charts: { 1: { id: 1, formData: {} } },
-  dataMask: {},
+  dataMask: appliedDataMask,
   nativeFilters: {
     filters: Object.fromEntries(filters.map(filter => [filter.id, filter])),
     filterSets: {},
@@ -98,17 +101,31 @@ const getState = (orientation: FilterBarOrientation) => ({
   datasources: {},
 });
 
+const filterControls = (
+  orientation: FilterBarOrientation,
+  appliedDataMask: DataMaskStateWithId = {},
+  dataMaskSelected: DataMaskStateWithId = {},
+) => (
+  <Provider
+    store={
+      createMockStore([thunk])(getState(orientation, appliedDataMask)) as Store
+    }
+  >
+    <FilterControls
+      dataMaskSelected={dataMaskSelected}
+      onFilterSelectionChange={jest.fn()}
+      onPendingCustomizationDataMaskChange={jest.fn()}
+      chartCustomizationValues={[]}
+    />
+  </Provider>
+);
+
 const renderFilterControls = (orientation: FilterBarOrientation) =>
-  render(
-    <Provider store={createMockStore([thunk])(getState(orientation)) as Store}>
-      <FilterControls
-        dataMaskSelected={{}}
-        onFilterSelectionChange={jest.fn()}
-        onPendingCustomizationDataMaskChange={jest.fn()}
-        chartCustomizationValues={[]}
-      />
-    </Provider>,
-  );
+  render(filterControls(orientation));
+
+const maskOf = (value: string[] | null): DataMaskStateWithId => ({
+  'filter-1': { id: 'filter-1', filterState: { value } },
+});
 
 test.each([FilterBarOrientation.Vertical, FilterBarOrientation.Horizontal])(
   'a filter whose options are empty leaves the %s filter bar and comes back when it has values',
@@ -123,6 +140,26 @@ test.each([FilterBarOrientation.Vertical, FilterBarOrientation.Horizontal])(
 
     act(() => mockReporters['filter-1'](false));
     expect(screen.getByText('Branch')).toBeInTheDocument();
+  },
+);
+
+test.each([FilterBarOrientation.Vertical, FilterBarOrientation.Horizontal])(
+  'a filter cleared by a pending parent change stays in the %s filter bar until the change is applied',
+  orientation => {
+    const applied = maskOf(['Boston']);
+    const cleared = maskOf(null);
+    const { rerender } = render(filterControls(orientation, applied, applied));
+
+    // The parent change is pending: the draft value is gone and there are no
+    // options, but the applied value still filters the charts.
+    rerender(filterControls(orientation, applied, cleared));
+    act(() => mockReporters['filter-1'](true));
+    expect(screen.getByText('Branch')).toBeInTheDocument();
+
+    // Apply copies the cleared draft over the applied value.
+    rerender(filterControls(orientation, cleared, cleared));
+    expect(screen.queryByText('Branch')).not.toBeInTheDocument();
+    expect(screen.getByText('Region')).toBeInTheDocument();
   },
 );
 
