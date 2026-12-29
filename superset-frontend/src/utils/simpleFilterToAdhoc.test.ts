@@ -171,6 +171,21 @@ test('numeric custom SQL drill filters keep stringified years bare', () => {
   });
 });
 
+test.each(['NOT LIKE', 'NOT ILIKE'] as const)(
+  'custom SQL %s filters keep numeric-looking patterns quoted',
+  op => {
+    const col = {
+      expressionType: 'SQL' as const,
+      sqlExpression: 'category',
+      label: 'category',
+    };
+    expect(simpleFilterToAdhoc({ col, op, val: '12' })).toMatchObject({
+      expressionType: 'SQL',
+      sqlExpression: `(category) ${op} '12'`,
+    });
+  },
+);
+
 test.each(['US', '2024', '', 0, null])(
   'an adhoc column stays the subject of a simple filter when asked to, with the raw comparator %p',
   val => {
