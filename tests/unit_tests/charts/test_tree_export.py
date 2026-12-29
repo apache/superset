@@ -29,6 +29,7 @@ from superset.charts.data.tree_export import apply_tree_export
 from superset.common.chart_data import ChartDataResultFormat
 from superset.exceptions import QueryObjectValidationError
 from superset.models.helpers import ExploreMixin
+from superset.utils.export_metadata import ParentQueryFilters
 from superset.utils.pandas_postprocessing import tree_rows
 
 RANGE = "2026-11-08 : 2026-11-09"
@@ -284,13 +285,18 @@ def test_resolves_export_parent_ids(
     cached_rows = {"columns": ["session_id", "step_id"]}
     context.cache_values = {"queries": [cached_rows, {"columns": ["session_id"]}]}
     context.datasource.query.return_value = MagicMock(
-        status="success", df=DataFrame({"session_id": ids}) if ids else DataFrame()
+        status="success",
+        df=DataFrame({"session_id": ids}) if ids else DataFrame(),
+        applied_filter_columns=["channel"],
     )
     tree_export.resolve_tree_export_parents(context)
     context.datasource.query.assert_called_once_with(parents.to_dict.return_value)
     assert context.queries == [rows]
     assert context.cache_values["queries"] == [cached_rows]
     assert rows.filter == expected
+    assert rows.parent_query_filters == ParentQueryFilters(
+        query=parents, applied_filter_columns=["channel"]
+    )
 
 
 def test_failed_parent_query_raises_validation_error() -> None:

@@ -189,6 +189,20 @@ def sanitize_error_message(
     return str(GENERIC_ERROR_MESSAGE)
 
 
+def can_view_query_sql() -> bool:
+    """
+    Whether the current principal may see the SQL of a chart's query.
+
+    Only principals with "can view query on Dashboard", the same permission the
+    frontend uses to expose the "View query" action, may see it. Responses and
+    exports that carry query SQL share this rule.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import security_manager
+
+    return security_manager.can_access("can_view_query", "Dashboard")
+
+
 def redact_sensitive_query_fields(results: list[dict[str, Any]]) -> None:
     """
     Redact generated SQL, stacktraces and raw errors from query results in place.
@@ -214,11 +228,8 @@ def redact_sensitive_query_fields(results: list[dict[str, Any]]) -> None:
     ``stacktrace`` popped while the raw ``error`` leaves). Callers invoke this
     unconditionally.
     """
-    # pylint: disable=import-outside-toplevel
-    from superset import security_manager
-
     sanitization_required = is_sanitization_required()
-    can_view_query = security_manager.can_access("can_view_query", "Dashboard")
+    can_view_query = can_view_query_sql()
     if can_view_query and not sanitization_required:
         return
 
@@ -228,7 +239,9 @@ def redact_sensitive_query_fields(results: list[dict[str, Any]]) -> None:
         if sanitization_required:
             result.pop("stacktrace", None)
             if result.get("error"):
-                result["error"] = sanitize_error_message(result["error"], required=True)
+                result["error"] = sanitize_error_message(
+                    result["error"], required=sanitization_required
+                )
 
 
 def sanitize_superset_error(

@@ -29,7 +29,10 @@ from superset_core.semantic_layers.transport import (
 from superset_core.semantic_layers.types import Metric
 
 from superset.common import query_actions
-from superset.common.chart_data import ChartDataResultType
+from superset.common.chart_data import (
+    ChartDataFilterMetadata,
+    ChartDataResultType,
+)
 from superset.common.chart_data_timing import (
     QueryAcquisitionResult,
     QueryAcquisitionTiming,
@@ -45,6 +48,7 @@ from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import BaseDatasource
 from superset.exceptions import QueryObjectValidationError
 from superset.utils.core import QueryObjectFilterClause
+from superset.utils.export_metadata import FilterRow, ParentQueryFilters
 
 
 @pytest.mark.parametrize("cache_status", ["HIT", "MISS", "MIXED"])
@@ -467,6 +471,145 @@ def test_get_query_falls_back_when_datasource_has_no_extended_form() -> None:
 
     assert result["query"] == "SELECT 1;"
     assert "rejected_filters" not in result
+
+
+def _materialize_with_filter_metadata(
+    filter_metadata: ChartDataFilterMetadata,
+    result_type: ChartDataResultType,
+) -> dict[str, Any]:
+    context = MagicMock()
+    context.filter_metadata = filter_metadata
+    context.form_data = {"slice_name": "chart"}
+    context.get_data.return_value = "a\n1\n"
+    query = MagicMock(result_type=result_type)
+    payload: dict[str, Any] = {
+        "df": pd.DataFrame({"a": [1]}),
+        "status": QueryStatus.SUCCESS,
+        "applied_filter_columns": ["a"],
+        "rejected_filter_columns": [],
+    }
+    datasource = MagicMock()
+    with (
+        patch.object(query_actions, "_get_datasource", return_value=datasource),
+        patch.object(query_actions, "_detect_currency", return_value=None),
+        patch.object(
+            query_actions,
+            "_filter_status",
+            return_value={"applied_filters": [{"column": "a"}]},
+        ),
+        patch.object(query_actions, "extract_dataframe_dtypes", return_value=[0]),
+        patch.object(
+            query_actions, "build_filter_rows", return_value=[{"filter": "a"}]
+        ) as build_filter_rows,
+    ):
+        result = query_actions._materialize_full_payload(context, query, payload)
+    if filter_metadata == ChartDataFilterMetadata.SEPARATE:
+        build_filter_rows.assert_called_once_with(
+            query, datasource, [{"column": "a"}], {"slice_name": "chart"}
+        )
+    else:
+        build_filter_rows.assert_not_called()
+    return result
+
+
+@pytest.mark.parametrize(
+    "result_type",
+    [
+        ChartDataResultType.FULL,
+        ChartDataResultType.RESULTS,
+        ChartDataResultType.POST_PROCESSED,
+        ChartDataResultType.DRILL_DETAIL,
+    ],
+)
+def test_materialized_payload_carries_filter_rows_for_exports(
+    result_type: ChartDataResultType,
+) -> None:
+    """Rows are built for every result type and survive the RESULTS trim."""
+    result = _materialize_with_filter_metadata(
+        ChartDataFilterMetadata.SEPARATE, result_type
+    )
+
+    assert result["filter_rows"] == [{"filter": "a"}]
+
+
+def test_materialized_payload_skips_filter_rows_without_export_option() -> None:
+    result = _materialize_with_filter_metadata(
+        ChartDataFilterMetadata.NONE, ChartDataResultType.FULL
+    )
+
+    assert "filter_rows" not in result
+
+
+def _filter_query(
+    filters: list[dict[str, Any]], raw_clauses: dict[str, str] | None = None
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        filter=filters,
+        columns=[],
+        time_range=None,
+        time_shift=None,
+        granularity=None,
+        extras={},
+        raw_clauses=raw_clauses or {},
+        applied_time_extras={},
+        from_dttm=None,
+        to_dttm=None,
+    )
+
+
+def test_tree_export_lists_the_parent_filters_instead_of_the_parent_ids(
+    app_context: None,
+) -> None:
+    """The filter file lists the chosen filters a Tree export ran in its parents."""
+    day = {
+        "col": "started_at",
+        "op": "TEMPORAL_RANGE",
+        "val": "2026-10-13 : 2026-10-20",
+    }
+    parents = _filter_query(
+        [{"col": "channel", "op": "IN", "val": ["Voice"]}, dict(day)],
+        raw_clauses={"where": "(duration_ms > 0)"},
+    )
+    rows = _filter_query([dict(day), {"col": "session_id", "op": "IN", "val": [7, 9]}])
+    rows.parent_query_filters = ParentQueryFilters(
+        query=cast(QueryObject, parents),
+        applied_filter_columns=["channel", "started_at"],
+    )
+    context = MagicMock(form_data={})
+    datasource = MagicMock(verbose_map={"channel": "Channel"})
+    datasource.get_dataset_timezone.return_value = None
+
+    with patch("superset.security_manager", new_callable=MagicMock) as manager:
+        manager.can_access.return_value = True
+        filter_rows = query_actions._build_export_filter_rows(
+            context,
+            cast(QueryObject, rows),
+            datasource,
+            [{"column": "started_at"}, {"column": "session_id"}],
+        )
+
+    assert filter_rows == [
+        FilterRow(
+            filter="Channel",
+            condition="is one of",
+            value="Voice",
+            source="Chart filter",
+        ),
+        FilterRow(
+            filter="started_at",
+            condition="is within",
+            value="2026-10-13 : 2026-10-20 (2026-10-13 to 2026-10-20)",
+            source="Chart filter",
+        ),
+        FilterRow(
+            filter="Custom SQL",
+            condition="WHERE",
+            value="(duration_ms > 0)",
+            source="Custom SQL",
+        ),
+    ]
+    # The rows query itself is left as it ran.
+    assert rows.filter[1] == {"col": "session_id", "op": "IN", "val": [7, 9]}
 
 
 @pytest.mark.parametrize(

@@ -24,7 +24,7 @@ from typing import Any, TYPE_CHECKING
 import pandas as pd
 from flask_babel import _
 
-from superset.common.chart_data import ChartDataResultType
+from superset.common.chart_data import ChartDataFilterMetadata, ChartDataResultType
 from superset.common.chart_data_timing import (
     QueryAcquisitionTiming,
     QueryDataResult,
@@ -38,6 +38,7 @@ from superset.utils.core import (
     extract_dataframe_dtypes,
     extract_display_labels,
     ExtraFiltersReasonType,
+    FilterOperator,
     get_column_name,
     get_time_filter_status,
 )
@@ -45,6 +46,12 @@ from superset.utils.currency import (
     detect_currency,
     detect_currency_from_df,
     has_auto_currency_in_column_config,
+)
+from superset.utils.export_metadata import (
+    build_filter_rows,
+    FilterRow,
+    merge_filter_rows,
+    ParentQueryFilters,
 )
 from superset.utils.timing_metrics import timed
 
@@ -115,6 +122,44 @@ def _filter_status(
             get_column_name(col) for col in rejected_filter_columns
         ],
     }
+
+
+def _build_export_filter_rows(
+    query_context: QueryContext,
+    query_obj: QueryObject,
+    datasource: Explorable,
+    applied_filters: list[dict[str, Any]],
+) -> list[FilterRow]:
+    """
+    List the filters an export applied, for its filter table.
+
+    A Tree export's rows query is limited to the IDs its parent query found, so
+    the parent query's filters are listed in place of those generated IDs.
+    """
+    form_data = query_context.form_data
+    parent = getattr(query_obj, "parent_query_filters", None)
+    if not isinstance(parent, ParentQueryFilters):
+        return build_filter_rows(query_obj, datasource, applied_filters, form_data)
+
+    parent_status = _filter_status(
+        datasource, parent.query, parent.applied_filter_columns, []
+    )
+    # The rows query keeps only its date filters; the rest are the generated
+    # ID filters.
+    rows_query = copy.copy(query_obj)
+    rows_query.filter = [
+        flt
+        for flt in query_obj.filter
+        if flt.get("op") == FilterOperator.TEMPORAL_RANGE
+    ]
+    return merge_filter_rows(
+        [
+            build_filter_rows(
+                parent.query, datasource, parent_status["applied_filters"], form_data
+            ),
+            build_filter_rows(rows_query, datasource, applied_filters, form_data),
+        ]
+    )
 
 
 def _get_query(
@@ -292,8 +337,19 @@ def _materialize_full_payload(
         )
     )
 
+    # Only exports that asked for filter metadata pay for building it; this
+    # function also runs for every chart rendered on screen. Callers may pass
+    # a lightweight query context without the option, which means none.
+    if (
+        getattr(query_context, "filter_metadata", ChartDataFilterMetadata.NONE)
+        == ChartDataFilterMetadata.SEPARATE
+    ):
+        payload["filter_rows"] = _build_export_filter_rows(
+            query_context, query_obj, datasource, payload["applied_filters"]
+        )
+
     if result_type == ChartDataResultType.RESULTS and status != QueryStatus.FAILED:
-        return {
+        results_payload = {
             "data": payload.get("data"),
             "colnames": payload.get("colnames"),
             "collabels": payload.get("collabels"),
@@ -304,6 +360,9 @@ def _materialize_full_payload(
             "semantic_cache_status": payload.get("semantic_cache_status"),
             **({"warning": payload["warning"]} if payload.get("warning") else {}),
         }
+        if "filter_rows" in payload:
+            results_payload["filter_rows"] = payload["filter_rows"]
+        return results_payload
     return payload
 
 
