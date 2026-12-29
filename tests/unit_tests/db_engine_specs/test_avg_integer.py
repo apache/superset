@@ -116,3 +116,60 @@ def test_adhoc_avg_metric_casts_on_mssql_dataset() -> None:
     }
     rendered = _render(table.adhoc_metric_to_sqla(metric, {"rating": table.columns[0]}))
     assert "avg(cast(rating as numeric(38, 6)))" in rendered
+
+
+
+@pytest.mark.parametrize("dataset_type", [None, "", "   "])
+def test_adhoc_avg_metric_falls_back_to_metric_type(dataset_type) -> None:
+    """A dataset column without a type must not hide the metric's type.
+
+    The column exists in the dataset but carries no type, while the
+    adhoc metric still knows it is an integer, so the cast must apply.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+    from superset.superset_typing import AdhocMetric
+
+    table = SqlaTable(
+        table_name="reviews",
+        database=Database(
+            id=1,
+            database_name="ms",
+            sqlalchemy_uri="mssql+pymssql://user:pass@host/db",
+        ),
+        columns=[TableColumn(column_name="rating", type=dataset_type)],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "aggregate": "AVG",
+        "column": {"column_name": "rating", "type": "INTEGER"},
+        "label": "avg_rating",
+    }
+    rendered = _render(table.adhoc_metric_to_sqla(metric, {"rating": table.columns[0]}))
+    assert "avg(cast(rating as numeric(38, 6)))" in rendered
+
+
+def test_adhoc_avg_metric_dataset_type_wins_over_metric_type() -> None:
+    """A typed dataset column stays authoritative over the metric's type."""
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+    from superset.superset_typing import AdhocMetric
+
+    table = SqlaTable(
+        table_name="reviews",
+        database=Database(
+            id=1,
+            database_name="ms",
+            sqlalchemy_uri="mssql+pymssql://user:pass@host/db",
+        ),
+        columns=[TableColumn(column_name="rating", type="DECIMAL(38,10)")],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "aggregate": "AVG",
+        "column": {"column_name": "rating", "type": "INTEGER"},
+        "label": "avg_rating",
+    }
+    rendered = _render(table.adhoc_metric_to_sqla(metric, {"rating": table.columns[0]}))
+    assert "avg(rating)" in rendered
+    assert "cast" not in rendered
