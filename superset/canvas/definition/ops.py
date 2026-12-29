@@ -40,8 +40,11 @@ from superset_core.widgets import PropsVersionError, Widget
 
 from superset.canvas.data import SEMANTIC_VIEW, Source, SOURCE_KEYS, TABLE
 from superset.canvas.definition.grid import (
+    compact,
     drop_into_row,
     place_index,
+    Rect,
+    resolve_grid,
     SpanLimits,
     swap_places,
 )
@@ -574,7 +577,7 @@ class _Applier:
     def grow(self, touched: Iterable[str]) -> set[str]:
         """
         The nodes to grow to their row minimum where they sit, rather than
-        refuse: those the operations touched, as a tidy would grow them, and
+        refuse: those in ``touched``, as a tidy would grow them, and
         ``unstacked``, except any they gave a height by name. A node saved
         before its widget's minimum was raised would otherwise block every
         edit to it.
@@ -795,11 +798,44 @@ class _Applier:
         stacked = self.stacks_children(op.id)
         node["props"] = with_selection_versions(props, previous)
         node["schemaVersion"] = widget.schema_version
+        children = node.get("children") or []
         if stacked and not self.stacks_children(op.id):
             # A vertical filter bar set horizontal: its one-row filters are
             # under the minimum a canvas row needs.
-            self.unstacked.update(node.get("children") or [])
+            self.unstacked.update(children)
+        elif not stacked and self.stacks_children(op.id):
+            self.stack(op.id, children)
         return AppliedOperation(logged, [Touch(op.id, FieldGroup.PROPS)])
+
+    def stack(self, parent_id: str, children: list[str]) -> None:
+        """
+        Give ``children`` one row each, as a ``move`` into a container that
+        stacks them does, except any an operation gave a height by name.
+
+        Settled from where they sit, then compacted, so the rows they give up
+        leave no gap between them. All are pinned: an auto-placed child would
+        otherwise flow into such a gap, ahead of the ones above it.
+        """
+        columns = self.grid_columns(parent_id)
+        if columns is None:
+            return
+        layouts = [self.nodes[child].get("layout") or {} for child in children]
+        rects, _ = resolve_grid(layouts, columns)
+        stacked = compact(
+            [
+                rect
+                if child in self.sized
+                else Rect(rect.col, rect.row, rect.col_span, 1)
+                for child, rect in zip(children, rects, strict=True)
+            ]
+        )
+        for child, layout, rect in zip(children, layouts, stacked, strict=True):
+            self.nodes[child]["layout"] = {
+                **layout,
+                "col": rect.col,
+                "row": rect.row,
+                "rowSpan": rect.row_span,
+            }
 
     def set_widget_props(
         self, op: SetPropsOp, logged: dict[str, Any]
@@ -1178,17 +1214,22 @@ def apply_operations(
     # validated where they were written; the rest of the canvas keeps its
     # stored form even if a widget changed since.
     touches = [touch for op in applied for touch in op.touched]
+    # Where a widget sits is only checked, and grown to its minimum, by the
+    # operations that replay. A rename or a widget entity's new props are left
+    # out of a draft's log, so what they did to the canvas would be lost when
+    # the draft is committed.
+    placed = {t.node_id for op in applied if op.replay for t in op.touched}
     props_nodes = {t.node_id for t in touches if t.group == FieldGroup.PROPS}
     try:
         definition = normalize_definition(
             applier.canvas,
             widget_types,
             applier.resolver,
-            strict_nodes={touch.node_id for touch in touches},
+            strict_nodes=placed,
             props_nodes=props_nodes,
             tidy=applier.tidy,
             shrink=applier.shrink,
-            grow=applier.grow(touch.node_id for touch in touches),
+            grow=applier.grow(placed),
             # ``pending`` is still as it was before ``ops``: the applier
             # works on a copy.
             previous_props=_previous_props(
