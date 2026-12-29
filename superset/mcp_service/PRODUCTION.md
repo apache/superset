@@ -109,14 +109,18 @@ MCP_JWKS_URI = "https://your-domain.okta.com/oauth2/default/v1/keys"
 ```python
 MCP_JWT_ISSUER = "https://cognito-idp.us-east-1.amazonaws.com/your-pool-id"
 MCP_JWT_AUDIENCE = "your-app-client-id"
-MCP_JWKS_URI = "https://cognito-idp.us-east-1.amazonaws.com/your-pool-id/.well-known/jwks.json"
+MCP_JWKS_URI = (
+    "https://cognito-idp.us-east-1.amazonaws.com/your-pool-id/.well-known/jwks.json"
+)
 ```
 
 **Self-Hosted (Using Keycloak)**:
 ```python
 MCP_JWT_ISSUER = "https://keycloak.yourcompany.com/realms/superset"
 MCP_JWT_AUDIENCE = "superset-mcp"
-MCP_JWKS_URI = "https://keycloak.yourcompany.com/realms/superset/protocol/openid-connect/certs"
+MCP_JWKS_URI = (
+    "https://keycloak.yourcompany.com/realms/superset/protocol/openid-connect/certs"
+)
 ```
 
 **Testing JWT Configuration**:
@@ -179,7 +183,7 @@ MCP_RATE_LIMITING = {
         "execute_sql": "10 per minute",
         "generate_chart": "20 per minute",
         "list_charts": "100 per minute",
-    }
+    },
 }
 ```
 
@@ -215,10 +219,7 @@ All MCP tools return consistent error schemas:
     "error": "Resource not found",
     "error_type": "NotFoundError",
     "timestamp": "2025-01-01T10:30:45.123Z",
-    "details": {
-        "resource_type": "dashboard",
-        "resource_id": 123
-    }
+    "details": {"resource_type": "dashboard", "resource_id": 123},
 }
 ```
 
@@ -313,13 +314,13 @@ mcp_request_duration_seconds_bucket{tool="list_charts",le="1.0"} 1200
 # superset_config.py
 
 # Connection pool sizing
-SQLALCHEMY_POOL_SIZE = 10           # Connections per worker
-SQLALCHEMY_MAX_OVERFLOW = 10        # Additional connections allowed
-SQLALCHEMY_POOL_TIMEOUT = 30        # Seconds to wait for connection
-SQLALCHEMY_POOL_RECYCLE = 3600      # Recycle connections after 1 hour
+SQLALCHEMY_POOL_SIZE = 10  # Connections per worker
+SQLALCHEMY_MAX_OVERFLOW = 10  # Additional connections allowed
+SQLALCHEMY_POOL_TIMEOUT = 30  # Seconds to wait for connection
+SQLALCHEMY_POOL_RECYCLE = 3600  # Recycle connections after 1 hour
 
 # Query optimization
-SQLALCHEMY_ECHO = False             # Disable SQL logging in production
+SQLALCHEMY_ECHO = False  # Disable SQL logging in production
 ```
 
 **Caching Strategy**:
@@ -331,7 +332,7 @@ SQLALCHEMY_ECHO = False             # Disable SQL logging in production
 CACHE_CONFIG = {
     "CACHE_TYPE": "RedisCache",
     "CACHE_REDIS_URL": "redis://localhost:6379/1",
-    "CACHE_DEFAULT_TIMEOUT": 300,   # 5 minutes
+    "CACHE_DEFAULT_TIMEOUT": 300,  # 5 minutes
 }
 
 # Cache query results
@@ -356,7 +357,7 @@ MCP_CACHE_CONFIG = {
         "list_charts",
         "list_datasets",
         "get_dataset_info",
-    ]
+    ],
 }
 ```
 
@@ -372,6 +373,7 @@ from locust import HttpUser, task, between
 import jwt
 import time
 
+
 class MCPUser(HttpUser):
     wait_time = between(1, 3)
 
@@ -384,7 +386,7 @@ class MCPUser(HttpUser):
         self.client.post(
             "/list_charts",
             headers={"Authorization": f"Bearer {self.token}"},
-            json={"request": {"page": 1, "page_size": 10}}
+            json={"request": {"page": 1, "page_size": 10}},
         )
 
     @task(2)
@@ -392,7 +394,7 @@ class MCPUser(HttpUser):
         self.client.post(
             "/get_chart_info",
             headers={"Authorization": f"Bearer {self.token}"},
-            json={"request": {"identifier": 1}}
+            json={"request": {"identifier": 1}},
         )
 
     @task(1)
@@ -403,12 +405,9 @@ class MCPUser(HttpUser):
             json={
                 "request": {
                     "dataset_id": 1,
-                    "config": {
-                        "chart_type": "table",
-                        "columns": [{"name": "col1"}]
-                    }
+                    "config": {"chart_type": "table", "columns": [{"name": "col1"}]},
                 }
-            }
+            },
         )
 ```
 
@@ -555,9 +554,9 @@ MCP_SERVICE_PORT = 5008
 # Security settings
 MCP_SESSION_CONFIG = {
     "SESSION_COOKIE_HTTPONLY": True,
-    "SESSION_COOKIE_SECURE": True,        # Requires HTTPS
+    "SESSION_COOKIE_SECURE": True,  # Requires HTTPS
     "SESSION_COOKIE_SAMESITE": "Strict",
-    "PERMANENT_SESSION_LIFETIME": 3600,   # 1 hour
+    "PERMANENT_SESSION_LIFETIME": 3600,  # 1 hour
 }
 
 # Database connection pool
@@ -1325,8 +1324,8 @@ superset fab list-users | grep -A 5 username
 **Optimal Settings** (4 workers):
 
 ```python
-SQLALCHEMY_POOL_SIZE = 5          # 5 connections per worker
-SQLALCHEMY_MAX_OVERFLOW = 5       # 5 extra connections when busy
+SQLALCHEMY_POOL_SIZE = 5  # 5 connections per worker
+SQLALCHEMY_MAX_OVERFLOW = 5  # 5 extra connections when busy
 # Total: 4 workers × (5 + 5) = 40 max connections
 ```
 
