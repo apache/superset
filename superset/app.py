@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import cast, Iterable, Optional
+from collections.abc import Iterable
+from typing import cast, Optional
 from wsgiref.types import StartResponse, WSGIApplication, WSGIEnvironment
 
 from alembic.config import Config

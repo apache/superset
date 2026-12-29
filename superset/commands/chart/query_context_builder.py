@@ -77,6 +77,7 @@ from typing import Any
 from superset.common.form_data_query_context import (
     build_query_context_from_form_data,
 )
+from superset.utils import json
 from superset.utils.date_parser import is_no_time_range
 
 # Datasource-less viz types render static/markdown content rather than a
@@ -258,8 +259,11 @@ def build_query_context_config(
     if not context or not context.get("queries"):
         return None
 
-    # Drop any builder-injected ``time_range="No filter"`` that would clobber a
-    # bound ``TEMPORAL_RANGE`` adhoc filter. Decided per query (not per chart): a
+    # Drop any ``time_range="No filter"`` that would clobber a bound
+    # ``TEMPORAL_RANGE`` adhoc filter. The builder no longer injects one next to
+    # such a filter, but a chart saved with ``time_range: "No filter"`` still
+    # carries it into the query (``form_data_query_context`` copies a saved
+    # ``time_range`` as is). Decided per query (not per chart): a
     # ``mixed_timeseries`` chart builds query B from its own ``_b`` controls, so
     # query B can lack a top-level range and receive the sentinel even when query
     # A carries an explicit one — the per-query guard inside the helper keeps a
@@ -286,3 +290,23 @@ def bind_slice_id(context: dict[str, Any], slice_id: int) -> dict[str, Any]:
     if isinstance(form_data, dict):
         form_data["slice_id"] = slice_id
     return context
+
+
+def bind_slice_id_to_stored_context(raw: str | None, slice_id: int) -> str | None:
+    """
+    Bind a chart's stored ``query_context`` JSON string to ``slice_id``.
+
+    Parses ``raw``, applies ``bind_slice_id`` and returns the re-serialized
+    string. Returns ``raw`` unchanged when it is empty, is not valid JSON, or
+    does not decode to an object, so one chart's malformed payload never fails
+    the surrounding create, import or copy.
+    """
+    if not raw:
+        return raw
+    try:
+        context = json.loads(raw)
+    except (ValueError, TypeError):
+        return raw
+    if not isinstance(context, dict):
+        return raw
+    return json.dumps(bind_slice_id(context, slice_id))

@@ -94,9 +94,10 @@ def _flatten_label(label: Any) -> Any:
 
 def _serialize_embedded_data(df: pd.DataFrame | None) -> dict[str, Any] | None:
     """
-    Turn the table that email and Slack embed for TEXT-format reports into a
-    JSON-safe ``{"columns": [...], "index": [...], "data": [[...], ...]}`` object
-    (pandas' "split" layout). Multi-level labels are flattened the same way the
+    Turn the table that email embeds for TEXT-format reports (Slack messages cut a
+    long one short) into a JSON-safe
+    ``{"columns": [...], "index": [...], "data": [[...], ...]}`` object (pandas'
+    "split" layout). Multi-level labels are flattened the same way the
     Slack message does it, nulls become ``null`` and dates become ISO strings.
     Floats keep 15 decimal places, the most ``to_json`` supports (it rounds to
     10 by default), so longer ones are still rounded.
@@ -164,8 +165,9 @@ class WebhookNotification(BaseNotification):
             ),
             "description": self._content.description,
             "url": self._content.url,
-            # The table that email and Slack embed for TEXT-format reports;
-            # null when the report has none.
+            # The whole table that email embeds for TEXT-format reports, with no
+            # row cap (Slack messages cut a long one short); null when the
+            # report has none.
             "embedded_data": _serialize_embedded_data(self._content.embedded_data),
         }
         return content

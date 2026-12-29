@@ -16,7 +16,6 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { extendedDayjs } from '../../utils/dates';
 import { Timer, TimerProps } from '.';
 
 export default {
@@ -35,6 +34,7 @@ export default {
 export const InteractiveTimer = (args: TimerProps) => <Timer {...args} />;
 
 InteractiveTimer.args = {
+  startTime: Date.now(),
   isRunning: true,
   status: 'success',
 };
@@ -59,7 +59,6 @@ InteractiveTimer.argTypes = {
     description: 'Visual status of the timer badge.',
   },
   startTime: {
-    defaultValue: extendedDayjs().utc().valueOf(),
     table: { disable: true },
   },
   endTime: {

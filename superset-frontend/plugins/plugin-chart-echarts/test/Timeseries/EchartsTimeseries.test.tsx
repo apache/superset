@@ -415,6 +415,47 @@ test.each([LegendOrientation.Left, LegendOrientation.Right])(
   },
 );
 
+test('settles title fitting on a zoomed chart beside a Plain legend', () => {
+  const frames: FrameRequestCallback[] = [];
+  jest.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+    frames.push(cb);
+    return frames.length;
+  });
+  const xAxis = { name: 'Date of observation (September 2026)' };
+  renderTimeseries({
+    width: 280,
+    customLegend: getCustomLegend(3, { orientation: LegendOrientation.Right }),
+    formData: { ...DEFAULT_FORM_DATA, zoomable: true },
+    echartOptions: { xAxis },
+  });
+  mockChart.getWidth.mockReturnValue(192);
+  // Wide ticks before the zoom is restored, narrow ones on the zoomed range.
+  let gridX = 0;
+  mockChart.getModel.mockReturnValue({
+    getComponent: () => ({
+      coordinateSystem: { getRect: () => ({ x: gridX, width: 172 - gridX }) },
+    }),
+  });
+  const redraw = () =>
+    act(() => {
+      // Echart's setOption renders the full range, then dispatchAction
+      // restores the zoom and ECharts renders again on its next frame.
+      gridX = 120;
+      getLatestEchartProps().eventHandlers?.rendered?.({});
+      gridX = 20;
+      getLatestEchartProps().eventHandlers?.rendered?.({});
+      frames.splice(0).forEach(frame => frame(0));
+    });
+  redraw();
+  expect(getLatestEchartProps().echartOptions).toMatchObject({
+    xAxis: { nameTruncate: { maxWidth: 192 } },
+  });
+  const renders = mockEchart.mock.calls.length;
+  redraw();
+  redraw();
+  expect(mockEchart).toHaveBeenCalledTimes(renders);
+});
+
 test('keeps an array of X axes intact when fitting a Plain legend title', () => {
   const xAxis = [{ name: 'Order date' }, { name: 'Ship date' }];
   renderTimeseries({

@@ -20,13 +20,15 @@ import base64
 import gc
 import logging
 import sqlite3
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime
 from decimal import Decimal
+from itertools import count
 from pathlib import Path
 from threading import Barrier, Event, Thread
-from typing import Any, Callable, Iterator
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -1007,6 +1009,147 @@ def test_engine_cache_eviction_keeps_checked_out_connection_usable(
     finally:
         _ENGINE_CACHE.clear()
         engine.dispose()
+
+
+@pytest.fixture
+def small_engine_cache(mocker: MockerFixture) -> dict[tuple[int, str, str], Engine]:
+    """An empty engine cache that keeps at most three engines per database."""
+    mocker.patch("superset.models.core._ENGINE_CACHE_MAX_PER_DATABASE", 3)
+    return mocker.patch("superset.models.core._ENGINE_CACHE", {})
+
+
+def test_engine_cache_is_limited_with_ssh_tunnel(
+    mocker: MockerFixture,
+    small_engine_cache: dict[tuple[int, str, str], Engine],
+) -> None:
+    """
+    Every SSH tunnel listens on a new local port, which is part of the cache key,
+    so using the same connection again never finds the engine cached before.
+    """
+    from superset.databases.ssh_tunnel.models import SSHTunnel
+
+    ports = count(40000)
+
+    def open_tunnel(**_: Any) -> Any:
+        tunnel = mocker.MagicMock(
+            local_bind_address=("127.0.0.1",), local_bind_port=next(ports)
+        )
+        tunnel.__enter__.return_value = tunnel
+        return tunnel
+
+    mocker.patch("superset.extensions.ssh.sshtunnel.open_tunnel", open_tunnel)
+    database = Database(
+        id=1,
+        database_name="tunneled",
+        sqlalchemy_uri="postgresql://user:password@db.internal:5432/shop",
+        ssh_tunnel=SSHTunnel(
+            server_address="ssh.internal",
+            server_port=22,
+            username="user",
+            password="password",  # noqa: S106
+        ),
+    )
+
+    for _ in range(10):
+        with database.get_sqla_engine():
+            pass
+
+    assert [make_url(url).port for _, url, _ in small_engine_cache] == [
+        40007,
+        40008,
+        40009,
+    ]
+
+
+def test_engine_cache_is_limited_with_trino_login(
+    small_engine_cache: dict[tuple[int, str, str], Engine],
+) -> None:
+    """
+    The Trino login object is built on each call and its ``repr`` is its memory
+    address, so the cache key is new each time although the login is the same.
+    """
+    database = Database(
+        id=1,
+        database_name="trino",
+        sqlalchemy_uri="trino://trino.internal:443/hive",
+        encrypted_extra=json.dumps(
+            {"auth_method": "jwt", "auth_params": {"token": "same-token"}}
+        ),
+    )
+
+    for _ in range(10):
+        with database.get_sqla_engine():
+            pass
+
+    assert len(small_engine_cache) == 3
+
+
+def test_engine_cache_limit_keeps_engines_in_use(
+    small_engine_cache: dict[tuple[int, str, str], Engine],
+) -> None:
+    """
+    The limit drops the least recently used engines of the database that reached
+    it, and never an engine of another database.
+    """
+
+    def get_engine(database_id: int, name: str) -> Engine:
+        database = Database(
+            id=database_id,
+            database_name=f"db{database_id}",
+            sqlalchemy_uri=f"postgresql://user:password@db.internal/{name}",
+        )
+        with database.get_sqla_engine() as engine:
+            return engine
+
+    other = get_engine(2, "other")
+    used_often = get_engine(1, "used_often")
+    used_once = get_engine(1, "used_once")
+    for i in range(10):
+        get_engine(1, f"new_{i}")
+        assert get_engine(1, "used_often") is used_often
+
+    assert get_engine(2, "other") is other
+    assert get_engine(1, "used_once") is not used_once
+
+
+def test_engine_cache_limit_closes_idle_pooled_connections(
+    mocker: MockerFixture,
+    small_engine_cache: dict[tuple[int, str, str], Engine],
+    tmp_path: Path,
+) -> None:
+    """
+    An engine dropped by the limit closes the idle connections of its pool, and a
+    connection that is running a query at that moment stays usable.
+    """
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "DB_CONNECTION_MUTATOR": lambda uri, params, *_: (
+                uri,
+                {**params, "poolclass": QueuePool},
+            )
+        },
+    )
+
+    def get_engine(name: str) -> Engine:
+        database = Database(
+            id=1, database_name="pooled", sqlalchemy_uri=f"sqlite:///{tmp_path}/{name}"
+        )
+        with database.get_sqla_engine() as engine:
+            return engine
+
+    idle = get_engine("idle.db")
+    with idle.connect():
+        pass
+    assert idle.pool.checkedin() == 1
+
+    with get_engine("busy.db").connect() as connection:
+        for i in range(3):
+            get_engine(f"new_{i}.db")
+
+        assert len(small_engine_cache) == 3
+        assert idle.pool.checkedin() == 0
+        assert connection.execute(select(1)).scalar() == 1
 
 
 @pytest.fixture
@@ -6189,10 +6332,15 @@ def test_default_schema_cache_outage_does_not_flood_warning_log(
     messages = [
         record
         for record in caplog.records
-        if "the default schema cache" in record.message
+        if record.levelno == logging.DEBUG
+        and "the default schema cache" in record.message
     ]
     assert len(messages) == failed.call_count
-    assert all(record.levelname == "DEBUG" for record in messages)
+    assert not [
+        record
+        for record in caplog.records
+        if record.name == "superset.models.core" and record.levelno > logging.DEBUG
+    ]
 
 
 @pytest.mark.parametrize("key_count", [2, 3])
@@ -6359,7 +6507,7 @@ def test_default_schema_worker_failure_is_logged_and_falls_back(
     )
 
     def broken() -> str | None:
-        """Raise past the operation, as an unexpected worker failure would."""
+        """Raise from the operation itself, which the backstop also catches."""
         raise RuntimeError("worker exploded")
 
     with caplog.at_level(logging.WARNING, logger="superset.models.core"):

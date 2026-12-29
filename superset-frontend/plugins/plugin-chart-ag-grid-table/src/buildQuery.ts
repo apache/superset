@@ -40,7 +40,8 @@ import {
 import {
   getTotalsMetrics,
   omitDormantTimeGrain,
-  isTimeComparison,
+  isTimeComparisonWithPercentMetrics,
+  semanticViewRawOrderby,
   timeCompareOperator,
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
@@ -94,10 +95,15 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
 ) => {
   const {
     percent_metrics: percentMetrics,
-    order_desc: orderDesc = false,
+    // A missing direction takes the control's default, descending, as the
+    // server does. A saved null stays falsy and sorts ascending.
+    order_desc: orderDesc = true,
     extra_form_data,
   } = formData;
   const queryMode = getQueryMode(formData);
+  const isSemanticView = formData.datasource?.endsWith(
+    `__${DatasourceType.SemanticView}`,
+  );
   const [sortByMetric] = ensureIsArray(formData.timeseries_limit_metric);
   const time_grain_sqla =
     extra_form_data?.time_grain_sqla || formData.time_grain_sqla;
@@ -134,21 +140,24 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       (shift: string) => shift === 'custom' || shift === 'inherit',
     );
 
+    // Percent metrics are compared too, so a chart with only percent metrics
+    // still requests the time offsets. They join `metrics` only further down,
+    // in aggregate mode, so they're added here for the check.
+    const isComparing = isTimeComparisonWithPercentMetrics(
+      formData,
+      baseQueryObject,
+      queryMode === QueryMode.Aggregate ? percentMetrics : undefined,
+    );
+
     let timeOffsets: string[] = [];
 
     // Shifts for non-custom or non inherit time comparison
-    if (
-      isTimeComparison(formData, baseQueryObject) &&
-      !isEmpty(nonCustomNorInheritShifts)
-    ) {
+    if (isComparing && !isEmpty(nonCustomNorInheritShifts)) {
       timeOffsets = nonCustomNorInheritShifts;
     }
 
     // Shifts for custom or inherit time comparison
-    if (
-      isTimeComparison(formData, baseQueryObject) &&
-      !isEmpty(customOrInheritShifts)
-    ) {
+    if (isComparing && !isEmpty(customOrInheritShifts)) {
       if (customOrInheritShifts.includes('custom')) {
         timeOffsets = timeOffsets.concat([formData.start_date_offset]);
       }
@@ -175,10 +184,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       }
       // add postprocessing for percent metrics only when in aggregation mode
       if (percentMetrics && percentMetrics.length > 0) {
-        const percentMetricsLabelsWithTimeComparison = isTimeComparison(
-          formData,
-          baseQueryObject,
-        )
+        const percentMetricsLabelsWithTimeComparison = isComparing
           ? addComparisonPercentMetrics(
               percentMetrics.map(getMetricLabel),
               timeOffsets,
@@ -200,7 +206,9 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
         };
         postProcessing = [contributionPostProcessing];
       }
-      // Add the operator for the time comparison if some is selected
+      // Add the operator for the time comparison if some is selected. It
+      // compares the regular metrics only; the table compares percent metrics
+      // itself, from the `%metric__offset` columns built above.
       if (!isEmpty(timeOffsets)) {
         postProcessing.push(timeCompareOperator(formData, baseQueryObject));
       }
@@ -424,6 +432,28 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
         : metrics;
     }
 
+    const gridOrderby =
+      formData.server_pagination || isDownloadQuery
+        ? sortByFromOwnState
+        : undefined;
+    let effectiveOrderby = gridOrderby ?? orderby;
+    // Without an explicit mode the query keeps its metrics, and may order by
+    // them.
+    const hasMetrics = ensureIsArray(baseQueryObject.metrics).length > 0;
+    if (isSemanticView && queryMode === QueryMode.Raw && !hasMetrics) {
+      // A raw semantic-view query orders only by its columns, as in Table. A
+      // grid sort with none of them left falls back to the chart's Ordering.
+      // Dynamic group by columns join the query below, so count them too.
+      const rawColumns = [
+        ...ensureIsArray(baseQueryObject.columns),
+        ...ensureIsArray(formData.extra_form_data?.interactive_groupby),
+      ];
+      effectiveOrderby = semanticViewRawOrderby(gridOrderby, rawColumns);
+      if (effectiveOrderby.length === 0) {
+        effectiveOrderby = semanticViewRawOrderby(orderby, rawColumns);
+      }
+    }
+
     let queryObject = {
       ...baseQueryObject,
       columns: orderedColumns,
@@ -436,10 +466,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
           ? { column_order: ownState.columnOrder }
           : {}),
       },
-      orderby:
-        (formData.server_pagination || isDownloadQuery) && sortByFromOwnState
-          ? sortByFromOwnState
-          : orderby,
+      orderby: effectiveOrderby,
       metrics: orderedMetrics,
       post_processing: postProcessing,
       time_offsets: timeOffsets,

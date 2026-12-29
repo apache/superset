@@ -610,8 +610,10 @@ class TestDatasetVersionsApi(SupersetTestCase):
                     "metrics": metrics
                     + [{"metric_name": "new_metric", "expression": "COUNT(*)"}]
                 },
-                lambda result: "new_metric"
-                in {metric["metric_name"] for metric in result["metrics"]},
+                lambda result: (
+                    "new_metric"
+                    in {metric["metric_name"] for metric in result["metrics"]}
+                ),
             )
         finally:
             rv = self.client.put(f"/api/v1/dataset/{ds_id}", json={"metrics": metrics})
@@ -632,8 +634,10 @@ class TestDatasetVersionsApi(SupersetTestCase):
                     "columns": columns
                     + [{"column_name": "new_column", "expression": "num * 2"}]
                 },
-                lambda result: "new_column"
-                in {column["column_name"] for column in result["columns"]},
+                lambda result: (
+                    "new_column"
+                    in {column["column_name"] for column in result["columns"]}
+                ),
             )
         finally:
             rv = self.client.put(f"/api/v1/dataset/{ds_id}", json={"columns": columns})
