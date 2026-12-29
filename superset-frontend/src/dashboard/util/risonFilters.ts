@@ -258,7 +258,7 @@ function parseRisonObject(parsedObj: Record<string, unknown>): RisonFilter[] {
   Object.entries(parsedObj).forEach(([key, value]) => {
     if (!RISON_KEYWORDS.has(key)) {
       const parsed = parseFilterCondition(key, value);
-      if (parsed && parsed.every(hasPlainComparator)) {
+      if (parsed?.every(hasPlainComparator)) {
         filters.push(...parsed);
       } else {
         console.warn('Ignoring unsupported Rison condition:', key);

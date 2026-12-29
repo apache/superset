@@ -624,7 +624,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       };
 
       // Resolve and apply AG Grid WHERE clause
-      if (ownState.agGridComplexWhere && ownState.agGridComplexWhere.trim()) {
+      if (ownState?.agGridComplexWhere?.trim()) {
         const resolvedWhere = resolveLabelsToSQL(ownState.agGridComplexWhere);
         (ownState as Record<string, unknown>).agGridComplexWhere =
           resolvedWhere;
@@ -643,7 +643,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       }
 
       // Resolve and apply AG Grid HAVING clause
-      if (ownState.agGridHavingClause && ownState.agGridHavingClause.trim()) {
+      if (ownState.agGridHavingClause?.trim()) {
         const resolvedHaving = resolveLabelsToSQL(ownState.agGridHavingClause);
         (ownState as Record<string, unknown>).agGridHavingClause =
           resolvedHaving;

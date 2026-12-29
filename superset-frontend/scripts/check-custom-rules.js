@@ -59,7 +59,7 @@ function hasEslintDisable(path, ruleName = 'theme-colors/no-literal-colors') {
   }
 
   // Check leadingComments on parent nodes (for expressions in assignments, etc.)
-  if (parent && parent.leadingComments) {
+  if (parent?.leadingComments) {
     const hasDisable = parent.leadingComments.some(
       comment =>
         (comment.value.includes('eslint-disable-next-line') ||
@@ -73,7 +73,7 @@ function hasEslintDisable(path, ruleName = 'theme-colors/no-literal-colors') {
   let current = path;
   while (current.parent) {
     current = current.parent;
-    if (current.node && current.node.leadingComments) {
+    if (current?.node?.leadingComments) {
       const hasDisable = current.node.leadingComments.some(
         comment =>
           (comment.value.includes('eslint-disable-next-line') ||
@@ -157,11 +157,7 @@ function checkNoFaIcons(ast, filepath) {
     JSXAttribute(path) {
       if (path.node.name.name === 'className') {
         const { value } = path.node;
-        if (
-          value &&
-          value.type === 'StringLiteral' &&
-          value.value.includes('fa-')
-        ) {
+        if (value?.type === 'StringLiteral' && value.value.includes('fa-')) {
           // eslint-disable-next-line no-console
           console.error(
             `${RED}✖${RESET} ${filepath}: FontAwesome class detected. Use Icons component instead.`,
@@ -634,7 +630,7 @@ function checkUntranslatedStrings(ast, filepath) {
       const { value } = path.node;
 
       // String literal value
-      if (value && value.type === 'StringLiteral') {
+      if (value?.type === 'StringLiteral') {
         if (needsTranslation(value.value)) {
           if (hasEslintDisable(path, 'i18n/no-untranslated-string')) {
             return;
@@ -648,7 +644,7 @@ function checkUntranslatedStrings(ast, filepath) {
       }
 
       // JSX expression that's not a t() call
-      if (value && value.type === 'JSXExpressionContainer') {
+      if (value?.type === 'JSXExpressionContainer') {
         const { expression } = value;
         if (
           expression.type === 'StringLiteral' &&

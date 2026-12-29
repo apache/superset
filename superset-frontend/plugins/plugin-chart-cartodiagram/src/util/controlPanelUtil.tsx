@@ -35,7 +35,7 @@ export const getLayerConfig = (controlPanel: ControlPanelConfig) => {
     const { controlSetRows } = section;
     controlSetRows.forEach((row: any[]) => {
       const configObject = row[0] as any;
-      if (configObject && configObject.name === 'layer_configs') {
+      if (configObject?.name === 'layer_configs') {
         layerConfig = configObject;
       }
     });

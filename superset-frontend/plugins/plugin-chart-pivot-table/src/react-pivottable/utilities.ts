@@ -1038,7 +1038,7 @@ const baseAggregatorTemplates = {
             } else {
               denominatorAggregator = data.getAggregator(selRow, selCol);
             }
-            if (!denominatorAggregator || !denominatorAggregator.inner) {
+            if (!denominatorAggregator?.inner) {
               return null;
             }
 
@@ -1527,7 +1527,7 @@ class PivotData {
     const fmtAggs = this.formattedAggregators;
     const [groupName, groupValue] =
       Object.entries(record).find(
-        ([name, value]) => fmtAggs[name] && fmtAggs[name][String(value)],
+        ([name, value]) => fmtAggs?.[name]?.[String(value)],
       ) || [];
     if (
       !groupName ||
@@ -1580,8 +1580,7 @@ class PivotData {
     }
     const [groupName, groupValue] =
       Object.entries(record).find(
-        ([name, value]) =>
-          customFormatters[name] && customFormatters[name][String(value)],
+        ([name, value]) => customFormatters[name]?.[String(value)],
       ) || [];
     if (
       !groupName ||

@@ -103,7 +103,7 @@ const CALENDAR_UNITS: Record<string, Omit<CalendarFrequency, 'kind' | 'n'>> = {
 
 export function parseResampleRule(rule: string): Frequency {
   const match = /^\s*(\d*)\s*([A-Za-z]+)\s*$/.exec(rule);
-  const n = match && match[1] ? parseInt(match[1], 10) : 1;
+  const n = match?.[1] ? parseInt(match[1], 10) : 1;
   const unit = match?.[2];
   if (!unit || n < 1) {
     throw new Error(`Unsupported resample rule: ${rule}`);

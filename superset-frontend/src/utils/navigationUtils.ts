@@ -246,8 +246,7 @@ export function navigateTo(
       parsed = null;
     }
     if (
-      parsed !== null &&
-      parsed.origin === SAFE_PATH_PARSE_ORIGIN &&
+      parsed?.origin === SAFE_PATH_PARSE_ORIGIN &&
       parsed.protocol === 'http:'
     ) {
       const safePath = `${parsed.pathname}${parsed.search}${parsed.hash}`;
@@ -337,8 +336,7 @@ export function navigateTo(
       homeUrl = null;
     }
     if (
-      homeUrl !== null &&
-      homeUrl.origin === SAFE_PATH_PARSE_ORIGIN &&
+      homeUrl?.origin === SAFE_PATH_PARSE_ORIGIN &&
       homeUrl.protocol === 'http:'
     ) {
       const safeHome = `${homeUrl.pathname}${homeUrl.search}${homeUrl.hash}`;
@@ -391,8 +389,7 @@ export function navigateWithState(
       parsed = null;
     }
     if (
-      parsed !== null &&
-      parsed.origin === SAFE_PATH_PARSE_ORIGIN &&
+      parsed?.origin === SAFE_PATH_PARSE_ORIGIN &&
       parsed.protocol === 'http:'
     ) {
       const safePath = `${parsed.pathname}${parsed.search}${parsed.hash}`;

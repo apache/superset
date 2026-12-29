@@ -118,7 +118,7 @@ function MapLibre({
   viewportZoom,
 }: MapLibreProps) {
   const computeFitBounds = useCallback((): Viewport => {
-    if (bounds && bounds[0] && bounds[1]) {
+    if (bounds?.[0] && bounds[1]) {
       const mercator = new WebMercatorViewport({ width, height }).fitBounds(
         bounds,
       );
@@ -191,7 +191,7 @@ function MapLibre({
   const offsetVertical = (height * 0.5) / 100;
 
   const bbox =
-    bounds && bounds[0] && bounds[1]
+    bounds?.[0] && bounds[1]
       ? [
           bounds[0][0] - offsetHorizontal,
           bounds[0][1] - offsetVertical,

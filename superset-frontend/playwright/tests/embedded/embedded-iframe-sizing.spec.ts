@@ -187,7 +187,7 @@ test.describe('Embedded dashboard iframe sizing', () => {
     // filters initialise, which is not the content the tests measure.
     await guestFrame(page).waitForFunction(() => {
       const bar = document.querySelector('.filter-bar-bounded');
-      return !bar || bar.querySelector('.filter-bar-scroll') !== null;
+      return bar?.querySelector('.filter-bar-scroll') !== null;
     });
     // Every filter control renders a loading row until its values arrive,
     // then swaps in the real control at a different height, and the browser

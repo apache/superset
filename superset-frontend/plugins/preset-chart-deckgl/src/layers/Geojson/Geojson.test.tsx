@@ -134,8 +134,7 @@ test('controlPanel expands Map section so renderer controls are visible', () => 
   const mapSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Map',
+    ): section is ControlPanelSectionConfig => section?.label === 'Map',
   );
 
   expect(mapSection).toBeDefined();

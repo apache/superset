@@ -152,7 +152,7 @@ export const ThemedAgGridReact = forwardRef<
     };
 
     // Only apply params if we have a valid theme
-    if (!theme || !theme.colorBgBase) {
+    if (!theme?.colorBgBase) {
       return baseTheme;
     }
 

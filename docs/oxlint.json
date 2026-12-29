@@ -23,7 +23,7 @@
     }
   },
   "options": {
-    "typeAware": true
+    "typeAware": true,
   },
   "rules": {
     "constructor-super": "error",

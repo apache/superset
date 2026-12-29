@@ -140,7 +140,7 @@ export function useFlip(
           return;
         }
         if (!was || was.width === 0 || was.height === 0) return;
-        if (!active && !(settled && settled.id === id)) return;
+        if (!active && !(settled?.id === id)) return;
         // Still in the same cell: a slide already running is left to finish.
         // A drag renders on every pointer move, and restarting a slide from
         // wherever it has got to on each of them would never let it arrive.
@@ -149,13 +149,13 @@ export function useFlip(
           was.top === now.top &&
           was.width === now.width &&
           was.height === now.height &&
-          !(settled && settled.id === id)
+          !(settled?.id === id)
         ) {
           return;
         }
         // Where it is drawn now: mid-slide, or where the hand left it.
         const shifted =
-          settled && settled.id === id
+          settled?.id === id
             ? { x: settled.x, y: settled.y }
             : translationOf(getComputedStyle(element).translate);
         // A box that changed size as well as place is a resize under the

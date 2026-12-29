@@ -409,13 +409,13 @@ export function useDragHandlers({
     }
 
     if (hasNonFolderItems) {
-      if (!projectedPosition || !projectedPosition.parentId) {
+      if (!projectedPosition?.parentId) {
         warnItemsOutsideFolders(hasDraggedColumn, hasDraggedMetric);
         return;
       }
     }
 
-    if (projectedPosition && projectedPosition.parentId) {
+    if (projectedPosition?.parentId) {
       const targetFolder = fullItemsByUuid.get(projectedPosition.parentId);
 
       if (targetFolder && isDefaultFolder(targetFolder.uuid)) {
@@ -671,7 +671,7 @@ export function useDragHandlers({
 
     let insertionIndex = 0;
 
-    if (projectedPosition && projectedPosition.parentId) {
+    if (projectedPosition?.parentId) {
       const parentIndex = remaining.findIndex(
         item => item.uuid === projectedPosition.parentId,
       );

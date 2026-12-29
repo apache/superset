@@ -84,7 +84,7 @@ export function areaStops(root: HTMLElement): AreaStops {
       !button.disabled &&
       button.tabIndex >= 0 &&
       isShown(button) &&
-      !(grid && grid.contains(button)),
+      !grid?.contains(button),
   );
   if (!grid) return { buttons };
   const header =
@@ -130,7 +130,7 @@ export function focusUndrawnRow(
   const api = root.querySelector<HTMLElement & { _agGridApi?: GridApi }>(
     '[data-themed-ag-grid]',
   )?._agGridApi;
-  if (!api || api.getGridOption('domLayout') !== 'normal') return false;
+  if (api?.getGridOption('domLayout') !== 'normal') return false;
   const node = api.getRowNode(rowId);
   const column = api
     .getAllDisplayedColumns()

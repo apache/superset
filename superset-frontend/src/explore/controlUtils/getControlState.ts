@@ -173,7 +173,7 @@ export function getAllControlsState(
 ) {
   const controlsState: Record<string, ControlState<any> | null> = {};
   getSectionsToRender(vizType, datasourceType).forEach(section => {
-    if (!section || !section.controlSetRows) return;
+    if (!section?.controlSetRows) return;
     section.controlSetRows.forEach(fieldsetRow =>
       fieldsetRow.forEach((field: CustomControlItem) => {
         if (field?.config && field.name) {

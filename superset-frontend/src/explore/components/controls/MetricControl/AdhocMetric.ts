@@ -187,8 +187,7 @@ export default class AdhocMetric {
       adhocMetric.expressionType === this.expressionType &&
       adhocMetric.sqlExpression === this.sqlExpression &&
       adhocMetric.aggregate === this.aggregate &&
-      (adhocMetric.column && adhocMetric.column.column_name) ===
-        (this.column && this.column.column_name)
+      adhocMetric?.column?.column_name === this.column?.column_name
     );
   }
 

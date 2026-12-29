@@ -267,7 +267,7 @@ const ExploreChartPanel = ({
 
   const updateQueryContext = useCallback(
     async function fetchChartData() {
-      if (slice && slice.query_context === null && slice.form_data) {
+      if (slice?.query_context === null && slice.form_data) {
         const queryContext = await buildV1ChartDataPayload({
           formData: slice.form_data,
           force,

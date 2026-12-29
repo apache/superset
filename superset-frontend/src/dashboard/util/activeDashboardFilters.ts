@@ -142,8 +142,7 @@ export function getChartIdsInFilterScope({
 
     if (
       component.type === CHART_TYPE &&
-      component.meta &&
-      component.meta.chartId &&
+      component.meta?.chartId &&
       !immuneChartIds.includes(component.meta.chartId)
     ) {
       chartIds.push(component.meta.chartId);

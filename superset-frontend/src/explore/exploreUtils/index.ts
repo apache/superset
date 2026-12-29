@@ -286,10 +286,10 @@ export function getExploreUrl({
     const form_data: Record<string, unknown> = { slice_id };
     if (method === 'GET') {
       form_data.viz_type = viz_type;
-      if (extra_filters && extra_filters.length) {
+      if (extra_filters?.length) {
         form_data.extra_filters = extra_filters;
       }
-      if (adhoc_filters && adhoc_filters.length) {
+      if (adhoc_filters?.length) {
         form_data.adhoc_filters = adhoc_filters;
       }
     }

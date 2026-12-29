@@ -91,7 +91,7 @@ function shouldRefetchData(
   try {
     // Try to get control panel configuration
     const controlPanel = getChartControlPanelRegistry().get(vizType);
-    if (!controlPanel || !controlPanel.controlPanelSections) {
+    if (!controlPanel?.controlPanelSections) {
       // If no control panel config available, be conservative and refetch
       return true;
     }

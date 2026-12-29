@@ -27,8 +27,7 @@ test('controlPanel should have Map section', () => {
   const mapSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Map',
+    ): section is ControlPanelSectionConfig => section?.label === 'Map',
   );
 
   expect(mapSection).toBeDefined();
@@ -39,8 +38,7 @@ test('controlPanel should have Query section', () => {
   const querySection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Query',
+    ): section is ControlPanelSectionConfig => section?.label === 'Query',
   );
 
   expect(querySection).toBeDefined();
@@ -51,8 +49,7 @@ test('controlPanel Map section should include viewport control', () => {
   const mapSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Map',
+    ): section is ControlPanelSectionConfig => section?.label === 'Map',
   );
 
   // viewport is imported from Shared_DeckGL and included in controlSetRows
@@ -64,8 +61,7 @@ test('controlPanel Map section should include autozoom control', () => {
   const mapSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Map',
+    ): section is ControlPanelSectionConfig => section?.label === 'Map',
   );
 
   // autozoom is imported from Shared_DeckGL and included in controlSetRows
@@ -77,8 +73,7 @@ test('controlPanel should include deck_slices control with validation', () => {
   const mapSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Map',
+    ): section is ControlPanelSectionConfig => section?.label === 'Map',
   );
 
   const deckSlicesRow = mapSection?.controlSetRows.find((row: ControlSetRow) =>
@@ -110,8 +105,7 @@ test('deck_slices control should have correct label and description', () => {
   const mapSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Map',
+    ): section is ControlPanelSectionConfig => section?.label === 'Map',
   );
 
   const deckSlicesRow = mapSection?.controlSetRows.find((row: ControlSetRow) =>
@@ -141,8 +135,7 @@ test('deck_slices control should have correct API endpoint', () => {
   const mapSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Map',
+    ): section is ControlPanelSectionConfig => section?.label === 'Map',
   );
 
   const deckSlicesRow = mapSection?.controlSetRows.find((row: ControlSetRow) =>
@@ -172,8 +165,7 @@ test('deck_slices mutator should add index labels to selected charts', () => {
   const mapSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Map',
+    ): section is ControlPanelSectionConfig => section?.label === 'Map',
   );
 
   const deckSlicesRow = mapSection?.controlSetRows.find((row: ControlSetRow) =>
@@ -216,8 +208,7 @@ test('deck_slices mutator should handle empty result', () => {
   const mapSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Map',
+    ): section is ControlPanelSectionConfig => section?.label === 'Map',
   );
 
   const deckSlicesRow = mapSection?.controlSetRows.find((row: ControlSetRow) =>
@@ -251,8 +242,7 @@ test('deck_slices mutator should handle undefined selected values', () => {
   const mapSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Map',
+    ): section is ControlPanelSectionConfig => section?.label === 'Map',
   );
 
   const deckSlicesRow = mapSection?.controlSetRows.find((row: ControlSetRow) =>
@@ -292,8 +282,7 @@ test('deck_slices mutator should preserve order based on selection', () => {
   const mapSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Map',
+    ): section is ControlPanelSectionConfig => section?.label === 'Map',
   );
 
   const deckSlicesRow = mapSection?.controlSetRows.find((row: ControlSetRow) =>
@@ -339,8 +328,7 @@ test('Query section should include adhoc_filters control', () => {
   const querySection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section !== null && section.label === 'Query',
+    ): section is ControlPanelSectionConfig => section?.label === 'Query',
   );
 
   const hasAdhocFilters = querySection?.controlSetRows.some(

@@ -81,10 +81,8 @@ const plugin = {
             /** @type {JSXElementNode} */
             const jsxNode = node;
             if (
-              jsxNode.openingElement &&
-              jsxNode.openingElement.name.name === 'i' &&
-              jsxNode.openingElement.attributes &&
-              jsxNode.openingElement.attributes.some(attr => {
+              jsxNode.openingElement?.name.name === 'i' &&
+              jsxNode.openingElement?.attributes.some(attr => {
                 if (attr.name?.name !== 'className') return false;
                 // Handle className="fa fa-home"
                 if (attr.value?.type === 'Literal') {

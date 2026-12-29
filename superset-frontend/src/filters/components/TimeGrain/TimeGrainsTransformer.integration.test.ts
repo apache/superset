@@ -54,7 +54,7 @@ test('transformFilterForSave persists time_grains when a subset is selected', ()
 
   expect(transformed).toBeDefined();
   expect(transformed && 'time_grains' in transformed).toBe(true);
-  expect(transformed && transformed.type).toBe(NativeFilterType.NativeFilter);
+  expect(transformed?.type).toBe(NativeFilterType.NativeFilter);
   expect(
     transformed && 'time_grains' in transformed
       ? transformed.time_grains

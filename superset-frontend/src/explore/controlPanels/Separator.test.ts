@@ -46,7 +46,7 @@ function getCodeControlMapStateToProps() {
     };
   };
 
-  if (!codeControl || !codeControl.config?.mapStateToProps) {
+  if (!codeControl?.config?.mapStateToProps) {
     throw new Error('Code control configuration not found');
   }
   return codeControl.config.mapStateToProps;

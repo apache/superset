@@ -154,7 +154,7 @@ function withMockedSvgGetBBox(fn: () => void) {
 
 function findChartOptionControl(name: string): CustomControlItem | undefined {
   const chartOptionsSection = controlPanel.controlPanelSections.find(
-    section => section && section.label === 'Chart Options',
+    section => section?.label === 'Chart Options',
   );
   return chartOptionsSection?.controlSetRows
     .flat()
@@ -204,7 +204,7 @@ test('deduplicates metrics when primary and secondary reference the same metric'
 
 test('exposes optional secondary_metric in Query section with overridden label', () => {
   const querySection = controlPanel.controlPanelSections.find(
-    section => section && section.label === 'Query',
+    section => section?.label === 'Query',
   );
   expect(querySection).toBeDefined();
   expect(querySection!.controlSetRows).toEqual([

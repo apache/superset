@@ -27,8 +27,7 @@ test('controlPanel should have Path Size section', () => {
   const pathSizeSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section != null && section.label === 'Path Size',
+    ): section is ControlPanelSectionConfig => section?.label === 'Path Size',
   );
 
   expect(pathSizeSection).toBeDefined();
@@ -39,8 +38,7 @@ test('controlPanel should include pathLineWidthFixedOrMetric control', () => {
   const pathSizeSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section != null && section.label === 'Path Size',
+    ): section is ControlPanelSectionConfig => section?.label === 'Path Size',
   );
 
   const control = pathSizeSection?.controlSetRows
@@ -62,8 +60,7 @@ test('controlPanel should include line_width_unit control with pixels as default
   const pathSizeSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section != null && section.label === 'Path Size',
+    ): section is ControlPanelSectionConfig => section?.label === 'Path Size',
   );
 
   const lineWidthRow = pathSizeSection?.controlSetRows.find(
@@ -93,8 +90,7 @@ test('controlPanel should include min_width control with default of 1', () => {
   const minWidthSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section != null && section.label === 'Path Size',
+    ): section is ControlPanelSectionConfig => section?.label === 'Path Size',
   );
 
   const minWidthRow = minWidthSection?.controlSetRows.find(
@@ -124,8 +120,7 @@ test('controlPanel should include max_width control with default of 20', () => {
   const maxWidthSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section != null && section.label === 'Path Size',
+    ): section is ControlPanelSectionConfig => section?.label === 'Path Size',
   );
 
   const maxWidthRow = maxWidthSection?.controlSetRows.find(
@@ -155,8 +150,7 @@ test('controlPanel should include line_width_multiplier control with default of 
   const lineWidthMultiplierSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section != null && section.label === 'Path Size',
+    ): section is ControlPanelSectionConfig => section?.label === 'Path Size',
   );
 
   const lineWidthMultiplierRow =
@@ -186,8 +180,7 @@ test('controlPanel should have Path Color section', () => {
   const pathColorSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section != null && section.label === 'Path Color',
+    ): section is ControlPanelSectionConfig => section?.label === 'Path Color',
   );
 
   expect(pathColorSection).toBeDefined();
@@ -198,8 +191,7 @@ test('controlPanel should have Path Color section with color scheme controls', (
   const pathColorSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section != null && section.label === 'Path Color',
+    ): section is ControlPanelSectionConfig => section?.label === 'Path Color',
   );
 
   const controlNames = pathColorSection?.controlSetRows
@@ -223,8 +215,7 @@ test('color_scheme_type should default to fixed_color', () => {
   const pathColorSection = controlPanel.controlPanelSections.find(
     (
       section: ControlPanelSectionConfig | null,
-    ): section is ControlPanelSectionConfig =>
-      section != null && section.label === 'Path Color',
+    ): section is ControlPanelSectionConfig => section?.label === 'Path Color',
   );
 
   const schemeTypeControl = pathColorSection?.controlSetRows

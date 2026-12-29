@@ -66,7 +66,7 @@ export async function fetchTopNValues({
 
     // Handle the response based on the structure
     const result = response.json?.result?.[0];
-    if (!result || !result.data) {
+    if (!result?.data) {
       return [];
     }
 

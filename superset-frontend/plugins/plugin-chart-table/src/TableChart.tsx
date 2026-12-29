@@ -618,7 +618,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   const isActiveFilterValue = useCallback(
     function isActiveFilterValue(key: string, val: DataRecordValue) {
-      if (!filters || !filters[key]) return false;
+      if (!filters?.[key]) return false;
       return filters[key].some(filterVal => {
         if (filterVal === val) return true;
         // DateWithFormatter extends Date — compare by time value

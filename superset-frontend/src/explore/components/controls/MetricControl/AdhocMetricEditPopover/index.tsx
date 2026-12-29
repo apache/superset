@@ -366,8 +366,7 @@ function AdhocMetricEditPopover({
   );
 
   const columnValue =
-    (adhocMetric.column && adhocMetric.column.column_name) ||
-    adhocMetric.inferSqlExpressionColumn();
+    adhocMetric?.column?.column_name || adhocMetric.inferSqlExpressionColumn();
 
   const columnSelectProps = useMemo(
     () => ({

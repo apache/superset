@@ -192,7 +192,7 @@ function AdhocFilterControl({
     // Clear stale partition state before (re)resolving; only 1-partition-key
     // datasources end up setting a value below.
     setPartitionColumn(null);
-    if (datasource && datasource.type === 'table') {
+    if (datasource?.type === 'table') {
       const dbId = datasource.database?.id;
       const {
         datasource_name: dsName,
@@ -212,13 +212,12 @@ function AdhocFilterControl({
           )}`,
         })
           .then(({ json }) => {
-            if (json && json.partitions) {
+            if (json?.partitions) {
               const { partitions } = json;
               // only show latest_partition option when the table datasource
               // has exactly 1 partition key.
               if (
-                partitions &&
-                partitions.cols &&
+                partitions?.cols &&
                 Object.keys(partitions.cols).length === 1
               ) {
                 setPartitionColumn(partitions.cols[0]);

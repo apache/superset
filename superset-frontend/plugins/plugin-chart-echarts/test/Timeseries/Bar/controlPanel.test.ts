@@ -36,7 +36,7 @@ const config = controlPanel;
 
 const getControl = (controlName: string) => {
   for (const section of config.controlPanelSections) {
-    if (section && section.controlSetRows) {
+    if (section?.controlSetRows) {
       for (const row of section.controlSetRows) {
         for (const control of row) {
           if (
@@ -99,7 +99,7 @@ test('should have proper control configuration for x_axis_time_format', () => {
 
 test('should have Chart Orientation section', () => {
   const orientationSection = config.controlPanelSections.find(
-    section => section && section.label === 'Chart Orientation',
+    section => section?.label === 'Chart Orientation',
   );
   expect(orientationSection).toBeDefined();
   expect(orientationSection!.expanded).toBe(true);
@@ -107,7 +107,7 @@ test('should have Chart Orientation section', () => {
 
 test('should have Chart Options section with X Axis controls', () => {
   const chartOptionsSection = config.controlPanelSections.find(
-    section => section && section.label === 'Chart Options',
+    section => section?.label === 'Chart Options',
   );
   expect(chartOptionsSection).toBeDefined();
   expect(chartOptionsSection!.expanded).toBe(true);
@@ -393,7 +393,7 @@ test('numeric x-axis opt-out is offered only for numeric, non-forced axes', () =
 });
 
 const logControls = config.controlPanelSections
-  .flatMap(section => (section && section.controlSetRows) || [])
+  .flatMap(section => section?.controlSetRows ?? [])
   .flat()
   .filter(isCustomControlItem)
   .filter(control => control.name === 'logAxis');

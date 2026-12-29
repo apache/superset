@@ -159,7 +159,7 @@ const ExploreChartHeader: FC<ExploreChartHeaderProps> = ({
   const updateCategoricalNamespace = useCallback(async () => {
     const { dashboards } = metadata || {};
     const dashboard =
-      dashboardId && dashboards && dashboards.find(d => d.id === dashboardId);
+      dashboardId && dashboards?.find(d => d.id === dashboardId);
 
     if (!dashboard || !dashboardColorScheme) {
       // clean up color namespace and shared color maps

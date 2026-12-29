@@ -7,7 +7,6 @@
   // Commented options are overriden in the next section.
   "compilerOptions": {
     "allowJs": true,
-    // "esModuleInterop": true,
     // "jsx": "preserve",
     "target": "ES2022",
     "lib": ["ES2022", "DOM"],
@@ -26,7 +25,6 @@
     "jsx": "react-jsx",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
-    "esModuleInterop": true,
     "types": ["@docusaurus/module-type-aliases"],
     "paths": {
       "@superset-ui/core": [

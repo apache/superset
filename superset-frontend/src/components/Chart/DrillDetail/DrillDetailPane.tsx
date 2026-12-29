@@ -147,10 +147,9 @@ export default function DrillDetailPane({
 
   // A lower-bound total only covers the rows up to the current page, so count
   // one row past it to keep the next page reachable.
-  const recordCount =
-    resultsPage && resultsPage.totalIsLowerBound
-      ? resultsPage.total + 1
-      : resultsPage?.total;
+  const recordCount = resultsPage?.totalIsLowerBound
+    ? resultsPage.total + 1
+    : resultsPage?.total;
 
   const mappedColumns: ColumnsType<DataType> = useMemo(
     () =>

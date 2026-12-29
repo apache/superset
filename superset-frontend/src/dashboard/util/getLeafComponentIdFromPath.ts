@@ -26,7 +26,7 @@ export default function getLeafComponentIdFromPath(
 
     while (currentPath.length) {
       const componentId = currentPath.pop();
-      const componentType = componentId && componentId.split('-')[0];
+      const componentType = componentId?.split('-')[0];
 
       if (
         componentType &&

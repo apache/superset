@@ -121,7 +121,7 @@ const baseUndoableReducer: Reducer<
  * before the dashboard has hydrated.
  */
 const isValidLayout = (layout?: DashboardLayout): boolean =>
-  Boolean(layout && layout[DASHBOARD_ROOT_ID]);
+  Boolean(layout?.[DASHBOARD_ROOT_ID]);
 
 /*
  * Wraps the redux-undo reducer to keep the dashboard layout undo history sound:

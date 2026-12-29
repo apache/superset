@@ -142,7 +142,7 @@ updates:
           - "@types/node"
           - "oxfmt"
           - "oxlint"
-          - "oxlint-tsgolint"
+          - "tsrs"
           - "react-resize-detector"
           - "vitest"
     open-pull-requests-limit: 10

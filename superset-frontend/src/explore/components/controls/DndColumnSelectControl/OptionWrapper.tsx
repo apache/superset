@@ -187,7 +187,6 @@ export default function OptionWrapper(
   const shouldShowTooltip =
     (!isDragging && tooltipTitle && label && tooltipTitle !== label) ||
     (!isDragging &&
-      labelRef &&
       labelRef.current &&
       labelRef.current.scrollWidth > labelRef.current.clientWidth) ||
     (!isDragging && tooltipOverlay);

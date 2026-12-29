@@ -329,7 +329,6 @@ export const OptionControlLabel = ({
         label &&
         tooltipTitle !== label) ||
       (!isDragging &&
-        labelRef &&
         labelRef.current &&
         labelRef.current.scrollWidth > labelRef.current.clientWidth);
 
