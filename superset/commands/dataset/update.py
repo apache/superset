@@ -340,6 +340,13 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         new_db_connection = self._get_new_database_connection(database_id, exceptions)
         db = new_db_connection or self._model.database
         database_changed = new_db_connection is not None
+        # Fold before deriving from the SQL: derivation keeps a case-only match
+        # of the submitted catalog, so an unfolded spelling would be kept and
+        # then refused as non-default, skipping the derived schema.
+        if self._properties.get("catalog"):
+            self._properties["catalog"] = db.normalize_catalog(
+                self._properties["catalog"]
+            )
         self._derive_location_from_sql(db, database_changed)
 
         # Detect a caller-supplied change to the source binding, inspected
@@ -462,7 +469,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         if (
             derived_catalog is not None
             and not db.allow_multi_catalog
-            and derived_catalog != db.get_default_catalog()
+            and db.normalize_catalog(derived_catalog) != db.get_default_catalog()
         ):
             # The dataset can't be bound to another catalog on this connection,
             # and the derived schema belongs to that catalog.
@@ -514,7 +521,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # the default one, fail
         if (
             "catalog" in self._properties
-            and catalog != default_catalog
+            and db.normalize_catalog(catalog) != default_catalog
             and not db.allow_multi_catalog
         ):
             exceptions.append(MultiCatalogDisabledValidationError())
@@ -522,7 +529,8 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         # If the DB connection does not support multi-catalog,
         # use the default catalog
         elif not db.allow_multi_catalog:
-            catalog = self._properties["catalog"] = default_catalog
+            # A submitted spelling of the default was folded above.
+            catalog = self._properties["catalog"] = catalog or default_catalog
 
         # Fallback to using the previous value if not provided
         elif "catalog" not in self._properties:
@@ -631,6 +639,49 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         except TEMPLATE_RENDER_ERRORS as ex:
             exceptions.append(DatasetSqlRenderValidationError(ex))
 
+    @staticmethod
+    def _resolve_surviving_uuids(
+        payload: list[dict[str, Any]] | None,
+        existing_items: list[Any],
+        *,
+        preserve_existing: bool,
+        match_by_name: bool = False,
+        excluded_ids: set[int] | None = None,
+    ) -> set[UUID]:
+        """Collect column or metric UUIDs that survive this update."""
+        surviving = [
+            item
+            for item in existing_items
+            if not excluded_ids or item.id not in excluded_ids
+        ]
+        if payload is None:
+            return {item.uuid for item in surviving if item.uuid is not None}
+
+        existing_by_key = {
+            (item.column_name if match_by_name else item.id): item for item in surviving
+        }
+        matched_keys: set[Any] = set()
+        valid_uuids: set[UUID] = set()
+        for entry in payload:
+            key = entry.get("column_name") if match_by_name else entry.get("id")
+            existing = existing_by_key.get(key) if key is not None else None
+            if existing is not None:
+                matched_keys.add(key)
+
+            if "uuid" in entry:
+                if entry["uuid"] is not None:
+                    valid_uuids.add(entry["uuid"])
+            elif existing is not None and existing.uuid is not None:
+                valid_uuids.add(existing.uuid)
+
+        if preserve_existing:
+            valid_uuids.update(
+                item.uuid
+                for key, item in existing_by_key.items()
+                if key not in matched_keys and item.uuid is not None
+            )
+        return valid_uuids
+
     def _validate_semantics(self, exceptions: list[ValidationError]) -> None:
         # we know we have a valid model
         self._model = cast(SqlaTable, self._model)
@@ -648,20 +699,17 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         self._validate_partition_mapping(exceptions)
 
         if folders := self._properties.get("folders"):
-            valid_uuids: set[UUID] = set()
-            if metrics:
-                valid_uuids.update(
-                    metric["uuid"] for metric in metrics if "uuid" in metric
-                )
-            else:
-                valid_uuids.update(metric.uuid for metric in self._model.metrics)
-
-            if columns:
-                valid_uuids.update(
-                    column["uuid"] for column in columns if "uuid" in column
-                )
-            else:
-                valid_uuids.update(column.uuid for column in self._model.columns)
+            valid_uuids = self._resolve_surviving_uuids(
+                self._properties.get("metrics"),
+                self._model.metrics,
+                preserve_existing=self._preserve_existing_metrics,
+                excluded_ids=self._delete_metric_ids,
+            ) | self._resolve_surviving_uuids(
+                self._properties.get("columns"),
+                self._model.columns,
+                preserve_existing=self._preserve_existing_columns,
+                match_by_name=bool(self.override_columns),
+            )
 
             schema = FolderSchema(many=True)
             try:

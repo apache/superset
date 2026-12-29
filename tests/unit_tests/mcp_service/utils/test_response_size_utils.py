@@ -19,7 +19,7 @@
 Unit tests for MCP service response size utilities.
 """
 
-from typing import Any, List
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -285,7 +285,7 @@ class TestGetResponseSizeBytes:
 
         name: str
         value: int
-        items: List[Any]
+        items: list[Any]
 
     def test_size_dict(self) -> None:
         """Should return size in bytes for dict."""
