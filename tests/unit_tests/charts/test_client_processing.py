@@ -8076,3 +8076,52 @@ def test_pivot_df_fraction_of_columns_with_metrics_on_rows() -> None:
     )
 
     assert result.loc[("m1", "a"), ("x",)] == pytest.approx(10 / 70)
+
+
+
+@pytest.mark.parametrize("combine_metrics", [False, True])
+@pytest.mark.parametrize(
+    "aggfunc,df",
+    [
+        (
+            "Sum as Fraction of Total",
+            pd.DataFrame(
+                {"r": ["a", "a"], "c": ["x", "y"], "m1": [10, -10], "m2": [100, 100]}
+            ),
+        ),
+        (
+            "Sum as Fraction of Rows",
+            pd.DataFrame(
+                {"r": ["a", "a"], "c": ["x", "y"], "m1": [10, -10], "m2": [100, 100]}
+            ),
+        ),
+        (
+            "Sum as Fraction of Columns",
+            pd.DataFrame(
+                {"r": ["a", "b"], "c": ["x", "x"], "m1": [10, -10], "m2": [100, 100]}
+            ),
+        ),
+    ],
+)
+def test_pivot_df_fraction_zero_denominator_is_blank_not_infinite(
+    aggfunc: str, df: pd.DataFrame, combine_metrics: bool
+) -> None:
+    """Signed values can cancel to a zero denominator.
+
+    ``m1`` is 10 and -10, so the total, row, or column it divides by is
+    zero and its cells must be blank, as the chart shows, rather than
+    infinite. ``m2`` still divides by its own 200.
+    """
+    result = pivot_df(
+        df,
+        rows=["r"],
+        columns=["c"],
+        metrics=["m1", "m2"],
+        aggfunc=aggfunc,
+        combine_metrics=combine_metrics,
+    )
+
+    m1_columns = [col for col in result.columns if "m1" in col]
+    m2_columns = [col for col in result.columns if "m2" in col]
+    assert result[m1_columns].isna().all().all()
+    assert (result[m2_columns] == 0.5).all().all()
