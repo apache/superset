@@ -16,6 +16,7 @@
 # under the License.
 import io
 import math
+import sys
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -529,19 +530,70 @@ def df_to_excel(
 
 
 # Excel truncates a cell's text at 32,767 characters without an error, so a
-# longer fixed-point rendering would silently lose its trailing digits.
+# longer rendering would silently lose its trailing digits and become a
+# different number.
 _EXCEL_MAX_CELL_CHARS = 32767
+
+# Smallest positive normal float64. Nonzero magnitudes below it are subnormal
+# as floats and lose significant digits even when a 15-digit rendering of the
+# float happens to match the Decimal (``Decimal("1E-308")`` would otherwise
+# reach the worksheet as ``9.999999999999999E-309``).
+_MIN_NORMAL_FLOAT = Decimal(str(sys.float_info.min))
+
+
+def _compact_decimal(value: Decimal) -> Decimal:
+    """*value* with insignificant trailing zeros folded into the exponent.
+
+    Built from the digit tuple directly: ``Decimal.normalize`` and unary
+    minus are context-sensitive and would round a coefficient longer than
+    the context precision (28 digits by default) instead of keeping it
+    exact. The result is equal to *value*; only its rendering is shorter,
+    so ``Decimal("1" + "0" * 32767)`` and ``Decimal("1E+32767")`` both
+    render as ``"1E+32767"`` rather than the first keeping all 32,768
+    digits for the writer to truncate to a tenfold-smaller number.
+    """
+    sign, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):
+        return value  # non-finite values have no coefficient to compact
+    if not any(digits):
+        return Decimal((sign, (0,), 0))
+    trailing_zeros = 0
+    for digit in reversed(digits):
+        if digit != 0:
+            break
+        trailing_zeros += 1
+    if trailing_zeros:
+        digits = digits[:-trailing_zeros]
+        exponent += trailing_zeros
+    return Decimal((sign, digits, exponent))
 
 
 def _exact_decimal_text(value: Decimal) -> str:
     """Exact digits of *value* as text that fits in one Excel cell.
 
-    Fixed-point while it fits; beyond the cell limit the scientific form
-    carries the same coefficient and exponent in a handful of characters
-    instead of being truncated to a different number.
+    Fixed-point while it fits; beyond the cell limit the compact
+    (scientific) form carries the same value in far fewer characters. A
+    coefficient with more significant digits than one cell can hold has
+    no exact rendering that fits, so it exports blank rather than
+    truncated to a different number.
     """
-    text = format(value, "f")
-    return text if len(text) <= _EXCEL_MAX_CELL_CHARS else str(value)
+    sign, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):
+        return format(value, "f")  # non-finite values render as-is
+    # Length of the fixed-point rendering, worked out from the tuple so a
+    # huge exponent never materializes a huge string just to be rejected.
+    if exponent >= 0:
+        fixed_length = len(digits) + exponent
+    elif len(digits) + exponent > 0:
+        fixed_length = len(digits) + 1  # digits plus the decimal point
+    else:
+        fixed_length = 2 - exponent  # "0." plus leading zeros and digits
+    if sign:
+        fixed_length += 1
+    if fixed_length <= _EXCEL_MAX_CELL_CHARS:
+        return format(value, "f")
+    text = str(_compact_decimal(value))
+    return text if len(text) <= _EXCEL_MAX_CELL_CHARS else ""
 
 
 def _large_number_as_text(value: Any) -> Any:
@@ -573,8 +625,14 @@ def _large_number_as_text(value: Any) -> Any:
         # Magnitudes below the float64 normal range underflow to 0.0 or
         # lose significant digits as subnormals; a numeric cell would
         # silently change the value, so keep those exact as text too.
+        # The magnitude check comes first and does not rely on the
+        # 15-digit comparison: a subnormal such as 1E-308 renders back
+        # as itself at 15 digits, yet the writer stores the float's
+        # exact binary value (9.999999999999999E-309) in the worksheet.
         if value != 0 and (
-            as_float == 0.0 or Decimal(format(as_float, ".15g")) != value
+            value.copy_abs() < _MIN_NORMAL_FLOAT
+            or as_float == 0.0
+            or Decimal(format(as_float, ".15g")) != value
         ):
             return _exact_decimal_text(value)
         return as_float
