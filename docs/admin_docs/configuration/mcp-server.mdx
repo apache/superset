@@ -176,6 +176,12 @@ a first-item filter also clears a defined legacy stored selection (including
 Select filters with legacy string-column
 targets support both default updates and applied selections.
 
+`sort_metric` orders a select filter's values by a saved metric of its dataset
+instead of by the values themselves; `sort_ascending` sets the direction. On
+update, an empty string clears it, and changing `dataset_id` drops a metric the
+new dataset does not have. Enabling `default_to_first_item` applies the first
+value when the dashboard loads, as it does when the option is set in the UI.
+
 ## Dashboard copying, ownership and data limits
 
 `duplicate_dashboard` defaults to `duplicate_slices=true`, creating independent
@@ -1462,6 +1468,10 @@ when `MCP_STRUCTURED_OUTPUT_ENABLED = True`. The listing is a single page with
 no cursor. Schema `$ref` definitions are inlined on the wire, with nullable
 unions and constraints preserved, and calls are validated against the same
 server-side models in either mode.
+
+Check the top-level fields of `inputSchema` before sending tool arguments.
+For example, `execute_sql` takes `{"request":{"database_id":1,"sql":"SELECT 1"}}`.
+The arguments for `get_chart_type_schema` are flat, such as `{"chart_type":"table"}`.
 
 The native listing is much larger than the compatibility listing, and it grows
 when structured output is enabled. Per-tool description lengths, schema sizes,

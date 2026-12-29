@@ -2924,6 +2924,7 @@ _TYPE_SPECIFIC_FILTER_FIELDS: dict[str, frozenset[str]] = {
             "default_value",
             "enable_empty_filter",
             "sort_ascending",
+            "sort_metric",
             "search_all_options",
             "cascade_parent_ids",
         }
@@ -3042,6 +3043,11 @@ class FilterSelectSpec(BaseNewFilterSpec):
             "Sort filter values ascending (True) or descending (False). "
             "When omitted, values are not explicitly sorted."
         ),
+    )
+    sort_metric: str | None = Field(
+        None,
+        min_length=1,
+        description="Saved metric to sort values by, instead of by value",
     )
     search_all_options: bool = Field(
         False, description="Query the database on search rather than client-side"
@@ -3204,6 +3210,10 @@ class NativeFilterUpdateSpec(BaseModel):
     )
     sort_ascending: bool | None = Field(
         None, description="Sort values ascending/descending (filter_select only)"
+    )
+    sort_metric: str | None = Field(
+        None,
+        description="Saved metric to sort by (filter_select only); '' clears it",
     )
     search_all_options: bool | None = Field(
         None, description="Search all options in the database (filter_select only)"
