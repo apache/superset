@@ -140,8 +140,8 @@ def test_aggregate_std_var_use_numpy_population_statistics():
         assert series_to_list(result[column]) == [1.0, 0.0]
     assert series_to_list(result["v_std_ddof0"]) == series_to_list(result["v_std"])
     assert series_to_list(result["v_var_ddof0"]) == series_to_list(result["v_var"])
-    
-    
+
+
 def test_aggregate_sum_prod_all_null_group_stays_null():
     """SUM/PRODUCT over only NULLs is NULL in SQL; pandas defaults to the
     identity element (0.0/1.0), which invents a measured value for a group
