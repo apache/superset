@@ -1521,15 +1521,25 @@ async def test_query_dataset_reversed_time_range(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+@pytest.mark.parametrize(
+    ("time_range", "guidance"),
+    [
+        ("foo : bar", "Cannot parse time string [foo"),
+        ("3 days : now", "Time string is ambiguous"),
+        ("Last 3000 years : today", "Date arithmetic out of range"),
+    ],
+    ids=["unparsable", "ambiguous", "out_of_range"],
+)
 async def test_query_dataset_unparsable_time_range(
-    mcp_server: FastMCP, guest: bool
+    mcp_server: FastMCP, guest: bool, time_range: str, guidance: str
 ) -> None:
     """An explicit range the parser cannot read is a ValidationError with the
     parser's text for a signed-in user, not an internal error.
 
-    ``"foo : bar"`` carries the separator, so the request guard leaves it to
-    the parser, which raises ``TimeRangeParseFailError``. The client is also
-    notified, as for the request guard's ValueError.
+    The ranges carry the separator, so the request guard leaves them to the
+    parser, which raises ``TimeRangeParseFailError``,
+    ``TimeRangeAmbiguousError`` or ``DateArithmeticOutOfRangeError``.
+    The client is also notified, as for the request guard's ValueError.
     """
     dataset: Any = _make_dataset(main_dttm_col="order_date")
     notifications: list[str] = []
@@ -1566,14 +1576,13 @@ async def test_query_dataset_unparsable_time_range(
                     "request": {
                         "dataset_id": 1,
                         "metrics": ["count"],
-                        "time_range": "foo : bar",
+                        "time_range": time_range,
                     }
                 },
             )
 
     data: dict[str, Any] = json.loads(result.content[0].text)
     assert data["error_type"] == "ValidationError"
-    guidance: str = "Cannot parse time string [foo"
     assert any(data["error"] in text for text in notifications)
     if guest:
         assert str(GENERIC_ERROR_MESSAGE) in data["error"]
@@ -3764,3 +3773,23 @@ async def test_query_dataset_time_grain_with_time_range(
         "op": "TEMPORAL_RANGE",
         "val": "2026-01-01 : 2026-04-01",
     } in query_dict["filters"]
+
+
+@pytest.mark.parametrize("guest", [False, True], ids=["signed_in", "guest"])
+def test_time_range_error_is_cut_to_the_message_budget(guest: bool) -> None:
+    """The parser echoes the caller's range, and ``time_range`` has no length
+    limit, so a long range is cut like other MCP error text."""
+    from superset.commands.chart.exceptions import TimeRangeParseFailError
+    from superset.mcp_service.utils.tool_errors import MAX_MESSAGE_BYTES
+
+    with patch(_SANITIZATION_REQUIRED, return_value=guest):
+        error: DatasetError = query_dataset_module._time_range_error(
+            TimeRangeParseFailError("x" * 5000)
+        )
+
+    assert error.error_type == "ValidationError"
+    assert len(error.error.encode("utf-8")) <= MAX_MESSAGE_BYTES + len(
+        "Invalid request: ..."
+    )
+    if guest:
+        assert "xxx" not in error.error

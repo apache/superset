@@ -301,13 +301,10 @@ export function useVersionActions(
             uuid,
             target.versionUuid,
           );
+          const chartName = snapshot.slice_name ?? t('Untitled chart');
           const id = await createChartFromSnapshot(
             snapshot,
-            t(
-              '%s (copy from %s)',
-              snapshot.slice_name ?? t('Untitled chart'),
-              copyDate,
-            ),
+            t('%s (copy from %s)', chartName, copyDate),
           );
           navigateOpenedTab(tab, `/explore/?slice_id=${id}`);
         } else {
@@ -316,14 +313,12 @@ export function useVersionActions(
             uuid,
             target.versionUuid,
           );
+          const dashboardName =
+            snapshot.dashboard_title ?? t('Untitled dashboard');
           const id = await createDashboardFromSnapshot(
             uuid,
             snapshot,
-            t(
-              '%s (copy from %s)',
-              snapshot.dashboard_title ?? t('Untitled dashboard'),
-              copyDate,
-            ),
+            t('%s (copy from %s)', dashboardName, copyDate),
           );
           navigateOpenedTab(tab, `/dashboard/${id}/`);
         }

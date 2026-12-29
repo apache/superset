@@ -19,10 +19,12 @@
 
 /**
  * @fileoverview Host implementation of the `canvas` extension namespace:
- * widget renderers by type, and the canvas the user has open.
+ * widget renderers by type, the canvas the user has open and the widgets on
+ * it.
  */
 
 import { ComponentType, useSyncExternalStore } from 'react';
+import { cloneDeep, isEqual } from 'lodash-es';
 import type { canvas as canvasApi } from '@apache-superset/core';
 import { logging } from '@apache-superset/core/utils';
 import { Disposable } from '../models';
@@ -106,8 +108,53 @@ export const setActiveCanvas = (value: canvasApi.ActiveCanvas | undefined) => {
   activeCanvas.fire(value);
 };
 
+/** The menu on each widget; see `canvas.WIDGET_MENU_LOCATION`. */
+export const WIDGET_MENU_LOCATION = 'canvas.widget';
+
+const NO_WIDGETS: readonly canvasApi.Widget[] = Object.freeze([]);
+const widgets =
+  createValueEventEmitter<readonly canvasApi.Widget[]>(NO_WIDGETS);
+
+/**
+ * Freezes `value` and everything it reaches. Typed arrays and other
+ * `ArrayBuffer` views are left as they are, since `Object.freeze` throws on
+ * one with elements. Each object is frozen before its values are visited, and
+ * frozen ones are skipped, so a value that refers back to itself terminates.
+ */
+const deepFreeze = <T>(value: T): T => {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    !ArrayBuffer.isView(value) &&
+    !Object.isFrozen(value)
+  ) {
+    Object.freeze(value);
+    Object.values(value).forEach(deepFreeze);
+  }
+  return value;
+};
+
+/**
+ * Called by the canvas grid with the widgets it draws, as they change, and by
+ * the canvas page with none once the canvas is left or draws no grid. Each is
+ * copied and frozen all the way down: extensions read them, and the grid's
+ * own objects would otherwise be theirs to change.
+ */
+export const setWidgets = (value: readonly canvasApi.Widget[]) => {
+  // A definition refetch rebuilds equal widgets; extensions hear only changes.
+  if (isEqual(widgets.getCurrent(), value)) return;
+  widgets.fire(value.length === 0 ? NO_WIDGETS : deepFreeze(cloneDeep(value)));
+};
+
+const getWidget: typeof canvasApi.getWidget = nodeId =>
+  widgets.getCurrent().find(widget => widget.nodeId === nodeId);
+
 export const canvas: typeof canvasApi = {
+  WIDGET_MENU_LOCATION,
   registerWidgetRenderer,
   getActiveCanvas: activeCanvas.getCurrent,
   onDidChangeActiveCanvas: activeCanvas.subscribe,
+  getWidgets: widgets.getCurrent,
+  getWidget,
+  onDidChangeWidgets: widgets.subscribe,
 };
