@@ -44,6 +44,7 @@ export interface ResultsPaneProps {
   isRequest: boolean;
   queryFormData: LatestQueryFormData;
   queryForce: boolean;
+  chartStatus?: ChartStatus | null;
   ownState?: JsonObject;
   errorMessage?: React.ReactNode;
   setForceQuery?: SetForceQueryAction;

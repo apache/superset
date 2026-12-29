@@ -17,6 +17,7 @@
  * under the License.
  */
 import { useState } from 'react';
+import { omit } from 'lodash-es';
 import {
   act,
   screen,
@@ -24,6 +25,7 @@ import {
   waitFor,
   userEvent,
 } from 'spec/helpers/testing-library';
+import { JsonObject } from '@superset-ui/core';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
 import {
   getChartDataRequest,
@@ -314,27 +316,32 @@ test.each(['finishes', 'fails'])(
 );
 
 // Explore with the results of a server-paginated table open. As on the server,
-// the rows of each row limit have a cache entry of their own.
+// each row limit, search, sort and filter has a cache entry of its own.
 const setupServerPaginatedTable = async (sliceId: number) => {
   let genre = 'Old';
-  const serverCache = new Map<number, string>();
+  const serverCache = new Map<string, string>();
   mockedGetChartDataRequest.mockReset();
-  mockedGetChartDataRequest.mockImplementation(async ({ formData, force }) => {
-    const limit = formData.row_limit;
-    if (force || !serverCache.has(limit)) serverCache.set(limit, genre);
-    return {
-      json: {
-        result: [
-          {
-            colnames: ['genre'],
-            coltypes: [1],
-            data: [{ genre: serverCache.get(limit) }],
-            rowcount: 1,
-          },
-        ],
-      },
-    };
-  });
+  mockedGetChartDataRequest.mockImplementation(
+    async ({ formData, ownState, force }) => {
+      const key = JSON.stringify([
+        formData.row_limit,
+        omit(ownState, ['currentPage', 'pageSize']),
+      ]);
+      if (force || !serverCache.has(key)) serverCache.set(key, genre);
+      return {
+        json: {
+          result: [
+            {
+              colnames: ['genre'],
+              coltypes: [1],
+              data: [{ genre: serverCache.get(key) }],
+              rowcount: 1,
+            },
+          ],
+        },
+      };
+    },
+  );
   mockedGetDatasourceSamples.mockReset();
   mockedGetDatasourceSamples.mockResolvedValue({
     data: [{ genre: 'Sample' }],
@@ -343,14 +350,15 @@ const setupServerPaginatedTable = async (sliceId: number) => {
     rowcount: 1,
   });
 
-  const loadPage = (page: number): Partial<DataTablesPaneProps> => ({
+  const createChartData = (isCached = false): Partial<DataTablesPaneProps> => ({
     chartStatus: 'success',
     queriesResponse: [
       {
         colnames: ['genre'],
         coltypes: [1],
-        data: [{ genre: `Page ${page}` }],
+        data: [{ genre: 'One page' }],
         rowcount: 1,
+        is_cached: isCached || null,
       },
       { colnames: ['rowcount'], coltypes: [0], data: [{ rowcount: 3 }] },
     ],
@@ -360,7 +368,10 @@ const setupServerPaginatedTable = async (sliceId: number) => {
   let updateChart: (chart: Partial<DataTablesPaneProps>) => void = () => {};
   let setForce: (force: boolean) => void = () => {};
   const Explore = () => {
-    const [chart, setChart] = useState(() => loadPage(1));
+    const [chart, setChart] = useState<Partial<DataTablesPaneProps>>(() => ({
+      ...createChartData(),
+      ownState: { currentPage: 0, pageSize: 10 },
+    }));
     const [queryForce, setQueryForce] = useState(false);
     updateChart = change => setChart(prev => ({ ...prev, ...change }));
     setForce = setQueryForce;
@@ -388,7 +399,18 @@ const setupServerPaginatedTable = async (sliceId: number) => {
       act(() => setForce(true));
       await update({ chartStatus: 'loading' });
     },
-    finishQuery: (page = 1) => update(loadPage(page)),
+    // What the user does in the chart, or its "Update chart" button without
+    // any change. Explore passes the state on before the query starts.
+    startQuery: async (ownState?: JsonObject) => {
+      genre = 'New';
+      if (ownState) {
+        await update({
+          ownState: { pageSize: 10, currentPage: 0, ...ownState },
+        });
+      }
+      await update({ chartStatus: 'loading' });
+    },
+    finishQuery: (isCached?: boolean) => update(createChartData(isCached)),
     stopQuery: () => update({ chartStatus: 'stopped' }),
     selectRowLimit: async (from: string, to: string) => {
       await userEvent.click(screen.getByText(from));
@@ -397,12 +419,14 @@ const setupServerPaginatedTable = async (sliceId: number) => {
   };
 };
 
-test.each([
-  ['Results', 211],
-  ['Samples', 212],
+test.each<[string, number, boolean]>([
+  ['Results', 211, false],
+  ['Samples', 212, false],
+  // With async queries, the chart reads even forced data from the cache.
+  ['Results', 220, true],
 ])(
-  'Force refresh with the %s tab open renews the results of a server-paginated table',
-  async (tab, sliceId) => {
+  'Force refresh with the %s tab open renews the results of a server-paginated table (chart %i, from the cache: %s)',
+  async (tab, sliceId, isCached) => {
     const { startForceRefresh, finishQuery } =
       await setupServerPaginatedTable(sliceId);
     await userEvent.click(screen.getByText('Samples'));
@@ -410,7 +434,7 @@ test.each([
     await userEvent.click(screen.getByText(tab));
 
     await startForceRefresh();
-    await finishQuery();
+    await finishQuery(isCached);
     if (tab === 'Samples') await userEvent.click(screen.getByText('Results'));
 
     expect(await screen.findByText('New')).toBeInTheDocument();
@@ -434,20 +458,127 @@ test('Force refresh renews the results of a server-paginated table for every row
   expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(4);
 });
 
-test('a stopped refresh and another page keep the results of a server-paginated table', async () => {
-  const { startForceRefresh, stopQuery, finishQuery } =
+test.each<[string, number, JsonObject | undefined]>([
+  ['searched', 215, { searchText: 'Hor', searchColumn: 'genre' }],
+  ['sorted', 216, { sortBy: [{ key: 'genre', desc: true }] }],
+  [
+    'filtered by a column',
+    217,
+    { agGridSimpleFilters: [{ col: 'genre', op: 'ILIKE', val: 'Hor%' }] },
+  ],
+  ['updated without a change', 218, undefined],
+])(
+  'requests the results of a server-paginated table again when it is %s',
+  async (_, sliceId, ownState) => {
+    const { startQuery, finishQuery } =
+      await setupServerPaginatedTable(sliceId);
+    await startQuery({ currentPage: 1 });
+    await finishQuery();
+    expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
+
+    await startQuery(ownState);
+    await finishQuery();
+
+    expect(await screen.findByText('New')).toBeInTheDocument();
+    expect(screen.queryByText('Old')).not.toBeInTheDocument();
+    expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('uses the server cache for the results when the chart did', async () => {
+  const { startQuery, finishQuery, selectRowLimit } =
+    await setupServerPaginatedTable(219);
+  await startQuery();
+  await finishQuery(true);
+  await selectRowLimit('1k rows', '5k rows');
+
+  await waitFor(() =>
+    expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(3),
+  );
+  expect(
+    mockedGetChartDataRequest.mock.calls.map(([{ force }]) => force),
+  ).toEqual([true, false, false]);
+});
+
+test('ignores results that were requested before the chart got new data', async () => {
+  const { startQuery, finishQuery, selectRowLimit } =
+    await setupServerPaginatedTable(221);
+  let finishRequest: (response: unknown) => void = () => {};
+  mockedGetChartDataRequest.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finishRequest = resolve;
+      }),
+  );
+  await selectRowLimit('1k rows', '5k rows');
+  await userEvent.click(screen.getByText('Samples'));
+  await startQuery();
+  await finishQuery();
+  await act(async () =>
+    finishRequest({
+      json: {
+        result: [
+          { colnames: ['genre'], coltypes: [1], data: [{ genre: 'Late' }] },
+        ],
+      },
+    }),
+  );
+
+  await userEvent.click(screen.getByText('Results'));
+  expect(await screen.findByText('New')).toBeInTheDocument();
+  expect(screen.queryByText('Late')).not.toBeInTheDocument();
+});
+
+test('a stopped refresh keeps the results and does not force the next request', async () => {
+  const { startForceRefresh, stopQuery, startQuery, finishQuery } =
     await setupServerPaginatedTable(214);
   await startForceRefresh();
   await stopQuery();
   expect(await screen.findByText('Old')).toBeInTheDocument();
   expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
 
+  await startQuery();
+  await finishQuery(true);
+  await waitFor(() =>
+    expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2),
+  );
+  expect(mockedGetChartDataRequest).toHaveBeenLastCalledWith(
+    expect.objectContaining({ force: false }),
+  );
+});
+
+test('a second Force refresh renews the results while the first one still requests them', async () => {
+  const { startForceRefresh, finishQuery } =
+    await setupServerPaginatedTable(222);
+  let finishRequest: (response: unknown) => void = () => {};
+  mockedGetChartDataRequest.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        finishRequest = resolve;
+      }),
+  );
   await startForceRefresh();
-  await finishQuery();
-  expect(await screen.findByText('New')).toBeInTheDocument();
-  await finishQuery(2);
-  expect(screen.getByText('New')).toBeInTheDocument();
+  await finishQuery(true);
   expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
+
+  await startForceRefresh();
+  await act(async () =>
+    finishRequest({
+      json: {
+        result: [
+          { colnames: ['genre'], coltypes: [1], data: [{ genre: 'First' }] },
+        ],
+      },
+    }),
+  );
+  // With async queries, the chart reads even forced data from the cache.
+  await finishQuery(true);
+
+  expect(await screen.findByText('New')).toBeInTheDocument();
+  expect(screen.queryByText('First')).not.toBeInTheDocument();
+  expect(
+    mockedGetChartDataRequest.mock.calls.map(([{ force }]) => force),
+  ).toEqual([true, true, true]);
 });
 
 test('renders an empty (0 rows) result from reused data without an API call', async () => {

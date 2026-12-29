@@ -53,9 +53,7 @@ export const ChartResultsPane = ({
       {...paneProps}
       isRequest={!isQueryRunning}
       queriesResponse={queriesResponse}
-      // The server caches rows the pane requests itself apart from the chart's,
-      // so fresh chart data needs a fresh request.
-      queryForce={!!queriesResponse?.[0]?.data && !queriesResponse[0].is_cached}
+      queryForce={false}
     />
   );
 };

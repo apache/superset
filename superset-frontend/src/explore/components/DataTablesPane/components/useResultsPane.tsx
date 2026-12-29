@@ -24,6 +24,7 @@ import {
   ReactElement,
   useCallback,
 } from 'react';
+import { isEqual, omit, pick } from 'lodash-es';
 
 import { t } from '@apache-superset/core/translation';
 import {
@@ -31,6 +32,7 @@ import {
   ensureIsArray,
   getChartMetadataRegistry,
   getClientErrorObject,
+  JsonObject,
   QueryData,
 } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
@@ -56,11 +58,27 @@ const StyledDiv = styled.div`
 
 const cache = new WeakMap();
 
-// The row limits whose rows were requested again after a refresh, by the data
-// the chart got from it: the server caches the rows of each limit separately.
-// Kept outside of the pane, because a dashboard mounts a new one every time
-// "View as table" is opened.
+// The row limits whose rows were already requested past the server's cache, by
+// the chart data they belong to: the server caches the rows of each limit
+// separately. Kept outside of the pane, because a dashboard mounts a new one
+// every time "View as table" is opened.
 const renewedLimits = new WeakMap<QueryData[], Set<number>>();
+
+const PAGE_STATE = ['currentPage', 'pageSize'];
+// State that only the browser uses
+const VIEW_STATE = [
+  'clientView',
+  'chartState',
+  'lastFilteredColumn',
+  'lastFilteredInputPosition',
+];
+
+const isPageTurn = (previous?: JsonObject, current?: JsonObject) =>
+  !isEqual(pick(previous, PAGE_STATE), pick(current, PAGE_STATE)) &&
+  isEqual(
+    omit(previous, [...PAGE_STATE, ...VIEW_STATE]),
+    omit(current, [...PAGE_STATE, ...VIEW_STATE]),
+  );
 
 // `queriesResponse` is the loose `QueryData`; only reuse it when every entry is
 // a full v1 result (colnames/coltypes/data arrays), else fall back to the API.
@@ -73,6 +91,7 @@ export const useResultsPane = ({
   isRequest,
   queryFormData,
   queryForce,
+  chartStatus,
   ownState,
   errorMessage,
   setForceQuery,
@@ -93,8 +112,12 @@ export const useResultsPane = ({
   const queryCount = metadata?.queryObjectCount ?? 1;
   const isQueryCountDynamic = metadata?.dynamicQueryObjectCount;
   const latestLoadId = useRef(0);
-  const isRefreshPending = useRef(false);
-  const limitsSinceRefresh = useRef<Set<number>>();
+  const isForcedQuery = useRef(queryForce);
+  const limitsSinceFreshData = useRef<Set<number>>();
+  const lastChartData = useRef<Pick<
+    ResultsPaneProps,
+    'queriesResponse' | 'ownState'
+  > | null>(null);
 
   const noOpInputChange = useCallback(() => {}, []);
 
@@ -125,22 +148,44 @@ export const useResultsPane = ({
     [cappedFormData],
   );
 
-  // `queryForce` alone doesn't tell whether the rows are outdated. Explore clears
-  // it after one request, which can be for another row limit or for the samples.
+  // Whether the chart's current query is forced. This can't be told when its data
+  // arrives, because Explore clears `queryForce` after the first request of this
+  // pane or of the samples.
   useEffect(() => {
-    if (queryForce) isRefreshPending.current = true;
-  }, [queryForce]);
+    if (chartStatus === 'loading') isForcedQuery.current = queryForce;
+  }, [chartStatus]);
 
-  // The rows are outdated once the chart has its new data. If the refresh is
-  // stopped, they still match the chart.
+  // When the chart gets new data, the rows requested before are outdated, unless
+  // it only shows another page of them.
   useEffect(() => {
-    if (!isRefreshPending.current) return;
-    isRefreshPending.current = false;
+    const previous = lastChartData.current;
+    lastChartData.current = { queriesResponse, ownState };
+    if (
+      !isForcedQuery.current &&
+      previous?.queriesResponse &&
+      isPageTurn(previous.ownState, ownState)
+    ) {
+      return;
+    }
+
+    cache.delete(cappedFormData);
+    // Ignore a request for the outdated rows that is still running.
+    latestLoadId.current += 1;
+
+    // The server caches the rows apart from the chart's data, so fresh data
+    // needs a fresh request.
+    const isFresh =
+      isForcedQuery.current ||
+      (!!queriesResponse?.[0]?.data && !queriesResponse[0].is_cached);
+    if (!isFresh) {
+      limitsSinceFreshData.current = undefined;
+      return;
+    }
     const limits =
       (queriesResponse && renewedLimits.get(queriesResponse)) ||
       new Set<number>();
     if (queriesResponse) renewedLimits.set(queriesResponse, limits);
-    limitsSinceRefresh.current = limits;
+    limitsSinceFreshData.current = limits;
   }, [queriesResponse]);
 
   useEffect(() => {
@@ -183,18 +228,12 @@ export const useResultsPane = ({
       }) as unknown as QueryResultInterface[];
       setResultResp(mapped);
       setResponseError('');
-      // Rows requested earlier are older than the chart's data.
-      cache.delete(cappedFormData);
       if (queryForce) {
         setForceQuery?.(false);
       }
       setIsLoading(false);
       return;
     }
-
-    const limits = limitsSinceRefresh.current;
-    const force = !!limits && !limits.has(effectiveRowLimit);
-    if (force) cache.delete(cappedFormData);
 
     // Fallback: use cached data
     if (cache.has(cappedFormData)) {
@@ -210,10 +249,11 @@ export const useResultsPane = ({
     }
 
     // Fallback: fetch from API (legacy charts without queriesResponse)
+    const limits = limitsSinceFreshData.current;
     setIsLoading(true);
     getChartDataRequest({
       formData: cappedFormData,
-      force,
+      force: !!limits && !limits.has(effectiveRowLimit),
       resultFormat: 'json',
       resultType: 'results',
       ownState,
