@@ -3984,14 +3984,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
     @staticmethod
     def get_time_grain(query_object: QueryObject) -> Any | None:
-        if (
-            query_object.columns
-            and len(query_object.columns) > 0
-            and isinstance(query_object.columns[0], dict)
-        ):
-            # If the time grain is in the columns it will be the first one
-            # and it will be of AdhocColumn type
-            return query_object.columns[0].get("timeGrain")
+        # Generic Chart Axes charts carry the grain on their BASE_AXIS
+        # column, wherever it sits in the column list; legacy charts carry
+        # it in extras. Only the BASE_AXIS grain is applied in SQL, so a
+        # stray timeGrain on any other column must not win here either.
+        for column in get_base_axis_columns(query_object.columns):
+            if isinstance(column, dict) and (grain := column.get("timeGrain")):
+                return grain
 
         return query_object.extras.get("time_grain_sqla")
 
