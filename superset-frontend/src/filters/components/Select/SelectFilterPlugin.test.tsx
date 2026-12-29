@@ -3783,6 +3783,12 @@ test.each([
     { formData: { operatorType: SelectFilterOperatorType.Contains } },
     false,
   ],
+  [
+    'has a blank first row in a capped list with more to search',
+    [''],
+    { formData: { searchAllOptions: true, rowLimit: 1 } },
+    false,
+  ],
 ])('marks a filter that %s', (_, values, overrides: any, marked) => {
   const props = {
     ...selectMultipleProps,

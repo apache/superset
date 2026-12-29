@@ -1153,6 +1153,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   // this viewer's rows never fill:
   // form:has([data-filter-empty='true']) { display: none !important; }
   const isSettledEmpty =
+    !optionsMayBeTruncated &&
     appSection !== AppSection.FilterConfigModal &&
     !enableEmptyFilter &&
     !isLikeOperator &&
