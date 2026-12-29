@@ -59,6 +59,40 @@ def test_bulk_registration_rejects_invalid_selections(
         DatasetBulkCreateSchema().load({"database": 1, "tables": tables})
 
 
+def test_bulk_registration_validate_does_not_change_command_state() -> None:
+    """Leave the submitted payload alone when validating."""
+    # The schema turns "1" into 1, so storing its output would show up here.
+    command = BulkCreateDatasetsCommand(
+        {"database": "1", "tables": [{"table_name": "orders"}]}
+    )
+    command.validate()
+
+    assert command._properties == {
+        "database": "1",
+        "tables": [{"table_name": "orders"}],
+    }
+
+
+def test_bulk_registration_run_uses_loaded_properties() -> None:
+    """Create datasets from the schema output, not the submitted payload."""
+    with patch("superset.commands.dataset.bulk_create.CreateDatasetCommand") as create:
+        create.return_value.run.return_value = Mock(uuid=uuid4())
+        BulkCreateDatasetsCommand(
+            {"database": "1", "tables": [{"table_name": "orders"}]}
+        ).run()
+
+    assert create.call_args.args[0]["database"] == 1
+
+
+def test_bulk_registration_run_rejects_invalid_payload() -> None:
+    """Validate in run() even when validate() was not called first."""
+    with patch("superset.commands.dataset.bulk_create.CreateDatasetCommand") as create:
+        with pytest.raises(ValidationError):
+            BulkCreateDatasetsCommand({"database": 1, "tables": []}).run()
+
+    create.assert_not_called()
+
+
 def test_bulk_registration_handles_mixed_results() -> None:
     """Continue after validation failures and skip only authorized duplicates."""
     created_uuid = uuid4()

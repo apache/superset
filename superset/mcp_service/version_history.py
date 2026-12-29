@@ -18,7 +18,8 @@
 """Shared flow for the MCP version-history tools.
 
 ``list_chart_versions``, ``list_dashboard_versions``,
-``restore_chart_version`` and ``restore_dashboard_version`` are thin adapters
+``list_canvas_versions``, ``restore_chart_version``,
+``restore_dashboard_version`` and ``restore_canvas_version`` are thin adapters
 over this module. It adds no versioning logic: history comes from
 ``VersionDAO.list_versions`` and restores run the existing
 ``Restore*VersionCommand``, the same calls the ``/versions/`` REST endpoints
@@ -80,7 +81,7 @@ _MAX_ECHOED_IDENTIFIER_CHARS: int = 200
 
 @dataclass(frozen=True)
 class VersionedObject:
-    """What differs between the chart and dashboard tools."""
+    """What differs between the chart, dashboard and canvas tools."""
 
     noun: str
     model_cls: type[Any]
@@ -126,6 +127,24 @@ def dashboard_versions() -> VersionedObject:
         command_cls=RestoreDashboardVersionCommand,
         name_attr="dashboard_title",
         tracks_membership=True,
+    )
+
+
+def canvas_versions() -> VersionedObject:
+    """Canvas wiring; a restore also reverts its definition and placements."""
+    # pylint: disable=import-outside-toplevel
+    from superset.commands.canvas.restore_version import (
+        RestoreCanvasVersionCommand,
+    )
+    from superset.daos.canvas import CanvasDAO
+    from superset.models.canvas import Canvas
+
+    return VersionedObject(
+        noun="canvas",
+        model_cls=Canvas,
+        dao=CanvasDAO,
+        command_cls=RestoreCanvasVersionCommand,
+        name_attr="title",
     )
 
 
@@ -514,6 +533,8 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
     Mirrors ``restore_version_endpoint``'s mapping for the REST API.
     """
     # pylint: disable=import-outside-toplevel
+    from superset.canvas.definition.versions import DefinitionVersionError
+    from superset.commands.canvas.exceptions import DefinitionInvalidError
     from superset.commands.exceptions import TimeRangeLimitsRestoreError
     from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
     from superset.versioning.restore import (
@@ -538,6 +559,16 @@ def _restore_refusal(obj: VersionedObject, ex: Exception) -> Refusal | None:
             "or it is managed outside Superset. Do not retry.",
             permission_denied=True,
         )
+    if isinstance(ex, DefinitionInvalidError):
+        issues: str = "; ".join(f"{issue.path}: {issue.message}" for issue in ex.issues)
+        return Refusal(
+            "RestoreRefused",
+            f"That version's definition is no longer valid: {issues or ex}",
+        )
+    if isinstance(ex, DefinitionVersionError):
+        # A canvas version saved under a definition version this Superset
+        # cannot read; the message names the versions, as get_canvas shows.
+        return Refusal("RestoreRefused", str(ex))
     if isinstance(ex, TimeRangeLimitsRestoreError):
         return Refusal(
             "TimeRangeLimitsInvalid",
@@ -656,9 +687,16 @@ def _describe_committed_restore(
     entity_id: int | None = response.object_id
     response.object_name = plan.name_before
     try:
-        response.object_name = getattr(result.entity, obj.name_attr, None) or (
-            plan.name_before
-        )
+        # The canvas restore result carries no entity, so re-read the row
+        # for the restored name; the caller was already verified an editor.
+        entity: Any = getattr(result, "entity", None)
+        if entity is None and entity_id is not None:
+            from superset import db
+
+            entity = db.session.get(obj.model_cls, entity_id)
+        response.object_name = (
+            getattr(entity, obj.name_attr, None) if entity is not None else None
+        ) or plan.name_before
         info: EntityVersionInfo = current_entity_version_info(
             obj.model_cls, entity_id, UUID(str(response.object_uuid))
         )
@@ -672,6 +710,16 @@ def _describe_committed_restore(
             response.reattached_chart_ids = sorted(members_after - plan.members_before)
             response.skipped_chart_ids = sorted(result.skipped_slice_ids)
         detail: str = ""
+        skipped_placements: Any = getattr(result, "skipped_placements", None)
+        if skipped_placements is not None:
+            response.skipped_placements = list(skipped_placements)
+            if response.skipped_placements:
+                detail = (
+                    f" {len(response.skipped_placements)} placement(s) from "
+                    "that version were left out because their widgets no "
+                    "longer exist or cannot be placed by you; they are "
+                    "listed in skipped_placements."
+                )
         if response.skipped_chart_ids is not None:
             detail = _membership_message(
                 response.removed_chart_ids or [],
