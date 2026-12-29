@@ -16524,6 +16524,9 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr ""
 
+msgid "The MUTATE_AFTER_SPLIT setting changed after this query ran, so its export cannot be replayed faithfully. Run the query again, then export."
+msgstr ""
+
 #, python-format
 msgid "The PDF shows %s of %s columns. Use CSV or Excel export to get all the data."
 msgstr ""
