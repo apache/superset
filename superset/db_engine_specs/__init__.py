@@ -36,6 +36,7 @@ from importlib import import_module
 from importlib.metadata import entry_points
 from importlib.util import find_spec
 from pathlib import Path
+from time import monotonic
 from typing import Any, Optional
 
 import sqlalchemy.dialects
@@ -49,11 +50,12 @@ from superset.db_engine_specs.base import BaseEngineSpec
 
 logger = logging.getLogger(__name__)
 
-# ``sqlalchemy.dialects`` entry points (identified by name and target) that
-# failed to load or did not resolve to a usable dialect. They are logged once,
-# then skipped for the lifetime of the process, so a broken third-party
-# declaration is not re-imported and re-logged on every request.
+# Malformed declarations cannot become usable without changing the package.
 _failed_dialect_entry_points: set[tuple[str, str]] = set()
+# Import failures can be transient. Throttle retries rather than requiring a
+# worker restart, using a monotonic clock so wall-clock changes cannot delay recovery.
+_DIALECT_ENTRY_POINT_RETRY_SECONDS = 60
+_dialect_entry_point_retry_at: dict[tuple[str, str], float] = {}
 
 
 def is_engine_spec(obj: Any) -> bool:
@@ -222,14 +224,20 @@ def get_available_engine_specs() -> dict[type[BaseEngineSpec], set[str]]:  # noq
     reserved_words_snapshot = set(reserved_words)
     for ep in entry_points(group="sqlalchemy.dialects"):
         ep_key = (ep.name, ep.value)
-        if ep_key in _failed_dialect_entry_points:
+        retry_at = _dialect_entry_point_retry_at.get(ep_key)
+        if ep_key in _failed_dialect_entry_points or (
+            retry_at is not None and monotonic() < retry_at
+        ):
             continue
         try:
             dialect = ep.load()
         except Exception as ex:  # pylint: disable=broad-except
-            _failed_dialect_entry_points.add(ep_key)
+            _dialect_entry_point_retry_at[ep_key] = (
+                monotonic() + _DIALECT_ENTRY_POINT_RETRY_SECONDS
+            )
             logger.debug("Unable to load SQLAlchemy dialect %s: %s", ep.name, ex)
         else:
+            _dialect_entry_point_retry_at.pop(ep_key, None)
             # A third-party entry point can load successfully yet not resolve to
             # a usable dialect. Validate the same dialect contract as the native
             # loop so malformed connectors are neither advertised nor allowed to
