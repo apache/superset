@@ -772,10 +772,10 @@ async def test_time_range_with_other_temporal_column_is_rejected_before_query(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("time_column", [None, "ship_label"])
-async def test_unmarked_main_time_column_warning_is_not_circular(
+async def test_unmarked_main_time_column_warning_requires_datetime_flag(
     time_column: str | None,
 ) -> None:
-    """Using the configured column is not a fallback to another column."""
+    """The remedy requires the datetime flag, not just a date format."""
     with _real_sql_builder(main_dttm_col="ship_label") as compiled:
         payload, _ = await _call(
             {
