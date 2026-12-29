@@ -4579,6 +4579,91 @@ def test_saved_metric_with_trailing_comment_keeps_having_filter(
     )
 
 
+def test_saved_metric_distinct_modifier_stays_outside_parentheses(
+    database: Database,
+) -> None:
+    """
+    A saved metric that is a bare ``DISTINCT`` projection keeps working.
+
+    ``DISTINCT`` is a select-list modifier, not an operand, so parenthesizing
+    the whole expression (``(DISTINCT b) AS uniq``) is invalid SQL. The
+    modifier stays outside and only the projected expression is grouped.
+    """
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+        metrics=[SqlMetric(metric_name="uniq", expression="DISTINCT b")],
+    )
+
+    sqla_query = table.get_sqla_query(
+        columns=[],
+        metrics=["uniq"],
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "SELECT DISTINCT (b) AS uniq" in sql, sql
+    assert "(DISTINCT" not in sql, sql
+
+
+def test_orderby_adhoc_metric_matches_saved_metric_by_expression(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Sorting by an adhoc SQL metric reuses the saved metric with that
+    expression, even when the adhoc label names a different saved metric.
+
+    The saved metrics render parenthesized, so the lookup key must be the
+    expression itself, not its rendered form; otherwise the sort falls back
+    to the adhoc label and orders by the wrong metric.
+    """
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+        metrics=[
+            SqlMetric(metric_name="total_a", expression="SUM(a)"),
+            SqlMetric(metric_name="total_b", expression="COUNT(*)"),
+        ],
+    )
+    mocker.patch.object(table.db_engine_spec, "allows_hidden_cc_in_orderby", True)
+
+    sqla_query = table.get_sqla_query(
+        columns=["b"],
+        metrics=["total_a", "total_b"],
+        orderby=[
+            (
+                {
+                    "expressionType": "SQL",
+                    "sqlExpression": "COUNT(*)",
+                    "label": "total_a",
+                },
+                False,
+            )
+        ],
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "ORDER BY total_b DESC" in sql, sql
+
+
 TEMPORAL_CALC_EXPR = "a + b"
 
 
