@@ -819,19 +819,18 @@ def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
         low, high = whisker.removesuffix(" percentiles").split("/", 1)
         whisker_type = "percentile"
         percentiles = [int(low), int(high)]
-    query["post_processing"] = [
-        {
-            "operation": "boxplot",
-            "options": {
-                "whisker_type": whisker_type,
-                "percentiles": percentiles,
-                "groupby": [_label(value) for value in groupby],
-                "metrics": [
-                    _label(value, metric=True) for value in query.get("metrics") or []
-                ],
-            },
-        }
-    ]
+    options: dict[str, Any] = {
+        "whisker_type": whisker_type,
+        "percentiles": percentiles,
+        "groupby": [_label(value) for value in groupby],
+        "metrics": [_label(value, metric=True) for value in query.get("metrics") or []],
+    }
+    # Mirrors boxplotOperator.ts: these styles draw a density curve.
+    if form_data.get("distribution_style") in {"violin", "ridgeline"}:
+        bandwidth = form_data.get("density_bandwidth")
+        options["density_points"] = 100
+        options["density_bandwidth"] = 1.0 if bandwidth is None else float(bandwidth)
+    query["post_processing"] = [{"operation": "boxplot", "options": options}]
 
 
 _PIVOT_ADDITIVE_AGGREGATES = frozenset({"SUM", "COUNT", "MIN", "MAX"})

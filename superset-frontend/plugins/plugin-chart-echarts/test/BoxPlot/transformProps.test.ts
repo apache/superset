@@ -24,6 +24,7 @@ import {
   EchartsBoxPlotChartProps,
 } from '../../src/BoxPlot/types';
 import transformProps from '../../src/BoxPlot/transformProps';
+import { allEventHandlers } from '../../src/utils/eventHandlers';
 
 interface QueryData {
   type: string;
@@ -500,3 +501,51 @@ test('ridgeline keeps partly visible curves when zooming and ignores the y-axis 
     expect.objectContaining({ type: 'inside', filterMode: 'none' }),
   ]);
 });
+
+test.each(['box', 'violin', 'ridgeline'])(
+  '%s with two metrics cross-filters and drills by the group',
+  distributionStyle => {
+    const setDataMask = jest.fn();
+    const onContextMenu = jest.fn();
+    const transformed = transformProps(
+      new ChartProps({
+        formData: {
+          ...formData,
+          distributionStyle,
+          groupby: ['region'],
+          metrics: ['sales', 'profit'],
+        },
+        width: 800,
+        height: 600,
+        queriesData: [{ data: [{ region: 'North' }, { region: 'South' }] }],
+        hooks: { setDataMask, onContextMenu },
+        emitCrossFilters: true,
+        theme: supersetTheme,
+      }) as unknown as EchartsBoxPlotChartProps,
+    );
+    const { click, contextmenu } = allEventHandlers(transformed) as any;
+    const { name } = (transformed.echartOptions as any).series[0].data[0];
+    expect(name).toBe('North, sales');
+
+    click({ name });
+    expect(setDataMask).toHaveBeenCalledWith({
+      extraFormData: { filters: [{ col: 'region', op: 'IN', val: ['North'] }] },
+      filterState: { value: [['North']], selectedValues: ['North, sales'] },
+    });
+
+    contextmenu({
+      name,
+      event: { stop: jest.fn(), event: { clientX: 1, clientY: 2 } },
+    });
+    expect(onContextMenu).toHaveBeenCalledWith(
+      1,
+      2,
+      expect.objectContaining({
+        drillToDetail: [
+          expect.objectContaining({ col: 'region', op: '==', val: 'North' }),
+        ],
+        crossFilter: expect.objectContaining({ isCurrentValueSelected: false }),
+      }),
+    );
+  },
+);

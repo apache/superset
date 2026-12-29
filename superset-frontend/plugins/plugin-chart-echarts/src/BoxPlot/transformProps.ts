@@ -236,6 +236,7 @@ export default function transformProps(
         coltypeMapping,
         timeFormatter: getTimeFormatter(dateFormat),
       });
+      const groupValues = groupbyLabels.map(col => datum[col] as string);
       return metricLabels.map(metric => {
         const name =
           metricLabels.length === 1
@@ -248,6 +249,7 @@ export default function transformProps(
 
         return {
           name,
+          groupValues,
           color: colorFn(groupbyLabel, sliceId),
           isFiltered,
           density,
@@ -318,18 +320,10 @@ export default function transformProps(
     return statFormatter(item.name, item.stats);
   };
 
-  const labelMap = data.reduce((acc: Record<string, string[]>, datum) => {
-    const label = extractGroupbyLabel({
-      datum,
-      groupby: groupbyLabels,
-      coltypeMapping,
-      timeFormatter: getTimeFormatter(dateFormat),
-    });
-    return {
-      ...acc,
-      [label]: groupbyLabels.map(col => datum[col] as string),
-    };
-  }, {});
+  // keyed by the drawn name, which includes the metric when there are several
+  const labelMap: Record<string, string[]> = Object.fromEntries(
+    items.map(({ name, groupValues }) => [name, groupValues]),
+  );
 
   const selectedValues = (filterState.selectedValues || []).reduce(
     (acc: Record<string, number>, selectedValue: string) => {
