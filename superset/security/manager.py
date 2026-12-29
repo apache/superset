@@ -7271,6 +7271,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
             # Tables naming a catalog whose schema could not be determined
             unresolved_tables: set[Table] = set()
+            expanded_references: set[tuple[str | None, str]] = set()
 
             # Type narrow: this path only applies to SQL Lab Query objects
             if query and hasattr(query, "sql") and hasattr(query, "catalog"):
@@ -7404,6 +7405,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                         default_schema,
                     )
                     tables |= qualified
+                    if len(qualified) > 1:
+                        expanded_references.add((table_.catalog, table_.table))
                     if unresolved:
                         unresolved_tables |= qualified
             elif table:
@@ -7425,6 +7428,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 tables, unresolved = self._qualify_catalog_reference(
                     database, table, table_catalog, schema_default
                 )
+                if len(tables) > 1:
+                    expanded_references.add((table.catalog, table.table))
                 if unresolved:
                     unresolved_tables |= tables
 
@@ -7489,6 +7494,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             # are skipped and every referenced table must resolve to a
             # registered Superset dataset the user can access. Other callers
             # keep the existing semantics.
+            datasets_by_reference: dict[
+                tuple[str | None, str], dict[str | None, list[SqlaTable]]
+            ] = {}
             for table_ in tables:
                 # Normalize a self-referential catalog to ``None`` so both
                 # checks below agree -- matching how the permission/dataset
@@ -7554,12 +7562,30 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     denied.add(table_)
                     continue
 
-                datasources = SqlaTable.query_datasources_by_name(
-                    database,
-                    table_.table,
-                    schema=table_.schema,
-                    catalog=effective_catalog,
-                )
+                reference = (effective_catalog, table_.table)
+                if reference in expanded_references:
+                    # Fetch once per expanded reference, but authorize each exact
+                    # schema separately. A dataset in another schema is no grant.
+                    if reference not in datasets_by_reference:
+                        by_schema: dict[str | None, list[SqlaTable]] = {}
+                        for candidate in SqlaTable.query_datasources_by_name(
+                            database, table_.table, catalog=effective_catalog
+                        ):
+                            if candidate.catalog == effective_catalog:
+                                by_schema.setdefault(candidate.schema, []).append(
+                                    candidate
+                                )
+                        datasets_by_reference[reference] = by_schema
+                    datasources = datasets_by_reference[reference].get(
+                        table_.schema, []
+                    )
+                else:
+                    datasources = SqlaTable.query_datasources_by_name(
+                        database,
+                        table_.table,
+                        schema=table_.schema,
+                        catalog=effective_catalog,
+                    )
                 for datasource_ in datasources:
                     # Under strict scoping the statement names a physical table
                     # directly, so only a physical dataset describes the same

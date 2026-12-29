@@ -8653,3 +8653,73 @@ def test_catalog_reference_preserves_oauth_errors(
     with pytest.raises(type(error)) as excinfo:
         sm.raise_for_access(database=database, table=Table("sales", None, "otherdb"))
     assert excinfo.value is error
+
+
+@pytest.mark.parametrize("table_entry", [False, True])
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize(
+    "mismatch", [None, "missing", "case", "catalog", "virtual", "grant"]
+)
+def test_catalog_reference_batches_dataset_lookup(
+    mocker: MockerFixture,
+    app_context: None,
+    table_entry: bool,
+    strict: bool,
+    mismatch: str | None,
+) -> None:
+    """Batch catalog candidates without weakening exact-schema dataset checks."""
+    schemas = {f"schema_{index}" for index in range(100)}
+    database = _catalog_reference_database(
+        mocker, "postgresql://u:p@host/currentdb", "public", schemas
+    )
+    datasets = [
+        SimpleNamespace(
+            schema=schema,
+            catalog="otherdb",
+            is_virtual=False,
+            perm=f"dataset_{schema}",
+        )
+        for schema in sorted(schemas)
+    ]
+    granted = {dataset.perm for dataset in datasets}
+    if mismatch == "missing":
+        datasets.pop()
+    elif mismatch == "case":
+        datasets[-1].schema = datasets[-1].schema.upper()
+    elif mismatch == "catalog":
+        datasets[-1].catalog = "anotherdb"
+    elif mismatch == "virtual":
+        datasets[-1].is_virtual = True
+    elif mismatch == "grant":
+        granted.remove(datasets[-1].perm)
+    lookup = mocker.patch(
+        "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
+        side_effect=lambda db, name, schema=None, catalog=None: [
+            dataset
+            for dataset in datasets
+            if (schema is None or dataset.schema == schema)
+            and dataset.catalog == catalog
+        ],
+    )
+    sm = _catalog_reference_security_manager(mocker, granted)
+    query = SimpleNamespace(
+        database=database,
+        schema="public",
+        catalog="currentdb",
+        sql="SELECT * FROM otherdb..sales",
+    )
+    check_access = (
+        partial(
+            sm.raise_for_access,
+            database=database,
+            table=Table("sales", None, "otherdb"),
+        )
+        if table_entry
+        else partial(sm.raise_for_access, query=query)
+    )
+    if mismatch is not None and (mismatch != "virtual" or strict):
+        with pytest.raises(SupersetSecurityException):
+            check_access(force_dataset_match=strict, allow_editorship=False)
+    else:
+        check_access(force_dataset_match=strict, allow_editorship=False)
+    lookup.assert_called_once_with(database, "sales", catalog="otherdb")
