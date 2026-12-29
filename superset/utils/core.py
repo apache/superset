@@ -380,6 +380,42 @@ class FilterOperator(StrEnum):
     LENGTH_LESS_THAN_OR_EQUALS = "LENGTH_LESS_THAN_OR_EQUALS"
 
 
+# No-value operators other than IS NULL / IS NOT NULL, in both spellings
+# the adhoc ("IS TRUE") and native ("IS_TRUE") filter formats use.
+# The Jinja ``get_filters`` macro returns them so templates can inspect and
+# remove them, but ``filter_values`` has no value to return for them, so it
+# leaves them in place for the outer query instead of removing them.
+PRESERVED_NO_VALUE_OPERATORS = frozenset(
+    {
+        FilterOperator.IS_TRUE,
+        FilterOperator.IS_FALSE,
+        FilterOperator.IS_EMPTY,
+        FilterOperator.IS_NOT_EMPTY,
+        "IS_TRUE",
+        "IS_FALSE",
+        "LATEST PARTITION",
+        "LATEST_PARTITION",
+    }
+)
+
+# Every operator that carries no comparator value. IS NULL / IS NOT NULL
+# have always been returned by ``get_filters``, so ``filter_values``
+# removing them is established behaviour and is kept as is.
+NO_VALUE_OPERATORS = PRESERVED_NO_VALUE_OPERATORS | frozenset(
+    {
+        FilterOperator.IS_NULL,
+        FilterOperator.IS_NOT_NULL,
+        "IS_NULL",
+        "IS_NOT_NULL",
+    }
+)
+
+# The no-value operators that are ``FilterOperator`` values, i.e. the ones a
+# query filter can carry. The native spellings ("IS_NULL", "LATEST PARTITION",
+# ...) are not, so ``merge_extra_filters`` only keeps these without a value.
+QUERY_NO_VALUE_OPERATORS = NO_VALUE_OPERATORS & frozenset(FilterOperator)
+
+
 class FilterStringOperators(StrEnum):
     EQUALS = ("EQUALS",)
     NOT_EQUALS = ("NOT_EQUALS",)
@@ -1342,14 +1378,22 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
 
             return f"{f['col']}__{f['op']}"
 
+        def takes_no_value(op: Any) -> bool:
+            # Operators arrive as untyped form data, so rule out unhashable ones
+            return isinstance(op, str) and op in QUERY_NO_VALUE_OPERATORS
+
         existing_filters = {}
+        # Keys of existing filters whose operator takes no value (IS NULL, ...)
+        existing_no_value_filters = set()
         for existing in adhoc_filters:
             if (
                 existing["expressionType"] == "SIMPLE"
-                and existing.get("comparator") is not None
                 and existing.get("subject") is not None
             ):
-                existing_filters[get_filter_key(existing)] = existing["comparator"]
+                if takes_no_value(existing.get("operator")):
+                    existing_no_value_filters.add(get_filter_key(existing))
+                elif existing.get("comparator") is not None:
+                    existing_filters[get_filter_key(existing)] = existing["comparator"]
 
         for filtr in form_data[  # pylint: disable=too-many-nested-blocks
             "extra_filters"
@@ -1362,7 +1406,12 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
                 if time_extra_value and time_extra_value != NO_TIME_RANGE:
                     form_data[time_extra] = time_extra_value
                     form_data["applied_time_extras"][filter_column] = time_extra_value
-            elif (val := filtr["val"]) is not None and val != "" and val != []:
+            elif takes_no_value(filtr.get("op")):
+                # IS NULL and similar take no value, so keep them unless the
+                # same column/operator filter is already there.
+                if get_filter_key(filtr) not in existing_no_value_filters:
+                    adhoc_filters.append(simple_filter_to_adhoc(filtr))
+            elif (val := filtr.get("val")) is not None and val != "" and val != []:
                 # Merge column filters. Only empty selections are skipped:
                 # 0 and False are real values and must reach the query.
                 if (filter_key := get_filter_key(filtr)) in existing_filters:
