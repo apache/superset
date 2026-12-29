@@ -2743,6 +2743,35 @@ def test_metric_get_sqla_col_rejects_stored_subquery(mocker: MockerFixture) -> N
         metric.get_sqla_col()
 
 
+@pytest.mark.parametrize(
+    "comment,backend",
+    [("-- revenue", "sqlite"), ("# revenue", "mysql"), ("// revenue", "snowflake")],
+)
+def test_metric_get_sqla_col_keeps_alias_out_of_line_comment(
+    comment: str, backend: str, mocker: MockerFixture
+) -> None:
+    """
+    A saved metric ending in a line comment is parenthesized (with the
+    closing paren on its own line), so the alias and any following SQL
+    are not commented out.
+    """
+    mocker.patch("superset.models.helpers.is_feature_enabled", return_value=False)
+    metric = SqlMetric(metric_name="total_a", expression=f"SUM(a) {comment}")
+    metric.table = mocker.MagicMock()
+    metric.table.database = _database_for_expression(mocker)
+    metric.table.database.backend = backend
+    metric.table.database.db_engine_spec = BaseEngineSpec
+    metric.table.database.make_sqla_column_compatible.side_effect = lambda col, label: (
+        col.label(label)
+    )
+    metric.table.catalog = None
+    metric.table.schema = "public"
+    metric.table.db_engine_spec.engine = backend
+
+    sql = str(metric.get_sqla_col().compile())
+    assert sql == f"(SUM(a) {comment}\n) AS total_a"
+
+
 def test_convert_tbl_column_to_sqla_col_rejects_stored_subquery(
     mocker: MockerFixture,
 ) -> None:
