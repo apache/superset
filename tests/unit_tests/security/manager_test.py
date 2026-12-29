@@ -57,6 +57,7 @@ from superset.connectors.sqla.models import Database, SqlaTable
 from superset.errors import SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import appbuilder
+from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.security import manager as security_manager_module
 from superset.security.manager import (
@@ -1339,6 +1340,73 @@ def test_raise_for_access_jinja_sql(mocker: MockerFixture, app_context: None) ->
         )
 
     get_table_access_error_object.assert_called_with({Table("ab_user", "public", None)})
+
+
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        pytest.param(
+            "SELECT * FROM t0, LATERAL (VALUES ((SELECT a FROM t1))) v(x)",
+            {Table("t0", "public", None), Table("t1", "public", None)},
+            id="lateral",
+        ),
+        pytest.param(
+            "INSERT INTO t0 VALUES ((SELECT a FROM t1))",
+            {Table("t1", "public", None)},
+            id="insert",
+        ),
+        pytest.param(
+            "CREATE TABLE x AS VALUES ((SELECT a FROM t1))",
+            {Table("t1", "public", None)},
+            id="ctas",
+        ),
+        pytest.param(
+            "VALUES ((SELECT a FROM t1))",
+            {Table("t1", "public", None)},
+            id="values",
+        ),
+    ],
+)
+def test_raise_for_access_query_values_subquery(
+    mocker: MockerFixture,
+    app_context: None,
+    sql: str,
+    expected: set[Table],
+) -> None:
+    """
+    Test that the tables read by a sub-query in a row of a ``VALUES`` list are
+    among the tables a query is checked for.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.db_engine_spec.engine = "postgresql"
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = sql
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(
+            database=None,
+            datasource=None,
+            query=query,
+            query_context=None,
+            table=None,
+        )
+
+    get_table_access_error_object.assert_called_with(expected)
 
 
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
@@ -3487,11 +3555,57 @@ def _layer_chart_ctx(mocker: MockerFixture, query: SimpleNamespace) -> MagicMock
     """
     A deck.gl Multiple Layers layer request as ``Multi.tsx`` builds it: the
     layer chart's ``slice_id`` plus the container's ``parent_slice_id``, with
-    no stored chart resolved for the layer.
+    no stored chart resolved for the layer. The container is on the guest's
+    dashboard and saved with a ``num > 0`` SQL filter.
     """
+    sql_filter = {
+        "expressionType": "SQL",
+        "clause": "WHERE",
+        "sqlExpression": "num > 0",
+    }
+    charts = {
+        41: Slice(
+            id=41,
+            params=json.dumps(
+                {
+                    "viz_type": "deck_multi",
+                    "deck_slices": [42],
+                    "adhoc_filters": [sql_filter],
+                }
+            ),
+        ),
+        42: Slice(id=42, datasource_id=20, datasource_type="table", params="{}"),
+    }
+    dashboard = Dashboard(id=10, slices=[charts[41]])
+
+    def session_query(model: type) -> MagicMock:
+        def filtered(criterion: Any) -> MagicMock:
+            key: Any = criterion.right.value
+            row: Any = dashboard if key == 10 else None
+            return MagicMock(
+                one_or_none=MagicMock(
+                    return_value=row if model is Dashboard else charts.get(key)
+                )
+            )
+
+        return MagicMock(filter=MagicMock(side_effect=filtered))
+
+    mocker.patch("superset.db.session.query", side_effect=session_query)
+    security_manager = MagicMock()
+    security_manager.has_guest_access.return_value = True
+    security_manager._validate_child_in_parent_multilayer.side_effect = (
+        lambda child_slice_id, parent_slice: (
+            SupersetSecurityManager._validate_child_in_parent_multilayer(
+                security_manager, child_slice_id, parent_slice
+            )
+        )
+    )
+    mocker.patch("superset.security_manager", new=security_manager)
     qc = mocker.MagicMock()
     qc.slice_ = None
     qc.result_type = None
+    qc.datasource.id = 20
+    qc.datasource.type = "table"
     qc.form_data = {
         "dashboardId": 10,
         "slice_id": 42,

@@ -22,7 +22,7 @@ Pydantic schemas for report (alerts & reports) related responses.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -79,7 +79,7 @@ class ReportFilter(ColumnOperator):
         description="Operator to use. Use get_schema(model_type='report') for "
         "available operators.",
     )
-    value: str | int | float | bool | List[str | int | float | bool] = Field(
+    value: str | int | float | bool | list[str | int | float | bool] = Field(
         ..., description="Value to filter by (type depends on col and opr)"
     )
 
@@ -107,7 +107,7 @@ class ReportInfo(BaseModel):
     creation_method: str | None = Field(
         None, description="How the report/alert was created"
     )
-    editors: List[SubjectInfo] = Field(
+    editors: list[SubjectInfo] = Field(
         default_factory=list, description="Report/Alert editors"
     )
     changed_on: str | datetime | None = Field(
@@ -128,7 +128,7 @@ class ReportInfo(BaseModel):
     )
 
     @model_serializer(mode="wrap")
-    def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
+    def _filter_fields_by_context(self, serializer: Any, info: Any) -> dict[str, Any]:
         """Filter fields based on serialization context.
 
         If context contains 'select_columns', only include those fields.
@@ -146,7 +146,7 @@ class ReportInfo(BaseModel):
 
 
 class ReportList(PaginatedResponse[ReportFilter]):
-    reports: List[ReportInfo]
+    reports: list[ReportInfo]
 
 
 class ListReportsRequest(

@@ -44,79 +44,72 @@ const mockTheme: SupersetTheme = {
   sizeUnit: 4,
 } as SupersetTheme;
 
-describe('AsyncIcon Integration Tests (Real Component)', () => {
-  test('should have data-test and aria-label attributes with real component', () => {
-    const { container } = render(
-      <ThemeProvider theme={mockTheme}>
-        <AsyncIcon customIcons fileName="slack" iconSize="l" />
-      </ThemeProvider>,
-    );
+test('AsyncIcon Integration Tests (Real Component) should have data-test and aria-label attributes with real component', () => {
+  const { container } = render(
+    <ThemeProvider theme={mockTheme}>
+      <AsyncIcon customIcons fileName="slack" iconSize="l" />
+    </ThemeProvider>,
+  );
 
-    // Don't wait for SVG since it's mocked - just check the span wrapper
-    const spanElement = container.querySelector('span');
+  // Don't wait for SVG since it's mocked - just check the span wrapper
+  const spanElement = container.querySelector('span');
 
-    // Test the ACTUAL component behavior (not the mock)
-    expect(spanElement).toHaveAttribute('aria-label', 'slack');
-    expect(spanElement).toHaveAttribute('role', 'img');
-    expect(spanElement).toHaveAttribute('data-test', 'slack');
-  });
+  // Test the ACTUAL component behavior (not the mock)
+  expect(spanElement).toHaveAttribute('aria-label', 'slack');
+  expect(spanElement).toHaveAttribute('role', 'img');
+  expect(spanElement).toHaveAttribute('data-test', 'slack');
+});
 
-  test('should always have aria-label and data-test for testing', () => {
-    const { container } = render(
-      <ThemeProvider theme={mockTheme}>
-        <AsyncIcon customIcons fileName="slack" iconSize="l" />
-      </ThemeProvider>,
-    );
+test('AsyncIcon Integration Tests (Real Component) should always have aria-label and data-test for testing', () => {
+  const { container } = render(
+    <ThemeProvider theme={mockTheme}>
+      <AsyncIcon customIcons fileName="slack" iconSize="l" />
+    </ThemeProvider>,
+  );
 
-    const spanElement = container.querySelector('span');
+  const spanElement = container.querySelector('span');
 
-    // The critical requirement: we MUST have these attributes for accessibility and testing
-    expect(spanElement).toHaveAttribute('aria-label');
-    expect(spanElement).toHaveAttribute('data-test');
+  // The critical requirement: we MUST have these attributes for accessibility and testing
+  expect(spanElement).toHaveAttribute('aria-label');
+  expect(spanElement).toHaveAttribute('data-test');
 
-    // The values should be consistent
-    const ariaLabel = spanElement?.getAttribute('aria-label');
-    const dataTest = spanElement?.getAttribute('data-test');
-    expect(ariaLabel).toBe('slack');
-    expect(dataTest).toBe('slack');
-  });
+  // The values should be consistent
+  const ariaLabel = spanElement?.getAttribute('aria-label');
+  const dataTest = spanElement?.getAttribute('data-test');
+  expect(ariaLabel).toBe('slack');
+  expect(dataTest).toBe('slack');
+});
 
-  test('should set role to button when onClick is provided in real component', () => {
-    const onClick = jest.fn();
-    const { container } = render(
-      <ThemeProvider theme={mockTheme}>
-        <AsyncIcon
-          customIcons
-          fileName="slack"
-          iconSize="l"
-          onClick={onClick}
-        />
-      </ThemeProvider>,
-    );
+test('AsyncIcon Integration Tests (Real Component) should set role to button when onClick is provided in real component', () => {
+  const onClick = jest.fn();
+  const { container } = render(
+    <ThemeProvider theme={mockTheme}>
+      <AsyncIcon customIcons fileName="slack" iconSize="l" onClick={onClick} />
+    </ThemeProvider>,
+  );
 
-    const spanElement = container.querySelector('span');
+  const spanElement = container.querySelector('span');
 
-    expect(spanElement).toHaveAttribute('role', 'button');
-    expect(spanElement).toHaveAttribute('aria-label', 'slack');
-    expect(spanElement).toHaveAttribute('data-test', 'slack');
+  expect(spanElement).toHaveAttribute('role', 'button');
+  expect(spanElement).toHaveAttribute('aria-label', 'slack');
+  expect(spanElement).toHaveAttribute('data-test', 'slack');
 
-    // Verify onClick handler actually works
-    fireEvent.click(spanElement!);
-    expect(onClick).toHaveBeenCalledTimes(1);
-  });
+  // Verify onClick handler actually works
+  fireEvent.click(spanElement!);
+  expect(onClick).toHaveBeenCalledTimes(1);
+});
 
-  test('should handle complex fileName patterns like BaseIcon', () => {
-    const { container } = render(
-      <ThemeProvider theme={mockTheme}>
-        <AsyncIcon customIcons fileName="slack_notification" iconSize="l" />
-      </ThemeProvider>,
-    );
+test('AsyncIcon Integration Tests (Real Component) should handle complex fileName patterns like BaseIcon', () => {
+  const { container } = render(
+    <ThemeProvider theme={mockTheme}>
+      <AsyncIcon customIcons fileName="slack_notification" iconSize="l" />
+    </ThemeProvider>,
+  );
 
-    const spanElement = container.querySelector('span');
+  const spanElement = container.querySelector('span');
 
-    // Should follow BaseIcon's genAriaLabel logic:
-    // fileName="slack_notification" -> name="slack-notification" -> "slack-notification" (not just "slack")
-    expect(spanElement).toHaveAttribute('aria-label', 'slack-notification');
-    expect(spanElement).toHaveAttribute('data-test', 'slack-notification');
-  });
+  // Should follow BaseIcon's genAriaLabel logic:
+  // fileName="slack_notification" -> name="slack-notification" -> "slack-notification" (not just "slack")
+  expect(spanElement).toHaveAttribute('aria-label', 'slack-notification');
+  expect(spanElement).toHaveAttribute('data-test', 'slack-notification');
 });

@@ -193,6 +193,7 @@ async def _resolve_compatible_metrics(
                     description=m.description or None,
                     expression=m.expression or None,
                     d3format=m.d3format or None,
+                    currency=m.currency,
                     warning_text=m.warning_text or None,
                     source="builtin",
                     dataset_id=dataset.id,
@@ -270,6 +271,14 @@ async def _resolve_compatible_metrics(
                     all_metrics_map[name].expression
                     if name in all_metrics_map
                     else None
+                ),
+                d3format=(
+                    (all_metrics_map[name].d3format or None)
+                    if name in all_metrics_map
+                    else None
+                ),
+                currency=(
+                    all_metrics_map[name].currency if name in all_metrics_map else None
                 ),
                 source="external",
                 view_id=view.id,

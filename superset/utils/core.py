@@ -36,7 +36,7 @@ import traceback
 import uuid
 import warnings
 import zlib
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -52,7 +52,6 @@ from timeit import default_timer
 from types import TracebackType
 from typing import (
     Any,
-    Callable,
     cast,
     NamedTuple,
     Optional,
@@ -381,6 +380,42 @@ class FilterOperator(StrEnum):
     LENGTH_LESS_THAN_OR_EQUALS = "LENGTH_LESS_THAN_OR_EQUALS"
 
 
+# No-value operators other than IS NULL / IS NOT NULL, in both spellings
+# the adhoc ("IS TRUE") and native ("IS_TRUE") filter formats use.
+# The Jinja ``get_filters`` macro returns them so templates can inspect and
+# remove them, but ``filter_values`` has no value to return for them, so it
+# leaves them in place for the outer query instead of removing them.
+PRESERVED_NO_VALUE_OPERATORS = frozenset(
+    {
+        FilterOperator.IS_TRUE,
+        FilterOperator.IS_FALSE,
+        FilterOperator.IS_EMPTY,
+        FilterOperator.IS_NOT_EMPTY,
+        "IS_TRUE",
+        "IS_FALSE",
+        "LATEST PARTITION",
+        "LATEST_PARTITION",
+    }
+)
+
+# Every operator that carries no comparator value. IS NULL / IS NOT NULL
+# have always been returned by ``get_filters``, so ``filter_values``
+# removing them is established behaviour and is kept as is.
+NO_VALUE_OPERATORS = PRESERVED_NO_VALUE_OPERATORS | frozenset(
+    {
+        FilterOperator.IS_NULL,
+        FilterOperator.IS_NOT_NULL,
+        "IS_NULL",
+        "IS_NOT_NULL",
+    }
+)
+
+# The no-value operators that are ``FilterOperator`` values, i.e. the ones a
+# query filter can carry. The native spellings ("IS_NULL", "LATEST PARTITION",
+# ...) are not, so ``merge_extra_filters`` only keeps these without a value.
+QUERY_NO_VALUE_OPERATORS = NO_VALUE_OPERATORS & frozenset(FilterOperator)
+
+
 class FilterStringOperators(StrEnum):
     EQUALS = ("EQUALS",)
     NOT_EQUALS = ("NOT_EQUALS",)
@@ -664,7 +699,8 @@ def markdown(raw: str, markup_wrap: bool | None = False) -> str:
     # nh3 preserves supported link attributes and enforces a safe rel value.
     safe = nh3.clean(safe, tags=safe_markdown_tags, attributes=safe_markdown_attrs)
     if markup_wrap:
-        safe = Markup(safe)
+        # Preserve the HTML returned by the sanitizer during template rendering.
+        safe = Markup(safe)  # noqa: S704
     return safe
 
 
@@ -928,7 +964,9 @@ def pessimistic_connection_handling(some_engine: Engine) -> None:
                 # run the same SELECT again - the connection will re-validate
                 # itself and establish a new connection.  The disconnect detection
                 # here also causes the whole connection pool to be invalidated
-                # so that all stale connections are discarded.
+                # so that all stale connections are discarded.  The failed SELECT
+                # began a transaction, which has to be rolled back first.
+                connection.rollback()  # pylint: disable=consider-using-transaction
                 connection.scalar(select(1))
                 connection.rollback()  # pylint: disable=consider-using-transaction
             else:
@@ -1340,14 +1378,22 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
 
             return f"{f['col']}__{f['op']}"
 
+        def takes_no_value(op: Any) -> bool:
+            # Operators arrive as untyped form data, so rule out unhashable ones
+            return isinstance(op, str) and op in QUERY_NO_VALUE_OPERATORS
+
         existing_filters = {}
+        # Keys of existing filters whose operator takes no value (IS NULL, ...)
+        existing_no_value_filters = set()
         for existing in adhoc_filters:
             if (
                 existing["expressionType"] == "SIMPLE"
-                and existing.get("comparator") is not None
                 and existing.get("subject") is not None
             ):
-                existing_filters[get_filter_key(existing)] = existing["comparator"]
+                if takes_no_value(existing.get("operator")):
+                    existing_no_value_filters.add(get_filter_key(existing))
+                elif existing.get("comparator") is not None:
+                    existing_filters[get_filter_key(existing)] = existing["comparator"]
 
         for filtr in form_data[  # pylint: disable=too-many-nested-blocks
             "extra_filters"
@@ -1360,21 +1406,27 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
                 if time_extra_value and time_extra_value != NO_TIME_RANGE:
                     form_data[time_extra] = time_extra_value
                     form_data["applied_time_extras"][filter_column] = time_extra_value
-            elif filtr["val"]:
-                # Merge column filters
+            elif takes_no_value(filtr.get("op")):
+                # IS NULL and similar take no value, so keep them unless the
+                # same column/operator filter is already there.
+                if get_filter_key(filtr) not in existing_no_value_filters:
+                    adhoc_filters.append(simple_filter_to_adhoc(filtr))
+            elif (val := filtr.get("val")) is not None and val != "" and val != []:
+                # Merge column filters. Only empty selections are skipped:
+                # 0 and False are real values and must reach the query.
                 if (filter_key := get_filter_key(filtr)) in existing_filters:
                     # Check if the filter already exists
-                    if isinstance(filtr["val"], list):
+                    if isinstance(val, list):
                         if isinstance(existing_filters[filter_key], list):
                             # Add filters for unequal lists
                             # order doesn't matter
-                            if set(existing_filters[filter_key]) != set(filtr["val"]):
+                            if set(existing_filters[filter_key]) != set(val):
                                 adhoc_filters.append(simple_filter_to_adhoc(filtr))
                         else:
                             adhoc_filters.append(simple_filter_to_adhoc(filtr))
                     else:
                         # Do not add filter if same value already exists
-                        if filtr["val"] != existing_filters[filter_key]:
+                        if val != existing_filters[filter_key]:
                             adhoc_filters.append(simple_filter_to_adhoc(filtr))
                 else:
                     # Filter not found, add it
