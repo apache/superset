@@ -57,7 +57,15 @@ export enum ETableAction {
  * loading, react-window virtualization and column resizing and reordering,
  * none of which core publishes.
  */
-export interface TableProps<RecordType> extends CoreTableProps<RecordType> {
+export interface TableProps<RecordType> extends Omit<
+  CoreTableProps<RecordType>,
+  'loading'
+> {
+  /**
+   * Shows Superset's spinner over the table. A boolean, as host code reads
+   * it; core's Table also takes antd's spin settings.
+   */
+  loading?: boolean;
   /**
    * Controls if columns are resizable by user.
    */
@@ -176,11 +184,7 @@ export function Table<RecordType extends object>({
         <CoreTable<RecordType>
           {...props}
           columns={derivedColumns}
-          loading={
-            typeof loading === 'object'
-              ? { indicator: <Loading />, ...loading }
-              : { spinning: loading, indicator: <Loading /> }
-          }
+          loading={{ spinning: loading, indicator: <Loading /> }}
           virtualTable={virtualize ? HostVirtualTable : virtualTable}
         />
       </AllowHtmlContext.Provider>
