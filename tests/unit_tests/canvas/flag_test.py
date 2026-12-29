@@ -50,6 +50,44 @@ def test_widgets_answer_without_canvas(
     assert client.get(url).status_code == status
 
 
+@pytest.mark.parametrize(
+    "app",
+    [
+        {"FEATURE_FLAGS": {"CANVAS": False, "WIDGETS": True}},
+        {"FEATURE_FLAGS": {"CANVAS": True}},
+    ],
+    indirect=True,
+    ids=["widgets-only", "canvas"],
+)
+def test_widget_types_say_which_can_be_saved_as_a_widget(
+    client: Any, full_api_access: None
+) -> None:
+    """Whatever the flags, as ``POST /api/v1/widget/`` refuses structural types:
+    a client learns it here instead of from a 422."""
+    from superset.widgets.validation import check_entity_type, WidgetContentError
+
+    response = client.get("/api/v1/widgets/types")
+
+    assert response.status_code == 200
+    listed = response.json["result"]
+    types = {item["id"]: item for item in listed}
+    assert (
+        types["markdown"]["structural"],
+        types["markdown"]["savable_as_widget"],
+    ) == (
+        True,
+        False,
+    )
+    assert types["metric-tile"]["savable_as_widget"] is True
+    for item in listed:
+        try:
+            check_entity_type(item["id"])
+        except WidgetContentError:
+            assert (item["structural"], item["savable_as_widget"]) == (True, False)
+        else:
+            assert (item["structural"], item["savable_as_widget"]) == (False, True)
+
+
 def test_api_permissions_exist_with_canvas_off(app: Any) -> None:
     from superset.extensions import appbuilder
 

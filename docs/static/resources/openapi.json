@@ -45500,6 +45500,25 @@
                   "properties": {
                     "result": {
                       "items": {
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "savable_as_widget": {
+                            "description": "Whether the widget API saves a widget of this type. Structural types can't be saved as a widget.",
+                            "type": "boolean"
+                          },
+                          "structural": {
+                            "description": "Part of a canvas's own structure, a container or text, which a canvas stores on its placement.",
+                            "type": "boolean"
+                          }
+                        },
                         "type": "object"
                       },
                       "type": "array"

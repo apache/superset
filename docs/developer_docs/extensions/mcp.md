@@ -48,8 +48,11 @@ Start with `list_widget_types`: each entry's `schema_version` identifies the
 current props schema available for authoring. While Canvas is on, the response's
 `definition_version` identifies the Canvas document format and each entry's
 `canvas` says how the type nests and filters on a canvas; with `WIDGETS` alone
-both are unset. These are separate contracts; older props that can be migrated
-are not advertised as historical authoring schemas.
+both are unset. Whatever the flags, each entry also says whether the type is
+`structural` and whether it is `savable_as_widget`: the widget API saves no widget
+of a structural type, which a canvas stores on its placement. These are separate
+contracts; older props that can be migrated are not advertised as historical
+authoring schemas.
 
 Request `get_widget_control_schema` for a selected type. Its response identifies
 the `widget_type`, `schema_version` and, while Canvas is on, `definition_version`

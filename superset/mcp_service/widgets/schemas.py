@@ -36,6 +36,18 @@ class WidgetTypeInfo(BaseModel):
         alias="requiredProps",
         description="Props a new instance must set; the rest have defaults.",
     )
+    structural: bool = Field(
+        description=(
+            "Part of a canvas's own structure, a container or text, which a "
+            "canvas stores on its placement."
+        ),
+    )
+    savable_as_widget: bool = Field(
+        description=(
+            "Whether the widget API saves a widget of this type. Structural "
+            "types can't be saved as a widget."
+        ),
+    )
     canvas: dict[str, Any] | None = Field(
         default=None,
         description=(

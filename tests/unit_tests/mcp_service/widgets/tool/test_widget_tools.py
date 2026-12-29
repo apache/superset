@@ -40,6 +40,7 @@ from superset.mcp_service.widgets.tool.list_widget_types import (
     _list_widget_types_impl,
 )
 from superset.utils import json
+from superset.widgets.validation import check_entity_type, WidgetContentError
 from tests.unit_tests.widgets.series_widget import (
     series_widget,  # noqa: F401
     SeriesWidget,
@@ -328,6 +329,43 @@ async def test_discovery_without_canvas_says_nothing_about_it(app) -> None:
         assert detail.get("definition_version") is None
         assert detail["schema_version"] == SeriesWidget.schema_version
         assert detail["control_schema"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "app",
+    [
+        {"FEATURE_FLAGS": {"WIDGETS": True, "CANVAS": False}},
+        {"FEATURE_FLAGS": {"CANVAS": True}},
+    ],
+    indirect=True,
+    ids=["widgets-only", "canvas"],
+)
+async def test_discovery_says_which_types_can_be_saved_as_a_widget(app) -> None:
+    """Whatever the flags, as the widget API refuses structural types: a client
+    learns it here instead of from a 422."""
+    async with Client(mcp) as client:
+        result = await client.call_tool("list_widget_types", {})
+    listed = json.loads(result.content[0].text)["widget_types"]
+    types = {item["id"]: item for item in listed}
+
+    assert (
+        types["markdown"]["structural"],
+        types["markdown"]["savable_as_widget"],
+    ) == (
+        True,
+        False,
+    )
+    assert types["metric-tile"]["savable_as_widget"] is True
+    for item in listed:
+        try:
+            check_entity_type(item["id"])
+        except WidgetContentError:
+            assert (item["structural"], item["savable_as_widget"]) == (True, False)
+        else:
+            assert (item["structural"], item["savable_as_widget"]) == (False, True)
+        # Outside the canvas facts, so it is there with Canvas off too.
+        assert "structural" not in (item.get("canvas") or {})
 
 
 @pytest.fixture(autouse=True)

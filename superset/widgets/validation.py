@@ -351,6 +351,15 @@ def checked_props(
     return upgraded
 
 
+def savable_as_widget(widget: type[Widget]) -> bool:
+    """
+    Whether the widget API saves widgets of type ``widget``: all but the
+    structural ones, which ``check_entity_type`` refuses. Discovery reports it,
+    so a client learns it before a write instead of from a 422.
+    """
+    return not widget.behavior.structural
+
+
 def is_structural(widget_type: str, widget_types: WidgetTypes | None = None) -> bool:
     """
     Whether ``widget_type`` is registered as structural, a container or text,
