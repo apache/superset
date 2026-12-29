@@ -1414,6 +1414,9 @@ msgstr ""
 msgid "A password reset was requested for the %(app_name)s account \"%(username)s\"."
 msgstr ""
 
+msgid "A pivot table needs at least one metric"
+msgstr ""
+
 msgid "A polar coordinate chart where the circle is broken into wedges of equal angle, and the value represented by any wedge is illustrated by its area, rather than its radius or sweep angle. Click a wedge to expand its time period into a full pie."
 msgstr ""
 
@@ -21145,6 +21148,9 @@ msgid "ZIP file contains multiple file types"
 msgstr ""
 
 msgid "ZIP file contains no data files"
+msgstr ""
+
+msgid "ZIP file is corrupt or password-protected"
 msgstr ""
 
 msgid "Zebra striping"
