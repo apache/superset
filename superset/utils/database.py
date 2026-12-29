@@ -127,23 +127,28 @@ def warm_and_release_connection(instance: Any, *relationships: str) -> None:
         session.expire_on_commit = True
 
 
-def try_release_connection(database: Database) -> None:
+def release_metadata_connection(database: Database) -> None:
     """
-    Return the metadata connection to the pool before slow work on ``database``.
+    Return the metadata connection to the pool before a query on ``database``.
 
-    Skipped inside ``@transaction()`` or a savepoint, where committing would
-    persist only part of the caller's change. A failure is logged rather than
-    raised, since the slow work doesn't depend on the release.
+    Otherwise it stays idle in a transaction until the query ends, and a few slow
+    queries can use up the pool. Skipped inside ``@transaction()`` or a savepoint,
+    where committing would persist only part of the caller's change. If the release
+    fails, the session is rolled back, which drops anything pending in it, and the
+    query is still attempted.
     """
     # pylint: disable=import-outside-toplevel
     from superset import db
+    from superset.utils.core import get_username
 
     if getattr(g, "in_transaction", False) or db.session().in_nested_transaction():
         return
 
     try:
-        # An earlier commit may have expired ``database``. Reading its engine spec
-        # reloads it, so that using it later doesn't take a connection again.
+        # An earlier commit may have expired the user and ``database``. Reading them
+        # reloads them, so that using them during the query (e.g. for a query log
+        # comment) doesn't take a connection again.
+        get_username()
         warm_and_release_connection(database, "db_engine_spec")
     except SQLAlchemyError:
         db.session.rollback()  # pylint: disable=consider-using-transaction

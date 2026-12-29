@@ -39,7 +39,7 @@ from superset.db_engine_specs.base import (
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.utils.database import (
-    try_release_connection,
+    release_metadata_connection,
     warm_and_release_connection,
 )
 
@@ -376,7 +376,7 @@ class AthenaEngineSpec(BaseEngineSpec):
             # calling back, and skips an ID it has already published.
             notify_cursor(cursor, database, CursorPhase.SUBMITTED)
             # The hook used the metadata database while the query runs.
-            try_release_connection(database)
+            release_metadata_connection(database)
 
         cursor = connection.cursor(on_start_query_execution=on_start)
         return cursor

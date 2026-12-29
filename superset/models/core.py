@@ -125,7 +125,7 @@ from superset.utils.backports import StrEnum
 from superset.utils.core import get_query_source_from_request, get_username
 from superset.utils.database import (
     find_user_for_impersonation,
-    try_release_connection,
+    release_metadata_connection,
 )
 from superset.utils.dates import naive_utcnow
 from superset.utils.oauth2 import (
@@ -1781,7 +1781,6 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         catalog: str | None = None,
         schema: str | None = None,
         fetch_last_result: bool = False,
-        release_metadata_connection: bool = False,
     ) -> tuple[Any, list[tuple[Any, ...]] | None, DbapiDescription | None]:
         """
         Internal method to execute SQL with mutation and logging.
@@ -1790,7 +1789,6 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         :param catalog: Optional catalog name
         :param schema: Optional schema name
         :param fetch_last_result: Whether to fetch results from last statement
-        :param release_metadata_connection: See ``get_df``
         :return: Tuple of (cursor, rows, description) where rows and description
         are None if not fetching.
         """
@@ -1859,8 +1857,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         notify_cursor(cursor, self, CursorPhase.SUBMITTING)
                         # Connecting and the cursor hooks above can use the
                         # metadata database, so release only now.
-                        if release_metadata_connection:
-                            try_release_connection(self)
+                        release_metadata_connection(self)
                         with timed(f"database.execute.{engine_suffix}"):
                             self.db_engine_spec.execute(cursor, sql_, self)
                         query_executed()
@@ -1868,8 +1865,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
 
                     # Fetching can be slow too, and the event logger and the
                     # cursor hooks have used the metadata database since.
-                    if release_metadata_connection:
-                        try_release_connection(self)
+                    release_metadata_connection(self)
 
                     # Fetch results from last statement if requested
                     if fetch_last_result and i == len(script.statements) - 1:
@@ -1916,25 +1912,15 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         catalog: str | None = None,
         schema: str | None = None,
         mutator: Callable[[pd.DataFrame], None] | None = None,
-        release_metadata_connection: bool = False,
     ) -> pd.DataFrame:
         """
-        Run a query and return its result as a dataframe.
+        Run a query and return its rows as a dataframe.
 
-        :param sql: SQL query to execute
-        :param catalog: Optional catalog name
-        :param schema: Optional schema name
-        :param mutator: Applied to the dataframe before it is returned
-        :param release_metadata_connection: Commit the metadata session before each
-            execute and fetch, so its connection isn't held while the warehouse
-            works. See ``try_release_connection``.
+        Outside ``@transaction()`` this commits the metadata session before the
+        query runs, see ``release_metadata_connection``.
         """
         cursor, rows, description = self._execute_sql_with_mutation_and_logging(
-            sql,
-            catalog,
-            schema,
-            fetch_last_result=True,
-            release_metadata_connection=release_metadata_connection,
+            sql, catalog, schema, fetch_last_result=True
         )
 
         df = None

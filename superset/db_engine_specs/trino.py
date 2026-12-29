@@ -59,7 +59,7 @@ from superset.sql.parse import Table
 from superset.superset_typing import ResultSetColumnType
 from superset.utils import json
 from superset.utils.core import create_ssl_cert_file, get_user_agent, QuerySource
-from superset.utils.database import try_release_connection
+from superset.utils.database import release_metadata_connection
 from superset.utils.dates import now_as_float
 
 if TYPE_CHECKING:
@@ -782,7 +782,7 @@ class TrinoEngineSpec(BasicParametersMixin, PrestoBaseEngineSpec):
                 published_id = query_id
                 notify_cursor(cursor, database, CursorPhase.SUBMITTED)
                 # The hook used the metadata database while the query runs.
-                try_release_connection(database)
+                release_metadata_connection(database)
 
         cursor = connection.cursor(stats_callback=on_stats)
         return cursor

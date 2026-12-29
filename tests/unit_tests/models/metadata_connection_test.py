@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Charts must not hold a metadata database connection while their query runs."""
+"""Queries must not hold a metadata database connection while they run."""
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -22,8 +22,10 @@ from typing import Any
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+import pandas as pd
 import pytest
 from flask import g
+from flask_appbuilder.security.sqla.models import User
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
@@ -39,7 +41,9 @@ from superset.db_engine_specs.trino import TrinoEngineSpec
 from superset.extensions.metastore_cache import SupersetMetastoreCache
 from superset.key_value.types import JsonKeyValueCodec
 from superset.models.core import CssTemplate, Database
-from superset.tasks.query_cancel import cancellable_chart_query
+from superset.tasks.async_queries import _QueryCancellation
+from superset.tasks.query_cancel import cancellable_chart_query, capture_cancel_id
+from superset.utils.core import get_username
 
 
 @pytest.fixture
@@ -133,18 +137,36 @@ def test_chart_query_releases_metadata_connection(
     assert table.database.database_name == "warehouse"
 
 
-def test_get_df_keeps_metadata_connection_by_default(
-    database: Database, held: list[int]
+def test_filter_values_release_metadata_connection(
+    database: Database, metadata: Engine, mocker: MockerFixture
 ) -> None:
-    database.get_df("SELECT 1 AS v")
+    from superset import db
 
-    assert held == [1, 1]
+    table = SqlaTable(
+        table_name="t",
+        sql="SELECT 1 AS v",
+        database=database,
+        columns=[TableColumn(column_name="v", type="INTEGER")],
+    )
+    db.session.add(table)
+    db.session.commit()
+    held = []
+    read_sql_query = pd.read_sql_query
+
+    def record(*args: Any, **kwargs: Any) -> pd.DataFrame:
+        held.append(metadata.pool.checkedout())
+        return read_sql_query(*args, **kwargs)
+
+    mocker.patch("superset.models.helpers.pd.read_sql_query", side_effect=record)
+
+    assert table.values_for_column("v") == [1]
+    assert held == [0]
 
 
 def test_every_statement_releases_metadata_connection(
     database: Database, held: list[int]
 ) -> None:
-    database.get_df("SELECT 1 AS v; SELECT 2 AS v", release_metadata_connection=True)
+    database.get_df("SELECT 1 AS v; SELECT 2 AS v")
 
     assert held == [0, 0, 0]
 
@@ -162,7 +184,7 @@ def test_release_happens_after_the_stop_button_checks(
     with cancellable_chart_query(
         "client", database, honor_stop_intent=honor_stop_intent
     ):
-        database.get_df("SELECT 1 AS v", release_metadata_connection=True)
+        database.get_df("SELECT 1 AS v")
 
     assert held == [0, 0]
 
@@ -196,7 +218,7 @@ def test_query_runs_when_the_release_fails(
     error = OperationalError("COMMIT", {}, Exception("connection lost"))
     mocker.patch.object(db.session(), "commit", side_effect=error)
 
-    df = database.get_df("SELECT 1 AS v", release_metadata_connection=True)
+    df = database.get_df("SELECT 1 AS v")
 
     assert df.to_dict("records") == [{"v": 1}]
 
@@ -217,7 +239,7 @@ def test_release_happens_after_connecting(
         SqliteEngineSpec, "prepare_connection", side_effect=read_metadata
     )
 
-    database.get_df("SELECT 1 AS v", release_metadata_connection=True)
+    database.get_df("SELECT 1 AS v")
 
     assert held == [0, 0]
 
@@ -240,8 +262,87 @@ def test_failed_query_does_not_commit_the_callers_work(
     db.session.flush()
 
     with pytest.raises(Exception, match="no such table"):
-        database.get_df("SELECT * FROM missing", release_metadata_connection=True)
+        database.get_df("SELECT * FROM missing")
     assert held == [1]
 
     db.session.rollback()
     assert db.session.query(CssTemplate.template_name).all() == [("saved",)]
+
+
+def test_reading_the_user_during_the_query_takes_no_connection(
+    database: Database, metadata: Engine, mocker: MockerFixture
+) -> None:
+    """ClickHouse adds the username to its log comment right before executing."""
+    from superset import db
+
+    db.session.add(
+        User(
+            username="alice",
+            first_name="a",
+            last_name="b",
+            email="alice@example.org",
+            active=True,
+        )
+    )
+    db.session.commit()
+    mocker.patch.object(g, "user", db.session.query(User).one(), create=True)
+    seen = []
+    execute = SqliteEngineSpec.execute
+
+    def read_user(*args: Any, **kwargs: Any) -> None:
+        seen.append((get_username(), metadata.pool.checkedout()))
+        execute(*args, **kwargs)
+
+    mocker.patch.object(SqliteEngineSpec, "execute", side_effect=read_user)
+
+    # Saving the ID to cancel commits, which expires the user.
+    with capture_cancel_id(lambda *_: db.session.commit()):
+        database.get_df("SELECT 1 AS v")
+
+    assert seen == [("alice", 0)]
+
+
+@pytest.mark.parametrize("id_before_execute", [True, False])
+def test_async_chart_releases_metadata_connection(
+    database: Database,
+    held: list[int],
+    mocker: MockerFixture,
+    id_before_execute: bool,
+) -> None:
+    """The async worker saves the ID to cancel in the metadata database."""
+    from superset import db
+
+    def save(*_: Any) -> None:
+        db.session.query(Database.id).all()
+        db.session.commit()
+        db.session.query(Database.id).all()
+
+    context = mocker.patch("superset.tasks.async_queries.get_context").return_value
+    context.set_cancellation.side_effect = save
+    context.persist_cancellation.side_effect = save
+    mocker.patch.object(
+        SqliteEngineSpec, "has_query_id_before_execute", id_before_execute
+    )
+    mocker.patch.object(SqliteEngineSpec, "get_cancel_query_id", return_value="1")
+
+    with capture_cancel_id(_QueryCancellation(database)):
+        database.get_df("SELECT 1 AS v")
+
+    assert context.set_cancellation.called or context.persist_cancellation.called
+    assert held == [0, 0]
+
+
+def test_pending_work_is_committed_before_a_failing_query(
+    database: Database, held: list[int]
+) -> None:
+    """For example a refreshed OAuth2 token, which would otherwise be lost."""
+    from superset import db
+
+    db.session.add(CssTemplate(template_name="pending"))
+
+    with pytest.raises(Exception, match="no such table"):
+        database.get_df("SELECT * FROM missing")
+
+    assert held == [0]
+    db.session.rollback()
+    assert db.session.query(CssTemplate.template_name).all() == [("pending",)]
