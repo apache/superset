@@ -190,9 +190,10 @@ MCP_RBAC_ENABLED = True
 #   MCP_DISABLED_TOOLS = {"extensions.myorg.myext.some_tool"}
 MCP_DISABLED_TOOLS: set[str] = set()
 
-# Whether agents may publish canvases: commit_canvas_draft, and
-# convert_dashboard_to_canvas, whose canvas is published as it is created.
-# With False both tools are removed and agents hand drafts to people to
+# Whether agents may publish canvases: commit_canvas_draft,
+# convert_dashboard_to_canvas, whose canvas is published as it is created,
+# and restore_canvas_version, which publishes an earlier definition. With
+# False those tools are removed and agents hand drafts to people to
 # publish from the canvas page.
 MCP_CANVAS_AGENT_PUBLISH = True
 
@@ -482,6 +483,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "delete_canvas_draft",
         # Changes with every draft write; a cached read would be stale.
         "get_canvas_draft",
+        "restore_canvas_version",
         "update_canvas",
         "apply_dashboard_filters",
         "create_dataset",
@@ -514,6 +516,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "restore_dataset",
         # Version history is edit-gated per object and changes on every save,
         # so a principal-blind cache must never serve it.
+        "list_canvas_versions",
         "list_chart_versions",
         "list_dashboard_versions",
         "save_sql_query",

@@ -700,7 +700,9 @@ class LoggingMiddleware(Middleware):
         """The canvas id in a canvas tool's response, if it carries one."""
         if not is_canvas_tool(tool_name):
             return None
-        return canvas_id_from_result(self._response_object(result, "canvas_id", "id"))
+        return canvas_id_from_result(
+            self._response_object(result, "canvas_id", "id", "object_id")
+        )
 
     def _backfill_output_ids(
         self,
@@ -942,7 +944,7 @@ class LoggingMiddleware(Middleware):
         # Only the tools that take a canvas id as an argument are covered here;
         # the draft tools are named by a token alone and are resolved from the
         # response instead (see _backfill_output_ids).
-        canvas_id = canvas_id_from_params(params)
+        canvas_id = canvas_id_from_params(params, mcp_tool or tool_name)
 
         mcp_call_id = secrets.token_hex(16)
         _mcp_call_id_var.set(mcp_call_id)
@@ -1404,7 +1406,7 @@ class GlobalErrorHandlerMiddleware(Middleware):
         # cannot be joined back to the call that produced it.
         failed_call_id = _mcp_call_id_var.get(None)
         failed_canvas_id = canvas_id_from_params(
-            getattr(context.message, "arguments", None)
+            getattr(context.message, "arguments", None), tool_name
         )
         try:
             await run_in_metadata_thread(
