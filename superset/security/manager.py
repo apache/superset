@@ -2572,8 +2572,7 @@ def _dashboard_layer_charts(dashboard: "Dashboard") -> list["Slice"]:
         if not isinstance(deck_slices, (list, tuple)):
             continue
         for layer_id in deck_slices:
-            # ``True`` equals 1, so a boolean would otherwise pull chart 1 in.
-            if isinstance(layer_id, int) and not isinstance(layer_id, bool):
+            if _metadata_id(layer_id) is not None:
                 layer_ids.add(layer_id)
     layer_ids -= {chart.id for chart in dashboard.slices}
     if not layer_ids:
@@ -2948,6 +2947,7 @@ def _chartless_sql_not_saved(
         if isinstance(flt, dict)
         and flt.get("expressionType") == "SQL"
         and isinstance(flt.get("sqlExpression"), str)
+        and flt["sqlExpression"]
     ]
     # Ad hoc terms are compiled as SQL on SQL datasets only; a semantic view
     # resolves every member against its own definitions.
