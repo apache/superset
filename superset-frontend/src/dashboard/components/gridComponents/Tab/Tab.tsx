@@ -105,6 +105,23 @@ interface TabTitleContainerProps {
 
 const stopPropagation = (event: FocusEvent) => event.stopPropagation();
 
+const handleLabelBlur = (event: FocusEvent) => {
+  event.stopPropagation();
+  const tabBar = event.currentTarget.closest('.ant-tabs-nav-wrap');
+  const nextFocus = event.relatedTarget;
+  // The browser scrolls an overflowing tab bar to a focused control, and the
+  // tab bar can't scroll back by itself. Moving it while the focus is still in
+  // the bar or in the popover of a tab would shift the control being used.
+  if (
+    tabBar &&
+    nextFocus &&
+    !tabBar.contains(nextFocus) &&
+    !nextFocus.closest('.ant-popover')
+  ) {
+    tabBar.scrollLeft = 0;
+  }
+};
+
 const TabTitleContainer = styled.div<TabTitleContainerProps>`
   ${({ isHighlighted, theme: { sizeUnit, colorPrimaryBg } }) => `
     display: inline-flex;
@@ -470,7 +487,7 @@ const Tab = (props: TabProps): ReactElement => {
           // The tab bar moves focus back to the tab for a focus event that
           // bubbles up from the controls in its label.
           onFocus={stopPropagation}
-          onBlur={stopPropagation}
+          onBlur={handleLabelBlur}
         >
           <EditableTitle
             title={component.meta.text}

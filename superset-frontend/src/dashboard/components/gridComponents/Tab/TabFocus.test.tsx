@@ -113,3 +113,23 @@ test('focus stays in the URL name field of the tab settings', async () => {
 
   expect(urlName).toHaveFocus();
 });
+
+test('the tab bar scrolls back only after the focus leaves its controls', async () => {
+  renderTabs();
+  const [title] = screen.getAllByTestId('textarea-editable-title-input');
+  const [settings, otherSettings] = screen.getAllByRole('button', {
+    name: 'Tab settings',
+  });
+  const tabBar = title.closest('.ant-tabs-nav-wrap') as HTMLElement;
+  await userEvent.click(settings);
+  const urlName = await screen.findByRole('textbox', { name: 'URL name' });
+  act(() => title.focus());
+  tabBar.scrollLeft = 300;
+
+  act(() => otherSettings.focus());
+  expect(tabBar.scrollLeft).toBe(300);
+  act(() => urlName.focus());
+  expect(tabBar.scrollLeft).toBe(300);
+  act(() => screen.getByRole('button', { name: 'After' }).focus());
+  expect(tabBar.scrollLeft).toBe(0);
+});
