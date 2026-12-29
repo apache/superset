@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48941](https://github.com/apache/superset/pull/48941): Alert and report runs no
+  longer count as edits of the schedule. `changed_on` and `changed_by` on
+  `/api/v1/report/` now change only when someone edits the schedule, not on every
+  run, so "Last modified" and "Modified by" show the last edit. To find recently
+  run schedules, use `last_eval_dttm`. Schedules whose `changed_by` was already
+  replaced by an executor, or cleared by a failed run, are not repaired.
+
 - [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
   (embedded) data requests that resolve no saved chart -- a native
   filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
