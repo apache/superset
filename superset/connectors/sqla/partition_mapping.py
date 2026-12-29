@@ -749,6 +749,12 @@ GRAIN_BUCKET_WIDTHS: dict[str, relativedelta] = {
 }
 
 
+#: A bucket in the time zone of a dataset can be longer than its width by as much as
+#: the clocks go back in it: one hour in most zones, and two in Antarctica/Troll. The
+#: third covers a zone that also changes its standard time.
+CLOCKS_GO_BACK_AT_MOST = relativedelta(hours=3)
+
+
 def grain_bucket_width(grain: str | None, engine: str) -> relativedelta | None:
     """
     How far a grain's truncation can move a timestamp, or ``None`` if unknown.

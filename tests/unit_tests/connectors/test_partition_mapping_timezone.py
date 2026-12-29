@@ -20,9 +20,10 @@ from __future__ import annotations
 
 import calendar
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from flask import Flask
@@ -167,12 +168,44 @@ def test_the_deployment_default_converts_the_mirror(
     ]
 
 
-def test_a_filter_with_a_grain_is_not_mirrored_in_a_zone(
+@pytest.mark.parametrize(
+    ("zone", "start"),
+    [
+        ("America/New_York", datetime(2026, 11, 1)),
+        ("America/New_York", datetime(2026, 3, 8)),
+        ("Antarctica/Troll", datetime(2026, 10, 25)),
+        ("Australia/Lord_Howe", datetime(2026, 4, 5)),
+        # Samoa had no 30 December 2011.
+        ("Pacific/Apia", datetime(2011, 12, 29)),
+    ],
+)
+@pytest.mark.parametrize(
+    ("grain", "days"), [("P1D", 1), ("P1W", 7), ("1969-12-28T00:00:00Z/P1W", 7)]
+)
+def test_a_filter_with_a_grain_covers_its_local_buckets(
+    zone: str, start: datetime, grain: str, days: int
+) -> None:
+    """A bucket can start or end up to its width from the bounds of the filter."""
+    end = start + timedelta(days=1)
+    low, high = _mirrored(
+        _table(zone), **_range(start.isoformat(), end.isoformat(), grain=grain)
+    )
+    width, tz = timedelta(days=days), ZoneInfo(zone)
+    for hour in range(-24 * 30, 24 * 30):
+        instant = start.replace(tzinfo=timezone.utc) + timedelta(hours=hour)
+        local = instant.astimezone(tz).replace(tzinfo=None)
+        if start - width < local < end + width:
+            assert low <= instant.replace(tzinfo=None) <= high
+
+
+def test_a_filter_with_a_grain_is_widened_more_in_a_zone(
     dataset_timezone_flag: Callable[[bool], None],
 ) -> None:
-    """No fixed width safely widens the bounds of a 25-hour day."""
     day = _range("2026-11-01", "2026-11-02", grain="P1D")
-    assert _mirrored(_table(), **day) == []
+    assert _mirrored(_table(), **day) == [
+        datetime(2026, 10, 31, 1),
+        datetime(2026, 11, 3, 8),
+    ]
     assert _mirrored(_table("UTC"), **day) == [
         datetime(2026, 10, 31),
         datetime(2026, 11, 3),
