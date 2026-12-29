@@ -22,6 +22,8 @@ import { translateToSql } from './translateToSQL';
 test.each([
   ['NOT LIKE', 'city', '%New%', "city NOT LIKE '%New%'"],
   ['NOT ILIKE', 'city', '%new%', "city NOT ILIKE '%new%'"],
+  ['NOT LIKE', 'city', '0012', "city NOT LIKE '0012'"],
+  ['NOT ILIKE', 'city', '0012', "city NOT ILIKE '0012'"],
   ['TEMPORAL_RANGE', 'ds', 'Last week', "ds TEMPORAL_RANGE 'Last week'"],
 ] as const)(
   'translateToSql keeps the %s operator and its value',
