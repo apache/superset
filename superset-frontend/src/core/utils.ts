@@ -28,6 +28,8 @@ interface Activation {
   commit: Set<Callback>;
 }
 
+// A host listener can synchronously fire another event back into a loading extension.
+const activeScopes = new Map<symbol, Activation>();
 let activation: Activation | undefined;
 // A sibling listener runs outside the activation, but its writes can still
 // observe temporary state. Flush them once the outermost factory settles.
@@ -50,7 +52,12 @@ export function runExtensionFactory(factory: () => unknown): void {
   activation = scope;
   pendingWrites = writes;
   try {
-    factory();
+    activeScopes.set(scope.id, scope);
+    try {
+      factory();
+    } finally {
+      activeScopes.delete(scope.id);
+    }
     scope.commit.forEach(commit => writes.add(commit));
   } catch (error) {
     activation = undefined;
@@ -163,7 +170,7 @@ export function createEventEmitter<T>(): EventEmitter<T> {
     fire: value =>
       listeners.forEach((owner, fn) => {
         const current = activation;
-        if (owner !== current?.id) activation = undefined;
+        activation = owner === undefined ? undefined : activeScopes.get(owner);
         try {
           fn(value);
         } catch (error) {

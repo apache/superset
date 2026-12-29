@@ -17,6 +17,7 @@
  * under the License.
  */
 import { createElement } from 'react';
+import { commands, resetContributions } from '../commands';
 import { runExtensionFactory } from '../utils';
 import ChatProvider from './ChatProvider';
 
@@ -328,6 +329,35 @@ test('rollback restores the open chat before notifying unregister and close list
     expect(provider.isOpen()).toBe(true);
   } finally {
     warn.mockRestore();
+  }
+});
+
+test('rolls back an extension command registered when a host listener opens the chat', () => {
+  const provider = ChatProvider.getInstance();
+  const host = { id: 'host.keep', title: 'Host', description: '' };
+  const command = { id: 'ext.temp', title: 'Temp', description: '' };
+  provider.onDidRegisterChat(() => {
+    commands.registerCommand(host, () => 'host');
+    provider.open();
+  });
+
+  try {
+    expect(() =>
+      runExtensionFactory(() => {
+        provider.onDidOpen(() =>
+          commands.registerCommand(command, () => 'ext'),
+        );
+        provider.registerChat({ id: 'temp', name: 'Temp' }, trigger, panel);
+        expect(commands.getCommand(command.id)).toEqual(command);
+        throw new Error('entry point failed');
+      }),
+    ).toThrow('entry point failed');
+
+    expect(provider.getChat()).toBeUndefined();
+    expect(commands.getCommand(host.id)).toEqual(host);
+    expect(commands.getCommand(command.id)).toBeUndefined();
+  } finally {
+    resetContributions();
   }
 });
 
