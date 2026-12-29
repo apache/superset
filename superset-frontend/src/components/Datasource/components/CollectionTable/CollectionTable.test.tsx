@@ -23,6 +23,42 @@ import mockDatasource from 'spec/fixtures/mockDatasource';
 import Fieldset from '../Fieldset';
 import CollectionTable from '.';
 
+type SortableColumnRow = { id: number; column_name: string; type: string };
+
+const renderTypeInput = (
+  val: unknown,
+  onItemChange: (value: unknown) => void,
+  _label: string,
+  record: Record<string, unknown>,
+) => (
+  <input
+    data-test={`type-input-${record.id}`}
+    value={val as string}
+    onChange={e => onItemChange(e.target.value)}
+  />
+);
+
+const SORTABLE_ITEM_RENDERERS = {
+  type: renderTypeInput,
+};
+
+function SortedCollectionTableParent({
+  initial,
+}: {
+  initial: SortableColumnRow[];
+}) {
+  const [collection, setCollection] = useState(initial);
+  return (
+    <CollectionTable
+      collection={collection}
+      tableColumns={['column_name', 'type']}
+      sortColumns={['column_name']}
+      itemRenderers={SORTABLE_ITEM_RENDERERS}
+      onChange={items => setCollection(items as SortableColumnRow[])}
+    />
+  );
+}
+
 const props = {
   collection: mockDatasource['7__table'].columns,
   tableColumns: ['column_name', 'type', 'groupby'],
@@ -222,28 +258,9 @@ test('restores the original order after a sort is cleared when the parent echoes
     { id: 3, column_name: 'b_col', type: 'VARCHAR' },
   ];
 
-  const Parent = () => {
-    const [collection, setCollection] = useState(initial);
-    return (
-      <CollectionTable
-        collection={collection}
-        tableColumns={['column_name', 'type']}
-        sortColumns={['column_name']}
-        itemRenderers={{
-          type: (val, onItemChange, _label, record) => (
-            <input
-              data-test={`type-input-${record.id}`}
-              value={val as string}
-              onChange={e => onItemChange(e.target.value)}
-            />
-          ),
-        }}
-        onChange={items => setCollection(items as typeof initial)}
-      />
-    );
-  };
-
-  const { container } = render(<Parent />);
+  const { container } = render(
+    <SortedCollectionTableParent initial={initial} />,
+  );
   const sorter = container.querySelector('.ant-table-column-sorters');
   expect(sorter).toBeInTheDocument();
 
