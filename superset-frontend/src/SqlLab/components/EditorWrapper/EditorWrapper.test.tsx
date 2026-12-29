@@ -189,6 +189,35 @@ test('clears selectedText when selection becomes empty', async () => {
   });
 });
 
+test('keeps the sql when a selection is replaced with the same text', async () => {
+  const store = createStore(initialState, reducerIndex);
+  render(
+    <EditorWrapper
+      queryEditorId={defaultQueryEditor.id}
+      height="100px"
+      hotkeys={[]}
+      onChange={sql =>
+        store.dispatch(queryEditorSetSql(defaultQueryEditor, sql))
+      }
+      onBlur={jest.fn()}
+      autocomplete
+      onCursorPositionChange={jest.fn()}
+    />,
+    { useRedux: true, store },
+  );
+  await waitFor(() => expect(MockEditorHost).toHaveBeenCalled());
+  const [{ value, onChange }] = MockEditorHost.mock.lastCall;
+
+  // Ace removes the selected text and then inserts the new one, and React only
+  // renders after both changes
+  act(() => {
+    onChange('');
+    onChange(value);
+  });
+
+  expect(MockEditorHost.mock.lastCall[0].value).toBe(value);
+});
+
 test('never renders stale sql when the editor changes outside a browser event', async () => {
   const store = createStore(initialState, reducerIndex);
   render(
