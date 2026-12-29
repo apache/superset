@@ -5291,12 +5291,14 @@ def test_execute_per_statement_mutator_dml_is_committed_to_target(
         {"MUTATE_AFTER_SPLIT": True, "SQL_QUERY_MUTATOR": replace_with_insert},
     )
 
-    result = database_with_dml.execute("SELECT COUNT(*) FROM t")
+    for expected_rows in (1, 2):
+        result = database_with_dml.execute("SELECT COUNT(*) FROM t")
 
-    assert result.status == QueryStatus.SUCCESS
-    assert result.statements[0].executed_sql == "INSERT INTO t VALUES (1)"
-    assert count_rows() == 1
-    assert store == {}
+        assert result.status == QueryStatus.SUCCESS
+        assert not result.is_cached
+        assert result.statements[0].executed_sql == "INSERT INTO t VALUES (1)"
+        assert count_rows() == expected_rows
+        assert store == {}
 
 
 def test_execute_dml_not_committed_when_result_conversion_fails(
