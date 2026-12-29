@@ -785,7 +785,11 @@ const Chrome = styled.div<{
        * neighbour.
        */
       right: min(
-        ${editable ? theme.sizeUnit * MENU_RIGHT_UNITS + shift : theme.sizeUnit * 4}px,
+        ${
+          editable
+            ? theme.sizeUnit * MENU_RIGHT_UNITS + shift
+            : theme.sizeUnit * 4
+        }px,
         calc(100% - ${theme.sizeUnit * MENU_SIZE_UNITS}px)
       );
       /* Over the change mark of the container around it, as the handles are. */
