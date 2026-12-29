@@ -638,6 +638,43 @@ def test_apply_column_types_decimal_cell_limit_and_subnormal() -> None:
     assert sheet["A6"].data_type == "n"
 
 
+def test_apply_column_types_decimal_overflow_and_cell_limit_edges() -> None:
+    """Exponents past the default context and the exact cell limit.
+
+    ``Decimal("1E+1000000")`` must not raise ``decimal.Overflow`` from
+    context-sensitive ``abs``/``normalize`` in the shared helper. A
+    negative value at exactly 32,767 fixed-point characters gains the
+    chart export's formula-quoting apostrophe, so it exports blank
+    rather than losing its last digit to the writer; one digit shorter
+    fits. A value with adjusted exponent -6 whose fixed-point form is
+    too long still fits in scientific form and must not be blanked.
+    """
+    small_exponent = Decimal((0, (1,) * 32762, -32767))
+    df = pd.DataFrame(
+        {
+            "value": pd.Series(
+                [
+                    Decimal("1E+1000000"),
+                    Decimal("-" + "1" * 32766),
+                    Decimal("-" + "1" * 32765),
+                    small_exponent,
+                ],
+                dtype=object,
+            )
+        }
+    )
+
+    apply_column_types(df, [GenericDataType.NUMERIC])
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == [
+        "1E+1000000",
+        None,
+        "'-" + "1" * 32765,
+        format(small_exponent, "E"),
+    ]
+
+
 def test_apply_column_types_decimal_scale_padding_stays_numeric() -> None:
     """Scale-padded Decimals within 15 significant digits stay numeric.
 
