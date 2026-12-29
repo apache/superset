@@ -35,10 +35,12 @@ connections automatically. No action is needed for the default setup.
   managed Secret and used by both Superset and the bundled Redis). The legacy
   `supersetNode.connections.redis_password` and `redis.auth.password` are
   honored the same way, in that order of precedence. When `cache.host` points at
-  another Redis, `redis.auth.password` takes precedence for the bundled one.
-- If `extraSecretEnv` sets `REDIS_HOST`, or a `REDIS_PASSWORD` that differs from
-  the bundled Redis password, rendering fails: move them to `cache.host` and
-  `cache.password`. The chart cannot detect overrides made through `extraEnv`,
+  another Redis, only `redis.auth.password` applies to the bundled one.
+  `global.redis.password` overrides `redis.auth.password`, as in the Redis
+  subchart.
+- If `extraSecretEnv` sets a `REDIS_HOST` or `REDIS_PASSWORD` that differs from
+  the bundled Redis host or password (an empty value counts as different),
+  rendering fails: move them to `cache.host` and `cache.password`. The chart cannot detect overrides made through `extraEnv`,
   `extraEnvRaw` or `envFromSecrets`, so set `cache.host` / `cache.password` for
   those as well.
 - If your values set `redis.auth.existingSecret: ""` (the previous default), the
@@ -67,8 +69,9 @@ connections automatically. No action is needed for the default setup.
 - If `cache.host` (or the legacy `supersetNode.connections.redis_host` /
   `cluster.redisServiceName`) points at anything other than the bundled Redis
   Services, Superset does not receive the bundled Redis password, even with
-  `redis.enabled: true`. Set `cache.password` if that host needs one,
-  including when it is an alias or IP address of the bundled Redis.
+  `redis.enabled: true`. Set `cache.password` if that host needs one.
+  If it is an alias or IP address of the bundled Redis, also set
+  `redis.auth.password` to the same value.
 - `cache.cacheUrl` and `cache.celeryUrl` are rendered as-is. If they point at
   the bundled Redis, set `cache.password` and add the same password
   (URL-encoded) to both URLs before upgrading, e.g.
@@ -104,6 +107,10 @@ official image) instead of `0`, and the web pod asserts `runAsNonRoot: true`.
 > drivers) or installs system packages fails as uid 1000, and Superset starts
 > without those packages. Set `runAsUser: 0` to restore the previous behavior,
 > or bake the packages into a custom image.
+
+> **Web `service.port` below 1024** (for example `80`): the web server binds this
+> port inside the container, which uid 1000 may not be allowed to do, depending
+> on the container runtime. Use a port of 1024 or higher, or set `runAsUser: 0`.
 
 > **Existing persistent volumes** mounted through `extraVolumes` may hold files
 > written as root. Set `fsGroup` in the matching `podSecurityContext`, change

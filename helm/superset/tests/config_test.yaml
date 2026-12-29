@@ -121,3 +121,11 @@ tests:
     set: {featureFlags: {SOME_MAP: {nested: true}}}
     asserts:
       - matchRegex: {path: 'stringData["superset_config.py"]', pattern: '"SOME_MAP": json\.loads\('}
+  - it: allows extraSecretEnv to configure Redis when cache is disabled
+    template: secret-superset-config.yaml
+    set:
+      cache.enabled: false
+      extraSecretEnv.REDIS_HOST: ext.example.com
+    asserts:
+      - isKind:
+          of: Secret

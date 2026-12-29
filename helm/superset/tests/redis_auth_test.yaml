@@ -92,6 +92,19 @@ tests:
           path: stringData.REDIS_PASSWORD
           value: ext-pw
         template: secret-env.yaml
+  - it: the password of another host is not stored for the bundled Redis
+    set:
+      cache.host: ext.example.com
+      cache.password: ext-pw
+    asserts:
+      - matchRegex:
+          path: stringData["redis-password"]
+          pattern: ^[A-Za-z0-9]{40}$
+        template: secret-redis.yaml
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: ext-pw
+        template: secret-env.yaml
   - it: redis.auth.password reaches Superset when existingSecret is blank
     template: secret-env.yaml
     set:
@@ -115,16 +128,52 @@ tests:
     template: secret-env.yaml
     set:
       extraSecretEnv.REDIS_HOST: ext.example.com
-    asserts:
+    asserts: &conflictFails
       - failedTemplate:
           errorPattern: extraSecretEnv sets REDIS_HOST or REDIS_PASSWORD
   - it: fails when extraSecretEnv overrides the bundled password
     template: secret-env.yaml
     set:
       extraSecretEnv.REDIS_PASSWORD: other-pw
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv overrides the bundled host and cache.password is set
+    template: secret-env.yaml
+    set:
+      cache.password: cache-pw
+      extraSecretEnv.REDIS_HOST: ext.example.com
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv.REDIS_PASSWORD differs from cache.password
+    template: secret-env.yaml
+    set:
+      cache.password: cache-pw
+      extraSecretEnv.REDIS_PASSWORD: other-pw
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv blanks the bundled password
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_PASSWORD: ""
+    asserts: *conflictFails
+  - it: accepts the bundled host in extraSecretEnv
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_HOST: my-superset-redis-headless
     asserts:
-      - failedTemplate:
-          errorPattern: extraSecretEnv sets REDIS_HOST or REDIS_PASSWORD
+      - equal:
+          path: stringData.REDIS_HOST
+          value: my-superset-redis-headless
+  - it: global.redis.password wins over redis.auth.password as in the subchart
+    set:
+      global.redis.password: global-pw
+      redis.auth.password: auth-pw
+    asserts:
+      - equal:
+          path: stringData["redis-password"]
+          value: global-pw
+        template: secret-redis.yaml
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: global-pw
+        template: secret-env.yaml
   - it: accepts a matching REDIS_PASSWORD in extraSecretEnv
     template: secret-env.yaml
     set:

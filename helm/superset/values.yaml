@@ -1372,7 +1372,8 @@ redis:
     ## release, set password below as well.
     existingSecretPasswordKey: ""
     ## Redis password. With the chart-managed existingSecret above, a value
-    ## here is copied into that Secret (cache.password takes precedence);
+    ## here is copied into that Secret (cache.password takes precedence
+    ## unless cache.host points at another Redis);
     ## empty means generate one. Ignored when existingSecret points elsewhere.
     password: ""
   ##

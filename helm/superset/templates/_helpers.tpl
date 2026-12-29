@@ -258,27 +258,27 @@ supersetNode.connections.redis_password.
 {{- end -}}
 
 {{/*
+Password configured for the Redis subchart, with the subchart's own precedence:
+global.redis.password, then redis.auth.password.
+*/}}
+{{- define "superset.redis.subchartPassword" -}}
+{{- coalesce ((.Values.global).redis).password .Values.redis.auth.password | default "" -}}
+{{- end -}}
+
+{{/*
 Password of the bundled Redis, stored in the chart-managed auth Secret.
-Precedence: explicit password, redis.auth.password, the stored Secret value, or
-a generated one. redis.auth.password comes first when Superset uses another
-host, because the explicit password then belongs to that host.
-With a blank existingSecret the Redis subchart creates its own Secret from
-redis.auth.password, so that is the password. Empty when it is not known.
+Precedence: explicit password, the subchart password, the stored Secret value,
+or a generated one. The explicit password is skipped when Superset uses another
+host, because it then belongs to that host.
+With a blank existingSecret the Redis subchart creates its own Secret from the
+subchart password, so that is the password. Empty when it is not known.
 */}}
 {{- define "superset.redis.bundledPassword" -}}
 {{- if include "superset.redis.manageAuth" . -}}
-{{- $explicit := include "superset.redis.explicitPassword" . -}}
-{{- $configured := coalesce $explicit .Values.redis.auth.password -}}
-{{- if not (include "superset.redis.hostIsBundled" .) -}}
-{{- $configured = coalesce .Values.redis.auth.password $explicit -}}
-{{- end -}}
-{{- if $configured -}}
-{{- $configured -}}
-{{- else -}}
-{{- include "superset.redis.managedPassword" . -}}
-{{- end -}}
+{{- $explicit := and (include "superset.redis.hostIsBundled" .) (include "superset.redis.explicitPassword" .) -}}
+{{- coalesce $explicit (include "superset.redis.subchartPassword" .) (include "superset.redis.managedPassword" .) -}}
 {{- else if and .Values.redis.enabled .Values.redis.auth.enabled (not .Values.redis.auth.existingSecret) -}}
-{{- .Values.redis.auth.password | default "" -}}
+{{- include "superset.redis.subchartPassword" . -}}
 {{- end -}}
 {{- end -}}
 
@@ -286,23 +286,25 @@ redis.auth.password, so that is the password. Empty when it is not known.
 Password Superset connects with (REDIS_PASSWORD, results and async-query
 backends). Falls back to the bundled Redis password only when the host is the
 bundled Redis, so that password is not sent to an external one. Fails when
-extraSecretEnv overrides the host or password in the same env Secret, because
-the pods would then combine values of two different Redis instances.
+extraSecretEnv changes the host or password in the same env Secret, because the
+pods would then combine values of two different Redis instances. With
+cache.enabled=false the env Secret has no Redis entries to conflict with.
 */}}
 {{- define "superset.redis.password" -}}
-{{- $explicit := include "superset.redis.explicitPassword" . -}}
-{{- if $explicit -}}
-{{- $explicit -}}
-{{- else if .Values.redis.enabled -}}
-{{- if include "superset.redis.hostIsBundled" . -}}
+{{- $password := include "superset.redis.explicitPassword" . -}}
+{{- if and .Values.redis.enabled (include "superset.redis.hostIsBundled" .) -}}
 {{- $bundled := include "superset.redis.bundledPassword" . -}}
-{{- $extraEnv := ternary (.Values.extraSecretEnv | default dict) dict .Values.secretEnv.create -}}
-{{- if and $bundled (or (hasKey $extraEnv "REDIS_HOST") (ne (get $extraEnv "REDIS_PASSWORD" | default $bundled | toString) $bundled)) -}}
+{{- if and $bundled .Values.cache.enabled .Values.secretEnv.create -}}
+{{- $extraEnv := .Values.extraSecretEnv | default dict -}}
+{{- range $key, $expected := dict "REDIS_HOST" (include "superset.redis.host" .) "REDIS_PASSWORD" $bundled -}}
+{{- if and (hasKey $extraEnv $key) (ne (get $extraEnv $key | toString) $expected) -}}
 {{- fail "CONFIGURATION ERROR: extraSecretEnv sets REDIS_HOST or REDIS_PASSWORD, which conflicts with the password of the bundled Redis. Set cache.host and cache.password instead, or set redis.enabled=false if the bundled Redis is not used." -}}
 {{- end -}}
-{{- $bundled -}}
 {{- end -}}
 {{- end -}}
+{{- $password = $password | default $bundled -}}
+{{- end -}}
+{{- $password -}}
 {{- end -}}
 
 {{- define "superset.redis.cacheDb" -}}
@@ -334,11 +336,14 @@ into the pod templates, because pods read them through envFrom only at startup.
 */}}
 {{- define "superset.redis.env" -}}
 {{- if .Values.cache.enabled -}}
+{{- $extraEnv := .Values.extraSecretEnv | default dict -}}
+{{- if not (hasKey $extraEnv "REDIS_HOST") -}}
 REDIS_HOST: {{ include "superset.redis.host" . | quote }}
+{{ end -}}
 REDIS_PORT: {{ include "superset.redis.port" . | quote }}
 REDIS_USER: {{ include "superset.redis.user" . | quote }}
 {{- $redisPassword := include "superset.redis.password" . }}
-{{- if and $redisPassword (not (hasKey (.Values.extraSecretEnv | default dict) "REDIS_PASSWORD")) }}
+{{- if and $redisPassword (not (hasKey $extraEnv "REDIS_PASSWORD")) }}
 REDIS_PASSWORD: {{ $redisPassword | quote }}
 {{- end }}
 REDIS_DB: {{ include "superset.redis.cacheDb" . | quote }}
