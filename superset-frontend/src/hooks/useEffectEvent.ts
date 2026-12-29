@@ -35,7 +35,8 @@ type Fn<ARGS extends any[], R> = (...args: ARGS) => R;
  * Only call the returned function from Effects. For a handler that is passed
  * down or kept in a memoized value, use useEventCallback.
  */
-// shortcut: same implementation as useEventCallback, replace with React's useEffectEvent once stable (see React RFC #0000-useevent)
+// shortcut: replace with React's useEffectEvent after the upgrade to React 19.2 (see React RFC #0000-useevent).
+// The two hooks share code only until then: React's version returns a new function on every render.
 export default function useEffectEvent<A extends any[], R>(
   fn: Fn<A, R>,
 ): Fn<A, R> {
