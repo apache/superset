@@ -5305,3 +5305,55 @@ def test_sync_clickhouse_metadata_interrupt_prevents_dispatch(
             )
         assert raised.value is error
         cursor.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["execute", "fetchone"])
+@pytest.mark.parametrize(
+    "exception_type", [*TIME_LIMIT_EXCEPTIONS, QueryStoppedException]
+)
+def test_sync_oracle_cancel_lookup_interrupt_prevents_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+    operation: str,
+    exception_type: type[BaseException],
+) -> None:
+    """An interruption in the real Oracle lookup must run only the session lookup."""
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+    from superset.sql.execution.executor import SQLExecutor
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Session lookup timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    cursor = create_mock_cursor(["n"])
+    getattr(cursor, operation).side_effect = error
+    mock_database.db_engine_spec = OracleEngineSpec
+    mock_database.get_raw_connection.return_value = create_mock_connection(cursor)
+    mocker.patch.dict(current_app.config, {"QUERY_LOGGER": None, "SQL_MAX_ROW": None})
+    mocker.patch("superset.sql.execution.executor.db.session")
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped", return_value=True
+    )
+    mocker.patch("superset.sql.execution.executor.SQLExecutor._log_query")
+    script = SQLScript("SELECT 1", "oracle")
+
+    with pytest.raises(exception_type) as raised:
+        SQLExecutor(mock_database)._execute_statements(
+            script, script, None, None, mock_query
+        )
+
+    assert raised.value is error
+    cursor.execute.assert_called_once_with(
+        "SELECT SYS_CONTEXT('USERENV', 'SID'), "
+        "DBMS_DEBUG_JDWP.CURRENT_SESSION_SERIAL, "
+        "SYS_CONTEXT('USERENV', 'INSTANCE') FROM dual"
+    )
