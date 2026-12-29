@@ -1070,10 +1070,18 @@ def test_widget_creation(
     port, token = quack_server
     database = _create_quack_database(session, port, token)
 
-    # Create a dataset on table `t`; Superset reads its columns over Quack.
+    # The schemas listed for catalog `t`, which is what the schema picker offers.
+    schemas = list(database.get_all_schema_names(catalog="t"))
+
+    # Create a dataset on table `t` in catalog `t`, with the listed schema;
+    # Superset reads its columns over Quack.
     dataset_response = client.post(
         "/api/v1/dataset/",
-        json={"database": database.id, "schema": "main", "table_name": "t"},
+        json={
+            "database": database.id,
+            "schema": schemas[0],
+            "table_name": "t",
+        },
     )
 
     assert dataset_response.status_code == 201
@@ -1108,6 +1116,34 @@ def test_widget_creation(
     assert chart.slice_name == "quack chart"
     assert chart.datasource_id == dataset.id
     assert chart.dashboards == [dashboard]
+
+    # The chart's query runs on the server, which accepts the generated SQL.
+    data_response = client.post(
+        "/api/v1/chart/data",
+        json={
+            "datasource": {"id": dataset.id, "type": "table"},
+            "queries": [{"columns": ["id"]}],
+            "result_format": "json",
+            "result_type": "full",
+        },
+    )
+
+    assert data_response.status_code == 200, data_response.data
+    assert data_response.json["result"][0]["data"] == [{"id": 1}]
+
+    # The chart's query runs on the server, which accepts the generated SQL.
+    data_response = client.post(
+        "/api/v1/chart/data",
+        json={
+            "datasource": {"id": dataset.id, "type": "table"},
+            "queries": [{"columns": ["id"]}],
+            "result_format": "json",
+            "result_type": "full",
+        },
+    )
+
+    assert data_response.status_code == 200, data_response.data
+    assert data_response.json["result"][0]["data"] == [{"id": 1}]
 
 
 @pytest.mark.parametrize(
@@ -1439,7 +1475,7 @@ def test_quack_get_schema_names_limits_to_selected_catalog(tmp_path: Path) -> No
     """
     The dialect lists the schemas of every attached catalog, including DuckDB's
     internal `system` and `temp` ones. `get_schema_names` keeps only those of the
-    catalog the inspector is connected to.
+    catalog the inspector is connected to, without the catalog in the name.
     """
     from sqlalchemy import create_engine, inspect, text
 
@@ -1463,7 +1499,26 @@ def test_quack_get_schema_names_limits_to_selected_catalog(tmp_path: Path) -> No
         "system.main",
         "temp.main",
     }
-    assert QuackEngineSpec.get_schema_names(inspector) == {"sales.main", "sales.s"}
+    assert QuackEngineSpec.get_schema_names(inspector) == {"main", "s"}
+
+
+def test_quack_get_schema_names_unquotes_schema_and_catalog(tmp_path: Path) -> None:
+    """
+    A schema or catalog name that needs quoting is quoted in the dialect's
+    `<catalog>.<schema>` listing. The schema is returned without the catalog and
+    without the quotes.
+    """
+    from sqlalchemy import create_engine, inspect, text
+
+    from superset.db_engine_specs.duckdb import QuackEngineSpec
+
+    engine = create_engine(f"duckdb:///{tmp_path / 'my sales.duckdb'}")
+    with engine.begin() as conn:
+        conn.execute(text('CREATE SCHEMA "my schema"'))
+
+    inspector = inspect(engine)
+    assert '"my sales"."my schema"' in inspector.get_schema_names()
+    assert QuackEngineSpec.get_schema_names(inspector) == {"main", "my schema"}
 
 
 def test_quack_get_default_catalog_asks_server_without_url_path(

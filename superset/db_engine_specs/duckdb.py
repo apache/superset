@@ -599,20 +599,25 @@ class QuackEngineSpec(DuckDBEngineSpec):
     @classmethod
     def get_schema_names(cls, inspector: Inspector) -> set[str]:
         """
-        The schemas of the selected catalog, which the inspector is connected to.
+        The schemas of the selected catalog, which the inspector is connected to,
+        without the catalog.
 
         The dialect lists the schemas of every attached catalog, as
-        `<catalog>.<schema>`.
+        `<catalog>.<schema>`, quoting either part when it needs it. The catalog is
+        stored separately, so it is dropped here: a schema that kept it would be
+        quoted as one identifier next to the catalog in generated queries, as in
+        `tpch."tpch.main".lineitem`.
         """
         with inspector.engine.connect() as conn:
             current = conn.execute(text("SELECT current_database()")).scalar()
 
-        prefix = f"{inspector.dialect.identifier_preparer.quote(current)}."
-        return {
-            schema
-            for schema in super().get_schema_names(inspector)
-            if schema.startswith(prefix)
-        }
+        preparer = inspector.dialect.identifier_preparer
+        schemas = set()
+        for listed in super().get_schema_names(inspector):
+            catalog, schema = preparer.unformat_identifiers(listed)
+            if catalog == current:
+                schemas.add(schema)
+        return schemas
 
 
 class MotherDuckEngineSpec(DuckDBEngineSpec):
