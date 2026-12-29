@@ -600,6 +600,44 @@ def test_apply_column_types_decimal_underflow_stays_exact() -> None:
     assert sheet["A5"].data_type == "n"
 
 
+def test_apply_column_types_decimal_cell_limit_and_subnormal() -> None:
+    """Chart exports share the dashboard helper's Decimal edge cases.
+
+    Both constructions of 10**32767 render as the same compact exact
+    text instead of the fixed-point one being truncated by the writer
+    to a tenfold-smaller number, and 1E-308 -- below the minimum normal
+    float, so subnormal as a numeric cell -- keeps its exact digits
+    instead of reaching the worksheet as 9.999999999999999E-309.
+    """
+    df = pd.DataFrame(
+        {
+            "value": pd.Series(
+                [
+                    Decimal("1" + "0" * 32767),
+                    Decimal("1E+32767"),
+                    Decimal("1E-308"),
+                    Decimal("-1E-308"),
+                    Decimal("2.23E-308"),
+                ],
+                dtype=object,
+            )
+        }
+    )
+
+    apply_column_types(df, [GenericDataType.NUMERIC])
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == [
+        "1E+32767",
+        "1E+32767",
+        "0." + "0" * 307 + "1",
+        # Negative text is quoted like other formula-like strings.
+        "'-0." + "0" * 307 + "1",
+        2.23e-308,
+    ]
+    assert sheet["A6"].data_type == "n"
+
+
 def test_apply_column_types_decimal_scale_padding_stays_numeric() -> None:
     """Scale-padded Decimals within 15 significant digits stay numeric.
 
