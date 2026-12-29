@@ -3574,3 +3574,86 @@ def test_execute_sql_statements_rejects_search_path_set_by_template_param(
             log_params={},
         )
     connect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("mutated_sql", "committed"),
+    [("INSERT INTO users VALUES (1)", True), (None, False)],
+    ids=["mutator-write", "read"],
+)
+def test_get_sql_results_commits_write_from_per_statement_mutator(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    app_context: None,
+    tmp_path: Any,
+    mutated_sql: str | None,
+    committed: bool,
+) -> None:
+    """A read the per-statement mutator turned into a write is committed."""
+    from contextlib import contextmanager
+    from unittest.mock import PropertyMock
+
+    from sqlalchemy import create_engine
+
+    from superset import sql_lab
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.sql_lab import Query
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'mutator.db'}")
+    Query.__table__.create(engine)
+
+    database = MagicMock()
+    database.db_engine_spec = SqliteEngineSpec
+    database.allow_dml = True
+    database.allow_run_async = False
+    database.get_default_schema_for_query.return_value = "main"
+    database.mutate_sql_based_on_config.side_effect = lambda sql, is_split=False: (
+        mutated_sql if is_split and mutated_sql else sql
+    )
+    mocker.patch.object(Query, "database", PropertyMock(return_value=database))
+    mocker.patch.object(Query, "to_dict", return_value={"id": 123})
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": True})
+
+    conn = MagicMock()
+
+    @contextmanager
+    def raw_connection(*args: Any, **kwargs: Any) -> Any:
+        yield conn
+
+    database.get_raw_connection = raw_connection
+
+    mocker.patch.object(
+        sql_lab, "execute_query", return_value=MagicMock(size=1, columns=[])
+    )
+    mocker.patch.object(sql_lab, "results_backend", None)
+    mocker.patch.object(
+        sql_lab, "_serialize_and_expand_data", return_value=([], [], [], [])
+    )
+    mocker.patch.object(sql_lab.security_manager, "find_user", return_value=None)
+
+    with Session(engine) as session:
+        query = Query(
+            id=123,
+            client_id="mutator-write",
+            database_id=1,
+            sql="SELECT 1",
+            status=QueryStatus.PENDING,
+        )
+        session.add(query)
+        session.commit()
+        mocker.patch.object(sql_lab.db, "session", session)
+
+        payload = sql_lab.execute_sql_statements(
+            123,
+            "SELECT 1",
+            True,
+            False,
+            None,
+            False,
+            None,
+        )
+
+        assert payload is not None
+        assert payload["status"] == QueryStatus.SUCCESS
+        assert conn.commit.called is committed
+    engine.dispose()

@@ -5191,3 +5191,133 @@ def test_execute_mutator_added_dml_is_committed_to_target(
     assert result.status == QueryStatus.SUCCESS
     assert len(result.statements) == 2
     assert count_rows() == 1
+
+
+def _patch_dict_cache(mocker: MockerFixture) -> dict[str, Any]:
+    """Back the results cache with a working in-memory store."""
+    from superset.extensions import cache_manager
+
+    store: dict[str, Any] = {}
+    mocker.patch.object(
+        cache_manager.data_cache, "get", side_effect=lambda key: store.get(key)
+    )
+    mocker.patch.object(
+        cache_manager.data_cache,
+        "set",
+        side_effect=lambda key, value, **kwargs: store.__setitem__(key, value),
+    )
+    return store
+
+
+def test_execute_mutator_added_dml_is_not_served_from_cache(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """A mutator-added write runs, and commits, on every call."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    store = _patch_dict_cache(mocker)
+
+    def add_insert(sql: str, **kwargs: Any) -> str:
+        """Prepend a write to the original read-only query."""
+        return f"INSERT INTO t VALUES (1); {sql}"  # noqa: S608
+
+    mocker.patch.dict(
+        current_app.config,
+        {"MUTATE_AFTER_SPLIT": False, "SQL_QUERY_MUTATOR": add_insert},
+    )
+
+    first = database_with_dml.execute("SELECT COUNT(*) FROM t")
+    second = database_with_dml.execute("SELECT COUNT(*) FROM t")
+
+    assert first.status == QueryStatus.SUCCESS
+    assert second.status == QueryStatus.SUCCESS
+    assert not second.is_cached
+    assert store == {}
+    assert count_rows() == 2
+
+
+@pytest.mark.parametrize("mutate_after_split", [False, True])
+def test_execute_cached_read_is_not_served_when_mutator_adds_dml(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+    mutate_after_split: bool,
+) -> None:
+    """A cache entry stored before a mutator added a write is not served."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    store = _patch_dict_cache(mocker)
+
+    first = database_with_dml.execute("SELECT COUNT(*) FROM t")
+    assert first.status == QueryStatus.SUCCESS
+    assert len(store) == 1
+
+    def add_insert(sql: str, **kwargs: Any) -> str:
+        """Prepend a write to the whole script, or replace the statement."""
+        if mutate_after_split:
+            return "INSERT INTO t VALUES (1)"
+        return f"INSERT INTO t VALUES (1); {sql}"  # noqa: S608
+
+    mocker.patch.dict(
+        current_app.config,
+        {"MUTATE_AFTER_SPLIT": mutate_after_split, "SQL_QUERY_MUTATOR": add_insert},
+    )
+
+    second = database_with_dml.execute("SELECT COUNT(*) FROM t")
+
+    assert second.status == QueryStatus.SUCCESS
+    assert not second.is_cached
+    assert count_rows() == 1
+
+
+def test_execute_per_statement_mutator_dml_is_committed_to_target(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """A write produced by the per-statement mutator is committed."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    store = _patch_dict_cache(mocker)
+
+    def replace_with_insert(sql: str, **kwargs: Any) -> str:
+        """Replace each statement with a write."""
+        return "INSERT INTO t VALUES (1)"
+
+    mocker.patch.dict(
+        current_app.config,
+        {"MUTATE_AFTER_SPLIT": True, "SQL_QUERY_MUTATOR": replace_with_insert},
+    )
+
+    result = database_with_dml.execute("SELECT COUNT(*) FROM t")
+
+    assert result.status == QueryStatus.SUCCESS
+    assert result.statements[0].executed_sql == "INSERT INTO t VALUES (1)"
+    assert count_rows() == 1
+    assert store == {}
+
+
+def test_execute_dml_not_committed_when_result_conversion_fails(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+) -> None:
+    """A FAILED run leaves no committed write behind for a retry to duplicate."""
+    from superset.result_set import SupersetResultSet
+
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    mocker.patch.object(
+        SupersetResultSet,
+        "to_pandas_df",
+        side_effect=ValueError("conversion failed"),
+    )
+
+    result = database_with_dml.execute(
+        "INSERT INTO t VALUES (1); SELECT COUNT(*) FROM t"
+    )
+
+    assert result.status == QueryStatus.FAILED
+    assert count_rows() == 0

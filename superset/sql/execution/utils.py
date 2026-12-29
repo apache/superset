@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
@@ -28,8 +28,13 @@ from superset import db
 from superset.common.db_query_status import QueryStatus
 from superset.constants import QUERY_EARLY_CANCEL_KEY, QUERY_TARGET_COMMITTED_KEY
 from superset.errors import SupersetError
-from superset.exceptions import SupersetErrorException, SupersetErrorsException
+from superset.exceptions import (
+    SupersetErrorException,
+    SupersetErrorsException,
+    SupersetParseError,
+)
 from superset.models.sql_lab import Query
+from superset.sql.parse import SQLScript
 from superset.utils import json
 from superset.utils.dates import now_as_float
 
@@ -199,6 +204,23 @@ def commit_query_unless_stopped(query: Query, keep_success: bool = False) -> boo
             return False
     db.session.commit()  # pylint: disable=consider-using-transaction
     return True
+
+
+def executed_sql_has_mutation(sqls: Iterable[str], engine: str) -> bool:
+    """Whether any SQL text sent to the engine mutates data.
+
+    ``SQL_QUERY_MUTATOR`` can turn a read-only statement into a write after the
+    caller classified the script, so commit and cache decisions must also
+    inspect the text that was executed. Text that cannot be parsed counts as a
+    mutation: committing a read is harmless, losing a write is not.
+    """
+    for sql in sqls:
+        try:
+            if SQLScript(sql, engine).has_mutation():
+                return True
+        except SupersetParseError:
+            return True
+    return False
 
 
 def commit_target_transaction(query: Query, commit: Callable[[], None]) -> bool:
