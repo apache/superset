@@ -448,16 +448,16 @@ test('percent_metrics warns that time comparison fails with paged row-limit perc
   ).toMatch(/time comparison, so this chart will show an error/);
 });
 
-test('percent_metrics does not claim an error when time comparison has no metric to compare', () => {
-  // The chart compares only its regular metrics, so with none the request
-  // carries no time offsets and the backend does not refuse it.
+test('percent_metrics warns about time comparison on a chart with only percent metrics', () => {
+  // Percent metrics are compared too, so the request carries time offsets
+  // and the backend refuses it.
   expect(
     percentMetricsWarning({
       ...PAGED_ROW_LIMIT_PERCENTAGES,
       metrics: { value: [] },
       time_compare: { value: ['1 year ago'] },
     }),
-  ).toMatch(/Some data sources and databases can't compute this/);
+  ).toMatch(/time comparison, so this chart will show an error/);
 });
 
 test('percent_metrics notes that some sources cannot compute paged row-limit percentages', () => {

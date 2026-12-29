@@ -108,11 +108,11 @@ def test_get_default_instructions_forbid_disclosing_other_user_access_or_roles()
 
 
 _VERSION_AUTHOR_LIMITS: str = (
-    "next to that version, when the user asks about that specific chart's or "
-    "dashboard's history (only editors can read it). Do NOT use version authors "
-    "to answer who owns, edits, or can access X, do NOT aggregate them across "
-    "charts or dashboards to list people, and do NOT call version tools just to "
-    "identify people."
+    "next to that version, when the user asks about that specific chart's, "
+    "dashboard's or canvas' history (only editors can read it). Do NOT use "
+    "version authors to answer who owns, edits, or can access X, do NOT "
+    "aggregate them across charts, dashboards or canvases to list people, and "
+    "do NOT call version tools just to identify people."
 )
 
 
@@ -122,8 +122,8 @@ def test_get_default_instructions_allow_version_authors_only_for_history() -> No
 
     assert (
         "you may show the author name and time that "
-        "list_chart_versions/list_dashboard_versions return for each version, "
-        + _VERSION_AUTHOR_LIMITS
+        "list_chart_versions/list_dashboard_versions/list_canvas_versions return "
+        "for each version, " + _VERSION_AUTHOR_LIMITS
     ) in flat
     # The general rule and the dashboard-owners exception stay intact.
     assert "Do NOT disclose dashboard access lists" in flat
@@ -136,8 +136,18 @@ def test_get_default_instructions_allow_version_authors_only_for_history() -> No
 @pytest.mark.parametrize(
     ("disabled", "remaining"),
     [
-        ("list_chart_versions", "list_dashboard_versions"),
-        ("list_dashboard_versions", "list_chart_versions"),
+        (
+            "list_chart_versions",
+            "list_dashboard_versions/list_canvas_versions",
+        ),
+        (
+            "list_dashboard_versions",
+            "list_chart_versions/list_canvas_versions",
+        ),
+        (
+            "list_canvas_versions",
+            "list_chart_versions/list_dashboard_versions",
+        ),
     ],
 )
 def test_version_author_exception_stays_whole_when_one_tool_disabled(
@@ -153,10 +163,14 @@ def test_version_author_exception_stays_whole_when_one_tool_disabled(
     assert disabled not in flat
 
 
-def test_version_author_exception_absent_when_both_tools_disabled() -> None:
+def test_version_author_exception_absent_when_all_tools_disabled() -> None:
     """No version tools means no version-author exception at all."""
     instructions: str = get_default_instructions(
-        disabled_tools={"list_chart_versions", "list_dashboard_versions"}
+        disabled_tools={
+            "list_chart_versions",
+            "list_dashboard_versions",
+            "list_canvas_versions",
+        }
     )
 
     assert "Exception to the rule above" not in instructions
