@@ -2255,7 +2255,7 @@ msgstr ""
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
-msgid "Also overwrite all assets (charts, datasets and databases)"
+msgid "Also overwrite all assets (charts, datasets, databases and annotation layers). Dataset columns, metrics and annotations missing from the file are deleted."
 msgstr ""
 
 msgid "Altered"
@@ -18110,6 +18110,9 @@ msgid "This chart applies cross-filters to charts whose datasets contain columns
 msgstr ""
 
 msgid "This chart can't be shown here because its database connection isn't set up for embedded dashboards. Please contact the dashboard's owner."
+msgstr ""
+
+msgid "This chart can't render because the Content Security Policy blocks the code Handlebars generates from templates. Ask your administrator about allowing 'unsafe-eval' in script-src."
 msgstr ""
 
 msgid "This chart couldn't be drawn."

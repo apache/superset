@@ -24,6 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
+  and MariaDB connections that use the `mariadbconnector` driver
+  (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
+  enforced connection arguments as the `mysqldb` and `mysqlconnector` drivers.
+  A SQLAlchemy URI with `local_infile` in its query string is rejected with
+  `Forbidden query parameter(s)`, including one that is already saved, and a
+  `local_infile` value in `connect_args` is replaced with `0`. Remove the
+  parameter from the URI to keep the connection working.
+
 - [48477](https://github.com/apache/superset/pull/48477): A change to users,
   roles or groups that would leave no active admin is now refused (HTTP 422
   from the Users, Roles and Groups APIs, a flash message on the legacy
@@ -129,6 +138,14 @@ assists people when migrating to a new version.
   selection can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [48535](https://github.com/apache/superset/pull/48535): In a terminal,
+  `superset import-dashboards --overwrite-all` now asks to confirm before it
+  imports, since it also deletes dataset columns, metrics and annotations
+  missing from the file and overwrites every annotation layer in the file.
+  Pass `--yes` (`-y`) to skip the question. When stdin isn't a terminal, as in
+  most scripts and CI jobs, nothing changes: the command doesn't ask. A job that
+  runs with a pseudo-terminal (`docker exec -it`, `kubectl exec -it`, some CI
+  runners) does get the question and waits: pass `--yes` there.
 - [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
   overwrite import refused because it changes a database's connection without
   the database password, or its SSH tunnel endpoint without the tunnel
@@ -3620,8 +3637,28 @@ longer has an "Advanced" section.
 
 Any saved charts with these fields set will simply ignore them going forward and fall back
 to deck.gl's built-in field-based tooltips (`tooltip_contents`/`tooltip_template`) and
-native click/cross-filter behavior. No migration is required; the fields are dropped
-silently on next save.
+native click/cross-filter behavior. For the tooltip and click fields, no migration is
+required. The fields are dropped silently on next save.
+
+`js_data_mutator` is different: it changed the data a layer plotted, not just how it was
+presented. A chart that used it still renders after the upgrade, but with the
+untransformed query results, so it can show different points or values without any
+error. To list those charts, run this against the metadata database before upgrading, or
+at least before anyone re-saves them (re-saving drops the field):
+
+```sql
+SELECT id, slice_name, viz_type
+FROM slices
+WHERE params LIKE '%"js_data_mutator":%'
+  AND params NOT LIKE '%"js_data_mutator":""%'
+  AND params NOT LIKE '%"js_data_mutator": ""%'
+  AND params NOT LIKE '%"js_data_mutator":null%'
+  AND params NOT LIKE '%"js_data_mutator": null%';
+```
+
+Transforms such as grouping or keeping the latest row per key can usually move into a
+virtual dataset, for example with `ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ... DESC)`
+filtered to the first row.
 
 ### Owners, dashboard roles, and RLS roles replaced by Subjects
 
@@ -3891,7 +3928,7 @@ The thumbnail endpoint redirects to the current digest URL regardless of whether
 
 Re-importing an existing dashboard previously overwrote only the dashboard itself; its related charts, datasets, and databases were never updated (the importer hardcoded `overwrite=False` for them). They can now be overwritten as part of the import.
 
-A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, and the CLI `superset import-dashboards` and the `ImportDashboardsCommand` likewise default `overwrite_all` to `false`.
+A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, the CLI `superset import-dashboards` turns it on with `--overwrite-all`, and `ImportDashboardsCommand` likewise defaults `overwrite_all` to `false`. With it on, dataset columns and metrics that exist on the target but not in the file are deleted, and every annotation layer in the file is overwritten, with its annotations that aren't in the file deleted.
 
 ### Tagging fix for `create_all`-bootstrapped schemas
 
