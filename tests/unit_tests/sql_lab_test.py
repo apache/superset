@@ -983,6 +983,73 @@ def test_execute_sql_statements_does_not_store_mutator_added_statement(
     ]
 
 
+@pytest.mark.parametrize(
+    ("mutate_after_split", "stored_final"),
+    [
+        (False, "SELECT\n  c\nFROM t /* mutated */\nLIMIT 6"),
+        (True, "SELECT\n  c\nFROM t\nLIMIT 6"),
+    ],
+)
+def test_execute_sql_statements_stores_script_the_export_replay_runs(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    mutate_after_split: bool,
+    stored_final: str,
+) -> None:
+    """The replayed final SELECT matches what the grid ran in either mutator mode."""
+    from superset.sql.parse import LimitMethod
+
+    def mutator(sql: str, **kwargs: Any) -> str:
+        return sql.replace("FROM t", "FROM t /* mutated */")
+
+    mocker.patch.dict(
+        app.config,
+        {"MUTATE_AFTER_SPLIT": mutate_after_split, "SQL_QUERY_MUTATOR": mutator},
+    )
+    query = mocker.MagicMock()
+    query.limit = 5
+    query.status = "RUNNING"
+    query.select_as_cta = False
+    query.select_as_cta_used = False
+    query.database.allow_run_async = False
+    query.database.allow_dml = False
+    db_engine_spec = query.database.db_engine_spec
+    db_engine_spec.engine = "mysql"
+    db_engine_spec.run_multiple_statements_as_one = False
+    db_engine_spec.allows_sql_comments = True
+    db_engine_spec.get_disallowed_sql_functions.return_value = set()
+    db_engine_spec.get_limit_method.return_value = LimitMethod.FORCE_LIMIT
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    query.database.mutate_sql_based_on_config = database.mutate_sql_based_on_config
+    mocker.patch(
+        "superset.sql_lab.execute_query", return_value=MagicMock(size=1, columns=[])
+    )
+    mocker.patch("superset.sql_lab.get_query", return_value=query)
+    mocker.patch(
+        "superset.sql_lab._serialize_and_expand_data", return_value=([], [], [], [])
+    )
+    mocker.patch("superset.sql_lab.db.session.refresh", return_value=None)
+    mocker.patch("superset.sql_lab.commit_query_unless_stopped", return_value=True)
+
+    execute_sql_statements(
+        query_id=1,
+        rendered_query="SET @v = 1; SELECT c FROM t",
+        return_results=True,
+        store_results=False,
+        start_time=None,
+        expand_data=False,
+        log_params={},
+    )
+
+    stored = [
+        call.args[1]
+        for call in query.set_extra_json_key.call_args_list
+        if call.args[0] == "executed_script"
+    ]
+    assert len(stored) == 1
+    assert stored[0].split("\n;\n")[-1] == stored_final
+
+
 def test_execute_sql_statements_raises_when_mutator_strips_all_statements(
     mocker: MockerFixture, app: SupersetApp
 ) -> None:

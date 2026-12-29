@@ -1854,8 +1854,10 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         # until fetching waits for the operation to finish.
                         description = cursor.description
                     else:
-                        # Consume results without storing
-                        cursor.fetchall()
+                        # Consume results without storing; statements such as
+                        # `SET` return no result set and some drivers raise on fetch.
+                        if cursor.description:
+                            cursor.fetchall()
             return cursor, rows, description
 
     def execute_sql_statements(
