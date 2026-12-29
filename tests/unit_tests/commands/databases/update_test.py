@@ -748,6 +748,65 @@ def test_update_broken_connection_multi_catalog_does_not_overwrite_catalogs(
     update_catalog_attribute.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "multi_catalog_before, multi_catalog_after, rewrites",
+    [
+        (True, False, False),
+        (False, True, False),
+        (True, True, False),
+        (False, False, True),
+    ],
+)
+def test_update_catalog_rewrite_uses_multi_catalog_setting_before_update(
+    mocker: MockerFixture,
+    multi_catalog_before: bool,
+    multi_catalog_after: bool,
+    rewrites: bool,
+) -> None:
+    """
+    Turning multi-catalog off and changing the default catalog in one save must
+    not move assets that live in other catalogs. The DAO updates the model in
+    place, so the setting before the update has to be read before it.
+    """
+    database = Database(
+        id=1,
+        database_name="Company",
+        extra=json.dumps({"allow_multi_catalog": multi_catalog_before}),
+    )
+    database.set_sqlalchemy_uri("postgresql://user:secret@localhost/shop")
+    mocker.patch.object(database, "get_default_catalog", side_effect=["shop", "shop2"])
+    mocker.patch(
+        "superset.commands.database.update.DatabaseDAO.find_by_id",
+        return_value=database,
+    )
+
+    def update(model: Database, properties: dict[str, Any]) -> Database:
+        for key, value in properties.items():
+            setattr(model, key, value)
+        return model
+
+    mocker.patch(
+        "superset.commands.database.update.DatabaseDAO.update", side_effect=update
+    )
+    mocker.patch("superset.commands.database.update.SyncPermissionsCommand")
+    update_catalog_attribute = mocker.patch.object(
+        UpdateDatabaseCommand, "_update_catalog_attribute"
+    )
+
+    UpdateDatabaseCommand(
+        1,
+        {
+            "sqlalchemy_uri": "postgresql://user:secret@localhost/shop2",
+            "extra": json.dumps({"allow_multi_catalog": multi_catalog_after}),
+        },
+    ).run()
+
+    if rewrites:
+        update_catalog_attribute.assert_called_once_with(1, "shop2")
+    else:
+        update_catalog_attribute.assert_not_called()
+
+
 @pytest.fixture
 def unreachable_database(mocker: MockerFixture) -> Database:
     """Set up a database whose permission-sync ping fails, without persistence."""

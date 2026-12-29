@@ -94,6 +94,7 @@ class UpdateDatabaseCommand(BaseCommand):
         # `get_default_catalog` would raise an exception. We need to
         # gracefully handle that so that the connection can be fixed.
         original_database_name = self._model.database_name
+        original_allow_multi_catalog = self._original_allow_multi_catalog()
         force_update: bool = False
         try:
             original_catalog = self._model.get_default_catalog()
@@ -128,7 +129,7 @@ class UpdateDatabaseCommand(BaseCommand):
         # update we don't update the assets
         if (
             (force_update or new_catalog != original_catalog)
-            and not self._model.allow_multi_catalog
+            and not original_allow_multi_catalog
             and not database.allow_multi_catalog
         ):
             self._update_catalog_attribute(self._model.id, new_catalog)
@@ -265,6 +266,18 @@ class UpdateDatabaseCommand(BaseCommand):
             )
         except OAuth2Error:
             return client_info
+
+    def _original_allow_multi_catalog(self) -> bool:
+        """
+        Read the setting before the update: the DAO applies the update to this same
+        object. Unreadable settings (e.g. a removed password) must not block fixing
+        the connection.
+        """
+        assert self._model
+        try:
+            return self._model.allow_multi_catalog
+        except Exception:
+            return False
 
     def _update_catalog_attribute(
         self,
