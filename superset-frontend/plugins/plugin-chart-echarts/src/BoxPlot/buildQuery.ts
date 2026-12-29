@@ -22,6 +22,7 @@ import {
   ensureIsArray,
   getColumnLabel,
   isPhysicalColumn,
+  removeDuplicates,
 } from '@superset-ui/core';
 import { boxplotOperator } from '@superset-ui/chart-controls';
 import { BoxPlotQueryFormData } from './types';
@@ -44,13 +45,14 @@ export default function buildQuery(formData: BoxPlotQueryFormData) {
       {
         ...baseQueryObject,
         // one column can feed several statistics, but may be selected only once
-        columns: Array.from(
-          new Set([
+        columns: removeDuplicates(
+          [
             ...ensureIsArray(formData.groupby),
             ...PRECOMPUTED_STAT_CONTROLS.map(name => formData[name]).filter(
               Boolean,
             ),
-          ]),
+          ],
+          getColumnLabel,
         ),
         // by label: an adhoc column object in `orderby` is read as a metric
         orderby: ensureIsArray(formData.groupby).map(column => [

@@ -273,3 +273,19 @@ test('BoxPlot buildQuery precomputed mode selects a column mapped to two statist
   } as unknown as BoxPlotQueryFormData).queries;
   expect(query.columns).toEqual(['team', 'q1', 'med', 'q3', 'hi', 'outs']);
 });
+
+test('BoxPlot buildQuery selects separately saved mappings of the same adhoc column once', () => {
+  const q1 = {
+    label: 'q1',
+    expressionType: 'SQL',
+    sqlExpression: 'q1 * 1.0',
+  };
+  const savedFormData = JSON.stringify({
+    ...precomputed,
+    lower_whisker_column: q1,
+    q1_column: q1,
+  });
+  const [query] = buildQuery(JSON.parse(savedFormData)).queries;
+
+  expect(query.columns).toEqual(['team', q1, 'med', 'q3', 'hi', 'outs']);
+});
