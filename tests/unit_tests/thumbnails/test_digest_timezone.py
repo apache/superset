@@ -117,8 +117,8 @@ def test_chart_digest_changes_with_zone_flag_and_default() -> None:
     assert _digest(f, _chart(Ds(1)), flag=True, default="Asia/Tokyo") != base
 
 
-def test_digests_leave_an_image_made_with_a_name_that_is_now_ignored() -> None:
-    chart, plain = _chart(Ds(1, "europe/berlin")), _chart(Ds(1))
+def test_digests_change_for_a_name_that_is_ignored() -> None:
+    chart, plain = _chart(Ds(1, "Not/AZone")), _chart(Ds(1))
     chart_digest = digest_module.get_chart_digest
     dashboard_digest = digest_module.get_dashboard_digest
     for flag in (False, True):
