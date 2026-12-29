@@ -62,6 +62,26 @@ test('formats, hides, strips links and replaces undrawable characters', () => {
   ]);
 });
 
+test('leaves the summary row empty under a date column', () => {
+  const table = tablePdfFromData(
+    'T',
+    {
+      colnames: ['state', 'day', 'sum'],
+      coltypes: [
+        GenericDataType.String,
+        GenericDataType.Temporal,
+        GenericDataType.Numeric,
+      ],
+      data: [{ state: 'two\nlines', day: Date.UTC(2026, 11, 18), sum: 1 }],
+    },
+    {},
+    undefined,
+    { sum: 1 },
+  );
+  expect(table.rows[0][0]).toBe('two lines');
+  expect(table.footerRows?.[0][1]).toBe('');
+});
+
 test('applies column settings saved under an older key, as the table does', () => {
   const table = tablePdfFromData(
     'T',

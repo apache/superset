@@ -1702,112 +1702,124 @@ test('dashboard Chart omits SQL cross-filter using the emitter datasource in Red
   expect(formData.semantic_selection_version).toBe('cube-member-id-v1');
 });
 
-test('builds a paginated table PDF from all the rows of its query and warns when cut', async () => {
-  // earlier tests in this file leave the action binding mocked
-  jest.spyOn(redux, 'bindActionCreators').mockRestore();
-  const exportChart = jest
-    .spyOn(exploreUtils, 'exportChart')
-    .mockImplementation((async ({ onResponseBlob }: any) => {
-      const body = JSON.stringify({
-        result: [
-          {
-            colnames: ['state', 'sum'],
-            coltypes: [1, 0],
-            data: [
-              { state: 'CA', sum: 1 },
-              { state: 'off screen', sum: 2 },
-            ],
-          },
-          { colnames: ['sum'], coltypes: [0], data: [{ sum: 3 }] },
-        ],
-      });
-      // jsdom's Blob has no text()
-      await onResponseBlob({ text: async () => body });
-    }) as any);
-  const save = jest.fn();
-  const build = jest
-    .spyOn(tableToPdf, 'buildTablePdfWithin')
-    .mockReturnValue({ doc: { save }, shownRows: 1, shownColumns: 2 } as any);
-  const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
-  const formData = {
-    ...chartQueries[queryId].form_data,
-    viz_type: VizType.Table,
-    server_pagination: true,
-    show_totals: true,
-    metrics: ['sum'],
-    row_limit: 5000,
-    adhoc_filters: [],
-  };
-  const { findByText, getByRole } = setup(
-    {},
-    {
-      charts: {
-        [queryId]: {
-          ...chartQueries[queryId],
-          form_data: formData,
-          queriesResponse: [{ data: [] }, { data: [{ rowcount: 40 }] }],
-        },
-      },
-      sliceEntities: {
-        ...sliceEntities,
-        slices: {
-          [queryId]: {
-            ...sliceEntities.slices[queryId],
-            viz_type: VizType.Table,
-            form_data: formData,
-          },
-        },
-      },
-      dataMask: { [queryId]: { ownState: { currentPage: 1, pageSize: 1 } } },
-      dashboardInfo: {
-        ...defaultState.dashboardInfo,
-        superset_can_download: true,
-        common: {
-          ...defaultState.dashboardInfo.common,
-          conf: {
-            ...defaultState.dashboardInfo.common?.conf,
-            // below the chart's row limit, so it is what the query asks for
-            TABLE_PDF_EXPORT_MAX_ROWS: 3000,
-          },
-        },
-      },
-    },
-  );
-  fireEvent.click(getByRole('button', { name: 'More Options' }));
-  fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
-  fireEvent.click(await findByText('Export as PDF', {}, { timeout: 5000 }));
-  await waitFor(() => expect(exportChart).toHaveBeenCalled());
-  await exportChart.mock.results[0].value;
-  expect(save).toHaveBeenCalled();
-
-  const [request] = exportChart.mock.calls[0] as any;
-  expect(request).toMatchObject({
-    resultType: 'results',
-    resultFormat: 'json',
-    formData: { row_limit: 3000, dashboardId: 111 },
-  });
-  // the page on screen is the second one, the export starts from the first row
-  expect(
-    buildTableQuery(
-      { ...request.formData, result_type: 'results', result_format: 'json' },
+test.each([
+  // the dashboard's count may be older than the export, so it is not used
+  [1, 3000, 'the first 1 of 2 rows'],
+  [500, 3000, 'the first 1 of 2 rows'],
+  // the query filled the PDF row limit, so there is no total to quote
+  [500, 2, 'the first 1 rows, and there may be more'],
+])(
+  'builds a paginated table PDF from all the rows of its query and warns when cut (old count %s, row limit %s)',
+  async (oldCount, maxRows, warning) => {
+    // earlier tests in this file leave the action binding mocked
+    jest.spyOn(redux, 'bindActionCreators').mockRestore();
+    const exportChart = jest
+      .spyOn(exploreUtils, 'exportChart')
+      .mockImplementation((async ({ onResponseBlob }: any) => {
+        const body = JSON.stringify({
+          result: [
+            {
+              colnames: ['state', '%sum'],
+              coltypes: [1, 0],
+              data: [
+                { state: 'CA', '%sum': 0.25 },
+                { state: 'off screen', '%sum': 0.75 },
+              ],
+            },
+            { colnames: ['%sum'], coltypes: [0], data: [{ '%sum': 1 }] },
+          ],
+        });
+        // jsdom's Blob has no text()
+        await onResponseBlob({ text: async () => body });
+      }) as any);
+    const save = jest.fn();
+    const build = jest
+      .spyOn(tableToPdf, 'buildTablePdfWithin')
+      .mockReturnValue({ doc: { save }, shownRows: 1, shownColumns: 2 } as any);
+    const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
+    const formData = {
+      ...chartQueries[queryId].form_data,
+      viz_type: VizType.Table,
+      server_pagination: true,
+      show_totals: true,
+      metrics: [],
+      percent_metrics: ['sum'],
+      row_limit: 5000,
+      adhoc_filters: [],
+    };
+    const { findByText, getByRole } = setup(
+      {},
       {
-        ownState: request.ownState,
-        hooks: { setCachedChanges() {}, setDataMask() {} },
+        charts: {
+          [queryId]: {
+            ...chartQueries[queryId],
+            form_data: formData,
+            queriesResponse: [{ data: [] }, { data: [{ rowcount: oldCount }] }],
+          },
+        },
+        sliceEntities: {
+          ...sliceEntities,
+          slices: {
+            [queryId]: {
+              ...sliceEntities.slices[queryId],
+              viz_type: VizType.Table,
+              form_data: formData,
+            },
+          },
+        },
+        dataMask: { [queryId]: { ownState: { currentPage: 1, pageSize: 1 } } },
+        dashboardInfo: {
+          ...defaultState.dashboardInfo,
+          superset_can_download: true,
+          common: {
+            ...defaultState.dashboardInfo.common,
+            conf: {
+              ...defaultState.dashboardInfo.common?.conf,
+              // below the chart's row limit, so it is what the query asks for
+              TABLE_PDF_EXPORT_MAX_ROWS: maxRows,
+            },
+          },
+        },
       },
-    ).queries[0],
-  ).toMatchObject({ row_offset: 0, row_limit: 3000 });
-  const [[table, , totalRows]] = build.mock.calls;
-  expect(table.rows.map(row => row[0])).toEqual(['CA', 'off screen']);
-  expect(table.footerRows).toEqual([['Summary', '3']]);
-  expect(totalRows).toBe(40);
-  expect(addWarningToast).toHaveBeenCalledWith(
-    expect.stringContaining('the first 1 of 40 rows'),
-    expect.anything(),
-  );
-  exportChart.mockRestore();
-  build.mockRestore();
-  addWarningToast.mockRestore();
-});
+    );
+    fireEvent.click(getByRole('button', { name: 'More Options' }));
+    fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+    fireEvent.click(await findByText('Export as PDF', {}, { timeout: 5000 }));
+    await waitFor(() => expect(exportChart).toHaveBeenCalled());
+    await exportChart.mock.results[0].value;
+    expect(save).toHaveBeenCalled();
+
+    const [request] = exportChart.mock.calls[0] as any;
+    expect(request).toMatchObject({
+      resultType: 'results',
+      resultFormat: 'json',
+      formData: { row_limit: maxRows, dashboardId: 111 },
+    });
+    // the page on screen is the second one, the export starts from the first row
+    expect(
+      buildTableQuery(
+        { ...request.formData, result_type: 'results', result_format: 'json' },
+        {
+          ownState: request.ownState,
+          hooks: { setCachedChanges() {}, setDataMask() {} },
+        },
+      ).queries[0],
+    ).toMatchObject({ row_offset: 0, row_limit: maxRows });
+    const [[table, , totalRows]] = build.mock.calls;
+    expect(table.rows.map(row => row[0])).toEqual(['CA', 'off screen']);
+    expect(table.footerRows).toEqual([
+      ['Summary', expect.stringContaining('%')],
+    ]);
+    expect(totalRows).toBe(2);
+    expect(addWarningToast).toHaveBeenCalledWith(
+      expect.stringContaining(warning),
+      expect.anything(),
+    );
+    exportChart.mockRestore();
+    build.mockRestore();
+    addWarningToast.mockRestore();
+  },
+);
 
 test.each([
   [null, 0],

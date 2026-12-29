@@ -213,6 +213,8 @@ export default function tablePdfFromData(
     value: unknown,
     row?: DataRecord,
   ) => {
+    // a summary row has no value under a dimension
+    if (value === undefined) return '';
     const input =
       column.dataType === GenericDataType.Temporal
         ? (new DateWithFormatter(value as string, {

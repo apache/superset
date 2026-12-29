@@ -36,7 +36,8 @@ export interface TablePdf {
 // outside what the built-in PDF fonts can draw
 const UNDRAWABLE = /[^ -~\u00A0-ÿ–—‘’“”•…€]/g;
 
-export const drawable = (text: string) => text.replace(UNDRAWABLE, '?');
+export const drawable = (text: string) =>
+  text.replace(/\s+/g, ' ').replace(UNDRAWABLE, '?');
 
 /**
  * A table is cut to what fits legibly on this many A4 pages. The PDF is for
@@ -102,6 +103,8 @@ export default function buildTablePdf(
   maxPages = PDF_MAX_PAGES,
   // rows the query has: when fewer are drawn, every page says so
   totalRows = 0,
+  // the query stopped at a row limit, so how many there are is unknown
+  hasMore = false,
 ): TablePdf {
   const doc = new jsPDF({
     orientation: headers.length > WIDE_TABLE_COLUMNS ? 'landscape' : 'portrait',
@@ -284,16 +287,23 @@ export default function buildTablePdf(
   }
 
   const pages = doc.getNumberOfPages();
-  const limitNote =
-    totalRows > shownRows
-      ? drawable(
-          t(
-            'Limit reached: first %s of %s rows',
-            shownRows.toLocaleString(),
-            totalRows.toLocaleString(),
-          ),
-        )
-      : '';
+  let limitNote = '';
+  if (hasMore) {
+    limitNote = drawable(
+      t(
+        'Limit reached: first %s rows, there may be more',
+        shownRows.toLocaleString(),
+      ),
+    );
+  } else if (totalRows > shownRows) {
+    limitNote = drawable(
+      t(
+        'Limit reached: first %s of %s rows',
+        shownRows.toLocaleString(),
+        totalRows.toLocaleString(),
+      ),
+    );
+  }
   for (let page = 1; page <= pages; page += 1) {
     doc.setPage(page);
     doc.setFont('helvetica', 'normal');
@@ -320,10 +330,11 @@ export function buildTablePdfWithin(
   table: Parameters<typeof buildTablePdf>[0],
   { maxPages, maxBytes }: { maxPages: number; maxBytes: number },
   totalRows: number,
+  hasMore = false,
 ) {
   let pages = maxPages;
   for (;;) {
-    const built = buildTablePdf(table, pages, totalRows);
+    const built = buildTablePdf(table, pages, totalRows, hasMore);
     const { byteLength } = built.doc.output('arraybuffer');
     const drawn = built.doc.getNumberOfPages();
     if (byteLength <= maxBytes || drawn <= 1) return built;

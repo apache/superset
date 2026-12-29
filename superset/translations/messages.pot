@@ -10098,6 +10098,10 @@ msgstr ""
 msgid "Limit reached: first %s of %s rows"
 msgstr ""
 
+#, python-format
+msgid "Limit reached: first %s rows, there may be more"
+msgstr ""
+
 msgid "Limit recipients to users"
 msgstr ""
 
@@ -12242,6 +12246,10 @@ msgstr ""
 
 #, python-format
 msgid "PDF limit reached: it has the first %s of %s rows (limit: %s rows, %s pages or %s MB, whichever is reached first). Narrow the filters, or use CSV export for more."
+msgstr ""
+
+#, python-format
+msgid "PDF limit reached: it has the first %s rows, and there may be more (limit: %s rows, %s pages or %s MB, whichever is reached first). Narrow the filters, or use CSV export for more."
 msgstr ""
 
 msgid "PREVIEW"

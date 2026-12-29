@@ -678,29 +678,25 @@ const Chart = (props: ChartProps) => {
       // let the message paint before the PDF work takes over the page
       await new Promise(resolve => setTimeout(resolve, 50));
       // as in the chart, the summary query comes last when there is one
-      const {
-        show_totals: showTotals,
-        query_mode: queryMode,
-        metrics,
-      } = formData as JsonObject;
+      const { show_totals: showTotals, query_mode: queryMode } =
+        formData as JsonObject;
       const totals =
-        showTotals &&
-        queryMode !== 'raw' &&
-        (metrics as unknown[])?.length &&
-        results.length > 1
+        showTotals && queryMode !== 'raw' && results.length > 1
           ? results[results.length - 1].data[0]
           : undefined;
       const table = tablePdfFromData(
         title,
         result,
         formData as JsonObject,
-        datasource,
+        chartDatasource,
         totals,
       );
-      // a paginated table's second query is the count of all its rows
-      const totalRows: number =
-        (queriesResponse?.[1] as JsonObject)?.data?.[0]?.rowcount ??
-        result.data.length;
+      // Only this export's own rows are counted: the dashboard's count can be
+      // older. A query that filled a limit below the chart's may have more.
+      const totalRows = result.data.length;
+      const hasMore =
+        totalRows >= pdfRowLimit &&
+        Number((formData as JsonObject).row_limit) !== pdfRowLimit;
       const { doc, shownRows, shownColumns } = buildTablePdfWithin(
         table,
         {
@@ -708,6 +704,7 @@ const Chart = (props: ChartProps) => {
           maxBytes: pdfMaxMb * 1024 * 1024,
         },
         totalRows,
+        hasMore,
       );
       doc.save(
         filename || `${kebabCase(title)}-${new Date().toISOString()}.pdf`,
@@ -721,16 +718,25 @@ const Chart = (props: ChartProps) => {
       if (columnWarning) {
         boundActionCreators.addDangerToast(columnWarning);
       }
-      if (totalRows > shownRows) {
+      if (hasMore || totalRows > shownRows) {
+        const limits = [
+          pdfRowLimit.toLocaleString(),
+          pdfMaxPages.toLocaleString(),
+          pdfMaxMb.toLocaleString(),
+        ];
         boundActionCreators.addWarningToast(
-          t(
-            'PDF limit reached: it has the first %s of %s rows (limit: %s rows, %s pages or %s MB, whichever is reached first). Narrow the filters, or use CSV export for more.',
-            shownRows.toLocaleString(),
-            totalRows.toLocaleString(),
-            pdfRowLimit.toLocaleString(),
-            pdfMaxPages.toLocaleString(),
-            pdfMaxMb.toLocaleString(),
-          ),
+          hasMore
+            ? t(
+                'PDF limit reached: it has the first %s rows, and there may be more (limit: %s rows, %s pages or %s MB, whichever is reached first). Narrow the filters, or use CSV export for more.',
+                shownRows.toLocaleString(),
+                ...limits,
+              )
+            : t(
+                'PDF limit reached: it has the first %s of %s rows (limit: %s rows, %s pages or %s MB, whichever is reached first). Narrow the filters, or use CSV export for more.',
+                shownRows.toLocaleString(),
+                totalRows.toLocaleString(),
+                ...limits,
+              ),
           { duration: 15000 },
         );
       }
@@ -738,13 +744,12 @@ const Chart = (props: ChartProps) => {
     [
       sliceSliceName,
       formData,
-      datasource,
+      chartDatasource,
       boundActionCreators.addDangerToast,
       showPDFProgress,
       pdfRowLimit,
       pdfMaxPages,
       pdfMaxMb,
-      queriesResponse,
       boundActionCreators.addWarningToast,
     ],
   );
