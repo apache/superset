@@ -976,7 +976,7 @@ def safe_proxy(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
             return_value = _restore_sql_safe_containers(
                 return_value, json.loads(json.dumps(return_value))
             )
-        except TypeError as ex:
+        except (TypeError, RecursionError) as ex:
             raise SupersetTemplateException(
                 _(
                     "Unsupported return value for method %(name)s",
@@ -1005,7 +1005,7 @@ def validate_context_types(context: dict[str, Any]) -> dict[str, Any]:
                 context[key] = _restore_sql_safe_containers(
                     context[key], json.loads(json.dumps(context[key]))
                 )
-            except TypeError as ex:
+            except (TypeError, RecursionError) as ex:
                 raise SupersetTemplateException(
                     _("Unsupported template value for key %(key)s", key=key)
                 ) from ex

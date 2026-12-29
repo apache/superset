@@ -1198,6 +1198,25 @@ def test_safe_proxy_sql_safe_containers_reject_non_json_values(value: Any) -> No
         validate_context_types({"value": value})
 
 
+def test_sql_safe_restoration_recursion_error_is_template_error(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The recursive restoration walk can hit the recursion limit on a deeply
+    nested value that passed JSON validation. Both callers must surface
+    that through the same template error path as a ``TypeError`` instead
+    of letting ``RecursionError`` escape.
+    """
+    mocker.patch(
+        "superset.jinja_context._restore_sql_safe_containers",
+        side_effect=RecursionError("maximum recursion depth exceeded"),
+    )
+    with pytest.raises(SupersetTemplateException):
+        safe_proxy(lambda: {"filters": [{"escaped_val": ["Smith"]}]})
+    with pytest.raises(SupersetTemplateException):
+        validate_context_types({"filters": [{"escaped_val": ["Smith"]}]})
+
+
 def test_safe_proxy_top_level_sql_safe_list() -> None:
     """A top-level ``SQLSafeList`` keeps its type and rendering."""
     result = safe_proxy(lambda: SQLSafeList(["O''Brien", "Smith"]))
