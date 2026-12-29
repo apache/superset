@@ -21,7 +21,7 @@ Skipped when the Redis subchart renders its own NetworkPolicy
 (redis.networkPolicy.enabled) so the Redis pods have a single policy owner.
 */}}
 {{- if and .Values.redis.enabled (.Values.networkPolicies).enabled (not (.Values.redis.networkPolicy).enabled) }}
-{{- $redisLabels := dict "app.kubernetes.io/name" (default "redis" .Values.redis.nameOverride) "app.kubernetes.io/instance" .Release.Name }}
+{{- $redisLabels := include "common.labels.matchLabels" .Subcharts.redis }}
 {{- $masterPort := ((.Values.redis.master).containerPorts).redis | default 6379 }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -33,7 +33,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      {{- toYaml $redisLabels | nindent 6 }}
+      {{- $redisLabels | nindent 6 }}
   policyTypes:
     - Ingress
   ingress:
@@ -41,7 +41,7 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              {{- toYaml $redisLabels | nindent 14 }}
+              {{- $redisLabels | nindent 14 }}
     - from:
         - podSelector:
             matchLabels:

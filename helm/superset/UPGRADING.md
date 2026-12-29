@@ -34,7 +34,16 @@ connections automatically. No action is needed for the default setup.
 - To supply your own password, set `cache.password` (it is stored in the same
   managed Secret and used by both Superset and the bundled Redis). The legacy
   `supersetNode.connections.redis_password` and `redis.auth.password` are
-  honored the same way, in that order of precedence.
+  honored the same way, in that order of precedence. When `cache.host` points at
+  another Redis, `redis.auth.password` takes precedence for the bundled one.
+- If `extraSecretEnv` sets `REDIS_HOST`, or a `REDIS_PASSWORD` that differs from
+  the bundled Redis password, rendering fails: move them to `cache.host` and
+  `cache.password`. The chart cannot detect overrides made through `extraEnv`,
+  `extraEnvRaw` or `envFromSecrets`, so set `cache.host` / `cache.password` for
+  those as well.
+- If your values set `redis.auth.existingSecret: ""` (the previous default), the
+  Redis subchart creates its own Secret. Set `redis.auth.password`, which is
+  passed to Superset, or remove the override to use the managed Secret.
 - If an earlier release set `redis.auth.password` and passed it to Superset via
   `cacheUrl`/`celeryUrl` or `extraSecretEnv`, keep it in your values (or copy
   it to `cache.password`) so the Redis password does not change on upgrade.
@@ -96,12 +105,17 @@ official image) instead of `0`, and the web pod asserts `runAsNonRoot: true`.
 > without those packages. Set `runAsUser: 0` to restore the previous behavior,
 > or bake the packages into a custom image.
 
+> **Existing persistent volumes** mounted through `extraVolumes` may hold files
+> written as root. Set `fsGroup` in the matching `podSecurityContext`, change
+> the ownership of the files to uid 1000, or keep `runAsUser: 0`.
+
 > **Web pods with a root container** (for example a root entry in
 > `supersetNode.extraInitContainers` or `supersetNode.extraContainers`) do not
 > start with `runAsNonRoot: true`. Set
 > `supersetNode.podSecurityContext.runAsNonRoot: false` for them. This is not
-> needed when `supersetNode.podSecurityContext.runAsUser` is `0`, as the chart
-> then leaves `runAsNonRoot` out.
+> needed when `runAsUser` is `0` in `supersetNode.podSecurityContext` or
+> `supersetNode.containerSecurityContext`, as the chart then leaves
+> `runAsNonRoot` out.
 
 ### 3. NetworkPolicy for the bundled Redis
 

@@ -79,17 +79,15 @@ spec:
       serviceAccountName: {{ template "superset.serviceAccountName" . }}
       {{- end }}
       securityContext:
-        {{- $podSecurityContext := .Values.supersetNode.podSecurityContext | default dict }}
+        {{- $podSecurityContext := deepCopy (.Values.supersetNode.podSecurityContext | default dict) }}
         {{- if not (hasKey $podSecurityContext "runAsUser") }}
-        runAsUser: {{ .Values.runAsUser }}
+        {{- $_ := set $podSecurityContext "runAsUser" .Values.runAsUser }}
         {{- end }}
-        {{- $effectiveUser := ternary $podSecurityContext.runAsUser .Values.runAsUser (hasKey $podSecurityContext "runAsUser") }}
-        {{- if and (ne (int $effectiveUser) 0) (not (hasKey $podSecurityContext "runAsNonRoot")) }}
-        runAsNonRoot: true
+        {{- $containerUser := get (.Values.supersetNode.containerSecurityContext | default dict) "runAsUser" | toString }}
+        {{- if and (ne (int $podSecurityContext.runAsUser) 0) (ne $containerUser "0") (not (hasKey $podSecurityContext "runAsNonRoot")) }}
+        {{- $_ := set $podSecurityContext "runAsNonRoot" true }}
         {{- end }}
-        {{- if .Values.supersetNode.podSecurityContext }}
-          {{- toYaml .Values.supersetNode.podSecurityContext | nindent 8 }}
-        {{- end }}
+        {{- toYaml $podSecurityContext | nindent 8 }}
       {{- if or .Values.supersetNode.initContainers .Values.supersetNode.extraInitContainers }}
       initContainers:
       {{- if .Values.supersetNode.initContainers }}

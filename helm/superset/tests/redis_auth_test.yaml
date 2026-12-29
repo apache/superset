@@ -78,6 +78,62 @@ tests:
           path: stringData.REDIS_PASSWORD
           value: auth-pw
         template: secret-env.yaml
+  - it: redis.auth.password wins for the bundled Redis when Superset uses another host
+    set:
+      cache.host: ext.example.com
+      cache.password: ext-pw
+      redis.auth.password: auth-pw
+    asserts:
+      - equal:
+          path: stringData["redis-password"]
+          value: auth-pw
+        template: secret-redis.yaml
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: ext-pw
+        template: secret-env.yaml
+  - it: redis.auth.password reaches Superset when existingSecret is blank
+    template: secret-env.yaml
+    set:
+      redis.auth.existingSecret: ""
+      redis.auth.password: auth-pw
+    asserts:
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: auth-pw
+  - it: a bundled host qualified with cluster.domain gets the bundled password
+    template: secret-env.yaml
+    set:
+      cluster.domain: .svc.corp.local
+      cache.host: my-superset-redis-master.default.svc.corp.local
+      redis.auth.password: auth-pw
+    asserts:
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: auth-pw
+  - it: fails when extraSecretEnv overrides the bundled host
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_HOST: ext.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: extraSecretEnv sets REDIS_HOST or REDIS_PASSWORD
+  - it: fails when extraSecretEnv overrides the bundled password
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_PASSWORD: other-pw
+    asserts:
+      - failedTemplate:
+          errorPattern: extraSecretEnv sets REDIS_HOST or REDIS_PASSWORD
+  - it: accepts a matching REDIS_PASSWORD in extraSecretEnv
+    template: secret-env.yaml
+    set:
+      redis.auth.password: auth-pw
+      extraSecretEnv.REDIS_PASSWORD: auth-pw
+    asserts:
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: auth-pw
   - it: no managed Secret when existingSecret points elsewhere
     template: secret-redis.yaml
     set:

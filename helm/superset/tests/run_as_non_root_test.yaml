@@ -38,6 +38,12 @@ tests:
     asserts:
       - notExists:
           path: spec.template.spec.securityContext.runAsNonRoot
+  - it: leaves the assertion out when the web container runs as root
+    set:
+      supersetNode.containerSecurityContext.runAsUser: 0
+    asserts:
+      - notExists:
+          path: spec.template.spec.securityContext.runAsNonRoot
   - it: an explicit runAsNonRoot wins
     set:
       supersetNode.podSecurityContext.runAsNonRoot: false
