@@ -18,7 +18,8 @@
 """Unit tests for Superset"""
 
 from datetime import datetime, timedelta
-from typing import Any, Iterator
+from typing import Any
+from collections.abc import Iterator
 from unittest.mock import patch
 
 from kombu.exceptions import OperationalError as KombuOperationalError

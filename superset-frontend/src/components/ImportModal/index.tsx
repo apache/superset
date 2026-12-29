@@ -447,12 +447,14 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
       return null;
     }
 
+    const confirmationWord = t('OVERWRITE');
+
     return (
       <>
         <StyledContainer>
           <div className="confirm-overwrite">{confirmOverwriteMessage}</div>
           <div className="control-label">
-            {t('Type "%s" to confirm', t('OVERWRITE'))}
+            {t('Type "%s" to confirm', confirmationWord)}
           </div>
           <Input
             data-test="overwrite-modal-input"
@@ -465,7 +467,9 @@ export const ImportModal: FunctionComponent<ImportModelsModalProps> = ({
               checked={overwriteAll}
               onChange={e => setOverwriteAll(e.target.checked)}
             >
-              {t('Also overwrite all assets (charts, datasets and databases)')}
+              {t(
+                'Also overwrite all assets (charts, datasets, databases and annotation layers). Dataset columns, metrics and annotations missing from the file are deleted.',
+              )}
             </Checkbox>
           )}
         </StyledContainer>

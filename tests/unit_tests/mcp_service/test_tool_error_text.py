@@ -197,11 +197,12 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     (
         "chart/tool/get_chart_sql.py",
         "_sql_from_form_data",
-        "MarshmallowValidationError",
+        "(MarshmallowValidationError, DateArithmeticOutOfRangeError)",
         1,
     ): (
-        "query-context schema validation of the caller's form_data; "
-        "normalized messages follow the guest redaction rule"
+        "query-context schema validation of the caller's form_data, such as "
+        "the date parser's text about an unparsable or out-of-range time "
+        "range; it follows the guest redaction rule and the message budget"
     ),
     (
         "chart/tool/get_chart_data.py",

@@ -20,11 +20,11 @@ from __future__ import annotations
 import builtins
 import logging
 from collections import defaultdict
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cache
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING, Union
+from typing import Any, cast, Optional, TYPE_CHECKING, Union
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
@@ -138,6 +138,7 @@ from superset.models.helpers import (
     grouped_literal_column,
     ImportExportMixin,
     QueryResult,
+    resolve_python_date_format,
     SoftDeleteMixin,
     SQLA_QUERY_KEYS,
     validate_adhoc_subquery,
@@ -978,7 +979,7 @@ class BaseDatasource(
             # pull out all required metrics from the form_data
             for metric_param in METRIC_FORM_DATA_PARAMS:
                 for metric in utils.as_list(form_data.get(metric_param) or []):
-                    metric_names.add(utils.get_metric_name(metric, self.verbose_map))
+                    metric_names.add(utils.get_metric_name(metric, data["verbose_map"]))
                     if utils.is_adhoc_metric(metric):
                         column_ = metric.get("column") or {}
                         if column_name := column_.get("column_name"):
@@ -1801,10 +1802,15 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                 self.type,
                 offset_hours,
                 db_extra=self.db_extra,
+                python_date_format=resolve_python_date_format(
+                    self.column_name, pdf, self.db_extra
+                ),
             )
             if effective_offset_hours:
+                # Text is parsed before the shift; the grain then truncates the
+                # shifted timestamp.
                 col = self.db_engine_spec.get_temporal_column_shift_expr(
-                    col,
+                    self.db_engine_spec.get_parsed_temporal_column_expr(col, pdf),
                     effective_offset_hours,
                 )
             if sql_shifted_temporal_labels is not None:
@@ -2760,12 +2766,16 @@ class SqlaTable(
         self,
         sqla_column: ColumnClause,
         effective_offset_hours: float,
+        pdf: str | None = None,
     ) -> ColumnClause:
-        """Apply a nonzero effective dataset offset to a temporal expression."""
+        """
+        Apply a nonzero effective dataset offset to a temporal expression,
+        parsing text stored in the ``pdf`` format first.
+        """
         if not effective_offset_hours:
             return sqla_column
         return self.db_engine_spec.get_temporal_column_shift_expr(
-            sqla_column,
+            self.db_engine_spec.get_parsed_temporal_column_expr(sqla_column, pdf),
             effective_offset_hours,
         )
 
@@ -2941,10 +2951,16 @@ class SqlaTable(
                     native_type,
                     offset_hours,
                     db_extra=self.db_extra,
+                    python_date_format=resolve_python_date_format(
+                        col_in_metadata.column_name, pdf, self.db_extra
+                    )
+                    if col_in_metadata
+                    else None,
                 )
                 sqla_column = self._shift_temporal_column_if_needed(
                     sqla_column,
                     effective_offset_hours,
+                    pdf,
                 )
                 if sql_shifted_temporal_labels is not None:
                     sql_shifted_temporal_labels.add(label)
@@ -3052,12 +3068,9 @@ class SqlaTable(
             col.column_name: col for col in old_columns
         }
         new_columns = _without_shadowed_nested_fields(new_columns, old_columns_by_name)
+        new_column_names = {col["column_name"] for col in new_columns}
         results = MetadataResult(
-            removed=[
-                col
-                for col in old_columns_by_name
-                if col not in {col["column_name"] for col in new_columns}
-            ]
+            removed=[col for col in old_columns_by_name if col not in new_column_names]
         )
 
         # clear old columns before adding modified columns back
@@ -3595,6 +3608,7 @@ class SqlaTable(
             include_global_guest_rls=False,
             resolve_catalog=resolve_catalog,
             resolve_schema=resolve_schema or self._get_rls_schema,
+            key_resolved_schema=True,
         )
 
     @property
