@@ -33,6 +33,7 @@ under the License.
 [![Documentation](https://img.shields.io/badge/docs-apache.org-blue.svg)](https://superset.apache.org)
 [![Storybook](https://img.shields.io/badge/storybook-live-ff4785.svg)](https://superset-storybook.netlify.app)
 [![Bundle Analyzer](https://img.shields.io/badge/bundle%20analyzer-nightly-8dd6f9.svg)](https://superset-bundle-analyzer.netlify.app)
+[![CI CO2eq](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/apache/superset/badges/badge.json)](https://github.com/DigitalPebble/aspen)
 
 <picture width="500">
   <source
@@ -208,7 +209,7 @@ Interested in contributing? Check out our [Developer Guide](https://superset.apa
 - [Feature Flags](https://superset.apache.org/docs/configuration/feature-flags) - the status of Superset's Feature Flags.
 - [Standard Roles](https://github.com/apache/superset/blob/master/RESOURCES/STANDARD_ROLES.md) - How RBAC permissions map to roles.
 - [Superset Wiki](https://github.com/apache/superset/wiki) - Tons of additional community resources: best practices, community content and other information.
-- [Superset SIPs](https://github.com/orgs/apache/projects/170) - The status of Superset's SIPs (Superset Improvement Proposals) for both consensus and implementation status.
+- [Superset SIPs](https://github.com/apache/superset/discussions?discussions_q=label%3Asip) - Superset's SIPs (Superset Improvement Proposals), in GitHub Discussions. Each SIP's category shows its stage, from draft through discussion, vote, implementation and completion. SIPs filed before the move are [issues labeled `sip`](https://github.com/apache/superset/issues?q=label%3Asip).
 
 Understanding the Superset Points of View
 

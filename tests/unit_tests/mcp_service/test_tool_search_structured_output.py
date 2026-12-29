@@ -102,12 +102,13 @@ def as_caller() -> Iterator[Callable[[frozenset[tuple[str, str]]], None]]:
             user = Mock()
             user.id = 1
             user.username = "viewer"
-            stack.enter_context(
-                patch(
-                    "superset.mcp_service.auth.get_user_from_request",
-                    return_value=user,
+            for module in ("auth", "middleware"):
+                stack.enter_context(
+                    patch(
+                        f"superset.mcp_service.{module}.get_user_from_request",
+                        return_value=user,
+                    )
                 )
-            )
             # Tool visibility reads the manager through ``auth``, and the
             # data-model privacy gate reads it from ``superset``.
             for target in (
@@ -115,8 +116,8 @@ def as_caller() -> Iterator[Callable[[frozenset[tuple[str, str]]], None]]:
                 "superset.security_manager",
             ):
                 manager = stack.enter_context(patch(target))
-                manager.can_access = (
-                    lambda permission, view: (
+                manager.can_access = lambda permission, view: (
+                    (
                         permission,
                         view,
                     )

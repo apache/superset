@@ -18,13 +18,13 @@
  */
 
 import { useCallback } from 'react';
-import { useDispatch } from 'react-redux';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { logEvent } from 'src/logger/actions';
 
 export default function useLogAction(staticEventData: Record<string, any>) {
-  const dispatch = useDispatch();
-  const logAction = useCallback<typeof logEvent>(
-    (type, payload) =>
+  const dispatch = useAppDispatch();
+  const logAction = useCallback(
+    (...[type, payload]: Parameters<typeof logEvent>) =>
       dispatch(
         logEvent(type, {
           payload: {

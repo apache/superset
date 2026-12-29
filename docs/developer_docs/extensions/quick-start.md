@@ -76,6 +76,7 @@ This creates a complete project structure:
 
 ```
 hello-world/
+├── .gitignore               # Ignores build output and dependencies
 ├── extension.json           # Extension metadata and configuration
 ├── backend/                 # Backend Python code
 │   ├── src/
@@ -129,7 +130,7 @@ from superset_core.rest_api.decorators import api
 @api(
     id="hello_world_api",
     name="Hello World API",
-    description="API endpoints for the Hello World extension"
+    description="API endpoints for the Hello World extension",
 )
 class HelloWorldAPI(RestApi):
     openapi_spec_tag = "Hello World"
@@ -160,10 +161,7 @@ class HelloWorldAPI(RestApi):
             401:
               $ref: '#/components/responses/401'
         """
-        return self.response(
-            200,
-            result={"message": "Hello from the backend!"}
-        )
+        return self.response(200, result={"message": "Hello from the backend!"})
 ```
 
 **Key points:**
@@ -290,6 +288,13 @@ module.exports = (env, argv) => {
           '@apache-superset/core': {
             singleton: true,
             import: false, // Resolved to a per-extension instance by the loader
+          },
+          '@apache-superset/core/components': {
+            // A subpath needs a key of its own; the entry above does not
+            // cover it, and without this the components are bundled into
+            // the extension and lose the host's theme.
+            singleton: true,
+            import: false,
           },
         },
       }),

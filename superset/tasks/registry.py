@@ -17,7 +17,8 @@
 """Task registry for the Global Task Framework (GTF)"""
 
 import logging
-from typing import Any, Callable, TYPE_CHECKING
+from collections.abc import Callable
+from typing import Any, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from superset.tasks.subscription import TaskSubscriptionPolicy

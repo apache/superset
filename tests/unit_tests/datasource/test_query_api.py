@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from marshmallow import ValidationError
+from pytest_mock import MockerFixture
 
 from superset.common.chart_data import ChartDataResultFormat
 
@@ -291,3 +292,183 @@ def test_rejects_unsupported_time_grain(app) -> None:
         with pytest.raises(AssertionError):
             api._execute_and_respond(resolved, payload)
     assert "Unsupported time_grain" in m.call_args.kwargs["message"]
+
+
+@pytest.mark.parametrize("budget", [100, None, 0])
+@pytest.mark.parametrize("datasource_type", ["table", "query"])
+def test_column_values_cache_key_tracks_fetch_memory_budget(
+    mocker: MockerFixture,
+    app_context: None,
+    budget: int | None,
+    datasource_type: str,
+) -> None:
+    """Column-value suggestions must not reuse rows capped by another budget."""
+    from unittest.mock import PropertyMock
+
+    from flask import current_app
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.datasource.api import _column_values_cache_key
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
+
+    database = Database(id=1, database_name="test_db", sqlalchemy_uri="sqlite://")
+    datasource = (
+        SqlaTable(id=1, table_name="t", database=database)
+        if datasource_type == "table"
+        else Query(id=1, database=database, sql="SELECT * FROM t")
+    )
+    mocker.patch.object(
+        type(database),
+        "db_engine_spec",
+        new_callable=PropertyMock,
+        return_value=BigQueryEngineSpec,
+    )
+    mocker.patch(
+        "superset.datasource.api.security_manager.get_rls_cache_key", return_value=[]
+    )
+    mocker.patch.dict(current_app.config, {"BQ_FETCH_MAX_MB": 200})
+    query = {"col": "n", "limit": 100000}
+    capped_key = _column_values_cache_key(datasource, query)
+    current_app.config["BQ_FETCH_MAX_MB"] = budget
+    assert _column_values_cache_key(datasource, query) != capped_key
+
+
+@pytest.mark.parametrize("datasource_type", ["table", "query"])
+@pytest.mark.parametrize("oauth_enabled", [False, True])
+@pytest.mark.parametrize("impersonate_user", [False, True])
+def test_column_values_cache_key_tracks_oauth_identity(
+    mocker: MockerFixture,
+    datasource_type: str,
+    oauth_enabled: bool,
+    impersonate_user: bool,
+) -> None:
+    """Only impersonating OAuth callers require separate column-value entries."""
+    from types import SimpleNamespace
+
+    from flask import g
+
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.datasource.api import (
+        _column_values_cache_key,
+        get_cached_column_values,
+    )
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
+
+    database = Database(
+        id=1,
+        database_name="test_db",
+        sqlalchemy_uri="sqlite://",
+        impersonate_user=impersonate_user,
+    )
+    datasource = (
+        SqlaTable(id=1, table_name="t", database=database)
+        if datasource_type == "table"
+        else Query(id=1, database=database, sql="SELECT * FROM t")
+    )
+    mocker.patch.object(database, "is_oauth2_enabled", return_value=oauth_enabled)
+    mocker.patch(
+        "superset.utils.cache_keys.feature_flag_manager.is_feature_enabled",
+        return_value=False,
+    )
+    mocker.patch(
+        "superset.datasource.api.security_manager.get_rls_cache_key", return_value=[]
+    )
+    mocker.patch.object(datasource, "get_inner_rls_cache_key", return_value=[])
+    query = {"col": "region", "limit": 100, "q": None}
+    mocker.patch.object(
+        g._get_current_object(), "user", SimpleNamespace(id=101), create=True
+    )
+    first = _column_values_cache_key(datasource, query)
+    assert _column_values_cache_key(datasource, dict(query)) == first
+    g.user = SimpleNamespace(id=102)
+    second = _column_values_cache_key(datasource, query)
+    assert (second != first) is (oauth_enabled and impersonate_user)
+    assert _column_values_cache_key(datasource, dict(query)) == second
+    assert _column_values_cache_key(datasource, {**query, "q": "west"}) != second
+
+    cache: dict[str, list[str]] = {}
+    mocker.patch("superset.datasource.api.cache_manager.data_cache.get", cache.get)
+    mocker.patch(
+        "superset.datasource.api.cache_manager.data_cache.set",
+        side_effect=lambda key, value, **kwargs: cache.update({key: value}),
+    )
+    values = mocker.patch.object(datasource, "values_for_column", return_value=["west"])
+    hits: list[bool] = []
+    for user_id in (101, 102, 103):
+        g.user = SimpleNamespace(id=user_id)
+        payload, hit = get_cached_column_values(
+            datasource,
+            column_name="region",
+            limit=100,
+            denormalize_column=False,
+        )
+        assert payload == ["west"]
+        hits.append(hit)
+    expected_entries = 3 if oauth_enabled and impersonate_user else 1
+    assert len(cache) == expected_entries
+    assert values.call_count == expected_entries
+    assert hits == ([False] * 3 if expected_entries == 3 else [False, True, True])
+
+
+def _run_query_endpoint(app, can_view_query: bool) -> dict[str, Any]:
+    """Run ``_run`` against a stubbed query-context payload and decode it."""
+    from unittest.mock import MagicMock, patch
+
+    from flask import Response
+
+    from superset.datasource.api import DatasourceRestApi
+    from superset.utils import json
+
+    resolved = MagicMock()
+    resolved.explorable.id = 1
+    resolved.explorable.type = "table"
+    payload: dict[str, Any] = {
+        "result_format": ChartDataResultFormat.JSON,
+        "use_cache": True,
+        "force": False,
+        "cache_timeout": None,
+    }
+    result = {"queries": [{"data": [{"a": 1}], "query": "SELECT a FROM t"}]}
+
+    api = DatasourceRestApi()
+    with (
+        app.test_request_context("/api/v1/datasource/table/1/query"),
+        patch(
+            "superset.datasource.api.execute_tabular_query",
+            return_value=result,
+        ),
+        patch(
+            "superset.datasource.api.security_manager.is_guest_user",
+            return_value=False,
+        ),
+        patch(
+            "superset.datasource.api.security_manager.can_access",
+            return_value=can_view_query,
+        ) as can_access,
+    ):
+        response = api._run(resolved, payload, {})
+
+    assert isinstance(response, Response)
+    assert response.status_code == 200
+    can_access.assert_any_call("can_view_query", "Dashboard")
+    return json.loads(response.get_data(as_text=True))["result"][0]
+
+
+def test_query_endpoint_keeps_sql_with_can_view_query(app) -> None:
+    """A role with "can view query on Dashboard" receives the generated SQL."""
+    query = _run_query_endpoint(app, can_view_query=True)
+
+    assert query["query"] == "SELECT a FROM t"
+    assert query["data"] == [{"a": 1}]
+
+
+def test_query_endpoint_drops_sql_without_can_view_query(app) -> None:
+    """A role without "can view query on Dashboard" receives the data but not
+    the generated SQL, as on ``/api/v1/chart/data``."""
+    query = _run_query_endpoint(app, can_view_query=False)
+
+    assert "query" not in query
+    assert query["data"] == [{"a": 1}]

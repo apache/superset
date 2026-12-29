@@ -28,7 +28,11 @@ from fastmcp.server.transforms.search import BM25SearchTransform, RegexSearchTra
 from fastmcp.tools import Tool
 from flask import Flask, g
 
-from superset.mcp_service.auth import CLASS_PERMISSION_ATTR, METHOD_PERMISSION_ATTR
+from superset.mcp_service.auth import (
+    _setup_user_context,
+    CLASS_PERMISSION_ATTR,
+    METHOD_PERMISSION_ATTR,
+)
 from superset.mcp_service.mcp_config import MCP_TOOL_SEARCH_CONFIG
 from superset.mcp_service.privacy import requires_data_model_metadata_access
 from superset.mcp_service.server import (
@@ -717,18 +721,26 @@ def test_tool_search_permission_filter_hides_protected_tools_without_user() -> N
     setattr(protected_tool, METHOD_PERMISSION_ATTR, "get_drill_info")
 
     protected = SimpleNamespace(fn=protected_tool)
+    auth_only = SimpleNamespace(fn=lambda: None)
+    auth_only.fn._mcp_auth_protected = True
     public = SimpleNamespace(fn=lambda: None)
 
     with app.app_context():
-        result = _filter_tools_by_current_user_permission([protected, public])
+        result = _filter_tools_by_current_user_permission(
+            [protected, auth_only, public]
+        )
 
     assert result == [public]
 
 
-def test_tool_search_permission_filter_denies_all_on_invalid_credentials() -> None:
-    """Invalid credentials (PermissionError) deny all tools, including public ones."""
+@pytest.mark.parametrize("error", [None, PermissionError("Invalid API key")])
+@pytest.mark.parametrize("rbac_enabled", [True, False])
+def test_tool_search_permission_filter_denies_all_on_unresolved_user(
+    error: PermissionError | None, rbac_enabled: bool
+) -> None:
+    """An unresolved user or rejected credentials hide even public tools."""
     app = Flask(__name__)
-    app.config["MCP_RBAC_ENABLED"] = True
+    app.config["MCP_RBAC_ENABLED"] = rbac_enabled
 
     def protected_tool():
         pass
@@ -742,11 +754,98 @@ def test_tool_search_permission_filter_denies_all_on_invalid_credentials() -> No
     with app.app_context():
         with patch(
             "superset.mcp_service.auth.get_user_from_request",
-            side_effect=PermissionError("Invalid API key"),
+            return_value=None,
+            side_effect=error,
         ):
             result = _filter_tools_by_current_user_permission([protected, public])
 
     assert result == []
+
+
+@pytest.mark.parametrize(
+    ("source", "error"),
+    [
+        ("_resolve_user_from_jwt_context", ValueError("Rejected JWT")),
+        ("_resolve_user_from_api_key", PermissionError("Invalid API key")),
+    ],
+)
+def test_tool_search_permission_filter_ignores_middleware_user_on_rejected_token(
+    source: str, error: Exception
+) -> None:
+    """A rejected token denies search even when external middleware set g.user.
+
+    Tool calls resolve the user from the presented token before falling back to
+    ``g.user``, so a rejected token is denied there. Search must apply the same
+    resolution instead of listing the middleware user's tools.
+    """
+    app = Flask(__name__)
+    app.config["MCP_RBAC_ENABLED"] = True
+
+    def protected_tool():
+        pass
+
+    setattr(protected_tool, CLASS_PERMISSION_ATTR, "Dataset")
+    setattr(protected_tool, METHOD_PERMISSION_ATTR, "read")
+
+    protected = SimpleNamespace(fn=protected_tool)
+    public = SimpleNamespace(fn=lambda: None)
+
+    with app.test_request_context():
+        g.user = SimpleNamespace(username="middleware_admin")
+        with (
+            patch(
+                "superset.mcp_service.auth._resolve_user_from_jwt_context",
+                return_value=None,
+            ),
+            patch(f"superset.mcp_service.auth.{source}", side_effect=error),
+            patch(
+                "superset.mcp_service.auth.security_manager", new_callable=Mock
+            ) as security_manager,
+        ):
+            security_manager.can_access.return_value = True
+            result = _filter_tools_by_current_user_permission([protected, public])
+            g.user = SimpleNamespace(username="middleware_admin")
+            # The tool-call path denies the same request.
+            with pytest.raises(type(error)):
+                _setup_user_context()
+
+    assert result == []
+
+
+def test_tool_search_permission_filter_uses_middleware_user_without_token() -> None:
+    """With no token presented, search falls back to the middleware's g.user."""
+    app = Flask(__name__)
+    app.config["MCP_RBAC_ENABLED"] = True
+
+    def protected_tool():
+        pass
+
+    setattr(protected_tool, CLASS_PERMISSION_ATTR, "Dataset")
+    setattr(protected_tool, METHOD_PERMISSION_ATTR, "read")
+
+    protected = SimpleNamespace(fn=protected_tool)
+
+    with app.test_request_context():
+        middleware_user = SimpleNamespace(username="middleware_viewer")
+        g.user = middleware_user
+        with (
+            patch(
+                "superset.mcp_service.auth._resolve_user_from_jwt_context",
+                return_value=None,
+            ),
+            patch(
+                "superset.mcp_service.auth._resolve_user_from_api_key",
+                return_value=None,
+            ),
+            patch(
+                "superset.mcp_service.auth.security_manager", new_callable=Mock
+            ) as security_manager,
+        ):
+            security_manager.can_access.return_value = True
+            result = _filter_tools_by_current_user_permission([protected])
+            assert g.user is middleware_user
+
+    assert result == [protected]
 
 
 def test_tool_search_filter_hides_metadata_tools_without_access() -> None:
@@ -1115,6 +1214,31 @@ def test_search_tool_query_is_optional_in_schema() -> None:
     query_schema = params["properties"]["query"]
     assert query_schema["type"] == "string"
     assert "anyOf" not in query_schema
+
+
+@pytest.mark.parametrize("strategy", ["bm25", "regex"])
+@pytest.mark.parametrize("query", [None, "generate_chart"])
+@pytest.mark.parametrize(
+    "failure_point",
+    ["run_in_metadata_thread", "_filter_tools_by_current_user_permission"],
+)
+def test_search_hides_tools_when_visibility_filter_fails(
+    strategy: str, query: str | None, failure_point: str
+) -> None:
+    server = MagicMock()
+    _apply_tool_search_transform(server, {"strategy": strategy})
+    transform = server.add_transform.call_args.args[0]
+    tool = Tool.from_function(lambda: None, name="generate_chart")
+    with (
+        patch.object(transform, "get_tool_catalog", AsyncMock(return_value=[tool])),
+        patch(
+            f"superset.mcp_service.server.{failure_point}",
+            side_effect=RuntimeError("metadata lookup failed"),
+        ),
+    ):
+        result = asyncio.run(transform._make_search_tool().fn(query=query, ctx=None))
+
+    assert result == []
 
 
 def test_search_tool_with_no_query_returns_all_visible_tools() -> None:

@@ -17,7 +17,6 @@
 import logging
 from datetime import datetime
 from typing import Any, cast, Optional
-from urllib import parse
 
 from flask import current_app as app, request, Response
 from flask_appbuilder import permission_name
@@ -67,10 +66,11 @@ from superset.sqllab.sql_json_executer import (
     SynchronousSqlJsonExecutor,
 )
 from superset.sqllab.sqllab_execution_context import SqlJsonExecutionContext
-from superset.sqllab.utils import bootstrap_sqllab_data
+from superset.sqllab.utils import bootstrap_sqllab_data, render_and_authorize_sql
 from superset.sqllab.validators import CanAccessQueryValidatorImpl
 from superset.superset_typing import FlaskResponse
 from superset.utils import core as utils, json
+from superset.utils.download_reason import check_download_reason
 from superset.views.base import CsvResponse, generate_download_headers, json_success
 from superset.views.base_api import BaseSupersetApi, requires_json, statsd_metrics
 
@@ -266,19 +266,15 @@ class SqlLabRestApi(BaseSupersetApi):
                                 )
                                 template_params = None
                             if template_params:
-                                # Check access before rendering the Jinja
-                                # template (mirrors the SQL Lab execute path).
-                                security_manager.raise_for_access(
-                                    database=database,
-                                    sql=sql,
-                                    template_params=template_params,
-                                    force_dataset_match=True,
-                                )
-                                template_processor = get_template_processor(
-                                    database=database
-                                )
-                                sql = template_processor.process_template(
-                                    sql, **template_params
+                                # Render once and check access on the
+                                # rendered text (mirrors the SQL Lab execute
+                                # path), then format that same text.
+                                sql = render_and_authorize_sql(
+                                    database,
+                                    sql,
+                                    template_params,
+                                    catalog=None,
+                                    schema=None,
                                 )
                         except json.JSONDecodeError:
                             logger.warning(
@@ -318,6 +314,14 @@ class SqlLabRestApi(BaseSupersetApi):
               type: integer
             name: client_id
             description: The SQL query result identifier
+          - in: query
+            name: download_reason
+            description: >-
+              Why the data is being downloaded. Required when the
+              REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the
+              event log.
+            schema:
+              type: string
           responses:
             200:
               description: SQL query results
@@ -340,13 +344,13 @@ class SqlLabRestApi(BaseSupersetApi):
             "GRANULAR_EXPORT_CONTROLS"
         ) and not security_manager.can_access("can_export_data", "Superset"):
             return self.response_403()
+        check_download_reason()  # 400 via the SupersetErrorException handler
         result = SqlResultExportCommand(client_id=client_id).run()
 
         query, data, row_count = result["query"], result["data"], result["count"]
 
-        quoted_csv_name = parse.quote(query.name)
         response = CsvResponse(
-            data, headers=generate_download_headers("csv", quoted_csv_name)
+            data, headers=generate_download_headers("csv", query.name)
         )
         event_info = {
             "event_type": "data_export",
@@ -366,7 +370,7 @@ class SqlLabRestApi(BaseSupersetApi):
 
     @expose("/export_streaming/", methods=("POST",))
     @protect()
-    @permission_name("read")
+    @permission_name("export_csv")
     @statsd_metrics
     @event_logger.log_this_with_context(
         action=lambda self, *args, **kwargs: (
@@ -379,6 +383,15 @@ class SqlLabRestApi(BaseSupersetApi):
         ---
         post:
           summary: Export SQL query results to CSV with streaming
+          parameters:
+          - in: query
+            name: download_reason
+            description: >-
+              Why the data is being downloaded. Required when the
+              REQUIRE_DOWNLOAD_REASON setting is enabled; recorded in the
+              event log.
+            schema:
+              type: string
           requestBody:
             description: Export parameters
             required: true
@@ -418,6 +431,7 @@ class SqlLabRestApi(BaseSupersetApi):
             "GRANULAR_EXPORT_CONTROLS"
         ) and not security_manager.can_access("can_export_data", "Superset"):
             return self.response_403()
+        check_download_reason()  # 400 via the SupersetErrorException handler
         # Extract parameters from form data
         client_id = request.form.get("client_id")
         filename = request.form.get("filename")
@@ -445,7 +459,9 @@ class SqlLabRestApi(BaseSupersetApi):
         # TODO: Make chunk size configurable via SUPERSET_CONFIG
         chunk_size = 1024
         command = StreamingSqlResultExportCommand(client_id, chunk_size)
-        command.validate()
+        # run() loads and authorizes the query before returning, so a missing
+        # or inaccessible query fails here, before any response is built.
+        csv_generator_callable = command.run()
 
         if filename:
             # Sanitize the user-supplied filename before it is used in the
@@ -458,9 +474,6 @@ class SqlLabRestApi(BaseSupersetApi):
         if not filename:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             filename = secure_filename(f"sqllab_{client_id}_{timestamp}.csv")
-
-        # Get the callable that returns the generator
-        csv_generator_callable = command.run()
 
         # Get encoding from config
         encoding = app.config.get("CSV_EXPORT", {}).get("encoding", "utf-8")

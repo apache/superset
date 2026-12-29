@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { act, render, screen, waitFor } from 'spec/helpers/testing-library';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from 'spec/helpers/testing-library';
 import RestoreConfirmModal from './RestoreConfirmModal';
 import { fetchDashboardRestoreRemovalCount } from './api';
 
@@ -65,6 +72,26 @@ test('does not request dashboard membership for a chart restore', () => {
   render(<RestoreConfirmModal {...props} entityType="chart" />);
   expect(fetchCount).not.toHaveBeenCalled();
   expect(screen.queryByText(/Restoring will remove/)).not.toBeInTheDocument();
+});
+
+test('handles Escape inside the dialog before it reaches page shortcuts', () => {
+  const pageKeyDown = jest.fn();
+  window.addEventListener('keydown', pageKeyDown);
+  try {
+    render(<RestoreConfirmModal {...props} entityType="chart" />);
+    const dialog = screen.getByRole('dialog', {
+      name: 'Restore this version?',
+    });
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    cancel.focus();
+    fireEvent.keyDown(cancel, { key: 'Escape' });
+
+    expect(props.onCancel).toHaveBeenCalledTimes(1);
+    expect(props.onConfirm).not.toHaveBeenCalled();
+    expect(pageKeyDown).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('keydown', pageKeyDown);
+  }
 });
 
 test('waits for the count before enabling confirmation', async () => {

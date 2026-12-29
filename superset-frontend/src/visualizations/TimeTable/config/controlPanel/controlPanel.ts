@@ -17,7 +17,7 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { validateNonEmpty } from '@superset-ui/core';
+import { ensureIsArray, validateNonEmpty } from '@superset-ui/core';
 import {
   ControlPanelConfig,
   getStandardizedControls,
@@ -44,6 +44,27 @@ export const controlPanel: ControlPanelConfig = {
               renderTrigger: true,
               validators: [validateNonEmpty],
               controlName: 'TimeSeriesColumnControl',
+            },
+          },
+        ],
+        [
+          {
+            // Display-only, under its own name rather than the shared
+            // `order_desc`: saved charts without `order_desc` query ascending
+            // (see buildQuery), and exposing that control would fill in its
+            // `true` default and flip their query order.
+            name: 'sort_desc',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Sort descending'),
+              default: true,
+              renderTrigger: true,
+              // The default sort only applies when grouping by a column.
+              visibility: ({ controls }) =>
+                ensureIsArray(controls?.groupby?.value).length > 0,
+              description: t(
+                'When grouping by a column, sort the rows by the first time series column, descending (otherwise ascending), when the table first loads.',
+              ),
             },
           },
         ],

@@ -134,7 +134,7 @@ test.each([1, 2, 3])(
       ),
     ).toBe(true);
     expect(fetchData).toHaveBeenCalledTimes(2);
-    const rowQuery = fetchData.mock.calls[1][0].buildQuery(form).queries[0];
+    const [rowQuery] = fetchData.mock.calls[1][0].buildQuery(form).queries;
     expect(rowQuery.row_limit).toBe(combinations.length);
   },
 );

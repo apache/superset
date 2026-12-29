@@ -544,7 +544,8 @@ class TestTreeTableGuestChartData(SupersetTestCase):
                     shown = [
                         row for row in rows_result["data"] if row["state"] == state
                     ]
-                    assert len(shown) == min(total, 100)
+                    # The generated birth_names names can repeat in a state.
+                    assert len({row["name"] for row in shown}) == min(total, 100)
 
     @with_feature_flags(EMBEDDED_SUPERSET=True)
     def test_guest_children_load_more_and_sorted_batch(self) -> None:
@@ -686,7 +687,7 @@ class TestTreeTableGuestChartData(SupersetTestCase):
                     for row in rows_result["data"]
                     if row["state"] == state and row["gender"] == gender
                 ]
-                assert len(shown) == min(total, 100)
+                assert len({row["name"] for row in shown}) == min(total, 100)
 
     @with_feature_flags(EMBEDDED_SUPERSET=True)
     def test_guest_children_keep_rls_with_cleared_sql_filters(self) -> None:
@@ -701,7 +702,7 @@ class TestTreeTableGuestChartData(SupersetTestCase):
                         "id": str(self.embedded.uuid),
                     }
                 ],
-                [{"dataset": self.table.id, "clause": "gender = 'boy'"}],
+                [{"dataset": str(self.table.id), "clause": "gender = 'boy'"}],
             )
         for stored_sql in (False, True):
             params = json.loads(self.chart_c.params)
@@ -838,7 +839,7 @@ class TestTreeTableGuestChartData(SupersetTestCase):
                         "id": str(self.embedded.uuid),
                     }
                 ],
-                [{"dataset": self.table.id, "clause": "gender = 'boy'"}],
+                [{"dataset": str(self.table.id), "clause": "gender = 'boy'"}],
             )
         role = security_manager.find_role(self.app.config["GUEST_ROLE_NAME"])
         can_csv = security_manager.find_permission_view_menu("can_csv", "Superset")

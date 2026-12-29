@@ -32,7 +32,12 @@ from superset.commands.tag.exceptions import (
     TaggedObjectNotFoundError,
     TagInvalidError,
 )
-from superset.commands.tag.utils import to_object_model, to_object_type
+from superset.commands.tag.utils import (
+    current_user_can_change_tag_details,
+    is_missing_object,
+    to_object_model,
+    to_object_type,
+)
 from superset.daos.tag import TagDAO
 from superset.exceptions import SupersetParseError, SupersetSecurityException
 from superset.tags.models import ObjectType, TagType
@@ -103,7 +108,19 @@ class DeleteTaggedObjectCommand(DeleteMixin, BaseCommand):
         # Skip base filter so we can distinguish "not found" from "no access"
         target_object = to_object_model(object_type, object_id, skip_base_filter=True)
         if not target_object:
-            # Allow operation on stale references; no object to authorize against
+            if is_missing_object(object_type, object_id):
+                # No object, not even an archived one, has this id, so the row
+                # is stale. Allow removing it, so an object created later with
+                # this id does not inherit the tag.
+                return
+            # The object is archived, so the access check cannot run on it.
+            # Refuse rather than skip the check, so a tag cannot be removed
+            # from an object the user may not access.
+            exceptions.append(
+                TaggedObjectDeleteFailedError(
+                    f"Could not find {object_type} {object_id}"
+                )
+            )
             return
 
         try:
@@ -189,10 +206,7 @@ class DeleteTagsCommand(DeleteMixin, BaseCommand):
             # org-wide, so existence is not enough: require the user to be an
             # admin or the tag's creator (the single-association route
             # enforces per-object access in DeleteTaggedObjectCommand).
-            if not (
-                security_manager.is_admin()
-                or (tag.created_by and tag.created_by == security_manager.current_user)
-            ):
+            if not current_user_can_change_tag_details(tag):
                 exceptions.append(
                     TagDeleteForbiddenValidationError(
                         f"Access denied to tag {tag_name}"

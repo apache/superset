@@ -27,7 +27,7 @@ from superset.commands.dataset.exceptions import DatasetNotFoundError
 def test_export_maps_inaccessible_dataset_to_not_found(
     mocker: MockerFixture, client: Any, full_api_access: None
 ) -> None:
-    """sc-123442: a chart whose dataset the caller cannot access returns the
+    """A chart whose dataset the caller cannot access returns the
     dataset export's bounded 404 instead of a 500, without naming the dataset."""
 
     def run() -> Iterator[tuple[str, Callable[[], str]]]:

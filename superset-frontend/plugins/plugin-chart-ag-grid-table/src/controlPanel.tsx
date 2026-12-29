@@ -41,24 +41,32 @@ import {
   isPercentMetric,
   isServerPaginationUnsupported,
   hasMatchingDatasourceMetadata,
+  isTimeComparisonWithPercentMetrics,
   ConditionalFormattingConfig,
   ObjectFormattingEnum,
   ColorSchemeEnum,
   getHeaderGroupsControlProps,
   getTimeComparisonColumnKeys,
   getKnownColumnConfigKeys,
+  semanticViewOrderByProps,
 } from '@superset-ui/chart-controls';
 import { t } from '@apache-superset/core/translation';
 import {
+  ComparisonType,
+  DatasourceType,
   ensureIsArray,
   isAdhocColumn,
   isPhysicalColumn,
   validateInteger,
   QueryFormColumn,
+  QueryFormData,
+  QueryFormMetric,
   QueryMode,
+  QueryObject,
   SMART_DATE_ID,
   validateMaxValue,
   validateServerPagination,
+  VizType,
   withLabel,
   FeatureFlag,
   isFeatureEnabled,
@@ -200,7 +208,52 @@ const allColumnsControl: typeof sharedControls.groupby = {
   }),
   visibility: isRawMode,
   resetOnHide: false,
+  rerender: ['order_by_cols'],
 };
+
+/**
+ * "Row limit" percentages on a server-paginated chart are shares of every row
+ * within the row limit. The backend refuses the combinations it can't compute;
+ * Explore can only see time comparison, so the other cases (some data sources
+ * and databases) get a general note.
+ */
+function getPercentMetricsWarning(
+  controls: ControlStateMapping,
+  formData: QueryFormData,
+): string | undefined {
+  if (
+    !controls?.server_pagination?.value ||
+    (controls.percent_metric_calculation?.value || 'row_limit') !==
+      'row_limit' ||
+    ensureIsArray(controls.percent_metrics?.value).length === 0
+  ) {
+    return undefined;
+  }
+  // As buildQuery decides: regular and percent metrics are both compared.
+  if (
+    isTimeComparisonWithPercentMetrics(
+      {
+        // form_data only satisfies the type; the controls below decide.
+        ...formData,
+        comparison_type: controls.comparison_type?.value as
+          | ComparisonType
+          | undefined,
+        time_compare: controls.time_compare?.value as
+          | QueryFormData['time_compare']
+          | undefined,
+      },
+      { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
+      ensureIsArray(controls.percent_metrics?.value) as QueryFormMetric[],
+    )
+  ) {
+    return t(
+      'With server pagination, "Row limit" percentages can\'t be combined with time comparison, so this chart will show an error. Turn off time comparison or server pagination, or calculate percentages over all records.',
+    );
+  }
+  return t(
+    "With server pagination, percentages are calculated over all rows within the row limit, not just the current page. Some data sources and databases can't compute this, and the chart will then show an error.",
+  );
+}
 
 const percentMetricsControl: typeof sharedControls.metrics = {
   ...sharedControls.metrics,
@@ -212,7 +265,10 @@ const percentMetricsControl: typeof sharedControls.metrics = {
   ),
   visibility: isAggMode,
   resetOnHide: false,
-  mapStateToProps: ({ datasource, controls }, controlState) => ({
+  // The warning reads other controls, so recompute at render from the current
+  // controls rather than track each one as a dependency.
+  shouldMapStateToProps: () => true,
+  mapStateToProps: ({ datasource, controls, form_data }, controlState) => ({
     columns: datasource?.columns || [],
     savedMetrics: defineSavedMetrics(datasource),
     datasource,
@@ -223,6 +279,7 @@ const percentMetricsControl: typeof sharedControls.metrics = {
       controls.metrics?.value,
       controlState?.value,
     ]),
+    warning: getPercentMetricsWarning(controls, form_data),
   }),
   rerender: ['groupby', 'metrics'],
   default: [],
@@ -285,7 +342,11 @@ const config: ControlPanelConfig = {
                   originalMapStateToProps?.(state, controlState) ?? {};
                 newState.externalValidationErrors = validateAggControlValues(
                   controls,
-                  [controls.metrics?.value, controlState.value],
+                  [
+                    controls.metrics?.value,
+                    controls.percent_metrics?.value,
+                    controlState.value,
+                  ],
                 );
 
                 return newState;
@@ -368,10 +429,11 @@ const config: ControlPanelConfig = {
                 datasource,
                 externalValidationErrors: validateAggControlValues(controls, [
                   controls.groupby?.value,
+                  controls.percent_metrics?.value,
                   controlState.value,
                 ]),
               }),
-              rerender: ['groupby'],
+              rerender: ['groupby', 'percent_metrics'],
             },
           },
           {
@@ -402,11 +464,23 @@ const config: ControlPanelConfig = {
               description: t('Order results by selected columns'),
               multi: true,
               default: [],
-              mapStateToProps: ({ datasource }) => ({
-                choices: datasource?.hasOwnProperty('order_by_choices')
-                  ? (datasource as Dataset)?.order_by_choices
-                  : datasource?.columns || [],
-              }),
+              mapStateToProps: ({ datasource, controls }) => {
+                if (datasource?.type === DatasourceType.SemanticView) {
+                  return semanticViewOrderByProps(
+                    controls,
+                    VizType.TableAgGrid,
+                  );
+                }
+                return {
+                  choices: datasource?.hasOwnProperty('order_by_choices')
+                    ? (datasource as Dataset)?.order_by_choices
+                    : datasource?.columns || [],
+                };
+              },
+              // Recompute the choices at render: restoring this chart from
+              // browser history builds its controls in one pass, against the
+              // previous chart's controls.
+              shouldMapStateToProps: () => true,
               visibility: isRawMode,
               resetOnHide: false,
             },
@@ -762,6 +836,8 @@ const config: ControlPanelConfig = {
             name: 'column_config',
             config: {
               type: 'ColumnConfigControl',
+              // cell links are only rendered by the Table chart
+              excludedConfigKeys: ['urlTemplate'],
               label: t('Customize columns'),
               description: t('Further customize how to display each column'),
               width: 400,
@@ -951,9 +1027,7 @@ const config: ControlPanelConfig = {
               type: 'ConditionalFormattingControl',
               renderTrigger: true,
               label: t('Custom conditional formatting'),
-              description: t(
-                'Apply conditional color formatting to numeric columns',
-              ),
+              description: t('Apply conditional color formatting to columns'),
               shouldMapStateToProps() {
                 return true;
               },
@@ -1004,10 +1078,28 @@ const config: ControlPanelConfig = {
                     },
                   );
                 }
-                const { colnames, coltypes } =
+                const { colnames: queryColnames, coltypes: queryColtypes } =
                   chart?.queriesResponse?.[0] ?? {};
-                const hasColumns =
-                  Array.isArray(colnames) && Array.isArray(coltypes);
+                const hasQueryColumns =
+                  Array.isArray(queryColnames) &&
+                  Array.isArray(queryColtypes) &&
+                  queryColnames.length > 0;
+                // Fall back to the dataset's columns when the query hasn't
+                // returned any (not run yet, failed, or came back empty), so
+                // the column picker isn't left blank.
+                const datasourceColumns = ensureIsArray(
+                  (explore?.datasource as Dataset)?.columns,
+                );
+                const colnames: string[] = hasQueryColumns
+                  ? queryColnames
+                  : datasourceColumns.map((col: ColumnMeta) => col.column_name);
+                const coltypes: GenericDataType[] = hasQueryColumns
+                  ? queryColtypes
+                  : datasourceColumns.map(
+                      (col: ColumnMeta) =>
+                        col.type_generic ?? GenericDataType.String,
+                    );
+                const hasColumns = colnames.length > 0;
                 const allColumns = hasColumns
                   ? [
                       {
@@ -1024,29 +1116,37 @@ const config: ControlPanelConfig = {
                       })),
                     ]
                   : [];
-                const numericColumns = hasColumns
+                // Paired with its dataType by original index before
+                // filtering, so a column's type stays correct even when
+                // colnames has duplicates (filtering first and re-deriving
+                // the type afterwards, by value or by post-filter index,
+                // both break on a duplicate colname). String/Boolean columns
+                // are excluded during time comparison: the synthetic
+                // Main/#/△/% columns processComparisonColumns() generates
+                // below don't carry a categorical dataType of their own.
+                const eligibleColumns = hasColumns
                   ? colnames
-                      .filter(
-                        (colname: string, index: number) =>
-                          coltypes[index] === GenericDataType.Numeric,
-                      )
-                      .map((colname: string) => ({
+                      .map((colname: string, index: number) => ({
                         value: colname,
                         label: Array.isArray(verboseMap)
                           ? colname
                           : (verboseMap?.[colname] ?? colname),
-                        // Every entry here already passed the Numeric filter
-                        // above, so the type is always Numeric — no need to
-                        // re-look it up (which breaks on duplicate colnames).
-                        dataType: GenericDataType.Numeric,
+                        dataType: coltypes[index],
                       }))
+                      .filter(
+                        col =>
+                          col.dataType === GenericDataType.Numeric ||
+                          (!hasTimeComparison &&
+                            (col.dataType === GenericDataType.String ||
+                              col.dataType === GenericDataType.Boolean)),
+                      )
                   : [];
                 const columnOptions = hasTimeComparison
                   ? processComparisonColumns(
-                      numericColumns || [],
+                      eligibleColumns || [],
                       ensureIsArray(timeCompareValue)[0]?.toString() || '',
                     )
-                  : numericColumns;
+                  : eligibleColumns;
 
                 return {
                   removeIrrelevantConditions: chartStatus === 'success',
@@ -1057,6 +1157,7 @@ const config: ControlPanelConfig = {
                   serverPagination: Boolean(
                     explore?.controls?.server_pagination?.value,
                   ),
+                  allowAdditionalCondition: true,
                 };
               },
             },

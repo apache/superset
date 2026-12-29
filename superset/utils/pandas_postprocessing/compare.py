@@ -73,7 +73,8 @@ def compare(  # pylint: disable=too-many-arguments
                 context.traps[DivisionByZero] = False
                 context.traps[InvalidOperation] = False
                 if compare_type == PandasPostprocessingCompare.PCT:
-                    diff_df = ((s_df - c_df) / c_df).astype(float).round(precision)
+                    base = c_df.map(abs, na_action="ignore")
+                    diff_df = ((s_df - c_df) / base).astype(float).round(precision)
                 else:
                     # compare_type == "ratio"
                     diff_df = (s_df / c_df).astype(float).round(precision)

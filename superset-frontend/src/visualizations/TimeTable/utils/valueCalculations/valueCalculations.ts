@@ -71,6 +71,15 @@ export function calculateTimeValue(
   if (typeof laggedValue === 'number' && typeof recent === 'number') {
     if (column.comparisonType === 'diff')
       return { value: recent - laggedValue };
+
+    if (
+      (column.comparisonType === 'perc' ||
+        column.comparisonType === 'perc_change') &&
+      laggedValue === 0
+    ) {
+      return { value: null };
+    }
+
     if (column.comparisonType === 'perc')
       return { value: recent / laggedValue };
     if (column.comparisonType === 'perc_change')
@@ -95,7 +104,7 @@ export function calculateContribution(
   if (typeof recent !== 'number' || reversedEntries.length === 0)
     return { value: null };
 
-  const firstEntry = reversedEntries[0];
+  const [firstEntry] = reversedEntries;
   let total = 0;
 
   Object.keys(firstEntry).forEach(k => {

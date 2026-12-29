@@ -18,6 +18,7 @@
  */
 import {
   BinaryQueryObjectFilterClause,
+  convertFilter,
   TimeGranularity,
 } from '@superset-ui/core';
 import { simpleFilterToAdhoc } from './simpleFilterToAdhoc';
@@ -42,6 +43,43 @@ test('Drill by retains the temporal bucket grain through adhoc form data', () =>
     adhoc_filters: [adhoc],
   }).queries;
   expect(query.filters).toEqual([bucket]);
+});
+
+test('Drill by keeps the grain on an adhoc temporal column', () => {
+  const column = {
+    sqlExpression: 'CAST(order_date AS TIMESTAMP)',
+    label: 'order_date',
+    expressionType: 'SQL' as const,
+    columnType: 'BASE_AXIS' as const,
+    timeGrain: TimeGranularity.MONTH,
+  };
+  const bucket: BinaryQueryObjectFilterClause = {
+    col: column,
+    op: '==',
+    val: '2021-01-01T00:00:00',
+    grain: TimeGranularity.MONTH,
+  };
+  const adhoc = simpleFilterToAdhoc(bucket);
+  expect(adhoc.expressionType).toBe('SIMPLE');
+  expect(adhoc.timeGrain).toBe(TimeGranularity.MONTH);
+  expect('sqlExpression' in adhoc).toBe(false);
+  if (adhoc.expressionType !== 'SIMPLE') {
+    throw new Error('expected a simple filter');
+  }
+  expect(convertFilter(adhoc)).toEqual(bucket);
+});
+
+test('Drill by keeps an empty adhoc breakdown as a real SQL literal', () => {
+  const column = {
+    sqlExpression: "COALESCE(name, '')",
+    label: 'name',
+    expressionType: 'SQL' as const,
+  };
+  expect(simpleFilterToAdhoc({ col: column, op: '==', val: '' })).toEqual({
+    expressionType: 'SQL',
+    clause: 'WHERE',
+    sqlExpression: "(COALESCE(name, '')) = ''",
+  });
 });
 
 const adhocColumn = {
@@ -131,4 +169,47 @@ test('numeric custom SQL drill filters keep stringified years bare', () => {
     expressionType: 'SQL',
     sqlExpression: '(EXTRACT(YEAR FROM order_date)) IN (2024)',
   });
+});
+
+test.each(['US', '2024', '', 0, null])(
+  'an adhoc column stays the subject of a simple filter when asked to, with the raw comparator %p',
+  val => {
+    const adhoc = simpleFilterToAdhoc(
+      { col: adhocColumn, op: '==', val },
+      undefined,
+      { keepAdhocColumn: true },
+    );
+    expect(adhoc).toEqual({
+      expressionType: 'SIMPLE',
+      clause: 'WHERE',
+      subject: adhocColumn,
+      operator: '==',
+      operatorId: 'EQUALS',
+      comparator: val,
+    });
+    if (adhoc.expressionType !== 'SIMPLE') {
+      throw new Error('expected a simple filter');
+    }
+    expect(convertFilter(adhoc)).toEqual({ col: adhocColumn, op: '==', val });
+  },
+);
+
+test('keeping the adhoc column leaves dataset columns and grained buckets as they were', () => {
+  const physical: BinaryQueryObjectFilterClause = {
+    col: 'category',
+    op: '==',
+    val: 'a',
+  };
+  expect(
+    simpleFilterToAdhoc(physical, undefined, { keepAdhocColumn: true }),
+  ).toEqual(simpleFilterToAdhoc(physical));
+  const bucket: BinaryQueryObjectFilterClause = {
+    col: adhocColumn,
+    op: '==',
+    val: 1785542400000,
+    grain: TimeGranularity.MONTH,
+  };
+  expect(
+    simpleFilterToAdhoc(bucket, undefined, { keepAdhocColumn: true }),
+  ).toEqual(simpleFilterToAdhoc(bucket));
 });

@@ -24,12 +24,12 @@ invariants) is covered by
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 from functools import partial
-from typing import Any, Iterator
+from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
@@ -110,7 +110,9 @@ def test_operational_retention_accepts_positive_days(value: int) -> None:
         assert resolve_operational_retention_days() == (value, None)
 
 
-@pytest.mark.parametrize("value", [0, -5, True, False, "ninety", None, 1.5])
+@pytest.mark.parametrize(
+    "value", [0, -5, True, False, "ninety", None, 1.5, 36_501, 999_999_999]
+)
 def test_operational_retention_fails_closed_on_invalid_values(value: Any) -> None:
     """Disable a category and identify its invalid configuration key."""
     with patch.dict(current_app.config, {OPERATIONAL_RETENTION_KEY: value}):
@@ -143,7 +145,7 @@ def test_evidence_retention_accepts_the_explicit_opt_in() -> None:
     assert window.days == 3650
 
 
-@pytest.mark.parametrize("value", [0, -1, True, "forever"])
+@pytest.mark.parametrize("value", [0, -1, True, "forever", 36_501, 999_999_999])
 def test_evidence_retention_fails_closed_on_invalid_values(value: Any) -> None:
     with patch.dict(current_app.config, {EVIDENCE_RETENTION_KEY: value}):
         with patch.object(prune_audit, "logger") as mock_logger:

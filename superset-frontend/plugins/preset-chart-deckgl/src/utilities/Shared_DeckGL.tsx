@@ -519,6 +519,11 @@ const extractMetricsFromFormData = (formData: QueryFormData) => {
     metrics.add(formData.point_radius_fixed.value);
   }
 
+  // The Arc layer's optional width metric is a plain metric control value.
+  if (formData.width_metric) {
+    metrics.add(formData.width_metric);
+  }
+
   Object.entries(formData).forEach(([, value]) => {
     if (!value || typeof value !== 'object') return;
     const controlValue = value as MetricControlValue;
