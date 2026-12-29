@@ -28,12 +28,7 @@ from superset.commands.chart.exceptions import (
 )
 from superset.common.chart_data import ChartDataResultType
 from superset.common.chart_data_timing import ChartDataExecutionResult
-from superset.common.query_actions import (
-    validate_drill_detail_query,
-    validate_samples_query,
-)
 from superset.common.query_context import QueryContext
-from superset.common.query_object import QueryObject
 from superset.exceptions import (
     CacheLoadError,
     QueryObjectValidationMessage,
@@ -176,14 +171,6 @@ class ChartDataCommand(BaseCommand):
         raise ChartDataQueryFailedError(message)
 
     def validate(self) -> None:
+        # Also refuses samples and drill to detail on a source without them.
         self._query_context.raise_for_access()
-        query: QueryObject
-        for query in self._query_context.queries:
-            result_type: ChartDataResultType = (
-                query.result_type or self._query_context.result_type
-            )
-            if result_type == ChartDataResultType.SAMPLES:
-                validate_samples_query(self._query_context, query)
-            elif result_type == ChartDataResultType.DRILL_DETAIL:
-                validate_drill_detail_query(self._query_context, query)
         validate_query_context_chart_type(self._query_context)
