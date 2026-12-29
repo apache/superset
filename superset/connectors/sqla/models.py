@@ -1950,7 +1950,11 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
             self.table.database.backend,
             self.table.database.db_engine_spec,
         )
-        sqla_col: ColumnClause = literal_column(normalized_metric.expression)
+        # Parenthesize saved-metric expressions like calculated columns, so a
+        # trailing line comment cannot swallow the alias, the metrics after
+        # it, or a HAVING comparison, and a low-precedence operator inside
+        # the expression cannot leak into the surrounding SQL.
+        sqla_col = grouped_literal_column(normalized_metric.expression)
         return self.table.database.make_sqla_column_compatible(sqla_col, label)
 
     @property
