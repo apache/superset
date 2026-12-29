@@ -196,6 +196,31 @@ def test_sanitize_cell_out_of_range_decimal_keeps_exact_digits() -> None:
         # truncated to a different number; scientific form stays exact.
         (Decimal("1E100000"), "1E+100000"),
         (Decimal("1E-100000"), "1E-100000"),
+        # The same value built two ways must render the same: the
+        # fixed-point construction keeps all 32,768 digits in str(), so
+        # without folding trailing zeros into the exponent the writer
+        # truncates it to a tenfold-smaller number.
+        (Decimal("1" + "0" * 32767), "1E+32767"),
+        (Decimal("1E+32767"), "1E+32767"),
+        (Decimal("-1" + "0" * 32767), "-1E+32767"),
+        (Decimal("-1E+32767"), "-1E+32767"),
+        # Below the minimum normal float (2.2250738585072014E-308) a
+        # numeric cell is subnormal: 1E-308 passes a 15-digit comparison
+        # yet the worksheet stored 9.999999999999999E-309, so these keep
+        # their exact digits as text. Just above the minimum they stay
+        # numeric cells.
+        (Decimal("1E-308"), "0." + "0" * 307 + "1"),
+        (Decimal("-1E-308"), "-0." + "0" * 307 + "1"),
+        (Decimal("2.22E-308"), "0." + "0" * 307 + "222"),
+        (Decimal("2.22507385850720E-308"), "0." + "0" * 307 + "222507385850720"),
+        (Decimal("2.22507385850721E-308"), 2.22507385850721e-308),
+        (Decimal("2.23E-308"), 2.23e-308),
+        (Decimal("-2.23E-308"), -2.23e-308),
+        # More significant digits than one cell can hold: no exact
+        # rendering fits, so the cell is blank rather than truncated
+        # to a different number.
+        (Decimal("1234567890" * 4000), ""),
+        (Decimal("-" + "1234567890" * 4000), ""),
         # Exactly representable decimals stay numeric cells.
         (Decimal("42.5"), 42.5),
         (Decimal("1000000000000000"), 1000000000000000.0),
@@ -218,6 +243,32 @@ def test_writer_keeps_decimal_precision(tmp_path: Path) -> None:
 
     sheets = _read_workbook(path)
     assert sheets["data"] == [["amount"], ["9007199254740993"], [42.5]]
+
+
+def test_writer_decimal_cell_limit_and_subnormal(tmp_path: Path) -> None:
+    # Both constructions of 10**32767 land in the workbook as the same
+    # exact text (not a 32,767-char truncation), and the subnormal
+    # 1E-308 keeps its exact digits instead of the float's binary value.
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet(
+        "data",
+        ["amount"],
+        [
+            [Decimal("1" + "0" * 32767)],
+            [Decimal("1E+32767")],
+            [Decimal("1E-308")],
+        ],
+    )
+    writer.close()
+
+    sheets = _read_workbook(path)
+    assert sheets["data"] == [
+        ["amount"],
+        ["1E+32767"],
+        ["1E+32767"],
+        ["0." + "0" * 307 + "1"],
+    ]
 
 
 @pytest.mark.parametrize(
