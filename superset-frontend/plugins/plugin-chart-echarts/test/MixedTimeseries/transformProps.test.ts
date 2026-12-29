@@ -2682,3 +2682,24 @@ test.each([SMART_DATE_ID, '%d/%m/%Y'])(
     );
   },
 );
+
+test('names the time zone of the time axis', () => {
+  const withZone = queriesData.map(query => ({
+    ...query,
+    column_timezones: { ds: 'America/New_York' },
+  }));
+  const { echartOptions } = transformProps(
+    createEchartsTimeseriesTestChartProps<
+      EchartsMixedTimeseriesFormData,
+      EchartsMixedTimeseriesProps
+    >({
+      ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+      defaultQueriesData: withZone,
+      formData,
+      queriesData: withZone,
+    }),
+  );
+  expect(echartOptions.xAxis).toEqual(
+    expect.objectContaining({ name: 'America/New_York' }),
+  );
+});

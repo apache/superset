@@ -2516,6 +2516,14 @@
             },
             "type": "array"
           },
+          "column_timezones": {
+            "additionalProperties": {
+              "description": "IANA time zone name",
+              "type": "string"
+            },
+            "description": "The time zone of each column whose times are on the clock of the dataset. Those times are wall clock times, also when they are sent as epoch milliseconds. Absent when the dataset has no time zone.",
+            "type": "object"
+          },
           "data": {
             "description": "A list with results",
             "items": {

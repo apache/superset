@@ -32,7 +32,12 @@ import pandas as pd
 from superset.constants import EPOCH_FORMATS
 from superset.utils import json
 from superset.utils.core import DTTM_ALIAS, GenericDataType
-from superset.utils.temporal_semantics import TemporalSemantics, utc_to_local
+from superset.utils.temporal_semantics import (
+    instant_with_offset,
+    is_hour_or_less,
+    local_with_offset,
+    TemporalSemantics,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -333,7 +338,7 @@ def chart_data_to_dataframe(content: bytes | None) -> pd.DataFrame | None:
 
 def _localize_value(value: Any, zone: ZoneInfo, string_format: str | None) -> Any:
     """
-    One exported cell as naive local wall clock.
+    One exported cell as text on the local clock, with its UTC offset.
 
     A naive datetime is UTC. Anything that is not a datetime, or a value that does
     not match ``string_format``, is returned as it is.
@@ -354,7 +359,9 @@ def _localize_value(value: Any, zone: ZoneInfo, string_format: str | None) -> An
             value = datetime.strptime(value, string_format)  # noqa: DTZ007
         except ValueError:
             return value
-    return utc_to_local(value, zone) if isinstance(value, datetime) else value
+    if not isinstance(value, datetime) or pd.isna(value):
+        return value
+    return instant_with_offset(value, zone)
 
 
 @dataclass(frozen=True)
@@ -372,21 +379,31 @@ class ExportTimezonePlan:
     zone: ZoneInfo
     #: Column label to its string or epoch format, or ``None`` for a native type.
     columns: dict[str, str | None]
+    #: Labels the SQL already returns in the dataset zone.
+    local: frozenset[str] = frozenset()
+    #: Whether those are buckets longer than an hour.
+    long_buckets: bool = False
 
     def localize_row(self, columns: list[Any], row: tuple[Any, ...]) -> tuple[Any, ...]:
         """One row, converted once. ``columns`` is the header it belongs to."""
         return tuple(
-            _localize_value(value, self.zone, self.columns[name])
-            if name in self.columns
-            else value
+            self._convert(name, value)
             for name, value in zip(columns, row, strict=False)
         )
+
+    def _convert(self, name: Any, value: Any) -> Any:
+        if name in self.local and isinstance(value, datetime) and not pd.isna(value):
+            return local_with_offset(value, self.zone, self.long_buckets)
+        if name in self.columns:
+            return _localize_value(value, self.zone, self.columns[name])
+        return value
 
 
 def build_export_timezone_plan(
     datasource: Any,
     granularity: str | None = None,
     local_labels: Iterable[str] = (),
+    time_grain: str | None = None,
 ) -> ExportTimezonePlan | None:
     """
     The plan for a streamed export, or ``None`` when no zone is in effect.
@@ -396,6 +413,7 @@ def build_export_timezone_plan(
 
     :param granularity: the column behind the ``__timestamp`` label
     :param local_labels: labels the SQL already returns in the dataset zone
+    :param time_grain: the time grain of those labels
     """
     semantics = getattr(datasource, "temporal_semantics", None)
     if not isinstance(semantics, TemporalSemantics) or semantics.zone is None:
@@ -412,6 +430,12 @@ def build_export_timezone_plan(
         formats[name] = column.python_date_format
     if granularity in formats:
         formats[DTTM_ALIAS] = formats[granularity]
-    for label in local_labels:
-        formats.pop(label, None)
-    return ExportTimezonePlan(semantics.zone, formats) if formats else None
+    if not formats:
+        return None
+    local = frozenset(label for label in local_labels if label in formats)
+    return ExportTimezonePlan(
+        semantics.zone,
+        {name: fmt for name, fmt in formats.items() if name not in local},
+        local,
+        bool(time_grain) and not is_hour_or_less(time_grain),
+    )

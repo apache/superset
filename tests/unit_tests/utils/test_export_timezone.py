@@ -40,7 +40,7 @@ from superset.utils.temporal_semantics import resolve_temporal_semantics
 
 KOLKATA = ZoneInfo("Asia/Kolkata")
 MIDNIGHT_UTC = dt.datetime(2024, 1, 1)
-MIDNIGHT_IN_KOLKATA = dt.datetime(2024, 1, 1, 5, 30)
+MIDNIGHT_IN_KOLKATA = "2024-01-01 05:30:00+05:30"
 
 
 def _datasource(
@@ -123,7 +123,7 @@ def _stream(
         (
             Decimal("1704067200.5"),
             "epoch_s",
-            MIDNIGHT_IN_KOLKATA.replace(microsecond=500000),
+            "2024-01-01 05:30:00.500000+05:30",
         ),
         (10**30, "epoch_s", 10**30),
         ("text", "epoch_s", "text"),
@@ -153,21 +153,21 @@ def test_a_date_with_no_local_time_does_not_stop_the_export() -> None:
 
 def test_streamed_raw_values_are_converted() -> None:
     row = _stream(_datasource(), ["ts", "n"], (MIDNIGHT_UTC, 7))
-    assert row == ["2024-01-01 05:30:00", "7"]
+    assert row == ["2024-01-01 05:30:00+05:30", "7"]
 
 
 def test_streamed_buckets_are_not_converted_a_second_time() -> None:
     """The SQL already returns buckets in the dataset zone."""
     local_day = dt.datetime(2024, 1, 1)
     row = _stream(_datasource(), ["ts"], (local_day,), frozenset({"ts"}))
-    assert row == ["2024-01-01 00:00:00"]
+    assert row == ["2024-01-01 00:00:00+05:30"]
 
 
 @pytest.mark.parametrize(
     "local_labels,expected",
     [
-        (frozenset(), "2024-01-01 05:30:00"),
-        (frozenset({"__timestamp"}), "2024-01-01 00:00:00"),
+        (frozenset(), "2024-01-01 05:30:00+05:30"),
+        (frozenset({"__timestamp"}), "2024-01-01 00:00:00+05:30"),
     ],
 )
 def test_streamed_timestamp_label_follows_the_granularity(
@@ -197,7 +197,7 @@ def test_epochs_are_the_same_local_time_in_a_chart_and_in_both_exports(
 ) -> None:
     epoch = 1704067200 * factor
     datasource = _datasource(fmt=fmt)
-    assert _stream(datasource, ["ts"], (epoch,)) == ["2024-01-01 05:30:00"]
+    assert _stream(datasource, ["ts"], (epoch,)) == ["2024-01-01 05:30:00+05:30"]
     assert _stream(datasource, ["ts"], (None,)) == [""]
 
     query = MagicMock(
@@ -208,7 +208,7 @@ def test_epochs_are_the_same_local_time_in_a_chart_and_in_both_exports(
         extras={},
     )
     shown = datasource.normalize_df(pd.DataFrame({"ts": [epoch]}), query)
-    assert shown["ts"].tolist() == [pd.Timestamp(MIDNIGHT_IN_KOLKATA)]
+    assert shown["ts"].tolist() == [dt.datetime(2024, 1, 1, 5, 30)]
 
 
 @pytest.mark.parametrize("detected", ["%Y-%m-%d", "%Y-%m-%d %H:%M:%S"])
@@ -217,3 +217,19 @@ def test_text_without_a_set_format_is_exported_as_stored(detected: str) -> None:
     datasource.columns[0].datetime_format = detected
     text = MIDNIGHT_UTC.strftime(detected)
     assert _stream(datasource, ["ts"], (text,)) == [text]
+
+
+@pytest.mark.parametrize(
+    "grain,expected",
+    [("P1D", "2024-11-03 01:00:00-04:00"), ("PT1H", "2024-11-03 01:00:00")],
+)
+def test_a_streamed_bucket_names_an_offset_only_when_it_is_known(
+    grain: str, expected: str
+) -> None:
+    plan = build_export_timezone_plan(
+        _datasource(zone="America/New_York"), "ts", {"ts"}, grain
+    )
+    assert plan is not None
+    label = dt.datetime(2024, 11, 3, 1)
+    assert plan.localize_row(["ts", "n"], (label, 1)) == (expected, 1)
+    assert plan.localize_row(["ts", "n"], (None, 1)) == (None, 1)

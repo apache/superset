@@ -237,6 +237,7 @@ export default function transformProps(chartProps: ChartProps) {
     decreaseColor,
     percentDifferenceNumber: percentDifferenceNum,
     currentTimeRangeFilter,
+    timezone: chartProps.datasource?.effectiveTimezone ?? undefined,
     startDateOffset,
     shift: timeComparison,
     dashboardTimeRange: formData?.extraFormData?.time_range,

@@ -88,6 +88,7 @@ export type PopKPIProps = PopKPIStylesProps &
      * via the `decrease_color` ColorPickerControl. */
     decreaseColor?: string;
     currentTimeRangeFilter?: SimpleAdhocFilter;
+    timezone?: string;
     startDateOffset?: string;
     shift: string;
     dashboardTimeRange?: string;

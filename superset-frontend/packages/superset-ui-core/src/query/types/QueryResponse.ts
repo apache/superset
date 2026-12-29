@@ -82,6 +82,11 @@ export interface ChartDataResponseResult {
    * Generic data types, based on the final output pandas dataframe.
    */
   coltypes: GenericDataType[];
+  /**
+   * IANA time zone of each column whose times are on the clock of the dataset.
+   * Those times are wall clock times, sent as if they were UTC.
+   */
+  column_timezones?: Record<string, string>;
   error: string | null;
   is_cached: boolean;
   semantic_cache_status?: SemanticCacheStatus | null;

@@ -2024,6 +2024,15 @@ With the feature flag on:
   `localtime` and `posixrules`.
   Older names, such as `US/Eastern`, are used as the current one, `America/New_York`.
   They are also saved that way in the `timezone` field, with the flag off too.
+- Exported CSV and Excel files write the times of the dataset as text with their UTC
+  offset, such as `2026-12-04 14:31:00-05:00`, without the date format of `CSV_EXPORT`.
+  This includes streamed exports, reports and dashboard workbooks. A time in the hour
+  that clocks repeat has no offset when it is not known which of the two it is. Dates
+  and metrics such as `MAX(ts)` do not change.
+- The time axis and the tooltips of time series and mixed charts, and the tooltips of
+  Big Number with Trendline, name the time zone. Chart data has it in
+  `column_timezones`.
+- Resampling to an hour or less leaves out the hour that clocks skip in spring.
 - Time filters, in Explore and on dashboards, name the time zone of the dataset and show
   the range on its clock. A dashboard filter that covers datasets in different time
   zones names none.

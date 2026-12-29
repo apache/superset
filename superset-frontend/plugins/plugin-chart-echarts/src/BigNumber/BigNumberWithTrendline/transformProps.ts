@@ -35,7 +35,7 @@ import {
   DEFAULT_NUMBER_FORMAT,
 } from '@superset-ui/chart-controls';
 import { TIMESERIES_CONSTANTS } from '../../constants';
-import { getXAxisFormatter } from '../../utils/formatters';
+import { getXAxisFormatter, withTimezone } from '../../utils/formatters';
 import {
   BigNumberVizProps,
   BigNumberDatum,
@@ -128,6 +128,7 @@ export default function transformProps(
       from_dttm: fromDatetime,
       to_dttm: toDatetime,
       detected_currency: detectedCurrency,
+      column_timezones: columnTimezones,
     },
   ] = queriesData;
 
@@ -385,7 +386,10 @@ export default function transformProps(
                     : yAxisFormatter.format(params[0].data[1]),
                 ],
               ],
-              formatTime(params[0].data[0]),
+              withTimezone(
+                formatTime(params[0].data[0]),
+                columnTimezones?.[xAxisLabel],
+              ),
             ),
         },
         aria: {

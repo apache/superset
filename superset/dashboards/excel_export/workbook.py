@@ -248,6 +248,7 @@ def _write_chart_sheets(
     g.form_data = json_body
 
     query_context = ChartDataQueryContextSchema().load(json_body)
+    query_context.writes_file = True
     if is_feature_enabled(FEATURE_FLAG):
         set_query_context_form_data(
             query_context, query_context.datasource.id, query_context.datasource.type

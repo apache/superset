@@ -78,6 +78,7 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
                 datasource,
                 query_obj.granularity,
                 local_labels=query.sql_shifted_temporal_labels,
+                time_grain=(query_obj.extras or {}).get("time_grain_sqla"),
             )
         else:
             sql_query = datasource.get_query_str(query_obj.to_dict())
