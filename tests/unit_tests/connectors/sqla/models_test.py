@@ -25,7 +25,7 @@ import pandas as pd
 import pytest
 from flask import Flask
 from freezegun import freeze_time
-from jinja2.exceptions import UndefinedError
+from jinja2.exceptions import TemplateError, UndefinedError
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
 from sqlalchemy.dialects import sqlite
@@ -2812,6 +2812,23 @@ def test_get_timestamp_expression_wraps_jinja_template_error(
         )
 
 
+def test_get_timestamp_expression_wraps_raw_jinja_runtime_error(
+    mocker: MockerFixture,
+) -> None:
+    """A plain jinja ``TemplateError`` (e.g. raised while rendering) is wrapped in
+    ``QueryObjectValidationError`` with its own message."""
+    tc = _stored_col("{{ macro() }}", "sqlite", mocker)
+    template_processor = mocker.MagicMock()
+    template_processor.process_template.side_effect = TemplateError("render failed")
+    with pytest.raises(
+        QueryObjectValidationError,
+        match=r"Error in jinja expression in datetime column.*render failed",
+    ):
+        tc.get_timestamp_expression(
+            time_grain=None, template_processor=template_processor
+        )
+
+
 def test_get_timestamp_expression_wraps_superset_template_exception(
     mocker: MockerFixture,
 ) -> None:
@@ -3422,6 +3439,25 @@ def test_get_fetch_values_predicate_wraps_undefined_error(
 
     with pytest.raises(QueryObjectValidationError):
         sqla_table.get_fetch_values_predicate(template_processor=mock_processor)
+
+
+def test_adhoc_column_to_sqla_reports_a_rejected_subquery(
+    mocker: MockerFixture,
+) -> None:
+    """An adhoc column whose SQL isn't allowed surfaces as a
+    ``QueryObjectValidationError``, not a raw ``SupersetSecurityException``."""
+    mocker.patch("superset.models.helpers.is_feature_enabled", return_value=False)
+    sqla_table = SqlaTable(
+        table_name="my_sqla_table",
+        columns=[],
+        metrics=[],
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+    )
+
+    with pytest.raises(QueryObjectValidationError, match="sub-queries"):
+        sqla_table.adhoc_column_to_sqla(
+            {"label": "my_col", "sqlExpression": "(SELECT 1)"}
+        )
 
 
 def test_adhoc_column_to_sqla_wraps_undefined_error_in_metadata_lookup(
