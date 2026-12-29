@@ -574,11 +574,12 @@ class _Applier:
     def grow(self, touched: Iterable[str]) -> set[str]:
         """
         The nodes to grow to their row minimum where they sit, rather than
-        refuse: those the operations touched without asking for a height, as
-        a tidy would grow them, plus ``unstacked``. A node saved before its
-        widget's minimum was raised would otherwise block every edit to it.
+        refuse: those the operations touched, as a tidy would grow them, and
+        ``unstacked``, except any they gave a height by name. A node saved
+        before its widget's minimum was raised would otherwise block every
+        edit to it.
         """
-        return (set(touched) - self.sized) | self.unstacked
+        return (set(touched) | self.unstacked) - self.sized
 
     def note_sized(self, node_id: str, layout: dict[str, Any] | None) -> None:
         """Remember ``node_id`` if ``layout`` names its row span."""

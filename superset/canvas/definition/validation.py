@@ -39,7 +39,9 @@ once resolved; see ``grid``. No other write compacts.
 Placements named in ``grow`` that are shorter than the minimum where they sit,
 say one saved before its widget's minimum was raised, grow to it in place
 rather than failing that check, pushing what they then overlap straight down.
-A write passes the placements it touched without asking for a height.
+In a grid that also holds a placement kept as stored because it no longer fits,
+what they overlap resolves as it does on a drop instead. A write passes the
+placements it touched without asking for a height.
 """
 
 from __future__ import annotations
@@ -511,9 +513,20 @@ class _Validator:
             return compact_grid(
                 self._evened(limits, layouts, columns, row_spans), columns
             )
-        if row_spans:
+        if row_spans and tidy:
             return grown_grid(layouts, columns, row_spans)
-        return resolve_grid(layouts, columns)
+        # Beside kept children, pinning what a grown one pushes doesn't hold
+        # either: a kept child can land elsewhere on the next read and displace
+        # it. Resolved at its new height, the grid saves what it renders.
+        return resolve_grid(
+            [
+                {**layout, "rowSpan": row_spans[index]}
+                if index in row_spans
+                else layout
+                for index, layout in enumerate(layouts)
+            ],
+            columns,
+        )
 
     def _evened(
         self,

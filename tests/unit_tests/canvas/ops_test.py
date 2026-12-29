@@ -31,6 +31,7 @@ from superset.canvas.definition.ops import (
     SETTINGS_ID,
     Touch,
 )
+from superset.canvas.definition.render import render_context
 from superset.canvas.definition.schemas import empty_definition, ROOT_ID
 from superset.canvas.definition.validation import (
     DefinitionValidationError,
@@ -782,6 +783,84 @@ def test_a_bar_that_stops_stacking_grows_its_filters_to_their_minimum() -> None:
     assert layouts("vertical") == [one_row, {**one_row, "row": 2}]
 
 
+def test_a_height_named_as_its_bar_stops_stacking_is_still_refused() -> None:
+    # Growing the filters of a bar set horizontal doesn't cover one the same
+    # batch gives a height by name, whichever operation comes first.
+    one_row = {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 1}
+    doc = canvas(
+        {
+            "bar": filter_bar("vertical", ["f", "g"]),
+            "f": node("filter-1", layout=one_row),
+            "g": node("filter-2", layout={**one_row, "row": 2}),
+        },
+        children=["bar"],
+    )
+    batch = [
+        {"op": "set_props", "id": "bar", "props": {"orientation": "horizontal"}},
+        {"op": "place", "id": "f", "layout": {"rowSpan": 1}},
+    ]
+
+    for raw in (batch, batch[::-1]):
+        with pytest.raises(
+            DefinitionValidationError, match="rowSpan 1 is below the minimum of 2"
+        ) as refused:
+            apply_operations(
+                doc,
+                ops(*raw),
+                widget_types=stacking_widget_types(),
+                resolver=FakeResolver(),
+            )
+        # Only the filter whose height was named: the other one grows.
+        assert [issue.path for issue in refused.value.issues] == ["/nodes/f/layout"]
+
+
+def test_a_widget_grown_beside_one_that_no_longer_fits_is_saved_as_it_renders() -> None:
+    # "wide" overflows the group's 12 columns, so it stays as stored and is
+    # placed anew on every read. Where "f" is saved has to hold with "wide"
+    # placed that way: on row 1, it would render on row 3 and the next edit
+    # would move it there.
+    rules = stacking_widget_types()
+    wide = {"col": 10, "row": 1, "colSpan": 12, "rowSpan": 1}
+    doc = canvas(
+        {
+            "group": inline(
+                "group",
+                layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 6},
+                children=["side", "wide", "f"],
+            ),
+            "side": node(
+                "chart-1", layout={"col": 7, "row": 1, "colSpan": 3, "rowSpan": 1}
+            ),
+            "wide": node("chart-2", layout=wide),
+            "f": node(
+                "filter-1", layout={"col": 1, "row": 1, "colSpan": 6, "rowSpan": 1}
+            ),
+        },
+        children=["group"],
+    )
+
+    def renamed(before: dict[str, Any], name: str) -> dict[str, Any]:
+        result, _ = apply_operations(
+            before,
+            ops({"op": "rename", "id": "f", "name": name}),
+            widget_types=rules,
+            resolver=FakeResolver(),
+        )
+        return result
+
+    first = renamed(doc, "Region")
+    layouts = {node_id: n["layout"] for node_id, n in first["nodes"].items()}
+    rendered = render_context(first, rules, FakeResolver())["placements"]
+
+    assert layouts["f"]["rowSpan"] == 2
+    assert layouts["wide"] == wide
+    assert {child: layouts[child] for child in ("side", "f")} == {
+        child: rendered[child] for child in ("side", "f")
+    }
+    second = renamed(first, "Country")
+    assert {node_id: n["layout"] for node_id, n in second["nodes"].items()} == layouts
+
+
 def test_a_converted_vertical_filter_bar_set_horizontal_grows_its_filters() -> None:
     # The same, with the registered filter bar and filters.
     one_row = {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 1}
@@ -1192,7 +1271,6 @@ def test_replaying_a_draft_resolves_where_the_draft_resolved() -> None:
     Two cases pull in opposite directions, which is why neither "one resolve
     for the log" nor "one resolve per operation" is right.
     """
-    from superset.canvas.definition.render import render_context
     from superset.commands.canvas.apply_ops import apply_batches
 
     rules, resolver = canvas_widget_types(), FakeResolver()
