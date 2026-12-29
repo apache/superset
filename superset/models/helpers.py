@@ -331,6 +331,23 @@ def get_effective_hours_offset(
 R_SUFFIX = "__right_suffix"
 
 
+def cast_to_string(expr: Any) -> Any:
+    """
+    Cast ``expr`` to a string type every dialect accepts in a CAST.
+
+    A bare VARCHAR is invalid where a length is required (Oracle renders
+    VARCHAR2, Db2 VARCHAR(None)); MSSQL needs NVARCHAR to keep characters
+    outside the database code page.
+    """
+    cast_type = (
+        sa.String()
+        .with_variant(sa.String(4000), "oracle")
+        .with_variant(sa.String(32672), "ibm_db_sa")
+        .with_variant(sa.Unicode(), "mssql")
+    )
+    return sa.cast(expr, cast_type)
+
+
 def build_like_predicate(
     expr: ColumnElement[Any],
     search: str,
@@ -352,16 +369,7 @@ def build_like_predicate(
     untyped) are cast to a string first. String columns are left untouched.
     """
     if not isinstance(expr.type, sa.String):
-        # A bare VARCHAR is invalid where a length is required (Oracle renders
-        # VARCHAR2, Db2 VARCHAR(None)); MSSQL needs NVARCHAR to keep characters
-        # outside the database code page.
-        cast_type = (
-            sa.String()
-            .with_variant(sa.String(4000), "oracle")
-            .with_variant(sa.String(32672), "ibm_db_sa")
-            .with_variant(sa.Unicode(), "mssql")
-        )
-        expr = sa.cast(expr, cast_type)
+        expr = cast_to_string(expr)
     return _ContainsSearch(sa.func.lower(expr), search.lower())
 
 
@@ -6217,6 +6225,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         Returns:
             Tuple of (modified_select_exprs, modified_groupby_all_columns)
         """
+        def others_value(expr: Any) -> Any:
+            # The CASE mixes the kept series values with the text literal
+            # "Others", so a non-string dimension (numeric, boolean, date,
+            # or an untyped adhoc expression) must be cast to string first:
+            # strict engines such as PostgreSQL reject a CASE whose branches
+            # have incompatible types. String dimensions are left untouched.
+            if isinstance(getattr(expr, "type", None), sa.String):
+                return expr
+            return cast_to_string(expr)
+
         # Modify SELECT expressions
         modified_select_exprs = []
         for expr in select_exprs:
@@ -6225,7 +6243,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 condition = condition_factory(expr.name, expr)
 
                 # Create CASE expression: condition true -> original, else "Others"
-                case_expr = sa.case((condition, expr), else_=sa.literal("Others"))
+                case_expr = sa.case(
+                    (condition, others_value(expr)),
+                    else_=sa.literal("Others"),
+                )
                 case_expr = self.make_sqla_column_compatible(case_expr, expr.name)
                 modified_select_exprs.append(case_expr)
             else:
@@ -6238,9 +6259,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # Create condition for this column using the factory function
                 condition = condition_factory(col_name, gby_expr)
 
-                # Create CASE expression for groupby
+                # Create CASE expression for groupby. It must match the
+                # SELECT CASE exactly, cast included, or the grouping splits
+                # kept series from their selected labels.
                 case_expr = sa.case(
-                    (condition, gby_expr),
+                    (condition, others_value(gby_expr)),
                     else_=sa.literal("Others"),
                 )
                 # Don't apply make_sqla_column_compatible to GROUP BY expressions.
