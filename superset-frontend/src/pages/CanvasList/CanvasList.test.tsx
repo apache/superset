@@ -85,6 +85,23 @@ test('lists canvases linking to their pages', async () => {
   expect(screen.getByText('canvas 0')).toBeInTheDocument();
 });
 
+test('marks a canvas with unsaved changes', async () => {
+  fetchMock.removeRoutes();
+  fetchMock.get('glob:*/api/v1/canvas/_info*', {
+    permissions: ['can_write'],
+  });
+  fetchMock.get('glob:*/api/v1/canvas/related/*', { count: 0, result: [] });
+  fetchMock.get('glob:*/api/v1/canvas/?*', {
+    result: [{ ...canvases[0], openDraft: true }, canvases[1]],
+    count: 2,
+  });
+  renderList();
+
+  await screen.findByRole('link', { name: 'canvas 1' });
+  expect(screen.getAllByTestId('canvas-list-unsaved')).toHaveLength(1);
+  expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+});
+
 test('offers sharing and deletion only on the canvases the user may change', async () => {
   // A viewer of canvas 1 whose role still has can_write: its share form would
   // open, and saving it would be refused.

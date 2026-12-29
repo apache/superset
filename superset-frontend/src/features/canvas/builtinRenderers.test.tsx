@@ -101,6 +101,7 @@ test('renders core containers and markdown without extensions', async () => {
         tidy: jest.fn(),
         removed: new Set<string>(),
         dismissError: jest.fn(),
+        dismissNotice: jest.fn(),
         adopt: jest.fn(),
       }}
       editable={false}
@@ -145,6 +146,7 @@ const layoutOf = (canvasResult: CanvasDefinitionResult): CanvasLayout => ({
   tidy: jest.fn(),
   removed: new Set<string>(),
   dismissError: jest.fn(),
+  dismissNotice: jest.fn(),
   adopt: jest.fn(),
 });
 

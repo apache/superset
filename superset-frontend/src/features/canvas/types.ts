@@ -275,6 +275,8 @@ export interface CanvasObject {
   changed_by?: { id: number; first_name: string; last_name: string } | null;
   editors?: Subject[];
   viewers?: Subject[];
+  /** The caller has unsaved changes to it in an open draft. */
+  openDraft?: boolean;
   /** Whether the current user may change it, as the canvas page's `canEdit`. */
   can_edit?: boolean;
 }

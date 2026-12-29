@@ -37,7 +37,7 @@ canvas on commit; a widget created in a draft that is discarded never exists.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -326,6 +326,43 @@ def _open_draft(canvas: Canvas) -> CanvasDraft | None:
 def has_open_draft(canvas: Canvas) -> bool:
     """Whether the caller has a draft of ``canvas`` open, for the viewer."""
     return _open_draft(canvas) is not None
+
+
+def open_draft_canvas_ids(canvas_ids: Iterable[int]) -> set[int]:
+    """
+    Which of ``canvas_ids`` the caller has unsaved changes to, for a list.
+
+    The caller passes only canvases it may edit, so this reads the cache and
+    nothing else: two batched reads for the whole page.
+
+    A draft with no steps is skipped: opening one, by Edit or by clicking the
+    title, changes nothing yet.
+    """
+    ids = list(canvas_ids)
+    if not ids or (user_id := get_user_id()) is None:
+        return set()
+    cache = cache_manager.explore_form_data_cache
+    tokens = cache.get_many(*(_open_key(user_id, canvas_id) for canvas_id in ids))
+    opened = [
+        (canvas_id, token)
+        for canvas_id, token in zip(ids, tokens, strict=True)
+        if isinstance(token, str)
+    ]
+    if not opened:
+        return set()
+    raws = cache.get_many(*(_cache_key(token) for _, token in opened))
+    found = set()
+    for (canvas_id, _), raw in zip(opened, raws, strict=True):
+        if not isinstance(raw, str):
+            continue
+        value = json.loads(raw)
+        if (
+            value.get("ownerId") == user_id
+            and value.get("canvasId") == canvas_id
+            and value.get("steps")
+        ):
+            found.add(canvas_id)
+    return found
 
 
 @contextmanager

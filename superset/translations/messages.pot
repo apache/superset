@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 18:53-0800\n"
+"POT-Creation-Date: 2026-12-29 20:44+0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -599,6 +599,10 @@ msgstr[1] ""
 
 #, python-format
 msgid "%s aggregates(s)"
+msgstr ""
+
+#, python-format
+msgid "%s also changed elsewhere while you were editing; your change replaced it."
 msgstr ""
 
 #, python-format
@@ -1503,6 +1507,9 @@ msgid ""
 "A waterfall chart is a form of data visualization that helps in understanding\n"
 "          the cumulative effect of sequentially introduced positive or negative values.\n"
 "          These intermediate values can either be time based or category based."
+msgstr ""
+
+msgid "A widget"
 msgstr ""
 
 msgid "A-Z"
@@ -3213,6 +3220,10 @@ msgid "Be careful."
 msgstr ""
 
 msgid "Before"
+msgstr ""
+
+#, python-format
+msgid "Before %s"
 msgstr ""
 
 #, python-format
@@ -5505,6 +5516,9 @@ msgstr ""
 msgid "D3 format syntax: https://github.com/d3/d3-format"
 msgstr ""
 
+msgid "D3 format syntax: https://github.com/d3/d3-format. Empty follows the metric."
+msgstr ""
+
 msgid "D3 number format for numbers between -1.0 and 1.0, useful when you want to have different significant digits for small and large numbers"
 msgstr ""
 
@@ -7145,6 +7159,9 @@ msgstr ""
 msgid "Edit time range"
 msgstr ""
 
+msgid "Edit title and format"
+msgstr ""
+
 msgid "Edit user"
 msgstr ""
 
@@ -8678,6 +8695,10 @@ msgid "Friction between nodes"
 msgstr ""
 
 msgid "Friday"
+msgstr ""
+
+#, python-format
+msgid "From %s"
 msgstr ""
 
 msgid "From date cannot be larger than to date"
@@ -11426,6 +11447,9 @@ msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr ""
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "No partition column is set."
@@ -16632,6 +16656,10 @@ msgstr ""
 msgid "The canvas could not be created."
 msgstr ""
 
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
 msgid "The canvas is ready. Everything on the dashboard was carried over."
 msgstr ""
 
@@ -16642,10 +16670,6 @@ msgid "The canvas was replaced since this draft started, so all your changes wer
 msgstr ""
 
 msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
-msgstr ""
-
-#, python-format
-msgid "The canvas could not be renamed: %s"
 msgstr ""
 
 #, python-format
@@ -17639,6 +17663,9 @@ msgstr ""
 msgid "The way the ticks are laid out on the X-axis"
 msgstr ""
 
+msgid "The widget could not be changed."
+msgstr ""
+
 #, python-format
 msgid "The widget was changed by someone else. Reload it and apply your change to revision %(revision)s."
 msgstr ""
@@ -18630,6 +18657,12 @@ msgstr ""
 msgid "This widget names no chart."
 msgstr ""
 
+msgid "This widget was changed while the editor was open. Close it and open it again to edit the latest version."
+msgstr ""
+
+msgid "This widget's chart doesn't exist, or you don't have access to it."
+msgstr ""
+
 msgid "This widget's data couldn't be loaded."
 msgstr ""
 
@@ -19518,6 +19551,9 @@ msgstr ""
 msgid "Unsafe template value for key %(key)s: %(value_type)s"
 msgstr ""
 
+msgid "Unsaved changes"
+msgstr ""
+
 msgid "Unsaved dashboard edits"
 msgstr ""
 
@@ -19998,6 +20034,9 @@ msgid "View in Recently Archived →"
 msgstr ""
 
 msgid "View in SQL Lab"
+msgstr ""
+
+msgid "View only"
 msgstr ""
 
 msgid "View query"
@@ -20786,6 +20825,9 @@ msgstr ""
 msgid "You can preview the list of dashboards in the chart settings dropdown."
 msgstr ""
 
+msgid "You can view this canvas but not edit it."
+msgstr ""
+
 msgid "You can't apply cross-filter on this data point."
 msgstr ""
 
@@ -20883,6 +20925,9 @@ msgid "You don't have access to this semantic layer."
 msgstr ""
 
 msgid "You don't have access to this semantic view."
+msgstr ""
+
+msgid "You don't have access to this widget's data."
 msgstr ""
 
 msgid "You don't have permission to access this resource."
@@ -22403,10 +22448,6 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
-msgstr ""
-
-#: superset/common/query_actions.py
-msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "⌘ + click"

@@ -50,6 +50,9 @@ class Store:
     def get(self, key: str) -> Any:
         return self.entries.get(key)
 
+    def get_many(self, *keys: str) -> list[Any]:
+        return [self.entries.get(key) for key in keys]
+
     def set(self, key: str, value: Any, timeout: int | None = None) -> bool:
         self.entries[key] = value
         return True
@@ -1622,3 +1625,20 @@ def test_save_notes_come_from_the_types_of_the_widgets_a_draft_saves(
     assert len(entry["notes"]) == drafts.MAX_SAVE_NOTES
     assert elsewhere["widgetId"] == "elsewhere-1"
     assert elsewhere["notes"][0] == "Loads b.example.org in elsewhere-1"
+
+
+def test_open_draft_canvas_ids_names_the_callers_drafts_with_changes(
+    store: Store,
+) -> None:
+    from superset.commands.canvas import draft as drafts
+
+    token = drafts.CreateCanvasDraftCommand(7).run().token
+    assert drafts.open_draft_canvas_ids([7, 8]) == set()
+
+    draft = drafts.load_draft(token)
+    draft.steps = [{"label": "Added a chart"}]
+    drafts._save(draft)
+
+    assert drafts.open_draft_canvas_ids([7, 8]) == {7}
+    store.user_id = 2
+    assert drafts.open_draft_canvas_ids([7, 8]) == set()

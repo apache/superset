@@ -234,6 +234,10 @@ export interface DateFilterControlProps {
   isOverflowingFilterBar?: boolean;
   displayFormat?: string;
   timeRangeLimits?: TimeRangeLimits;
+  /** Extra ranges offered under "Last", such as `Last 7 days`. */
+  customTimePresets?: string[];
+  /** Show a custom or advanced range in plain dates rather than `≤ col <`. */
+  plainRange?: boolean;
 }
 
 export interface ExploreChartHeaderProps {

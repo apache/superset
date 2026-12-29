@@ -235,6 +235,35 @@ def test_list_rows_say_which_canvases_the_caller_may_change(
     assert {row["title"]: row["can_edit"] for row in listed["result"]} == expected
 
 
+@CANVAS_ENABLED
+def test_list_rows_carry_edit_rights_and_open_drafts_together(
+    client: Any,
+    full_api_access: None,
+    api_session: None,
+    session: Session,
+    shared: dict[str, Any],
+    mocker: MockerFixture,
+) -> None:
+    """
+    One list response says both whether a canvas may be changed and whether
+    the caller has unsaved changes to it, and marks a draft only where the
+    caller can still edit.
+    """
+    session.commit()
+    as_list_caller(mocker, can_write=True)
+    asked = mocker.patch(
+        "superset.canvas.api.open_draft_canvas_ids",
+        side_effect=lambda ids: set(ids),
+    )
+
+    listed = client.get("/api/v1/canvas/").json
+
+    assert {
+        row["title"]: (row["can_edit"], row["openDraft"]) for row in listed["result"]
+    } == {"edited": (True, True), "viewed": (False, False)}
+    assert asked.call_count == 1
+
+
 def as_list_caller(mocker: MockerFixture, can_write: bool) -> None:
     """The user of subject 1, whose role has ``can_write`` on Canvas or not."""
     as_user(mocker)

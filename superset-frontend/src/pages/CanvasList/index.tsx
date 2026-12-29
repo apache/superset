@@ -33,6 +33,7 @@ import {
   DeleteModal,
   Input,
   Modal,
+  Tag,
 } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import {
@@ -68,21 +69,32 @@ function CanvasTitleCell({
       title,
       certified_by: certifiedBy,
       certification_details: certificationDetails,
+      openDraft,
     },
   },
 }: any) {
   return (
-    <Link to={url}>
-      {certifiedBy && (
+    <>
+      <Link to={url}>
+        {certifiedBy && (
+          <>
+            <CertifiedBadge
+              certifiedBy={certifiedBy}
+              details={certificationDetails}
+            />{' '}
+          </>
+        )}
+        {title}
+      </Link>
+      {openDraft && (
         <>
-          <CertifiedBadge
-            certifiedBy={certifiedBy}
-            details={certificationDetails}
-          />{' '}
+          {' '}
+          <Tag color="processing" data-test="canvas-list-unsaved">
+            {t('Unsaved changes')}
+          </Tag>
         </>
       )}
-      {title}
-    </Link>
+    </>
   );
 }
 

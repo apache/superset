@@ -279,6 +279,20 @@ test('preserves an actionable server query diagnostic', async () => {
   );
 });
 
+test('marks a refused query as forbidden', async () => {
+  fetchData.mockRejectedValue(
+    new Response(
+      JSON.stringify({
+        message: "You don't have permission to access this resource.",
+        error_type: 'DatasetNotAccessible',
+      }),
+      { status: 403, headers: { 'Content-Type': 'application/json' } },
+    ),
+  );
+  const { result } = renderHook(() => useWidgetRows(widget, [], 0));
+  await waitFor(() => expect(result.current.forbidden).toBe(true));
+});
+
 test('clears the old result when runtime filters change', async () => {
   fetchData.mockResolvedValueOnce(data).mockReturnValue(new Promise(() => {}));
   const filters = [

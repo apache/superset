@@ -75,6 +75,7 @@ from superset.commands.canvas.draft import (
     draft_payload,
     has_open_draft,
     load_draft,
+    open_draft_canvas_ids,
     RebaseCanvasDraftCommand,
     RewindCanvasDraftCommand,
     save_notes,
@@ -477,6 +478,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     apispec_parameter_schemas = {"get_delete_ids_schema": get_delete_ids_schema}
 
     allowed_rel_fields = {"created_by", "changed_by", "editors", "viewers"}
+
     order_rel_fields = {"editors": ("label", "asc"), "viewers": ("label", "asc")}
     text_field_rel_fields = {"editors": "label", "viewers": "label"}
     extra_fields_rel_fields = {
@@ -503,16 +505,20 @@ class CanvasRestApi(BaseSupersetModelRestApi):
     def pre_get_list(self, data: dict[str, Any]) -> None:
         """
         Say on each row whether the current user may change that canvas, on the
-        terms the canvas page's ``canEdit`` uses. Editorship can come through a
-        role or a group, so a client can't work it out from ``editors``.
+        terms the canvas page's ``canEdit`` uses, and whether they have unsaved
+        changes to it, as ``openDraft``. Editorship can come through a role or
+        a group, so a client can't work it out from ``editors``.
         """
         super().pre_get_list(data)
         ids = data.get("ids", [])
         # Iterated only past the can_write check, so a caller without it
         # reads nothing.
         editable = _editable(CanvasDAO.find_for_editorship(ids))
+        # A draft is only marked on a canvas the caller can still edit.
+        open_ids = open_draft_canvas_ids(i for i in ids if i in editable)
         for row, row_id in zip(data.get("result", []), ids, strict=False):
             row["can_edit"] = row_id in editable
+            row["openDraft"] = row_id in open_ids
 
     @expose("/", methods=("POST",))
     @protect()

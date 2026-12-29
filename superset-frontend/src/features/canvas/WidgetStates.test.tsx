@@ -17,7 +17,28 @@
  * under the License.
  */
 import { render, screen } from 'spec/helpers/testing-library';
-import { WidgetSkeleton } from './WidgetStates';
+import { WidgetError, WidgetSkeleton } from './WidgetStates';
+
+test('a failed query offers a retry', () => {
+  render(<WidgetError message="boom" onRetry={jest.fn()} />);
+
+  expect(
+    screen.getByText("This widget's data couldn't be loaded."),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+});
+
+test('a refused query says the viewer lacks access, with no retry', () => {
+  render(<WidgetError forbidden message="denied" onRetry={jest.fn()} />);
+
+  expect(
+    screen.getByText("You don't have access to this widget's data."),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Retry' }),
+  ).not.toBeInTheDocument();
+});
+
 
 test('the chart placeholder is sized on the node itself', () => {
   const { container } = render(<WidgetSkeleton shape="chart" />);

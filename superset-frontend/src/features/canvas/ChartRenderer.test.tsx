@@ -176,8 +176,8 @@ test('the saved chart is read once and drawn with the canvas filters', async () 
 
 test('a chart that cannot be read shows the error with a retry', async () => {
   fetchMock.get('glob:*/api/v1/chart/42', {
-    status: 404,
-    body: { message: 'Not found' },
+    status: 500,
+    body: { message: 'Server error' },
   });
   render(<ChartRenderer {...widget({ chartId: 42 })} />, { useRedux: true });
 
@@ -185,6 +185,23 @@ test('a chart that cannot be read shows the error with a retry', async () => {
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument(),
   );
   expect(screen.queryByTestId('asset-chart')).not.toBeInTheDocument();
+});
+
+test('a chart the viewer cannot see says so, with no retry', async () => {
+  fetchMock.get('glob:*/api/v1/chart/42', {
+    status: 404,
+    body: { message: 'Not found' },
+  });
+  render(<ChartRenderer {...widget({ chartId: 42 })} />, { useRedux: true });
+
+  expect(
+    await screen.findByText(
+      "This widget's chart doesn't exist, or you don't have access to it.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /retry/i }),
+  ).not.toBeInTheDocument();
 });
 
 test('a widget without a chart id says so instead of querying', () => {
