@@ -810,6 +810,13 @@ class DashboardDatasetSchema(Schema):
     select_star = fields.Str()
     main_dttm_col = fields.Str()
     currency_code_column = fields.Str()
+    effective_timezone = fields.Str(
+        allow_none=True,
+        metadata={
+            "description": "IANA time zone that the charts of this dataset use, or "
+            "`null` for none."
+        },
+    )
     health_check_message = fields.Str()
     fetch_values_predicate = fields.Str()
     template_params = fields.Str()

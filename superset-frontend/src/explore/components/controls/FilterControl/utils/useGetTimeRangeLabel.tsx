@@ -27,7 +27,10 @@ interface Results {
   title?: string;
 }
 
-export const useGetTimeRangeLabel = (adhocFilter: AdhocFilter): Results => {
+export const useGetTimeRangeLabel = (
+  adhocFilter: AdhocFilter,
+  timezone?: string | null,
+): Results => {
   const [actualTimeRange, setActualTimeRange] = useState<Results>({});
 
   useEffect(() => {
@@ -56,6 +59,9 @@ export const useGetTimeRangeLabel = (adhocFilter: AdhocFilter): Results => {
       fetchTimeRange(
         adhocFilter.comparator as string,
         adhocFilter.subject as string,
+        undefined,
+        undefined,
+        timezone ?? undefined,
       ).then(({ value, error }) => {
         if (error) {
           setActualTimeRange({
@@ -64,13 +70,14 @@ export const useGetTimeRangeLabel = (adhocFilter: AdhocFilter): Results => {
           });
         } else {
           setActualTimeRange({
-            actualTimeRange: value ?? '',
+            actualTimeRange:
+              value && timezone ? `${value} (${timezone})` : (value ?? ''),
             title: adhocFilter.comparator as string | undefined,
           });
         }
       });
     }
-  }, [adhocFilter]);
+  }, [adhocFilter, timezone]);
 
   return actualTimeRange;
 };

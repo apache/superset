@@ -70,6 +70,8 @@ export interface Datasource {
   };
   chartDisplayLabels?: Record<string, Record<string, string>>;
   currencyCodeColumn?: string;
+  /** The time zone the charts use, wherever it is set. Null for none. */
+  effectiveTimezone?: string | null;
 }
 
 export const DEFAULT_METRICS: Metric[] = [

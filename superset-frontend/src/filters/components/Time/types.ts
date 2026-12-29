@@ -31,6 +31,7 @@ interface PluginFilterTimeCustomizeProps {
   defaultValue?: string | null;
   displayFormat?: string;
   timeRangeLimits?: TimeRangeLimits;
+  timezone?: string;
 }
 
 export type PluginFilterSelectQueryFormData = QueryFormData &

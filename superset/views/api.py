@@ -39,6 +39,7 @@ from superset.superset_typing import FlaskResponse
 from superset.utils import json
 from superset.utils.date_parser import get_since_until
 from superset.utils.error_sanitization import redact_sensitive_query_fields
+from superset.utils.temporal_semantics import parse_zone
 from superset.views.base import api, BaseSupersetView
 from superset.views.error_handling import handle_api_exception
 
@@ -52,6 +53,7 @@ get_time_range_schema = {
         "properties": {
             "timeRange": {"type": "string"},
             "shift": {"type": "string"},
+            "timezone": {"type": "string"},
         },
     },
 }
@@ -135,11 +137,16 @@ class Api(BaseSupersetView):
 
             rv = []
             for time_range in time_ranges:
+                zone = None
+                if name := time_range.get("timezone"):
+                    if (zone := parse_zone(name)) is None:
+                        raise ValueError(_("Invalid time zone: %(zone)s", zone=name))
                 since, until = get_since_until(
                     relative_start=current_app.config["DEFAULT_RELATIVE_START_TIME"],
                     relative_end=current_app.config["DEFAULT_RELATIVE_END_TIME"],
                     time_range=time_range["timeRange"],
                     time_shift=time_range.get("shift"),
+                    zone=zone,
                 )
                 rv.append(
                     {

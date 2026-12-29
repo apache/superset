@@ -174,6 +174,8 @@ export interface DateFilterControlProps {
    */
   partitionMapping?: PartitionFilterMapping | null;
   displayFormat?: string;
+  /** The time zone the charts use, shown with the range. */
+  timezone?: string | null;
   timeRangeLimits?: TimeRangeLimits;
   /**
    * With limits on: called with `true` while the open picker's draft is

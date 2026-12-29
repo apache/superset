@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 import rison
+from freezegun import freeze_time
 
 from superset.app import SupersetApp
 
@@ -72,3 +73,27 @@ def test_time_range_rejects_a_reversed_mixed_range(client: Any) -> None:
         f"/api/v1/time_range/?q={rison.dumps('2024-01-02T00:00:00Z : 2024-01-01')}"
     )
     assert response.status_code == 400
+
+
+@pytest.mark.usefixtures("full_api_access")
+def test_time_range_is_read_in_the_requested_time_zone(client: Any) -> None:
+    """The picker sends the zone of the dataset, so that it shows what a chart does."""
+
+    def until(**extra: str) -> str:
+        query = rison.dumps([{"timeRange": "Current day", **extra}])
+        with freeze_time("2026-05-15 02:00:00"):
+            response = client.get(f"/api/v1/time_range/?q={query}")
+        assert response.status_code == 200
+        return response.json["result"][0]["since"]
+
+    assert until() == "2026-05-15T00:00:00"
+    assert until(timezone="America/New_York") == "2026-05-14T00:00:00"
+    assert until(timezone="Asia/Tokyo") == "2026-05-15T00:00:00"
+
+
+@pytest.mark.usefixtures("full_api_access")
+def test_time_range_rejects_an_unknown_time_zone(client: Any) -> None:
+    query = rison.dumps([{"timeRange": "Last day", "timezone": "Not/AZone"}])
+    response = client.get(f"/api/v1/time_range/?q={query}")
+    assert response.status_code == 400
+    assert "Not/AZone" in response.json["message"]

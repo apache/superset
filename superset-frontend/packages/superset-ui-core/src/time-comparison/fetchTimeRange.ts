@@ -94,18 +94,21 @@ export const fetchTimeRange = async (
   columnPlaceholder = 'col',
   shifts?: string[],
   dateFormat?: string,
+  timezone?: string,
 ) => {
   let query;
   let endpoint;
+  const zone = timezone ? { timezone } : {};
   if (!isEmpty(shifts)) {
     const timeRanges = ensureIsArray(shifts).map(shift => ({
       timeRange,
       shift,
+      ...zone,
     }));
-    query = rison.encode_uri([{ timeRange }, ...timeRanges]);
+    query = rison.encode_uri([{ timeRange, ...zone }, ...timeRanges]);
     endpoint = `/api/v1/time_range/?q=${query}`;
   } else {
-    query = rison.encode_uri(timeRange);
+    query = rison.encode_uri(timezone ? [{ timeRange, ...zone }] : timeRange);
     endpoint = `/api/v1/time_range/?q=${query}`;
   }
   try {

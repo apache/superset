@@ -84,6 +84,7 @@ import {
 import {
   limitFailureMessage,
   useFilterTimeRangeLimits,
+  useFilterTimezone,
   useOptionQueryHeld,
   useServerMarks,
   useTimeRangeLimitsMode,
@@ -397,6 +398,10 @@ const FilterValue: FC<FilterValueProps> = ({
     filterType,
     isCustomization ? undefined : filter.chartsInScope,
   );
+  const timezone = useFilterTimezone(
+    filterType,
+    isCustomization ? undefined : filter.chartsInScope,
+  );
   const limitsLoading =
     limitsMode === 'loading' && isTimeRangeFilter && !timeRangeLimits;
   const serverMark = useServerMarks()[id];
@@ -538,6 +543,7 @@ const FilterValue: FC<FilterValueProps> = ({
           dashboardId,
         }),
         ...(timeRangeLimits && { timeRangeLimits }),
+        ...(timezone && { timezone }),
       },
       ownState: filter.dataMask?.ownState || {},
     }),
@@ -555,6 +561,7 @@ const FilterValue: FC<FilterValueProps> = ({
       semantic_selection_version,
       timeRange,
       timeRangeLimits,
+      timezone,
     ],
   );
 

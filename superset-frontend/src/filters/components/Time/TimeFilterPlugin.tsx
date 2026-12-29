@@ -234,6 +234,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
         isOverflowingFilterBar={isOverflowingFilterBar}
         displayFormat={props.formData?.displayFormat}
         timeRangeLimits={pickerLimits}
+        timezone={props.formData?.timezone}
         customTimePresets={customTimePresets}
       />
     </ControlContainer>

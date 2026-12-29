@@ -2024,6 +2024,9 @@ With the feature flag on:
   `localtime` and `posixrules`.
   Older names, such as `US/Eastern`, are used as the current one, `America/New_York`.
   They are also saved that way in the `timezone` field, with the flag off too.
+- Time filters, in Explore and on dashboards, name the time zone of the dataset and show
+  the range on its clock. A dashboard filter that covers datasets in different time
+  zones names none.
 - No database can group in a time zone yet. Charts with a time grain fail for a dataset
   that has its own time zone, unless it is UTC. `DATASET_TIMEZONE_DEFAULT` has no
   effect, unless it is UTC.

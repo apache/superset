@@ -264,6 +264,7 @@ const time_range: SharedControlConfig<'DateFilterControl'> = {
   // does not have to reach into `columns`.
   mapStateToProps: state => ({
     partitionMapping: timeRangePartitionMapping(state),
+    timezone: (state.datasource as Dataset | undefined)?.effective_timezone,
   }),
   // SET_FIELD_VALUE rebuilds the changed control against the *pre-action* form
   // data, so `partitionMapping` would go stale the moment the range itself

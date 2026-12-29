@@ -110,6 +110,7 @@ from superset.common.utils.time_range_utils import (
 )
 from superset.connectors.sqla.partition_mapping import (
     build_mirrored_predicates,
+    CLOCKS_GO_BACK_AT_MOST,
     failure_names_mirror_identifier,
     grain_bucket_width,
     holds_days_only,
@@ -9555,21 +9556,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             # the real predicate. A grain whose SQL an operator
                             # supplied has no width we know, and still skips.
                             #
-                            # A local day can be 25 hours long, so no fixed width
-                            # is safe while a zone converts: such a filter is not
-                            # mirrored either.
-                            zone_converts = (
-                                self.temporal_semantics.sql_bucketing
-                                and self.temporal_semantics.zone is not None
+                            #
+                            # A local bucket is longer than its width in UTC when
+                            # clocks go back in it, such as a day of 25 hours.
+                            widen_by = grain_bucket_width(
+                                flt_grain, db_engine_spec.engine
+                            )
+                            if (
+                                widen_by is not None
+                                and self.temporal_semantics.sql_bucketing
                                 and not self.temporal_semantics.needs_no_conversion
-                            )
-                            widen_by = (
-                                None
-                                if zone_converts
-                                else grain_bucket_width(
-                                    flt_grain, db_engine_spec.engine
-                                )
-                            )
+                            ):
+                                widen_by += CLOCKS_GO_BACK_AT_MOST
                             if not flt_grain or widen_by is not None:
                                 # Both sinks, with the *same* bounds. These come
                                 # from the filter's own `_since`/`_until`, and
