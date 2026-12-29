@@ -37,6 +37,7 @@ import {
 import { styled } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
 import { EmptyState, Loading } from '@superset-ui/core/components';
+import { isTreeQueryMode } from '@superset-ui/plugin-chart-ag-grid-table';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
 import { PreformattedErrorDescription } from 'src/components/ErrorMessage/PreformattedErrorDescription';
 import { ResultsPaneProps, QueryResultInterface } from '../types';
@@ -237,8 +238,10 @@ export const useResultsPane = ({
     // match what a dedicated results query would return — slice locally to keep
     // the row-limit dropdown working without a duplicate query. With server
     // pagination the chart holds a single page, so request the rows instead.
+    // Tree mode hides that setting, but a saved chart can still have it, and
+    // its results query returns a single page too.
     if (
-      !queryFormData?.server_pagination &&
+      (!queryFormData?.server_pagination || isTreeQueryMode(queryFormData)) &&
       queriesResponse?.length &&
       queriesResponse.every(isV1QueryResult)
     ) {

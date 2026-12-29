@@ -566,6 +566,40 @@ test.each([
   },
 );
 
+test('"View as table" shows the current page of a Tree mode table that was saved with server pagination', async () => {
+  // The dashboard doesn't pass the page on, so a request gets the first one.
+  mockResultsRequest({ Dental: 111 });
+  const store = createDashboardStore();
+  store.dispatch(startQuery());
+  store.dispatch(
+    chartUpdateSucceeded(
+      [
+        createResult({ ENT: 444 }),
+        { colnames: ['rowcount'], coltypes: [0], data: [{ rowcount: 2 }] },
+      ],
+      SLICE_ID,
+    ),
+  );
+  const props = createProps();
+  renderWrapper(
+    {
+      ...props,
+      formData: {
+        ...props.formData,
+        viz_type: 'ag-grid-table',
+        query_mode: 'tree',
+        server_pagination: true,
+      },
+    },
+    store,
+  );
+  await openViewAsTable();
+
+  await waitFor(() => expect(screen.getByText('444')).toBeInTheDocument());
+  expect(screen.queryByText('111')).not.toBeInTheDocument();
+  expect(mockGetChartDataRequest).not.toHaveBeenCalled();
+});
+
 test('"View as table" renews the rows of a server-paginated table once per refresh', async () => {
   mockResultsRequest({ Dental: 111 });
   const store = createDashboardStore();
