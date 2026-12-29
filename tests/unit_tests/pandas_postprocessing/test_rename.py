@@ -116,6 +116,23 @@ def test_should_rename_on_non_zero_level(level):
     )
 
 
+@pytest.mark.parametrize("level", [3, -4, "missing"])
+def test_should_raise_exception_for_invalid_level(level: int | str) -> None:
+    columns = pd.MultiIndex.from_product(
+        [["m1"], ["a"], ["x"]], names=[None, "level1", "level2"]
+    )
+    df = pd.DataFrame([[1]], columns=columns)
+    original = df.copy()
+
+    with pytest.raises(
+        InvalidPostProcessingError,
+        match="references a column or level",
+    ):
+        pp.rename(df=df, columns={"m1": "new_m1"}, level=level, inplace=True)
+
+    pd.testing.assert_frame_equal(df, original)
+
+
 def test_should_raise_exception_no_column_on_non_zero_level():
     iterables = [["m1", "m2"], ["a", "b"], ["x", "y"]]
     columns = pd.MultiIndex.from_product(iterables, names=[None, "level1", "level2"])
@@ -277,7 +294,9 @@ def test_should_rename_a_frame_that_already_holds_duplicate_labels():
 
 
 def test_should_raise_exception_invalid_level():
-    with pytest.raises(InvalidPostProcessingError):  # noqa: PT012
+    with pytest.raises(
+        InvalidPostProcessingError, match="references a column or level"
+    ):
         pp.rename(
             df=categories_df,
             columns={
@@ -285,6 +304,9 @@ def test_should_raise_exception_invalid_level():
             },
             level=100,
         )
+    with pytest.raises(
+        InvalidPostProcessingError, match="references a column or level"
+    ):
         pp.rename(
             df=categories_df,
             columns={
@@ -306,7 +328,9 @@ def test_should_raise_exception_invalid_level_on_multiindex(level, expected_caus
     columns = pd.MultiIndex.from_product(iterables, names=[None, "level1", "level2"])
     df = pd.DataFrame(index=[0, 1, 2], columns=columns, data=1)
 
-    with pytest.raises(InvalidPostProcessingError) as exc_info:
+    with pytest.raises(
+        InvalidPostProcessingError, match="references a column or level"
+    ) as exc_info:
         pp.rename(
             df=df,
             columns={"a": "new_a"},

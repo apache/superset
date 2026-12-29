@@ -48,7 +48,15 @@ def rename(
                 level if level is not None else 0
             )
         except (IndexError, KeyError) as err:
-            raise InvalidPostProcessingError from err
+            raise InvalidPostProcessingError(
+                _(
+                    "The `%(operation)s` post-processing operation "
+                    "references a column or level that is not in the query "
+                    "result: %(name)s",
+                    operation="rename",
+                    name=level,
+                )
+            ) from err
     else:
         target_labels = df.columns
 
@@ -67,7 +75,15 @@ def rename(
     try:
         renamed_columns = df.iloc[:0].rename(columns=columns, level=level).columns
     except (IndexError, KeyError) as err:
-        raise InvalidPostProcessingError from err
+        raise InvalidPostProcessingError(
+            _(
+                "The `%(operation)s` post-processing operation "
+                "references a column or level that is not in the query "
+                "result: %(name)s",
+                operation="rename",
+                name=level,
+            )
+        ) from err
 
     if renamed_columns.duplicated().sum() > df.columns.duplicated().sum():
         raise InvalidPostProcessingError(_("Label already exists"))
