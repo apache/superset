@@ -32,6 +32,10 @@ from pydantic import (
 )
 
 from superset.canvas.definition.schemas import DraftOperationsRequest, Operation
+from superset.mcp_service.common.version_schemas import (
+    ListVersionsRequestFields,
+    RestoreVersionRequestFields,
+)
 from superset.widgets.field_metadata import FieldMetadata
 
 
@@ -370,3 +374,11 @@ class CanvasDraftResponse(_Compact):
     operation: int | None = Field(
         default=None, description="Index of the operation that failed."
     )
+
+
+class ListCanvasVersionsRequest(ListVersionsRequestFields):
+    """Request schema for list_canvas_versions."""
+
+
+class RestoreCanvasVersionRequest(RestoreVersionRequestFields):
+    """Request schema for restore_canvas_version."""

@@ -62,15 +62,13 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
         self._widget_uuid = widget_uuid
         self._properties = data.copy()
         self._expected_revision = expected_revision
-        self._model: Optional[Widget] = None
 
     @transaction(on_error=partial(on_error, reraise=WidgetUpdateFailedError))
     def run(self) -> Widget:
-        self.validate()
-        assert self._model
-        current_revision = self._model.revision
-        self._properties["revision"] = current_revision + 1
-        widget = WidgetDAO.update(self._model, self._properties)
+        model, properties = self._validated_model_and_properties()
+        current_revision = model.revision
+        properties["revision"] = current_revision + 1
+        widget = WidgetDAO.update(model, properties)
         try:
             db.session.flush()
         except StaleDataError as ex:
@@ -83,42 +81,52 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
         return widget
 
     def validate(self) -> None:
-        self._model = WidgetDAO.find_by_id(self._widget_uuid, id_column="uuid")
-        if not self._model:
+        self._validated_model_and_properties()
+
+    def _validated_model_and_properties(self) -> tuple[Widget, dict[str, Any]]:
+        """Load the widget and check the update without storing either.
+
+        ``compute_subjects`` and resolved props land on a copy of the submitted
+        payload. ``self._properties`` stays the payload the command was
+        constructed with. The revision bump belongs to ``run()``.
+        """
+        properties = dict(self._properties)
+        model = WidgetDAO.find_by_id(self._widget_uuid, id_column="uuid")
+        if not model:
             raise WidgetNotFoundError(self._widget_uuid)
 
         # Check editorship on the persisted model first, so that a non-editor
         # cannot PUT themselves onto the editors list.
         try:
-            security_manager.raise_for_editorship(self._model)
+            security_manager.raise_for_editorship(model)
         except SupersetSecurityException as ex:
             raise WidgetForbiddenError() from ex
 
         if (
             self._expected_revision is not None
-            and self._expected_revision != self._model.revision
+            and self._expected_revision != model.revision
         ):
-            raise WidgetRevisionConflictError(self._model.revision)
+            raise WidgetRevisionConflictError(model.revision)
 
         exceptions: list[ValidationError] = []
-        compute_subjects(self._model, self._properties, exceptions)
-        if is_structural(self._model.widget_type):
+        compute_subjects(model, properties, exceptions)
+        if is_structural(model.widget_type):
             # ``validate_props`` would refuse the type outright. Values a request
             # only repeats aren't changes, so a client can send the whole widget
             # back with new sharing.
             changed = [
                 field
                 for field in ("props", "schema_version")
-                if field in self._properties
-                and self._properties[field] != getattr(self._model, field)
+                if field in properties and properties[field] != getattr(model, field)
             ]
             try:
-                check_structural_change(self._model.widget_type, changed)
+                check_structural_change(model.widget_type, changed)
             except WidgetContentError as ex:
                 exceptions.append(
                     ValidationError(ex.messages, field_name=ex.field_name)
                 )
         else:
-            validate_props(self._properties, exceptions, self._model)
+            validate_props(properties, exceptions, model)
         if exceptions:
             raise WidgetInvalidError(exceptions=exceptions)
+        return model, properties

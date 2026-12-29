@@ -84,9 +84,10 @@ _SNIPPET_CONNECT_GUIDANCE = (
 _SNIPPET_VERSION_AUTHOR_EXCEPTION: str = (
     "- Exception to the rule above: you may show the author name and time that\n"
     "  {tools} return for each version, next to that version, when the\n"
-    "  user asks about that specific chart's or dashboard's history (only\n"
-    "  editors can read it). Do NOT use version authors to answer who owns,\n"
-    "  edits, or can access X, do NOT aggregate them across charts or dashboards\n"
+    "  user asks about that specific chart's, dashboard's or canvas' history\n"
+    "  (only editors can read it). Do NOT use version authors to answer who\n"
+    "  owns, edits, or can access X, do NOT aggregate them across charts,\n"
+    "  dashboards or canvases\n"
     "  to list people, and do NOT call version tools just to identify people.\n"
 )
 
@@ -135,7 +136,11 @@ def get_default_instructions(
     # filter below never leaves a half-sentence of this privacy exception.
     _version_tools: str = "/".join(
         tool
-        for tool in ("list_chart_versions", "list_dashboard_versions")
+        for tool in (
+            "list_chart_versions",
+            "list_dashboard_versions",
+            "list_canvas_versions",
+        )
         if tool not in _disabled
     )
     _version_author_bullet: str = (
@@ -311,6 +316,8 @@ Canvases (requires CANVAS feature flag):
 - apply_canvas_draft_ops: Change a draft through operations
 - commit_canvas_draft: Publish a draft (only when the user asks to publish)
 - delete_canvas_draft: Discard a draft
+- list_canvas_versions: List a canvas' saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_canvas_version: Restore a canvas to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_canvas_versions)
 - preview_widget: Run a placement's query and check what it would render
 - get_canvas_data: Get bounded data across a canvas' widgets for analytical questions
 
@@ -976,8 +983,10 @@ from superset.mcp_service.canvas.tool import (  # noqa: F401, E402
     get_canvas,
     get_canvas_data,
     get_canvas_draft,
+    list_canvas_versions,
     list_canvases,
     preview_widget,
+    restore_canvas_version,
     update_canvas,
 )
 from superset.mcp_service.catalog.tool import (  # noqa: F401, E402
@@ -1198,7 +1207,13 @@ def _remove_disabled_tools(disabled_tools: dict[str, str]) -> None:
                 )
 
 
-CANVAS_PUBLISH_TOOLS = ("commit_canvas_draft", "convert_dashboard_to_canvas")
+# Restoring a version publishes that definition directly, so it is gated
+# with the other canvas publishing tools.
+CANVAS_PUBLISH_TOOLS = (
+    "commit_canvas_draft",
+    "convert_dashboard_to_canvas",
+    "restore_canvas_version",
+)
 
 # Canvas tools are removed while the CANVAS feature flag is off.
 CANVAS_TOOLS = (
@@ -1211,6 +1226,7 @@ CANVAS_TOOLS = (
     "apply_canvas_draft_ops",
     *CANVAS_PUBLISH_TOOLS,
     "delete_canvas_draft",
+    "list_canvas_versions",
     "preview_widget",
     "get_canvas_data",
 )
