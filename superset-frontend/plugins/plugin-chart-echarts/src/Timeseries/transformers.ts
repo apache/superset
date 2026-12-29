@@ -853,25 +853,41 @@ export function transformIntervalAnnotation(
     ? {
         show: true,
         color: theme.colorTextLabel,
+        backgroundColor: theme.colorBgContainer,
+        padding: [3, 6],
+        borderRadius: theme.borderRadiusSM,
+        fontSize: theme.fontSizeSM,
         position: 'insideTop',
         verticalAlign: 'top',
         fontWeight: 'bold',
+        rotate: 0,
         // @ts-expect-error
         emphasis: {
           position: 'insideTop',
           verticalAlign: 'top',
           backgroundColor: theme.colorPrimaryBgHover,
+          padding: [3, 6],
+          borderRadius: theme.borderRadiusSM,
+          fontSize: theme.fontSizeSM,
         },
       }
     : {
         show: false,
         color: theme.colorTextLabel,
+        backgroundColor: theme.colorBgContainer,
+        padding: [3, 6],
+        borderRadius: theme.borderRadiusSM,
+        fontSize: theme.fontSizeSM,
+        rotate: 0,
         emphasis: {
           fontWeight: 'bold',
           show: true,
           position: 'insideTop',
           verticalAlign: 'top',
           backgroundColor: theme.colorPrimaryBgHover,
+          padding: [3, 6],
+          borderRadius: theme.borderRadiusSM,
+          fontSize: theme.fontSizeSM,
         },
       };
 
@@ -929,12 +945,27 @@ export function transformEventAnnotation(
     }
   });
 
-  const allEventData: MarkLine1DDataItemOption[] = Array.from(
+  type EventMarkLineDataItemOption = MarkLine1DDataItemOption & {
+    label?: {
+      distance?: number[];
+    };
+  };
+
+  const allEventData: EventMarkLineDataItemOption[] = Array.from(
     eventsByTime.values(),
-  ).map(({ time, labels }) => ({
-    name: labels.join('\n'),
-    ...(isHorizontal ? { yAxis: time } : { xAxis: time }),
-  }));
+  )
+    .sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime())
+    .map(({ time, labels }, index) => {
+      const offset = 5 + index * 18;
+
+      return {
+        name: labels.join('\n'),
+        ...(isHorizontal ? { yAxis: time } : { xAxis: time }),
+        label: {
+          distance: isHorizontal ? [offset, 5] : [5, offset],
+        },
+      };
+    });
 
   const lineStyle: LineStyleOption & DefaultStatesMixin['emphasis'] = {
     width,
@@ -951,23 +982,39 @@ export function transformEventAnnotation(
     ? {
         show: true,
         color: theme.colorTextLabel,
-        position: 'insideEndTop',
+        backgroundColor: theme.colorBgContainer,
+        padding: [3, 6],
+        borderRadius: theme.borderRadiusSM,
+        fontSize: theme.fontSizeSM,
+        position: 'insideEndBottom',
+        rotate: 0,
         fontWeight: 'bold',
         formatter: (params: CallbackDataParams) => params.name,
         // @ts-expect-error
         emphasis: {
           backgroundColor: theme.colorPrimaryBgHover,
+          padding: [3, 6],
+          borderRadius: theme.borderRadiusSM,
+          fontSize: theme.fontSizeSM,
         },
       }
     : {
         show: false,
         color: theme.colorTextLabel,
-        position: 'insideEndTop',
+        backgroundColor: theme.colorBgContainer,
+        padding: [3, 6],
+        borderRadius: theme.borderRadiusSM,
+        fontSize: theme.fontSizeSM,
+        position: 'insideEndBottom',
+        rotate: 0,
         emphasis: {
           formatter: (params: CallbackDataParams) => params.name,
           fontWeight: 'bold',
           show: true,
           backgroundColor: theme.colorPrimaryBgHover,
+          padding: [3, 6],
+          borderRadius: theme.borderRadiusSM,
+          fontSize: theme.fontSizeSM,
         },
       };
 
