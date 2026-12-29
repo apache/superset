@@ -164,6 +164,8 @@ const SQLEditorWithValidation = forwardRef<
           onValidationComplete?.(true);
         }
       } catch (error) {
+        // Network/API failure calling validate_expression; already surfaced
+        // to the user below, so warn (not error) to avoid paging on noise.
         console.warn('Error validating expression:', error);
         const validationError = {
           message: t('Failed to validate expression. Please try again.'),

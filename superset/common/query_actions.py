@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable
 from typing import Any, TYPE_CHECKING
 
+import pandas as pd
 from flask_babel import _
 
 from superset.common.chart_data import ChartDataFilterMetadata, ChartDataResultType
@@ -268,6 +269,33 @@ def _get_full_with_timing(
     return payload, acquired.timing, payload_assembly_ns
 
 
+def _semantic_null_metric_warning(
+    datasource: Explorable, query_obj: QueryObject, df: pd.DataFrame
+) -> str | None:
+    """Describe an all-NULL metric row without inferring source-row absence."""
+    # Avoid app-init regression: semantic model fields require initialized encryption.
+    from superset.semantic_layers.exceptions import SemanticLayerExecutionError
+    from superset.semantic_layers.models import SemanticView
+
+    if (
+        not isinstance(datasource, SemanticView)
+        or query_obj.columns
+        or query_obj.is_timeseries
+        or not query_obj.metrics
+        or len(df) != 1
+        or set(df.columns) != set(query_obj.metric_names)
+        or not df.isna().all().all()
+    ):
+        return None
+    try:
+        if datasource.has_only_numeric_metrics(query_obj.metric_names):
+            return _("No numeric metric values returned for this range.")
+    except (QueryObjectValidationError, SemanticLayerExecutionError):
+        # Advisory metadata failures must not discard already-acquired data.
+        return None
+    return None
+
+
 def _materialize_full_payload(
     query_context: QueryContext,
     query_obj: QueryObject,
@@ -289,6 +317,11 @@ def _materialize_full_payload(
         payload["detected_currency"] = _detect_currency(
             query_context, query_obj, datasource, df
         )
+        guidance: str | None = _semantic_null_metric_warning(datasource, query_obj, df)
+        if guidance:
+            payload["warning"] = "\n".join(
+                text for text in (payload.get("warning"), guidance) if text
+            )
     del payload["df"]
 
     applied_filter_columns = payload.get("applied_filter_columns", [])
@@ -325,6 +358,7 @@ def _materialize_full_payload(
             "sql_rowcount": payload.get("sql_rowcount"),
             "detected_currency": payload.get("detected_currency"),
             "semantic_cache_status": payload.get("semantic_cache_status"),
+            **({"warning": payload["warning"]} if payload.get("warning") else {}),
         }
         if "filter_rows" in payload:
             results_payload["filter_rows"] = payload["filter_rows"]
@@ -384,6 +418,23 @@ def validate_drill_detail_query(
         raise QueryObjectValidationError(
             _("Drill to detail is not available for this datasource type.")
         )
+
+
+def validate_raw_row_support(query_context: QueryContext) -> None:
+    """
+    Refuse the context's samples and drill to detail queries on a source
+    that does not support them. A query's own result type wins over the
+    context's.
+    """
+    query_obj: QueryObject
+    for query_obj in query_context.queries:
+        result_type: ChartDataResultType = (
+            query_obj.result_type or query_context.result_type
+        )
+        if result_type == ChartDataResultType.SAMPLES:
+            validate_samples_query(query_context, query_obj)
+        elif result_type == ChartDataResultType.DRILL_DETAIL:
+            validate_drill_detail_query(query_context, query_obj)
 
 
 def _prepare_drill_detail_query(
