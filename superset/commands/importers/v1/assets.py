@@ -52,7 +52,10 @@ from superset.commands.importers.v1.utils import (
     validate_metadata_type,
 )
 from superset.commands.query.importers.v1.utils import import_saved_query
-from superset.commands.report.import_reports import import_report_schedule
+from superset.commands.report.import_reports import (
+    duplicate_report_schedule_errors,
+    import_report_schedule,
+)
 from superset.commands.utils import update_chart_config_dataset
 from superset.connectors.sqla.models import SqlaTable
 from superset.dashboards.schemas import ImportV1DashboardSchema
@@ -562,6 +565,11 @@ class ImportAssetsCommand(BaseCommand):
         )
         self._prevent_overwrite_existing_assets(exceptions)
         self._validate_bundle_references(exceptions)
+        # Two report files for one (name, type) must be refused here,
+        # before any writes, even though assets imports overwrite by
+        # default; otherwise the second file silently replaces the
+        # first in file order. Same check as the dedicated importer.
+        exceptions.extend(duplicate_report_schedule_errors(self._configs))
 
         if exceptions:
             raise CommandInvalidError(

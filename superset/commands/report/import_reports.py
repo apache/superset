@@ -270,10 +270,19 @@ def import_report_schedule(
         is_alert,
     )
 
+    # preserve_recipients: an import is a portability operation, not a
+    # new chart/dashboard subscription, so the exported recipients are
+    # kept exactly as exported rather than silently remapped onto the
+    # importer's email. They still go through the recipient schema,
+    # teams and recipient-policy validation, and the schedule lands
+    # inactive, so nothing is sent until an editor reviews the
+    # recipients and activates it.
     if existing:
-        schedule = UpdateReportScheduleCommand(existing.id, payload).run()
+        schedule = UpdateReportScheduleCommand(
+            existing.id, payload, preserve_recipients=True
+        ).run()
     else:
-        schedule = CreateReportScheduleCommand(payload).run()
+        schedule = CreateReportScheduleCommand(payload, preserve_recipients=True).run()
 
     if drop_executors:
         # The create/update commands default or preserve an executor when
@@ -284,6 +293,37 @@ def import_report_schedule(
             setattr(schedule, f"{field}_type", ExecutorType.FIXED_USER)
         db.session.flush()
     return schedule
+
+
+def duplicate_report_schedule_errors(
+    configs: dict[str, Any],
+) -> list[ValidationError]:
+    """Validation errors for report files sharing one ``(name, type)``.
+
+    Shared by the dedicated report importer and the assets importer so a
+    bundle carrying two files for the same schedule is refused before
+    any writes, in either file order, instead of the second file
+    silently overwriting the first under ``overwrite=true``.
+    """
+    exceptions: list[ValidationError] = []
+    seen: set[tuple[Any, Any]] = set()
+    for file_name, config in configs.items():
+        if not file_name.startswith("reports/"):
+            continue
+        identity = (config.get("name"), config.get("type"))
+        if identity in seen:
+            exceptions.append(
+                ValidationError(
+                    {
+                        file_name: (
+                            f"Duplicate {str(identity[1]).lower()} named "
+                            f'"{identity[0]}" in the import bundle'
+                        )
+                    }
+                )
+            )
+        seen.add(identity)
+    return exceptions
 
 
 class ImportReportSchedulesCommand(ImportModelsCommand):
@@ -305,23 +345,11 @@ class ImportReportSchedulesCommand(ImportModelsCommand):
     def _prevent_overwrite_existing_model(
         self, exceptions: list[ValidationError]
     ) -> None:
-        seen: set[tuple[str, str]] = set()
+        exceptions.extend(duplicate_report_schedule_errors(self._configs))
         for file_name, config in self._configs.items():
             if not file_name.startswith(self.prefix):
                 continue
             identity = (config.get("name"), config.get("type"))
-            if identity in seen:
-                exceptions.append(
-                    ValidationError(
-                        {
-                            file_name: (
-                                f"Duplicate {str(identity[1]).lower()} named "
-                                f'"{identity[0]}" in the import bundle'
-                            )
-                        }
-                    )
-                )
-            seen.add(identity)  # type: ignore[arg-type]
             if self.overwrite:
                 continue
             existing = (

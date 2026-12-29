@@ -234,8 +234,10 @@ class ReportRecipientSchema(Schema):
 
         config = data.get("recipient_config_json") or {}
 
-        def validate_addresses(field: str, value: str | None, required: bool) -> None:
-            if not value or not value.strip():
+        def validate_addresses(field: str, value: Any, required: bool) -> None:
+            # Import carries the config dict verbatim, so a non-string
+            # target reaches here; treat it as missing, not a crash.
+            if not isinstance(value, str) or not value.strip():
                 if required:
                     raise ValidationError(
                         {field: ["Email target is required for Email recipients"]}
@@ -266,7 +268,8 @@ class ReportRecipientSchema(Schema):
         if data.get("type") != ReportRecipientType.SLACKV2.value:
             return
 
-        target = ((data.get("recipient_config_json") or {}).get("target") or "").strip()
+        raw_target = (data.get("recipient_config_json") or {}).get("target")
+        target = raw_target.strip() if isinstance(raw_target, str) else ""
         # Superset splits a target on commas, semicolons and whitespace, so each
         # part has to be a channel id on its own.
         channels = [channel for channel in re.split(r"[,;\s]+", target) if channel]
@@ -903,16 +906,15 @@ class ReportScheduleExecuteResponseSchema(Schema):
     message = fields.String(metadata={"description": _("Success message")})
 
 
-class ImportV1ReportRecipientSchema(Schema):
-    type = fields.String(
-        required=True,
-        validate=validate.OneOf(
-            choices=tuple(key.value for key in ReportRecipientType)
-        ),
-    )
-    # Carried verbatim: recipient config shapes differ per notification
-    # type (email targets, Slack channel ids, webhook/Teams destinations),
-    # and the create/update commands validate them on import.
+class ImportV1ReportRecipientSchema(ReportRecipientSchema):
+    # Inherits the ordinary recipient validators (an Email recipient
+    # needs a valid target, a SlackV2 recipient needs a channel id, not
+    # a channel name), so an imported recipient is held to exactly the
+    # rules the create/update form enforces. Only the config field
+    # differs: it stays a verbatim dict because config shapes differ
+    # per notification type (webhook/Teams destinations carry keys the
+    # nested form schema would strip); the create/update commands
+    # validate those on import.
     recipient_config_json = fields.Dict(load_default=dict)
 
 

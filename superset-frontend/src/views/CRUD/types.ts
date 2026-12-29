@@ -152,6 +152,7 @@ export type ImportResourceName =
   | 'database'
   | 'dataset'
   | 'saved_query'
+  | 'report'
   | 'theme';
 
 export interface Tag {

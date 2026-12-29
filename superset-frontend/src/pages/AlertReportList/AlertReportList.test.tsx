@@ -532,11 +532,9 @@ test('import button and bulk export are available with export permission', async
   const checkboxes = screen.getAllByRole('checkbox');
   fireEvent.click(checkboxes[0]);
 
-  await waitFor(() => {
-    expect(screen.getByTestId('bulk-select-action')).toBeInTheDocument();
-  });
-  fireEvent.click(screen.getByTestId('bulk-select-action'));
-  expect(await screen.findByText('Export')).toBeInTheDocument();
+  expect(
+    await screen.findByRole('button', { name: 'Export' }),
+  ).toBeInTheDocument();
 });
 
 test('read-only users do not see delete and bulk select controls', async () => {

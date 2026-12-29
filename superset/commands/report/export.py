@@ -42,7 +42,7 @@ def _parse_json_dict(value: str | None) -> dict[str, Any]:
     try:
         parsed = json.loads(value)
     except (TypeError, json.JSONDecodeError):
-        logger.warning("Unable to decode JSON field during report export: %s", value)
+        logger.warning("Unable to decode JSON field during report export")
         return {}
     return parsed if isinstance(parsed, dict) else {}
 

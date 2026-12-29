@@ -19,17 +19,27 @@
 
 import uuid
 from datetime import datetime
+from unittest import mock
 from io import BytesIO
 from typing import Any
 from zipfile import ZipFile
 
+import pytest
 import rison
 import yaml
 
 import tests.integration_tests.test_app  # noqa: F401
 from superset import db
+from superset.commands.annotation_layer.export import ExportAnnotationLayersCommand
+from superset.commands.chart.export import ExportChartsCommand
+from superset.commands.dashboard.export import ExportDashboardsCommand
+from superset.commands.database.export import ExportDatabasesCommand
+from superset.commands.dataset.export import ExportDatasetsCommand
+from superset.commands.exceptions import CommandInvalidError
 from superset.commands.export.assets import ExportAssetsCommand
 from superset.commands.importers.v1.assets import ImportAssetsCommand
+from superset.commands.query.export import ExportSavedQueriesCommand
+from superset.commands.report.export import ExportReportSchedulesCommand
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.reports.models import (
@@ -305,9 +315,142 @@ class TestReportScheduleExportImport(SupersetTestCase):
         rv = self.import_configs([config], overwrite=True)
         assert rv.status_code == 403
 
+    def test_import_subscription_recipients_preserved(self) -> None:
+        # A chart subscription exported with someone else's email must
+        # not be silently remapped onto the importer's email, on create
+        # or on overwrite. The schedule lands inactive either way.
+        report = self.insert_report()
+        config = next(iter(self.export_configs([report.id]).values()))
+        db.session.delete(report)
+        db.session.commit()
+        config["creation_method"] = "charts"
+        config["recipients"] = [
+            {
+                "type": "Email",
+                "recipient_config_json": {"target": "gamma@fab.org"},
+            }
+        ]
+        config["editors"] = [{"type": "user", "name": ALPHA_USERNAME}]
+
+        self.logout()
+        self.login(ALPHA_USERNAME)
+        rv = self.import_configs([config])
+        assert rv.status_code == 200, rv.data
+        imported = db.session.query(ReportSchedule).filter_by(name=config["name"]).one()
+        assert imported.active is False
+        assert [
+            json.loads(recipient.recipient_config_json)["target"]
+            for recipient in imported.recipients
+        ] == ["gamma@fab.org"]
+
+        config["recipients"] = [
+            {
+                "type": "Email",
+                "recipient_config_json": {"target": "admin@fab.org"},
+            }
+        ]
+        rv = self.import_configs([config], overwrite=True)
+        assert rv.status_code == 200, rv.data
+        db.session.expire_all()
+        updated = db.session.get(ReportSchedule, imported.id)
+        assert updated.active is False
+        assert [
+            json.loads(recipient.recipient_config_json)["target"]
+            for recipient in updated.recipients
+        ] == ["admin@fab.org"]
+
+    def test_import_invalid_recipients_refused(self) -> None:
+        # The ordinary recipient validators apply on import: an Email
+        # recipient needs a target and a SlackV2 recipient needs a
+        # channel id, not a channel name. Refused on create and on
+        # overwrite, leaving any existing schedule untouched.
+        report = self.insert_report()
+        base_config = next(iter(self.export_configs([report.id]).values()))
+        invalid_recipients = [
+            [{"type": "Email", "recipient_config_json": {}}],
+            [
+                {
+                    "type": "SlackV2",
+                    "recipient_config_json": {"target": "general"},
+                }
+            ],
+        ]
+        for recipients in invalid_recipients:
+            config = {
+                **base_config,
+                "name": f"{PREFIX}invalid_recipient",
+                "recipients": recipients,
+            }
+            rv = self.import_configs([config])
+            assert rv.status_code == 422, rv.data
+            assert (
+                db.session.query(ReportSchedule).filter_by(name=config["name"]).first()
+                is None
+            )
+
+            config = {**base_config, "recipients": recipients}
+            rv = self.import_configs([config], overwrite=True)
+            assert rv.status_code == 422, rv.data
+            db.session.expire_all()
+            unchanged = db.session.get(ReportSchedule, report.id)
+            assert [
+                json.loads(recipient.recipient_config_json)["target"]
+                for recipient in unchanged.recipients
+            ] == ["admin@fab.org"]
+
+    def test_assets_bundle_duplicate_reports_refused(self) -> None:
+        # Two report files for one (name, type) are refused before any
+        # writes, in either file order, even though assets imports
+        # overwrite by default.
+        report = self.insert_report()
+        base_config = next(iter(self.export_configs([report.id]).values()))
+        first = {**base_config, "name": f"{PREFIX}duplicate", "description": "one"}
+        second = {**first, "description": "two"}
+        metadata = yaml.safe_dump(
+            {
+                "version": "1.0.0",
+                "type": "assets",
+                "timestamp": datetime.now().isoformat(),
+            }
+        )
+        for ordered in ([first, second], [second, first]):
+            contents = {"metadata.yaml": metadata}
+            for index, config in enumerate(ordered):
+                contents[f"reports/schedule_{index}.yaml"] = yaml.safe_dump(config)
+            with pytest.raises(CommandInvalidError, match="Duplicate"):
+                ImportAssetsCommand(contents).run()
+            assert (
+                db.session.query(ReportSchedule).filter_by(name=first["name"]).first()
+                is None
+            )
+
     def test_assets_bundle_includes_reports(self) -> None:
         report = self.insert_report()
-        exported = dict(ExportAssetsCommand().run())
+        # Isolate the fixture: a full assets export walks every asset in
+        # the database, and unrelated rows (e.g. a dashboard with a null
+        # title) must not decide whether report files are exported.
+        other_commands = [
+            ExportDatabasesCommand,
+            ExportDatasetsCommand,
+            ExportChartsCommand,
+            ExportDashboardsCommand,
+            ExportSavedQueriesCommand,
+            ExportAnnotationLayersCommand,
+        ]
+        with mock.patch.object(
+            ExportReportSchedulesCommand.dao, "find_all", return_value=[report]
+        ):
+            patches = [
+                mock.patch.object(command.dao, "find_all", return_value=[])
+                for command in other_commands
+            ]
+            for patcher in patches:
+                patcher.start()
+            try:
+                exported = dict(ExportAssetsCommand().run())
+            finally:
+                for patcher in patches:
+                    patcher.stop()
         report_files = [name for name in exported if name.startswith("reports/")]
         assert len(report_files) == 1
         config = yaml.safe_load(exported[report_files[0]]())

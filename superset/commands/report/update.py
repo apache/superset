@@ -144,9 +144,15 @@ def _normalize_recipients(recipients: Any) -> list[tuple[str, str]]:
 
 
 class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
-    def __init__(self, model_id: int, data: dict[str, Any]):
+    def __init__(
+        self, model_id: int, data: dict[str, Any], *, preserve_recipients: bool = False
+    ):
         self._model_id = model_id
         self._properties = data.copy()
+        # Import only: keep the bundle's recipients verbatim instead of
+        # remapping a chart/dashboard subscription onto the importer's
+        # email (see CreateReportScheduleCommand).
+        self._preserve_recipients = preserve_recipients
         self._model: Optional[ReportSchedule] = None
 
     @transaction(on_error=partial(on_error, reraise=ReportScheduleUpdateFailedError))
@@ -460,7 +466,8 @@ class UpdateReportScheduleCommand(UpdateMixin, BaseReportScheduleCommand):
         # be the requesting user's own email address. Admins can manage these
         # reports from the Alerts & Reports list, so keep the recipients they set.
         if (
-            self._model.creation_method
+            not self._preserve_recipients
+            and self._model.creation_method
             in (
                 ReportCreationMethod.CHARTS,
                 ReportCreationMethod.DASHBOARDS,
