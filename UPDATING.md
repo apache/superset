@@ -180,7 +180,10 @@ assists people when migrating to a new version.
   `{{formatNumber value}}` without a locale now follows the deployment's
   `D3_FORMAT` config, which is US style (`1,234.5`) when unset. It used to follow
   each viewer's browser locale, so existing charts may show different separators.
-  To keep a specific format, pass a locale: `{{formatNumber value 'de-DE'}}`.
+  Rounding can also change, even in a US browser: a number with exactly four
+  decimals ending in 5 may round down instead of up, so `1.2345` shows as `1.234`
+  instead of `1.235`. To keep the old rounding or a specific format, pass a
+  locale: `{{formatNumber value 'en-US'}}`.
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
   the same rules as tag deletion for a tag's name and description. Only an
   admin or the user who created a custom tag can change them: anyone else

@@ -51,6 +51,17 @@ test('follows D3_FORMAT when the template passes no locale', () => {
   );
 });
 
+// 1.2345 is stored as slightly less than that. D3 rounds the stored value, so it
+// goes down, while `toLocaleString` rounds the digits as written, so it goes up.
+test('rounds like D3 without a locale and like toLocaleString with one', () => {
+  expect(renderTemplate('{{formatNumber value}}', { value: 1.2345 })).toBe(
+    '1.234',
+  );
+  expect(
+    renderTemplate("{{formatNumber value 'en-US'}}", { value: 1.2345 }),
+  ).toBe('1.235');
+});
+
 test('prefers the locale the template passes over D3_FORMAT', () => {
   setD3Format({ decimal: ',', thousands: '.' });
 
