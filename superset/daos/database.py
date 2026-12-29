@@ -46,7 +46,7 @@ from superset.extensions import db
 from superset.models.core import Database, DatabaseUserOAuth2Tokens
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
-from superset.models.sql_lab import TabState
+from superset.models.sql_lab import SavedQuery, TabState
 from superset.utils.core import DatasourceType
 from superset.utils.ssh_tunnel import unmask_password_info
 
@@ -276,12 +276,18 @@ class DatabaseDAO(BaseDAO[Database]):
         related_dataset_count = cls._related_datasets_query(database_id).count()
         related_datasets = cls._iter_related_datasets(database_id)
 
+        # Saved queries are deleted along with the database, for every user.
+        saved_query_count = (
+            db.session.query(SavedQuery).filter(SavedQuery.db_id == database_id).count()
+        )
+
         return {
             "charts": charts,
             "dashboards": dashboards,
             "sqllab_tab_states": sqllab_tab_states,
             "datasets": related_datasets,
             "dataset_count": related_dataset_count,
+            "saved_query_count": saved_query_count,
         }
 
     @classmethod
