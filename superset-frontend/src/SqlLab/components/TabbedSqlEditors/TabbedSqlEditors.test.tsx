@@ -370,7 +370,12 @@ test('new tab button opens the dropdown on keyboard activation', async () => {
     ),
   );
 
-  setup(undefined, initialState);
+  const { getAllByRole } = setup(undefined, initialState);
+  const tabCount = () =>
+    getAllByRole('tab').filter(
+      tab => !tab.classList.contains('ant-tabs-tab-remove'),
+    ).length;
+  const countBefore = tabCount();
 
   const [addButton] = screen.getAllByLabelText('Add tab');
   addButton.focus();
@@ -379,6 +384,12 @@ test('new tab button opens the dropdown on keyboard activation', async () => {
   await userEvent.type(addButton, '{enter}', { skipClick: true });
 
   expect(await screen.findByText('Contributed Tab')).toBeInTheDocument();
+
+  // Keyboard activation must reach the menu itself: ArrowDown highlights
+  // the first item (SQL Editor) and Enter runs it, adding exactly one
+  // tab. A focusable popup wrapper would swallow this instead.
+  await userEvent.keyboard('{arrowdown}{enter}');
+  await waitFor(() => expect(tabCount()).toEqual(countBefore + 1));
 });
 
 test('empty state add control opens the dropdown instead of creating a plain tab', async () => {

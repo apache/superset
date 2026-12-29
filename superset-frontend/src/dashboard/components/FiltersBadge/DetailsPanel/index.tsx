@@ -124,11 +124,10 @@ const DetailsPanelPopover = ({
     });
   }
 
-  // A plain element, not a nested component: creating it inline in
-  // `popupRender` would remount the menu on every render (see #45312).
-  // It must stay a bare `Menu` element -- antd clones the popup element
-  // with a ref it calls `focus()` on for autoFocus, and a wrapper
-  // component would swallow that ref.
+  // Hoisted out of `popupRender` for the nested-component lint rule
+  // (see #45312). It must stay a bare `Menu` element -- antd clones the
+  // popup element with a ref it calls `focus()` on for autoFocus, and a
+  // wrapper component without `forwardRef` would drop that ref.
   const menu = (
     <Menu
       selectable={false}
