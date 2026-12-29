@@ -635,12 +635,20 @@ def _database_failure_result(
     exc: Exception, form_data: dict[str, Any], dataset_id: int, datasource_type: str
 ) -> CompileResult:
     """Keep connection details private, even inside a query failure wrapper."""
+    from superset.commands.chart.exceptions import ChartDataQueryFailedError
+
     failure = _find_database_failure(exc)
     if failure is None:
         return _compile_failure(exc, dataset_id, datasource_type)
 
     annotation = failure.wrapped and _has_chart_annotation_layers(form_data)
-    if not _is_typed_connection_failure(failure):
+    # A payload's queries[].error has lost the driver exception and its type.
+    view_connection_error = (
+        datasource_type == DatasourceType.SEMANTIC_VIEW.value
+        and isinstance(failure.error, ChartDataQueryFailedError)
+        and _matches_connection_diagnostic(str(failure.error))
+    )
+    if not (_is_typed_connection_failure(failure) or view_connection_error):
         # A semantic view ID is not a dataset ID. Never look up its engine here.
         if datasource_type != DatasourceType.TABLE.value:
             return _compile_failure(exc, dataset_id, datasource_type)

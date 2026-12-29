@@ -33,6 +33,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 
 from superset.commands.chart.exceptions import ChartDataQueryFailedError
+from superset.common.chart_data import ChartDataResultType
 from superset.common.db_query_status import QueryStatus
 from superset.db_engine_specs.base import BaseEngineSpec
 from superset.db_engine_specs.bigquery import BigQueryEngineSpec
@@ -825,20 +826,31 @@ def test_compile_chart_flattened_connection_error(
         ),
         ("no such column: private_column", "compile_error"),
         ("no such column: connection refused", "compile_error"),
+        ("SELECT 'connection refused'", "compile_error"),
     ],
 )
+@pytest.mark.parametrize(
+    "route", ["raised", ChartDataResultType.FULL, ChartDataResultType.QUERY]
+)
 def test_compile_chart_semantic_view_connection_failure(
-    mocker: MockerFixture, message: str, expected: str
+    mocker: MockerFixture, message: str, expected: str, route: str
 ) -> None:
-    """Typed connection failures survive without resolving a view as a dataset."""
-    command = mocker.patch(
-        "superset.commands.chart.data.get_data_command.ChartDataCommand"
+    """Classify raised and flattened errors without resolving a view as a dataset."""
+    context = Mock(queries=[], result_type=route)
+    mocker.patch(
+        "superset.mcp_service.chart.chart_helpers.build_query_context_from_form_data",
+        return_value=context,
     )
-    mocker.patch("superset.common.query_context_factory.QueryContextFactory")
+    mocker.patch("superset.charts.data.form_data.set_query_context_form_data")
     lookup = mocker.patch("superset.daos.dataset.DatasetDAO.find_by_id")
-    command.return_value.run.side_effect = OperationalError(
-        "SELECT private_value", {}, Exception(message)
-    )
+    if route == "raised":
+        context.get_payload.side_effect = OperationalError(
+            "SELECT private_value", {}, Exception(message)
+        )
+    else:
+        context.get_payload.return_value = {
+            "queries": [{"error": f"{message}\npostgresql://private_value@host/db"}]
+        }
 
     result = _compile_chart({"metrics": []}, 1, datasource_type="semantic_view")
 
