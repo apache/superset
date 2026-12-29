@@ -198,13 +198,18 @@ export default function ChartFilters({ chartId }: { chartId: number }) {
         .length > 0,
   );
 
+  // with a single chart, the filter bar already does the same thing
+  const hasOtherCharts = useSelector(
+    (state: RootState) => Object.keys(state.charts ?? {}).length > 1,
+  );
+
   const filters = Object.values(nativeFilters ?? {}).filter(
     (filter): filter is Filter =>
       'filterType' in filter &&
       SUPPORTED_TYPES.includes(filter.filterType ?? '') &&
       !!filter.chartsInScope?.includes(chartId),
   );
-  if (!filters.length) return null;
+  if (!hasOtherCharts || !filters.length) return null;
 
   return (
     <Popover

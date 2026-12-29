@@ -68,6 +68,7 @@ const state = (overrides = {}) => ({
   },
   dataMask: { clinic: { id: 'clinic', ...global } },
   dashboardState: { chartFilterOverrides: overrides },
+  charts: { 1: {}, 2: {} },
 });
 
 const open = async (name = 'Chart filters', overrides = {}) => {
@@ -84,6 +85,14 @@ test('renders nothing for a chart outside every filter scope', () => {
   render(<ChartFilters chartId={2} />, {
     useRedux: true,
     initialState: state(),
+  });
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+test('renders nothing on a dashboard with a single chart', () => {
+  render(<ChartFilters chartId={1} />, {
+    useRedux: true,
+    initialState: { ...state(), charts: { 1: {} } },
   });
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
