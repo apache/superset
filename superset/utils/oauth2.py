@@ -138,12 +138,7 @@ def get_oauth2_access_token(
         return token.access_token
 
     if token.refresh_token:
-        access_token = refresh_oauth2_token(
-            config, database_id, user_id, db_engine_spec
-        )
-        if access_token is not None:
-            _synchronize_oauth2_token(token)
-        return access_token
+        return refresh_oauth2_token(config, database_id, user_id, db_engine_spec)
 
     # since the access token is expired and there's no refresh token, delete the entry
     db.session.delete(token)
@@ -155,25 +150,26 @@ def get_oauth2_access_token(
 def _oauth2_token_session() -> Iterator[Session]:
     """Isolate token work without depending on spare request-pool capacity."""
     with independent_metadata_engine(db.session.get_bind()) as engine:
-        token_session = Session(bind=engine)
+        # Keep the exact committed credential available for request synchronization.
+        token_session = Session(bind=engine, expire_on_commit=False)
         try:
             yield token_session
         finally:
             token_session.close()
 
 
-def _synchronize_oauth2_token(token: DatabaseUserOAuth2Tokens) -> None:
-    """Copy committed credentials without reloading the caller's old snapshot."""
+def _synchronize_oauth2_token(refreshed: DatabaseUserOAuth2Tokens) -> None:
+    """Retain the returned credential, never a later worker's replacement."""
     # pylint: disable=import-outside-toplevel
     from superset.models.core import DatabaseUserOAuth2Tokens
 
-    with _oauth2_token_session() as token_session:
-        refreshed = (
-            token_session.query(DatabaseUserOAuth2Tokens)
-            .filter_by(user_id=token.user_id, database_id=token.database_id)
+    with db.session.no_autoflush:
+        token = (
+            db.session.query(DatabaseUserOAuth2Tokens)
+            .filter_by(user_id=refreshed.user_id, database_id=refreshed.database_id)
             .one_or_none()
         )
-        if refreshed is not None:
+        if token is not None:
             for attribute in (
                 "access_token",
                 "access_token_expiration",
@@ -257,6 +253,7 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             and rejected_access_token is not None
             and token.access_token != rejected_access_token
         ):
+            _synchronize_oauth2_token(token)
             return token.access_token
 
         if (
@@ -264,6 +261,7 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             and token.access_token
             and datetime.now() < token.access_token_expiration
         ):
+            _synchronize_oauth2_token(token)
             return token.access_token
 
         if not token.refresh_token:
@@ -331,15 +329,13 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             token.refresh_token = new_refresh_token
 
         token_session.add(token)
-        # Read before committing: the commit expires the instance, and a reload
-        # after the lock is released could miss the row.
-        access_token: str = token.access_token
         # Make rotated access and refresh tokens visible to other workers before
         # releasing the distributed lock; otherwise a waiter acquires the lock, does
         # not see the new token, and exchanges the refresh token a second time. The
         # isolated session means this commits only the token row.
         token_session.commit()  # pylint: disable=consider-using-transaction
-        return access_token
+        _synchronize_oauth2_token(token)
+        return token.access_token
 
 
 @backoff.on_exception(
@@ -401,6 +397,7 @@ def _read_refreshed_access_token(
         )
         if token is None or token.access_token == rejected_access_token:
             return None
+        _synchronize_oauth2_token(token)
         return token.access_token
 
 
@@ -529,9 +526,6 @@ def execute_with_oauth2_retry(  # noqa: C901
         if access_token is None:
             stats_logger.incr("oauth2.forced_refresh.unavailable")
             database.start_oauth2_dance()
-
-        if token is not None and access_token is not None:
-            _synchronize_oauth2_token(token)
 
         stats_logger.incr("oauth2.forced_refresh.exchange_success")
         # Connection creation inside the retry must still defer to this operation.

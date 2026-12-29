@@ -333,7 +333,8 @@ def test_execute_with_oauth2_retry_forces_refresh_once(
         force=True,
         rejected_access_token="stale-token",  # noqa: S106
     )
-    synchronize.assert_called_once_with(token)
+    # Refresh owns synchronization; the retry wrapper must not reread after unlock.
+    synchronize.assert_not_called()
 
 
 @pytest.mark.parametrize("retry_fails", [False, True])

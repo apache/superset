@@ -445,3 +445,80 @@ def test_token_refreshed_then_rejected_is_exchanged_again(
         assert execute_with_oauth2_retry(database, operation) == "second"
     assert used == ["first", "second"]
     assert spec.get_oauth2_fresh_token.call_count == 2
+
+
+@pytest.mark.parametrize("initial_refresh", ["get", "force"])
+@pytest.mark.parametrize("bounded_token_store", [2], indirect=True)
+def test_refresh_interleaving_retains_returned_credential(
+    mocker: MockerFixture,
+    bounded_token_store: tuple[Engine, type[Any]],
+    initial_refresh: str,
+) -> None:
+    """A second request's exchange must not change which token the first rejects."""
+    engine, token_model = bounded_token_store
+    lock = mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch("superset.utils.oauth2._is_guest_request", return_value=False)
+    mocker.patch("superset.utils.oauth2.g", user=mocker.MagicMock(id=2))
+    db = mocker.patch("superset.utils.oauth2.db")
+    spec = mocker.MagicMock()
+    spec.oauth2_exception = ValueError
+    spec.needs_oauth2.side_effect = lambda error: isinstance(error, RuntimeError)
+    spec.get_oauth2_fresh_token.side_effect = [
+        {"access_token": "first", "refresh_token": "refresh-first", "expires_in": 3600},
+        {
+            "access_token": "second",
+            "refresh_token": "refresh-second",
+            "expires_in": 7200,
+        },
+    ]
+    database = mocker.MagicMock(id=1, db_engine_spec=spec)
+    used: list[str | None] = []
+    interleaved = False
+
+    with sessionmaker(bind=engine)() as caller:
+        db.session = caller
+        retained = caller.query(token_model).one()
+
+        def exchange_in_second_request(*args: Any) -> None:
+            """Rotate after the first lock release, before its caller resumes."""
+            nonlocal interleaved
+            if interleaved:
+                return
+            interleaved = True
+            with sessionmaker(bind=engine)() as other:
+                db.session = other
+                try:
+                    assert (
+                        refresh_oauth2_token(
+                            DUMMY_OAUTH2_CONFIG,
+                            1,
+                            2,
+                            spec,
+                            force=True,
+                            rejected_access_token="first",  # noqa: S106
+                        )
+                        == "second"
+                    )
+                finally:
+                    db.session = caller
+
+        lock.return_value.__exit__.side_effect = exchange_in_second_request
+
+        def operation() -> str | None:
+            """Reject the first credential and retry using the second exchange."""
+            if not used and initial_refresh == "force":
+                used.append(
+                    refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 2, spec, force=True)
+                )
+            else:
+                used.append(get_oauth2_access_token({}, 1, 2, spec))
+            assert retained.access_token == used[-1]
+            assert retained.refresh_token == f"refresh-{used[-1]}"
+            assert not caller.is_modified(retained)
+            if len(used) == 1:
+                raise RuntimeError("token rejected")
+            return used[-1]
+
+        assert execute_with_oauth2_retry(database, operation) == "second"
+    assert used == ["first", "second"]
+    assert spec.get_oauth2_fresh_token.call_count == 2
