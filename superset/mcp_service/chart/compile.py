@@ -46,7 +46,10 @@ from sqlalchemy.exc import (
 )
 
 from superset.commands.exceptions import CommandException
-from superset.databases.utils import CONNECTION_FAILURE_PHRASES, is_connection_failure
+from superset.databases.utils import (
+    CONNECTION_FAILURE_PHRASES,
+    has_connection_error_code,
+)
 from superset.db_engine_specs.exceptions import (
     SupersetDBAPIConnectionError,
     SupersetDBAPIError,
@@ -669,10 +672,16 @@ def _database_failure_result(
 def _is_typed_connection_failure(failure: _DatabaseFailure) -> bool:
     """Recognize driver-level connection failures for every datasource type."""
     error = failure.error
-    return (
-        isinstance(error, (DisconnectionError, SupersetDBAPIConnectionError))
-        or (isinstance(error, DBAPIError) and error.connection_invalidated)
-        or (isinstance(error, OperationalError) and is_connection_failure(error))
+    if isinstance(error, (DisconnectionError, SupersetDBAPIConnectionError)) or (
+        isinstance(error, DBAPIError) and error.connection_invalidated
+    ):
+        return True
+    if not isinstance(error, OperationalError):
+        return False
+    # OperationalError also wraps query errors. A connection phrase can be
+    # a column name, e.g. SQLite's "no such column: connection refused".
+    return has_connection_error_code(error) or _matches_connection_diagnostic(
+        str(failure.driver or error.statement or "")
     )
 
 
@@ -692,6 +701,10 @@ def _first_diagnostic(message: str) -> str:
     if match := re.fullmatch(r"""\(\d+,\s*(['"])(.*)\1\)""", diagnostic):
         return match[2]
     return diagnostic
+
+
+def _matches_connection_diagnostic(message: str) -> bool:
+    return bool(_CONNECTION_FAILED.match(_first_diagnostic(message)))
 
 
 def _query_error_details(
@@ -735,9 +748,7 @@ def _is_connection_error(
     if not errors:
         # Metadata lookup itself may fail while the database is unavailable.
         diagnostics.append(str(failure.driver))
-    return any(
-        _CONNECTION_FAILED.match(_first_diagnostic(text)) for text in diagnostics
-    )
+    return any(_matches_connection_diagnostic(text) for text in diagnostics)
 
 
 def _engine_errors(

@@ -61,6 +61,14 @@ _CONNECTION_FAILURE_PATTERN = re.compile(
 )
 
 
+def has_connection_error_code(ex: OperationalError) -> bool:
+    """Check the driver's numeric code independently of its diagnostic text."""
+    args = getattr(ex.orig, "args", ())
+    return bool(
+        args and isinstance(args[0], int) and args[0] in _CONNECTION_FAILURE_DB_CODES
+    )
+
+
 def is_connection_failure(ex: OperationalError) -> bool:
     """
     Whether an ``OperationalError`` is a genuine connection failure.
@@ -69,10 +77,7 @@ def is_connection_failure(ex: OperationalError) -> bool:
     column``, MySQL 1054, Postgres statement timeouts) that indicate a broken
     dataset rather than an unavailable database; those must keep propagating.
     """
-    if ex.connection_invalidated:
-        return True
-    args = getattr(ex.orig, "args", ())
-    if args and isinstance(args[0], int) and args[0] in _CONNECTION_FAILURE_DB_CODES:
+    if ex.connection_invalidated or has_connection_error_code(ex):
         return True
     return bool(_CONNECTION_FAILURE_PATTERN.search(str(ex.orig or ex)))
 

@@ -817,7 +817,14 @@ def test_compile_chart_flattened_connection_error(
     ("message", "expected"),
     [
         ("connection refused", "database_connection_error"),
+        ("[Errno 111] Connection refused", "database_connection_error"),
+        (
+            "Max retries exceeded with url: /v1/statement "
+            "(Caused by Connection refused)",
+            "database_connection_error",
+        ),
         ("no such column: private_column", "compile_error"),
+        ("no such column: connection refused", "compile_error"),
     ],
 )
 def test_compile_chart_semantic_view_connection_failure(
@@ -856,8 +863,15 @@ def test_compile_chart_semantic_view_connection_failure(
             _COLUMN_HINT,
         ),
         ("no such column: private_column", OperationalError, False, _COLUMN_HINT),
+        ("no such column: connection refused", OperationalError, False, _COLUMN_HINT),
         ("syntax error near FROM", ProgrammingError, False, DATABASE_ERROR_MESSAGE),
         ("statement timeout", OperationalError, False, DATABASE_ERROR_MESSAGE),
+        (
+            "syntax error in SELECT 'connection refused'",
+            OperationalError,
+            False,
+            DATABASE_ERROR_MESSAGE,
+        ),
         (
             "syntax error in SELECT 'connection refused', 'db: connection refused'",
             ProgrammingError,
@@ -1036,6 +1050,31 @@ def test_compile_chart_uses_driver_diagnostics(
     assert result.error_obj.details == details
     assert "private_" not in repr(result)
     assert "SELECT" not in repr(result)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OperationalError(None, None, Exception(2006, "private_message")),
+        OperationalError(
+            None, None, Exception("private_message"), connection_invalidated=True
+        ),
+    ],
+)
+def test_compile_chart_recognizes_connection_failure_without_matching_text(
+    mocker: MockerFixture, error: OperationalError
+) -> None:
+    command = mocker.patch(
+        "superset.commands.chart.data.get_data_command.ChartDataCommand"
+    )
+    mocker.patch("superset.common.query_context_factory.QueryContextFactory")
+    command.return_value.run.side_effect = error
+
+    result = _compile_chart({"metrics": []}, 1)
+
+    assert result.error_obj is not None
+    assert result.error_obj.error_type == "database_connection_error"
+    _assert_host_owned_failure(result, "private_message")
 
 
 @patch("superset.charts.data.form_data.set_query_context_form_data")
