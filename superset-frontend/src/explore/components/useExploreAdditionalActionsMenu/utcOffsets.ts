@@ -40,7 +40,12 @@ export const instantWithOffset = (
   instant: number,
   timezone: string,
 ): string => {
-  const offset = getTimeZoneOffset(instant, timezone);
+  let offset = 0;
+  try {
+    offset = getTimeZoneOffset(instant, timezone);
+  } catch {
+    // The browser does not know the time zone. The time in UTC is correct too.
+  }
   return `${asText(instant + offset)}${formatUtcOffset(offset)}`;
 };
 

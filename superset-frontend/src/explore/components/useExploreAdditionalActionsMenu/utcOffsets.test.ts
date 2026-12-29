@@ -74,4 +74,12 @@ test('tells the two hours apart in the table of a chart', () => {
     { ts: '2026-11-01 01:00:00-05:00', n: 1 },
   ]);
   expect(withInstantsAsText({ ...zones, data })).toBe(data);
+  // A browser that does not know the zone shows UTC.
+  expect(
+    withInstantsAsText({
+      column_timezones: { ts: 'Not/A_Zone' },
+      instant_columns: ['ts'],
+      data: data.slice(0, 1),
+    }),
+  ).toEqual([{ ts: '2026-11-01 05:00:00+00:00', n: 1 }]);
 });
