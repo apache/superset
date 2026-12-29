@@ -17,11 +17,17 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from flask.ctx import AppContext
 from sqlalchemy import inspect, text
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import OperationalError
 
 from superset import db, security_manager
 from superset.commands.database.exceptions import (
@@ -33,7 +39,9 @@ from superset.commands.database.exceptions import (
 from superset.commands.database.uploaders.base import UploadCommand
 from superset.commands.database.uploaders.csv_reader import CSVReader
 from superset.connectors.sqla.models import SqlaTable
+from superset.db_engine_specs.mysql import MySQLEngineSpec
 from superset.models.core import Database
+from superset.sql.parse import Table
 from superset.utils import json
 from superset.utils.core import override_user
 from superset.utils.database import get_or_create_db
@@ -367,3 +375,49 @@ def test_csv_upload_replace_table_with_foreign_key():
         finally:
             with engine.begin() as conn:
                 conn.execute(text(f"DROP TABLE IF EXISTS {child}"))
+
+
+@only_mysql
+@pytest.mark.usefixtures("setup_csv_upload_with_context")
+def test_csv_upload_failed_replace_keeps_table_of_other_upload():
+    """
+    When a replace has to swap the tables back, another upload that replaces the
+    same table must not succeed first and then lose its data.
+    """
+    _upload([["id"], ["1"]], "fail")
+    drop_table = MySQLEngineSpec._drop_table
+    first_upload = threading.current_thread()
+    other_uploads: list[Future[None]] = []
+
+    def _replace() -> None:
+        with app.app_context():
+            _upload([["id"], ["3"]], "replace")
+
+    def _is_waiting() -> bool:
+        with get_upload_db().get_sqla_engine() as engine, engine.connect() as conn:
+            query = (
+                "SELECT 1 FROM information_schema.processlist WHERE state = 'User lock'"
+            )
+            return conn.execute(text(query)).first() is not None
+
+    def _fail_first_upload(conn: Connection, table: Table, **kwargs: Any) -> None:
+        if threading.current_thread() is first_upload and table.table.startswith(
+            "_superset_old_"
+        ):
+            other_uploads.append(executor.submit(_replace))
+            deadline = time.monotonic() + 20
+            while not (other_uploads[0].done() or _is_waiting()):
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+            raise OperationalError("DROP TABLE", None, Exception(1205, "timeout"))
+        drop_table(conn, table, **kwargs)
+
+    with (
+        ThreadPoolExecutor(max_workers=1) as executor,
+        patch.object(MySQLEngineSpec, "_drop_table", side_effect=_fail_first_upload),
+    ):
+        with pytest.raises(DatabaseUploadFailed):
+            _upload([["id"], ["2"]], "replace")
+        other_uploads[0].result()
+
+    assert _get_tables() == {CSV_UPLOAD_TABLE: [(3,)]}

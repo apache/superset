@@ -20,6 +20,7 @@ from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from importlib import import_module
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
 from unittest.mock import MagicMock, Mock, patch
@@ -40,12 +41,14 @@ from sqlalchemy.dialects.mysql import (
     TINYINT,
     TINYTEXT,
 )
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.engine.url import make_url, URL  # noqa: F401
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.pool import QueuePool
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import TimestampExpression
+from superset.exceptions import SupersetException
 from superset.sql.parse import Table
 from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import (
@@ -872,23 +875,27 @@ def test_df_to_sql_when_server_does_not_expose_sql_require_primary_key() -> None
     assert [row[0] for row in rows] == [1, 2, 3]
 
 
-def _sqlite_rename_tables(engine: Engine, *renames: tuple[Table, Table]) -> None:
+def _sqlite_rename_tables(conn: Connection, *renames: tuple[Table, Table]) -> None:
     """SQLite has no ``RENAME TABLE``, so rename the tables one by one."""
-    with engine.begin() as conn:
-        for source, target in renames:
-            conn.exec_driver_sql(
-                f'ALTER TABLE "{source.table}" RENAME TO "{target.table}"'
-            )
+    for source, target in renames:
+        conn.exec_driver_sql(f'ALTER TABLE "{source.table}" RENAME TO "{target.table}"')
 
 
-def _rename_not_possible(engine: Engine, *renames: tuple[Table, Table]) -> None:
+def _rename_not_possible(conn: Connection, *renames: tuple[Table, Table]) -> None:
     raise OperationalError("RENAME TABLE", None, Exception(1142, "command denied"))
 
 
 @pytest.fixture
-def sales_engine() -> Engine:
+def sales_engine(tmp_path: Path) -> Engine:
     """An engine with a ``sales`` table that has the rows 1 and 2."""
-    engine = create_engine("sqlite://")
+    engine = create_engine(f"sqlite:///{tmp_path}/sales.db")
+
+    @event.listens_for(engine, "connect")
+    def _add_get_lock(  # pylint: disable=unused-argument
+        dbapi_connection: Any, connection_record: Any
+    ) -> None:
+        dbapi_connection.create_function("get_lock", 2, lambda name, timeout: 1)
+
     pd.DataFrame({"a": [1, 2]}).to_sql("sales", engine, index=False)
     return engine
 
@@ -1004,17 +1011,121 @@ def test_df_to_sql_replace_without_permission_to_drop_new_table(
     assert _tables(sales_engine) == {"sales": [(3,)]}
 
 
+def test_df_to_sql_replace_keeps_table_when_rename_times_out(
+    sales_engine: Engine,
+) -> None:
+    """A lock timeout must not fall back to dropping the existing table."""
+
+    def _lock_timeout(conn: Connection, *renames: tuple[Table, Table]) -> None:
+        raise OperationalError("RENAME TABLE", None, Exception(1205, "timeout"))
+
+    with pytest.raises(OperationalError, match="1205"):
+        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}), _lock_timeout)
+
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_keeps_table_when_permission_check_times_out(
+    sales_engine: Engine,
+) -> None:
+    """Only a missing permission is a reason to replace the table in place."""
+    _fail_on(sales_engine, "DROP TABLE IF EXISTS _superset_new_", 1205)
+
+    with pytest.raises(OperationalError, match="1205"):
+        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_when_locks_are_not_allowed(sales_engine: Engine) -> None:
+    """
+    Percona XtraDB Cluster doesn't allow ``GET_LOCK`` by default. The tables are
+    still swapped, and the existing one is not dropped before that.
+    """
+    _fail_on(sales_engine, "SELECT get_lock", 1105)
+    _fail_on(sales_engine, "DROP TABLE sales", 1)
+
+    _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(3,)]}
+
+
+def test_df_to_sql_replace_keeps_table_when_lock_fails(sales_engine: Engine) -> None:
+    _fail_on(sales_engine, "SELECT get_lock", 2013)
+
+    with pytest.raises(OperationalError, match="2013"):
+        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_when_another_upload_has_the_lock(
+    sales_engine: Engine,
+) -> None:
+    @event.listens_for(sales_engine, "connect")
+    def _lock_is_taken(  # pylint: disable=unused-argument
+        dbapi_connection: Any, connection_record: Any
+    ) -> None:
+        dbapi_connection.create_function("get_lock", 2, lambda name, timeout: 0)
+
+    sales_engine.dispose()
+    with pytest.raises(SupersetException, match="Another upload is replacing"):
+        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_with_a_pool_of_one_connection(tmp_path: Path) -> None:
+    """``DB_CONNECTION_MUTATOR`` can limit the pool, which must not block a replace."""
+    engine = create_engine(
+        f"sqlite:///{tmp_path}/sales.db",
+        poolclass=QueuePool,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=1,
+    )
+    event.listen(
+        engine,
+        "connect",
+        lambda conn, _: conn.create_function("get_lock", 2, lambda name, timeout: 1),
+    )
+    closed: list[Any] = []
+    event.listen(engine, "close_detached", closed.append)
+    pd.DataFrame({"a": [1, 2]}).to_sql("sales", engine, index=False)
+
+    _replace_sales(engine, pd.DataFrame({"b": [3]}))
+
+    # In the pool, the connection would keep the lock
+    assert len(closed) == 1
+    assert _tables(create_engine(engine.url)) == {"sales": [(3,)]}
+
+
+@pytest.mark.parametrize(
+    "orig,code",
+    [
+        (Exception(1142, "command denied"), 1142),
+        (type("ConnectorError", (Exception,), {"errno": 1142})("denied"), 1142),
+        (Exception(), None),
+    ],
+    ids=["mysqlclient and pymysql", "errno attribute", "no code"],
+)
+def test_get_error_code(orig: Exception, code: Optional[int]) -> None:
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    ex = OperationalError("RENAME TABLE", None, orig)
+    assert MySQLEngineSpec._get_error_code(ex) == code
+
+
 def test_rename_tables_quotes_names() -> None:
     from superset.db_engine_specs.mysql import MySQLEngineSpec
 
-    engine = MagicMock(dialect=mysql.dialect())
+    conn = MagicMock(dialect=mysql.dialect())
     MySQLEngineSpec._rename_tables(
-        engine,
+        conn,
         (Table("my `sales`", "my-shop"), Table("old", "my-shop")),
         (Table("new"), Table("sales")),
     )
 
-    conn = engine.begin.return_value.__enter__.return_value
     conn.exec_driver_sql.assert_called_once_with(
         "RENAME TABLE `my-shop`.`my ``sales``` TO `my-shop`.old, new TO sales"
     )
@@ -1023,6 +1134,7 @@ def test_rename_tables_quotes_names() -> None:
 @pytest.mark.parametrize(
     "module,class_name",
     [
+        ("aurora", "AuroraMySQLDataAPI"),
         ("doris", "DorisEngineSpec"),
         ("oceanbase", "OceanBaseEngineSpec"),
         ("starrocks", "StarRocksEngineSpec"),

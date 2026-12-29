@@ -44,9 +44,9 @@ from sqlalchemy.dialects.mysql import (
     TINYINT,
     TINYTEXT,
 )
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.engine.url import URL
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.util import asbool
 
@@ -58,15 +58,35 @@ from superset.db_engine_specs.base import (
     DatabaseCategory,
 )
 from superset.errors import SupersetErrorType
+from superset.exceptions import SupersetException
 from superset.models.sql_lab import Query
 from superset.sql.parse import Table
 from superset.utils import json
 from superset.utils.core import GenericDataType
+from superset.utils.hashing import hash_from_str
 
 if TYPE_CHECKING:
     from superset.models.core import Database
 
 logger = logging.getLogger(__name__)
+
+# Seconds to wait for another upload that is swapping the same table
+SWAP_LOCK_TIMEOUT = 30
+
+# The user or the server can't swap tables at all. Any other error can be temporary,
+# such as a lock timeout, and must not lead to dropping the existing table.
+SWAP_UNAVAILABLE_ERROR_CODES = {
+    1044,  # access to the database denied
+    1064,  # syntax error
+    1142,  # command on the table denied
+    1235,  # not supported
+}
+
+LOCK_UNAVAILABLE_ERROR_CODES = {
+    1105,  # not allowed on Percona XtraDB Cluster by default
+    1235,  # not supported
+    1305,  # unknown function
+}
 
 # Regular expressions to catch custom errors
 CONNECTION_ACCESS_DENIED_REGEX = re.compile(
@@ -799,27 +819,95 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
             return False
 
     @staticmethod
-    def _quote_table(engine: Engine, table: Table) -> str:
-        preparer = engine.dialect.identifier_preparer
-        name = preparer.quote(table.table)
-        return f"{preparer.quote_schema(table.schema)}.{name}" if table.schema else name
+    def _get_error_code(ex: DBAPIError) -> Any:
+        # MariaDB Connector has the code in an attribute instead of the first argument
+        args = getattr(ex.orig, "args", None) or [None]
+        return getattr(ex.orig, "errno", None) or args[0]
 
     @classmethod
-    def _rename_tables(cls, engine: Engine, *renames: tuple[Table, Table]) -> None:
+    def _rename_tables(cls, conn: Connection, *renames: tuple[Table, Table]) -> None:
         clauses = ", ".join(
-            f"{cls._quote_table(engine, source)} TO {cls._quote_table(engine, target)}"
+            f"{cls.quote_table(source, conn.dialect)} "
+            f"TO {cls.quote_table(target, conn.dialect)}"
             for source, target in renames
         )
-        with engine.begin() as conn:
-            conn.exec_driver_sql(f"RENAME TABLE {clauses}")
+        conn.exec_driver_sql(f"RENAME TABLE {clauses}")
 
     @classmethod
-    def _drop_table(cls, engine: Engine, table: Table, if_exists: bool = False) -> None:
+    def _drop_table(
+        cls, conn: Connection, table: Table, if_exists: bool = False
+    ) -> None:
         clause = "IF EXISTS " if if_exists else ""
-        with engine.begin() as conn:
-            conn.exec_driver_sql(
-                f"DROP TABLE {clause}{cls._quote_table(engine, table)}"
+        conn.exec_driver_sql(
+            f"DROP TABLE {clause}{cls.quote_table(table, conn.dialect)}"
+        )
+
+    @classmethod
+    def _lock_table_swap(cls, conn: Connection, table: Table) -> None:
+        """
+        Wait until no other upload is swapping the table.
+
+        The server releases the lock when the connection is closed. If it doesn't
+        have locks, the tables are swapped without one. That is still safer than
+        dropping the existing table before the new data is loaded.
+        """
+        schema = table.schema or conn.dialect.default_schema_name
+        # The names are shared by the whole server and limited to 64 characters
+        digest = hash_from_str(f"{schema}.{table.table}".lower(), algorithm="sha256")
+        lock = sa.func.get_lock(f"superset_{digest[:32]}", SWAP_LOCK_TIMEOUT)
+        try:
+            locked = conn.execute(sa.select(lock)).scalar() == 1
+        except DBAPIError as ex:
+            if cls._get_error_code(ex) not in LOCK_UNAVAILABLE_ERROR_CODES:
+                raise
+            logger.warning("Swapping table %s without a lock", table, exc_info=True)
+            return
+        if not locked:
+            raise SupersetException(
+                __(
+                    "Another upload is replacing the table %(table)s. "
+                    "Please try again later.",
+                    table=table.table,
+                )
             )
+
+    @classmethod
+    def _swap_tables(
+        cls, engine: Engine, table: Table, new_table: Table, old_table: Table
+    ) -> bool:
+        """
+        Put the new table in the place of the existing one, and drop that one.
+
+        Everything runs on one connection. If it is lost, so is the lock, and
+        another upload can have replaced the table since. Swapping the tables back
+        would then delete the data of that upload, and fails on a lost connection.
+
+        :return: False if the tables can't be swapped
+        """
+        with engine.connect() as conn:
+            # A connection that goes back to a pool would keep the lock
+            conn.detach()
+            cls._lock_table_swap(conn, table)
+            try:
+                cls._rename_tables(conn, (table, old_table), (new_table, table))
+            except DBAPIError as ex:
+                if cls._get_error_code(ex) not in SWAP_UNAVAILABLE_ERROR_CODES:
+                    raise
+                logger.warning("Replacing table %s in place", table, exc_info=True)
+                return False
+            try:
+                # No ``IF EXISTS``, which skips a view without raising an error
+                cls._drop_table(conn, old_table)
+            except DBAPIError:
+                # For example, a foreign key in another table points at it
+                try:
+                    cls._rename_tables(conn, (table, new_table), (old_table, table))
+                except SQLAlchemyError:
+                    logger.exception(
+                        "Unable to restore table %s from %s", table, old_table
+                    )
+                raise
+        return True
 
     @classmethod
     def _replace_by_swap(
@@ -846,8 +934,11 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
         try:
             # The table doesn't exist yet. This checks that the user is allowed to
             # drop it, so that it isn't left behind.
-            cls._drop_table(engine, new_table, if_exists=True)
-        except DBAPIError:
+            with engine.connect() as conn:
+                cls._drop_table(conn, new_table, if_exists=True)
+        except DBAPIError as ex:
+            if cls._get_error_code(ex) not in SWAP_UNAVAILABLE_ERROR_CODES:
+                raise
             logger.warning("Replacing table %s in place", table, exc_info=True)
             return False
 
@@ -855,27 +946,11 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
             cls.df_to_sql(
                 database, new_table, df, {**to_sql_kwargs, "if_exists": "fail"}
             )
-            try:
-                cls._rename_tables(engine, (table, old_table), (new_table, table))
-            except DBAPIError:
-                logger.warning("Replacing table %s in place", table, exc_info=True)
-                return False
-            try:
-                # No ``IF EXISTS``, which skips a view without raising an error
-                cls._drop_table(engine, old_table)
-            except DBAPIError:
-                # For example, a foreign key in another table points at it
-                try:
-                    cls._rename_tables(engine, (table, new_table), (old_table, table))
-                except DBAPIError:
-                    logger.exception(
-                        "Unable to restore table %s from %s", table, old_table
-                    )
-                raise
-            return True
+            return cls._swap_tables(engine, table, new_table, old_table)
         finally:
             try:
-                cls._drop_table(engine, new_table, if_exists=True)
+                with engine.connect() as conn:
+                    cls._drop_table(conn, new_table, if_exists=True)
             except DBAPIError:
                 logger.warning(
                     "Unable to drop temporary table %s", new_table, exc_info=True
