@@ -68,8 +68,11 @@ def test_an_empty_title_is_refused_before_duplicating() -> None:
         result = _duplicate_canvas_impl(7, "")
 
     command.assert_not_called()
-    assert result["error_type"] == "ValidationError"
-    assert "title" in result["errors"]
+    assert result == {
+        "error": "Invalid canvas",
+        "error_type": "ValidationError",
+        "errors": {"title": ["Length must be between 1 and 500."]},
+    }
 
 
 def test_a_duplicate_the_canvas_refuses_names_the_issues() -> None:

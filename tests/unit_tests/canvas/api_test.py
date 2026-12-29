@@ -1307,6 +1307,20 @@ def test_duplicate_a_canvas_with_a_title(
     assert client.post(f"{BASE}/100/duplicate", json={"title": ""}).status_code == 400
 
 
+def test_duplicate_a_canvas_by_numeric_id(
+    full_api_access: None, canvas: Any, mocker: MockerFixture
+) -> None:
+    """The MCP tool passes an integer id, so the command must accept one."""
+    from superset.commands.canvas.duplicate import DuplicateCanvasCommand
+
+    mocker.patch("superset.commands.canvas.create.populate_subjects")
+
+    duplicate = DuplicateCanvasCommand(100).run()
+
+    assert duplicate.id != canvas.id
+    assert duplicate.title == "Copy of Exec overview"
+
+
 def test_duplicate_a_canvas_the_caller_cannot_see(
     client: Any, full_api_access: None, canvas: Any, mocker: MockerFixture
 ) -> None:

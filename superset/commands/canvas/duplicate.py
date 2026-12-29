@@ -74,7 +74,7 @@ class DuplicateCanvasCommand(BaseCommand):
         # The DAO's base filter scopes the lookup to canvases the caller
         # can read, so an unreadable canvas looks exactly like a missing
         # one.
-        source = CanvasDAO.find_by_id_or_uuid(self._id_or_uuid)
+        source = CanvasDAO.find_by_id_or_uuid(str(self._id_or_uuid))
         if source is None:
             raise CanvasNotFoundError()
         return source

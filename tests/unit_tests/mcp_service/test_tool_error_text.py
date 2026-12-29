@@ -321,6 +321,18 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         2,
     ): "UpdateCanvasCommand validation messages about the caller's changes",
     (
+        "canvas/tool/duplicate_canvas.py",
+        "_duplicate_canvas_impl",
+        "ValidationError",
+        1,
+    ): "CanvasDuplicateSchema validation messages about the caller's title",
+    (
+        "canvas/tool/duplicate_canvas.py",
+        "_duplicate_canvas_impl",
+        "CanvasInvalidError",
+        3,
+    ): "CreateCanvasCommand validation messages about the caller's canvas",
+    (
         "chart/chart_utils.py",
         "validate_gantt_form_data",
         "ValidationError",
