@@ -708,8 +708,9 @@ supported datetime range) return a query validation error.
 For a time-series Bar, Line, or Area chart without Dimensions, clicking a category
 cross-filters on the underlying x-axis column, even when that column has a display
 label. Mixed charts do the same for each query without Dimensions, and a click on a
-temporal x-axis filters by the clicked time bucket. Drill by and Drill to detail also retain the column identity. Display labels
-in axes and tooltips stay unchanged. This applies to both SQL datasets and semantic
+temporal x-axis filters by the clicked time bucket when a time grain is set. Drill by
+and Drill to detail also retain the column identity. Display labels in axes and
+tooltips stay unchanged. This applies to both SQL datasets and semantic
 views; Mixed Time-series retains the column identity in Drill to detail as well.
 
 To put categories in a custom order on an ECharts bar chart, choose a numeric sort metric such as `MAX(day_number)` under **Query → Sort query by**. Select that metric in **X-Axis Sort By** and enable **X-Axis Sort Ascending**. The sort metric can order weekdays without adding another plotted series. Metrics already plotted are also available there, including when a dimension splits the series.
