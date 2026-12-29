@@ -589,11 +589,12 @@ def _exact_decimal_text(value: Decimal) -> str:
     else:
         fixed_length = 2 - exponent  # "0." plus leading zeros and digits
     if sign:
-        fixed_length += 1
+        # "-" plus the apostrophe the chart export's formula quoting adds.
+        fixed_length += 2
     if fixed_length <= _EXCEL_MAX_CELL_CHARS:
         return format(value, "f")
-    text = str(_compact_decimal(value))
-    return text if len(text) <= _EXCEL_MAX_CELL_CHARS else ""
+    text = format(_compact_decimal(value), "E")
+    return text if len(text) + sign <= _EXCEL_MAX_CELL_CHARS else ""
 
 
 def _large_number_as_text(value: Any) -> Any:
@@ -619,7 +620,14 @@ def _large_number_as_text(value: Any) -> Any:
         # Count normalized digits so insignificant trailing zeros added
         # by a column's scale (e.g. DECIMAL(18, 6)) do not tip an exactly
         # representable value into text.
-        if abs(value) > 10**15 or len(value.normalize().as_tuple().digits) > 15:
+        # ``copy_abs`` and the tuple-based compaction are context-free:
+        # ``abs``/``normalize`` apply the default context and raise
+        # ``decimal.Overflow`` once the exponent passes 999999 (e.g.
+        # ``Decimal("1E+1000000")``), failing the whole export.
+        if (
+            value.copy_abs() > 10**15
+            or len(_compact_decimal(value).as_tuple().digits) > 15
+        ):
             return _exact_decimal_text(value)
         as_float = float(value)
         # Magnitudes below the float64 normal range underflow to 0.0 or
