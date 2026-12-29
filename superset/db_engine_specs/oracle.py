@@ -22,8 +22,10 @@ from datetime import datetime
 from typing import Any, Optional, TYPE_CHECKING
 from uuid import uuid4
 
+import pandas as pd
 from flask import g, has_app_context
 from sqlalchemy import types
+from sqlalchemy.dialects.oracle import FLOAT
 from sqlalchemy.dialects.oracle.base import OracleDialect
 
 from superset.constants import TimeGrain
@@ -33,7 +35,11 @@ from superset.db_engine_specs.base import (
     TIME_LIMIT_EXCEPTIONS,
 )
 from superset.exceptions import QueryStoppedException
-from superset.sql.parse import LimitMethod, ORACLE_LEGACY_MAX_IDENTIFIER_LENGTH
+from superset.sql.parse import (
+    LimitMethod,
+    ORACLE_LEGACY_MAX_IDENTIFIER_LENGTH,
+    Table,
+)
 from superset.utils.core import GenericDataType
 
 if TYPE_CHECKING:
@@ -91,7 +97,6 @@ class OracleEngineSpec(BaseEngineSpec):
     }
     force_column_alias_quotes = True
     max_column_name_length = 128
-    supports_multivalues_insert = True
 
     @classmethod
     def get_limit_method(cls, database: Database) -> LimitMethod:
@@ -317,6 +322,32 @@ class OracleEngineSpec(BaseEngineSpec):
         schema: str | None,
     ) -> set[str]:
         return set(inspector.get_materialized_view_names(schema))
+
+    @classmethod
+    def df_to_sql(
+        cls,
+        database: Database,
+        table: Table,
+        df: pd.DataFrame,
+        to_sql_kwargs: dict[str, Any],
+    ) -> None:
+        """
+        Upload data from a Pandas DataFrame to a database.
+
+        Pandas sets a decimal precision on float columns, which SQLAlchemy 2.0
+        rejects for Oracle, so these columns get an explicit type.
+
+        :param database: The database to upload the data to
+        :param table: The table to upload the data to
+        :param df: The dataframe with data to be uploaded
+        :param to_sql_kwargs: The kwargs to be passed to pandas.DataFrame.to_sql` method
+        """
+        to_sql_kwargs["dtype"] = {
+            name: FLOAT()
+            for name, dtype in df.dtypes.items()
+            if pd.api.types.is_float_dtype(dtype)
+        }
+        super().df_to_sql(database, table, df, to_sql_kwargs)
 
     @classmethod
     def convert_dttm(
