@@ -189,13 +189,15 @@ Derived from the release name so both this chart and the Redis subchart
 
 {{/*
 Whether this chart manages the bundled Redis password automatically.
-True when Redis features are enabled, the bundled Redis is deployed, auth is
-on, and redis.auth.existingSecret still points at the chart-managed Secret.
-Operators pointing existingSecret elsewhere keep full ownership.
+True when the bundled Redis is deployed with auth on and
+redis.auth.existingSecret still points at the chart-managed Secret. This
+follows the Redis server's auth configuration, not cache.enabled, because the
+Redis pods reference the Secret either way. Operators pointing existingSecret
+elsewhere keep full ownership.
 */}}
 {{- define "superset.redis.manageAuth" -}}
 {{- $existing := tpl (default "" .Values.redis.auth.existingSecret) . -}}
-{{- if and .Values.cache.enabled .Values.redis.enabled .Values.redis.auth.enabled (eq $existing (include "superset.redis.authSecretName" .)) -}}
+{{- if and .Values.redis.enabled .Values.redis.auth.enabled (eq $existing (include "superset.redis.authSecretName" .)) -}}
 true
 {{- end -}}
 {{- end -}}
@@ -204,6 +206,8 @@ true
 Managed Redis password, memoized on the root context so every consumer in a
 single render receives the same value. Reuses the stored value on upgrade
 (looked up from the auth Secret) and otherwise generates a new one.
+`lookup` needs cluster access: renderers without it (`helm template`,
+Argo CD) generate a new value on every render, so set cache.password there.
 */}}
 {{- define "superset.redis.managedPassword" -}}
 {{- if not (hasKey $ "_supersetRedisPassword") -}}
@@ -220,13 +224,20 @@ single render receives the same value. Reuses the stored value on upgrade
 {{- index $ "_supersetRedisPassword" -}}
 {{- end -}}
 
+{{/*
+Effective Redis password, shared by Superset (REDIS_PASSWORD, results and
+async-query backends) and the chart-managed Redis auth Secret so both sides
+always agree. Precedence: cache.password, legacy
+supersetNode.connections.redis_password, then (managed bundled Redis only)
+redis.auth.password, the stored Secret value, or a generated one.
+*/}}
 {{- define "superset.redis.password" -}}
 {{- $conn := include "_superset.legacyConn" . | fromJson -}}
 {{- $explicit := coalesce .Values.cache.password (index $conn "redis_password") "" -}}
 {{- if $explicit -}}
 {{- $explicit -}}
 {{- else if include "superset.redis.manageAuth" . -}}
-{{- include "superset.redis.managedPassword" . -}}
+{{- coalesce .Values.redis.auth.password (include "superset.redis.managedPassword" .) -}}
 {{- end -}}
 {{- end -}}
 

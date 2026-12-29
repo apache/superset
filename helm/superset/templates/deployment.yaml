@@ -80,7 +80,7 @@ spec:
       {{- end }}
       securityContext:
         runAsUser: {{ .Values.runAsUser }}
-        {{- if ne (int .Values.runAsUser) 0 }}
+        {{- if and (ne (int .Values.runAsUser) 0) (not (hasKey (.Values.supersetNode.podSecurityContext | default dict) "runAsNonRoot")) }}
         runAsNonRoot: true
         {{- end }}
         {{- if .Values.supersetNode.podSecurityContext }}

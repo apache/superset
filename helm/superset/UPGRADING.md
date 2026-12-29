@@ -19,9 +19,9 @@
 
 # Upgrading the Superset Helm Chart
 
-## Upgrading to chart 0.23.0
+## Upgrading to chart 0.24.0
 
-Chart 0.23.0 hardens several defaults. Review these before upgrading:
+Chart 0.24.0 hardens several defaults. Review these before upgrading:
 
 ### 1. Bundled Redis now requires authentication
 
@@ -32,26 +32,59 @@ upgrades, and wires it through to Superset's cache and Celery broker
 connections automatically. No action is needed for the default setup.
 
 - To supply your own password, set `cache.password` (it is stored in the same
-  managed Secret and used by both Superset and the bundled Redis).
+  managed Secret and used by both Superset and the bundled Redis). The legacy
+  `supersetNode.connections.redis_password` and `redis.auth.password` are
+  honored the same way, in that order of precedence.
+- If an earlier release set `redis.auth.password` and passed it to Superset via
+  `cacheUrl`/`celeryUrl` or `extraSecretEnv`, keep it in your values (or copy
+  it to `cache.password`) so the Redis password does not change on upgrade.
+- If an earlier release enabled `redis.auth.enabled` and relied on the previous
+  default `redis.auth.password: superset`, set `cache.password: superset` (or
+  your own value, updating `cacheUrl`/`celeryUrl` to match) before upgrading;
+  the default is now empty, which generates a new password.
+- With `secretEnv.create: false`, the chart cannot hand a generated password to
+  your externally managed env Secret. Set `cache.password` (and `REDIS_PASSWORD`
+  in that Secret) or point `redis.auth.existingSecret` at a Secret you manage.
 - To manage the Secret entirely yourself, point `redis.auth.existingSecret` at
   your own Secret (key `redis-password`) and set `cache.password` so Superset
   can authenticate.
 - A bring-your-own Redis (`redis.enabled: false`) is unaffected; configure
   `cache.password` / `cache.user` as before.
 
-### 2. Pods run as a non-root user by default
+> **Template-only renderers (`helm template`, Argo CD):** the generated
+> password is reused by reading the stored Secret with `lookup`, which needs
+> cluster access. Without it every render generates a new password, Superset
+> pods roll onto it, and the running Redis keeps the old one. Set
+> `cache.password` (or point `redis.auth.existingSecret` at a Secret you
+> manage) when deploying this way.
+
+> **Changing the password later:** the Redis pods read the managed Secret only
+> at startup and their pod spec does not change with it. After changing
+> `cache.password` on an existing release, restart Redis as well, e.g.
+> `kubectl rollout restart statefulset/<release>-redis-master`.
+
+### 2. Pods run as a non-root user by default (breaking for some bootstrap scripts)
 
 `runAsUser` now defaults to `1000` (the non-root `superset` user shipped by the
 official image) instead of `0`, and the web pod asserts `runAsNonRoot: true`.
-If your `bootstrapScript` installs system packages or otherwise needs root,
-set `runAsUser: 0` to restore the previous behavior.
+
+> **Action required if your `bootstrapScript` installs anything.** The image's
+> virtualenv (`/app/.venv`) is owned by root, so a `bootstrapScript` that runs
+> `pip install` / `uv pip install` (the documented way to add database
+> drivers) or installs system packages fails as uid 1000, and Superset starts
+> without those packages. Set `runAsUser: 0` to restore the previous behavior,
+> or bake the packages into a custom image.
 
 ### 3. NetworkPolicy for the bundled Redis
 
-A NetworkPolicy restricting ingress to the bundled Redis to the Superset pods
-is created by default (`networkPolicies.enabled: true`). It only takes effect
-with a CNI that enforces NetworkPolicy and has no effect on a bring-your-own
-Redis. Set `networkPolicies.enabled: false` to opt out.
+A NetworkPolicy (`<release>-redis-ingress`) restricting ingress to the bundled
+Redis to the Superset pods (and to other Redis pods, for replication and
+sentinel) is created by default (`networkPolicies.enabled: true`). It only
+takes effect with a CNI that enforces NetworkPolicy and has no effect on a
+bring-your-own Redis. It is skipped when the Redis subchart's own policy is
+enabled (`redis.networkPolicy.enabled: true`). Scrapes of `redis.metrics` from
+other pods are not allowed by it. Set `networkPolicies.enabled: false` to opt
+out.
 
 ## Upgrading to chart 0.20.0
 

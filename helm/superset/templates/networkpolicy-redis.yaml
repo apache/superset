@@ -16,27 +16,46 @@
  limitations under the License.
 
 */}}
-{{- if and .Values.redis.enabled .Values.networkPolicies.enabled }}
+{{- /*
+Skipped when the Redis subchart renders its own NetworkPolicy
+(redis.networkPolicy.enabled) so the Redis pods have a single policy owner.
+*/}}
+{{- if and .Values.redis.enabled (.Values.networkPolicies).enabled (not (.Values.redis.networkPolicy).enabled) }}
+{{- $redisLabels := dict "app.kubernetes.io/name" (default "redis" .Values.redis.nameOverride) "app.kubernetes.io/instance" .Release.Name }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ printf "%s-redis" (include "superset.fullname" .) }}
+  name: {{ printf "%s-redis-ingress" (include "superset.fullname" .) | trunc 63 | trimSuffix "-" }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "superset.labels" . | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: redis
-      app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- toYaml $redisLabels | nindent 6 }}
   policyTypes:
     - Ingress
   ingress:
+    # Redis-to-Redis traffic (replication / sentinel architectures).
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $redisLabels | nindent 14 }}
     - from:
         - podSelector:
             matchLabels:
               {{- include "superset.selectorLabels" . | nindent 14 }}
       ports:
+        # NetworkPolicy matches the destination pod port, not the Service port.
         - protocol: TCP
-          port: {{ (((.Values.redis.master).service).ports).redis | default 6379 }}
+          port: {{ (((.Values.redis.master).containerPorts).redis) | default 6379 }}
+        {{- $replicaPort := ((.Values.redis.replica).containerPorts).redis | default 6379 }}
+        {{- if and (eq (.Values.redis.architecture | default "") "replication") (ne (int $replicaPort) (int ((((.Values.redis.master).containerPorts).redis) | default 6379))) }}
+        - protocol: TCP
+          port: {{ $replicaPort }}
+        {{- end }}
+        {{- if (.Values.redis.sentinel).enabled }}
+        - protocol: TCP
+          port: {{ ((.Values.redis.sentinel).containerPorts).sentinel | default 26379 }}
+        {{- end }}
 {{- end }}
