@@ -162,6 +162,61 @@ def print_processed_batch(
     )
 
 
+def process_in_batches(
+    session: Session,
+    model: ModelType,
+    criteria: list[Any],
+    statement: Any,
+    start_time: datetime,
+    shrinks: bool,
+) -> None:
+    """
+    Run an UPDATE or DELETE statement over the rows of a model, one batch at a time.
+
+    Parameters:
+        session (Session): The SQLAlchemy session to use for database operations.
+        model (ModelType): The model being processed.
+        criteria (list): The filters selecting the rows to process.
+        statement: The `sa.update(model)` or `sa.delete(model)` statement to run on
+            each batch, without a WHERE clause.
+        start_time (datetime): The start time of the processing, used for logging.
+        shrinks (bool): Whether a processed row stops matching `criteria`. When it
+            does, each batch is read from the start of the remaining rows; a growing
+            offset would step over rows that moved up as earlier ones dropped out.
+    """
+    # Get the total number of rows that match the condition
+    total_rows = session.query(sa.func.count(model.id)).filter(*criteria).scalar()
+
+    logger.info(
+        "Total rows to be processed for %s: %s",
+        model.__tablename__,
+        f"{total_rows:,}",
+    )
+
+    batch_size = get_batch_size(session)
+    statement = statement.execution_options(synchronize_session=False)
+
+    for i in range(0, total_rows, batch_size):
+        subquery = (
+            session.query(model.id)
+            .filter(*criteria)
+            .order_by(model.id)
+            .offset(0 if shrinks else i)
+            .limit(batch_size)
+            .subquery()
+        )
+
+        # SQLite does not support multiple-table criteria within UPDATE or DELETE
+        if session.bind.dialect.name == "sqlite":
+            ids = [row.id for row in session.query(subquery.c.id).all()]
+            if ids:
+                session.execute(statement.where(model.id.in_(ids)))
+        else:
+            session.execute(statement.where(model.id == subquery.c.id))
+
+        print_processed_batch(start_time, i, total_rows, model, batch_size)
+
+
 def update_catalog_column(
     session: Session, database: Database, catalog: str, downgrade: bool = False
 ) -> None:
@@ -169,14 +224,14 @@ def update_catalog_column(
     Update the `catalog` column in the specified models to the given catalog.
 
     This function iterates over a list of models defined by MODELS and updates
-    the `catalog` columnto the specified catalog or None depending on the downgrade
+    the `catalog` column to the specified catalog or None depending on the downgrade
     parameter. The update is performed in batches to optimize performance and reduce
     memory usage.
 
     Parameters:
         session (Session): The SQLAlchemy session to use for database operations.
         database (Database): The database instance containing the models to update.
-        catalog (Catalog): The new catalog value to set in the `catalog` column or
+        catalog (str): The new catalog value to set in the `catalog` column or
             the default catalog if `downgrade` is True.
         downgrade (bool): If True, the `catalog` column is set to None where the
             catalog matches the specified catalog.
@@ -186,54 +241,19 @@ def update_catalog_column(
     logger.info("Updating %s models to catalog %s", database.database_name, catalog)
 
     for model, column in MODELS:
-        # Get the total number of rows that match the condition
-        total_rows = (
-            session.query(sa.func.count(model.id))
-            .filter(getattr(model, column) == database.id)
-            .filter(model.catalog == catalog if downgrade else True)
-            .scalar()
+        criteria = [getattr(model, column) == database.id]
+        if downgrade:
+            # rows stop matching once their catalog is cleared
+            criteria.append(model.catalog == catalog)
+
+        process_in_batches(
+            session,
+            model,
+            criteria,
+            sa.update(model).values(catalog=None if downgrade else catalog),
+            start_time,
+            shrinks=downgrade,
         )
-
-        logger.info(
-            "Total rows to be processed for %s: %s",
-            model.__tablename__,
-            f"{total_rows:,}",
-        )
-
-        batch_size = get_batch_size(session)
-        limit_value = min(batch_size, total_rows)
-
-        # Update in batches using row numbers
-        for i in range(0, total_rows, batch_size):
-            subquery = (
-                session.query(model.id)
-                .filter(getattr(model, column) == database.id)
-                .filter(model.catalog == catalog if downgrade else True)
-                .order_by(model.id)
-                .offset(i)
-                .limit(limit_value)
-                .subquery()
-            )
-
-            # SQLite does not support multiple-table criteria within UPDATE
-            if session.bind.dialect.name == "sqlite":
-                ids_to_update = [row.id for row in session.query(subquery.c.id).all()]
-                if ids_to_update:
-                    session.execute(
-                        sa.update(model)
-                        .where(model.id.in_(ids_to_update))
-                        .values(catalog=None if downgrade else catalog)
-                        .execution_options(synchronize_session=False)
-                    )
-            else:
-                session.execute(
-                    sa.update(model)
-                    .where(model.id == subquery.c.id)
-                    .values(catalog=None if downgrade else catalog)
-                    .execution_options(synchronize_session=False)
-                )
-
-            print_processed_batch(start_time, i, total_rows, model, batch_size)
 
 
 def update_schema_catalog_perms(
@@ -254,13 +274,13 @@ def update_schema_catalog_perms(
     Args:
         session (Session): The SQLAlchemy session to use for database operations.
         database (Database): The database object whose tables and charts will be updated.
-        catalog_perm (str): The new catalog permission to set.
+        catalog_perm (str | None): The new catalog permission to set.
         catalog (str): The new catalog to set.
         downgrade (bool, optional): If True, reset the `catalog` and `catalog_perm` fields to None.
                                     Defaults to False.
     """  # noqa: E501
     # Mapping of table id to schema permission
-    mapping = {}
+    mapping: dict[int, str | None] = {}
 
     for table in (
         session.query(SqlaTable)
@@ -285,8 +305,9 @@ def update_schema_catalog_perms(
         .filter(Database.id == database.id)
         .filter(Slice.datasource_type == "table")
     ):
-        # We only care about tables that exist in the mapping
-        if mapping.get(chart.datasource_id) is not None:
+        # We only care about tables that exist in the mapping. The schema permission
+        # is None for a dataset without a schema, so check for the key, not the value.
+        if chart.datasource_id in mapping:
             chart.catalog_perm = catalog_perm
             chart.schema_perm = mapping[chart.datasource_id]
 
@@ -303,59 +324,21 @@ def delete_models_non_default_catalog(
     Parameters:
         session (Session): The SQLAlchemy session to use for database operations.
         database (Database): The database instance containing the models to delete.
-        catalog (Catalog): The catalog to use to filter the models to delete.
+        catalog (str): The catalog to use to filter the models to delete.
     """
     start_time = datetime.now()
 
     logger.info("Deleting models not in the default catalog: %s", catalog)
 
     for model, column in MODELS:
-        # Get the total number of rows that match the condition
-        total_rows = (
-            session.query(sa.func.count(model.id))
-            .filter(getattr(model, column) == database.id)
-            .filter(model.catalog != catalog)
-            .scalar()
+        process_in_batches(
+            session,
+            model,
+            [getattr(model, column) == database.id, model.catalog != catalog],
+            sa.delete(model),
+            start_time,
+            shrinks=True,
         )
-
-        logger.info(
-            "Total rows to be processed for %s: %s",
-            model.__tablename__,
-            f"{total_rows:,}",
-        )
-
-        batch_size = get_batch_size(session)
-        limit_value = min(batch_size, total_rows)
-
-        # Update in batches using row numbers
-        for i in range(0, total_rows, batch_size):
-            subquery = (
-                session.query(model.id)
-                .filter(getattr(model, column) == database.id)
-                .filter(model.catalog != catalog)
-                .order_by(model.id)
-                .offset(i)
-                .limit(limit_value)
-                .subquery()
-            )
-
-            # SQLite does not support multiple-table criteria within DELETE
-            if session.bind.dialect.name == "sqlite":
-                ids_to_delete = [row.id for row in session.query(subquery.c.id).all()]
-                if ids_to_delete:
-                    session.execute(
-                        sa.delete(model)
-                        .where(model.id.in_(ids_to_delete))
-                        .execution_options(synchronize_session=False)
-                    )
-            else:
-                session.execute(
-                    sa.delete(model)
-                    .where(model.id == subquery.c.id)
-                    .execution_options(synchronize_session=False)
-                )
-
-            print_processed_batch(start_time, i, total_rows, model, batch_size)
 
 
 def upgrade_catalog_perms(engines: set[str] | None = None) -> None:

@@ -671,10 +671,12 @@ export default function transformProps(
     }
   });
 
+  // Annotation layers come first in `series`, so Query B starts here.
+  const queryBStartIndex = series.length;
   const showValueIndexesB = extractShowValueIndexes(rawSeriesB, {
     stack: stackB,
     onlyTotal: onlyTotalB,
-    seriesIndexOffset: series.length,
+    seriesIndexOffset: queryBStartIndex,
   });
 
   rawSeriesB.forEach(entry => {
@@ -1182,7 +1184,7 @@ export default function transformProps(
     labelMapB: displayLabelMapB,
     groupby,
     groupbyB,
-    seriesBreakdown: rawSeriesA.length,
+    seriesBreakdown: queryBStartIndex,
     resolvedTimeGrain,
     selectedValues: filterState.selectedValues || [],
     onContextMenu,
