@@ -320,6 +320,43 @@ def test_saved_metric_sort_may_share_a_dimension_name() -> None:
     assert map_table_config(config)["timeseries_limit_metric"] == "margin"
 
 
+@pytest.mark.parametrize("margin_columns", [[], [{**MARGIN, "label": "Margin %"}]])
+@pytest.mark.parametrize("label", ["margin", None])
+@pytest.mark.parametrize(
+    "sort_name,expected", [("margin", "margin"), ("Gross Margin", "margin")]
+)
+def test_saved_metric_sort_uses_the_name_not_another_metrics_label(
+    margin_columns: list[dict[str, Any]],
+    label: str | None,
+    sort_name: str,
+    expected: str,
+) -> None:
+    revenue = {"name": "revenue", "saved_metric": True, "label": label}
+    config = _config(
+        [REGION, revenue, *margin_columns],
+        sort_by=[{"column": sort_name, "saved_metric": True}],
+    )
+    dataset = _dataset()
+    dataset.available_metrics.append({"name": "revenue", "expression": "SUM(r)"})
+    normalized = DatasetValidator.normalize_column_names(config, 1, dataset)
+    assert _orderby(map_table_config(normalized)) == [(expected, False)]
+
+
+def test_plain_sort_still_uses_the_displayed_label() -> None:
+    revenue = {"name": "revenue", "saved_metric": True, "label": "margin"}
+    form_data = map_table_config(_config([REGION, revenue], sort_by=["margin"]))
+    assert _orderby(form_data) == [("revenue", False)]
+
+
+def test_saved_metric_sort_rejects_the_label_of_an_unsaved_metric() -> None:
+    """The query would hold two different metrics named margin."""
+    with pytest.raises(ValidationError, match="Change that label"):
+        _config(
+            [REGION, {**SALES, "label": "margin"}],
+            sort_by=[{"column": "margin", "saved_metric": True}],
+        )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "tool,arguments",

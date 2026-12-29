@@ -4037,8 +4037,8 @@ class TableChartConfig(BaseChartConfig):
         "explicit `ascending`. Descending matches the sort-by-metric "
         "top-N pattern most common for tables. Raw tables accept several "
         "columns. A table with metrics accepts exactly one metric: name it by "
-        "its label, or set saved_metric=true to rank by a dataset saved metric "
-        "that is not displayed. Without sort_by it ranks by the first metric, "
+        "its label, or set saved_metric=true to rank by a dataset saved metric's "
+        "own name, displayed or not. Without sort_by it ranks by the first metric, "
         "descending.",
         validation_alias=AliasChoices("sort_by", "order_by_cols", "order_by"),
     )
@@ -4137,13 +4137,21 @@ class TableChartConfig(BaseChartConfig):
             )
         entry = self.sort_by[0]
         sort = entry if isinstance(entry, SortByConfig) else SortByConfig(column=entry)
-        dimensions = [col for col in self.columns if not col.is_metric]
         if sort.saved_metric:
-            metrics = [col for col in metrics if col.saved_metric]
-            dimensions = []
+            # The name is the metric's own, never a label: a label may repeat the
+            # name of another saved metric, which this model cannot look up.
+            if any(
+                _metric_display_label(col) == sort.column
+                for col in metrics
+                if not col.saved_metric
+            ):
+                raise _table_sort_error(
+                    f"sort_by saved metric '{sort.column}' has the same name as the "
+                    "label of a different metric in this table. Change that label."
+                )
+            return ColumnRef(name=sort.column, saved_metric=True), sort.ascending
+        dimensions = [col for col in self.columns if not col.is_metric]
         metric = _match_table_sort_metric(sort.column, metrics, dimensions)
-        if metric is None and sort.saved_metric:
-            metric = ColumnRef(name=sort.column, saved_metric=True)
         if metric is None:
             raise _table_sort_error(
                 f"sort_by '{sort.column}' is not a metric of this table. "
