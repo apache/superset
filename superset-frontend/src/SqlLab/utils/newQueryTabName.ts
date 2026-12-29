@@ -20,18 +20,12 @@
 import { t } from '@apache-superset/core/translation';
 import { QueryEditor } from '../types';
 
-const untitledQuery = 'Untitled Query';
-
 export const newQueryTabName = (
   queryEditors: QueryEditor[],
-  initialTitle = `${untitledQuery} 1`,
+  initialTitle?: string,
 ): string => {
-  const translatedUntitledQuery = t('Untitled Query');
-  const untitledQueryPrefix = `${translatedUntitledQuery} `;
-  const resultTitle =
-    initialTitle === `${untitledQuery} 1`
-      ? `${untitledQueryPrefix}1`
-      : t(initialTitle);
+  const untitledQueryPrefix = `${t('Untitled Query')} `;
+  const resultTitle = initialTitle ?? `${untitledQueryPrefix}1`;
 
   if (queryEditors.length > 0) {
     const untitledQueryNumbers = queryEditors.flatMap(qe => {

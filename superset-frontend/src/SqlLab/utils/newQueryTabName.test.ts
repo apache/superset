@@ -58,7 +58,6 @@ test('should increment localized untitled query names', () => {
             plural_forms: 'nplurals=2; plural=(n != 1)',
           },
           'Untitled Query': ['Consulta sin título'],
-          '%s%s': ['%s%s'],
         },
       },
     },
