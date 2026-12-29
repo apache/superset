@@ -562,11 +562,13 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
     }
     disallow_uri_query_params = {
         "mysqldb": {"local_infile"},
+        "pymysql": {"local_infile"},
         "mysqlconnector": {"allow_local_infile"},
         "mariadbconnector": {"local_infile"},
     }
     enforce_uri_query_params = {
         "mysqldb": {"local_infile": 0},
+        "pymysql": {"local_infile": 0},
         "mysqlconnector": {"allow_local_infile": 0},
         "mariadbconnector": {"local_infile": 0},
     }

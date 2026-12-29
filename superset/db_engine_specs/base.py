@@ -1792,16 +1792,22 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         pdf: str | None,
     ) -> ColumnClause:
         """
-        The timestamp a temporal string column parses to, for
+        The timestamp a temporal string or epoch column holds, for
         `get_temporal_column_shift_expr` to shift.
 
         `get_timestamp_expr` converts such a column inside the time grain
         expression, so a shift applied to the column itself would land on the
-        text. Engines that convert there override this to convert first; the
-        column is returned unchanged where the shift accepts it as is. Epoch
-        columns aren't handled here: they come back unchanged on every engine,
-        including those that can't add an interval to a number.
+        text or the number. Epoch columns are converted here on every engine, so
+        the caller must not pass their format to `get_timestamp_expr` again.
+        Engines that parse text there override this to parse it first; other
+        columns are returned unchanged.
         """
+        if pdf in EPOCH_FORMATS:
+            return TimestampExpression(
+                cls.get_timestamp_expr(col, pdf, None).name,
+                col,
+                type_=types.DateTime(),
+            )
         return col
 
     @classmethod

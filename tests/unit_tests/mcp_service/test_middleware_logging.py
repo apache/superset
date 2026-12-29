@@ -426,6 +426,45 @@ class TestLoggingMiddlewareOnCallTool:
             "dashboard_id": "world_health"
         }
 
+    @pytest.mark.parametrize(
+        ("tool_name", "identifier", "response_text", "expected_canvas_id"),
+        [
+            # get_chart_info shares the {"request": {"identifier": ...}}
+            # shape; its identifier is a chart, not a canvas.
+            ("get_chart_info", 7, '{"id": 7}', None),
+            ("list_canvas_versions", 7, '{"object_id": 7}', 7),
+            # A uuid identifier cannot fill the integer column, so the
+            # response's object_id supplies it.
+            ("list_canvas_versions", "a-uuid", '{"object_id": 7}', 7),
+        ],
+    )
+    @patch("superset.mcp_service.middleware.event_logger")
+    @patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+    @pytest.mark.asyncio
+    async def test_on_call_tool_attributes_canvas_id_only_to_canvas_tools(
+        self,
+        mock_get_user_id,
+        mock_event_logger,
+        tool_name,
+        identifier,
+        response_text,
+        expected_canvas_id,
+    ) -> None:
+        middleware = LoggingMiddleware()
+        ctx = _make_context(
+            name=tool_name, params={"request": {"identifier": identifier}}
+        )
+        call_next = AsyncMock(
+            return_value=ToolResult(
+                content=[mt.TextContent(type="text", text=response_text)]
+            )
+        )
+
+        await middleware.on_call_tool(ctx, call_next)
+
+        call_kwargs = mock_event_logger.log.call_args[1]
+        assert call_kwargs["canvas_id"] == expected_canvas_id
+
 
 class TestLoggingMiddlewareOnMessage:
     """Tests for LoggingMiddleware.on_message()."""

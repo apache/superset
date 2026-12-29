@@ -71,10 +71,12 @@ TOOL_BUDGETS = {
     # was picked under: 1,817 bytes, rounded up plus the standard headroom.
     "get_canvas_data": 2_000,
     "get_widget_control_schema": 1_100,
+    "list_canvas_versions": 1_300,
     "list_canvases": 800,
     "list_widget_types": 700,
     # Same runtime filter shape as get_canvas_data: 1,776 bytes.
     "preview_widget": 1_900,
+    "restore_canvas_version": 1_300,
     "update_canvas": 900,
     "apply_dashboard_filters": 4_100,
     "apply_saved_view": 1_800,

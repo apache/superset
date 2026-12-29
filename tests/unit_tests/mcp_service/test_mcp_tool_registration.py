@@ -54,9 +54,11 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "get_canvas_draft": "definition",
     "create_canvas": "revision",
     "get_canvas": "definition",
+    "list_canvas_versions": "versions",
     "list_canvases": "canvases",
     "preview_widget": "sample_rows",
     "get_canvas_data": "widgets",
+    "restore_canvas_version": "restored_to",
     "update_canvas": "revision",
     "get_widget_control_schema": "control_schema",
     "list_widget_types": "widget_types",
@@ -204,6 +206,7 @@ MUTATING_TOOLS = {
     "manage_native_filters",
     "remove_chart_from_dashboard",
     "restore_chart",
+    "restore_canvas_version",
     "restore_chart_version",
     "restore_dashboard",
     "restore_dashboard_version",
@@ -245,6 +248,7 @@ DESTRUCTIVE_TOOLS = {
     "manage_dashboard_roles",
     "manage_native_filters",
     "remove_chart_from_dashboard",
+    "restore_canvas_version",
     "restore_chart_version",
     "restore_dashboard_version",
     "update_chart",
@@ -857,7 +861,7 @@ async def test_disabled_tools_match_discovery_without_mutating_registry() -> Non
     for tool in tools:
         server.add_tool(tool)
     original = {tool.name for tool in tools}
-    disabled = configured | {"convert_dashboard_to_canvas"}
+    disabled = configured | {"convert_dashboard_to_canvas", "restore_canvas_version"}
     assert disabled <= original
     with (
         patch("superset.mcp_service.flask_singleton.app", flask_app),
@@ -1033,8 +1037,10 @@ async def test_deleted_state_documentation_matches_list_schemas() -> None:
 
 
 VERSION_HISTORY_TOOLS: set[str] = {
+    "list_canvas_versions",
     "list_chart_versions",
     "list_dashboard_versions",
+    "restore_canvas_version",
     "restore_chart_version",
     "restore_dashboard_version",
 }
