@@ -24,6 +24,12 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48959](https://github.com/apache/superset/pull/48959): **Breaking:** Time
+  comparisons in the Table charts, Big Number with Time Period Comparison and
+  table reports show a change from zero to a negative value as -100%, and from a
+  negative value to zero as 100%. Both signs, and the arrow and color that
+  follow them, were reversed before.
+
 - [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
   and MariaDB connections that use the `mariadbconnector` driver
   (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
