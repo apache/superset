@@ -154,7 +154,10 @@ def _expand_decimal_text(value: str | None) -> str | None:
     except InvalidOperation:
         return None
     _, digits, exponent = number.as_tuple()
-    if not isinstance(exponent, int) or len(digits) + abs(exponent) > 76:
+    if not isinstance(exponent, int):
+        return None
+    width = len(digits) + exponent if exponent > 0 else max(len(digits), -exponent)
+    if width > 76:
         return None
     return format(number, "f")
 

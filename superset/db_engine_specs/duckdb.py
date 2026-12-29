@@ -362,7 +362,7 @@ def _format_far_temporal(value: int, is_date: bool, suffix: str) -> str:
 
 def _normalize_out_of_range_temporal(column: Any) -> Any:
     """
-    Convert dates and timestamps outside Python's year 1-9999 like DuckDB's
+    Convert dates and microsecond timestamps outside years 1-9999 like DuckDB's
     Python fetch, or return None if there are none. Infinities become the
     earliest or latest Python value. If other values are out of range, the row
     constructor cannot mix them with dates, so the whole column is strings.
@@ -474,7 +474,9 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
                 return pc.cast(column, pa.string())
         if pa.types.is_float32(field.type):
             return pc.cast(column, pa.float64())
-        if pa.types.is_date32(field.type) or pa.types.is_timestamp(field.type):
+        if pa.types.is_date32(field.type) or (
+            pa.types.is_timestamp(field.type) and field.type.unit == "us"
+        ):
             return _normalize_out_of_range_temporal(column)
         return None
 

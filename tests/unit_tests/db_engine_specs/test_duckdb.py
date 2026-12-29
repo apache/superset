@@ -913,6 +913,19 @@ def test_duckdb_types_that_differ_in_arrow_use_the_row_path(
     assert DuckDBEngineSpec.fetch_data(duckdb_cursor) == expected
 
 
+@pytest.mark.parametrize("unit", ["s", "ms", "us", "ns"])
+def test_duckdb_from_arrow_keeps_timestamps_in_any_unit(unit: str) -> None:
+    import pyarrow as pa
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+    from superset.result_set import SupersetResultSet
+
+    column = pa.array([datetime(2024, 1, 2, 3, 4, 5), None], pa.timestamp(unit))
+    result = SupersetResultSet.from_arrow(pa.table({"t": column}), DuckDBEngineSpec)
+
+    assert result.pa_table.column("t").combine_chunks() == column
+
+
 def test_duckdb_reader_batches_are_capped_by_the_limit() -> None:
     import duckdb
     import pyarrow as pa
