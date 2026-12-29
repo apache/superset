@@ -196,12 +196,10 @@ const EditorWrapper = ({
 
   const onChangeText = useCallback(
     (text: string) => {
-      if (text !== sql) {
-        setSql(text);
-        onChange(text);
-      }
+      setSql(text);
+      onChange(text);
     },
-    [sql, onChange],
+    [onChange],
   );
 
   // Handle cursor position changes

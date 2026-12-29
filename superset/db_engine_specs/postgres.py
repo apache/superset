@@ -471,13 +471,14 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         """
         Parse a temporal string column the way `get_timestamp_expr` does under a
         time grain. PostgreSQL has no ``text + interval`` operator, so the dataset
-        offset is added to the parsed timestamp, never to the text.
+        offset is added to the parsed timestamp, never to the text. Epoch columns
+        are converted by the base spec.
         """
         if cls._is_temporal_string(col, pdf):
             return TimestampExpression(
                 cls._string_to_timestamp(pdf), col, type_=DateTime()
             )
-        return col
+        return super().get_parsed_temporal_column_expr(col, pdf)
 
     @classmethod
     def _string_to_timestamp(cls, pdf: str | None) -> str:
