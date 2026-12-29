@@ -17,6 +17,7 @@
 
 import io
 import json  # noqa: TID251
+import pickle
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -70,7 +71,8 @@ from superset.daos.report import (
     REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
 )
 from superset.dashboards.permalink.types import DashboardPermalinkState
-from superset.exceptions import SupersetException
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import SupersetErrorsException, SupersetException
 from superset.reports.models import (
     ReportDataFormat,
     ReportRecipients,
@@ -6196,6 +6198,100 @@ def test_success_state_send_failure_notifies_owner(
     # not leave the schedule stuck in WORKING (mirrors how the grace-period
     # sibling test asserts the recorded terminal state).
     assert mock_update.call_args_list[-1].args[0] == ReportState.ERROR
+
+
+@pytest.mark.parametrize(
+    "state_cls", [ReportNotTriggeredErrorState, ReportSuccessState]
+)
+@pytest.mark.parametrize(
+    "error_cls",
+    [ReportScheduleClientErrorsException, ReportScheduleSystemErrorsException],
+)
+def test_delivery_failure_is_readable_in_the_log_and_the_notification(
+    mocker: MockerFixture,
+    state_cls: type[BaseReportState],
+    error_cls: type[SupersetErrorsException],
+) -> None:
+    error = error_cls(
+        errors=[
+            SupersetError(
+                message=message,
+                error_type=SupersetErrorType.REPORT_NOTIFICATION_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+            for message in ("smtp down", "channel not found")
+        ]
+    )
+    state = _make_state_instance(
+        mocker, state_cls, schedule_type=ReportScheduleType.REPORT
+    )
+    mocker.patch.object(state, "is_in_error_grace_period", return_value=False)
+    mocker.patch.object(state, "create_log")
+    mocker.patch.object(state, "send", side_effect=error)
+    update = mocker.patch.object(state, "update_report_schedule_and_log")
+    send_error = mocker.patch.object(state, "send_error")
+
+    with pytest.raises(error_cls):
+        state.next()
+
+    update.assert_called_with(
+        ReportState.ERROR, error_message="smtp down;channel not found"
+    )
+    send_error.assert_called_once_with(
+        "Error occurred for Report: Test", "smtp down;channel not found"
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (NotificationError("smtp down"), "smtp down"),
+        (NotificationError(), "NotificationError"),
+        (
+            ReportScheduleWorkingTimeoutError(),
+            "Report Schedule reached a working timeout.",
+        ),
+    ],
+)
+def test_send_collects_error_messages_as_text(
+    mocker: MockerFixture, error: SupersetException, expected: str
+) -> None:
+    state = _make_state_instance(mocker, ReportSuccessState)
+    mocker.patch.object(state, "_send_notification", side_effect=error)
+
+    with pytest.raises(SupersetErrorsException) as exc_info:
+        state._send(
+            NotificationContent(name="Test", header_data=mocker.Mock()),
+            [mocker.Mock(spec=ReportRecipients)],
+        )
+
+    assert [type(item.message) for item in exc_info.value.errors] == [str]
+    assert str(exc_info.value) == expected
+
+
+@pytest.mark.parametrize(
+    "error_cls",
+    [ReportScheduleClientErrorsException, ReportScheduleSystemErrorsException],
+)
+def test_delivery_errors_can_be_pickled(
+    error_cls: type[SupersetErrorsException],
+) -> None:
+    error = error_cls(
+        errors=[
+            SupersetError(
+                message="smtp down",
+                error_type=SupersetErrorType.REPORT_NOTIFICATION_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        ]
+    )
+
+    copy = pickle.loads(pickle.dumps(error))  # noqa: S301
+
+    assert type(copy) is error_cls
+    assert copy.errors == error.errors
+    assert copy.status == error.status
+    assert str(copy) == "smtp down"
 
 
 def test_success_state_send_failure_skips_notification_in_error_grace(

@@ -2186,7 +2186,7 @@ class BaseReportState:
                 # collect errors but keep processing them
                 notification_errors.append(
                     SupersetError(
-                        message=ex.message,
+                        message=str(ex.message) or type(ex).__name__,
                         error_type=SupersetErrorType.REPORT_NOTIFICATION_ERROR,
                         level=(
                             ErrorLevel.ERROR if ex.status >= 500 else ErrorLevel.WARNING
