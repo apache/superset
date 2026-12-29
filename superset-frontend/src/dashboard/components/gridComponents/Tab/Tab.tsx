@@ -108,15 +108,19 @@ const stopPropagation = (event: FocusEvent) => event.stopPropagation();
 const handleLabelBlur = (event: FocusEvent) => {
   event.stopPropagation();
   const tabBar = event.currentTarget.closest('.ant-tabs-nav-wrap');
-  const nextFocus = event.relatedTarget;
-  // The browser scrolls an overflowing tab bar to a focused control, and the
-  // tab bar can't scroll back by itself. Moving it while the focus is still in
-  // the bar or in the popover of a tab would shift the control being used.
+  // Without a next element, the focus is lost to a click on something that
+  // can't have it, or the window itself lost it.
+  const nextFocus =
+    event.relatedTarget ??
+    document.querySelector('.ant-popover:not(.ant-popover-hidden)') ??
+    document.activeElement;
+  // The browser scrolls an overflowing tab bar to a focused control. Undo that
+  // once the focus is elsewhere, but not while the bar or the popover of a tab
+  // is in use: it would move the control under the pointer.
   if (
     tabBar &&
-    nextFocus &&
     !tabBar.contains(nextFocus) &&
-    !nextFocus.closest('.ant-popover')
+    !nextFocus?.closest('.ant-popover')
   ) {
     tabBar.scrollLeft = 0;
   }

@@ -30,7 +30,7 @@ import ActualTab from './Tab';
 
 const Tab = ActualTab as unknown as FC<Record<string, unknown>>;
 
-const renderTabs = () => {
+const renderTabs = (focusedTab?: string) => {
   const tab = (id: string, index: number) => ({
     key: id,
     closeIcon: <span />,
@@ -49,6 +49,7 @@ const renderTabs = () => {
           meta: {},
         }}
         editMode
+        isFocused={id === focusedTab}
         filters={{}}
         dashboardId={1}
         updateComponents={jest.fn()}
@@ -132,4 +133,35 @@ test('the tab bar scrolls back only after the focus leaves its controls', async 
   expect(tabBar.scrollLeft).toBe(300);
   act(() => screen.getByRole('button', { name: 'After' }).focus());
   expect(tabBar.scrollLeft).toBe(0);
+});
+
+test('the tab bar scrolls back when the focus is lost, unless a popover is open', async () => {
+  renderTabs();
+  const [title] = screen.getAllByTestId('textarea-editable-title-input');
+  const [settings] = screen.getAllByRole('button', { name: 'Tab settings' });
+  const tabBar = title.closest('.ant-tabs-nav-wrap') as HTMLElement;
+  act(() => title.focus());
+  tabBar.scrollLeft = 300;
+
+  fireEvent.blur(title);
+  expect(tabBar.scrollLeft).toBe(300);
+  act(() => title.blur());
+  expect(tabBar.scrollLeft).toBe(0);
+
+  await userEvent.click(settings);
+  await screen.findByRole('textbox', { name: 'URL name' });
+  tabBar.scrollLeft = 300;
+  act(() => settings.blur());
+  expect(tabBar.scrollLeft).toBe(300);
+});
+
+test('the title of the active tab takes the focus without scrolling the tab bar', () => {
+  const focus = jest.spyOn(HTMLElement.prototype, 'focus');
+  renderTabs('TAB-1');
+
+  expect(
+    screen.getAllByTestId('textarea-editable-title-input')[0],
+  ).toHaveFocus();
+  expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  focus.mockRestore();
 });
