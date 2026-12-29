@@ -92,12 +92,31 @@ def parse_zone(name: Any) -> ZoneInfo | None:
     """
     Resolve an IANA zone name, or ``None`` if it is absent or unusable.
 
-    This is the only zone-validity check. Names must match the tz database
-    exactly, because ``ZoneInfo`` opens a file: ``europe/berlin`` would work on
-    macOS and fail on Linux.
+    Names must match the tz database exactly, because ``ZoneInfo`` opens a file:
+    ``europe/berlin`` would work on macOS and fail on Linux. For the zone stored on
+    a dataset, call :func:`parse_dataset_zone`.
     """
     if not isinstance(name, str) or name not in _zone_names():
         return None
+    return _load_zone(name)
+
+
+def parse_dataset_zone(name: Any) -> ZoneInfo | None:
+    """
+    Resolve the zone name stored on a dataset, or ``None`` if it is unusable.
+
+    With the feature flag off, every name that the system can load still works,
+    such as ``localtime``, so that enabling nothing changes nothing.
+    """
+    # Imported here, because ``superset.extensions`` imports this module while it loads.
+    from superset.extensions import feature_flag_manager
+
+    if feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+        return parse_zone(name)
+    return _load_zone(name) if isinstance(name, str) and name else None
+
+
+def _load_zone(name: str) -> ZoneInfo | None:
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError, OSError):

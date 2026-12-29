@@ -45,6 +45,7 @@ import handleResourceExport from 'src/utils/export';
 import { Loading } from '@superset-ui/core/components';
 import { ErrorBoundary } from 'src/components';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { findPermission } from 'src/utils/findPermission';
 import { navigateTo } from 'src/utils/navigationUtils';
 import { SKIP_LIST_VIEW_STATE_RESTORE } from 'src/components/ListView/useListViewStatePersistence';
 import EmptyState from './EmptyState';
@@ -75,6 +76,7 @@ function ChartTable({
   onActivityRefresh,
 }: ChartTableProps) {
   const history = useHistory();
+  const canCreate = findPermission('can_write', 'Chart', user?.roles);
   const initialTab = getItem(
     LocalStorageKeys.HomepageChartFilter,
     TableTab.Other,
@@ -206,19 +208,23 @@ function ChartTable({
         tabs={menuTabs}
         backgroundColor="transparent"
         buttons={[
-          {
-            icon: (
-              <Icons.PlusOutlined
-                iconSize="m"
-                data-test="add-annotation-layer-button"
-              />
-            ),
-            name: t('Chart'),
-            buttonStyle: 'secondary',
-            onClick: () => {
-              navigateTo('/chart/add', { assign: true });
-            },
-          },
+          ...(canCreate
+            ? [
+                {
+                  icon: (
+                    <Icons.PlusOutlined
+                      iconSize="m"
+                      data-test="add-annotation-layer-button"
+                    />
+                  ),
+                  name: t('Chart'),
+                  buttonStyle: 'secondary' as const,
+                  onClick: () => {
+                    navigateTo('/chart/add', { assign: true });
+                  },
+                },
+              ]
+            : []),
           {
             name: t('View All »'),
             buttonStyle: 'link',
@@ -261,6 +267,7 @@ function ChartTable({
           tableName={WelcomeTable.Charts}
           tab={activeTab}
           otherTabTitle={otherTabTitle}
+          canCreate={canCreate}
         />
       )}
       {preparingExport && <Loading />}
