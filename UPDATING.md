@@ -124,6 +124,14 @@ assists people when migrating to a new version.
   selection can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [48535](https://github.com/apache/superset/pull/48535): In a terminal,
+  `superset import-dashboards --overwrite-all` now asks to confirm before it
+  imports, since it also deletes dataset columns, metrics and annotations
+  missing from the file and overwrites every annotation layer in the file.
+  Pass `--yes` (`-y`) to skip the question. When stdin isn't a terminal, as in
+  most scripts and CI jobs, nothing changes: the command doesn't ask. A job that
+  runs with a pseudo-terminal (`docker exec -it`, `kubectl exec -it`, some CI
+  runners) does get the question and waits: pass `--yes` there.
 - [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
   overwrite import refused because it changes a database's connection without
   the database password, or its SSH tunnel endpoint without the tunnel
@@ -3906,7 +3914,7 @@ The thumbnail endpoint redirects to the current digest URL regardless of whether
 
 Re-importing an existing dashboard previously overwrote only the dashboard itself; its related charts, datasets, and databases were never updated (the importer hardcoded `overwrite=False` for them). They can now be overwritten as part of the import.
 
-A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, and the CLI `superset import-dashboards` and the `ImportDashboardsCommand` likewise default `overwrite_all` to `false`.
+A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, the CLI `superset import-dashboards` turns it on with `--overwrite-all`, and `ImportDashboardsCommand` likewise defaults `overwrite_all` to `false`. With it on, dataset columns and metrics that exist on the target but not in the file are deleted, and every annotation layer in the file is overwritten, with its annotations that aren't in the file deleted.
 
 ### Tagging fix for `create_all`-bootstrapped schemas
 
