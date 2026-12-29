@@ -40,7 +40,7 @@ import {
 import {
   getTotalsMetrics,
   omitDormantTimeGrain,
-  isTimeComparison,
+  isTimeComparisonWithPercentMetrics,
   semanticViewRawOrderby,
   timeCompareOperator,
   toTotalsAggregate,
@@ -95,7 +95,9 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
 ) => {
   const {
     percent_metrics: percentMetrics,
-    order_desc: orderDesc = false,
+    // A missing direction takes the control's default, descending, as the
+    // server does. A saved null stays falsy and sorts ascending.
+    order_desc: orderDesc = true,
     extra_form_data,
   } = formData;
   const queryMode = getQueryMode(formData);
@@ -138,21 +140,24 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       (shift: string) => shift === 'custom' || shift === 'inherit',
     );
 
+    // Percent metrics are compared too, so a chart with only percent metrics
+    // still requests the time offsets. They join `metrics` only further down,
+    // in aggregate mode, so they're added here for the check.
+    const isComparing = isTimeComparisonWithPercentMetrics(
+      formData,
+      baseQueryObject,
+      queryMode === QueryMode.Aggregate ? percentMetrics : undefined,
+    );
+
     let timeOffsets: string[] = [];
 
     // Shifts for non-custom or non inherit time comparison
-    if (
-      isTimeComparison(formData, baseQueryObject) &&
-      !isEmpty(nonCustomNorInheritShifts)
-    ) {
+    if (isComparing && !isEmpty(nonCustomNorInheritShifts)) {
       timeOffsets = nonCustomNorInheritShifts;
     }
 
     // Shifts for custom or inherit time comparison
-    if (
-      isTimeComparison(formData, baseQueryObject) &&
-      !isEmpty(customOrInheritShifts)
-    ) {
+    if (isComparing && !isEmpty(customOrInheritShifts)) {
       if (customOrInheritShifts.includes('custom')) {
         timeOffsets = timeOffsets.concat([formData.start_date_offset]);
       }
@@ -179,10 +184,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       }
       // add postprocessing for percent metrics only when in aggregation mode
       if (percentMetrics && percentMetrics.length > 0) {
-        const percentMetricsLabelsWithTimeComparison = isTimeComparison(
-          formData,
-          baseQueryObject,
-        )
+        const percentMetricsLabelsWithTimeComparison = isComparing
           ? addComparisonPercentMetrics(
               percentMetrics.map(getMetricLabel),
               timeOffsets,
@@ -204,7 +206,9 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
         };
         postProcessing = [contributionPostProcessing];
       }
-      // Add the operator for the time comparison if some is selected
+      // Add the operator for the time comparison if some is selected. It
+      // compares the regular metrics only; the table compares percent metrics
+      // itself, from the `%metric__offset` columns built above.
       if (!isEmpty(timeOffsets)) {
         postProcessing.push(timeCompareOperator(formData, baseQueryObject));
       }

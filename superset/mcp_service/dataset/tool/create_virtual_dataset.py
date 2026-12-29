@@ -36,7 +36,7 @@ from superset.mcp_service.dataset.schemas import (
     CreateVirtualDatasetRequest,
     CreateVirtualDatasetResponse,
 )
-from superset.mcp_service.utils.tool_errors import report_tool_error
+from superset.mcp_service.utils.tool_errors import report_tool_error, safe_error
 from superset.utils.decorators import on_error, transaction
 
 
@@ -92,6 +92,40 @@ def _create_dataset(
         raise DatasetUpdateFailedError() from exc
 
 
+async def _set_currency_column(
+    ctx: Context, dataset: Any, column: str
+) -> tuple[Any, str | None]:
+    """Set the currency column of a new dataset; return the dataset and a warning."""
+    from superset.commands.dataset.update import UpdateDatasetCommand
+
+    if column not in {col.column_name for col in dataset.columns}:
+        reason = f"'{column}' is not a column of the dataset"
+    else:
+        dataset_id = dataset.id
+        try:
+            with event_logger.log_context(
+                action="mcp.create_virtual_dataset.set_currency_column"
+            ):
+                return (
+                    UpdateDatasetCommand(
+                        dataset_id, {"currency_code_column": column}
+                    ).run(),
+                    None,
+                )
+        except Exception as ex:
+            await report_tool_error(
+                ctx,
+                "Setting currency_code_column failed",
+                ex,
+                level="warning",
+                dataset_id=dataset_id,
+            )
+            reason = safe_error(ex).message.rstrip(".")
+    return dataset, (
+        f"currency_code_column was not set: {reason}. Set it with update_dataset."
+    )
+
+
 @tool(
     tags=["mutate"],
     class_permission_name="Dataset",
@@ -104,7 +138,7 @@ def _create_dataset(
         openWorldHint=False,
     ),
 )
-async def create_virtual_dataset(
+async def create_virtual_dataset(  # noqa: C901
     request: Annotated[
         CreateVirtualDatasetRequest,
         Field(
@@ -140,10 +174,7 @@ async def create_virtual_dataset(
 
         # Create the virtual dataset — CreateDatasetCommand enforces access control
         # and validates that the database exists (raises DatasetInvalidError otherwise)
-        with (
-            event_logger.log_context(action="mcp.create_virtual_dataset.create"),
-            ExitStack() as events,
-        ):
+        with event_logger.log_context(action="mcp.create_virtual_dataset.create"):
             properties: dict[str, Any] = {
                 "database": request.database_id,
                 "table_name": request.dataset_name,
@@ -156,7 +187,18 @@ async def create_virtual_dataset(
             if request.description is not None:
                 properties["description"] = request.description
 
-            dataset = _create_dataset(properties, request, events)
+            with ExitStack() as events:
+                dataset = _create_dataset(properties, request, events)
+
+            warnings: list[str] = []
+            if (currency_column := request.currency_code_column) is not None:
+                # Only warn if this fails. Deleting the dataset could leave it in
+                # the trash, where it blocks a retry under the same name.
+                dataset, warning = await _set_currency_column(
+                    ctx, dataset, currency_column
+                )
+                if warning:
+                    warnings.append(warning)
 
         # Build response
         columns = [col.column_name for col in dataset.columns]
@@ -177,6 +219,7 @@ async def create_virtual_dataset(
             database_id=request.database_id,
             columns=columns,
             url=dataset_url,
+            warnings=warnings,
         )
 
     except DatasetSoftDeletedTwinExistsError as exc:
