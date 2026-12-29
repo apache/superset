@@ -364,6 +364,8 @@ Backend code reaches the server-only entry by passing `server_only=True` to `get
 
 Rolling the database back past the migration that adds the `server_only` column deletes the server-only entries, so they don't become reachable through the REST API again. Back them up first if you need to keep them.
 
+Rolling only the app back leaves the server-only entries in the table, and an older version doesn't know about `server_only`: its REST API lists, reads and overwrites them like regular entries. After rolling forward again, `get(key, server_only=True)` then returns what the user wrote. Before rolling the app back, stop writing server-only entries, then either downgrade the database past that migration while the newer version is still installed, or delete the rows where `server_only` is true.
+
 ### When to Use Tier 3
 
 - Extension configuration that must survive restarts
