@@ -64,6 +64,9 @@ def _command(
         (None, None, {"timezone": "Asia/Tokyo"}, "Asia/Tokyo", 0),
         (None, {"timezone": "UTC"}, {"timezone": "Asia/Tokyo"}, "Asia/Tokyo", 0),
         ("UTC", None, {"timezone": "Asia/Tokyo"}, "Asia/Tokyo", 0),
+        # An older name is saved as the current one.
+        (None, None, {"timezone": "US/Eastern"}, "America/New_York", 0),
+        ("UTC", None, {"extra": {"timezone": "Asia/Calcutta"}}, "Asia/Kolkata", 0),
         ("Asia/Tokyo", None, {"timezone": None}, None, 0),
         ("Asia/Tokyo", None, {"timezone": ""}, None, 0),
         (None, {"timezone": "Asia/Tokyo"}, {"timezone": ""}, None, 0),

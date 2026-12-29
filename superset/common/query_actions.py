@@ -426,6 +426,23 @@ def validate_drill_detail_query(
         )
 
 
+def validate_raw_row_support(query_context: QueryContext) -> None:
+    """
+    Refuse the context's samples and drill to detail queries on a source
+    that does not support them. A query's own result type wins over the
+    context's.
+    """
+    query_obj: QueryObject
+    for query_obj in query_context.queries:
+        result_type: ChartDataResultType = (
+            query_obj.result_type or query_context.result_type
+        )
+        if result_type == ChartDataResultType.SAMPLES:
+            validate_samples_query(query_context, query_obj)
+        elif result_type == ChartDataResultType.DRILL_DETAIL:
+            validate_drill_detail_query(query_context, query_obj)
+
+
 def _prepare_drill_detail_query(
     query_context: QueryContext,
     query_obj: QueryObject,

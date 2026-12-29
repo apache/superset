@@ -41,7 +41,10 @@ from superset.common.chart_data_timing import (
 )
 from superset.common.db_query_status import QueryStatus
 from superset.common.grouping_sets import grouping_marker_label
-from superset.common.query_actions import get_query_results_with_timing
+from superset.common.query_actions import (
+    get_query_results_with_timing,
+    validate_raw_row_support,
+)
 from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.common.utils.time_range_utils import (
     get_since_until_from_time_range,
@@ -124,7 +127,7 @@ from superset.utils.core import (
 )
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
-from superset.utils.temporal_semantics import parse_zone, TemporalSemantics
+from superset.utils.temporal_semantics import parse_dataset_zone, TemporalSemantics
 from superset.utils.timing_metrics import (
     chart_tags,
     elapsed_ms,
@@ -404,16 +407,15 @@ def temporal_cache_parts(datasource: Any) -> list[Any] | None:
     ``None`` means no zone is in effect. Callers must then add nothing, so that
     existing cache entries and thumbnails stay valid.
 
-    A name that ``parse_zone`` rejects has a fragment too, with the feature flag off
-    as well: some systems used to convert to a zone such as ``europe/berlin``, and
-    results cached at that time must not be served.
+    A name that ``parse_dataset_zone`` rejects has a fragment too, with the feature
+    flag off as well, because the Hours offset did not move its time buckets before.
     """
     semantics = getattr(datasource, "temporal_semantics", None)
     if isinstance(semantics, TemporalSemantics) and not semantics.is_unchanged:
         return list(semantics.cache_key_parts())
     get_name = getattr(datasource, "get_dataset_timezone", None)
     name = get_name() if callable(get_name) else None
-    if isinstance(name, str) and name and parse_zone(name) is None:
+    if isinstance(name, str) and name and parse_dataset_zone(name) is None:
         return ["ignored", name]
     return None
 
@@ -2140,6 +2142,11 @@ class QueryContextProcessor:
                 raise SupersetTemplateException(str(ex)) from ex
         else:
             security_manager.raise_for_access(query_context=self._query_context)
+
+        # Refuse raw-row requests the source does not support before validating
+        # the queries, so the caller gets that refusal instead of guidance on
+        # the query's filters or time shift, and after the access decision.
+        validate_raw_row_support(self._query_context)
 
         for query in self._query_context.queries:
             query.validate()

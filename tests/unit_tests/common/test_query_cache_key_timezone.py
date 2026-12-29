@@ -76,7 +76,13 @@ def _key(
     processor = MagicMock()
     processor._qc_datasource = ds
     ds.flag, ds.default = flag, default
-    with patch(f"{MODULE}.security_manager", new=MagicMock()) as sm:
+    with (
+        patch(f"{MODULE}.security_manager", new=MagicMock()) as sm,
+        patch(
+            "superset.extensions.feature_flag_manager.is_feature_enabled",
+            return_value=flag,
+        ),
+    ):
         sm.get_rls_cache_key.return_value = []
         return QueryContextProcessor.query_cache_key(processor, query_obj)
 
@@ -95,15 +101,19 @@ def test_no_zone_flag_off_adds_nothing() -> None:
     assert key == _key(FakeDatasource("Asia/Tokyo"), flag=False)
 
 
-@pytest.mark.parametrize("flag", [False, True])
-@pytest.mark.parametrize("name", ["europe/berlin", "posix/Europe/Berlin", "Factory"])
-def test_a_name_that_is_ignored_leaves_the_results_it_once_converted(
-    name: str, flag: bool
-) -> None:
-    """Such a name used to convert values on some systems, and was not in the key."""
+@pytest.mark.parametrize(
+    ("name", "flag"), [("Not/AZone", False), ("Not/AZone", True), ("Factory", True)]
+)
+def test_a_name_that_is_ignored_has_its_own_results(name: str, flag: bool) -> None:
+    """The Hours offset did not move the buckets of such a dataset before."""
     before = _key(FakeDatasource(), flag=False)
     assert _key(FakeDatasource(name), flag=flag) != before
     assert _key(FakeDatasource(""), flag=flag) == before
+
+
+def test_a_name_that_works_with_the_flag_off_keeps_its_results() -> None:
+    before = _key(FakeDatasource(), flag=False)
+    assert _key(FakeDatasource("Factory"), flag=False) == before
 
 
 def test_flag_on_but_no_zone_is_unchanged() -> None:

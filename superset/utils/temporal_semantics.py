@@ -51,6 +51,8 @@ from zoneinfo import available_timezones, ZoneInfo, ZoneInfoNotFoundError
 import isodate
 import pandas as pd
 
+from superset.utils.timezone_names import current_zone_name
+
 logger = logging.getLogger(__name__)
 
 #: Config key holding the deployment-wide default IANA zone name.
@@ -92,12 +94,31 @@ def parse_zone(name: Any) -> ZoneInfo | None:
     """
     Resolve an IANA zone name, or ``None`` if it is absent or unusable.
 
-    This is the only zone-validity check. Names must match the tz database
-    exactly, because ``ZoneInfo`` opens a file: ``europe/berlin`` would work on
-    macOS and fail on Linux.
+    Names must match the tz database exactly, because ``ZoneInfo`` opens a file:
+    ``europe/berlin`` would work on macOS and fail on Linux. For the zone stored on
+    a dataset, call :func:`parse_dataset_zone`.
     """
     if not isinstance(name, str) or name not in _zone_names():
         return None
+    return _load_zone(name)
+
+
+def parse_dataset_zone(name: Any) -> ZoneInfo | None:
+    """
+    Resolve the zone name stored on a dataset, or ``None`` if it is unusable.
+
+    With the feature flag off, every name that the system can load still works,
+    such as ``localtime``, so that enabling nothing changes nothing.
+    """
+    # Imported here, because ``superset.extensions`` imports this module while it loads.
+    from superset.extensions import feature_flag_manager
+
+    if feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+        return parse_zone(name)
+    return _load_zone(name) if isinstance(name, str) and name else None
+
+
+def _load_zone(name: str) -> ZoneInfo | None:
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError, OSError):
@@ -216,7 +237,7 @@ class TemporalSemantics:
     #: Resolved zone, or ``None`` when no zone applies.
     zone: ZoneInfo | None
 
-    #: The IANA name as configured, for labels and cache keys.
+    #: The current IANA name, for SQL, labels and cache keys.
     zone_name: str | None
 
     source: ZoneSource
@@ -303,6 +324,8 @@ def resolve_temporal_semantics(
         ):
             if name is None:
                 continue
+            if isinstance(name, str):
+                name = current_zone_name(name)
             if (zone := parse_zone(name)) is not None:
                 if source is ZoneSource.DEPLOYMENT and not (
                     engine_supports_bucketing or zone_needs_no_conversion(name)

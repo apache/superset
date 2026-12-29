@@ -68,6 +68,8 @@ from superset.utils.core import (
     get_user_id,
     get_username,
     merge_extra_filters,
+    NO_VALUE_OPERATORS,
+    PRESERVED_NO_VALUE_OPERATORS,
 )
 from superset.utils.dates import normalize_time_bound
 
@@ -78,36 +80,6 @@ if TYPE_CHECKING:
     from superset.security.guest_token import GuestToken
 
 logger = logging.getLogger(__name__)
-
-# No-value operators other than IS NULL / IS NOT NULL, in both spellings
-# the adhoc ("IS TRUE") and native ("IS_TRUE") filter formats use.
-# ``get_filters`` returns them so templates can inspect and remove them,
-# but ``filter_values`` has no value to return for them, so it leaves
-# them in place for the outer query instead of removing them.
-PRESERVED_NO_VALUE_OPERATORS = frozenset(
-    {
-        FilterOperator.IS_TRUE,
-        FilterOperator.IS_FALSE,
-        FilterOperator.IS_EMPTY,
-        FilterOperator.IS_NOT_EMPTY,
-        "IS_TRUE",
-        "IS_FALSE",
-        "LATEST PARTITION",
-        "LATEST_PARTITION",
-    }
-)
-
-# Every operator that carries no comparator value. IS NULL / IS NOT NULL
-# have always been returned by ``get_filters``, so ``filter_values``
-# removing them is established behaviour and is kept as is.
-NO_VALUE_OPERATORS = PRESERVED_NO_VALUE_OPERATORS | frozenset(
-    {
-        FilterOperator.IS_NULL,
-        FilterOperator.IS_NOT_NULL,
-        "IS_NULL",
-        "IS_NOT_NULL",
-    }
-)
 
 
 class UndefinedTemplateFunctionException(SupersetTemplateException):

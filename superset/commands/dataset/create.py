@@ -62,6 +62,7 @@ from superset.models.helpers import (
 )
 from superset.sql.parse import Table
 from superset.utils.decorators import on_error, transaction
+from superset.utils.timezone_names import current_zone_name
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -146,7 +147,9 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
         self._properties["database"] = database
 
         if "timezone" in self._properties:
-            self._properties["timezone"] = submitted_timezone(self._properties)
+            self._properties["timezone"] = current_zone_name(
+                submitted_timezone(self._properties)
+            )
             try:
                 validate_timezone_engine(self._properties["timezone"], database)
             except ValidationError as ex:
