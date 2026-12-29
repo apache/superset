@@ -54,10 +54,10 @@ class PivotTableChartPlugin(BaseChartPlugin):
         ),
         method=(
             "Totals use `aggregate_function`. With 'Metric', if every metric is a "
-            "sum, count, minimum or maximum, totals come from the returned cells, "
-            "without those beyond `row_limit`. Otherwise the database computes "
-            "each level for all metrics, which is correct for ratios, averages and "
-            "distinct counts. 'Sum' or 'Average' combine the displayed cells: a "
+            "plain SUM or COUNT of a column, totals come from the returned cells, "
+            "without those beyond `row_limit`. Otherwise (saved metrics, minimums, "
+            "maximums, averages, ratios, distinct counts) the database computes each "
+            "level for all metrics. 'Sum' or 'Average' combine the displayed cells: a "
             "sum of averages is meaningless, and an average of averages ignores "
             "group sizes. The 'Sum as Fraction of' options give row, column or "
             "total shares."

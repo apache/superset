@@ -48,7 +48,7 @@ class WaterfallChartPlugin(BaseChartPlugin):
         question=("Which increases and decreases lead to the net change?"),
         data=(
             "An `x_axis` with about 3 to 15 steps, drawn in ascending order, so "
-            "use dates, numbers or prefixed names such as '1. Price', and one "
+            "use dates, numbers or zero-padded names such as '01. Price', and one "
             "additive `metric` that holds the signed change of each step, not its "
             "level. An optional `breakdown` splits each step into contributors."
         ),
