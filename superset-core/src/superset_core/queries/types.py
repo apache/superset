@@ -85,6 +85,10 @@ class QueryOptions:
     # Dry run option
     dry_run: bool = False  # Return transformed SQL without executing
 
+    # Server policy. Only execute statements the executor recognizes as reads,
+    # even on a connection that allows DML.
+    read_only: bool = False
+
 
 @dataclass
 class StatementResult:

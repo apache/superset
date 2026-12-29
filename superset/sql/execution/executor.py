@@ -61,8 +61,10 @@ import contextlib
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from decimal import DecimalException
+from functools import partial, update_wrapper
 from typing import Any, cast, NoReturn, TYPE_CHECKING
 
 import msgpack
@@ -178,6 +180,8 @@ def build_statement_blocks(
     db_engine_spec: type[BaseEngineSpec],
     database: Database,
     validated_mutation_count: int | None = None,
+    *,
+    read_only: bool = False,
 ) -> tuple[SQLScript, list[str]]:
     """
     Build the SQL blocks to execute from a parsed script, applying
@@ -282,6 +286,9 @@ def build_statement_blocks(
             for statement in parsed_script.statements
         ]
 
+    if read_only:
+        # A whole-query mutator can turn one input into several execution blocks.
+        _check_read_only(parsed_script)
     return parsed_script, blocks
 
 
@@ -371,7 +378,59 @@ class _LimitedCursor:
         return row
 
 
-def _mutate_statement(database: Database, statement: str, is_split: bool) -> str:
+def _check_read_only(script: SQLScript) -> None:
+    if not script.is_read_only():
+        raise SupersetSecurityException(
+            SupersetError(
+                message=__(
+                    "Only recognized read-only queries are allowed in this mode."
+                ),
+                error_type=SupersetErrorType.DML_NOT_ALLOWED_ERROR,
+                level=ErrorLevel.ERROR,
+            )
+        )
+
+
+def _check_read_only_sql(sql: str, engine: str) -> None:
+    from superset.sql.execution.cancellation import check_query_deadline
+
+    _check_read_only(SQLScript(sql, engine))
+    check_query_deadline()
+
+
+class _ReadOnlyCursor:
+    """Recheck SQL rewritten by an engine spec at the DBAPI boundary."""
+
+    def __init__(self, cursor: Any, checked_sql: str, engine: str) -> None:
+        object.__setattr__(self, "_cursor", cursor)
+        object.__setattr__(self, "_checked_sql", checked_sql)
+        object.__setattr__(self, "_engine", engine)
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "callproc":
+            raise AttributeError("Stored procedures are unavailable in read-only mode")
+        # Look up the real method first: engine specs probe for optional driver
+        # methods such as execute_async. Preserve that capability check.
+        target = getattr(self._cursor, name)
+        if name in {"execute", "execute_async", "executemany", "executescript"}:
+            # Athena inspects execute's signature to register its cancellation callback.
+            return update_wrapper(partial(self._execute, target), target, updated=())
+        return target
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self._cursor, name, value)
+
+    def _execute(
+        self, method: Callable[..., Any], operation: str, *args: Any, **kwargs: Any
+    ) -> Any:
+        if operation != self._checked_sql:
+            _check_read_only_sql(operation, self._engine)
+        return method(operation, *args, **kwargs)
+
+
+def _mutate_statement(
+    database: Database, statement: str, is_split: bool, *, read_only: bool = False
+) -> str:
     """
     Apply the SQL mutator and reject a statement it emptied.
 
@@ -382,7 +441,10 @@ def _mutate_statement(database: Database, statement: str, is_split: bool) -> str
     :raises SupersetErrorException: If nothing executable remains
     """
     stmt_sql = database.mutate_sql_based_on_config(statement, is_split=is_split)
-    if not _has_executable_statements(stmt_sql, database.db_engine_spec.engine):
+    if read_only:
+        # Reject an unclassified block before handing it to the engine spec.
+        _check_read_only_sql(stmt_sql, database.db_engine_spec.engine)
+    elif not _has_executable_statements(stmt_sql, database.db_engine_spec.engine):
         # A `SQL_QUERY_MUTATOR` that strips a statement down to nothing
         # executable (whitespace or comments only) would otherwise be sent
         # to the database engine as an empty query, surfacing a confusing
@@ -409,6 +471,8 @@ def execute_sql_with_cursor(
     check_stopped_fn: Any | None = None,
     execute_fn: Any | None = None,
     is_split: bool = True,
+    *,
+    read_only: bool = False,
 ) -> list[tuple[str, SupersetResultSet | None, float, int]]:
     """
     Execute SQL statements with a cursor and return all result sets.
@@ -455,7 +519,7 @@ def execute_sql_with_cursor(
 
         stmt_start_time = time.time()
 
-        stmt_sql = _mutate_statement(database, statement, is_split)
+        stmt_sql = _mutate_statement(database, statement, is_split, read_only=read_only)
 
         # Log query
         if log_query_fn:
@@ -469,11 +533,15 @@ def execute_sql_with_cursor(
             db.session.commit()  # pylint: disable=consider-using-transaction
             return results
 
-        # Execute - use custom function or default
+        execution_cursor = (
+            _ReadOnlyCursor(cursor, stmt_sql, database.db_engine_spec.engine)
+            if read_only
+            else cursor
+        )
         if execute_fn:
-            execute_fn(cursor, stmt_sql)
+            execute_fn(execution_cursor, stmt_sql)
         else:
-            database.db_engine_spec.execute(cursor, stmt_sql, database)
+            database.db_engine_spec.execute(execution_cursor, stmt_sql, database)
 
         query_executed()
         stmt_execution_time = (time.time() - stmt_start_time) * 1000
@@ -710,7 +778,9 @@ class SQLExecutor:
             ) = self._prepare_sql(sql, opts)
 
             # 2. Security checks on transformed script
-            self._check_security(transformed_script, schema, table_schemas)
+            self._check_security(
+                transformed_script, schema, table_schemas, read_only=opts.read_only
+            )
 
             # 3. Get mutation status and format SQL
             has_mutation = transformed_script.has_mutation()
@@ -770,6 +840,7 @@ class SQLExecutor:
                     catalog,
                     schema,
                     query,
+                    read_only=opts.read_only,
                 )
 
             total_execution_time_ms = (time.time() - start_time) * 1000
@@ -897,7 +968,9 @@ class SQLExecutor:
         ) = self._prepare_sql(sql, opts)
 
         # 2. Security checks on transformed script
-        self._check_security(transformed_script, schema, table_schemas)
+        self._check_security(
+            transformed_script, schema, table_schemas, read_only=opts.read_only
+        )
 
         # 3. Get mutation status and format SQL
         has_mutation = transformed_script.has_mutation()
@@ -948,7 +1021,9 @@ class SQLExecutor:
         )
 
         # 6. Submit to Celery
-        self._submit_query_to_celery(query, final_sql, validated_mutation_count)
+        self._submit_query_to_celery(
+            query, final_sql, validated_mutation_count, read_only=opts.read_only
+        )
 
         # 7. Create and return handle with bound methods
         return self._create_async_handle(query.id)
@@ -1021,7 +1096,9 @@ class SQLExecutor:
         )
 
         # 5. Apply RLS to transformed script only
-        self._apply_rls_to_script(transformed_script, catalog, table_schemas)
+        self._apply_rls_to_script(
+            transformed_script, catalog, table_schemas, read_only=opts.read_only
+        )
 
         # 6. Apply limit only if not a mutation
         if not transformed_script.has_mutation():
@@ -1057,6 +1134,8 @@ class SQLExecutor:
         script: SQLScript,
         schema: str | None = None,
         table_schemas: RLSSchema = "",
+        *,
+        read_only: bool = False,
     ) -> None:
         """
         Perform security checks on prepared SQL script.
@@ -1105,6 +1184,9 @@ class SQLExecutor:
                 )
             )
 
+        if read_only:
+            _check_read_only(script)
+
         # Check DML permission
         if script.has_mutation() and not self.database.allow_dml:
             raise SupersetSecurityException(
@@ -1122,6 +1204,8 @@ class SQLExecutor:
         catalog: str | None,
         schema: str | None,
         query: Any,
+        *,
+        read_only: bool = False,
     ) -> list[StatementResult]:
         """
         Execute SQL statements and return per-statement results.
@@ -1155,7 +1239,7 @@ class SQLExecutor:
         # scripts as separate statements.
         db_engine_spec = self.database.db_engine_spec
         _, blocks = build_statement_blocks(
-            transformed_script, db_engine_spec, self.database
+            transformed_script, db_engine_spec, self.database, read_only=read_only
         )
 
         results_list = []
@@ -1181,6 +1265,7 @@ class SQLExecutor:
                         # runs multiple statements as one; otherwise each
                         # block is an individual statement.
                         is_split=not db_engine_spec.run_multiple_statements_as_one,
+                        read_only=read_only,
                     )
 
         from superset.utils.oauth2 import execute_with_oauth2_retry
@@ -1630,7 +1715,12 @@ class SQLExecutor:
         )
 
     def _apply_rls_to_script(
-        self, script: SQLScript, catalog: str | None, schema: RLSSchema
+        self,
+        script: SQLScript,
+        catalog: str | None,
+        schema: RLSSchema,
+        *,
+        read_only: bool,
     ) -> None:
         """
         Apply Row-Level Security to SQLScript statements in place.
@@ -1643,7 +1733,7 @@ class SQLExecutor:
 
         # Apply RLS to each statement in the script
         for statement in script.statements:
-            apply_rls(self.database, catalog, schema, statement)
+            apply_rls(self.database, catalog, schema, statement, read_only=read_only)
 
     def _create_query_record(
         self,
@@ -1845,12 +1935,15 @@ class SQLExecutor:
 
         :param sql: SQL query
         :param opts: Query options
-        :returns: Cache key string, or ``None`` if the query must not be
-            cached because the connection carries per-user identity but
-            the effective user could not be determined -- caching in that
-            case would risk serving one user's results to another.
+        :returns: Cache key, or ``None`` when the policy or connection
+            identity prevents result reuse.
         """
         from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
+
+        # The mutator runs after cache lookup. Read-only requests must always
+        # reach validation of the SQL that will actually execute.
+        if opts.read_only:
+            return None
 
         # Include relevant options in the cache key
         key_parts = [
@@ -1860,7 +1953,6 @@ class SQLExecutor:
             opts.schema or "",
             str(opts.limit) if opts.limit is not None else "",
         ]
-
         engine_spec = self.database.db_engine_spec
         if engine_spec.has_fetch_memory_cap():
             key_parts.append(f"fetch_memory_cap:{engine_spec.get_fetch_memory_cap()}")
@@ -1890,6 +1982,8 @@ class SQLExecutor:
         query: Any,
         rendered_sql: str,
         validated_mutation_count: int | None = None,
+        *,
+        read_only: bool = False,
     ) -> None:
         """
         Submit query to Celery for async execution.
@@ -1899,14 +1993,16 @@ class SQLExecutor:
         :param validated_mutation_count: see ``build_statement_blocks``
         :raises: Re-raises any exception after marking query as failed
         """
-        from superset.sql.execution.celery_task import execute_sql_task
+        from superset.sql.execution.celery_task import execute_sql_task, ReadOnlyQuery
         from superset.utils.core import get_username
         from superset.utils.dates import now_as_float
 
         try:
             task = execute_sql_task.delay(
                 query.id,
-                rendered_sql,
+                ReadOnlyQuery(read_only_sql=rendered_sql)
+                if read_only
+                else rendered_sql,
                 username=get_username(),
                 start_time=now_as_float(),
                 validated_mutation_count=validated_mutation_count,
