@@ -259,6 +259,22 @@ assists people when migrating to a new version.
   worker that isn't upgraded yet (west of UTC) or return recently finished tasks
   again (east of UTC), and sorting tasks by `changed_on` is off across the
   upgrade. Hosts on UTC are unaffected.
+- [48482](https://github.com/apache/superset/pull/48482): `superset-extensions init`
+  now sets `publicPath: "auto"` in `frontend/webpack.config.js`, so an extension
+  loads its chunks from wherever the host loaded its remote entry. **An extension
+  scaffolded before this change has to make the same edit by hand to work when
+  Superset is served under a subpath** (for example `/analytics/`), because `init`
+  writes that file once and later builds don't regenerate it:
+
+  ```javascript
+  output: {
+    // ...existing keys
+    publicPath: "auto",
+  },
+  ```
+
+  Rebuild the extension afterwards. Without the edit it still works at the site
+  root, but fails with a `ChunkLoadError` under a subpath.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
