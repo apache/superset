@@ -2677,9 +2677,12 @@ class SqlaTable(
                 )
 
             if aggregate == "AVG":
-                native_type = (
-                    table_column.type if table_column else metric_column.get("type")
-                )
+                # The dataset column's type wins when it has one; a column
+                # that exists without a type must not hide the type the
+                # metric itself carries.
+                native_type = table_column.type if table_column else None
+                if not (native_type and native_type.strip()):
+                    native_type = metric_column.get("type")
                 sqla_metric = self.db_engine_spec.get_avg_expression(
                     sqla_column, native_type
                 )
