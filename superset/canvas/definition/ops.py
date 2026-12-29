@@ -40,10 +40,8 @@ from superset_core.widgets import PropsVersionError, Widget
 
 from superset.canvas.data import SEMANTIC_VIEW, Source, SOURCE_KEYS, TABLE
 from superset.canvas.definition.grid import (
-    compact,
     drop_into_row,
     place_index,
-    Rect,
     resolve_grid,
     SpanLimits,
     swap_places,
@@ -809,33 +807,31 @@ class _Applier:
 
     def stack(self, parent_id: str, children: list[str]) -> None:
         """
-        Give ``children`` one row each, as a ``move`` into a container that
-        stacks them does, except any an operation gave a height by name.
+        Lay ``children`` out one under another in reading order, each across
+        the whole grid and one row tall, as a ``move`` into a container that
+        stacks them does. One an operation gave a height by name keeps it.
 
-        Settled from where they sit, then compacted, so the rows they give up
-        leave no gap between them. All are pinned: an auto-placed child would
-        otherwise flow into such a gap, ahead of the ones above it.
+        All are pinned, so none flows ahead of the ones above it.
         """
         columns = self.grid_columns(parent_id)
         if columns is None:
             return
         layouts = [self.nodes[child].get("layout") or {} for child in children]
         rects, _ = resolve_grid(layouts, columns)
-        stacked = compact(
-            [
-                rect
-                if child in self.sized
-                else Rect(rect.col, rect.row, rect.col_span, 1)
-                for child, rect in zip(children, rects, strict=True)
-            ]
-        )
-        for child, layout, rect in zip(children, layouts, stacked, strict=True):
+        row = 1
+        for child, layout, rect in sorted(
+            zip(children, layouts, rects, strict=True),
+            key=lambda placed: (placed[2].row, placed[2].col),
+        ):
+            row_span = rect.row_span if child in self.sized else 1
             self.nodes[child]["layout"] = {
                 **layout,
-                "col": rect.col,
-                "row": rect.row,
-                "rowSpan": rect.row_span,
+                "col": 1,
+                "row": row,
+                "colSpan": columns,
+                "rowSpan": row_span,
             }
+            row += row_span
 
     def set_widget_props(
         self, op: SetPropsOp, logged: dict[str, Any]

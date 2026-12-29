@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import copy
 import dataclasses
 from typing import Any
 
@@ -817,6 +818,60 @@ def test_a_bar_that_starts_stacking_gives_its_filters_one_row_each() -> None:
     assert placed(applied(doc, named, vertical)) == [(1, 3), (4, 1), (5, 1)]
     resized = applied(stacked, named)
     assert placed(applied(resized, vertical)) == placed(resized)
+
+
+def test_a_bar_created_horizontal_stacks_its_filters_at_full_width() -> None:
+    # Filters added to a horizontal bar sit side by side at their default size.
+    # Set vertical, the bar holds them one under another, across its width and
+    # in reading order, whichever order it lists them in. A height the same
+    # batch names is kept.
+    def applied(before: dict[str, Any], *raw: dict[str, Any]) -> dict[str, Any]:
+        result, _ = apply_operations(before, ops(*raw), resolver=FakeResolver())
+        return result
+
+    def placed(result: dict[str, Any]) -> dict[str, tuple[int, int, int, int]]:
+        rects = render_context(result, resolver=FakeResolver())["placements"]
+        return {
+            child: tuple(
+                rects[child][key] for key in ("col", "row", "colSpan", "rowSpan")
+            )
+            for child in ("f", "g", "h")
+        }
+
+    doc = applied(
+        empty_definition(),
+        {"op": "add", "id": "bar", "widgetType": "filter.bar"},
+        add("filter.select-1", id="f", parent="bar"),
+        add("filter.select-2", id="g", parent="bar"),
+        add("filter.select-3", id="h", parent="bar"),
+    )
+    vertical = {"op": "set_props", "id": "bar", "props": {"orientation": "vertical"}}
+    named = {
+        "op": "place",
+        "id": "g",
+        "layout": {"col": 7, "row": 1, "colSpan": 6, "rowSpan": 3},
+    }
+
+    assert placed(doc) == {"f": (1, 1, 6, 2), "g": (7, 1, 6, 2), "h": (13, 1, 6, 2)}
+    assert placed(applied(doc, vertical)) == {
+        "f": (1, 1, 24, 1),
+        "g": (1, 2, 24, 1),
+        "h": (1, 3, 24, 1),
+    }
+    assert placed(applied(doc, named, vertical)) == {
+        "f": (1, 1, 24, 1),
+        "g": (1, 2, 24, 3),
+        "h": (1, 5, 24, 1),
+    }
+
+    listed_backwards = copy.deepcopy(doc)
+    for child, col in (("f", 1), ("g", 7), ("h", 13)):
+        layout = {"col": col, "row": 1, "colSpan": 6, "rowSpan": 2}
+        listed_backwards["nodes"][child]["layout"] = layout
+    listed_backwards["nodes"]["bar"]["children"] = ["h", "g", "f"]
+
+    assert placed(listed_backwards) == placed(doc)
+    assert placed(applied(listed_backwards, vertical)) == placed(applied(doc, vertical))
 
 
 def test_a_bar_with_no_grid_starts_stacking_without_placing_its_filters() -> None:
