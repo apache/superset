@@ -15,9 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 
 import pytest
 from pytest_mock import MockerFixture
@@ -786,49 +787,103 @@ def test_fetch_arrow_from_a_duckdb_engine_cursor() -> None:
         connection.close()
 
 
-DUCKDB_PARITY_SQL = [
-    "SELECT INTERVAL 1 MONTH + INTERVAL 2 DAY + INTERVAL 3 HOUR AS v",
-    "SELECT -INTERVAL 90 MINUTE AS v",
-    "SELECT 170141183460469231731687303715884105727::HUGEINT AS v",
-    "SELECT 12::HUGEINT AS v",
-    "SELECT 5::UHUGEINT AS v",
-    "SELECT * FROM (VALUES (1::HUGEINT), (NULL)) AS t(v)",
-    "SELECT 18446744073709551615::UBIGINT AS v",
-    "SELECT 1.50::DECIMAL(10, 2) AS v",
-    "SELECT 'a'::ENUM('a', 'b') AS v",
-    "SELECT '00000000-0000-0000-0000-000000000001'::UUID AS v",
-    "SELECT TIME '01:02:03' AS v",
-    "SELECT TIMESTAMPTZ '2024-01-01 00:00:00+00' AS v",
-    "SELECT DATE '2024-02-29' AS v",
-    "SELECT [1, NULL, 3] AS v",
-    "SELECT {'k': 1} AS v",
-    "SELECT '{\"a\": 1}'::JSON AS v",
-    "SELECT 'nan'::DOUBLE AS v",
+DUCKDB_ARROW_VALUES = [
+    "170141183460469231731687303715884105727::HUGEINT",
+    "(-170141183460469231731687303715884105728)::HUGEINT",
+    "12::HUGEINT",
+    "18446744073709551615::UBIGINT",
+    "1.50::DECIMAL(10, 2)",
+    "0.1::FLOAT",
+    "'nan'::DOUBLE",
+    "'a'::ENUM('a', 'b')",
+    "'00000000-0000-0000-0000-000000000001'::UUID",
+    "'{\"a\": 1}'::JSON",
+    "DATE '2024-02-29'",
+    "'infinity'::DATE",
+    "'-infinity'::DATE",
+    "'20000-01-01'::DATE",
+    "'0044-03-15 (BC)'::DATE",
+    "TIMESTAMP '2024-01-01 01:02:03.5'",
+    "'infinity'::TIMESTAMP",
+    "'-infinity'::TIMESTAMP",
+    "'10000-01-01 01:02:03.5'::TIMESTAMP",
+    "'0044-03-15 (BC) 01:02:03'::TIMESTAMP",
+    "TIMESTAMPTZ '2024-01-01 00:00:00+00'",
+    "'infinity'::TIMESTAMPTZ",
+    "'10000-01-02 00:00:00+00'::TIMESTAMPTZ",
+]
+
+DUCKDB_ROW_PATH_VALUES = [
+    "5::UHUGEINT",
+    "170141183460469231731687303715884105728::UHUGEINT",
+    "340282366920938463463374607431768211455::UHUGEINT",
+    "12::DECIMAL(38, 0)",
+    "MAP(['a'], [1])",
+    "{'m': MAP(['a'], [1])}",
+    "[1::UHUGEINT]",
+    "[1, NULL, 3]",
+    "{'k': 1}",
+    "'10101'::BIT",
+    "'123456789012345678901234567890123456789012345'::BIGNUM",
+    "union_value(n := 1)",
+    "INTERVAL 1 MONTH",
+    "TIME '24:00:00'",
+    "'2024-01-01 00:00:00.123456789'::TIMESTAMP_NS",
 ]
 
 
-@pytest.mark.parametrize("sql", DUCKDB_PARITY_SQL)
-def test_duckdb_arrow_result_matches_the_row_path(sql: str) -> None:
+@pytest.fixture
+def duckdb_cursor() -> Iterator[Any]:
     from sqlalchemy import create_engine
-
-    from superset.dataframe import df_to_records
-    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
-    from superset.result_set import SupersetResultSet
 
     connection = create_engine("duckdb:///:memory:").raw_connection()
     try:
         cursor = connection.cursor()
         cursor.execute("SET TimeZone = 'UTC'")
-        cursor.execute(sql)
-        rows = SupersetResultSet(
-            DuckDBEngineSpec.fetch_data(cursor), cursor.description, DuckDBEngineSpec
-        )
-        cursor.execute(sql)
-        table = DuckDBEngineSpec.fetch_arrow(cursor)
-        assert table is not None
-        arrow = SupersetResultSet.from_arrow(table, DuckDBEngineSpec)
+        yield cursor
     finally:
         connection.close()
+
+
+@pytest.mark.parametrize("value", DUCKDB_ARROW_VALUES)
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT {value} AS v UNION ALL SELECT NULL",
+        "SELECT * FROM (VALUES ({value}), ({ordinary})) AS t(v)",
+        "SELECT * FROM (VALUES ({ordinary}), ({value})) AS t(v)",
+    ],
+)
+def test_duckdb_arrow_result_matches_the_row_path(
+    duckdb_cursor: Any, value: str, sql: str
+) -> None:
+    from superset.dataframe import df_to_records
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+    from superset.result_set import SupersetResultSet
+
+    ordinary = next(
+        (
+            f"{name} '2024-05-06'"
+            for name in ("DATE", "TIMESTAMPTZ", "TIMESTAMP")
+            if value.startswith(f"{name} ") or value.endswith(f"::{name}")
+        ),
+        value,
+    )
+    sql = sql.format(value=value, ordinary=ordinary)
+    duckdb_cursor.execute(sql)
+    rows = SupersetResultSet(
+        DuckDBEngineSpec.fetch_data(duckdb_cursor),
+        duckdb_cursor.description,
+        DuckDBEngineSpec,
+    )
+    duckdb_cursor.execute(sql)
+    table = DuckDBEngineSpec.fetch_arrow(duckdb_cursor)
+    assert table is not None
+    arrow = SupersetResultSet.from_arrow(table, DuckDBEngineSpec)
+
+    assert arrow.pa_table.column("v").to_pylist() == pytest.approx(
+        rows.pa_table.column("v").to_pylist(), rel=0, abs=0, nan_ok=True
+    )
 
     def comparable(result: SupersetResultSet) -> str:
         return json.dumps(
@@ -842,33 +897,30 @@ def test_duckdb_arrow_result_matches_the_row_path(sql: str) -> None:
         assert arrow.columns[0][key] == rows.columns[0][key], key
 
 
-def test_duckdb_decimal_38_0_is_a_pinned_difference() -> None:
-    """DuckDB exports HUGEINT as decimal128(38, 0), so DECIMAL(38, 0) reads as int."""
-    from sqlalchemy import create_engine
-
+@pytest.mark.parametrize("value", DUCKDB_ROW_PATH_VALUES)
+def test_duckdb_types_that_differ_in_arrow_use_the_row_path(
+    duckdb_cursor: Any, value: str
+) -> None:
+    """The fallback is decided before the reader opens, so no rows are lost."""
     from superset.db_engine_specs.duckdb import DuckDBEngineSpec
-    from superset.result_set import SupersetResultSet
 
-    connection = create_engine("duckdb:///:memory:").raw_connection()
-    try:
-        cursor = connection.cursor()
-        cursor.execute("SELECT 12::DECIMAL(38, 0) AS v")
-        table = DuckDBEngineSpec.fetch_arrow(cursor)
-    finally:
-        connection.close()
-    assert table is not None
-    arrow = SupersetResultSet.from_arrow(table, DuckDBEngineSpec)
-    assert arrow.pa_table.column("v").to_pylist() == [12]
-    assert arrow.columns[0]["type_generic"] == GenericDataType.NUMERIC
+    sql = f"SELECT 1 AS a, {value} AS v"  # noqa: S608
+    duckdb_cursor.execute(sql)
+    expected = duckdb_cursor.fetchall()
+
+    duckdb_cursor.execute(sql)
+    assert DuckDBEngineSpec.fetch_arrow(duckdb_cursor) is None
+    assert DuckDBEngineSpec.fetch_data(duckdb_cursor) == expected
 
 
 def test_duckdb_reader_batches_are_capped_by_the_limit() -> None:
+    import duckdb
     import pyarrow as pa
 
     from superset.db_engine_specs.duckdb import DuckDBEngineSpec
 
     class _Cursor:
-        description = [("a", "int")]
+        description = [("a", duckdb.sqltypes.INTEGER)]
         batch_size: int | None = None
 
         def to_arrow_reader(self, batch_size: int = 1_000_000) -> pa.RecordBatchReader:

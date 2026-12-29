@@ -205,6 +205,51 @@ def test_from_arrow_decodes_dictionary() -> None:
     assert result_set.pa_table.column("c").to_pylist() == ["x", "y", "x"]
 
 
+def test_maps_are_objects_like_the_row_path() -> None:
+    map_type = pa.map_(pa.string(), pa.int64())
+    table = pa.table(
+        {
+            "m": pa.array([[("a", 1)], [], None], type=map_type),
+            "s": pa.array(
+                [{"m": [("b", 2)]}, {"m": None}, None],
+                type=pa.struct([("m", map_type)]),
+            ),
+        }
+    )
+    arrow = SupersetResultSet.from_arrow(table, BaseEngineSpec)
+    rows = SupersetResultSet(
+        [({"a": 1}, {"m": {"b": 2}}), ({}, {"m": None}), (None, None)],
+        cast(DbapiDescription, [("m",), ("s",)]),
+        BaseEngineSpec,
+    )
+
+    assert arrow.pa_table.to_pydict() == rows.pa_table.to_pydict()
+    assert arrow.pa_table.column("m").to_pylist() == ['{"a": 1}', "{}", None]
+    assert arrow.nested_columns == rows.nested_columns
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (["1e3", "Infinity"], [Decimal(1000), None]),
+        (["1E-5", "1.5", None], [Decimal("0.00001"), Decimal("1.5"), None]),
+        (["5.", "-inf", "NaN"], [Decimal(5), None, None]),
+        (["1e1000000", "1.50", "NaN"], ["1e1000000", "1.50", None]),
+        (["unknown", "1"], ["unknown", "1"]),
+    ],
+)
+def test_opaque_numeric_keeps_finite_values_in_other_notations(
+    values: list[str | None], expected: list[Any]
+) -> None:
+    opaque = pa.opaque(pa.string(), "numeric", "PostgreSQL")
+    storage = pa.array(values, type=pa.string())
+    table = pa.table({"n": pa.ExtensionArray.from_storage(opaque, storage)})
+
+    result = SupersetResultSet.from_arrow(table, BaseEngineSpec)
+
+    assert result.pa_table.column("n").to_pylist() == expected
+
+
 def test_opaque_numeric_nulls_non_finite_and_keeps_decimal() -> None:
     opaque = pa.opaque(pa.string(), "numeric", "PostgreSQL")
     storage = pa.array(["1.50", "NaN", None, "-0.0001", "Infinity"])

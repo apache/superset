@@ -18,7 +18,7 @@
 
 import datetime
 import logging
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Optional
 
 import numpy as np
@@ -142,6 +142,23 @@ def stringify_extension_columns(table: pa.Table) -> pa.Table:
     return table
 
 
+def _expand_decimal_text(value: str | None) -> str | None:
+    """
+    Write a finite decimal without an exponent (``1e3`` becomes ``1000``), or
+    return None if it is not a number or has too many digits for Arrow.
+    """
+    if value is None:
+        return None
+    try:
+        number = Decimal(value)
+    except InvalidOperation:
+        return None
+    _, digits, exponent = number.as_tuple()
+    if not isinstance(exponent, int) or len(digits) + abs(exponent) > 76:
+        return None
+    return format(number, "f")
+
+
 def _opaque_numeric_to_decimal(column: pa.ChunkedArray) -> pa.ChunkedArray:
     """
     Cast an ``arrow.opaque`` NUMERIC column (string storage) to a decimal type.
@@ -151,16 +168,29 @@ def _opaque_numeric_to_decimal(column: pa.ChunkedArray) -> pa.ChunkedArray:
 
     * NaN / Infinity become NULL, as ``stringify_values`` does for a
       non-finite ``Decimal`` ("NaN and Infinity have no exact value").
+    * Finite values in another notation, such as ``1e3``, are written out in
+      full. If one cannot be, every value keeps its exact text.
     * ``decimal128(38, s)`` is tried first, then ``decimal256(76, s)``.
       Values that fit neither keep their exact string form.
     """
     storage = pa.chunked_array(
         [chunk.storage for chunk in column.chunks], type=column.type.storage_type
     )
-    finite = pc.match_substring_regex(storage, pattern=r"^[+-]?[0-9]*\.?[0-9]+$")
-    storage = pc.if_else(finite, storage, pa.scalar(None, pa.string()))
+    non_finite = pc.match_substring_regex(
+        storage, pattern=r"^\s*[+-]?(nan|inf|infinity)\s*$", ignore_case=True
+    )
+    storage = pc.if_else(non_finite, pa.scalar(None, pa.string()), storage)
     if storage.null_count == len(storage):
         return storage
+    plain = pc.match_substring_regex(storage, pattern=r"^[+-]?[0-9]*\.?[0-9]+$")
+    if not pc.all(plain).as_py():
+        expanded = [_expand_decimal_text(value) for value in storage.to_pylist()]
+        if any(
+            value is None and original.is_valid
+            for value, original in zip(expanded, storage, strict=True)
+        ):
+            return storage
+        storage = pa.chunked_array([pa.array(expanded, type=pa.string())])
     fraction = pc.replace_substring_regex(storage, pattern=r"^[^.]*\.?", replacement="")
     integer = pc.replace_substring_regex(
         storage, pattern=r"^[+-]?0*([0-9]*).*$", replacement=r"\1"
@@ -516,7 +546,8 @@ class SupersetResultSet:
                 return _uuid_to_string(column)
             return column
         if pa.types.is_nested(field.type):
-            values = column.to_pylist()
+            # Drivers return maps as dicts; Arrow's default is a list of pairs.
+            values = column.to_pylist(maps_as_pydicts="lossy")
             self._nested_columns[name] = values
             return pa.chunked_array(
                 [

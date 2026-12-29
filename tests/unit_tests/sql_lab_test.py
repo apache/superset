@@ -3694,7 +3694,9 @@ def test_execute_sql_statements_rejects_search_path_set_by_template_param(
 
 class _ArrowAndRowsCursor:
     def __init__(self, values: list[int]) -> None:
-        self.description = [("a", "int")]
+        import duckdb
+
+        self.description = [("a", duckdb.sqltypes.INTEGER)]
         self.values = values
         self.arrow_reads = 0
         self._rows: list[tuple[int, ...]] = [(value,) for value in values]

@@ -5015,7 +5015,9 @@ def test_build_statement_blocks_rejects_statementless_sql(
 
 class _ArrowAndRowsCursor:
     def __init__(self, values: list[int]) -> None:
-        self.description = [("a", "int")]
+        import duckdb
+
+        self.description = [("a", duckdb.sqltypes.INTEGER)]
         self.values = values
         self.arrow_reads = 0
         self._rows: list[tuple[int, ...]] = [(value,) for value in values]

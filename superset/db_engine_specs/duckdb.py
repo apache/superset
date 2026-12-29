@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from re import Pattern
 from typing import Any, cast, Literal, TYPE_CHECKING, TypedDict
 
@@ -311,11 +311,135 @@ class DuckDBParametersMixin:
         return spec.to_dict()["components"]["schemas"][cls.__name__]
 
 
+# DuckDB types whose Arrow export, after ``normalize_arrow_column``, gives the same
+# result as Python rows. Any other type, nested types included, uses the row path.
+DUCKDB_ARROW_TYPES = frozenset(
+    {
+        "bigint",
+        "blob",
+        "boolean",
+        "date",
+        "decimal",
+        "double",
+        "enum",
+        "float",
+        "hugeint",
+        "integer",
+        "smallint",
+        "timestamp",
+        "timestamp with time zone",
+        "tinyint",
+        "ubigint",
+        "uinteger",
+        "usmallint",
+        "utinyint",
+        "uuid",
+        "varchar",
+    }
+)
+
+_EPOCH = datetime(1970, 1, 1)
+_DAY_US = 86_400_000_000
+_GREGORIAN_CYCLE_DAYS = 146_097
+
+
+def _format_far_temporal(value: int, is_date: bool, suffix: str) -> str:
+    """
+    Format days (dates) or microseconds (timestamps) since the epoch the way
+    DuckDB does for years Python cannot represent, e.g. ``0044-03-15 (BC)``.
+    """
+    days, micros = (value, 0) if is_date else divmod(value, _DAY_US)
+    cycles, offset = divmod(days, _GREGORIAN_CYCLE_DAYS)
+    day = _EPOCH.date() + timedelta(days=offset)
+    year = day.year + 400 * cycles
+    era = "" if year > 0 else " (BC)"
+    text = f"{year if year > 0 else 1 - year:04d}-{day:%m-%d}{era}"
+    if is_date:
+        return text
+    time = (_EPOCH + timedelta(microseconds=micros)).time().isoformat()
+    return f"{text} {time.rstrip('0') if '.' in time else time}{suffix}"
+
+
+def _normalize_out_of_range_temporal(column: Any) -> Any:
+    """
+    Convert dates and timestamps outside Python's year 1-9999 like DuckDB's
+    Python fetch, or return None if there are none. Infinities become the
+    earliest or latest Python value. If other values are out of range, the row
+    constructor cannot mix them with dates, so the whole column is strings.
+    """
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    is_date = pa.types.is_date32(column.type)
+    storage = pa.int32() if is_date else pa.int64()
+    infinity = 2**31 - 1 if is_date else 2**63 - 1
+    if is_date:
+        low, high = (d.toordinal() - _EPOCH.toordinal() for d in (date.min, date.max))
+    else:
+        low, high = (
+            (d - _EPOCH) // timedelta(microseconds=1)
+            for d in (datetime.min, datetime.max)
+        )
+    values = column.cast(storage)
+    bounds = pc.min_max(values).as_py()
+    if bounds["min"] is None or (bounds["min"] >= low and bounds["max"] <= high):
+        return None
+
+    first = next(value for value in values if value.is_valid)
+    starts_infinite = abs(first.as_py()) == infinity
+    values = pc.if_else(pc.equal(values, infinity), pa.scalar(high, storage), values)
+    values = pc.if_else(pc.equal(values, -infinity), pa.scalar(low, storage), values)
+    bounds = pc.min_max(values).as_py()
+    if bounds["min"] >= low and bounds["max"] <= high:
+        # DuckDB returns infinities without a time zone, and the row constructor
+        # takes the column's time zone from its first value.
+        naive = not is_date and starts_infinite
+        return values.cast(pa.timestamp("us") if naive else column.type)
+
+    tz = None if is_date else column.type.tz
+    in_range = pc.and_(pc.greater_equal(values, low), pc.less_equal(values, high))
+    python_values = pc.if_else(in_range, values, None).cast(column.type).to_pylist()
+    return pa.chunked_array(
+        [
+            pa.array(
+                [
+                    None
+                    if raw is None
+                    else str(value)
+                    if value is not None
+                    else _format_far_temporal(raw, is_date, "+00" if tz else "")
+                    for raw, value in zip(
+                        values.to_pylist(), python_values, strict=True
+                    )
+                ],
+                type=pa.string(),
+            )
+        ]
+    )
+
+
 class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
     engine = "duckdb"
     supports_arrow_result = True
     engine_name = "DuckDB"
     default_driver = "duckdb_engine"
+
+    @classmethod
+    def fetch_arrow(cls, cursor: Any, limit: int | None = None) -> Any:
+        """
+        Fetch Arrow only when every column type matches the row path.
+
+        This is decided from the description because opening the reader consumes
+        the result. DECIMAL(38, 0) is excluded because DuckDB exports HUGEINT as
+        the same Arrow type.
+        """
+        for _, type_code, *_ in cursor.description or []:
+            if (
+                getattr(type_code, "id", None) not in DUCKDB_ARROW_TYPES
+                or str(type_code) == "DECIMAL(38,0)"
+            ):
+                return None
+        return super().fetch_arrow(cursor, limit)
 
     @classmethod
     def _arrow_reader_method(cls, cursor: Any) -> Any:
@@ -332,24 +456,13 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
     @classmethod
     def normalize_arrow_column(cls, field: Any, column: Any) -> Any:
         """
-        Match DuckDB's Python fetch: INTERVAL becomes a timedelta with 30-day
-        months, and HUGEINT / UHUGEINT (exported as ``decimal128(38, 0)``)
-        become int64, or strings when a value does not fit.
+        Match DuckDB's Python fetch: HUGEINT (exported as ``decimal128(38, 0)``)
+        becomes int64, or strings when a value does not fit, FLOAT is widened to
+        a double, and dates and timestamps outside Python's range are converted.
         """
         import pyarrow as pa
         import pyarrow.compute as pc
 
-        if pa.types.is_interval(field.type):
-            values = [
-                None
-                if value is None
-                else timedelta(
-                    days=value.months * 30 + value.days,
-                    microseconds=value.nanoseconds // 1000,
-                )
-                for value in column.to_pylist()
-            ]
-            return pa.chunked_array([pa.array(values, type=pa.duration("us"))])
         if (
             pa.types.is_decimal(field.type)
             and field.type.precision == 38
@@ -359,6 +472,10 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
                 return pc.cast(column, pa.int64())
             except pa.ArrowInvalid:
                 return pc.cast(column, pa.string())
+        if pa.types.is_float32(field.type):
+            return pc.cast(column, pa.float64())
+        if pa.types.is_date32(field.type) or pa.types.is_timestamp(field.type):
+            return _normalize_out_of_range_temporal(column)
         return None
 
     sqlalchemy_uri_placeholder = "duckdb:////path/to/duck.db"
