@@ -31,7 +31,9 @@ assists people when migrating to a new version.
   through float64, tiny values became `0.0` or a rounded subnormal, and
   values too large for a float were exported as blank cells. A value whose
   exact digits cannot fit in one Excel cell (32,767 characters) is exported
-  blank rather than truncated to a different number.
+  blank rather than truncated to a different number. Chart Excel exports
+  change the same way for those values and for subnormal magnitudes, which
+  they previously truncated or wrote as rounded numbers.
 
 - [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
   and MariaDB connections that use the `mariadbconnector` driver
