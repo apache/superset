@@ -259,8 +259,11 @@ def build_query_context_config(
     if not context or not context.get("queries"):
         return None
 
-    # Drop any builder-injected ``time_range="No filter"`` that would clobber a
-    # bound ``TEMPORAL_RANGE`` adhoc filter. Decided per query (not per chart): a
+    # Drop any ``time_range="No filter"`` that would clobber a bound
+    # ``TEMPORAL_RANGE`` adhoc filter. The builder no longer injects one next to
+    # such a filter, but a chart saved with ``time_range: "No filter"`` still
+    # carries it into the query (``form_data_query_context`` copies a saved
+    # ``time_range`` as is). Decided per query (not per chart): a
     # ``mixed_timeseries`` chart builds query B from its own ``_b`` controls, so
     # query B can lack a top-level range and receive the sentinel even when query
     # A carries an explicit one — the per-query guard inside the helper keeps a

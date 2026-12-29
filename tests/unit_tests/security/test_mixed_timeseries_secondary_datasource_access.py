@@ -34,6 +34,7 @@ from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.security.guest_token import GuestToken, GuestUser
 from superset.security.manager import (
+    _chartless_allowed_extras,
     _matches_chart_datasource_or_secondary,
     _stored_params_for_target,
     query_context_modified,
@@ -837,3 +838,38 @@ def test_primary_target_does_not_accept_query_b_sql() -> None:
 
     assert params is not None
     assert "where_b" not in params
+
+
+@pytest.mark.parametrize("flow", ["Drill to Detail", "Drill By"])
+@pytest.mark.parametrize(
+    ("datasource_b", "query_b_allowed"), [("2__table", False), ("1__table", True)]
+)
+def test_chartless_requests_keep_query_b_sql_with_its_dataset(
+    mocker: MockerFixture, flow: str, datasource_b: str, query_b_allowed: bool
+) -> None:
+    """Chartless callers read Query B's SQL only when it targets the same dataset."""
+    chart = _chart()
+    chart.id = 10
+    chart.params = json.dumps(
+        {
+            "use_secondary_dataset": True,
+            "datasource_b": datasource_b,
+            "where": "a = 1",
+            "where_b": "secret = 1",
+        }
+    )
+    dashboard = MagicMock(slices=[chart])
+    mocker.patch(
+        "superset.security.manager._guest_form_data_dashboard",
+        return_value=dashboard,
+    )
+    mocker.patch("superset.security.manager._load_chart", return_value=chart)
+    query_context = MagicMock(
+        datasource=_datasource("table", 1),
+        form_data={"slice_id": 0, "chart_id": 10},
+    )
+
+    allowed = _chartless_allowed_extras(query_context, flow)  # type: ignore[arg-type]
+
+    assert "a = 1" in allowed
+    assert ("secret = 1" in allowed) is query_b_allowed
