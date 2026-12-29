@@ -99,6 +99,13 @@ assists people when migrating to a new version.
   `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
   groupings, and cached results may show the old values until they expire.
 
+- [48579](https://github.com/apache/superset/pull/48579): **Breaking:** MySQL
+  connections using the `pymysql` driver (such as `mysql+pymysql://`,
+  `mariadb+pymysql://` and `starrocks://`) now reject `local_infile` in the
+  SQLAlchemy URI and always connect with `local_infile=0`, as `mysqldb`
+  connections already do.
+  A saved connection with `local_infile` in its URI, whatever the value, fails
+  with `Forbidden query parameter(s)` until the parameter is removed.
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means

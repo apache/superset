@@ -849,6 +849,13 @@ COMMITTED_WRITE_SPECS: dict[str, CommittedWriteSpec] = {
     "manage_native_filters": _spec("dashboard"),
     "remove_chart_from_dashboard": _spec("dashboard", "dashboard"),
     "restore_chart": _spec("chart", reports_success=True),
+    "restore_canvas_version": _spec(
+        "canvas",
+        "restored_to",
+        "new_version",
+        "skipped_placements",
+        reports_success=True,
+    ),
     "restore_chart_version": _spec(
         "chart", "restored_to", "new_version", reports_success=True
     ),
