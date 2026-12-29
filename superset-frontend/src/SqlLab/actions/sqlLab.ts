@@ -709,6 +709,11 @@ async function saveTabPosition(
   return SupersetClient.put({
     endpoint: encodeURI(`/tabstateview/${tabViewId}`),
     postPayload: { extra_json: JSON.stringify({ position }) },
+  }).catch(error => {
+    // A tab closed in another window has no place left to save.
+    if (error.status !== 404) {
+      throw error;
+    }
   });
 }
 

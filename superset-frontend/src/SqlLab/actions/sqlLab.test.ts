@@ -3612,6 +3612,53 @@ test('an order save that partly fails is repeated until every tab is saved', asy
   }
 });
 
+test('a tab the backend no longer has does not fail the order save', async () => {
+  setupBackendSync();
+  const put = jest
+    .spyOn(SupersetClient, 'put')
+    .mockImplementation(({ endpoint }) =>
+      endpoint === '/tabstateview/2'
+        ? Promise.reject(new Response(null, { status: 404 }))
+        : Promise.resolve({} as never),
+    );
+  jest.useFakeTimers();
+  try {
+    const { dispatch, dispatched } = setupTabOrderStore(tabs('1', '2', '3'));
+    const done = dispatch(actions.reorderQueryEditors('3', '1'));
+    await jest.advanceTimersByTimeAsync(10000);
+    await done;
+
+    expect(put).toHaveBeenCalledTimes(3);
+    expect(dispatched.filter(({ type }) => type === ADD_TOAST)).toEqual([]);
+  } finally {
+    jest.useRealTimers();
+    put.mockRestore();
+    teardownBackendFlag();
+  }
+});
+
+test('an order save that fails with a server error is still retried', async () => {
+  setupBackendSync();
+  const put = jest
+    .spyOn(SupersetClient, 'put')
+    .mockRejectedValueOnce(new Response(null, { status: 500 }))
+    .mockResolvedValue({} as never);
+  jest.useFakeTimers();
+  try {
+    const { dispatch, dispatched } = setupTabOrderStore(tabs('1', '2'));
+    const done = dispatch(actions.reorderQueryEditors('2', '1'));
+    await jest.advanceTimersByTimeAsync(10000);
+    await done;
+
+    expect(put).toHaveBeenCalledTimes(4);
+    expect(dispatched.filter(({ type }) => type === ADD_TOAST)).toEqual([]);
+  } finally {
+    jest.useRealTimers();
+    put.mockRestore();
+    teardownBackendFlag();
+  }
+});
+
 test('an order save that keeps failing warns once and the next drag saves again', async () => {
   setupBackendSync();
   const put = jest
