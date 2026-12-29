@@ -1538,6 +1538,88 @@ def test_quack_get_schema_names_unquotes_schema_and_catalog(tmp_path: Path) -> N
     assert QuackEngineSpec.get_schema_names(inspector) == {"main", "my schema"}
 
 
+def test_quack_connection_form_has_quack_fields() -> None:
+    """
+    Quack offers its own connection form (host, port, token as the password,
+    database), not the DuckDB/MotherDuck one, whose `access_token` field builds
+    `duckdb:///...` URIs.
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec, QuackEngineSpec
+
+    quack_schema = QuackEngineSpec.parameters_json_schema()
+    duckdb_schema = DuckDBEngineSpec.parameters_json_schema()
+
+    assert set(quack_schema["properties"]) == {
+        "host",
+        "port",
+        "password",
+        "database",
+        "query",
+    }
+    assert "access_token" in duckdb_schema["properties"]
+
+
+def test_quack_build_sqlalchemy_uri() -> None:
+    """
+    The form's fields become a `duckdb+quack://` URI with the token in the password
+    slot, shown in full rather than masked, and the extra query options appended.
+    """
+    from superset.db_engine_specs.duckdb import QuackEngineSpec
+
+    uri = QuackEngineSpec.build_sqlalchemy_uri(
+        {
+            "host": "localhost",
+            "port": 9494,
+            "password": "secret",
+            "database": "tpch",
+            "query": {"disable_ssl": "true"},
+        }
+    )
+
+    assert uri == "duckdb+quack://:secret@localhost:9494/tpch?disable_ssl=true"
+
+
+def test_quack_get_parameters_from_uri() -> None:
+    """
+    A saved `duckdb+quack://` URI is split back into the form's fields, with the
+    token as the password and the remaining query options kept.
+    """
+    from superset.db_engine_specs.duckdb import QuackEngineSpec
+
+    parameters = QuackEngineSpec.get_parameters_from_uri(
+        "duckdb+quack://:secret@localhost:9494/tpch?disable_ssl=true"
+    )
+
+    assert parameters == {
+        "host": "localhost",
+        "port": 9494,
+        "password": "secret",
+        "database": "tpch",
+        "query": {"disable_ssl": "true"},
+    }
+
+
+def test_quack_validate_parameters_reports_missing_fields() -> None:
+    """
+    `host`, `port` and `password` are required; the others are optional.
+    """
+    from superset.db_engine_specs.duckdb import QuackEngineSpec
+
+    errors = QuackEngineSpec.validate_parameters(
+        {"parameters": {"host": "localhost", "database": "tpch"}}
+    )
+
+    assert len(errors) == 1
+    assert errors[0].extra == {"missing": ["password", "port"]}
+
+    assert (
+        QuackEngineSpec.validate_parameters(
+            {"parameters": {"host": "localhost", "port": 9494, "password": "secret"}}
+        )
+        == []
+    )
+
+
 def test_quack_get_default_catalog_asks_server_without_url_path(
     tmp_path: Path, mocker: MockerFixture
 ) -> None:

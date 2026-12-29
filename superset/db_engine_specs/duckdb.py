@@ -475,14 +475,114 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         return url, engine_kwargs
 
 
+class QuackParametersSchema(Schema):
+    """Connection form fields for a remote DuckDB Quack server."""
+
+    host = fields.String(
+        required=True, metadata={"description": __("Host name of the Quack server")}
+    )
+    port = fields.Integer(
+        required=True,
+        metadata={"description": __("Port the Quack server listens on")},
+    )
+    password = fields.String(
+        required=True,
+        allow_none=True,
+        metadata={"description": __("Token the Quack server was started with")},
+    )
+    database = fields.String(
+        required=False,
+        metadata={"description": __("Database (catalog) on the server to use")},
+    )
+    query = fields.Dict(
+        keys=fields.Str(),
+        values=fields.Raw(),
+        metadata={"description": __("Additional parameters")},
+    )
+
+
+class QuackParametersType(TypedDict, total=False):
+    host: str
+    port: int
+    password: str | None
+    database: str
+    query: dict[str, Any]
+
+
 class QuackEngineSpec(DuckDBEngineSpec):
     """
     Picks up `duckdb+quack://` URIs, which handle proxied Quack sessions to a
     remote DuckDB Quack server.
     """
 
+    parameters_schema = QuackParametersSchema()
+
+    @classmethod
+    def build_sqlalchemy_uri(  # type: ignore[override]  # pylint: disable=unused-argument
+        cls,
+        parameters: QuackParametersType,
+        encrypted_extra: dict[str, str] | None = None,
+    ) -> str:
+        """
+        Build `duckdb+quack://:{token}@{host}:{port}/{database}?{query}`.
+
+        The token goes in the password slot with an empty user name. The password is
+        rendered in full: `str(url)` would mask it as `***`.
+        """
+        return URL.create(
+            drivername="duckdb+quack",
+            username="",
+            password=parameters.get("password"),
+            host=parameters.get("host"),
+            port=parameters.get("port"),
+            database=parameters.get("database"),
+            query=parameters.get("query", {}).copy(),
+        ).render_as_string(hide_password=False)
+
+    @classmethod
+    def get_parameters_from_uri(  # type: ignore[override]  # pylint: disable=unused-argument
+        cls, uri: str, encrypted_extra: dict[str, Any] | None = None
+    ) -> QuackParametersType:
+        """
+        Split a `duckdb+quack://` URI back into the form's fields, so that editing a
+        saved connection fills the form in again.
+        """
+        url = make_url_safe(uri)
+        return {
+            "host": url.host,
+            "port": url.port,
+            "password": url.password,
+            "database": url.database,
+            "query": dict(url.query),
+        }
+
+    @classmethod
+    def validate_parameters(  # type: ignore[override]
+        cls, properties: dict[str, Any]
+    ) -> list[SupersetError]:
+        """
+        Report the required fields (`host`, `port` and `password`) still missing, for
+        progressive validation as the form is filled in.
+        """
+        parameters = properties.get("parameters", {})
+        required = {"host", "port", "password"}
+        present = {key for key in parameters if parameters.get(key, ())}
+
+        if missing := sorted(required - present):
+            return [
+                SupersetError(
+                    message=f"One or more parameters are missing: {', '.join(missing)}",
+                    error_type=SupersetErrorType.CONNECTION_MISSING_PARAMETERS_ERROR,
+                    level=ErrorLevel.WARNING,
+                    extra={"missing": missing},
+                )
+            ]
+
+        return []
+
     engine_name = "DuckDB (Quack)"
     drivers = {"quack": "DuckDB over the Quack protocol"}
+    default_driver = "quack"
 
     metadata = {
         "description": (
