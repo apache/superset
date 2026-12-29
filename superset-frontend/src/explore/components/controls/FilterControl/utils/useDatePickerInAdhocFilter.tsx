@@ -55,6 +55,7 @@ export const useDatePickerInAdhocFilter = ({
         value={timeRange}
         name="time_range"
         onChange={onTimeRangeChange}
+        timezone={datasource.effective_timezone}
         {...(timeRangeLimits && { timeRangeLimits })}
       />
     </>

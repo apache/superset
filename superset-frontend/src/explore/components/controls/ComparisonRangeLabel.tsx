@@ -66,6 +66,9 @@ export const ComparisonRangeLabel = ({
 
   const [labels, setLabels] = useState<string[]>([]);
   const [isEmptyRange, setIsEmptyRange] = useState(false);
+  const timezone = useSelector<RootState, string | undefined>(
+    state => state.explore?.datasource?.effective_timezone ?? undefined,
+  );
   const currentTimeRangeFilters = useSelector<RootState, BinaryAdhocFilter[]>(
     state =>
       state.explore.form_data.adhoc_filters.filter(
@@ -132,6 +135,8 @@ export const ComparisonRangeLabel = ({
             filter.comparator,
             filter.subject,
             ensureIsArray(nonCustomNorInheritShifts),
+            undefined,
+            timezone,
           );
         }
         // Need to compute custom or inherit shifts first and then mix with the non custom or inherit shifts
@@ -140,43 +145,47 @@ export const ComparisonRangeLabel = ({
             startDate) ||
           ensureIsArray(customOrInheritShifts).includes('inherit')
         ) {
-          return fetchTimeRange(filter.comparator, filter.subject).then(
-            async res => {
-              const dates = res?.value?.match(DEFAULT_DATE_PATTERN);
-              const [parsedStartDate, parsedEndDate] = dates ?? [];
-              if (parsedStartDate) {
-                const parsedDateDayjs = extendedDayjs(
-                  parseDttmToDate(parsedStartDate),
+          return fetchTimeRange(
+            filter.comparator,
+            filter.subject,
+            undefined,
+            undefined,
+            timezone,
+          ).then(async res => {
+            const dates = res?.value?.match(DEFAULT_DATE_PATTERN);
+            const [parsedStartDate, parsedEndDate] = dates ?? [];
+            if (parsedStartDate) {
+              const parsedDateDayjs = extendedDayjs(
+                parseDttmToDate(parsedStartDate),
+              );
+              const startDateDayjs = extendedDayjs(parseDttmToDate(startDate));
+              if (
+                startDateDayjs.isBefore(parsedDateDayjs) ||
+                startDateDayjs.isSame(parsedDateDayjs) ||
+                !startDate
+              ) {
+                const postProcessedShifts = getTimeOffset({
+                  timeRangeFilter: {
+                    ...filter,
+                    comparator: `${parsedStartDate} : ${parsedEndDate}`,
+                  },
+                  shifts: customOrInheritShifts,
+                  startDate: useStartDate,
+                  includeFutureOffsets: false, // So we don't trigger requests for future dates
+                });
+                return fetchTimeRange(
+                  filter.comparator,
+                  filter.subject,
+                  ensureIsArray(
+                    postProcessedShifts.concat(nonCustomNorInheritShifts),
+                  ),
+                  undefined,
+                  timezone,
                 );
-                const startDateDayjs = extendedDayjs(
-                  parseDttmToDate(startDate),
-                );
-                if (
-                  startDateDayjs.isBefore(parsedDateDayjs) ||
-                  startDateDayjs.isSame(parsedDateDayjs) ||
-                  !startDate
-                ) {
-                  const postProcessedShifts = getTimeOffset({
-                    timeRangeFilter: {
-                      ...filter,
-                      comparator: `${parsedStartDate} : ${parsedEndDate}`,
-                    },
-                    shifts: customOrInheritShifts,
-                    startDate: useStartDate,
-                    includeFutureOffsets: false, // So we don't trigger requests for future dates
-                  });
-                  return fetchTimeRange(
-                    filter.comparator,
-                    filter.subject,
-                    ensureIsArray(
-                      postProcessedShifts.concat(nonCustomNorInheritShifts),
-                    ),
-                  );
-                }
               }
-              return Promise.resolve({ value: '' });
-            },
-          );
+            }
+            return Promise.resolve({ value: '' });
+          });
         }
         return Promise.resolve({ value: '' });
       });
@@ -192,7 +201,7 @@ export const ComparisonRangeLabel = ({
     return () => {
       cancelled = true;
     };
-  }, [currentTimeRangeFilters, shifts, startDate]);
+  }, [currentTimeRangeFilters, shifts, startDate, timezone]);
 
   return labels.length ? (
     <>

@@ -107,6 +107,8 @@ test('renders the comparison range for an explicit time_compare shift', async ()
     temporalRangeFilter.comparator,
     temporalRangeFilter.subject,
     ['1 month ago'],
+    undefined,
+    undefined,
   );
 });
 
@@ -124,6 +126,8 @@ test.each([
       temporalRangeFilter.comparator,
       temporalRangeFilter.subject,
       [expectedShift],
+      undefined,
+      undefined,
     );
   },
 );
@@ -166,11 +170,15 @@ test('prefers time_compare over the legacy time_comparison shorthand', async () 
     temporalRangeFilter.comparator,
     temporalRangeFilter.subject,
     ['1 week ago'],
+    undefined,
+    undefined,
   );
   expect(mockedFetchTimeRange).not.toHaveBeenCalledWith(
     expect.anything(),
     expect.anything(),
     ['1 year ago'],
+    undefined,
+    undefined,
   );
 });
 
@@ -187,12 +195,17 @@ test('custom shift resolves the offset from start_date_offset to the current ran
     1,
     temporalRangeFilter.comparator,
     temporalRangeFilter.subject,
+    undefined,
+    undefined,
+    undefined,
   );
   expect(mockedFetchTimeRange).toHaveBeenNthCalledWith(
     2,
     temporalRangeFilter.comparator,
     temporalRangeFilter.subject,
     ['60 days ago'],
+    undefined,
+    undefined,
   );
 });
 
@@ -204,12 +217,17 @@ test('maps the legacy time_comparison shorthand "c" to a custom shift resolved f
     1,
     temporalRangeFilter.comparator,
     temporalRangeFilter.subject,
+    undefined,
+    undefined,
+    undefined,
   );
   expect(mockedFetchTimeRange).toHaveBeenNthCalledWith(
     2,
     temporalRangeFilter.comparator,
     temporalRangeFilter.subject,
     ['60 days ago'],
+    undefined,
+    undefined,
   );
 });
 
@@ -249,12 +267,17 @@ test('inherit shift shifts back by the length of the current range', async () =>
     1,
     temporalRangeFilter.comparator,
     temporalRangeFilter.subject,
+    undefined,
+    undefined,
+    undefined,
   );
   expect(mockedFetchTimeRange).toHaveBeenNthCalledWith(
     2,
     temporalRangeFilter.comparator,
     temporalRangeFilter.subject,
     ['30 days ago'],
+    undefined,
+    undefined,
   );
 });
 
@@ -267,6 +290,8 @@ test('legacy "r" shorthand behaves like an inherit shift', async () => {
     temporalRangeFilter.comparator,
     temporalRangeFilter.subject,
     ['30 days ago'],
+    undefined,
+    undefined,
   );
 });
 
@@ -279,6 +304,8 @@ test('inherit is combined with regular shifts in one comparison request', async 
     temporalRangeFilter.comparator,
     temporalRangeFilter.subject,
     ['30 days ago', '1 year ago'],
+    undefined,
+    undefined,
   );
 });
 

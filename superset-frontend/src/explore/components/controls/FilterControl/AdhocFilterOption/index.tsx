@@ -56,7 +56,10 @@ export default function AdhocFilterOption({
   sections,
   operators,
 }: AdhocFilterOptionProps) {
-  const { actualTimeRange, title } = useGetTimeRangeLabel(adhocFilter);
+  const { actualTimeRange, title } = useGetTimeRangeLabel(
+    adhocFilter,
+    datasource?.effective_timezone as string | null | undefined,
+  );
 
   // `partitionColumn` above is the unrelated Presto `latest_partition` feature.
   // This is the dataset's partition filter mapping, which the datasource
