@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, useEffect, useMemo, ReactElement, useCallback } from 'react';
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  ReactElement,
+  useCallback,
+} from 'react';
 
 import { t } from '@apache-superset/core/translation';
 import {
@@ -79,6 +86,7 @@ export const useResultsPane = ({
   const [responseError, setResponseError] = useState<string>('');
   const queryCount = metadata?.queryObjectCount ?? 1;
   const isQueryCountDynamic = metadata?.dynamicQueryObjectCount;
+  const latestLoadId = useRef(0);
 
   const noOpInputChange = useCallback(() => {}, []);
 
@@ -114,6 +122,14 @@ export const useResultsPane = ({
     if (errorMessage) return;
     if (!isRequest) return;
 
+    // Only the latest load may update the pane: a request can finish after the
+    // chart's data or a newer request replaced it. This is not an effect cleanup
+    // because `isRequest` also turns off when the user leaves the Results tab,
+    // and the running request is still wanted then.
+    latestLoadId.current += 1;
+    const loadId = latestLoadId.current;
+    const isSuperseded = () => loadId !== latestLoadId.current;
+
     // The chart query and the results query produce identical SQL, so reuse the
     // chart's data instead of a second request. The chart always ran with a
     // row_limit >= effectiveRowLimit, so its first `effectiveRowLimit` rows
@@ -141,6 +157,8 @@ export const useResultsPane = ({
       }) as unknown as QueryResultInterface[];
       setResultResp(mapped);
       setResponseError('');
+      // Rows requested earlier are older than the chart's data.
+      cache.delete(cappedFormData);
       if (queryForce) {
         setForceQuery?.(false);
       }
@@ -171,6 +189,7 @@ export const useResultsPane = ({
       ownState,
     })
       .then(({ json }) => {
+        if (isSuperseded()) return;
         setResultResp(ensureIsArray(json.result) as QueryResultInterface[]);
         setResponseError('');
         cache.set(cappedFormData, json.result);
@@ -180,10 +199,12 @@ export const useResultsPane = ({
       })
       .catch(response => {
         getClientErrorObject(response).then(({ error, message }) => {
+          if (isSuperseded()) return;
           setResponseError(error || message || t('Sorry, an error occurred'));
         });
       })
       .finally(() => {
+        if (isSuperseded()) return;
         setIsLoading(false);
       });
   }, [cappedFormData, isRequest, queriesResponse, effectiveRowLimit]);

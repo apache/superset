@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  act,
   screen,
   render,
   waitFor,
@@ -243,6 +244,63 @@ test('requests the rows of a server-paginated table, whose chart holds a single 
   expect(screen.getByText('Drama')).toBeVisible();
   expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
 });
+
+test.each(['finishes', 'fails'])(
+  'keeps loading when an earlier request %s before the latest one',
+  async outcome => {
+    const requests: {
+      resolve: (genre: string) => void;
+      reject: (error: Error) => void;
+    }[] = [];
+    mockedGetChartDataRequest.mockReset();
+    mockedGetChartDataRequest.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          requests.push({
+            resolve: genre =>
+              resolve({
+                json: {
+                  result: [
+                    {
+                      colnames: ['genre'],
+                      coltypes: [1],
+                      data: [{ genre }],
+                      rowcount: 1,
+                    },
+                  ],
+                },
+              }),
+            reject,
+          });
+        }),
+    );
+    const props = createResultsPaneOnDashboardProps({ sliceId: 210 });
+    const { rerender } = render(<ResultsPaneOnDashboard {...props} />, {
+      useRedux: true,
+    });
+    rerender(
+      <ResultsPaneOnDashboard
+        {...props}
+        queryFormData={{ ...props.queryFormData, row_limit: 5 }}
+      />,
+    );
+    expect(requests).toHaveLength(2);
+
+    await act(async () => {
+      if (outcome === 'finishes') requests[0].resolve('Old');
+      else requests[0].reject(new Error('Too slow'));
+      // Reading the error of a failed request takes a few more ticks.
+      await new Promise(resolve => {
+        setTimeout(resolve, 0);
+      });
+    });
+    expect(screen.getByTestId('loading-indicator')).toBeInTheDocument();
+
+    requests[1].resolve('New');
+    expect(await screen.findByText('New')).toBeVisible();
+    expect(screen.queryByText('Old')).not.toBeInTheDocument();
+  },
+);
 
 test('renders an empty (0 rows) result from reused data without an API call', async () => {
   mockedGetChartDataRequest.mockReset();

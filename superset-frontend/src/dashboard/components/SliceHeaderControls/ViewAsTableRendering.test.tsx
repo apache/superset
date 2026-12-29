@@ -443,6 +443,95 @@ test.each([
   },
 );
 
+type ResultsResponse = Awaited<ReturnType<typeof getChartDataRequest>>;
+
+test.each([
+  [
+    'finishes',
+    (resolve: (response: ResultsResponse) => void) =>
+      resolve({
+        response: new Response(),
+        json: { result: [createResult({ Dental: 111 })] },
+      }),
+  ],
+  [
+    'fails',
+    (_: unknown, reject: (error: Error) => void) =>
+      reject(new Error('Too slow')),
+  ],
+])(
+  '"View as table" keeps the refreshed data when its own earlier request %s late',
+  async (_, settle) => {
+    let settleRequest = () => {};
+    mockGetChartDataRequest.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          settleRequest = () => settle(resolve, reject);
+        }),
+    );
+    const store = createDashboardStore();
+    store.dispatch(startQuery());
+    store.dispatch(chartUpdateStopped(SLICE_ID));
+    renderWrapper(createProps(), store);
+    await openViewAsTable();
+    await waitFor(() =>
+      expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1),
+    );
+
+    act(() => {
+      store.dispatch(startQuery());
+    });
+    act(() => {
+      store.dispatch(
+        chartUpdateSucceeded([createResult({ Dental: 555 })], SLICE_ID),
+      );
+    });
+    await waitFor(() => expect(screen.getByText('555')).toBeInTheDocument());
+
+    await act(async () => {
+      settleRequest();
+      // Reading the error of a failed request takes a few more ticks.
+      await new Promise(resolve => {
+        setTimeout(resolve, 0);
+      });
+    });
+    expect(screen.getByText('555')).toBeInTheDocument();
+    expect(screen.queryByText('111')).not.toBeInTheDocument();
+    expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('"View as table" does not return to rows it requested before the chart loaded newer data', async () => {
+  mockResultsRequest({ Dental: 111 });
+  const store = createDashboardStore();
+  store.dispatch(startQuery());
+  store.dispatch(chartUpdateStopped(SLICE_ID));
+  renderWrapper(createProps(), store);
+  await openViewAsTable();
+  await waitFor(() => expect(screen.getByText('111')).toBeInTheDocument());
+
+  act(() => {
+    store.dispatch(startQuery());
+  });
+  act(() => {
+    store.dispatch(
+      chartUpdateSucceeded([createResult({ Dental: 555 })], SLICE_ID),
+    );
+  });
+  await waitFor(() => expect(screen.getByText('555')).toBeInTheDocument());
+
+  // Without usable chart data the table requests its rows again.
+  mockResultsRequest({ Dental: 777 });
+  act(() => {
+    store.dispatch(startQuery());
+  });
+  act(() => {
+    store.dispatch(chartUpdateStopped(SLICE_ID));
+  });
+  await waitFor(() => expect(screen.getByText('777')).toBeInTheDocument());
+  expect(screen.queryByText('111')).not.toBeInTheDocument();
+});
+
 test.each([
   ['skips the cache', 'fresh', false],
   ['can use the cache', 'cached', true],
