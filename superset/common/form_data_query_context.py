@@ -49,6 +49,7 @@ from superset.utils.core import (
     get_column_name,
     get_metric_name,
     remove_duplicates,
+    to_int,
 )
 
 # Keep this mapping identical to ``queryFieldAliases`` in
@@ -967,6 +968,20 @@ def _pivot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     query["columns"] = _temporalized_columns(
         form_data, _deduplicate_fields([*rows, *columns])
     )
+    # The backend only applies `series_limit` to the columns named in
+    # `series_columns`, and silently ignores the limit when there are none.
+    # Mirror the frontend Pivot buildQuery: the limit keeps the top N
+    # (post-transpose) row groups, built with the same column handling as
+    # `columns` so the labels match. Semantic views hide the control and
+    # drop a saved limit, so they are left alone.
+    if (
+        to_int(query.get("series_limit")) > 0
+        and rows
+        and not str(form_data.get("datasource") or "").endswith("__semantic_view")
+    ):
+        query["series_columns"] = _temporalized_columns(
+            form_data, _deduplicate_fields(rows)
+        )
     metric = query.get("series_limit_metric") or next(
         iter(query.get("metrics") or []), None
     )

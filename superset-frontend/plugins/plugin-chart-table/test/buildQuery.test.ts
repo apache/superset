@@ -565,6 +565,53 @@ test('sorts by the main value of a percent metric on a chart with only percent m
   expect(query.orderby).toEqual([['count', true]]);
 });
 
+test.each(['values', 'difference'])(
+  'requests time comparison on a chart with only percent metrics (comparison type %s)',
+  comparisonType => {
+    const [query] = buildQueryUncached({
+      ...basicFormData,
+      query_mode: QueryMode.Aggregate,
+      groupby: ['category'],
+      metrics: [],
+      percent_metrics: ['count'],
+      time_compare: ['1 year ago'],
+      comparison_type: comparisonType,
+      time_range: '2020-01-01 : 2021-01-01',
+    }).queries;
+
+    expect(query.time_offsets).toEqual(['1 year ago']);
+    expect(query.metrics).toEqual(['count']);
+    expect(query.post_processing).toContainEqual({
+      operation: 'contribution',
+      options: {
+        columns: ['count', 'count__1 year ago'],
+        rename_columns: ['%count', '%count__1 year ago'],
+      },
+    });
+    // Only regular metrics go through the compare operator, so there is
+    // nothing for it to compare here.
+    expect(
+      query.post_processing?.some(rule => rule?.operation === 'compare'),
+    ).toBe(false);
+  },
+);
+
+test('leaves time comparison off in raw mode, where percent metrics are not queried', () => {
+  // A raw-mode chart can keep percent metrics saved from aggregate mode.
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    query_mode: QueryMode.Raw,
+    all_columns: ['category'],
+    metrics: [],
+    percent_metrics: ['count'],
+    time_compare: ['1 year ago'],
+    comparison_type: 'values',
+    time_range: '2020-01-01 : 2021-01-01',
+  }).queries;
+
+  expect(query.time_offsets).toEqual([]);
+});
+
 test('semantic aggregate retains a paginated temporal column sort', () => {
   const [query] = buildQueryUncached(
     {
