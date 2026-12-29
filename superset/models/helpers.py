@@ -590,8 +590,7 @@ def grouped_metric_literal_column(expression: str) -> ColumnElement:
         if not rest or (rest.startswith("(") and rest.endswith(")")):
             return literal_column(expression)
         if any(marker in rest for marker in ("--", "#", "//")):
-            rest = f"{rest}
-"
+            rest = f"{rest}\n"
         return literal_column(f"{prefix} ({rest})")
     return grouped_literal_column(expression)
 
