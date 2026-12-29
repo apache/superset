@@ -1282,7 +1282,7 @@ class QueryContextProcessor:
         if result.status == QueryStatus.FAILED:
             return result
         result.df = window_totals_frame(
-            result.df, query_object.metric_names, strict=sql
+            result.df, query_object.result_metric_names, strict=sql
         )
         return result
 

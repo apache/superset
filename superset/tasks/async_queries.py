@@ -209,7 +209,7 @@ def _is_window_totals_frame(df: Any, page: "QueryObject") -> bool:
     not hold (a window that left out a non-numeric metric) is refused by the
     page's ``contribution`` step, as on the synchronous path.
     """
-    return len(df.index) == 1 and set(df.columns) <= set(page.metric_names)
+    return len(df.index) == 1 and set(df.columns) <= set(page.result_metric_names)
 
 
 def _inject_contribution_totals(

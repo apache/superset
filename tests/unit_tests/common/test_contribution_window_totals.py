@@ -226,6 +226,20 @@ def test_sql_datasource_sums_natively(app_context: None) -> None:
     assert result.df.to_dict("records") == [{"m": 130}]
 
 
+def test_sql_window_sums_a_saved_metric_with_a_label(app_context: None) -> None:
+    """The result names the metric's column by its name, not by its label."""
+    from superset.connectors.sqla.models import SqlaTable
+
+    datasource = MagicMock(spec=SqlaTable)
+    datasource.get_query_result.return_value = _result(pd.DataFrame({"m": [130]}))
+    query = _window_query(datasource)
+    datasource.verbose_map = {"m": "Total sales"}
+
+    result = _processor(datasource).get_query_result(query)
+
+    assert result.df.to_dict("records") == [{"m": 130}]
+
+
 def test_other_datasources_read_the_window_and_sum_it(app_context: None) -> None:
     datasource = MagicMock()  # not a SQL datasource: no native window sum
     datasource.get_query_result.return_value = _result(
