@@ -648,6 +648,10 @@ msgid "%s column(s)"
 msgstr ""
 
 #, python-format
+msgid "%s could not be tagged because you don’t have edit permissions to all selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -721,10 +725,6 @@ msgstr[1] ""
 
 #, python-format
 msgid "%s item(s)"
-msgstr ""
-
-#, python-format
-msgid "%s items could not be tagged because you don’t have edit permissions to all selected objects."
 msgstr ""
 
 #, python-format
@@ -816,6 +816,12 @@ msgstr[1] ""
 #, python-format
 msgid "%s saved metric(s)"
 msgstr ""
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "%s second"
@@ -1406,6 +1412,9 @@ msgstr ""
 
 #, python-format
 msgid "A password reset was requested for the %(app_name)s account \"%(username)s\"."
+msgstr ""
+
+msgid "A pivot table needs at least one metric"
 msgstr ""
 
 msgid "A polar coordinate chart where the circle is broken into wedges of equal angle, and the value represented by any wedge is illustrated by its area, rather than its radius or sweep angle. Click a wedge to expand its time period into a full pie."
@@ -2249,7 +2258,7 @@ msgstr ""
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
-msgid "Also overwrite all assets (charts, datasets and databases)"
+msgid "Also overwrite all assets (charts, datasets, databases and annotation layers). Dataset columns, metrics and annotations missing from the file are deleted."
 msgstr ""
 
 msgid "Altered"
@@ -4594,10 +4603,10 @@ msgstr ""
 msgid "Column containing ISO 3166-2 codes of region/province/department in your table."
 msgstr ""
 
-msgid "Column containing latitude data"
+msgid "Column containing latitude data, in decimal degrees"
 msgstr ""
 
-msgid "Column containing longitude data"
+msgid "Column containing longitude data, in decimal degrees"
 msgstr ""
 
 msgid "Column data types"
@@ -10155,6 +10164,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr ""
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -10737,6 +10749,9 @@ msgid "Metric name [%s] is duplicated"
 msgstr ""
 
 msgid "Metric percent change in value from `since` to `until`"
+msgstr ""
+
+msgid "Metric separator"
 msgstr ""
 
 msgid "Metric that defines the size of the bubble"
@@ -11810,9 +11825,6 @@ msgstr ""
 msgid "Off"
 msgstr ""
 
-msgid "Offline"
-msgstr ""
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr ""
 
@@ -12067,6 +12079,9 @@ msgid "Optional metric whose value sets the start of the gauge axis. Overrides M
 msgstr ""
 
 msgid "Optional name of the data column."
+msgstr ""
+
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
 msgstr ""
 
 msgid "Optional warning about use of this metric"
@@ -13032,6 +13047,9 @@ msgid "Ranking"
 msgstr ""
 
 msgid "Ratio"
+msgstr ""
+
+msgid "Ratio (%)"
 msgstr ""
 
 msgid "Raw epoch conversion does not specify the partition bucket. Use the expression that populates the partition key, including its hour or day rounding and timezone. Filters will not be mirrored."
@@ -15962,6 +15980,9 @@ msgstr ""
 msgid "Stop running (Ctrl + x)"
 msgstr ""
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr ""
 
@@ -16251,6 +16272,10 @@ msgstr ""
 msgid "Table cache timeout"
 msgstr ""
 
+#, python-brace-format
+msgid "Table chart only. Show cells as links that open in a new tab. {value} is replaced with the cell value, for example https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 msgid "Table columns"
 msgstr ""
 
@@ -16318,8 +16343,9 @@ msgstr ""
 msgid "Tag updated"
 msgstr ""
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
+msgid "Tagged %s"
 msgstr ""
 
 msgid "Tagged Object could not be deleted."
@@ -16443,6 +16469,9 @@ msgid "Text / Markdown"
 msgstr ""
 
 msgid "Text align"
+msgstr ""
+
+msgid "Text displayed between the primary and secondary metrics"
 msgstr ""
 
 msgid "Text embedded in email"
@@ -18079,6 +18108,9 @@ msgid "This chart applies cross-filters to charts whose datasets contain columns
 msgstr ""
 
 msgid "This chart can't be shown here because its database connection isn't set up for embedded dashboards. Please contact the dashboard's owner."
+msgstr ""
+
+msgid "This chart can't render because the Content Security Policy blocks the code Handlebars generates from templates. Ask your administrator about allowing 'unsafe-eval' in script-src."
 msgstr ""
 
 msgid "This chart couldn't be drawn."
@@ -20676,7 +20708,7 @@ msgid "You already had unsaved changes to this canvas, so they were reopened. Di
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
+msgid "You are adding tags to %s"
 msgstr ""
 
 msgid "You are already subscribed to this chart. Your existing report has been opened for editing."
@@ -21116,6 +21148,9 @@ msgid "ZIP file contains multiple file types"
 msgstr ""
 
 msgid "ZIP file contains no data files"
+msgstr ""
+
+msgid "ZIP file is corrupt or password-protected"
 msgstr ""
 
 msgid "Zebra striping"
@@ -22365,6 +22400,10 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
+msgstr ""
+
+#: superset/common/query_actions.py
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "⌘ + click"

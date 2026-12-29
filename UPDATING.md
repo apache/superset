@@ -24,6 +24,41 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
+  and MariaDB connections that use the `mariadbconnector` driver
+  (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
+  enforced connection arguments as the `mysqldb` and `mysqlconnector` drivers.
+  A SQLAlchemy URI with `local_infile` in its query string is rejected with
+  `Forbidden query parameter(s)`, including one that is already saved, and a
+  `local_infile` value in `connect_args` is replaced with `0`. Remove the
+  parameter from the URI to keep the connection working.
+
+- Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
+  entry for the resolved schema, even when no row-level security rule applies.
+  Affected charts are recomputed once after upgrading; subsequent requests reuse
+  the new cache entry while the schema and other cache-key inputs remain unchanged.
+
+- [47807](https://github.com/apache/superset/pull/47807): **Breaking:** JWT access and
+  refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
+  the way browser sessions do: after a password change or reset, an admin
+  ending the user's sessions, or a disable, a credential issued before that
+  moment is refused. Token issue times are in whole seconds and the sign-out
+  time is rounded up to the next second, so a token from a login in the same
+  second as the sign-out is refused too. Scripts that change a password and log
+  straight back in may need to wait one second before logging in. API keys are
+  compared by their creation time, which is stored in the server's local time,
+  so Superset processes sharing a metadata database must run with the same `TZ`.
+  External MCP bearer tokens must include a usable `iat` claim in epoch seconds
+  for users with a recorded sign-out time. A missing or invalid issue time,
+  including an `iat` more than 30 seconds ahead of the server clock, is treated
+  as unknown and refused for those users.
+
+- Amazon Redshift columns whose date format is `epoch_ms` or `epoch_us` now
+  keep their sub-second part when converted to timestamps. Previously an
+  integer column was divided by 1000 in integer arithmetic (twice for
+  `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
+  groupings, and cached results may show the old values until they expire.
+
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means
@@ -89,6 +124,14 @@ assists people when migrating to a new version.
   selection can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [48535](https://github.com/apache/superset/pull/48535): In a terminal,
+  `superset import-dashboards --overwrite-all` now asks to confirm before it
+  imports, since it also deletes dataset columns, metrics and annotations
+  missing from the file and overwrites every annotation layer in the file.
+  Pass `--yes` (`-y`) to skip the question. When stdin isn't a terminal, as in
+  most scripts and CI jobs, nothing changes: the command doesn't ask. A job that
+  runs with a pseudo-terminal (`docker exec -it`, `kubectl exec -it`, some CI
+  runners) does get the question and waits: pass `--yes` there.
 - [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
   overwrite import refused because it changes a database's connection without
   the database password, or its SSH tunnel endpoint without the tunnel
@@ -931,8 +974,9 @@ assists people when migrating to a new version.
   are removed. Clients matching error types or message prefixes should handle
   these changes.
 
-- Chart-data requests with `result_type=samples` on a semantic view return
-  HTTP 400 instead of returning rows where the provider previously allowed it.
+- **Breaking:** Chart-data requests with `result_type=samples` on a semantic
+  view return HTTP 400 instead of returning rows where the provider previously
+  allowed it.
   Semantic views do not expose raw row samples; use a dataset for raw rows.
   Unsupported `samples` and `drill_detail` requests, including per-query
   overrides, are refused before contribution totals or async task submission
@@ -1410,6 +1454,14 @@ assists people when migrating to a new version.
   row into the next bucket (with a Month grain, `2026-01-20` showed up under
   February). Existing time-series charts on Ocient will regroup, and cached
   results may show the old buckets until they expire.
+
+- YugabyteDB columns whose date format is `epoch_ms` or `epoch_us` are now
+  converted to timestamps the same way as on PostgreSQL. Previously the value
+  was integer-divided by 1000, which dropped the milliseconds and moved every
+  pre-1970 value into the next second, so `-1` ms showed up as
+  `1970-01-01 00:00:00` instead of `1969-12-31 23:59:59.999`. Existing charts
+  on such columns may regroup at fine time grains and before 1970, and cached
+  results may show the old values until they expire.
 
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
@@ -1941,6 +1993,16 @@ days shown at a time of day, often on the day before. The timezone still takes
 precedence over Hours offset. Columns that Superset reads as a date type are
 treated the same even if the database stores a time of day in them, such as
 Oracle `DATE`. `DATETIME` and `TIMESTAMP` columns are not affected.
+
+### Hours offset and date-only text columns
+
+On a text column whose `python_date_format` holds no time of day, such as
+`%Y-%m-%d` or `%d/%m/%Y`, only the whole days of a dataset's Hours offset apply
+to time range filters, as on a `DATE` column. An offset of 8 hours used to move
+such a range to the day before. Charts on these columns can return different rows
+if the dataset has an Hours offset that isn't a multiple of 24. Databases that
+compare text with a full timestamp, such as SQLite, are not affected, and neither
+are formats with a time of day.
 
 ### Table and AG Grid server pagination for semantic views
 
@@ -3579,8 +3641,28 @@ longer has an "Advanced" section.
 
 Any saved charts with these fields set will simply ignore them going forward and fall back
 to deck.gl's built-in field-based tooltips (`tooltip_contents`/`tooltip_template`) and
-native click/cross-filter behavior. No migration is required; the fields are dropped
-silently on next save.
+native click/cross-filter behavior. For the tooltip and click fields, no migration is
+required. The fields are dropped silently on next save.
+
+`js_data_mutator` is different: it changed the data a layer plotted, not just how it was
+presented. A chart that used it still renders after the upgrade, but with the
+untransformed query results, so it can show different points or values without any
+error. To list those charts, run this against the metadata database before upgrading, or
+at least before anyone re-saves them (re-saving drops the field):
+
+```sql
+SELECT id, slice_name, viz_type
+FROM slices
+WHERE params LIKE '%"js_data_mutator":%'
+  AND params NOT LIKE '%"js_data_mutator":""%'
+  AND params NOT LIKE '%"js_data_mutator": ""%'
+  AND params NOT LIKE '%"js_data_mutator":null%'
+  AND params NOT LIKE '%"js_data_mutator": null%';
+```
+
+Transforms such as grouping or keeping the latest row per key can usually move into a
+virtual dataset, for example with `ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ... DESC)`
+filtered to the first row.
 
 ### Owners, dashboard roles, and RLS roles replaced by Subjects
 
@@ -3850,7 +3932,7 @@ The thumbnail endpoint redirects to the current digest URL regardless of whether
 
 Re-importing an existing dashboard previously overwrote only the dashboard itself; its related charts, datasets, and databases were never updated (the importer hardcoded `overwrite=False` for them). They can now be overwritten as part of the import.
 
-A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, and the CLI `superset import-dashboards` and the `ImportDashboardsCommand` likewise default `overwrite_all` to `false`.
+A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, the CLI `superset import-dashboards` turns it on with `--overwrite-all`, and `ImportDashboardsCommand` likewise defaults `overwrite_all` to `false`. With it on, dataset columns and metrics that exist on the target but not in the file are deleted, and every annotation layer in the file is overwritten, with its annotations that aren't in the file deleted.
 
 ### Tagging fix for `create_all`-bootstrapped schemas
 
@@ -4123,7 +4205,7 @@ The migration is transactional (all-or-nothing) and idempotent — it can be saf
 
 **Flag-toggle caveat:** the soft-delete visibility filter is evaluated per query while the flag is on. If datasets are soft-deleted during a flag-on window and the flag is later turned **off**, those rows reappear as live datasets in all lists, lookups, and relationship loads (including charts that reference them). The `POST /<uuid>/restore` endpoint and the `dataset_deleted_state` list filter remain functional regardless of the flag, deliberately, so rows soft-deleted during a flag-on window stay discoverable and restorable after a rollback of the flag.
 
-**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; the chart list's text search (`chart_all_text`) never matching a chart by the name of an archived semantic view (so after turning the flag off, an archived view reappears in lists but searching charts by its name does not find them); and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
+**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; the chart list's text search (`chart_all_text`) never matching a chart by the name of a soft-deleted dataset or an archived semantic view (so after turning the flag off, such a dataset or view is queryable again, but searching charts by its name still does not find them); and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
 
 With the flag enabled: `DELETE /api/v1/dataset/<id>` no longer hard-deletes the dataset (the bulk-delete endpoint behaves the same way). The row is marked with a `deleted_at` timestamp and hidden from all list, detail, and lookup endpoints. Datasets in this state are excluded from default queries and from relationship loads (e.g. `database.tables`).
 
