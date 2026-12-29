@@ -353,6 +353,64 @@ def test_timeseries_row_contribution_leaves_out_tooltip_only_metrics(
     assert contribution["options"].get("columns") == expected_columns
 
 
+@pytest.mark.parametrize(
+    ("metrics", "tooltip_metrics"),
+    [(["revenue"], ["1 year ago"]), (["1 year ago"], [])],
+    ids=["tooltip-metric", "plotted-metric"],
+)
+@pytest.mark.parametrize(
+    "comparison_type", ["values", "difference", "percentage", "ratio"]
+)
+def test_timeseries_skips_rename_to_an_existing_metric_label(
+    comparison_type: str, metrics: list[str], tooltip_metrics: list[str]
+) -> None:
+    """A metric labeled like a time offset doesn't cause a duplicate rename."""
+    form_data = {
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "metrics": metrics,
+        "tooltip_metrics": tooltip_metrics,
+        "comparison_type": comparison_type,
+        "time_compare": ["1 year ago"],
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE)["queries"][0]
+
+    operations = [operation["operation"] for operation in query["post_processing"]]
+    assert "pivot" in operations
+    assert "rename" not in operations
+
+
+@pytest.mark.parametrize(
+    ("saved_viz_type", "viz_type"),
+    [
+        ({"viz_type": "mixed_timeseries"}, None),
+        ({}, "mixed_timeseries"),
+    ],
+    ids=["in-form-data", "passed-separately"],
+)
+def test_mixed_timeseries_ignores_tooltip_metrics(
+    saved_viz_type: dict[str, str], viz_type: str | None
+) -> None:
+    """Neither mixed query uses a leftover tooltip setting, as in the frontend."""
+    form_data = {
+        **saved_viz_type,
+        "x_axis": "ds",
+        "metrics": ["revenue"],
+        "metrics_b": ["cost"],
+        "tooltip_metrics": ["orders"],
+    }
+
+    queries = build_query_context_from_form_data(form_data, DATASOURCE, viz_type)[
+        "queries"
+    ]
+
+    assert [query["metrics"] for query in queries] == [["revenue"], ["cost"]]
+    assert [
+        list(query["post_processing"][0]["options"]["aggregates"]) for query in queries
+    ] == [["revenue"], ["cost"]]
+
+
 def test_build_context_sets_granularity_for_time_filtering() -> None:
     # Without a `granularity`, the `time_range` is inert downstream, so a legacy
     # chart with granularity_sqla + time_range would export its full history.
