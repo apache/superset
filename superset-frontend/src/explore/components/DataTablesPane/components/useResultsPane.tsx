@@ -114,6 +114,12 @@ export const useResultsPane = ({
   const latestLoadId = useRef(0);
   const isForcedQuery = useRef(queryForce);
   const limitsSinceFreshData = useRef<Set<number>>();
+  // The request for the rows that has not answered yet
+  const runningLoad = useRef<{
+    id: number;
+    formData: typeof queryFormData;
+    isForced: boolean;
+  } | null>(null);
   const lastChartData = useRef<Pick<
     ResultsPaneProps,
     'queriesResponse' | 'ownState'
@@ -160,8 +166,13 @@ export const useResultsPane = ({
   useEffect(() => {
     const previous = lastChartData.current;
     lastChartData.current = { queriesResponse, ownState };
+    // A forced page turn asks for the rows again, unless a forced request for
+    // them is still running: its answer is as new as a second one would be.
+    const isRenewing =
+      runningLoad.current?.id === latestLoadId.current &&
+      runningLoad.current.isForced;
     if (
-      !isForcedQuery.current &&
+      (!isForcedQuery.current || isRenewing) &&
       previous?.queriesResponse &&
       isPageTurn(previous.ownState, ownState)
     ) {
@@ -192,6 +203,15 @@ export const useResultsPane = ({
     // it's an invalid formData when gets a errorMessage
     if (errorMessage) return;
     if (!isRequest) return;
+
+    // The rows are already on their way. The chart only turned a page, or the
+    // user came back to this tab, so a second request would bring the same.
+    if (
+      runningLoad.current?.id === latestLoadId.current &&
+      runningLoad.current.formData === cappedFormData
+    ) {
+      return;
+    }
 
     // Only the latest load may update the pane: a request can finish after the
     // chart's data or a newer request replaced it. This is not an effect cleanup
@@ -250,10 +270,16 @@ export const useResultsPane = ({
 
     // Fallback: fetch from API (legacy charts without queriesResponse)
     const limits = limitsSinceFreshData.current;
+    const force = !!limits && !limits.has(effectiveRowLimit);
+    runningLoad.current = {
+      id: loadId,
+      formData: cappedFormData,
+      isForced: force,
+    };
     setIsLoading(true);
     getChartDataRequest({
       formData: cappedFormData,
-      force: !!limits && !limits.has(effectiveRowLimit),
+      force,
       resultFormat: 'json',
       resultType: 'results',
       ownState,
@@ -275,6 +301,7 @@ export const useResultsPane = ({
         });
       })
       .finally(() => {
+        if (runningLoad.current?.id === loadId) runningLoad.current = null;
         if (isSuperseded()) return;
         setIsLoading(false);
       });

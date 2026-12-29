@@ -581,6 +581,49 @@ test('a second Force refresh renews the results while the first one still reques
   ).toEqual([true, true, true]);
 });
 
+test.each<[string, number, boolean]>([
+  ['a sorted table', 223, false],
+  ['a Force refresh', 224, true],
+])(
+  'turning a page keeps the running request for the results of %s',
+  async (_, sliceId, isForced) => {
+    const { startForceRefresh, startQuery, finishQuery } =
+      await setupServerPaginatedTable(sliceId);
+    const sortBy = [{ key: 'genre', desc: true }];
+    let finishRequest: (response: unknown) => void = () => {};
+    mockedGetChartDataRequest.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishRequest = resolve;
+        }),
+    );
+    if (isForced) await startForceRefresh();
+    else await startQuery({ sortBy });
+    await finishQuery();
+    expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
+
+    await startQuery({ ...(isForced ? {} : { sortBy }), currentPage: 1 });
+    await finishQuery();
+    expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
+
+    await act(async () =>
+      finishRequest({
+        json: {
+          result: [
+            {
+              colnames: ['genre'],
+              coltypes: [1],
+              data: [{ genre: 'Renewed' }],
+            },
+          ],
+        },
+      }),
+    );
+    expect(await screen.findByText('Renewed')).toBeInTheDocument();
+    expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
+  },
+);
+
 test('renders an empty (0 rows) result from reused data without an API call', async () => {
   mockedGetChartDataRequest.mockReset();
   const props = createResultsPaneOnDashboardProps({
