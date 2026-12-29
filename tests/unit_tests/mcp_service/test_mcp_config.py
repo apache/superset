@@ -123,8 +123,7 @@ def test_get_default_instructions_allow_version_authors_only_for_history() -> No
     assert (
         "you may show the author name and time that "
         "list_chart_versions/list_dashboard_versions/list_dataset_versions return "
-        "for each version, "
-        + _VERSION_AUTHOR_LIMITS
+        "for each version, " + _VERSION_AUTHOR_LIMITS
     ) in flat
     # The general rule and the dashboard-owners exception stay intact.
     assert "Do NOT disclose dashboard access lists" in flat

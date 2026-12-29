@@ -47,7 +47,8 @@ async def list_dataset_versions(
     version history is enabled. Pass a version's ``version_uuid`` to
     restore_dataset_version. A restore replaces the whole dataset,
     including its columns and metrics, so restoring a version's
-    ``previous_version_uuid`` discards that version and every later one;
+    ``previous_version_uuid`` undoes the changes from that version and
+    every later one, while keeping all saved versions in the history;
     to undo only the latest save, use the ``is_current`` version's
     ``previous_version_uuid``. A null ``changed_by`` is a system change.
 
