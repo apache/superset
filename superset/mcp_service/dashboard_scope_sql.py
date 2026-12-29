@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable, TableColumn
     from superset.models.core import Database
     from superset.sql.parse import SQLScript, SQLStatement, Table
+    from superset.utils.core import GenericDataType
 
 # Jinja markers. Templated SQL is rendered after this rewrite, so its final
 # table references and predicates are unknown here; refuse rather than guess.
@@ -422,7 +423,7 @@ def _filter_clause(
             value,
             column.column_name,
             db_engine_spec,
-            bind_numbers=target_type == GenericDataType.NUMERIC or column_spec is None,
+            column_type=target_type if column_spec else None,
         )
     if op in (FilterOperator.IS_NULL, FilterOperator.IS_NOT_NULL):
         return db_engine_spec.handle_null_filter(sqla_col, op)
@@ -456,14 +457,14 @@ def _in_list_clause(
     name: str,
     db_engine_spec: Any,
     *,
-    bind_numbers: bool,
+    column_type: GenericDataType | None,
 ) -> Any:
     """IN / NOT IN with the dataset path's NULL handling (``IN (x, NULL)``
     matches NULL rows; ``NOT IN (x)`` without NULL keeps NULL rows)."""
     import sqlalchemy as sa
 
     from superset.connectors.sqla.partition_mapping import bind_mixed_numbers
-    from superset.utils.core import FilterOperator
+    from superset.utils.core import FilterOperator, GenericDataType
 
     values = list(value) if isinstance(value, (list, tuple)) else [value]
     if not values:
@@ -472,7 +473,10 @@ def _in_list_clause(
             _SQL_GUIDANCE,
         )
     non_null = [item for item in values if item is not None]
-    if bind_numbers:
+    if column_type == GenericDataType.NUMERIC:
+        # An all-boolean list skips mixed binding but still needs numeric 0/1.
+        non_null = [int(v) if isinstance(v, bool) else v for v in non_null]
+    if column_type in (GenericDataType.NUMERIC, None):
         non_null = bind_mixed_numbers(non_null)
     is_not_in = op == FilterOperator.NOT_IN
     if not non_null:
