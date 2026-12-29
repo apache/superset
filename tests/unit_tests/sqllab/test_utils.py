@@ -566,3 +566,37 @@ def test_get_export_sql_requires_rerun_when_mutation_mode_changed(
 
     with pytest.raises(SupersetErrorException):
         get_export_sql(query)
+
+
+def test_get_export_sql_skips_mode_check_when_not_replaying(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """Choosing the SQL without replaying it does not refuse a changed mode."""
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": True})
+    query = mocker.MagicMock()
+    query.select_sql = None
+    query.executed_sql = "SELECT 1"
+    query.database.db_engine_spec.engine = "postgresql"
+    query.extra = {
+        "executed_script": "SET x = 1\n;\nSELECT 1",
+        "executed_script_mutate_after_split": False,
+    }
+
+    assert get_export_sql(query, check_mode=False) == "SET x = 1\n;\nSELECT 1"
+
+
+def test_get_export_sql_falls_back_when_changed_mode_script_is_not_read_only(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """A script that would not be replayed anyway does not trip the mode check."""
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": True})
+    query = mocker.MagicMock()
+    query.select_sql = None
+    query.executed_sql = "SELECT 1"
+    query.database.db_engine_spec.engine = "postgresql"
+    query.extra = {
+        "executed_script": "DELETE FROM t;\nSELECT 1",
+        "executed_script_mutate_after_split": False,
+    }
+
+    assert get_export_sql(query) == "SELECT 1"

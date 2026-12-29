@@ -125,7 +125,7 @@ class StreamingSqlResultExportCommand(BaseStreamingCSVExportCommand):
     def run(self) -> Callable[[], Iterator[str]]:
         """Stream single reads; buffer stored scripts and scripts unsafe to rerun."""
         query = self._query_for_export()
-        sql = get_export_sql(query)
+        sql = get_export_sql(query, check_mode=False)
         is_stored_script = sql == query.extra.get(QUERY_EXECUTED_SCRIPT_KEY)
         if is_stored_script or not is_export_sql_read_only(
             sql, query.database.db_engine_spec.engine

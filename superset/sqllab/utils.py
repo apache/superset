@@ -171,34 +171,38 @@ def validate_export_sql(sql: str, engine: str) -> None:
         )
 
 
-def get_export_sql(query: Query) -> str:
-    """Return the SQL an export reruns, preferring a stored read-only script."""
+def get_export_sql(query: Query, *, check_mode: bool = True) -> str:
+    """Return the SQL an export reruns, preferring a stored read-only script.
+
+    A stored script is refused when it was stored for the other
+    ``MUTATE_AFTER_SPLIT`` mode, because replaying it would apply the mutator
+    twice or not at all. Pass ``check_mode=False`` to only pick the SQL, for
+    callers that do not replay it themselves.
+    """
     if query.select_sql:
         return query.select_sql
     script = query.extra.get(QUERY_EXECUTED_SCRIPT_KEY)
-    stored_mode = query.extra.get(QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY)
-    if (
-        isinstance(script, str)
-        and isinstance(stored_mode, bool)
-        and stored_mode != bool(app.config["MUTATE_AFTER_SPLIT"])
-    ):
-        # The script was stored for the other mutation mode, so replaying it
-        # would apply the mutator twice or not at all.
-        raise SupersetErrorException(
-            SupersetError(
-                message=__(
-                    "The MUTATE_AFTER_SPLIT setting changed after this query ran, "
-                    "so its export cannot be replayed faithfully. Run the query "
-                    "again, then export."
-                ),
-                error_type=SupersetErrorType.RESULTS_BACKEND_ERROR,
-                level=ErrorLevel.ERROR,
-            ),
-            status=400,
-        )
     if isinstance(script, str) and is_export_sql_read_only(
         script, query.database.db_engine_spec.engine
     ):
+        stored_mode = query.extra.get(QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY)
+        if (
+            check_mode
+            and isinstance(stored_mode, bool)
+            and stored_mode != bool(app.config["MUTATE_AFTER_SPLIT"])
+        ):
+            raise SupersetErrorException(
+                SupersetError(
+                    message=__(
+                        "The MUTATE_AFTER_SPLIT setting changed after this query "
+                        "ran, so its export cannot be replayed faithfully. Run the "
+                        "query again, then export."
+                    ),
+                    error_type=SupersetErrorType.RESULTS_BACKEND_ERROR,
+                    level=ErrorLevel.ERROR,
+                ),
+                status=400,
+            )
         return script
     return query.executed_sql
 

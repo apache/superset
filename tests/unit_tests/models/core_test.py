@@ -2925,6 +2925,8 @@ def test_get_df_waits_for_each_statement_before_submitting_the_next(
     """A failed setup statement stops the script before the SELECT is submitted."""
     database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
     cursor = mocker.MagicMock()
+    # Async engines report no description while setup is still pending.
+    cursor.description = None
     conn = mocker.MagicMock()
     conn.cursor.return_value = cursor
     get_raw_connection = mocker.patch.object(database, "get_raw_connection")
