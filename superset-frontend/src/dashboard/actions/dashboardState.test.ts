@@ -526,6 +526,43 @@ test('omits viewers on overwrite when not provided', async () => {
   }
 });
 
+test('omits tags on overwrite when tagging is turned off', async () => {
+  disableConfirmDashboardDiff();
+  try {
+    const { getState, dispatch } = setup();
+    saveDashboardRequest(
+      { ...newDashboardData, tags: [{ id: 5 }] },
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+    const body = JSON.parse(putStub.mock.calls[0][0].body);
+    // any array, even an empty one, replaces the stored custom tags
+    expect(body).not.toHaveProperty('tags');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('sends an empty tags array on overwrite to clear tags', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    (feature: string) => feature === 'TAGGING_SYSTEM',
+  );
+  try {
+    const { getState, dispatch } = setup();
+    saveDashboardRequest(
+      { ...newDashboardData, tags: [] },
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+    const body = JSON.parse(putStub.mock.calls[0][0].body);
+    expect(body.tags).toEqual([]);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
 // An unexpected failure used to reach the overwrite-confirm handler,
 // which reported it as "Please confirm the overwrite values." even with
 // the feature flag off, hiding the real error.
