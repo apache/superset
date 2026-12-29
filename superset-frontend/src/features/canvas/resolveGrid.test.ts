@@ -33,6 +33,7 @@ import {
   type GridTree,
 } from './resolveGrid';
 import type { GridPlacement, SpanConstraints } from './types';
+import { horizontalBarRows } from './FilterBarRenderer';
 
 /**
  * These cases are generated from the server's `resolve_grid`, the authority
@@ -47,6 +48,8 @@ interface Case {
   name: string;
   columns: number;
   layouts: GridLayout[];
+  /** Each child's row span before a container grew, where one did. */
+  grownFrom?: (number | null)[];
   expected: GridPlacement[];
 }
 
@@ -97,9 +100,9 @@ test('the shared cases are present, so this file cannot pass vacuously', () => {
 test.each(cases.map(c => [c.name, c] as const))(
   'matches the server: %s',
   (_name, testCase) => {
-    expect(resolveGrid(testCase.layouts, testCase.columns)).toEqual(
-      testCase.expected,
-    );
+    expect(
+      resolveGrid(testCase.layouts, testCase.columns, testCase.grownFrom),
+    ).toEqual(testCase.expected);
   },
 );
 
@@ -527,6 +530,44 @@ test('a group grown by its contents pushes what is below it down', () => {
   expect(placements?.below.row).toBe(9);
 });
 
+test('a narrower group grown into a widget pushes it down, not across', () => {
+  // Room beside the group, which a drop there would slide into; growth is
+  // not a drop, so the widget stays under the group, as on the server.
+  const tree: GridTree = {
+    childOrder: { root: ['g', 'below'], g: ['c'] },
+    columns: { g: 12 },
+    chromeRows: { g: 1 },
+  };
+  const layouts: Record<string, GridLayout> = {
+    g: { col: 1, row: 1, colSpan: 16, rowSpan: 2 },
+    below: { col: 1, row: 3, colSpan: 8, rowSpan: 2 },
+    c: { col: 1, row: 1, colSpan: 12, rowSpan: 6 },
+  };
+
+  const placements = fitPlacements(tree, layouts, 'root', 24);
+
+  expect(placements?.g.rowSpan).toBe(7);
+  expect(placements?.below).toEqual({ col: 1, row: 8, colSpan: 8, rowSpan: 2 });
+});
+
+test("a container on shorter rows grows by its parent's rows", () => {
+  // A horizontal filter bar: two lines of filters are four of its rows but
+  // three of the canvas's, which is all it grows to.
+  const tree: GridTree = {
+    childOrder: { root: ['bar'], bar: ['a', 'b'] },
+    columns: { bar: 24 },
+    chromeRows: {},
+    contentRows: { bar: rows => horizontalBarRows(rows, 16, 40) },
+  };
+  const layouts: Record<string, GridLayout> = {
+    bar: { col: 1, row: 1, colSpan: 24, rowSpan: 2 },
+    a: { col: 1, row: 1, colSpan: 6, rowSpan: 2 },
+    b: { col: 1, row: 3, colSpan: 6, rowSpan: 2 },
+  };
+
+  expect(fitContainers(tree, layouts, 'root')?.bar.rowSpan).toBe(3);
+});
+
 test('a container inside a container is settled before the one holding it', () => {
   // Deepest first, so the outer group is measured against the inner one's
   // grown height rather than its stored one.
@@ -713,18 +754,20 @@ test('a widget dropped on top of one in the row keeps its own height', () => {
   ).toBe(6);
 });
 
-test('a widget under a container grown taller goes down, not across', () => {
-  // The filter bar made one row taller reaches into the widget under it.
-  // There is room to the bar's right, but sliding the widget there sent it
-  // from column 1 to column 17; it belongs under the bar.
-  const [bar, notes] = resolveGrid(
-    [
-      { col: 1, row: 1, colSpan: 16, rowSpan: 3 },
+test.each([3, 4, 8])(
+  'a widget under a container grown to %i rows goes down, not across',
+  grownTo => {
+    // The filter bar grown over the widget under it. There is room to the
+    // bar's right, but sliding the widget there sent it from column 1 to
+    // column 17; it belongs under the bar, however far the bar grew.
+    const layouts = [
+      { col: 1, row: 1, colSpan: 16, rowSpan: grownTo },
       { col: 1, row: 3, colSpan: 8, rowSpan: 2 },
-    ],
-    24,
-  );
+    ];
+    const [, notes] = resolveGrid(layouts, 24, [2, null]);
 
-  expect(bar).toEqual({ col: 1, row: 1, colSpan: 16, rowSpan: 3 });
-  expect(notes).toEqual({ col: 1, row: 4, colSpan: 8, rowSpan: 2 });
-});
+    expect(notes).toEqual({ col: 1, row: 1 + grownTo, colSpan: 8, rowSpan: 2 });
+    // Dropped there instead, the same overlap is beside the bar.
+    expect(resolveGrid(layouts, 24)[1].col).toBe(17);
+  },
+);
