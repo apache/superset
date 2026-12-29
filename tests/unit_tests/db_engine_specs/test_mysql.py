@@ -173,6 +173,9 @@ def test_convert_dttm(
         ("mysql+mysqlconnector://user:password@host/db1?allow_local_infile=0", True),
         ("mysql://user:password@host/db1", False),
         ("mysql+mysqlconnector://user:password@host/db1", False),
+        ("mysql+mariadbconnector://user:password@host/db1?local_infile=1", True),
+        ("mysql+mariadbconnector://user:password@host/db1?local_infile=0", True),
+        ("mysql+mariadbconnector://user:password@host/db1", False),
     ],
 )
 def test_validate_database_uri(sqlalchemy_uri: str, error: bool) -> None:
@@ -227,6 +230,31 @@ def test_validate_database_uri(sqlalchemy_uri: str, error: bool) -> None:
             {"allow_local_infile": 1, "param1": "some_value"},
             {"allow_local_infile": 0, "param1": "some_value"},
         ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": 1},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": True},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": 0},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"param1": "some_value"},
+            {"local_infile": 0, "param1": "some_value"},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": 1, "param1": "some_value"},
+            {"local_infile": 0, "param1": "some_value"},
+        ),
     ],
 )
 def test_adjust_engine_params(
@@ -239,6 +267,30 @@ def test_adjust_engine_params(
         url, connect_args
     )
     assert returned_connect_args == returns
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_uri",
+    [
+        "mysql+mariadbconnector://user:password@host/db1",
+        "mariadb+mariadbconnector://user:password@host/db1",
+    ],
+)
+def test_mariadbconnector_enforced_connect_args(sqlalchemy_uri: str) -> None:
+    """
+    The MariaDB spec applies the same connect args for the mariadbconnector driver.
+    """
+    from superset.db_engine_specs.mariadb import MariaDBEngineSpec
+
+    url = make_url(sqlalchemy_uri)
+    with pytest.raises(ValueError):  # noqa: PT011
+        MariaDBEngineSpec.validate_database_uri(
+            url.update_query_dict({"local_infile": "1"})
+        )
+    MariaDBEngineSpec.validate_database_uri(url)
+
+    _, connect_args = MariaDBEngineSpec.adjust_engine_params(url, {"local_infile": 1})
+    assert connect_args == {"local_infile": 0}
 
 
 @patch("sqlalchemy.engine.Engine.connect")

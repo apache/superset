@@ -73,6 +73,7 @@ import { MenuKeys, RootState } from 'src/dashboard/types';
 import DrillDetailModal from 'src/components/Chart/DrillDetail/DrillDetailModal';
 import { openInNewTab } from 'src/utils/navigationUtils';
 import { usePermissions } from 'src/hooks/usePermissions';
+import { MenuItemTooltip } from 'src/components/Chart/DisabledMenuItemTooltip';
 import { useDatasetDrillInfo } from 'src/hooks/apiResources/datasets';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import { useCrossFiltersScopingModal } from '../nativeFilters/FilterBar/CrossFilters/ScopingModal/useCrossFiltersScopingModal';
@@ -257,8 +258,21 @@ const SliceHeaderControls = (
       .get(props.slice.viz_type)
       ?.behaviors?.includes(Behavior.InteractiveChart);
   const canExplore = props.supersetCanExplore;
-  const { canDrillToDetail, canGetDrillInfo, canViewQuery, canViewTable } =
-    usePermissions();
+  const {
+    canDrillToDetail,
+    canGetDrillInfo,
+    canViewQuery,
+    canViewTable,
+    canExportImage: canExportImageGranular,
+  } = usePermissions();
+  // Data exports (CSV, Excel) follow `supersetCanDownload`. With
+  // GRANULAR_EXPORT_CONTROLS on, screenshot and PDF exports follow
+  // `can_export_image` instead. Without the flag one permission covers both,
+  // so they keep following `supersetCanDownload`.
+  const canExportData = !!props.supersetCanDownload;
+  const canExportImage = isFeatureEnabled(FeatureFlag.GranularExportControls)
+    ? canExportImageGranular
+    : canExportData;
 
   const canViewResultsTable = canExplore || canViewTable;
 
@@ -744,7 +758,7 @@ const SliceHeaderControls = (
               dataSize={20}
               isRequest
               isVisible
-              canDownload={!!props.supersetCanDownload}
+              canDownload={canExportData}
             />
           }
         />
@@ -786,26 +800,43 @@ const SliceHeaderControls = (
     newMenuItems.push(shareMenuItems);
   }
 
-  if (props.supersetCanDownload) {
+  const showDataExports = canExportData && !isImageOnlyExport;
+  const imageExportLabel = (text: string) =>
+    canExportImage ? (
+      text
+    ) : (
+      <span>
+        {text}
+        <MenuItemTooltip
+          title={t("You don't have permission to export images")}
+        />
+      </span>
+    );
+
+  if (canExportData || canExportImage) {
     newMenuItems.push({
       type: 'submenu',
       key: MenuKeys.Download,
       label: t('Download'),
       children: [
-        {
-          key: 'download_filename',
-          label: (
-            <DownloadFilenameInput
-              onChange={filename => {
-                downloadFilenameRef.current = filename;
-              }}
-            />
-          ),
-          style: { height: 'auto', lineHeight: 'initial' },
-        },
-        ...(isImageOnlyExport
-          ? []
-          : [
+        // The filename only applies to exports the viewer can run.
+        ...(showDataExports || canExportImage
+          ? [
+              {
+                key: 'download_filename',
+                label: (
+                  <DownloadFilenameInput
+                    onChange={filename => {
+                      downloadFilenameRef.current = filename;
+                    }}
+                  />
+                ),
+                style: { height: 'auto', lineHeight: 'initial' },
+              },
+            ]
+          : []),
+        ...(showDataExports
+          ? [
               {
                 key: MenuKeys.ExportCsv,
                 label: t('Export to .CSV'),
@@ -813,8 +844,9 @@ const SliceHeaderControls = (
                   <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
                 ),
               },
-            ]),
-        ...(isPivotTable
+            ]
+          : []),
+        ...(canExportData && isPivotTable
           ? [
               {
                 key: MenuKeys.ExportPivotCsv,
@@ -832,9 +864,8 @@ const SliceHeaderControls = (
               },
             ]
           : []),
-        ...(isImageOnlyExport
-          ? []
-          : [
+        ...(showDataExports
+          ? [
               {
                 key: MenuKeys.ExportXlsx,
                 label: t('Export to Excel'),
@@ -842,9 +873,10 @@ const SliceHeaderControls = (
                   <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
                 ),
               },
-            ]),
+            ]
+          : []),
         ...(isFeatureEnabled(FeatureFlag.AllowFullCsvExport) &&
-        props.supersetCanDownload &&
+        canExportData &&
         isTable
           ? [
               {
@@ -865,7 +897,8 @@ const SliceHeaderControls = (
           : []),
         {
           key: MenuKeys.DownloadAsImage,
-          label: t('Export screenshot (jpeg)'),
+          label: imageExportLabel(t('Export screenshot (jpeg)')),
+          disabled: !canExportImage,
           icon: (
             <Icons.FileImageOutlined css={dropdownIconsStyles} aria-hidden />
           ),
@@ -873,7 +906,8 @@ const SliceHeaderControls = (
         {
           type: 'submenu',
           key: 'download_as_png_submenu',
-          label: t('Export screenshot (png)'),
+          label: imageExportLabel(t('Export screenshot (png)')),
+          disabled: !canExportImage,
           icon: (
             <Icons.FileImageOutlined css={dropdownIconsStyles} aria-hidden />
           ),
@@ -893,7 +927,8 @@ const SliceHeaderControls = (
           : [
               {
                 key: MenuKeys.DownloadAsPdf,
-                label: t('Export as PDF'),
+                label: imageExportLabel(t('Export as PDF')),
+                disabled: !canExportImage,
                 icon: (
                   <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
                 ),
