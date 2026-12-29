@@ -87,6 +87,7 @@ from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_message
 from superset.mcp_service.utils.response_utils import format_data_columns
 from superset.mcp_service.utils.tool_errors import (
+    invalid_input_detail,
     log_tool_exception,
     raised_by_host_validation,
     tool_error_message,
@@ -99,7 +100,6 @@ from superset.time_range_limits.policy import (
 from superset.time_range_limits.telemetry import limit_path
 from superset.utils.core import apply_max_row_limit
 from superset.utils.date_parser import is_no_time_range
-from superset.utils.error_sanitization import sanitize_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -289,17 +289,6 @@ async def _query_dataset(  # noqa: C901
     1. list_datasets -> find a dataset
     2. get_dataset_info -> discover available columns and metrics
     3. query_dataset -> query using metric names and column names
-
-    Example:
-    ```json
-    {
-        "dataset_id": 123,
-        "metrics": ["count", "avg_revenue"],
-        "columns": ["product_category"],
-        "time_range": "Last 7 days",
-        "row_limit": 100
-    }
-    ```
     """
     await ctx.info(
         "Starting dataset query: dataset_id=%s, metrics=%s, columns=%s, "
@@ -914,9 +903,9 @@ def _time_range_error(
 
     Embedded guests get the generic message.
     """
-    detail: str = sanitize_error_message(str(exc.normalized_messages()))
     return DatasetError.create(
-        error=f"Invalid request: {detail}", error_type="ValidationError"
+        error=f"Invalid request: {invalid_input_detail(exc)}",
+        error_type="ValidationError",
     )
 
 
@@ -1015,15 +1004,17 @@ async def query_dataset(
     2. get_dataset_info -> discover available columns and metrics
     3. query_dataset -> query using metric names and column names
 
-    Example:
+    For an inclusive numeric range, use two filters on the same column.
     ```json
-    {
+    {"request": {
         "dataset_id": 123,
-        "metrics": ["count", "avg_revenue"],
+        "metrics": ["count"],
         "columns": ["product_category"],
-        "time_range": "Last 7 days",
-        "row_limit": 100
-    }
+        "filters": [
+            {"col": "amount", "op": ">=", "val": 10},
+            {"col": "amount", "op": "<=", "val": 20}
+        ]
+    }}
     ```
     """
     return await _finalized_query_dataset(request, ctx)

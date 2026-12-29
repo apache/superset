@@ -28,6 +28,7 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.utils.date_parser import (
+    DateArithmeticOutOfRangeError,
     DateRangeMigration,
     datetime_eval,
     get_past_or_future,
@@ -38,6 +39,7 @@ from superset.utils.date_parser import (
     parse_human_datetime,
     parse_human_timedelta,
     parse_past_timedelta,
+    reference_now,
     TimeDeltaAmbiguousError,
 )
 from tests.unit_tests.conftest import with_feature_flags
@@ -320,6 +322,18 @@ def test_get_since_until() -> None:
 
     with pytest.raises(ValueError):  # noqa: PT011
         get_since_until(time_range="tomorrow : yesterday")
+
+
+def test_get_since_until_malformed_time_range_raises_clean_error() -> None:
+    # A malformed custom/relative date expression (e.g. a hyphen where the
+    # grammar expects a comma) must surface as a clean validation error
+    # instead of letting the raw pyparsing ValueError escape to the caller.
+    with pytest.raises(TimeRangeParseFailError) as exc_info:
+        get_since_until(
+            time_range="DATEADD(DATETIME('today') - 5, DAYS) : now",
+        )
+    # Callers that catch the parser's ValueError must keep working.
+    assert isinstance(exc_info.value, ValueError)
 
 
 @with_feature_flags(CHART_PLUGINS_EXPERIMENTAL=True)
@@ -1076,6 +1090,40 @@ def test_parse_human_datetime() -> None:
     )
 
 
+def test_parse_human_datetime_quarters() -> None:
+    # Neither dateutil nor parsedatetime understands quarters, so
+    # "1 quarter ago" used to fail to parse while "1 quarter from now"
+    # silently resolved to the current time. Quarter phrases must
+    # behave like the equivalent month phrases.
+    with reference_now(datetime(2026, 12, 26, 9, 40)):
+        assert parse_human_datetime("1 quarter ago") == datetime(2026, 9, 26)
+        assert parse_human_datetime("2 quarters ago") == datetime(2026, 6, 26)
+        assert parse_human_datetime("1 quarter later") == datetime(2027, 3, 26)
+        assert parse_human_datetime("1 QUARTER ago") == datetime(2026, 9, 26)
+        assert parse_human_datetime("1 quarter from now") == parse_human_datetime(
+            "3 months from now"
+        )
+        assert parse_human_datetime("0 quarters ago") == datetime(2026, 12, 26)
+        # a bare quarter phrase stays ambiguous, as with other units
+        with pytest.raises(TimeRangeAmbiguousError):
+            parse_human_datetime("1 quarter")
+        # a unit that merely starts with "quarter" is not a quarter phrase
+        with pytest.raises(TimeRangeParseFailError):
+            parse_human_datetime("1 quartersx ago")
+        # out-of-range shifts must fail instead of silently becoming now
+        with pytest.raises(DateArithmeticOutOfRangeError):
+            parse_human_datetime("10000 quarters ago")
+        with pytest.raises(DateArithmeticOutOfRangeError):
+            parse_human_datetime("10000 years from now")
+
+
+def test_get_since_until_quarter_bounds() -> None:
+    with reference_now(datetime(2026, 12, 26, 9, 40)):
+        since, until = get_since_until("1 quarter ago : now")
+        assert since == datetime(2026, 9, 26)
+        assert until == datetime(2026, 12, 26, 9, 40)
+
+
 def test_date_range_migration() -> None:
     params = '{"time_range": "   8 days     : 2020-03-10T00:00:00"}'
     assert re.search(DateRangeMigration.x_dateunit_in_since, params)
@@ -1492,8 +1540,10 @@ def test_get_past_or_future_in_range_boundaries_still_work() -> None:
 
 def test_get_since_until_overflow_range_raises() -> None:
     """ "Last 3000 years" must error instead of returning an empty range."""
-    with pytest.raises(ValueError, match="out of range"):
+    with pytest.raises(DateArithmeticOutOfRangeError, match="out of range") as error:
         get_since_until("Last 3000 years : today")
+    # Callers tell this apart from an unreadable range.
+    assert not isinstance(error.value, TimeRangeParseFailError)
 
 
 def test_get_since_until_open_start_time_shift_shifts_end() -> None:
@@ -1516,3 +1566,40 @@ def test_datetime_eval_overflow_raises_value_error() -> None:
         datetime_eval("DATEADD(DATETIME('2024-01-01'), -10000000000, year)")
     with pytest.raises(ValueError, match="out of range"):
         datetime_eval("LASTDAY(DATETIME('9999-12-31'), week)")
+
+
+@freezegun.freeze_time("2026-07-02T00:30:00")
+def test_reference_now_replaces_the_server_clock() -> None:
+    """Relative expressions resolve against the reference time while it is set."""
+    with reference_now(datetime(2026, 7, 1, 19, 30)):
+        assert get_since_until("Current day") == (
+            datetime(2026, 7, 1),
+            datetime(2026, 7, 2),
+        )
+        assert get_since_until("Last hour") == (
+            datetime(2026, 7, 1, 18, 30),
+            datetime(2026, 7, 1, 19, 30),
+        )
+        assert parse_human_datetime("now") == datetime(2026, 7, 1, 19, 30)
+
+    assert get_since_until("Current day") == (
+        datetime(2026, 7, 2),
+        datetime(2026, 7, 3),
+    )
+
+
+@freezegun.freeze_time("2026-07-02T00:30:00")
+def test_reference_now_none_restores_the_server_clock() -> None:
+    """An inner ``reference_now(None)`` reads the server clock, then gives back."""
+    with reference_now(datetime(2026, 7, 1, 19, 30)):
+        with reference_now(None):
+            assert parse_human_datetime("now") == datetime(2026, 7, 2, 0, 30)
+        assert parse_human_datetime("now") == datetime(2026, 7, 1, 19, 30)
+
+
+def test_datetime_eval_overflow_names_the_expression() -> None:
+    """The error says which expression could not be evaluated."""
+    expression: str = "LASTDAY(DATETIME('9999-12-31'), week)"
+    with pytest.raises(DateArithmeticOutOfRangeError) as error:
+        datetime_eval(expression)
+    assert str(error.value) == f"Date arithmetic out of range: {expression}"

@@ -106,3 +106,67 @@ def test_aggregate_preserves_null_groupby_values():
 
     assert series_to_list(result["category"]) == ["alpha", None]
     assert series_to_list(result["total"]) == [1, 5]
+
+
+def test_aggregate_sum_prod_all_null_group_stays_null():
+    """SUM/PRODUCT over only NULLs is NULL in SQL; pandas defaults to the
+    identity element (0.0/1.0), which invents a measured value for a group
+    with no values. Mixed groups still skip individual NULLs, and a real
+    zero stays zero."""
+    df = DataFrame(
+        {
+            "category": ["empty", "empty", "mixed", "mixed", "zero"],
+            "value": [np.nan, np.nan, 2.0, np.nan, 0.0],
+        }
+    )
+    for operator, expected in [
+        ("sum", [np.nan, 2.0, 0.0]),
+        ("prod", [np.nan, 2.0, 0.0]),
+        ("product", [np.nan, 2.0, 0.0]),
+        (np.sum, [np.nan, 2.0, 0.0]),
+        (np.prod, [np.nan, 2.0, 0.0]),
+    ]:
+        result = aggregate(
+            df=df,
+            groupby=["category"],
+            aggregates={"total": {"column": "value", "operator": operator}},
+        )
+        values = series_to_list(result["total"])
+        assert values[0] is None or np.isnan(values[0]), operator
+        assert values[1:] == expected[1:], operator
+
+
+def test_aggregate_sum_all_null_group_stays_null_with_options():
+    """Passing options sends sum through a numpy partial instead of the
+    pandas string aggregator; an all-NULL group must still stay null rather
+    than collapsing to 0.0."""
+    df = DataFrame(
+        {
+            "category": ["empty", "empty", "mixed", "mixed"],
+            "value": [np.nan, np.nan, 2.0, np.nan],
+        }
+    )
+    result = aggregate(
+        df=df,
+        groupby=["category"],
+        aggregates={
+            "total": {
+                "column": "value",
+                "operator": "sum",
+                "options": {"axis": 0},
+            }
+        },
+    )
+    assert series_to_list(result["total"]) == [None, 2.0]
+
+
+def test_aggregate_sum_all_null_no_groupby_stays_null():
+    """With no groupby the whole frame is one group; summing only NULLs
+    should give null, not 0.0."""
+    df = DataFrame({"value": [np.nan, np.nan]})
+    result = aggregate(
+        df=df,
+        groupby=[],
+        aggregates={"total": {"column": "value", "operator": "sum"}},
+    )
+    assert series_to_list(result["total"]) == [None]

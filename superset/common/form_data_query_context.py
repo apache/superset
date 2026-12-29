@@ -49,6 +49,7 @@ from superset.utils.core import (
     get_column_name,
     get_metric_name,
     remove_duplicates,
+    to_int,
 )
 
 # Keep this mapping identical to ``queryFieldAliases`` in
@@ -344,6 +345,21 @@ def is_raw_query_mode(form_data: dict[str, Any]) -> bool:
 _SORT_BY_METRIC_ONLY_VIZ_TYPES = frozenset({"sunburst_v2", "funnel"})
 
 
+def _sort_descending(values: Mapping[str, Any]) -> bool:
+    """
+    Whether the sort metric orders descending, given form data or a query.
+
+    Every control panel that has ``order_desc`` defaults it to True, and the
+    frontend fills a missing value from that default before it builds the query
+    (``applyDefaultFormData``), so a chart with no saved direction sorts
+    descending. Only a missing key takes the default: a saved null or 0 is
+    falsy there too, and sorts ascending (``!order_desc``), as on a dashboard.
+    Explore instead replaces a saved null with the default when it loads the
+    chart.
+    """
+    return bool(values.get("order_desc", True))
+
+
 def orderby_from_form_data(
     form_data: dict[str, Any], metrics: list[Any], viz_type: str | None = None
 ) -> list[list[Any]]:
@@ -355,7 +371,9 @@ def orderby_from_form_data(
     pairs). Aggregate charts order by the configured sort metric
     (``timeseries_limit_metric``, or the first metric when ``sort_by_metric`` is
     set), otherwise fall back to the first metric descending — matching the
-    table/pie ``buildQuery`` defaults.
+    table/pie ``buildQuery`` defaults. The sort metric's direction comes from
+    ``order_desc``, descending when the form data has no such key, for every
+    ``viz_type``.
 
     ``order_by_cols`` is a raw-mode-only control (``resetOnHide: false`` in the
     plugin control panels), so an aggregate chart can carry a stale value from a
@@ -401,12 +419,7 @@ def orderby_from_form_data(
         next(iter(as_list(raw_sort_metric)), None) if raw_sort_metric else None
     ) or (metrics[0] if form_data.get("sort_by_metric") else None)
     if sort_metric is not None:
-        # The Table plugin defaults ``order_desc`` to False (ascending); Pie and
-        # others sort by metric descending. Match that so a row limit keeps the
-        # chart's top/bottom-N rather than flipping it.
-        default_desc = viz_type != "table"
-        order_desc = form_data.get("order_desc", default_desc)
-        return [[sort_metric, not order_desc]]
+        return [[sort_metric, not _sort_descending(form_data)]]
     # No explicit sort metric: default to the first metric, descending.
     return [[metrics[0], False]]
 
@@ -481,10 +494,15 @@ def _deduplicate_fields(values: list[Any], *, metric: bool = False) -> list[Any]
 def retain_mixed_timeseries_secondary_form_data(
     form_data: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Mirror ``retainFormDataSuffix(formData, '_b')`` exactly.
+    """Mirror ``retainFormDataSuffix(formData, '_b')``, with one exception.
 
     Suffixed values are installed first, including falsey values, and shared
     unsuffixed controls fill only keys that query B did not explicitly set.
+    The exception is ``order_desc``. Query B has its own "Sort descending"
+    control, which the app fills from its default before building the query
+    (``applyDefaultFormData``), so an unsaved ``order_desc_b`` is left missing
+    (descending) rather than taking query A's direction, as on a dashboard.
+    ``retainFormDataSuffix`` alone, given sparse form data, would copy A's.
     """
     secondary: dict[str, Any] = {}
     for key, value in form_data.items():
@@ -493,6 +511,8 @@ def retain_mixed_timeseries_secondary_form_data(
     for key, value in form_data.items():
         if not key.endswith("_b") and key not in secondary:
             secondary[key] = value
+    if "order_desc_b" not in form_data:
+        secondary.pop("order_desc", None)
     secondary_filter_keys = {
         "adhoc_filters": "adhoc_filters_b",
         "extra_filters": "extra_filters_b",
@@ -561,8 +581,12 @@ def _base_query_object(  # noqa: C901
         query["row_offset"] = form_data["row_offset"]
     if order_desc is not None:
         query["order_desc"] = order_desc
-    elif "order_desc" in form_data and form_data["order_desc"] is not None:
-        query["order_desc"] = form_data["order_desc"]
+    elif "order_desc" in form_data:
+        # The frontend sends a saved null as is, and the query treats it as
+        # false: the sort metric and the series-limit ranking both ascend.
+        # Dropped, it would become True in ``QueryObject``, so send False.
+        saved = form_data["order_desc"]
+        query["order_desc"] = False if saved is None else saved
 
     time_range = form_data.get("time_range")
     if not time_range and (form_data.get("since") or form_data.get("until")):
@@ -944,13 +968,25 @@ def _pivot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     query["columns"] = _temporalized_columns(
         form_data, _deduplicate_fields([*rows, *columns])
     )
+    # The backend only applies `series_limit` to the columns named in
+    # `series_columns`, and silently ignores the limit when there are none.
+    # Mirror the frontend Pivot buildQuery: the limit keeps the top N
+    # (post-transpose) row groups, built with the same column handling as
+    # `columns` so the labels match. Semantic views hide the control and
+    # drop a saved limit, so they are left alone.
+    if (
+        to_int(query.get("series_limit")) > 0
+        and rows
+        and not str(form_data.get("datasource") or "").endswith("__semantic_view")
+    ):
+        query["series_columns"] = _temporalized_columns(
+            form_data, _deduplicate_fields(rows)
+        )
     metric = query.get("series_limit_metric") or next(
         iter(query.get("metrics") or []), None
     )
     query["orderby"] = (
-        [[metric, not bool(query.get("order_desc", True))]]
-        if metric is not None
-        else []
+        [[metric, not _sort_descending(query)]] if metric is not None else []
     )
     if form_data.get("aggregateFunction") in _PIVOT_RESULT_AGGREGATIONS:
         return
@@ -1040,7 +1076,7 @@ def _normalize_query_orderby(query: dict[str, Any]) -> None:
     if metric is None:
         query.pop("orderby", None)
         return
-    query["orderby"] = [[metric, not bool(query.get("order_desc", True))]]
+    query["orderby"] = [[metric, not _sort_descending(query)]]
 
 
 _TIME_COMPARISON_TYPES = frozenset({"values", "difference", "percentage", "ratio"})
@@ -1781,7 +1817,7 @@ def _bubble_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     )
     query.pop("orderby", None)
     if sort_metric := next(iter(_as_list(form_data.get("orderby"))), None):
-        query["orderby"] = [[sort_metric, not query.get("order_desc", True)]]
+        query["orderby"] = [[sort_metric, not _sort_descending(query)]]
 
 
 def _entity_map_query(
@@ -1951,9 +1987,15 @@ def build_query_context_from_form_data(
     queries = build_query_objects_from_form_data(form_data, viz_type=viz_type)
     # The legacy export fallback has always sent an explicit no-filter range.
     # Keep that stable while MCP's direct QueryObject path may omit the field,
-    # matching JSON.stringify's handling of frontend ``undefined``.
+    # matching JSON.stringify's handling of frontend ``undefined``. A query whose
+    # range lives in a TEMPORAL_RANGE filter gets none, as from the frontend:
+    # the server copies any ``time_range`` over that filter's range.
     for query in queries:
-        query.setdefault("time_range", "No filter")
+        if not any(
+            filter_.get("op") == "TEMPORAL_RANGE"
+            for filter_ in query.get("filters") or []
+        ):
+            query.setdefault("time_range", "No filter")
         query.setdefault("orderby", [])
 
     return {

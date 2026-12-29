@@ -19,10 +19,10 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import datetime
 from re import Pattern
-from typing import Any, Callable, Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 
 import sqlalchemy as sa
 from flask_babel import gettext as __
@@ -443,7 +443,7 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         """
         expr = super().get_timestamp_expr(col, pdf, time_grain)
         col_type = getattr(col, "type", None)
-        if time_grain and isinstance(col_type, String) and pdf not in EPOCH_FORMATS:
+        if time_grain and cls._is_temporal_string(col, pdf):
             expr = TimestampExpression(
                 expr.name.replace("{col}", cls._string_to_timestamp(pdf)),
                 col,
@@ -454,6 +454,31 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         if time_grain and isinstance(col_type, Date):
             return TimestampExpression(f"CAST({expr.name} AS DATE)", col, type_=Date())
         return expr
+
+    @staticmethod
+    def _is_temporal_string(col: ColumnClause, pdf: str | None) -> bool:
+        """Whether ``col`` holds dates as text, which a time grain has to parse."""
+        return isinstance(getattr(col, "type", None), String) and (
+            pdf not in EPOCH_FORMATS
+        )
+
+    @classmethod
+    def get_parsed_temporal_column_expr(
+        cls,
+        col: ColumnClause,
+        pdf: str | None,
+    ) -> ColumnClause:
+        """
+        Parse a temporal string column the way `get_timestamp_expr` does under a
+        time grain. PostgreSQL has no ``text + interval`` operator, so the dataset
+        offset is added to the parsed timestamp, never to the text. Epoch columns
+        are converted by the base spec.
+        """
+        if cls._is_temporal_string(col, pdf):
+            return TimestampExpression(
+                cls._string_to_timestamp(pdf), col, type_=DateTime()
+            )
+        return super().get_parsed_temporal_column_expr(col, pdf)
 
     @classmethod
     def _string_to_timestamp(cls, pdf: str | None) -> str:
@@ -625,7 +650,12 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             "port": "Default 5432",
             "database": "Database name",
         },
-        "notes": "The psycopg2 library comes bundled with Superset Docker images.",
+        "notes": (
+            "The psycopg2 library comes bundled with Superset Docker images. "
+            "Leave Allow changing catalogs unchecked in the advanced connection "
+            "settings to register permissions only for the database in the URI. "
+            "Enable it to enumerate other PostgreSQL databases as catalogs."
+        ),
         "connection_examples": [
             {
                 "description": "Basic connection",

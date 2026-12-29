@@ -56,6 +56,8 @@ from tests.unit_tests.fixtures.common import (
     create_columnar_file,
     create_csv_file,
     create_excel_file,
+    make_zip_with_bad_directory_offset,
+    make_zip_with_bad_utf8_name,
 )
 
 
@@ -1249,6 +1251,9 @@ def test_corrupt_zip_import(client: Any, full_api_access: None) -> None:
         bundle.writestr("bundle/metadata.yaml", "version: 1.0.0\n")
     corrupt = BytesIO(buf.getvalue().replace(b"PK\x01\x02", b"XXXX"))
     assert is_zipfile(corrupt)
+    # is_zipfile leaves the stream at the end record; rewind so the whole file
+    # is posted
+    corrupt.seek(0)
     form_data = {
         "formData": (corrupt, "corrupt.zip"),
     }
@@ -1278,6 +1283,53 @@ def test_corrupt_zip_import(client: Any, full_api_access: None) -> None:
             }
         ]
     }
+
+
+@pytest.mark.parametrize(
+    "make_zip",
+    [make_zip_with_bad_directory_offset, make_zip_with_bad_utf8_name],
+    ids=["bad-directory-offset", "bad-utf8-name"],
+)
+def test_damaged_zip_import(make_zip: Any, client: Any, full_api_access: None) -> None:
+    """
+    A damaged ZIP that makes ``zipfile`` raise ``ValueError`` returns a 422,
+    not a 500.
+    """
+    corrupt = BytesIO(make_zip("bundle/metadata.yaml", b"version: 1.0.0\n"))
+    assert is_zipfile(corrupt)
+    # is_zipfile leaves the stream at the end record; rewind so the whole file
+    # is posted
+    corrupt.seek(0)
+    response = client.post(
+        "/api/v1/database/import/",
+        data={"formData": (corrupt, "corrupt.zip")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 422
+    assert response.json["errors"][0]["message"] == "Invalid or corrupted ZIP file"
+
+
+@pytest.mark.parametrize(
+    "make_zip",
+    [make_zip_with_bad_directory_offset, make_zip_with_bad_utf8_name],
+    ids=["bad-directory-offset", "bad-utf8-name"],
+)
+def test_columnar_metadata_damaged_zip(
+    make_zip: Any, client: Any, full_api_access: None
+) -> None:
+    """
+    A damaged columnar ZIP upload returns a 422 with a message, not a 500.
+    """
+    response = client.post(
+        "/api/v1/database/upload_metadata/",
+        data={"type": "columnar", "file": (BytesIO(make_zip()), "out.zip")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 422
+    assert (
+        response.json["errors"][0]["message"]
+        == "ZIP file is corrupt or password-protected"
+    )
 
 
 def test_apply_dynamic_database_filter(
@@ -2759,6 +2811,39 @@ def test_table_metadata_happy_path(
         Table("t", "s", "c"),
         no_partition,
     )
+
+
+def test_table_metadata_passes_schema_to_partition_lookup(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    The `table_metadata` endpoint hands the requested schema to the ODPS
+    partition lookup, so tables outside the default schema are found.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.get_table_metadata.return_value = {"hello": "world"}
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    is_partitioned = mocker.patch(
+        "superset.databases.api.DatabaseDAO.is_odps_partitioned_table",
+        return_value=(True, ["pt"]),
+    )
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t&schema=s")
+    assert response.status_code == 200
+    is_partitioned.assert_called_once_with(database, "t", "s")
+    database.db_engine_spec.get_table_metadata.assert_called_with(
+        database,
+        Table("t", "s"),
+        Partition(True, ("pt",)),
+    )
+
+    is_partitioned.reset_mock()
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 200
+    is_partitioned.assert_called_once_with(database, "t", None)
 
 
 def test_table_metadata_shillelagh_error(

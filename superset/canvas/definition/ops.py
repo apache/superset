@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import logging
 from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -48,6 +49,7 @@ from superset.canvas.definition.pending import PendingWidgetResolver
 from superset.canvas.definition.placements import (
     new_placement_id,
     placement_types,
+    row_limits,
     upgrade_inline_props,
 )
 from superset.canvas.definition.registry import (
@@ -73,9 +75,13 @@ from superset.canvas.definition.schemas import (
 )
 from superset.canvas.definition.validation import (
     DefinitionValidationError,
+    Issue,
     normalize_definition,
     pointer,
 )
+from superset.widgets.format_validation import control_value_errors
+
+logger = logging.getLogger(__name__)
 
 
 class FieldGroup(str, Enum):
@@ -128,14 +134,46 @@ class OperationError(ValueError):
 
 
 def current_props(
-    widget: type[Widget], props: dict[str, Any], version: int | None
+    widget: type[Widget],
+    props: dict[str, Any],
+    version: int | None,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """``props`` written at ``version`` (default current), at the current one."""
+    """Upgrade props, preserving opt-in compatibility fields omitted by a writer."""
     try:
         upgraded = widget.upgrade_props(props, version or widget.schema_version)
     except PropsVersionError as ex:
         raise ValueError(str(ex)) from ex
+    if previous is not None:
+        upgraded = dict(upgraded)
+        for name, model_field in widget.controls_class.model_fields.items():
+            extra = model_field.json_schema_extra
+            key = model_field.alias or name
+            if (
+                isinstance(extra, dict)
+                and extra.get("x-preserve-on-omit")
+                and key not in upgraded
+                and name not in upgraded
+                and key in previous
+            ):
+                upgraded[key] = previous[key]
     return widget.normalize_control_values(upgraded)
+
+
+def saved_props(
+    widget: type[Widget], props: dict[str, Any], version: int | None
+) -> dict[str, Any]:
+    """
+    Stored props to compare a write against, at ``widget``'s current version.
+
+    Props that can't be upgraded (a newer version, or a failing migrator) are
+    kept as stored, as ``upgrade_props`` asks of callers, so a full
+    replacement can still repair them.
+    """
+    try:
+        return current_props(widget, props, version)
+    except ValueError:
+        return props
 
 
 def bound_sources(props: dict[str, Any]) -> dict[Source, tuple[str, ...]]:
@@ -206,6 +244,134 @@ def unreadable_semantic_views(view_ids: Iterable[int]) -> set[int]:
     return wanted - readable
 
 
+def unsupported_semantic_views(view_ids: Iterable[int]) -> dict[int, str]:
+    """
+    Those of ``view_ids`` whose semantic layer provider is not installed
+    here, with the provider's type. Such a view is listed and bound like any
+    other, then every query on it fails, so binding one is refused up front.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.semantic_layers.models import SemanticView
+    from superset.semantic_layers.registry import registry
+
+    wanted = set(view_ids)
+    if not wanted:
+        return {}
+    return {
+        view.id: view.semantic_layer.type
+        for view in db.session.query(SemanticView).filter(SemanticView.id.in_(wanted))
+        if view.semantic_layer.type not in registry
+    }
+
+
+def installed_semantic_providers() -> list[str]:
+    """The semantic layer provider types installed here, by name."""
+    # pylint: disable=import-outside-toplevel
+    from superset.semantic_layers.registry import registry
+
+    return sorted(registry)
+
+
+def unsupported_bindings(props: dict[str, Any]) -> dict[tuple[str, ...], str]:
+    """
+    For each semantic view ``props`` binds whose provider is not installed,
+    the path that names it and a message saying which providers are.
+    """
+    bound = bound_sources(props)
+    view_ids = {source.id for source in bound if source.type == SEMANTIC_VIEW}
+    unsupported = unsupported_semantic_views(view_ids)
+    if not unsupported:
+        return {}
+    installed = ", ".join(installed_semantic_providers()) or "none"
+    return {
+        bound[Source(SEMANTIC_VIEW, view_id)]: (
+            f"semantic view {view_id} uses the {provider!r} provider, which is "
+            f"not installed here; installed providers: {installed}"
+        )
+        for view_id, provider in unsupported.items()
+    }
+
+
+def current_selection_version(view_id: int) -> str | None:
+    """
+    The selection version a versioned semantic view takes now, when the
+    current user can read it; ``None`` for an unversioned, unreadable or
+    missing view, and for every view while semantic layers are disabled.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.semantic_layers.access import is_semantic_layers_enabled
+    from superset.semantic_layers.models import SemanticView
+
+    if not is_semantic_layers_enabled():
+        return None
+    view = db.session.get(SemanticView, view_id)
+    if view is None:
+        return None
+    try:
+        view.raise_for_access()
+        version = view.implementation.selection_identity_version
+    except Exception:  # pylint: disable=broad-except
+        # Unreadable, or its provider is gone or failing: the query will say.
+        logger.info("Not reading the selection version of semantic view %s", view_id)
+        return None
+    return version if isinstance(version, str) else None
+
+
+def _selected_members(source: dict[str, Any]) -> dict[str, Any]:
+    """What a binding or a filter picks from its view, which its selection
+    version vouches for: a binding's metrics, dimensions, filters and sorting,
+    or a filter's column."""
+    return {
+        key: source.get(key)
+        for key in ("metrics", "dimensions", "filters", "orderBy", "column")
+    }
+
+
+def with_selection_versions(
+    props: dict[str, Any], previous: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """
+    ``props`` with each versioned semantic view it binds without a selection
+    version stamped with a version. A versioned view refuses a query without
+    the version its members were selected under, so a new binding written
+    without one, by hand or by an agent, runs as one written with the version
+    ``list_metrics`` returned. A version that is set is kept: it says which
+    members the binding meant, which the host can't know better. So is the one
+    ``previous`` held for the same view: a write that omits it must not mark
+    a binding made under an older version as current. For the same reason a
+    binding ``previous`` held for the same view without a version takes the
+    current one only when the write picks its members again, never on a
+    retitle.
+    """
+    stamped = dict(props)
+    for key in (None, "dataBinding"):
+        source = stamped if key is None else stamped.get(key)
+        if not isinstance(source, dict):
+            continue
+        view_id = source.get("semanticViewId")
+        if not isinstance(view_id, int) or isinstance(view_id, bool):
+            continue
+        if source.get("semanticSelectionVersion") is not None:
+            continue
+        before = previous if key is None else (previous or {}).get(key)
+        if isinstance(before, dict) and before.get("semanticViewId") == view_id:
+            version = before.get("semanticSelectionVersion")
+            picked = _selected_members(source) != _selected_members(before)
+        else:
+            version, picked = None, True
+        if version is None and picked:
+            version = current_selection_version(view_id)
+        if version is None:
+            continue
+        if key is None:
+            stamped["semanticSelectionVersion"] = version
+        else:
+            stamped[key] = {**source, "semanticSelectionVersion": version}
+    return stamped
+
+
 def newly_unreadable(
     props: dict[str, Any], previous: dict[str, Any] | None
 ) -> dict[Source, tuple[str, ...]]:
@@ -219,9 +385,7 @@ def newly_unreadable(
     bound doesn't need access to its dataset.
     """
     bound = bound_sources(props)
-    if not bound or (
-        previous is not None and _without_title(props) == _without_title(previous)
-    ):
+    if not bound or retitled_only(props, previous):
         return {}
     ids = {
         source_type: {source.id for source in bound if source.type == source_type}
@@ -241,6 +405,11 @@ def _without_title(props: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in props.items() if key != "title"}
 
 
+def retitled_only(props: dict[str, Any], previous: dict[str, Any] | None) -> bool:
+    """Whether ``props`` differs from ``previous`` in its title alone."""
+    return previous is not None and _without_title(props) == _without_title(previous)
+
+
 class WidgetContentError(ValueError):
     """A widget entity's type or props that a canvas would refuse."""
 
@@ -253,7 +422,10 @@ class WidgetContentError(ValueError):
 
 
 def checked_props(
-    widget: type[Widget], props: dict[str, Any], version: int | None
+    widget: type[Widget],
+    props: dict[str, Any],
+    version: int | None,
+    previous: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     ``props`` written at ``version``, upgraded to ``widget``'s current schema
@@ -261,11 +433,11 @@ def checked_props(
     ``WidgetContentError`` naming what it refuses.
     """
     try:
-        upgraded = current_props(widget, props, version)
+        upgraded = current_props(widget, props, version, previous)
     except ValueError as ex:
         raise WidgetContentError("props", {"/props": [str(ex)]}) from ex
     messages: dict[str, list[str]] = {}
-    for error in widget.validate_control_values(upgraded):
+    for error in control_value_errors(widget, upgraded, previous):
         messages.setdefault(pointer("props", *error["loc"]), []).append(
             error["message"]
         )
@@ -280,6 +452,7 @@ def entity_props(
     version: int | None,
     widget_types: WidgetTypes | None = None,
     previous: dict[str, Any] | None = None,
+    previous_version: int | None = None,
 ) -> tuple[dict[str, Any], int]:
     """
     ``props`` for a widget entity of ``widget_type``, upgraded to the type's
@@ -294,7 +467,9 @@ def entity_props(
         raise WidgetContentError(
             "widget_type", {"/widgetType": [f"unknown widget {widget_type!r}"]}
         )
-    upgraded = checked_props(widget, props, version)
+    if previous is not None:
+        previous = saved_props(widget, previous, previous_version)
+    upgraded = checked_props(widget, props, version, previous)
     try:
         denied = newly_unreadable(upgraded, previous)
     except ValueError as ex:
@@ -307,7 +482,17 @@ def entity_props(
                 for source, path in denied.items()
             },
         )
-    return upgraded, widget.schema_version
+    if not retitled_only(upgraded, previous) and (
+        unsupported := unsupported_bindings(upgraded)
+    ):
+        raise WidgetContentError(
+            "props",
+            {
+                pointer("props", *path): [message]
+                for path, message in unsupported.items()
+            },
+        )
+    return with_selection_versions(upgraded, previous), widget.schema_version
 
 
 def overlapping(earlier: Iterable[Touch], later: Iterable[Touch]) -> set[str]:
@@ -580,9 +765,12 @@ class _Applier:
         widget = self.widget_types.get(node.get("widgetType") or "")
         if widget is None:
             raise ValueError(f"{op.id!r} does not hold a registered widget")
-        props = current_props(widget, op.props, op.schema_version)
-        self.check_bindings(props, node.get("props"))
-        node["props"] = props
+        previous = saved_props(
+            widget, node.get("props") or {}, node.get("schemaVersion")
+        )
+        props = current_props(widget, op.props, op.schema_version, previous)
+        self.check_bindings(props, previous)
+        node["props"] = with_selection_versions(props, previous)
         node["schemaVersion"] = widget.schema_version
         return AppliedOperation(logged, [Touch(op.id, FieldGroup.PROPS)])
 
@@ -598,10 +786,13 @@ class _Applier:
             raise ValueError(
                 f"you may not change widget {widget_id!r}, which {op.id!r} holds"
             )
-        props = current_props(widget, op.props, op.schema_version)
-        self.check_bindings(props, stored.props)
+        previous = saved_props(widget, stored.props, stored.schema_version)
+        props = current_props(widget, op.props, op.schema_version, previous)
+        self.check_bindings(props, previous)
         self.pending[widget_id] = dataclasses.replace(
-            stored, props=props, schema_version=widget.schema_version
+            stored,
+            props=with_selection_versions(props, previous),
+            schema_version=widget.schema_version,
         )
         return AppliedOperation(
             {**logged, "widgetId": widget_id},
@@ -682,14 +873,35 @@ class _Applier:
             self.span_limits(node_id),
         )
 
-    def span_limits(self, node_id: str) -> SpanLimits:
-        resolved = placement_types(
+    def placed_widget(self, node_id: str) -> type[Widget] | None:
+        """The registered widget type ``node_id`` places, if any."""
+        if node_id == ROOT_ID:
+            return None
+        return placement_types(
             {node_id: self.nodes[node_id]}, self.widget_types, self.resolver
+        ).get(node_id)
+
+    def stacks_children(self, parent_id: str) -> bool:
+        """Whether ``parent_id`` stacks its children one to a row of its own."""
+        parent = self.placed_widget(parent_id)
+        return parent is not None and parent.stacks_children(
+            self.nodes[parent_id].get("props")
         )
+
+    def span_limits(self, node_id: str) -> SpanLimits:
+        parent_id = self.parent_of(node_id)
+        placed = {node_id: self.nodes[node_id]}
+        if parent_id != ROOT_ID:
+            placed[parent_id] = self.nodes[parent_id]
+        resolved = placement_types(placed, self.widget_types, self.resolver)
         widget = resolved.get(node_id)
         if widget is None:
             return SpanLimits()
-        return SpanLimits(widget.ui.min_row_span, widget.ui.max_row_span)
+        return row_limits(
+            widget,
+            resolved.get(parent_id),
+            placed.get(parent_id, {}).get("props"),
+        )
 
     def tidy_up(self, op: TidyOp, logged: dict[str, Any]) -> AppliedOperation:
         """Even out row heights and close gaps on one grid, or every grid."""
@@ -744,8 +956,15 @@ class _Applier:
             widget = self.widget_types.get(op.widget_type)
             if widget is None:
                 raise ValueError(f"unknown widget {op.widget_type!r}")
+            if widget.behavior.created_elsewhere:
+                raise ValueError(
+                    f"a new {widget.name} can't be added here: its own tools "
+                    "create it. Add an existing one by its widgetId, then set "
+                    "its props"
+                )
             props = current_props(widget, op.props or {}, op.schema_version)
             self.check_bindings(props, None)
+            props = with_selection_versions(props)
             title = props.get("title")
             name = title if isinstance(title, str) and title.strip() else widget.name
             node: dict[str, Any]
@@ -798,6 +1017,10 @@ class _Applier:
             raise ValueError(
                 f"unknown {min(denied).label}, or no access to it",
             )
+        if retitled_only(props, previous):
+            return
+        if unsupported := unsupported_bindings(props):
+            raise ValueError(min(unsupported.values()))
 
     def widget_of(self, node_id: str) -> tuple[str, StoredWidget]:
         widget_id = self.node(node_id)["widgetId"]
@@ -864,8 +1087,15 @@ class _Applier:
         self.insert(new_children, op.id, op.index)
         if op.parent != old_parent:
             self.shrink.add(old_parent)
+        # Spans left out are the widget's default size, as on ``add``: a widget
+        # re-flowed at one row may be under its minimum. Not where the parent
+        # stacks its children one to a row of its own, as a vertical filter
+        # bar does: one row each is how they sit there.
+        widget = None if self.stacks_children(op.parent) else self.placed_widget(op.id)
         if op.layout is not None:
-            layout = self.grid_layout(op.id, op.parent, op.layout)
+            layout = self.default_layout(
+                widget, op.parent, self.grid_layout(op.id, op.parent, op.layout)
+            )
             node["layout"] = self.into_row(
                 op.id,
                 op.parent,
@@ -875,7 +1105,7 @@ class _Applier:
             logged["layout"] = layout
         elif op.parent != old_parent:
             # Placement is relative to the parent; re-flow in the new one.
-            node["layout"] = {}
+            node["layout"] = self.default_layout(widget, op.parent, {})
         return AppliedOperation(
             logged, [Touch(op.id, FieldGroup.TREE), Touch(op.id, FieldGroup.LAYOUT)]
         )
@@ -919,24 +1149,117 @@ def apply_operations(
     # validated where they were written; the rest of the canvas keeps its
     # stored form even if a widget changed since.
     touches = [touch for op in applied for touch in op.touched]
+    props_nodes = {t.node_id for t in touches if t.group == FieldGroup.PROPS}
     try:
         definition = normalize_definition(
             applier.canvas,
             widget_types,
             applier.resolver,
             strict_nodes={touch.node_id for touch in touches},
-            props_nodes={t.node_id for t in touches if t.group == FieldGroup.PROPS},
+            props_nodes=props_nodes,
             tidy=applier.tidy,
             shrink=applier.shrink,
+            # ``pending`` is still as it was before ``ops``: the applier
+            # works on a copy.
+            previous_props=_previous_props(
+                canvas,
+                applier.canvas,
+                ops,
+                PendingWidgetResolver(resolver, pending),
+            ),
+        )
+        _check_unplaced_edits(
+            applied, applier, props_nodes, PendingWidgetResolver(resolver, pending)
         )
     except DefinitionValidationError as ex:
-        ex.operation = _culprit(ex, applied)
+        if ex.operation is None:
+            ex.operation = _culprit(ex, applied)
         raise
     if not keep_unplaced:
         applier.forget_unplaced()
     pending.clear()
     pending.update(applier.pending)
     return definition, applied
+
+
+def _check_unplaced_edits(
+    applied: list[AppliedOperation],
+    applier: _Applier,
+    props_nodes: set[str],
+    saved: WidgetResolver,
+) -> None:
+    """
+    Check the props of each widget entity a ``set_props`` or ``add`` wrote
+    when no placement left on the canvas checks them: the operations removed
+    the placement they wrote it through, but the widget is still saved, and a
+    draft can place it again later without writing its props.
+    """
+    nodes = applier.canvas["nodes"]
+    checked = {nodes[node_id].get("widgetId") for node_id in props_nodes & set(nodes)}
+    edits: dict[str, tuple[int, str]] = {}
+    for index, change in enumerate(applied):
+        widget_id = change.op.get("widgetId")
+        # An ``add`` by ``widgetId`` places a widget without writing its props.
+        wrote = any(touch.group == FieldGroup.PROPS for touch in change.touched)
+        if (
+            change.op.get("op") in {"set_props", "add"}
+            and wrote
+            and widget_id
+            and widget_id not in checked
+        ):
+            edits[widget_id] = (index, change.op["id"])
+    if not edits:
+        return
+    current = applier.resolver.widgets(edits)
+    before = saved.widgets(edits)
+    for widget_id, (index, node_id) in edits.items():
+        stored = current.get(widget_id)
+        widget = applier.widget_types.get(stored.widget_type) if stored else None
+        if stored is None or widget is None:
+            continue
+        previous = before[widget_id].props if widget_id in before else None
+        if issues := [
+            Issue(pointer("nodes", node_id, "props", *error["loc"]), error["message"])
+            for error in control_value_errors(widget, stored.props, previous)
+        ]:
+            failure = DefinitionValidationError(issues)
+            failure.operation = index
+            raise failure
+
+
+def _previous_props(
+    before: dict[str, Any],
+    after: dict[str, Any],
+    ops: list[Operation],
+    saved: WidgetResolver,
+) -> dict[str, dict[str, Any]]:
+    """
+    The trusted props each placement in ``after`` held before ``ops``, which
+    format rules compare against to grandfather unchanged values.
+
+    A widget entity's are its saved props, wherever it is placed, so a
+    placement added in the same operations as an edit keeps them. An inline
+    widget's are its own, unless the operations added it again.
+    """
+    entities = saved.widgets(
+        {node["widgetId"] for node in after["nodes"].values() if node.get("widgetId")}
+    )
+    added = {op.id for op in ops if op.op == "add"}
+    previous: dict[str, dict[str, Any]] = {}
+    for node_id, node in after["nodes"].items():
+        if widget_id := node.get("widgetId"):
+            if widget_id in entities:
+                previous[node_id] = entities[widget_id].props
+            continue
+        old = before["nodes"].get(node_id)
+        if (
+            old is not None
+            and node_id not in added
+            and not old.get("widgetId")
+            and old.get("widgetType") == node.get("widgetType")
+        ):
+            previous[node_id] = old.get("props", {})
+    return previous
 
 
 def _culprit(

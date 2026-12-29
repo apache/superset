@@ -21,17 +21,15 @@ from __future__ import annotations
 import logging
 import re
 import warnings
-from collections.abc import Collection, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 from inspect import signature
 from re import Match, Pattern
 from typing import (
     Any,
-    Callable,
     cast,
-    ContextManager,
     NamedTuple,
     Optional,
     TYPE_CHECKING,
@@ -932,6 +930,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # driver exposes it. This does not enable SQL Lab's cross-process stop path.
     supports_cancel_on_live_cursor = False
 
+    # Does canceling a query depend on its SQL Lab ``Query`` row? Chart-data runs
+    # have no such row (``query.id`` is ``None``), so an engine that sets this can
+    # cancel queries in SQL Lab but never a chart's.
+    cancel_requires_query_row = False
+
     @classmethod
     def can_cancel_live_cursor(  # pylint: disable=unused-argument
         cls, driver: str, cursor: Any
@@ -1445,6 +1448,25 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return None
 
     @classmethod
+    def normalize_catalog(
+        cls,
+        database: Database,  # pylint: disable=unused-argument
+        catalog: str,
+    ) -> str:
+        """
+        Return the stored name of a catalog that a user or an import refers to.
+
+        Engines that fold unquoted identifiers may know one catalog under several
+        spellings (``sales`` and ``SALES`` in Snowflake). Returning the default
+        catalog's stored name for each of its spellings keeps datasets from
+        splitting over them, and lets a bundle exported from one deployment be
+        imported into another whose connection spells the catalog differently.
+        Callers apply it only to connections limited to their default catalog,
+        where no other catalog can be meant.
+        """
+        return catalog
+
+    @classmethod
     def get_default_schema(cls, database: Database, catalog: str | None) -> str | None:
         """
         Return the default schema for a catalog in a given database.
@@ -1663,7 +1685,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         catalog: str | None = None,
         schema: str | None = None,
         source: utils.QuerySource | None = None,
-    ) -> ContextManager[Engine]:
+    ) -> AbstractContextManager[Engine]:
         """
         Return an engine context manager.
 
@@ -1762,6 +1784,31 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return isinstance(sqla_type, types.String) or (
             isinstance(sqla_type, type) and issubclass(sqla_type, types.String)
         )
+
+    @classmethod
+    def get_parsed_temporal_column_expr(
+        cls,
+        col: ColumnClause,
+        pdf: str | None,
+    ) -> ColumnClause:
+        """
+        The timestamp a temporal string or epoch column holds, for
+        `get_temporal_column_shift_expr` to shift.
+
+        `get_timestamp_expr` converts such a column inside the time grain
+        expression, so a shift applied to the column itself would land on the
+        text or the number. Epoch columns are converted here on every engine, so
+        the caller must not pass their format to `get_timestamp_expr` again.
+        Engines that parse text there override this to parse it first; other
+        columns are returned unchanged.
+        """
+        if pdf in EPOCH_FORMATS:
+            return TimestampExpression(
+                cls.get_timestamp_expr(col, pdf, None).name,
+                col,
+                type_=types.DateTime(),
+            )
+        return col
 
     @classmethod
     def get_temporal_column_shift_expr(
