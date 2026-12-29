@@ -74,6 +74,13 @@ class RestoreCanvasVersionCommand(BaseCommand):
     carried onto the restored canvas unchecked, for its editor to review.
     """
 
+    # The MCP version tools map these to their stable error types, as the
+    # chart, dashboard and dataset restore commands declare theirs. A canvas
+    # restore can miss in two ways: the canvas itself, or the version.
+    not_found_exc = (CanvasNotFoundError, CanvasVersionNotFoundError)
+    forbidden_exc = CanvasForbiddenError
+    failed_exc = CanvasUpdateFailedError
+
     def __init__(
         self,
         canvas_uuid: UUID,

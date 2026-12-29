@@ -341,6 +341,15 @@
           }
         ]
       }
+    },
+    {
+      // Playwright passes each fixture a callback that is named `use` by
+      // convention, which the rule takes for React's `use` hook. These files
+      // have no React components or hooks in them.
+      "files": ["playwright/**/*.ts"],
+      "rules": {
+        "react-hooks/rules-of-hooks": "off"
+      }
     }
   ],
   "ignorePatterns": [

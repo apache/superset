@@ -7212,6 +7212,9 @@ msgstr ""
 msgid "Either the username \"%(username)s\" or the password is incorrect."
 msgstr ""
 
+msgid "Either the username or the password is incorrect."
+msgstr ""
+
 msgid "Either the username or the password is wrong."
 msgstr ""
 
@@ -18768,6 +18771,9 @@ msgstr ""
 msgid "Time comparison is not yet supported on semantic views. Remove the time shift and try again."
 msgstr ""
 
+msgid "Time comparison query failed"
+msgstr ""
+
 msgid ""
 "Time delta in natural language\n"
 "                  (example:  24 hours, 7 days, 56 weeks, 365 days)"
@@ -19078,6 +19084,9 @@ msgstr ""
 
 #, python-format
 msgid "Total: %s"
+msgstr ""
+
+msgid "Totals query failed"
 msgstr ""
 
 msgid "Track job"
