@@ -246,6 +246,7 @@ export default function transformProps(
     groupbyB,
     xAxis: xAxisOrig,
     xAxisForceCategorical,
+    xAxisContinuousNumeric,
     xAxisTitle,
     yAxisTitle,
     xAxisTitleMargin,
@@ -337,10 +338,14 @@ export default function transformProps(
     stack,
     xAxisForceCategorical,
     xAxisDataType,
-    seriesType === EchartsTimeseriesSeriesType.Bar ||
-      seriesTypeB === EchartsTimeseriesSeriesType.Bar
-      ? EchartsTimeseriesSeriesType.Bar
-      : seriesType,
+    // Bar series in either query put a numeric x-axis on categories by
+    // default; the `xAxisContinuousNumeric` opt-out keeps the Value axis.
+    xAxisContinuousNumeric
+      ? undefined
+      : seriesType === EchartsTimeseriesSeriesType.Bar ||
+          seriesTypeB === EchartsTimeseriesSeriesType.Bar
+        ? EchartsTimeseriesSeriesType.Bar
+        : seriesType,
   );
 
   const [rawSeriesA, sortedTotalValuesA] = extractSeries(rebasedDataA, {

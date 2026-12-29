@@ -23,12 +23,14 @@ from typing import Any
 
 import pandas as pd
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.query_context import QueryContext
 from superset.common.query_context_factory import QueryContextFactory
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+from superset.db_engine_specs.sqlite import SqliteEngineSpec
 from superset.models.core import Database
 
 ROLLUP_QUERY: dict[str, Any] = {
@@ -127,3 +129,27 @@ def test_chart_and_pivoted_export_keep_rollup_levels(
     context = create_context(table, result_type, result_format)
 
     assert context.queries[0].grouping_sets == ROLLUP_QUERY["grouping_sets"]
+
+
+@pytest.mark.parametrize(
+    "result_type, result_format, native",
+    [
+        (ChartDataResultType.FULL, ChartDataResultFormat.CSV, False),
+        (ChartDataResultType.RESULTS, ChartDataResultFormat.XLSX, False),
+        (ChartDataResultType.FULL, ChartDataResultFormat.JSON, True),
+        (ChartDataResultType.POST_PROCESSED, ChartDataResultFormat.CSV, True),
+    ],
+)
+def test_native_grouping_sets_sql_only_for_chart_and_pivoted_export(
+    mocker: MockerFixture,
+    table: SqlaTable,
+    result_type: ChartDataResultType,
+    result_format: ChartDataResultFormat,
+    native: bool,
+) -> None:
+    mocker.patch.object(SqliteEngineSpec, "supports_grouping_sets", True)
+    context = create_context(table, result_type, result_format)
+
+    sql = table.get_query_str(context.queries[0].to_dict())
+
+    assert ("GROUPING SETS" in sql) is native

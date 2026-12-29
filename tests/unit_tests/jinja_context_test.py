@@ -2981,6 +2981,26 @@ def test_get_time_filter_deeply_nested_default_raises_template_error() -> None:
             cache.get_time_filter(default=nested)
 
 
+def test_get_time_filter_unparseable_default_raises_template_error() -> None:
+    """
+    A ``default`` the date parser cannot read raises ``TimeRangeParseFailError``;
+    it must surface as a handled ``SupersetTemplateException``, not escape the
+    render as a 500.
+    """
+    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(
+        table_name="my_dataset",
+        columns=[TableColumn(column_name="dt", is_dttm=1, type="DATE")],
+        main_dttm_col="dt",
+        database=database,
+    )
+
+    with current_app.test_request_context(json={"queries": None}):
+        cache = ExtraCache(database=database, table=table)
+        with pytest.raises(SupersetTemplateException, match="Cannot parse time"):
+            cache.get_time_filter(default="not a date : also not a date")
+
+
 def test_jinja2_template_syntax_error_handling(mocker: MockerFixture) -> None:
     """Test TemplateSyntaxError handling with proper error message and 422 status"""
     from superset.errors import SupersetErrorType
@@ -3003,16 +3023,13 @@ def test_jinja2_template_syntax_error_handling(mocker: MockerFixture) -> None:
     assert len(exception.errors) == 1
     error = exception.errors[0]
 
-    # Verify error message contains helpful guidance
     assert "Jinja2 template error" in error.message
     assert "TemplateSyntaxError" in error.message
     assert "expected token" in error.message
 
-    # Verify error type and status
     assert error.error_type == SupersetErrorType.GENERIC_COMMAND_ERROR
     assert exception.status == 422
 
-    # Verify extra data includes template snippet
     assert "template" in error.extra
     assert error.extra["template"][:50] == template[:50]
 

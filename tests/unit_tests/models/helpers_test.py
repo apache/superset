@@ -30,6 +30,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm.session import Session
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.sql.elements import Cast, ColumnElement
@@ -6309,6 +6310,113 @@ def test_get_sqla_query_grouping_sets_preserves_bigquery_mutated_label(
     assert "GROUPING SETS((some_column), ())" in sql
 
 
+def _pivot_rollup_sql(
+    *, row_limit: int | None, order_desc: bool = True, with_time: bool = False
+) -> str:
+    from datetime import datetime
+
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    pg_database = Database(database_name="pg", sqlalchemy_uri="postgresql://u:p@h/d")
+    columns = [
+        TableColumn(column_name="region", type="TEXT"),
+        TableColumn(column_name="topic", type="TEXT"),
+        TableColumn(column_name="sales", type="FLOAT"),
+    ]
+    if with_time:
+        columns.append(TableColumn(column_name="ds", type="DATETIME", is_dttm=True))
+    table = SqlaTable(
+        database=pg_database, schema=None, table_name="t", columns=columns
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "column": {"column_name": "sales"},
+        "aggregate": "SUM",
+        "label": "sum_sales",
+    }
+    time_kwargs: dict[str, Any] = (
+        {
+            "granularity": "ds",
+            "from_dttm": datetime(2026, 1, 1),
+            "to_dttm": datetime(2027, 1, 1),
+        }
+        if with_time
+        else {}
+    )
+    sqlaq = table.get_sqla_query(
+        columns=["region", "topic"],
+        metrics=[metric],
+        extras={},
+        filter=[],
+        is_timeseries=False,
+        grouping_sets=[["region", "topic"], ["region"], []],
+        row_limit=row_limit,
+        order_desc=order_desc,
+        **time_kwargs,
+    )
+    return str(
+        sqlaq.sqla_query.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
+def test_get_sqla_query_grouping_sets_bounds_leaf_groups_to_row_limit() -> None:
+    """
+    A GROUPING SETS rollup with a row limit bounds the leaf groups (#47655): the
+    leaf level groups every row/column dimension and is otherwise unbounded, so a
+    high-cardinality pivot can exhaust the server. The top ``row_limit`` leaf
+    groups are joined back under every level via the NULL-safe double join, so
+    subtotals cover only the kept groups and the result is capped at
+    ``row_limit * number_of_levels``.
+    """
+    sql = _pivot_rollup_sql(row_limit=1000)
+
+    assert "GROUPING SETS" in sql
+    assert "LIMIT 1000" in sql
+    # NULL-safe double join with marker columns, not IS NOT DISTINCT FROM, which
+    # PostgreSQL cannot hash/merge join (it degenerates to a nested loop).
+    assert "series_limit_null" in sql
+    assert "superset_series_limit_match__" in sql
+    assert "IS NOT DISTINCT FROM" not in sql
+    assert (
+        "series_limit.superset_series_limit_match__ = 1 OR "
+        "series_limit_null.superset_series_limit_match__ = 1" in sql
+    )
+
+
+def test_get_sqla_query_grouping_sets_without_row_limit_is_unbounded() -> None:
+    """
+    With no row limit the rollup query keeps its original shape: no leaf-ranking
+    join is added, so an unlimited pivot is byte-identical to before (#47655).
+    """
+    sql = _pivot_rollup_sql(row_limit=None)
+
+    assert "GROUPING SETS" in sql
+    assert "series_limit_null" not in sql
+    assert "LIMIT" not in sql
+
+
+@pytest.mark.parametrize("order_desc,direction", [(True, "DESC"), (False, "ASC")])
+def test_get_sqla_query_grouping_sets_leaf_ranking_respects_time_filter_and_sort(
+    order_desc: bool, direction: str
+) -> None:
+    """
+    The leaf-ranking subquery ranks groups within the chart's time range and
+    honors the sort direction (#47655 review): the time predicate lives in
+    ``time_filters``, separate from the row filters, and an ascending pivot keeps
+    the smallest groups, not the largest.
+    """
+    sql = _pivot_rollup_sql(row_limit=2, order_desc=order_desc, with_time=True)
+
+    # Isolate the first leaf-ranking subquery joined back as series_limit.
+    inner = sql.split("LEFT OUTER JOIN (", 1)[1].split(") AS series_limit", 1)[0]
+    assert "ds >=" in inner
+    assert f"ORDER BY mme_inner__ {direction}" in inner
+    assert "LIMIT 2" in inner
+
+
 def test_temporal_epoch_string_filter_is_coerced_for_bigquery() -> None:
     """
     Drill-to-detail can send JavaScript timestamp strings for temporal values.
@@ -9061,4 +9169,46 @@ def test_processing_time_offsets_date_range_does_not_drop_secondary_temporal_fil
             "op": FilterOperator.TEMPORAL_RANGE,
             "val": "2026-07-01 : 2026-08-01",
         },
+    ]
+
+
+@pytest.mark.parametrize(
+    "filter_columns, expected_reads",
+    [([], 0), ([""], 0), (["a", "b", "a", "missing"], 1)],
+)
+def test_get_sqla_query_reads_column_names_at_most_once(
+    database: Database,
+    mocker: MockerFixture,
+    filter_columns: list[str],
+    expected_reads: int,
+) -> None:
+    """
+    ``column_names`` is rebuilt on each access, so filters must not re-read it.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a"), TableColumn(column_name="b")],
+    )
+    column_names = mocker.patch.object(
+        SqlaTable,
+        "column_names",
+        new_callable=mocker.PropertyMock,
+        return_value=["a", "b"],
+    )
+
+    result = table.get_sqla_query(
+        columns=["a"],
+        filter=[{"col": col, "op": "==", "val": "1"} for col in filter_columns],
+        is_timeseries=False,
+    )
+
+    assert column_names.call_count == expected_reads
+    known = [col for col in filter_columns if col in ("a", "b")]
+    assert result.applied_filter_columns == known
+    assert result.rejected_filter_columns == [
+        col for col in filter_columns if col == "missing"
     ]

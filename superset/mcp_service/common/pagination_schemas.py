@@ -28,7 +28,7 @@ entity list field).
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Generic, get_args, List, Literal, TypeVar
+from typing import Annotated, Any, Generic, get_args, Literal, TypeVar
 
 from pydantic import (
     AliasChoices,
@@ -62,7 +62,7 @@ class PaginatedListRequest(BaseModel, Generic[FilterT]):
     model_config = ConfigDict(populate_by_name=True)
 
     filters: Annotated[
-        List[FilterT],
+        list[FilterT],
         Field(
             default_factory=list,
             description="Filter objects with 'col', 'opr', and 'value'. "
@@ -70,7 +70,7 @@ class PaginatedListRequest(BaseModel, Generic[FilterT]):
         ),
     ]
     select_columns: Annotated[
-        List[str],
+        list[str],
         Field(
             default_factory=list,
             description="List of columns to select. Defaults to common columns if not "
@@ -122,7 +122,7 @@ class PaginatedListRequest(BaseModel, Generic[FilterT]):
 
     @field_validator("select_columns", mode="before")
     @classmethod
-    def parse_select_columns(cls, v: Any) -> List[str]:
+    def parse_select_columns(cls, v: Any) -> list[str]:
         """Accept JSON array, list, or comma-separated string.
 
         Handles Claude Code bug where arrays are double-serialized as
@@ -156,23 +156,23 @@ class PaginatedResponse(BaseModel, Generic[FilterT]):
     total_pages: int
     has_previous: bool
     has_next: bool
-    columns_requested: List[str] = Field(
+    columns_requested: list[str] = Field(
         default_factory=list,
         description="Requested columns for the response",
     )
-    columns_loaded: List[str] = Field(
+    columns_loaded: list[str] = Field(
         default_factory=list,
         description="Columns that were actually loaded",
     )
-    columns_available: List[str] = Field(
+    columns_available: list[str] = Field(
         default_factory=list,
         description="All columns available for selection via select_columns parameter",
     )
-    sortable_columns: List[str] = Field(
+    sortable_columns: list[str] = Field(
         default_factory=list,
         description="Columns that can be used with order_column parameter",
     )
-    filters_applied: List[FilterT] = Field(
+    filters_applied: list[FilterT] = Field(
         default_factory=list,
         description="List of advanced filter dicts applied to the query.",
     )
