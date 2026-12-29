@@ -1306,16 +1306,17 @@ def needs_string_cast_for_like(
     Return True if a column must be cast to a string before LIKE/ILIKE.
 
     Non-string columns always need the cast. Native UUID columns (see issue
-    #41795) and TIME columns report ``GenericDataType.STRING`` but are
-    rejected by LIKE/ILIKE without a cast on engines such as PostgreSQL
-    (``operator does not exist: time ~~* unknown``). TIME is recognized by its
-    SQLAlchemy type, so an adhoc column that refers to a TIME dataset column,
+    #41795), TIME columns and INTERVAL columns report
+    ``GenericDataType.STRING`` but are rejected by LIKE/ILIKE without a cast
+    on engines such as PostgreSQL (``operator does not exist: time ~~*
+    unknown``) and DuckDB. TIME and INTERVAL are recognized by their
+    SQLAlchemy type, so an adhoc column that refers to such a dataset column,
     which has no native type here, is caught too.
     """
     return (
         generic_type != utils.GenericDataType.STRING
         or is_uuid_native_type(native_type)
-        or isinstance(sqla_type, sa.types.Time)
+        or isinstance(sqla_type, (sa.types.Time, sa.types.Interval))
     )
 
 
