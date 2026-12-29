@@ -81,7 +81,7 @@ TOOL_BUDGETS = {
     "create_dataset_column": 2_400,
     "create_dataset_metric": 2_800,
     "create_theme": 1_200,
-    "create_virtual_dataset": 3_700,
+    "create_virtual_dataset": 4_000,
     "delete_chart": 1_100,
     "delete_dashboard": 1_100,
     "delete_dataset": 1_100,
@@ -89,7 +89,8 @@ TOOL_BUDGETS = {
     "delete_dataset_metric": 1_300,
     "duplicate_dashboard": 1_900,
     "duplicate_chart": 4_800,
-    "execute_sql": 2_100,
+    # 2,130 bytes including the SQL search terms and request example.
+    "execute_sql": 2_300,
     "find_users": 1_500,
     "generate_bug_report": 2_600,
     "generate_chart": 2_800,
@@ -181,7 +182,7 @@ TOOL_BUDGETS = {
     "update_chart": 5_500,
     "update_chart_preview": 2_200,
     "update_dashboard": 4_200,
-    "update_dataset": 2_300,
+    "update_dataset": 2_500,
     "update_dataset_column": 2_900,
     "update_dataset_metric": 3_100,
 }

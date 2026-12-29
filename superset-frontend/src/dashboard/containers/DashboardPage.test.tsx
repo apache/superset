@@ -2016,6 +2016,27 @@ test('URL filters keep routed clauses when a clause was injected', async () => {
   expect(urlClauses()).toEqual(expect.arrayContaining(routedCountryClauses));
 });
 
+// Both bounds fit in the range filter, so nothing is left in the URL to be
+// injected over them on a reload.
+test('URL filters with both inclusive bounds fill a range filter and leave the URL', async () => {
+  const yearFilterConfig = {
+    id: 'NATIVE_FILTER-year',
+    type: 'NATIVE_FILTER',
+    name: 'Year',
+    filterType: 'filter_range',
+    targets: [{ datasetId: 1, column: { name: 'year' } }],
+  };
+  window.history.replaceState({}, '', '/?f=(year:(gte:2020,lte:2024))');
+  renderPersistingDashboard({ filters: [yearFilterConfig] });
+
+  await waitForHydration();
+  expect(hydratedDataMask()[yearFilterConfig.id].filterState.value).toEqual([
+    2020, 2024,
+  ]);
+  expect(hydratedDataMask()[RISON_UNMATCHED_DATAMASK_ID]).toBeUndefined();
+  expect(new URLSearchParams(window.location.search).has('f')).toBe(false);
+});
+
 test('does not save the loaded selections until the viewer changes a filter', async () => {
   renderPersistingDashboard();
   await waitForHydration();
