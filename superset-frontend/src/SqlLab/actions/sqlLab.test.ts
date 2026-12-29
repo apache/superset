@@ -20,9 +20,11 @@ import fetchMock from 'fetch-mock';
 import configureMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import type { ThunkDispatch } from 'redux-thunk';
+import { applyMiddleware, createStore } from 'redux';
 import type { AnyAction } from 'redux';
 import { waitFor, defaultStore } from 'spec/helpers/testing-library';
 import * as actions from 'src/SqlLab/actions/sqlLab';
+import sqlLabReducer from 'src/SqlLab/reducers/sqlLab';
 import type { QueryEditor, Table, SqlLabRootState } from 'src/SqlLab/types';
 import { LOG_EVENT } from 'src/logger/actions';
 import {
@@ -3383,19 +3385,83 @@ test('postStopQuery keeps the error toast when a target commit wins before publi
   post.mockRestore();
 });
 
+// The order saves read the store again on every pass, so these tests need the
+// real reducer behind it rather than a mock store's fixed state.
+function setupTabOrderStore(queryEditors: object[]) {
+  const dispatched: AnyAction[] = [];
+  const store = createStore(
+    (state: SqlLabRootState | undefined, action: AnyAction) => {
+      dispatched.push(action);
+      return {
+        ...state,
+        sqlLab: sqlLabReducer(state?.sqlLab, action as actions.SqlLabAction),
+      } as SqlLabRootState;
+    },
+    {
+      sqlLab: { ...initialState.sqlLab, tables: [], queries: {}, queryEditors },
+    } as unknown as SqlLabRootState,
+    applyMiddleware(thunk),
+  );
+  dispatched.length = 0;
+  return { store, dispatch: store.dispatch as DispatchExts, dispatched };
+}
+
+const tabs = (...ids: string[]) => ids.map(id => ({ ...queryEditor, id }));
+
+type TabStatePut = {
+  id: string;
+  position: number;
+  finish: () => void;
+  fail: () => void;
+};
+
+// Stands in for the backend: a PUT reaches `saved` only when it is finished.
+function mockTabStatePuts() {
+  const saved: Record<string, number> = {};
+  const puts: TabStatePut[] = [];
+  const spy = jest
+    .spyOn(SupersetClient, 'put')
+    .mockImplementation(({ endpoint, postPayload }) => {
+      const id = endpoint!.split('/').pop()!;
+      const { position } = JSON.parse(
+        (postPayload as { extra_json: string }).extra_json,
+      );
+      return new Promise((resolve, reject) => {
+        puts.push({
+          id,
+          position,
+          finish: () => {
+            saved[id] = position;
+            resolve({} as never);
+          },
+          fail: () => reject(new Error('failed')),
+        });
+      });
+    });
+  return {
+    saved,
+    puts,
+    // The PUTs sent since the last call, once there are `count` of them.
+    next: async (count: number) => {
+      await waitFor(() => expect(puts).toHaveLength(count));
+      return puts.splice(0);
+    },
+    restore: () => spy.mockRestore(),
+  };
+}
+
 test('reorderQueryEditors moves the tab and saves every tab position', async () => {
   setupBackendSync();
   try {
-    const queryEditors = [
+    const { dispatch, dispatched } = setupTabOrderStore([
       { ...queryEditor, id: '1' },
       { ...queryEditor, id: '2', tabViewId: '20' },
       { ...queryEditor, id: 'local', inLocalStorage: true },
       { ...queryEditor, id: '3' },
-    ];
-    const store = mockStore({ sqlLab: { queryEditors } });
-    await store.dispatch(actions.reorderQueryEditors('3', '1'));
+    ]);
+    await dispatch(actions.reorderQueryEditors('3', '1'));
 
-    expect(store.getActions()).toEqual([
+    expect(dispatched).toEqual([
       {
         type: actions.REORDER_QUERY_EDITORS,
         queryEditorIds: ['3', '1', '2', 'local'],
@@ -3423,14 +3489,10 @@ test('reorderQueryEditors moves the tab and saves every tab position', async () 
 test('reorderQueryEditors only reorders locally without backend persistence', async () => {
   isFeatureEnabledMock.mockReturnValue(false);
   try {
-    const queryEditors = [
-      { ...queryEditor, id: '1' },
-      { ...queryEditor, id: '2' },
-    ];
-    const store = mockStore({ sqlLab: { queryEditors } });
-    await store.dispatch(actions.reorderQueryEditors('1', '2'));
+    const { dispatch, dispatched } = setupTabOrderStore(tabs('1', '2'));
+    await dispatch(actions.reorderQueryEditors('1', '2'));
 
-    expect(store.getActions()).toEqual([
+    expect(dispatched).toEqual([
       {
         type: actions.REORDER_QUERY_EDITORS,
         queryEditorIds: ['2', '1'],
@@ -3444,47 +3506,217 @@ test('reorderQueryEditors only reorders locally without backend persistence', as
 });
 
 test.each([
-  { name: 'dropped before its first sync', position: 1, expected: [1] },
-  { name: 'never dragged', position: undefined, expected: [] },
+  { name: 'dropped on itself', active: '1', over: '1' },
+  { name: 'that is gone', active: 'gone', over: '1' },
+  { name: 'dropped on a tab that is gone', active: '1', over: 'gone' },
 ])(
-  'syncQueryEditor saves the position of a tab $name',
-  async ({ position, expected }) => {
-    setupAsyncActions();
+  'reorderQueryEditors does nothing for a tab $name',
+  async ({ active, over }) => {
     setupBackendSync();
+    const backend = mockTabStatePuts();
     try {
-      const oldQueryEditor = { ...queryEditor, inLocalStorage: true };
-      // The store has the latest position: the tab may be dropped while the
-      // sync that was started for it is still running.
-      const store = mockStore({
-        sqlLab: {
-          queries: {},
-          tables: [],
-          queryEditors: [{ ...oldQueryEditor, position }],
-        },
-      });
-      await store.dispatch(actions.syncQueryEditor(oldQueryEditor));
+      const { dispatch, dispatched } = setupTabOrderStore(tabs('1', '2'));
+      await dispatch(actions.reorderQueryEditors(active, over));
 
-      const puts = fetchMock.callHistory
-        .calls(updateTabStateEndpoint)
-        .filter(({ options }) => options.method?.toLowerCase() === 'put');
-      expect(
-        puts.map(({ url, options }) => [
-          new URL(url).pathname,
-          JSON.parse(
-            JSON.parse(String((options.body as FormData).get('extra_json'))),
-          ),
-        ]),
-      ).toEqual(
-        expected.map(value => ['/tabstateview/1', { position: value }]),
-      );
+      expect(dispatched).toEqual([]);
+      expect(backend.puts).toEqual([]);
     } finally {
-      teardownBackendHistory();
+      backend.restore();
       teardownBackendFlag();
-      teardownDatasourceRoutes();
-      teardownAsyncHistory();
     }
   },
 );
+
+test('overlapping drags save one after the other and end on the last order', async () => {
+  setupBackendSync();
+  const backend = mockTabStatePuts();
+  try {
+    const { dispatch, dispatched } = setupTabOrderStore(tabs('1', '2', '3'));
+    const first = dispatch(actions.reorderQueryEditors('3', '1'));
+    const firstPuts = await backend.next(3);
+
+    // Two more drags while the first one's saves are still running: nothing is
+    // sent until those are done, then only the last order is.
+    const second = dispatch(actions.reorderQueryEditors('1', '3'));
+    const third = dispatch(actions.reorderQueryEditors('2', '1'));
+    firstPuts[2].finish();
+    firstPuts[0].finish();
+    await new Promise(resolve => {
+      setTimeout(resolve, 0);
+    });
+    expect(backend.puts).toEqual([]);
+    firstPuts[1].finish();
+
+    const lastPuts = await backend.next(3);
+    expect(lastPuts.map(({ id, position }) => [id, position])).toEqual([
+      ['2', 0],
+      ['1', 1],
+      ['3', 2],
+    ]);
+    lastPuts.reverse().forEach(({ finish }) => finish());
+    await Promise.all([first, second, third]);
+
+    expect(backend.saved).toEqual({ 2: 0, 1: 1, 3: 2 });
+    expect(backend.puts).toEqual([]);
+    expect(dispatched.filter(({ type }) => type === ADD_TOAST)).toEqual([]);
+  } finally {
+    backend.restore();
+    teardownBackendFlag();
+  }
+});
+
+test('a drag that lands while an earlier save partly fails still saves the last order', async () => {
+  setupBackendSync();
+  const backend = mockTabStatePuts();
+  try {
+    const { dispatch, dispatched } = setupTabOrderStore(tabs('1', '2', '3'));
+    const first = dispatch(actions.reorderQueryEditors('3', '1'));
+    const [three, one, two] = await backend.next(3);
+    const second = dispatch(actions.reorderQueryEditors('2', '3'));
+    three.finish();
+    one.fail();
+    two.finish();
+
+    (await backend.next(3)).forEach(({ finish }) => finish());
+    await Promise.all([first, second]);
+
+    expect(backend.saved).toEqual({ 2: 0, 3: 1, 1: 2 });
+    expect(dispatched.filter(({ type }) => type === ADD_TOAST)).toEqual([]);
+  } finally {
+    backend.restore();
+    teardownBackendFlag();
+  }
+});
+
+test('an order save that partly fails is repeated until every tab is saved', async () => {
+  setupBackendSync();
+  const backend = mockTabStatePuts();
+  try {
+    const { dispatch, dispatched } = setupTabOrderStore(tabs('1', '2', '3'));
+    const done = dispatch(actions.reorderQueryEditors('3', '1'));
+    const [three, one, two] = await backend.next(3);
+    three.finish();
+    one.fail();
+    two.finish();
+    await waitFor(() => expect(backend.puts).toHaveLength(3), {
+      timeout: 3000,
+    });
+    (await backend.next(3)).forEach(({ finish }) => finish());
+    await done;
+
+    expect(backend.saved).toEqual({ 3: 0, 1: 1, 2: 2 });
+    expect(dispatched.filter(({ type }) => type === ADD_TOAST)).toEqual([]);
+  } finally {
+    backend.restore();
+    teardownBackendFlag();
+  }
+});
+
+test('an order save that keeps failing warns once and the next drag saves again', async () => {
+  setupBackendSync();
+  const put = jest
+    .spyOn(SupersetClient, 'put')
+    .mockRejectedValue(new Error('failed'));
+  jest.useFakeTimers();
+  try {
+    const { dispatch, dispatched } = setupTabOrderStore(tabs('1', '2'));
+    const done = dispatch(actions.reorderQueryEditors('2', '1'));
+    await jest.advanceTimersByTimeAsync(10000);
+    await done;
+
+    expect(put).toHaveBeenCalledTimes(6);
+    expect(dispatched.filter(({ type }) => type === ADD_TOAST)).toEqual([
+      expect.objectContaining({
+        payload: expect.objectContaining({ toastType: ToastType.Danger }),
+      }),
+    ]);
+
+    put.mockClear().mockResolvedValue({} as never);
+    await dispatch(actions.reorderQueryEditors('2', '1'));
+    expect(put).toHaveBeenCalledTimes(2);
+  } finally {
+    jest.useRealTimers();
+    put.mockRestore();
+    teardownBackendFlag();
+  }
+});
+
+test('the first sync of a dropped tab waits for a running order save', async () => {
+  setupAsyncActions();
+  setupBackendSync();
+  const backend = mockTabStatePuts();
+  try {
+    // The POST that syncs the tab answers with backend id 1.
+    const newTab = { ...queryEditor, id: 'new', inLocalStorage: true };
+    const { store, dispatch } = setupTabOrderStore([...tabs('8', '9'), newTab]);
+    const drag = dispatch(actions.reorderQueryEditors('new', '8'));
+    const firstPuts = await backend.next(2);
+    expect(firstPuts.map(({ id, position }) => [id, position])).toEqual([
+      ['8', 1],
+      ['9', 2],
+    ]);
+
+    const sync = dispatch(actions.syncQueryEditor(newTab));
+    await waitFor(() =>
+      expect(store.getState().sqlLab.queryEditors[0].tabViewId).toBe('1'),
+    );
+    expect(backend.puts).toEqual([]);
+    firstPuts.forEach(({ finish }) => finish());
+
+    (await backend.next(3)).forEach(({ finish }) => finish());
+    await Promise.all([drag, sync]);
+    expect(backend.saved).toEqual({ 1: 0, 8: 1, 9: 2 });
+  } finally {
+    backend.restore();
+    teardownBackendHistory();
+    teardownBackendFlag();
+    teardownDatasourceRoutes();
+    teardownAsyncHistory();
+  }
+});
+
+test('syncQueryEditor syncs a tab without a database', async () => {
+  setupAsyncActions();
+  setupBackendSync();
+  try {
+    const newTab = {
+      ...queryEditor,
+      id: 'new',
+      dbId: undefined,
+      inLocalStorage: true,
+    };
+    const { store, dispatch } = setupTabOrderStore([newTab]);
+    await dispatch(actions.syncQueryEditor(newTab));
+
+    expect(store.getState().sqlLab.queryEditors[0].tabViewId).toBe('1');
+    expect(fetchMock.callHistory.calls('getDatabase')).toHaveLength(0);
+  } finally {
+    teardownBackendHistory();
+    teardownBackendFlag();
+    teardownDatasourceRoutes();
+    teardownAsyncHistory();
+  }
+});
+
+test('syncQueryEditor saves no position for a tab that was never dragged', async () => {
+  setupAsyncActions();
+  setupBackendSync();
+  const backend = mockTabStatePuts();
+  try {
+    const newTab = { ...queryEditor, id: 'new', inLocalStorage: true };
+    const { store, dispatch } = setupTabOrderStore([...tabs('8'), newTab]);
+    await dispatch(actions.syncQueryEditor(newTab));
+
+    expect(store.getState().sqlLab.queryEditors[1].tabViewId).toBe('1');
+    expect(backend.puts).toEqual([]);
+  } finally {
+    backend.restore();
+    teardownBackendHistory();
+    teardownBackendFlag();
+    teardownDatasourceRoutes();
+    teardownAsyncHistory();
+  }
+});
 
 test.each([
   QueryState.Running,

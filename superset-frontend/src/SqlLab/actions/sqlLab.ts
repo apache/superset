@@ -702,7 +702,7 @@ function migrateQuery(
     );
 }
 
-function saveTabPosition(
+async function saveTabPosition(
   tabViewId: string,
   position: number,
 ): Promise<unknown> {
@@ -712,12 +712,62 @@ function saveTabPosition(
   });
 }
 
-function addTabOrderErrorToast() {
-  return addDangerToast(
-    t(
-      'An error occurred while saving the tab order. Please contact your administrator.',
-    ),
-  );
+const TAB_ORDER_SAVE_ATTEMPTS = 3;
+const TAB_ORDER_RETRY_DELAY = 1000;
+
+// The page has one tab order, so every caller shares one save loop.
+let tabOrderSave: Promise<void> | null = null;
+let tabOrderChanged = false;
+
+/**
+ * Saves the place of every tab that has a backend id. Saves never overlap: a
+ * change made while one is running is picked up by another pass after it, which
+ * reads the order from the store again, so the last order is written last. A
+ * pass that partly fails is repeated whole, since it can leave a mix of two
+ * orders behind.
+ */
+function saveTabOrder(): SqlLabThunkAction<Promise<void>> {
+  return (dispatch: AppDispatch, getState: GetState) => {
+    tabOrderChanged = true;
+    tabOrderSave ??= (async () => {
+      let attemptsLeft = TAB_ORDER_SAVE_ATTEMPTS;
+      while (tabOrderChanged) {
+        tabOrderChanged = false;
+        // eslint-disable-next-line no-await-in-loop
+        const results = await Promise.allSettled(
+          getState().sqlLab.queryEditors.map((qe, position) =>
+            qe.inLocalStorage
+              ? undefined
+              : saveTabPosition(qe.tabViewId ?? qe.id, position),
+          ),
+        );
+        // A newer order replaces this one, whether or not it was saved.
+        if (
+          !tabOrderChanged &&
+          results.some(({ status }) => status === 'rejected')
+        ) {
+          attemptsLeft -= 1;
+          if (attemptsLeft > 0) {
+            // eslint-disable-next-line no-await-in-loop
+            await new Promise(resolve => {
+              setTimeout(resolve, TAB_ORDER_RETRY_DELAY);
+            });
+            tabOrderChanged = true;
+          } else {
+            dispatch(
+              addDangerToast(
+                t(
+                  'An error occurred while saving the tab order. Please contact your administrator.',
+                ),
+              ),
+            );
+          }
+        }
+      }
+      tabOrderSave = null;
+    })();
+    return tabOrderSave;
+  };
 }
 
 /**
@@ -778,9 +828,9 @@ export function syncQueryEditor(
       };
       // Read from the store: the tab may have been dropped since this sync
       // started, and drops skip tabs that have no backend id yet.
-      const position = getState().sqlLab.queryEditors.find(
-        ({ id }) => id === queryEditor.id,
-      )?.position;
+      const wasDropped =
+        getState().sqlLab.queryEditors.find(({ id }) => id === queryEditor.id)
+          ?.position !== undefined;
       dispatch({
         type: MIGRATE_QUERY_EDITOR,
         oldQueryEditor: queryEditor,
@@ -798,13 +848,7 @@ export function syncQueryEditor(
         ...queriesToMigrate.map((query: Query) =>
           migrateQuery(query.id, newQueryEditor.tabViewId!, dispatch),
         ),
-        ...(position === undefined
-          ? []
-          : [
-              saveTabPosition(newQueryEditor.tabViewId, position).catch(() =>
-                dispatch(addTabOrderErrorToast()),
-              ),
-            ]),
+        ...(wasDropped ? [dispatch(saveTabOrder())] : []),
       ]);
     } catch {
       return dispatch(
@@ -941,17 +985,7 @@ export function reorderQueryEditors(
     if (!isFeatureEnabled(FeatureFlag.SqllabBackendPersistence)) {
       return Promise.resolve();
     }
-    const byId = Object.fromEntries(queryEditors.map(qe => [qe.id, qe]));
-    return Promise.all(
-      queryEditorIds
-        .map(id => byId[id])
-        .map((qe, position) =>
-          qe.inLocalStorage
-            ? null
-            : saveTabPosition(qe.tabViewId ?? qe.id, position),
-        )
-        .filter(Boolean),
-    ).catch(() => dispatch(addTabOrderErrorToast()));
+    return dispatch(saveTabOrder());
   };
 }
 

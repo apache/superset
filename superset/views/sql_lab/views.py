@@ -86,6 +86,12 @@ def _merge_extra_json(tab_state_id: int, extra_json: Any) -> Any:
     a write that only carries some keys (e.g. a tab's ``position`` after a
     drag) doesn't drop the others. Anything that isn't a JSON object is
     written as-is, as before.
+
+    The read locks the tab's row until the caller's transaction ends, so the
+    caller must write the result in that same transaction. A concurrent merge
+    into the same tab then waits and reads what this one committed. SQLite has
+    no row locks and ignores the clause: there, two overlapping merges may start
+    from the same value, and the later write drops the earlier one's keys.
     """
     try:
         incoming = json.loads(extra_json)
@@ -93,7 +99,14 @@ def _merge_extra_json(tab_state_id: int, extra_json: Any) -> Any:
         return extra_json
     if not isinstance(incoming, dict):
         return extra_json
-    saved = db.session.query(TabState.extra_json).filter_by(id=tab_state_id).scalar()
+    # Selecting the column rather than the entity reads the row itself, never a
+    # copy the session already holds.
+    saved = (
+        db.session.query(TabState.extra_json)
+        .filter_by(id=tab_state_id)
+        .with_for_update()
+        .scalar()
+    )
     try:
         existing = json.loads(saved or "{}")
     except (TypeError, ValueError):
