@@ -31,6 +31,10 @@ Flask-Login's user loader, so deletion needs no epoch.
 
 The mechanism is inert until an epoch is set: users that were never disabled
 (NULL epoch) are never affected, so it is backwards compatible by default.
+
+The same epoch applies to credentials that do not use the session: JWT access
+and refresh tokens are compared by their ``iat`` claim, and API keys by their
+creation time (see ``is_credential_invalidated``).
 """
 
 import logging
@@ -126,7 +130,33 @@ def _get_user_invalidated_at(user: Any) -> Optional[datetime]:
     extra_attributes = getattr(user, "extra_attributes", None)
     if not extra_attributes:
         return None
-    return extra_attributes[0].sessions_invalidated_at
+    invalidated_at = extra_attributes[0].sessions_invalidated_at
+    return invalidated_at if isinstance(invalidated_at, datetime) else None
+
+
+def has_sign_out_time(user: Any) -> bool:
+    """Whether ``user`` has a recorded invalidation epoch."""
+    return _get_user_invalidated_at(user) is not None
+
+
+def is_credential_invalidated(user: Any, issued_at: Any) -> bool:
+    """
+    Apply the session rule to a non-session credential (a JWT or an API key).
+
+    ``issued_at`` is the credential's issue time in epoch seconds (a JWT's
+    ``iat`` claim, or an API key's creation time). A credential issued before
+    the user's invalidation epoch is invalidated, exactly like a session that
+    logged in before it; one issued afterwards is not. A missing or
+    non-numeric ``issued_at`` is treated like a session with no ``_login_at``.
+    Users with no epoch are never affected.
+    """
+    if (
+        isinstance(issued_at, bool)
+        or not isinstance(issued_at, (int, float))
+        or (isinstance(issued_at, float) and not math.isfinite(issued_at))
+    ):
+        issued_at = None
+    return is_session_invalidated(issued_at, _get_user_invalidated_at(user))
 
 
 def enforce_session_validity() -> Optional[Response]:
