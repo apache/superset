@@ -19,10 +19,9 @@
 SIP-99C (#47688): ``ValidateDatabaseParametersCommand.validate()`` must not
 mutate command state.
 
-``validate()`` used to load the existing database onto ``self._model``, so
-``run()`` depended on ``validate()`` having run first. ``validate()`` now
-delegates to ``_load_model()``, which returns the model, and ``run()`` calls
-that helper directly.
+``validate()`` and ``run()`` each call ``_load_model()``, which returns the
+existing database instead of storing it on the command, so ``run()`` does not
+depend on ``validate()`` having run first.
 """
 
 from __future__ import annotations
