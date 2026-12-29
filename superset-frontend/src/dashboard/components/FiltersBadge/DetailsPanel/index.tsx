@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { KeyboardEvent, RefObject, useEffect, useRef } from 'react';
+import { KeyboardEvent, RefObject, useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { Menu, MenuProps } from '@superset-ui/core/components/Menu';
@@ -49,6 +49,7 @@ const DetailsPanelPopover = ({
   const activeTabs = useSelector<RootState>(
     state => state.dashboardState?.activeTabs,
   );
+  const [isPinned, setIsPinned] = useState(false);
   const isHoveringRef = useRef(false);
   const openedByHoverRef = useRef(false);
   const clickedSinceEnterRef = useRef(false);
@@ -58,10 +59,14 @@ const DetailsPanelPopover = ({
     openedByHoverRef.current = false;
     clickedSinceEnterRef.current = false;
     suppressNextCloseRef.current = false;
+    setIsPinned(false);
   };
 
   useEffect(() => {
-    resetInteractionState();
+    openedByHoverRef.current = false;
+    clickedSinceEnterRef.current = false;
+    suppressNextCloseRef.current = false;
+    setIsPinned(false);
     setPopoverVisible(false);
   }, [activeTabs, setPopoverVisible]);
 
@@ -103,10 +108,12 @@ const DetailsPanelPopover = ({
       openedByHoverRef.current = false;
       clickedSinceEnterRef.current = true;
       suppressNextCloseRef.current = false;
+      setIsPinned(true);
     } else if (openedByHoverRef.current) {
       // Pin a hover-opened popover instead of immediately closing on first click.
       openedByHoverRef.current = false;
       suppressNextCloseRef.current = true;
+      setIsPinned(true);
     } else {
       resetInteractionState();
     }
@@ -205,7 +212,7 @@ const DetailsPanelPopover = ({
         minWidth: 200,
         maxWidth: 300,
       }}
-      trigger={['hover', 'click']}
+      trigger={isPinned ? ['click'] : ['hover', 'click']}
       open={popoverVisible}
       onOpenChange={handleOpenChange}
       placement="bottomRight"

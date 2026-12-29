@@ -464,7 +464,7 @@ test('Click opens the popover and second click closes it', async () => {
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('Hover opens the popover and clicking immediately keeps it open', async () => {
+test('Hover opens the popover and clicking pins it through mouse leave', async () => {
   render(<StatefulDetailsPanel />, { useRedux: true });
   const trigger = screen.getByRole('button', { name: 'Filter status' });
 
@@ -476,8 +476,46 @@ test('Hover opens the popover and clicking immediately keeps it open', async () 
   expect(screen.getByRole('menu')).toBeInTheDocument();
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
 
+  // Moving the pointer away must not close a click-pinned popover.
+  await userEvent.unhover(trigger);
+  await new Promise(resolve => {
+    setTimeout(resolve, 250);
+  });
+  expect(screen.getByRole('menu')).toBeInTheDocument();
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
   // A subsequent click closes the now click-pinned popover.
   await userEvent.click(trigger);
+  await waitFor(() =>
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument(),
+  );
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('Hover opens the popover and unhovering closes it when not pinned', async () => {
+  render(<StatefulDetailsPanel />, { useRedux: true });
+  const trigger = screen.getByRole('button', { name: 'Filter status' });
+
+  await userEvent.hover(trigger);
+  expect(await screen.findByRole('menu')).toBeInTheDocument();
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+  await userEvent.unhover(trigger);
+  await waitFor(() =>
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument(),
+  );
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('Clicking outside closes a click-pinned popover', async () => {
+  render(<StatefulDetailsPanel />, { useRedux: true });
+  const trigger = screen.getByRole('button', { name: 'Filter status' });
+
+  await userEvent.click(trigger);
+  expect(await screen.findByRole('menu')).toBeInTheDocument();
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+  await userEvent.click(document.body);
   await waitFor(() =>
     expect(screen.queryByRole('menu')).not.toBeInTheDocument(),
   );
