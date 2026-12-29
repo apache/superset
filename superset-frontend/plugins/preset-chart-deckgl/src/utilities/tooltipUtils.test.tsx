@@ -240,3 +240,20 @@ test('tooltips do not show the size metric under the name of another metric', ()
     'avg__price',
   );
 });
+
+test('the configured metric row shows the metric, not a layer prop of the same name', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_path',
+    tooltip_contents: ['name'],
+    metric: 'width',
+  } as QueryFormData;
+  const hoverData = {
+    object: { name: 'North', width: 20, extraProps: { width: 200 } },
+  };
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(content(hoverData));
+
+  expect(container.textContent).toBe('name: Northwidth: 200');
+});

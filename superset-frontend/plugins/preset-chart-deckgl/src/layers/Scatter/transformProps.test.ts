@@ -19,6 +19,8 @@
 
 import { ChartProps, DatasourceType } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
+import { render } from '@testing-library/react';
+import { getLayer } from './Scatter';
 import transformProps, {
   filterDrawableGeographicPoints,
 } from './transformProps';
@@ -31,6 +33,12 @@ interface ScatterFeature {
   cat_color?: string;
   extraProps?: Record<string, unknown>;
 }
+
+// maplibre-gl 6 is ESM-only, so jest can't resolve it; DeckGLContainer.tsx
+// (pulled in via factory.tsx) calls setWorkerUrl() on it at import time.
+jest.mock('maplibre-gl', () => ({ setWorkerUrl: jest.fn() }), {
+  virtual: true,
+});
 
 jest.mock('../spatialUtils', () => ({
   ...jest.requireActual('../spatialUtils'),
@@ -720,3 +728,38 @@ test('Scatter transformProps should not let a source column named cat_color over
   expect(features).toHaveLength(1);
   expect(features[0]?.cat_color).toBe(NULL_CATEGORY_KEY);
 });
+
+test.each([
+  ['field list', undefined, ['radius: 5', '']],
+  ['template', 'radius: {{radius}}', ['radius: 5', 'radius: ']],
+])(
+  '%s tooltip shows the value of a metric named "radius", not the point size',
+  (_, tooltip_template, expected) => {
+    const formData = {
+      slice_id: 1,
+      spatial: { type: 'latlong', latCol: 'lat', lonCol: 'lon' },
+      point_radius_fixed: { type: 'metric', value: 'radius' },
+      point_unit: 'radius_km',
+      tooltip_contents: [{ item_type: 'metric', metric_name: 'radius' }],
+      tooltip_template,
+    };
+    const { payload } = transformProps({
+      rawFormData: formData,
+      queriesData: [
+        { data: [5, null].map(radius => ({ lat: 1, lon: 2, radius })) },
+      ],
+    } as unknown as ChartProps);
+    const setTooltip = jest.fn();
+    const layer = getLayer({ formData, payload, setTooltip } as any);
+    const data = layer.props.data as any[];
+
+    expect(data.map(d => d.radius)).toEqual([5000, 10]);
+    expect(
+      data.map(object => {
+        (layer.props as any).onHover({ picked: true, object });
+        const [{ content }] = setTooltip.mock.lastCall;
+        return render(content).container.textContent;
+      }),
+    ).toEqual(expected);
+  },
+);
