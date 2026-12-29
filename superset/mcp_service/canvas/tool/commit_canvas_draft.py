@@ -71,7 +71,8 @@ def commit_canvas_draft(token: str, revision: int) -> CanvasDraftResponse:
     A mutating commit returns the ``error_type`` ``CanvasRevisionConflict`` if
     the canvas changed, or ``WidgetRevisionConflict`` if a shared widget
     changed. Widget conflicts can have ``canvas_changed=false``.
-    ``DraftUnavailable`` means the token can't be used; start a new draft.
+    ``DraftUnavailable`` means the token can't be used; start a new draft only
+    for the next change, not to retry the publish.
     No conflict publishes partial changes.
     """
     return CanvasDraftResponse.model_validate(
