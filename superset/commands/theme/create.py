@@ -39,24 +39,35 @@ class CreateThemeCommand(CreateMixin, BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=ThemeCreateFailedError))
     def run(self) -> Theme:
-        self.validate()
+        properties = self._validated_properties()
         # User-created themes are never system themes.
-        self._properties["is_system"] = False
-        return ThemeDAO.create(attributes=self._properties)
+        properties["is_system"] = False
+        return ThemeDAO.create(attributes=properties)
 
-    def _populate_subjects(self, exceptions: list[ValidationError]) -> None:
+    def _populate_subjects(
+        self, properties: dict[str, Any], exceptions: list[ValidationError]
+    ) -> None:
         populate_subjects(
-            self._properties,
+            properties,
             exceptions,
             include_viewers=False,
         )
 
     def validate(self) -> None:
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:
+        """Resolve editors on a copy of the submitted payload.
+
+        ``self._properties`` stays the payload the command was constructed with.
+        """
+        properties = dict(self._properties)
         exceptions: list[ValidationError] = []
 
         # Resolve the ``editors`` payload into Subjects, defaulting to the
         # requesting user and preventing self-lockout.
-        self._populate_subjects(exceptions)
+        self._populate_subjects(properties, exceptions)
 
         if exceptions:
             raise ThemeInvalidError(exceptions=exceptions)
+        return properties
