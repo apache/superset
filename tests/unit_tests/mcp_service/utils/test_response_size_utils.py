@@ -1677,3 +1677,49 @@ def test_csv_record_boundaries_reject_malformed_quotes(value: str) -> None:
 
     with pytest.raises(csv.Error):
         _csv_record_ends(value)
+
+
+@pytest.mark.parametrize("section", ["columns", "metrics"])
+@pytest.mark.parametrize("returned,page_size", [(3, 10), (0, 10), (0, 1)])
+def test_dataset_items_continuation_preserves_discovery_offset(
+    section: str, returned: int, page_size: int
+) -> None:
+    """A cut discovery page retries its missing suffix, never legacy metadata."""
+    from superset.mcp_service.dataset.schemas import GetDatasetInfoRequest
+    from superset.mcp_service.utils.response_size_utils import describe_truncated_lists
+
+    request = {
+        "identifier": 7,
+        "discovery": {
+            "section": section,
+            "search": "amount",
+            "page": 3,
+            "page_size": page_size,
+        },
+    }
+    payload: dict[str, Any] = {
+        "source": {"id": 7},
+        "section": section,
+        "page": 3,
+        "page_size": page_size,
+        "items": list(range(page_size)),
+    }
+    report = describe_truncated_lists(
+        "get_dataset_info",
+        payload,
+        {**payload, "items": payload["items"][:returned]},
+        {"request": request},
+    )
+    continuation = report["items"]["continuation"]
+    if page_size == 1:
+        assert continuation is None
+        return
+    assert continuation["tool"] == "get_dataset_info"
+    args = continuation["arguments"]["request"]
+    validated = GetDatasetInfoRequest.model_validate(args)
+    assert validated.identifier == 7
+    assert validated.discovery is not None
+    assert validated.discovery.section == section
+    assert validated.discovery.search == "amount"
+    assert validated.discovery.page_size == 1
+    assert validated.discovery.page == 2 * page_size + returned + 1

@@ -539,9 +539,12 @@ def _convert_to_response(
 
     data_truncation = [stmt.truncated for stmt in statements if stmt.data is not None]
     last_data_stmt = None
-    for stmt in reversed(statements):
+    result_statement_index = None
+    for index in range(len(statements) - 1, -1, -1):
+        stmt = statements[index]
         if stmt.data is not None:
             last_data_stmt = stmt
+            result_statement_index = index
             break
 
     if last_data_stmt is not None and last_data_stmt.data is not None:
@@ -585,5 +588,6 @@ def _convert_to_response(
             else None
         ),
         statements=statements,
+        result_statement_index=result_statement_index,
         multi_statement_warning=multi_statement_warning,
     )

@@ -625,6 +625,32 @@ def _component_continuation(
     }
 
 
+def _dataset_items_continuation(
+    request: dict[str, Any], payload: dict[str, Any], returned: int
+) -> dict[str, Any] | None:
+    """Resume discovery at the first omitted member, or stop at one item."""
+    discovery = request.get("discovery")
+    if not isinstance(discovery, dict):
+        return None
+    page_size = payload.get("page_size", 25)
+    page = payload.get("page", 1)
+    if not returned and page_size == 1:
+        return None
+    # Single-item pages can represent any suffix offset without skipping
+    # members when the original page size is not divisible by the cut.
+    return {
+        "tool": "get_dataset_info",
+        "arguments": {
+            **request,
+            "discovery": {
+                **discovery,
+                "page": (page - 1) * page_size + returned + 1,
+                "page_size": 1,
+            },
+        },
+    }
+
+
 def _list_continuation(
     tool_name: str,
     field: str,
@@ -637,6 +663,8 @@ def _list_continuation(
     identifier = payload.get("id")
     if identifier is None:
         identifier = request.get("identifier")
+    if tool_name == "get_dataset_info" and field == "items":
+        return _dataset_items_continuation(request, payload, returned)
     if tool_name == "get_dataset_info" and field in {"columns", "metrics"}:
         return {
             "tool": "get_dataset_info",
@@ -1358,6 +1386,21 @@ _DEFAULT_ROW_LIMIT_ADVICE = (
 )
 
 
+def _copy_result_statement(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Copy the promoted SQL statement before changing its completeness flag."""
+    statements = data.get("statements")
+    index = data.get("result_statement_index")
+    if (
+        isinstance(statements, list)
+        and isinstance(index, int)
+        and 0 <= index < len(statements)
+    ):
+        data["statements"] = list(statements)
+        statement = data["statements"][index] = dict(statements[index])
+        return statement
+    return None
+
+
 def _truncate_rows_field(
     data: dict[str, Any],
     row_field: str,
@@ -1365,6 +1408,7 @@ def _truncate_rows_field(
     advice: str,
     *,
     query_dataset: bool = False,
+    execute_sql: bool = False,
 ) -> list[str] | None:
     """Try to bisect ``data[row_field]`` down to fit the limit.
 
@@ -1378,9 +1422,18 @@ def _truncate_rows_field(
 
     original_metadata = {
         key: data[key]
-        for key in ("summary", "warnings", "total_rows", "row_count", "truncated")
+        for key in (
+            "summary",
+            "warnings",
+            "total_rows",
+            "row_count",
+            "truncated",
+            "statements",
+        )
         if key in data
     }
+
+    statement = _copy_result_statement(data) if execute_sql else None
 
     def update_metadata(kept: int) -> None:
         """Measure exactly the metadata that will accompany this row prefix."""
@@ -1401,6 +1454,8 @@ def _truncate_rows_field(
             data["row_count"] = kept
         if "truncated" in data:
             data["truncated"] = True
+        if statement is not None:
+            statement["truncated"] = True
 
     kept = _bisect_row_limit(data, row_field, original_rows, max_bytes, update_metadata)
     if kept < original_count:
@@ -1409,7 +1464,14 @@ def _truncate_rows_field(
     # No rows were dropped, so restore the original metadata.
     del data["_response_truncated"]
     del data["_truncation_notes"]
-    for key in ("summary", "warnings", "total_rows", "row_count", "truncated"):
+    for key in (
+        "summary",
+        "warnings",
+        "total_rows",
+        "row_count",
+        "truncated",
+        "statements",
+    ):
         if key in original_metadata:
             data[key] = original_metadata[key]
         else:
@@ -1687,6 +1749,7 @@ def truncate_query_result(
             max_bytes,
             advice,
             query_dataset=tool_name == "query_dataset",
+            execute_sql=tool_name == "execute_sql",
         )
     if notes is None:
         notes = _truncate_csv_field(data, max_bytes, advice)

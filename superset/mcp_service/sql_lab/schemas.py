@@ -234,6 +234,10 @@ class ExecuteSqlResponse(BaseModel):
             "the last data-bearing result is at the top level."
         ),
     )
+    result_statement_index: int | None = Field(
+        None,
+        description="Zero-based index of the statement owning top-level rows/columns.",
+    )
     multi_statement_warning: str | None = Field(
         None,
         description=(

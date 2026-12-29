@@ -176,3 +176,59 @@ def test_probe_trim_across_statement_shapes(
     assert _resolve_row_probe(result, 1, True) is True
     assert stmt.row_count == 1
     assert _data_to_statement_data(stmt.data).rows == [{"n": 1}]
+
+
+@pytest.mark.parametrize("trailing_dml", [False, True])
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_size_guard_updates_promoted_statement(
+    trailing_dml: bool, as_dict: bool
+) -> None:
+    """The promoted result's statement flag follows size cuts, not trailing DML."""
+    from copy import deepcopy
+
+    from superset_core.queries.types import QueryStatus
+
+    from superset.mcp_service.sql_lab.tool.execute_sql import _convert_to_response
+    from superset.mcp_service.utils.response_size_utils import truncate_query_result
+
+    statements = [
+        StatementResult(
+            original_sql="SELECT 1",
+            executed_sql="SELECT 1",
+            data=pd.DataFrame([{"n": 1}]),
+            row_count=1,
+        ),
+        StatementResult(
+            original_sql="SELECT payload FROM numbers",
+            executed_sql="SELECT payload FROM numbers",
+            data=pd.DataFrame([{"payload": "x" * 500} for _ in range(20)]),
+            row_count=20,
+        ),
+    ]
+    if trailing_dml:
+        statements.append(
+            StatementResult(
+                original_sql="UPDATE numbers SET n = 1",
+                executed_sql="UPDATE numbers SET n = 1",
+                row_count=20,
+            )
+        )
+    response = _convert_to_response(
+        QueryResult(
+            status=QueryStatus.SUCCESS,
+            statements=statements,
+        )
+    )
+    original = deepcopy(response.model_dump())
+    wire = response.model_dump() if as_dict else response
+    result, cut, _ = truncate_query_result(wire, 2500, tool_name="execute_sql")
+    assert cut
+    assert isinstance(result, dict)
+    assert result["truncated"] is True
+    assert result["statements"][1]["truncated"] is True
+    assert result["statements"][0] == original["statements"][0]
+    if trailing_dml:
+        assert result["statements"][2] == original["statements"][2]
+    assert (wire if isinstance(wire, dict) else wire.model_dump()) == original
+    assert result["row_count"] == len(result["rows"])
+    assert result["result_statement_index"] == 1

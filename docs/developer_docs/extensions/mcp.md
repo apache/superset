@@ -123,6 +123,11 @@ values are never included.
 
 The summary section defaults when omitted and ignores search/pagination.
 Member pages carry both the dataset ID and UUID in `source`.
+If the response size guard cuts `items`, follow
+`_truncated_lists.items.continuation` instead of `next_page`: it preserves
+the discovery section/search and requests single-item pages beginning at the
+first omitted member. A null continuation means even a single-item page was
+cut; narrow the search instead of repeating that request.
 `discovery` cannot be combined with explicit `select_columns` (including its
 `columns` alias) or `column_fields`. Omitting `discovery` retains the existing
 response and field-selection behavior. Dataset routing constraints still apply.
@@ -427,6 +432,13 @@ Use consistent response structures:
 # Error response
 {"status": "error", "error": "Clear error message", "timestamp": "2024-01-01T00:00:00Z"}
 ```
+
+For `execute_sql`, `result_statement_index` identifies the zero-based entry
+in `statements` that owns the top-level rows and columns (null when no statement
+returns rows). A response-size cut sets both the overall `truncated` flag and
+that statement's flag, without changing earlier results or trailing DML.
+Statement `row_count` remains the executor's count; top-level `row_count`
+counts retained rows.
 
 For `get_chart_data` CSV exports, the response size guard removes whole CSV
 records, including records with quoted multiline cells. A size cut sets
