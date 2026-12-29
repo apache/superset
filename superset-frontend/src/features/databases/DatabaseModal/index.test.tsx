@@ -19,7 +19,7 @@
 
 // TODO: These tests should be made atomic in separate files
 
-import { useState } from 'react';
+import { ComponentType, useState } from 'react';
 import fetchMock from 'fetch-mock';
 import {
   render,
@@ -36,7 +36,7 @@ import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import setupCodeOverrides from 'src/setup/setupCodeOverrides';
 import * as hooks from 'src/views/CRUD/hooks';
-import { DatabaseObject, ConfigurationMethod } from '../types';
+import { DatabaseObject, ConfigurationMethod, SwitchProps } from '../types';
 import DatabaseModal, {
   dbReducer,
   DBReducerActionType,
@@ -3603,13 +3603,15 @@ test('editing a field clears the connection error', async () => {
 });
 
 /** Register a custom SSH tunnel switch; the returned function removes it again. */
-function registerSshTunnelExtension() {
+function registerSshTunnelExtension(
+  component: ComponentType<any> = () => (
+    <>ssh_tunnel.form.switch extension component</>
+  ),
+) {
   const extensionsRegistry = getExtensionsRegistry();
   const previous = extensionsRegistry.get('ssh_tunnel.form.switch');
 
-  extensionsRegistry.set('ssh_tunnel.form.switch', () => (
-    <>ssh_tunnel.form.switch extension component</>
-  ));
+  extensionsRegistry.set('ssh_tunnel.form.switch', component);
 
   setupCodeOverrides();
 
@@ -3642,6 +3644,28 @@ test('should render the extension component in the dynamic form too', async () =
     unregister();
   }
 });
+
+// SQLite opens the SQLAlchemy URI form, PostgreSQL the dynamic form.
+test.each(['SQLite', 'PostgreSQL'])(
+  'should pass dbModel to the extension component for %s',
+  async dbEngine => {
+    const unregister = registerSshTunnelExtension(
+      ({ dbModel }: SwitchProps) => (
+        <>
+          {`${dbModel.name} disables SSH tunnels: ${dbModel.engine_information.disable_ssh_tunneling}`}
+        </>
+      ),
+    );
+    try {
+      setup({ dbEngine });
+      expect(
+        await screen.findByText(`${dbEngine} disables SSH tunnels: false`),
+      ).toBeInTheDocument();
+    } finally {
+      unregister();
+    }
+  },
+);
 
 // Tests migrated from the deprecated Cypress suite
 // (cypress-base/cypress/e2e/database/modal.test.ts). The two "error alert"

@@ -150,6 +150,7 @@ const DatabaseConnectionForm = ({
                 getValidation={getValidation}
                 clearValidationErrors={clearValidationErrors}
                 db={db}
+                dbModel={dbModel}
                 field={field}
                 default_value={parameters.properties[field]?.default}
                 description={parameters.properties[field]?.description}
