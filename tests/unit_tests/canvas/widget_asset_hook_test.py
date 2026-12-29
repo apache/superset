@@ -118,3 +118,31 @@ def test_a_failing_hook_fails_the_write_instead_of_reading_as_a_conflict(
     assert isinstance(exc_info.value.__cause__, IntegrityError)
     assert canvas.revision == 1
     assert "sales" not in json.loads(canvas.definition)["nodes"]
+
+
+def test_a_row_the_hook_leaves_pending_fails_the_write_too(
+    client: Any, full_api_access: None, canvas: Any, mocker: MockerFixture
+) -> None:
+    """A bad row the hook adds without flushing it fails the write, as one it
+    flushes does, instead of surfacing at commit as a stale revision."""
+    from sqlalchemy.exc import IntegrityError
+
+    from superset import db
+    from superset.commands.canvas.exceptions import CanvasUpdateFailedError
+    from superset.widgets.models import Widget
+
+    def after_create(model: Any, asset_type: str) -> None:
+        # The deployment's own insert, here a second row with the new
+        # widget's UUID, left for a later flush.
+        db.session.add(
+            Widget(uuid=model.uuid, widget_type="chart", name="Copy", props={})
+        )
+
+    mocker.patch.dict(current_app.config, {"AFTER_ASSET_CREATE": after_create})
+
+    with pytest.raises(CanvasUpdateFailedError) as exc_info:
+        apply_ops(1, {"op": "add", "id": "sales", "widgetType": "chart"})
+
+    assert isinstance(exc_info.value.__cause__, IntegrityError)
+    assert canvas.revision == 1
+    assert "sales" not in json.loads(canvas.definition)["nodes"]

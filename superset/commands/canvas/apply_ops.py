@@ -505,6 +505,9 @@ def save_widgets(
         for new_widget in created:
             try:
                 after_create(new_widget, "widget")
+                # Whatever the hook left pending fails here, not at a
+                # later flush.
+                db.session.flush()
             except Exception as ex:  # pylint: disable=broad-except
                 # The deployment's hook failed, not this write: its own
                 # IntegrityError must not read as a stale revision.
