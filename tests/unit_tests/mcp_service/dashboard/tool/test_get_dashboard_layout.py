@@ -1618,7 +1618,10 @@ async def test_layout_component_overflow_names_include_components(
     }
     charts = data["_truncated_lists"]["charts"]
     assert charts["total"] == 1
-    assert charts["continuation"]["tool"] == "list_charts"
+    if scope.get("untabbed_only"):
+        assert charts["continuation"] is None
+    else:
+        assert charts["continuation"]["tool"] == "list_charts"
 
 
 @pytest.mark.asyncio

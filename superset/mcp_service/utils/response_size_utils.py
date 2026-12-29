@@ -651,6 +651,24 @@ def _dataset_items_continuation(
     }
 
 
+def _chart_list_continuation(
+    tool_name: str, request: dict[str, Any], identifier: Any
+) -> dict[str, Any] | None:
+    """Avoid broadening layout scope when chart discovery cannot preserve it."""
+    if tool_name == "get_dashboard_layout" and (
+        request.get("tab") is not None or request.get("untabbed_only")
+    ):
+        # list_charts cannot restrict results to a layout subtree.
+        return None
+    return {
+        "tool": "list_charts",
+        "arguments": {
+            "filters": [{"col": "dashboards", "opr": "eq", "value": identifier}],
+            "page_size": _CONTINUATION_PAGE_SIZE,
+        },
+    }
+
+
 def _list_continuation(
     tool_name: str,
     field: str,
@@ -681,13 +699,7 @@ def _list_continuation(
         "get_dashboard_info",
         "get_dashboard_layout",
     }:
-        return {
-            "tool": "list_charts",
-            "arguments": {
-                "filters": [{"col": "dashboards", "opr": "eq", "value": identifier}],
-                "page_size": _CONTINUATION_PAGE_SIZE,
-            },
-        }
+        return _chart_list_continuation(tool_name, request, identifier)
     if tool_name == "get_dashboard_layout":
         if field == "components":
             return _component_continuation(request, returned)

@@ -1723,3 +1723,23 @@ def test_dataset_items_continuation_preserves_discovery_offset(
     assert validated.discovery.search == "amount"
     assert validated.discovery.page_size == 1
     assert validated.discovery.page == 2 * page_size + returned + 1
+
+
+@pytest.mark.parametrize("scope", [{"tab": "TAB-1"}, {"untabbed_only": True}])
+def test_scoped_layout_chart_truncation_has_no_unscoped_continuation(
+    scope: dict[str, str | bool],
+) -> None:
+    """Do not advertise dashboard-wide chart discovery as a scoped remainder."""
+    from superset.mcp_service.utils.response_size_utils import describe_truncated_lists
+
+    report = describe_truncated_lists(
+        "get_dashboard_layout",
+        {"id": 1, "charts": [{"chart_id": 2}, {"chart_id": 3}]},
+        {"id": 1, "charts": [{"chart_id": 2}]},
+        {"request": {"identifier": 1, **scope}},
+    )
+    assert report["charts"] == {
+        "returned": 1,
+        "total": 2,
+        "continuation": None,
+    }

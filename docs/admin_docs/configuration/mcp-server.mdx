@@ -201,9 +201,11 @@ and a short `completeness_note`; shared guidance appears once on `DashboardData`
 each query layer uses its own executed limit to assess completeness. Example rows
 are not the full population. When an executed query uses post-processing that can collapse or replace input rows
 (aggregate, boxplot, histogram, grouped pivot, prophet, resample, rolling, or an
-unknown/custom operation), output row counts cannot establish input coverage. For these queries,
+unknown/custom operation), output row counts cannot establish input coverage. When the engine's pre-processing row count is missing or reaches the query limit,
 `total_rows` is null and `truncated=true` conservatively signals unverified input
-coverage, not observed truncation. This applies to timeseries pivots with groupby
+coverage, not observed truncation. A pre-processing row count below the query limit
+proves input coverage; in that case `truncated=false` and `total_rows` counts the
+post-processed output. This applies to timeseries pivots with groupby
 dimensions as well as distribution charts, including each layer of mixed charts.
 Pivots without groupby columns and other row-preserving operations retain ordinary
 row-count completeness checks. Check the saved chart configuration, `fetch_row_limit` and source aggregates before making
@@ -2322,7 +2324,8 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
 - When the response size guard cuts a list in an info tool,
   `_truncated_lists` names it with `returned`, `total` and a `continuation`
   tool call, or null if no narrower call is available (for example, a truncated
-  tab tree in `tabs_only` mode). Pass the continuation's `arguments` directly to
+  tab tree in `tabs_only` mode or a tab-/untabbed-scoped chart list, which
+  `list_charts` cannot page within that layout scope). Pass the continuation's `arguments` directly to
   the named tool; they already include the `request` wrapper.
   `get_dataset_info` also reports `total_column_count`,
   `total_metric_count`, `columns_truncated` and `metrics_truncated`, and

@@ -1603,3 +1603,57 @@ def test_probe_proven_complete_chart_at_fetch_limit_stays_complete() -> None:
     )
     assert summary.truncated is False
     assert summary.total_rows == 10
+
+
+@pytest.mark.parametrize("raw_count", [None, 10, 3])
+@pytest.mark.parametrize("multi_query", [False, True])
+def test_collapsing_summary_uses_raw_input_coverage(
+    raw_count: int | None, multi_query: bool
+) -> None:
+    """Only raw input below the cap proves a collapsed result complete."""
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _with_query_post_processing,
+    )
+    from superset.mcp_service.dashboard.schemas import GetDashboardDataRequest
+    from superset.mcp_service.dashboard.tool.get_dashboard_data import (
+        _summarize_chart_data,
+    )
+
+    rows = [{"value": 1}]
+    count = 2 if multi_query else 1
+    result = _chart_data(
+        1,
+        "Collapsed",
+        rows=rows,
+        query_results=[
+            ChartQueryResult(
+                query_index=index, columns=["value"], data=rows, row_count=1
+            )
+            for index in range(count)
+        ]
+        if multi_query
+        else None,
+    )
+    result = _with_query_post_processing(
+        result,
+        SimpleNamespace(
+            queries=[
+                SimpleNamespace(
+                    row_limit=10, post_processing=[{"operation": "aggregate"}]
+                )
+                for _ in range(count)
+            ]
+        ),
+        [
+            {"data": rows, "rowcount": 1, "sql_rowcount": raw_count}
+            for _ in range(count)
+        ],
+    )
+    summary = _summarize_chart_data(
+        result, None, GetDashboardDataRequest(identifier=1, fetch_row_limit=10)
+    )
+    assert summary.truncated is (raw_count != 3)
+    assert summary.total_rows == (1 if raw_count == 3 else None)
+    for layer in summary.queries or []:
+        assert layer.truncated is (raw_count != 3)
+        assert layer.total_rows == (1 if raw_count == 3 else None)
