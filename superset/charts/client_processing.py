@@ -704,14 +704,23 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
         for metric in dict.fromkeys(metric_of_column):
             selection = [column == metric for column in metric_of_column]
             block = df.loc[:, selection]
+            # Signed values can cancel to a zero denominator. Mask it to
+            # NaN so those cells stay blank, as the chart shows, instead
+            # of exporting infinities; this mirrors the zero-denominator
+            # handling in `_apply_show_values_as` above.
             if aggfunc.endswith("Fraction of Total"):
-                result.loc[:, selection] = block / block.sum().sum()
+                total = block.sum().sum()
+                result.loc[:, selection] = block / (np.nan if total == 0 else total)
             elif summed_axis == 1:
                 total = block.sum(axis=1)
-                result.loc[:, selection] = block.astype(total.dtype).div(total, axis=0)
+                result.loc[:, selection] = block.astype(total.dtype).div(
+                    total.replace(0, np.nan), axis=0
+                )
             else:
                 total = block.sum(axis=0)
-                result.loc[:, selection] = block.astype(total.dtypes).div(total, axis=1)
+                result.loc[:, selection] = block.astype(total.dtypes).div(
+                    total.replace(0, np.nan), axis=1
+                )
         df = result
 
     # convert to a MultiIndex to simplify logic
