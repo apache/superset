@@ -180,8 +180,10 @@ def _mock_dashboard(
     return dashboard
 
 
-def _mock_dataset(columns: list[str] | None = None) -> Mock:
-    """Build a mock dataset whose columns expose the given column names."""
+def _mock_dataset(
+    columns: list[str] | None = None, metrics: list[str] | None = None
+) -> Mock:
+    """Build a mock dataset exposing the given column and saved metric names."""
     dataset = Mock()
     dataset.id = 5
     cols = []
@@ -191,6 +193,11 @@ def _mock_dataset(columns: list[str] | None = None) -> Mock:
         col.is_numeric = name in {"cost", "price"}
         cols.append(col)
     dataset.columns = cols
+    dataset.metrics = []
+    for name in metrics or ["count", "region_order"]:
+        metric = Mock()
+        metric.metric_name = name
+        dataset.metrics.append(metric)
     return dataset
 
 
@@ -313,6 +320,7 @@ async def test_add_filter_select(mcp_server: object, enable_empty_filter: bool) 
             "sortAscending": False,
         },
         "defaultDataMask": {"filterState": {}, "extraFormData": {}},
+        "requiredFirst": True,
         "cascadeParentIds": [],
     }
     assert data["filters"][0]["id"] == new_id
@@ -3821,3 +3829,150 @@ def test_null_operator_select_data_mask_uses_exact_match() -> None:
     assert mask["extraFormData"] == {
         "filters": [{"col": "region", "op": "IN", "val": ["EMEA"]}]
     }
+
+
+async def _add_select(
+    mcp_server: object, fields: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Add one select filter; return the response and the captured command call."""
+    captured: dict[str, Any] = {"current_config": []}
+    with (
+        patch(DAO_FIND_BY_ID, return_value=_mock_dashboard(filters=[])),
+        patch(DATASET_FIND_BY_ID, return_value=_mock_dataset()),
+        patch(COMMAND_PATH, side_effect=_mock_command(captured)),
+    ):
+        data = await _call(
+            mcp_server,
+            {
+                "dashboard_id": 1,
+                "add": [
+                    {
+                        "filter_type": "filter_select",
+                        "name": "Region",
+                        "dataset_id": 5,
+                        "column": "region",
+                        **fields,
+                    }
+                ],
+            },
+        )
+    return data, captured
+
+
+@pytest.mark.asyncio
+async def test_add_sort_metric(mcp_server: object) -> None:
+    """The metric is stored where the filter config form reads it."""
+    data, captured = await _add_select(
+        mcp_server, {"sort_metric": "region_order", "sort_ascending": True}
+    )
+    assert data["error"] is None
+    config = captured["payload"]["modified"][0]
+    assert config["controlValues"]["sortMetric"] == "region_order"
+    assert config["controlValues"]["sortAscending"] is True
+    assert "sortMetric" not in config
+
+
+@pytest.mark.asyncio
+async def test_add_without_sort_metric_or_first_item_omits_keys(
+    mcp_server: object,
+) -> None:
+    data, captured = await _add_select(mcp_server, {})
+    assert data["error"] is None
+    config = captured["payload"]["modified"][0]
+    assert "sortMetric" not in config["controlValues"]
+    assert "requiredFirst" not in config
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("can_view_metadata", [False, True])
+async def test_add_unknown_sort_metric(
+    mcp_server: object, can_view_metadata: bool
+) -> None:
+    """Available metrics are only listed for callers who may see them."""
+    with patch(
+        "superset.mcp_service.privacy.user_can_view_data_model_metadata",
+        return_value=can_view_metadata,
+    ):
+        data, captured = await _add_select(mcp_server, {"sort_metric": "missing"})
+    assert "Metric 'missing' not found in dataset 5." in data["error"]
+    assert ("count, region_order" in data["error"]) is can_view_metadata
+    assert "payload" not in captured
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sort_metric", "expected"), [("region_order", "region_order"), ("", None)]
+)
+async def test_update_sort_metric_replaces_legacy_key(
+    mcp_server: object, sort_metric: str, expected: str | None
+) -> None:
+    """A legacy top-level metric would override the updated one, so it is dropped."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["sortMetric"] = "count"
+    existing["controlValues"]["sortMetric"] = "count"
+    config = await _update_existing(mcp_server, existing, {"sort_metric": sort_metric})
+    assert config["controlValues"].get("sortMetric") == expected
+    assert "sortMetric" not in config
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"name": "Renamed"}, "old_metric"),
+        ({"column": "country"}, "old_metric"),
+        ({"dataset_id": 6}, None),
+        ({"dataset_id": 6, "sort_metric": "count"}, "count"),
+    ],
+)
+async def test_update_keeps_sort_metric_unless_dataset_lacks_it(
+    mcp_server: object, changes: dict[str, Any], expected: str | None
+) -> None:
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["sortMetric"] = "old_metric"
+    config = await _update_existing(mcp_server, existing, changes)
+    assert config["controlValues"].get("sortMetric") == expected
+
+
+@pytest.mark.asyncio
+async def test_update_dataset_keeps_sort_metric_it_has(mcp_server: object) -> None:
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["sortMetric"] = "count"
+    config = await _update_existing(mcp_server, existing, {"dataset_id": 6})
+    assert config["controlValues"]["sortMetric"] == "count"
+
+
+@pytest.mark.asyncio
+async def test_update_sort_metric_rejects_semantic_view(mcp_server: object) -> None:
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["targets"][0]["datasourceType"] = "semantic_view"
+    with (
+        patch(DAO_FIND_BY_ID, return_value=_mock_dashboard(filters=[existing])),
+        patch(DATASET_FIND_BY_ID, return_value=_mock_dataset()),
+        patch(COMMAND_PATH) as command,
+    ):
+        data = await _call(
+            mcp_server,
+            {
+                "dashboard_id": 1,
+                "update": [{"id": existing["id"], "sort_metric": "count"}],
+            },
+        )
+    assert "does not target a SQL dataset" in data["error"]
+    command.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_update_default_to_first_item_sets_required_first(
+    mcp_server: object, enabled: bool
+) -> None:
+    """requiredFirst follows the option, as when it is saved in the UI."""
+    existing: dict[str, Any] = copy.deepcopy(EXISTING_SELECT_FILTER)
+    existing["controlValues"]["defaultToFirstItem"] = not enabled
+    if not enabled:
+        existing["requiredFirst"] = True
+    config = await _update_existing(
+        mcp_server, existing, {"default_to_first_item": enabled}
+    )
+    assert config.get("requiredFirst") is (True if enabled else None)

@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from flask import Flask
+from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
@@ -3985,6 +3986,42 @@ def test_get_viz_annotation_data_filters_interval_layer_on_overlap(
     )
     assert source.from_dttm is None
     assert source.to_dttm is None
+
+
+@pytest.mark.parametrize("interval", [False, True])
+def test_get_viz_annotation_data_resolves_on_the_source_dataset_clock(
+    app_context: Any, interval: bool
+) -> None:
+    """At 00:30 UTC on July 2 a Chicago source's "Current day" is still July 1."""
+    source: QueryObject = _source_query()
+    source.datasource = MagicMock(
+        **{"get_dataset_timezone.return_value": "America/Chicago"}
+    )
+    layer: dict[str, Any] = {"overrides": {"time_range": None}}
+    if interval:
+        layer |= {"annotationType": "INTERVAL", "intervalEndColumn": "end_date"}
+    host = _host_query(
+        filters=[{"col": "order_date", "op": "TEMPORAL_RANGE", "val": "Current day"}]
+    )
+
+    with freeze_time("2026-07-02T00:30:00"):
+        _run_layer(
+            layer,
+            [source],
+            host,
+            column_names=["order_date", "end_date", "status"],
+        )
+
+    if interval:
+        assert [flt["val"] for flt in source.filter] == [
+            " : 2026-07-02 00:00:00",
+            "2026-07-01 00:00:00 : ",
+        ]
+    else:
+        assert (source.from_dttm, source.to_dttm) == (
+            datetime(2026, 7, 1),
+            datetime(2026, 7, 2),
+        )
 
 
 def test_get_viz_annotation_data_interval_keeps_other_temporal_filters(

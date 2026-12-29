@@ -51,6 +51,7 @@ import TableChart, { sanitizeHeaderId } from '../src/TableChart';
 import { GenericDataType } from '@apache-superset/core/common';
 import transformProps from '../src/transformProps';
 import testData from './testData';
+import { getCellLink } from '../src/utils/formatValue';
 import { ProviderWrapper } from './testHelpers';
 import { TableChartFormData, TableChartProps } from '../src/types';
 
@@ -455,6 +456,13 @@ test('sanitizeHeaderId should preserve alphanumeric, underscore, and hyphen', ()
   expect(sanitizeHeaderId('valid-name_123')).toBe('valid-name_123');
 });
 
+test('sanitizeHeaderId should preserve Unicode letters, marks, and numbers', () => {
+  expect(sanitizeHeaderId('बिक्री')).toBe('बिक्री');
+  expect(sanitizeHeaderId('लाभ')).toBe('लाभ');
+  expect(sanitizeHeaderId('销售')).toBe('销售');
+  expect(sanitizeHeaderId('मूल्य१२')).toBe('मूल्य१२');
+});
+
 test('sanitizeHeaderId should replace other special characters with underscore', () => {
   expect(sanitizeHeaderId('col@name!test')).toBe('col_name_test');
   expect(sanitizeHeaderId('test.column')).toBe('test_column');
@@ -558,6 +566,86 @@ test('renders time comparison grouping headers without configured header groups'
   expect(groupRow?.textContent).toMatch(/metric_1|Metric/);
   expect(container.querySelector('.anticon-minus-circle')).toBeInTheDocument();
 });
+
+test.each([
+  { serverPagination: true, sortableComparisons: false },
+  { serverPagination: false, sortableComparisons: true },
+])(
+  'time comparison #, △ and % headers sortable: $sortableComparisons with server pagination: $serverPagination',
+  ({ serverPagination, sortableComparisons }) => {
+    const props = transformProps({
+      ...testData.comparison,
+      rawFormData: {
+        ...testData.comparison.rawFormData,
+        server_pagination: serverPagination,
+      },
+    });
+
+    const { container } = render(<TableChart {...props} sticky={false} />);
+    const headers = Array.from(
+      container.querySelectorAll<HTMLElement>('thead th[data-column-name]'),
+    );
+    const hasSortIcon = (th: HTMLElement) =>
+      th.querySelector('.anticon-column-height') !== null;
+    const comparisonHeaders = headers.filter(th =>
+      ['#', '△', '%'].includes(th.textContent ?? ''),
+    );
+    const mainHeaders = headers.filter(th =>
+      ['metric_1', 'metric_2'].includes(th.textContent ?? ''),
+    );
+
+    expect(comparisonHeaders).toHaveLength(6);
+    expect(mainHeaders).toHaveLength(2);
+    // "Main" is the metric itself, so it always sorts
+    mainHeaders.forEach(th => expect(hasSortIcon(th)).toBe(true));
+    comparisonHeaders.forEach(th =>
+      expect(hasSortIcon(th)).toBe(sortableComparisons),
+    );
+  },
+);
+
+test.each(['#', '%'])(
+  'a dimension labelled %s still sorts with time comparison and server pagination',
+  label => {
+    const [result] = testData.comparison.queriesData;
+    const props = transformProps({
+      ...testData.comparison,
+      rawFormData: {
+        ...testData.comparison.rawFormData,
+        groupby: [label],
+        server_pagination: true,
+      },
+      queriesData: [
+        {
+          ...result,
+          data: result.data.map(row => ({
+            ...row,
+            [label]: 'a',
+          })),
+          colnames: [...result.colnames, label],
+          coltypes: [...result.coltypes, GenericDataType.String],
+        },
+        ...testData.comparison.queriesData.slice(1),
+      ],
+    });
+
+    const { container } = render(<TableChart {...props} sticky={false} />);
+    const sameLabelHeaders = Array.from(
+      container.querySelectorAll<HTMLElement>('thead th[data-column-name]'),
+    ).filter(th => th.textContent === label);
+    // the dimension plus one comparison column per metric
+    expect(sameLabelHeaders).toHaveLength(3);
+    // dimensions render before the metrics
+    const [dimensionHeader, ...comparisonHeaders] = sameLabelHeaders;
+
+    comparisonHeaders.forEach(th =>
+      expect(th.querySelector('.anticon-column-height')).toBeNull(),
+    );
+    expect(
+      dimensionHeader?.querySelector('.anticon-column-height'),
+    ).toBeInTheDocument();
+  },
+);
 
 test('does not show a comparison hide toggle when a group spans mixed comparison keys', () => {
   const base = transformProps(testData.comparison);
@@ -1602,8 +1690,8 @@ test('plugin-chart-table transformProps TableChart should set meaningful header 
     expect(header.id).not.toMatch(/\s/);
     // IDs must not contain special chars like %, #, △
     expect(header.id).not.toMatch(/[%#△]/);
-    // IDs should only contain valid characters: alphanumeric, underscore, hyphen
-    expect(header.id).toMatch(/^header-[a-zA-Z0-9_-]+$/);
+    // IDs should only contain Unicode letters, marks, numbers, underscores, and hyphens
+    expect(header.id).toMatch(/^header-[\p{L}\p{M}\p{N}_-]+$/u);
   });
 });
 
@@ -1727,8 +1815,8 @@ test('plugin-chart-table transformProps TableChart should set meaningful header 
     expect(header.id).not.toMatch(/\s/);
     // IDs must not contain special chars like % (from %pct_nice column)
     expect(header.id).not.toMatch(/[%#△]/);
-    // IDs should only contain valid CSS selector characters
-    expect(header.id).toMatch(/^header-[a-zA-Z0-9_-]+$/);
+    // IDs should only contain valid Unicode identifier characters
+    expect(header.id).toMatch(/^header-[\p{L}\p{M}\p{N}_-]+$/u);
   });
 });
 
@@ -1742,6 +1830,128 @@ test('plugin-chart-table transformProps TableChart should validate ARIA referenc
       children: <TableChart {...props} sticky={false} />,
     }),
   );
+
+  expectValidAriaLabels(container);
+});
+
+test('plugin-chart-table should generate distinct IDs for Unicode column headers', () => {
+  const props = transformProps({
+    ...testData.basic,
+    queriesData: [
+      {
+        ...testData.basic.queriesData[0],
+        colnames: ['बिक्री', 'लाभ'],
+        collabels: ['बिक्री', 'लाभ'],
+        coltypes: [GenericDataType.String, GenericDataType.String],
+        data: [
+          {
+            बिक्री: 'sales-one',
+            लाभ: 'profit-one',
+          },
+          {
+            बिक्री: 'sales-two',
+            लाभ: 'profit-two',
+          },
+        ],
+      },
+    ],
+  });
+
+  const { container } = render(
+    ProviderWrapper({
+      children: <TableChart {...props} sticky={false} />,
+    }),
+  );
+
+  const headers = screen.getAllByRole('columnheader');
+
+  const salesHeader = headers.find(header =>
+    header.textContent?.includes('बिक्री'),
+  );
+  const profitHeader = headers.find(header =>
+    header.textContent?.includes('लाभ'),
+  );
+
+  expect(salesHeader).toBeDefined();
+  expect(profitHeader).toBeDefined();
+
+  expect(salesHeader?.id).toBe('header-बिक्री');
+  expect(profitHeader?.id).toBe('header-लाभ');
+  expect(salesHeader?.id).not.toBe(profitHeader?.id);
+
+  const salesCells = container.querySelectorAll(
+    'td[aria-labelledby="header-बिक्री"]',
+  );
+  const profitCells = container.querySelectorAll(
+    'td[aria-labelledby="header-लाभ"]',
+  );
+
+  expect(salesCells.length).toBeGreaterThan(0);
+  expect(profitCells.length).toBeGreaterThan(0);
+
+  expect(
+    Array.from(salesCells).some(cell =>
+      cell.textContent?.includes('sales-one'),
+    ),
+  ).toBe(true);
+
+  expect(
+    Array.from(profitCells).some(cell =>
+      cell.textContent?.includes('profit-one'),
+    ),
+  ).toBe(true);
+
+  expectValidAriaLabels(container);
+});
+
+test('plugin-chart-table should generate distinct IDs when column names sanitize identically', () => {
+  const props = transformProps({
+    ...testData.basic,
+    queriesData: [
+      {
+        ...testData.basic.queriesData[0],
+        colnames: ['a.b', 'a@b'],
+        collabels: ['a.b', 'a@b'],
+        coltypes: [GenericDataType.String, GenericDataType.String],
+        data: [
+          {
+            'a.b': 'first-column',
+            'a@b': 'second-column',
+          },
+        ],
+      },
+    ],
+  });
+
+  const { container } = render(
+    ProviderWrapper({
+      children: <TableChart {...props} sticky={false} />,
+    }),
+  );
+
+  const headers = screen.getAllByRole('columnheader');
+
+  const firstHeader = headers.find(header =>
+    header.textContent?.includes('a.b'),
+  );
+  const secondHeader = headers.find(header =>
+    header.textContent?.includes('a@b'),
+  );
+
+  expect(firstHeader).toBeDefined();
+  expect(secondHeader).toBeDefined();
+
+  expect(firstHeader?.id).toBe('header-a_b-0');
+  expect(secondHeader?.id).toBe('header-a_b-1');
+  expect(firstHeader?.id).not.toBe(secondHeader?.id);
+
+  expect(
+    container.querySelectorAll('td[aria-labelledby="header-a_b-0"]').length,
+  ).toBeGreaterThan(0);
+
+  expect(
+    container.querySelectorAll('td[aria-labelledby="header-a_b-1"]').length,
+  ).toBeGreaterThan(0);
 
   expectValidAriaLabels(container);
 });
@@ -5202,4 +5412,37 @@ test('positive/negative cell bars keep their tint for non-hex theme colors', () 
 
   expect(barColor(positive)).toBe('rgba(0, 170, 0, 0.314)');
   expect(barColor(negative)).toBe('rgba(200, 0, 0, 0.314)');
+});
+
+test('a column with a link URL renders links while the data stays plain', () => {
+  const props = transformProps({
+    ...testData.raw,
+    rawFormData: {
+      ...testData.raw.rawFormData,
+      column_config: {
+        num: { urlTemplate: 'https://example.com/patients/{value}' },
+      },
+    },
+  });
+  render(
+    <ProviderWrapper>
+      <TableChart {...props} sticky={false} />
+    </ProviderWrapper>,
+  );
+  const [link] = screen.getAllByRole('link');
+  expect(link).toHaveAttribute(
+    'href',
+    `https://example.com/patients/${props.data[0].num}`,
+  );
+  expect(link).toHaveAttribute('target', '_blank');
+});
+
+test('getCellLink only builds http(s) links for non-empty values', () => {
+  expect(getCellLink('https://a.test/p/{value}', 'a b')).toBe(
+    'https://a.test/p/a%20b',
+  );
+  // eslint-disable-next-line no-script-url
+  expect(getCellLink('javascript:alert({value})', 1)).toBeUndefined();
+  expect(getCellLink('https://a.test/{value}', null)).toBeUndefined();
+  expect(getCellLink(undefined, 1)).toBeUndefined();
 });

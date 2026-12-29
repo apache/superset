@@ -41,7 +41,7 @@ import {
   isPercentMetric,
   isServerPaginationUnsupported,
   hasMatchingDatasourceMetadata,
-  isTimeComparison,
+  isTimeComparisonWithPercentMetrics,
   getHeaderGroupsControlProps,
   getTimeComparisonColumnKeys,
   getKnownColumnConfigKeys,
@@ -60,6 +60,7 @@ import {
   validateInteger,
   QueryFormColumn,
   QueryFormData,
+  QueryFormMetric,
   QueryMode,
   QueryObject,
   SMART_DATE_ID,
@@ -159,10 +160,9 @@ function getPercentMetricsWarning(
   ) {
     return undefined;
   }
-  // As buildQuery decides: only regular metrics are compared, so without any
-  // the request carries no time offsets and the backend does not refuse it.
+  // As buildQuery decides: regular and percent metrics are both compared.
   if (
-    isTimeComparison(
+    isTimeComparisonWithPercentMetrics(
       {
         // form_data only satisfies the type; the controls below decide.
         ...formData,
@@ -174,6 +174,7 @@ function getPercentMetricsWarning(
           | undefined,
       },
       { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
+      ensureIsArray(controls.percent_metrics?.value) as QueryFormMetric[],
     )
   ) {
     return t(

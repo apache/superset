@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from typing import Callable
+from collections.abc import Callable
 
 import pytest
 from pytest_mock import MockerFixture

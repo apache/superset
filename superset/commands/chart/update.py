@@ -64,6 +64,7 @@ from superset.models.slice import Slice
 from superset.tags.models import ObjectType
 from superset.utils.core import DatasourceType
 from superset.utils.decorators import on_error, transaction
+from superset.utils.schema import validate_not_whitespace_only
 from superset.versioning.changes.normalization import (
     register_matching_normalization_context,
 )
@@ -297,6 +298,24 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
                 if dash.is_managed_externally or not security_manager.is_editor(dash):
                     raise DashboardsForbiddenError()
 
+    def _validate_name(
+        self,
+        model: Slice,
+        properties: dict[str, Any],
+        exceptions: list[ValidationError],
+    ) -> None:
+        # Checked only when changing, as for dashboard titles: clients that
+        # resend the whole chart send the stored name back, which can be blank.
+        if "slice_name" not in properties:
+            return
+        new_name = properties["slice_name"]
+        if new_name == model.slice_name:
+            return
+        try:
+            validate_not_whitespace_only(new_name)
+        except ValidationError as ex:
+            exceptions.append(ValidationError(ex.messages, field_name="slice_name"))
+
     def _validate_query_context_datasource(
         self,
         model: Slice,
@@ -379,6 +398,7 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         # Keep any submitted query context bound to the chart's datasource on
         # both paths, so a saved context cannot target an unrelated one.
         self._validate_query_context_datasource(model, properties, exceptions)
+        self._validate_name(model, properties, exceptions)
 
         if (
             not datasource_type
