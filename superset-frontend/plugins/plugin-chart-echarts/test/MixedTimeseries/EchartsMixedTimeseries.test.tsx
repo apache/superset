@@ -612,3 +612,94 @@ test.each([0, 1, 2])(
     );
   },
 );
+
+test('applies shared annotation label collision avoidance in MixedTimeseries', () => {
+  const setOption = jest.fn();
+  const convertToPixel = jest.fn(
+    (_finder: Record<string, number>, val: number) =>
+      val === 10 ? 100 : val === 20 ? 300 : 210,
+  );
+  const on = jest.fn();
+  const off = jest.fn();
+  Object.assign(mockMixedChart, {
+    setOption,
+    convertToPixel,
+    on,
+    off,
+    isDisposed: () => false,
+  });
+  mockMixedChart.getModel.mockReturnValue({
+    getComponent: () => ({
+      coordinateSystem: { getRect: () => ({ x: 0, y: 0, width: 600, height: 300 }) },
+    }),
+  });
+
+  const chartProps = createEchartsTimeseriesTestChartProps<
+    EchartsMixedTimeseriesFormData,
+    EchartsMixedTimeseriesProps
+  >({
+    defaultFormData: DEFAULT_FORM_DATA as EchartsMixedTimeseriesFormData,
+    defaultVizType: 'mixed_timeseries',
+    defaultQueriesData: [createQueryData(), createQueryData()],
+    formData: {
+      colorScheme: 'bnbColors',
+      metrics: ['sum__num'],
+      metricsB: ['sum__num'],
+      groupby: ['gender'],
+      groupbyB: ['gender'],
+      x_axis: 'ds',
+      viz_type: VizType.MixedTimeseries,
+    },
+    queriesData: [createQueryData(), createQueryData()],
+  });
+  const props = transformProps(chartProps);
+
+  render(
+    <EchartsMixedTimeseries
+      {...props}
+      echartOptions={{
+        ...props.echartOptions,
+        series: [
+          {
+            id: 'Interval - Window',
+            type: 'line',
+            markArea: {
+              label: { show: true, fontSize: 12, padding: [3, 6] },
+              data: [[{ name: 'Release Window', xAxis: 10 }, { xAxis: 20 }]],
+            },
+          },
+          {
+            id: 'Event - Deploy',
+            type: 'line',
+            markLine: {
+              label: { show: true, fontSize: 12, padding: [3, 6] },
+              data: [{ name: 'Deploy Prod', xAxis: 15 }],
+            },
+          },
+        ],
+      }}
+    />,
+  );
+
+  const latestProps = mockedEchart.mock.calls.at(-1)?.[0];
+  expect(latestProps?.onOptionsApplied).toBeDefined();
+  setOption.mockClear();
+  const cleanup = latestProps?.onOptionsApplied?.();
+
+  expect(setOption).toHaveBeenCalledTimes(1);
+  const patch = setOption.mock.calls[0][0] as {
+    series: {
+      id: string;
+      markArea?: { data: [{ label?: { distance?: number } }, unknown][] };
+      markLine?: { data: { label?: { distance?: number[] } }[] };
+    }[];
+  };
+  expect(patch.series[0].markArea?.data[0][0].label?.distance).toBe(5);
+  expect(patch.series[1].markLine?.data[0].label?.distance?.[1]).toBeGreaterThan(
+    5,
+  );
+  expect(on).toHaveBeenCalledWith('datazoom', expect.any(Function));
+
+  cleanup?.();
+  expect(off).toHaveBeenCalledWith('datazoom', expect.any(Function));
+});

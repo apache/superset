@@ -285,6 +285,15 @@ test('should configure interval label styling when showLabel is false', () => {
   });
 });
 
+type EventMarkLineDataItem = {
+  name: string;
+  xAxis?: number | string;
+  yAxis?: number | string;
+  label?: {
+    distance?: number[];
+  };
+};
+
 const mockEventAnnotationLayer: EventAnnotationLayer = {
   annotationType: AnnotationType.Event,
   color: null,
@@ -333,21 +342,15 @@ test('should transform event annotation data correctly', () => {
     {
       name: 'Event annotation layer - Test annotation',
       xAxis: 10,
-      label: {
-        distance: [5, 5],
-      },
     },
     {
       name: 'Event annotation layer - Test annotation 2',
       xAxis: 13,
-      label: {
-        distance: [5, 23],
-      },
     },
   ]);
 });
 
-test('should stagger labels for multiple events', () => {
+test('should sort event annotation data chronologically without blind staggering', () => {
   const fourEventData: AnnotationData = {
     'Event annotation layer': {
       records: [16, 10, 19, 13].map((date, index) => ({
@@ -368,16 +371,14 @@ test('should stagger labels for multiple events', () => {
     supersetTheme,
   );
 
-  expect(result[0].markLine.data.map(item => item.xAxis)).toEqual([
-    10, 13, 16, 19,
-  ]);
-
-  expect(result[0].markLine.data.map(item => item.label?.distance)).toEqual([
-    [5, 5],
-    [5, 23],
-    [5, 41],
-    [5, 59],
-  ]);
+  expect(
+    result[0].markLine.data.map((item: EventMarkLineDataItem) => item.xAxis),
+  ).toEqual([10, 13, 16, 19]);
+  expect(
+    result[0].markLine.data.map(
+      (item: EventMarkLineDataItem) => item.label?.distance,
+    ),
+  ).toEqual([undefined, undefined, undefined, undefined]);
 });
 
 test('should combine labels for events with the same start date', () => {
@@ -428,9 +429,6 @@ test('should combine labels for events with the same start date', () => {
     {
       name: 'Event annotation layer - Same date event 1\nEvent annotation layer - Same date event 2\nEvent annotation layer - Same date event 3',
       xAxis: 10,
-      label: {
-        distance: [5, 5],
-      },
     },
   ]);
 });
@@ -452,24 +450,18 @@ test('transformEventAnnotation should use yAxis for horizontal chart data', () =
     {
       name: 'Event annotation layer - Test annotation',
       yAxis: 10,
-      label: {
-        distance: [5, 5],
-      },
     },
     {
       name: 'Event annotation layer - Test annotation 2',
       yAxis: 13,
-      label: {
-        distance: [23, 5],
-      },
     },
   ]);
 });
 
-test('should stagger labels horizontally for multiple events', () => {
+test('should sort horizontal event annotation data chronologically without blind staggering', () => {
   const fourEventData: AnnotationData = {
     'Event annotation layer': {
-      records: [10, 13, 16, 19].map((date, index) => ({
+      records: [19, 10, 16, 13].map((date, index) => ({
         start_dttm: date,
         end_dttm: date + 2,
         short_descr: `Event ${index + 1}`,
@@ -489,12 +481,14 @@ test('should stagger labels horizontally for multiple events', () => {
     OrientationType.Horizontal,
   );
 
-  expect(result[0].markLine.data.map(item => item.label?.distance)).toEqual([
-    [5, 5],
-    [23, 5],
-    [41, 5],
-    [59, 5],
-  ]);
+  expect(
+    result[0].markLine.data.map((item: EventMarkLineDataItem) => item.yAxis),
+  ).toEqual([10, 13, 16, 19]);
+  expect(
+    result[0].markLine.data.map(
+      (item: EventMarkLineDataItem) => item.label?.distance,
+    ),
+  ).toEqual([undefined, undefined, undefined, undefined]);
 });
 
 test('should configure event label styling when showLabel is true', () => {

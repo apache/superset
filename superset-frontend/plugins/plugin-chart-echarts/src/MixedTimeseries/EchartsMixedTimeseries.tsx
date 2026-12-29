@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import {
   AxisType,
   BinaryQueryObjectFilterClause,
@@ -38,6 +38,10 @@ import {
   parseTemporalValue,
 } from '../utils/xAxisDrillByFilter';
 import { useLegendEventHandlers } from '../utils/legendEventHandlers';
+import {
+  applyAnnotationLabelLayout,
+  bindAnnotationLabelLayout,
+} from '../utils/annotationLayout';
 
 export default function EchartsMixedTimeseries({
   height,
@@ -327,6 +331,22 @@ export default function EchartsMixedTimeseries({
     },
   };
 
+  const handleOptionsApplied = useCallback(
+    () =>
+      bindAnnotationLabelLayout(
+        echartRef.current?.getEchartInstance?.(),
+        echartOptions,
+      ),
+    [echartOptions],
+  );
+
+  useEffect(() => {
+    const chart = echartRef.current?.getEchartInstance?.();
+    if (chart) {
+      applyAnnotationLabelLayout(chart, echartOptions);
+    }
+  }, [echartOptions, width, height]);
+
   return (
     <Echart
       refs={refs}
@@ -334,6 +354,7 @@ export default function EchartsMixedTimeseries({
       height={height}
       width={width}
       echartOptions={echartOptions}
+      onOptionsApplied={handleOptionsApplied}
       eventHandlers={eventHandlers}
       selectedValues={selectedValues}
       vizType={formData.vizType}

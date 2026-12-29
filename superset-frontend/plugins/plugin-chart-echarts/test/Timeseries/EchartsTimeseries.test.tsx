@@ -1630,3 +1630,112 @@ test.each([
     ]);
   },
 );
+
+test('applies shared annotation label collision avoidance on options applied and resize', () => {
+  setupChartMock();
+  const baseChartProps = createEchartsTimeseriesTestChartProps<
+    EchartsTimeseriesFormData,
+    EchartsTimeseriesChartProps
+  >({
+    defaultFormData: DEFAULT_FORM_DATA,
+    defaultVizType: VizType.EchartsTimeseriesLine,
+    formData: {
+      viz_type: VizType.EchartsTimeseriesLine,
+      x_axis: 'order_date',
+      metrics: ['sum__sales'],
+    },
+    queriesData: [
+      {
+        data: [
+          { order_date: 10, sum__sales: 10 },
+          { order_date: 20, sum__sales: 20 },
+        ],
+        colnames: ['order_date', 'sum__sales'],
+        coltypes: [GenericDataType.Temporal, GenericDataType.Numeric],
+      } as unknown as EchartsTimeseriesChartProps['queriesData'][number],
+    ],
+  });
+  const transformed = transformProps(baseChartProps);
+  const annotationOptions = {
+    ...transformed.echartOptions,
+    series: [
+      {
+        id: 'Interval - Window',
+        type: 'line' as const,
+        markArea: {
+          label: { show: true, fontSize: 12, padding: [3, 6] },
+          data: [[{ name: 'Release Window', xAxis: 10 }, { xAxis: 20 }]],
+        },
+      },
+      {
+        id: 'Event - Deploy',
+        type: 'line' as const,
+        markLine: {
+          label: { show: true, fontSize: 12, padding: [3, 6] },
+          data: [{ name: 'Deploy Prod', xAxis: 15 }],
+        },
+      },
+    ],
+  };
+
+  mockChart.convertToPixel.mockImplementation(
+    (_finder: Record<string, number>, val: number) =>
+      val === 10 ? 100 : val === 20 ? 300 : 210,
+  );
+  mockChart.getModel.mockReturnValue({
+    getComponent: () => ({
+      coordinateSystem: { getRect: () => ({ x: 0, y: 0, width: 600, height: 300 }) },
+    }),
+  });
+
+  const { rerender } = render(
+    <ThemeProvider theme={supersetTheme}>
+      <EchartsTimeseries
+        {...transformed}
+        width={600}
+        height={300}
+        echartOptions={annotationOptions}
+      />
+    </ThemeProvider>,
+  );
+
+  expect(mockChart.setOption).toHaveBeenCalledTimes(1);
+  const initialPatch = mockChart.setOption.mock.calls[0][0] as {
+    series: {
+      id: string;
+      markArea?: { data: [{ label?: { distance?: number } }, unknown][] };
+      markLine?: { data: { label?: { distance?: number[] } }[] };
+    }[];
+  };
+  expect(initialPatch.series[0].markArea?.data[0][0].label?.distance).toBe(5);
+  expect(
+    initialPatch.series[1].markLine?.data[0].label?.distance?.[1],
+  ).toBeGreaterThan(5);
+
+  // Widening the chart so event and interval no longer overlap moves both to lane 0.
+  mockChart.convertToPixel.mockImplementation(
+    (_finder: Record<string, number>, val: number) =>
+      val === 10 ? 500 : val === 20 ? 700 : 120,
+  );
+  rerender(
+    <ThemeProvider theme={supersetTheme}>
+      <EchartsTimeseries
+        {...transformed}
+        width={800}
+        height={300}
+        echartOptions={annotationOptions}
+      />
+    </ThemeProvider>,
+  );
+
+  expect(mockChart.setOption).toHaveBeenCalledTimes(2);
+  const resizedPatch = mockChart.setOption.mock.calls[1][0] as {
+    series: {
+      id: string;
+      markLine?: { data: { label?: { distance?: number[] } }[] };
+    }[];
+  };
+  expect(resizedPatch.series[1].markLine?.data[0].label?.distance).toEqual([
+    5, 5,
+  ]);
+});

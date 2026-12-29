@@ -97,6 +97,10 @@ import {
   parseTemporalValue,
 } from '../utils/xAxisDrillByFilter';
 import { useLegendEventHandlers } from '../utils/legendEventHandlers';
+import {
+  applyAnnotationLabelLayout,
+  bindAnnotationLabelLayout,
+} from '../utils/annotationLayout';
 import { ExtraControls } from '../components/ExtraControls';
 import TimeseriesLegend from './TimeseriesLegend';
 import {
@@ -1226,6 +1230,25 @@ export default function EchartsTimeseries({
     shouldRenderScrollLegendControls,
     formData.showSelectorLegend,
   ]);
+  const handleOptionsApplied = useCallback(() => {
+    const cleanupBaseline = rebaseEnabled ? restoreBaseline() : undefined;
+    const cleanupAnnotations = bindAnnotationLabelLayout(
+      echartRef.current?.getEchartInstance?.(),
+      chartEchartOptions,
+    );
+    return () => {
+      cleanupBaseline?.();
+      cleanupAnnotations?.();
+    };
+  }, [rebaseEnabled, restoreBaseline, chartEchartOptions]);
+
+  useEffect(() => {
+    const chart = echartRef.current?.getEchartInstance?.();
+    if (chart) {
+      applyAnnotationLabelLayout(chart, chartEchartOptions);
+    }
+  }, [chartEchartOptions, width, height]);
+
   const renderEchart = ({
     chartHeight,
     chartWidth,
@@ -1253,7 +1276,7 @@ export default function EchartsTimeseries({
             }
           : chartEchartOptions
       }
-      onOptionsApplied={rebaseEnabled ? restoreBaseline : undefined}
+      onOptionsApplied={handleOptionsApplied}
       eventHandlers={eventHandlers}
       queryEventHandlers={queryEventHandlers}
       zrEventHandlers={zrEventHandlers}

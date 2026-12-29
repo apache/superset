@@ -945,27 +945,14 @@ export function transformEventAnnotation(
     }
   });
 
-  type EventMarkLineDataItemOption = MarkLine1DDataItemOption & {
-    label?: {
-      distance?: number[];
-    };
-  };
-
-  const allEventData: EventMarkLineDataItemOption[] = Array.from(
+  const allEventData: MarkLine1DDataItemOption[] = Array.from(
     eventsByTime.values(),
   )
     .sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime())
-    .map(({ time, labels }, index) => {
-      const offset = 5 + index * 18;
-
-      return {
-        name: labels.join('\n'),
-        ...(isHorizontal ? { yAxis: time } : { xAxis: time }),
-        label: {
-          distance: isHorizontal ? [offset, 5] : [5, offset],
-        },
-      };
-    });
+    .map(({ time, labels }) => ({
+      name: labels.join('\n'),
+      ...(isHorizontal ? { yAxis: time } : { xAxis: time }),
+    }));
 
   const lineStyle: LineStyleOption & DefaultStatesMixin['emphasis'] = {
     width,
