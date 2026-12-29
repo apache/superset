@@ -20,9 +20,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable
+from datetime import datetime
 from functools import wraps
+from io import BytesIO
 from typing import Any
 from uuid import UUID
+from zipfile import is_zipfile, ZipFile
 
 from flask import request, Response
 from flask_appbuilder.api import expose, protect, rison as parse_rison, safe
@@ -59,6 +62,7 @@ from superset.canvas.schemas import (
     CanvasPostSchema,
     CanvasPutSchema,
     get_delete_ids_schema,
+    get_export_ids_schema,
 )
 from superset.canvas.versions import version_snapshot
 from superset.commands.canvas.convert_dashboard import (
@@ -94,12 +98,22 @@ from superset.commands.canvas.exceptions import (
     DefinitionInvalidError,
     DraftConflictError,
 )
+from superset.commands.canvas.export import ExportCanvasesCommand
+from superset.commands.canvas.importers.dispatcher import ImportCanvasesCommand
 from superset.commands.canvas.placement_data import GetPlacementDataCommand
 from superset.commands.canvas.restore_version import RestoreCanvasVersionCommand
 from superset.commands.canvas.update import UpdateCanvasCommand
+from superset.commands.chart.exceptions import ChartNotFoundError
 from superset.commands.dashboard.exceptions import (
     DashboardAccessDeniedError,
     DashboardNotFoundError,
+)
+from superset.commands.dataset.exceptions import DatasetNotFoundError
+from superset.commands.exceptions import CommandException
+from superset.commands.importers.exceptions import NoValidFilesFoundError
+from superset.commands.importers.v1.utils import (
+    get_contents_from_bundle,
+    open_import_bundle,
 )
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
 from superset.daos.canvas import CanvasDAO
@@ -108,6 +122,12 @@ from superset.extensions import event_logger, security_manager, stats_logger_man
 from superset.models.canvas import Canvas
 from superset.subjects.filters import FilterRelatedSubjects, subject_type_filter
 from superset.utils import json
+from superset.utils.core import (
+    get_user_id,
+    parse_boolean_string,
+    send_export_zip,
+    write_zip_entry,
+)
 from superset.utils.log import get_object_ids_from_view_args
 from superset.versioning.api_helpers import (
     list_versions_endpoint,
@@ -124,10 +144,12 @@ from superset.versioning.etag import (
 from superset.versioning.schemas import VersionListItemSchema
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
+    parse_json_form_field,
     RelatedFieldFilter,
     statsd_metrics,
     validate_feature_flags,
 )
+from superset.views.error_handling import command_exception_response
 from superset.views.filters import BaseFilterRelatedUsers, FilterRelatedUsers
 
 logger = logging.getLogger(__name__)
@@ -363,6 +385,8 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         return None
 
     include_route_methods = RouteMethod.REST_MODEL_VIEW_CRUD_SET | {
+        RouteMethod.EXPORT,
+        RouteMethod.IMPORT,
         RouteMethod.RELATED,
         "bulk_delete",
         "from_dashboard",
@@ -403,6 +427,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
         "delete_draft": "write",
         "get_placement_data": "read",
         "restore_version": "write",
+        "export": "export",
     }
     openapi_spec_tag = "Canvases"
     openapi_spec_component_schemas = (CanvasFromDashboardSchema,)
@@ -474,7 +499,10 @@ class CanvasRestApi(BaseSupersetModelRestApi):
 
     add_model_schema = CanvasPostSchema()
     edit_model_schema = CanvasPutSchema()
-    apispec_parameter_schemas = {"get_delete_ids_schema": get_delete_ids_schema}
+    apispec_parameter_schemas = {
+        "get_delete_ids_schema": get_delete_ids_schema,
+        "get_export_ids_schema": get_export_ids_schema,
+    }
 
     allowed_rel_fields = {"created_by", "changed_by", "editors", "viewers"}
     order_rel_fields = {"editors": ("label", "asc"), "viewers": ("label", "asc")}
@@ -1800,6 +1828,183 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             Canvas,
             canvas_uuid,
         )
+
+    @expose("/export/", methods=("GET",))
+    @protect()
+    @safe
+    @statsd_metrics
+    @parse_rison(get_export_ids_schema)
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.export",
+        log_to_statsd=False,
+    )
+    def export(self, **kwargs: Any) -> Response:
+        """Download canvases as YAML files, with the widgets, theme, charts
+        and datasets they reference.
+        ---
+        get:
+          summary: Download canvases as YAML files
+          parameters:
+          - in: query
+            name: q
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/get_export_ids_schema'
+          responses:
+            200:
+              description: Canvas export
+              content:
+                application/zip:
+                  schema:
+                    type: string
+                    format: binary
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        # A bundle carries dataset SQL and database metadata a viewer never
+        # sees; with ``can_export`` on Public, FAB would serve it
+        # unauthenticated.
+        if get_user_id() is None:
+            return self.response_403()
+
+        requested_ids = kwargs["rison"]
+        timestamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+        root = f"canvas_export_{timestamp}"
+        filename = f"{root}.zip"
+        buf = BytesIO()
+        with ZipFile(buf, "w") as bundle:
+            try:
+                for file_name, file_content in ExportCanvasesCommand(
+                    requested_ids
+                ).run():
+                    write_zip_entry(
+                        bundle, f"{root}/{file_name}", file_content().encode()
+                    )
+            except (CanvasNotFoundError, ChartNotFoundError, DatasetNotFoundError):
+                # The nested chart and dataset exports hide rows the caller
+                # cannot access, so mirror their bare 404 without naming them.
+                return self.response_404()
+        buf.seek(0)
+        return send_export_zip(buf, filename)
+
+    @expose("/import/", methods=("POST",))
+    @protect()
+    @statsd_metrics
+    @event_logger.log_this_with_context(
+        action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.import_",
+        log_to_statsd=False,
+    )
+    def import_(self) -> Response:
+        """Import canvases with their widgets, theme, charts and datasets.
+
+        A canvas whose UUID already exists is updated in place when
+        ``overwrite`` is set and the caller may edit it; sharing is never
+        imported, so a new canvas belongs to the importer. Related
+        databases, datasets, charts and themes are reused rather than
+        overwritten unless ``overwrite_all`` is also set.
+        ---
+        post:
+          summary: Import canvases from a ZIP file
+          requestBody:
+            required: true
+            content:
+              multipart/form-data:
+                schema:
+                  type: object
+                  properties:
+                    formData:
+                      description: upload file (ZIP)
+                      type: string
+                      format: binary
+                    passwords:
+                      description: >-
+                        JSON map of passwords for each featured database in
+                        the ZIP file, keyed by its path in the bundle.
+                      type: string
+                    overwrite:
+                      description: overwrite existing canvases and widgets?
+                      type: boolean
+                    overwrite_all:
+                      description: >-
+                        overwrite all existing assets within the canvas?
+                      type: boolean
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
+          responses:
+            200:
+              description: Canvas import result
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      message:
+                        type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version
+                          doesn't recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        upload = request.files.get("formData")
+        if not upload:
+            return self.response_400()
+        if is_zipfile(upload):
+            with open_import_bundle(upload) as bundle:
+                contents = get_contents_from_bundle(bundle)
+        else:
+            upload.seek(0)
+            contents = {upload.filename: upload.read()}
+
+        if not contents:
+            raise NoValidFilesFoundError()
+
+        command = ImportCanvasesCommand(
+            contents,
+            passwords=parse_json_form_field("passwords"),
+            overwrite=request.form.get("overwrite") == "true",
+            overwrite_all=parse_boolean_string(
+                request.form.get("overwrite_all", "false")
+            ),
+            ignore_unknown_fields=parse_boolean_string(
+                request.form.get("ignore_unknown_fields", "false")
+            ),
+            ssh_tunnel_passwords=parse_json_form_field("ssh_tunnel_passwords"),
+            ssh_tunnel_private_keys=parse_json_form_field("ssh_tunnel_private_keys"),
+            ssh_tunnel_priv_key_passwords=parse_json_form_field(
+                "ssh_tunnel_priv_key_passwords"
+            ),
+            encrypted_extra_secrets=parse_json_form_field("encrypted_extra_secrets"),
+        )
+        try:
+            command.run()
+        except CommandException as ex:
+            return command_exception_response(ex)
+        return self.response(200, message="OK", warnings=command.warnings)
 
     @expose("/schema", methods=("GET",))
     @protect()

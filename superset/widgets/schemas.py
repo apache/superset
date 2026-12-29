@@ -106,3 +106,15 @@ openapi_spec_methods_override = {
     },
     "info": {"get": {"summary": "Get metadata information about this API resource"}},
 }
+
+
+class ImportV1WidgetSchema(Schema):
+    """One ``widgets/*.yaml`` file in an export bundle."""
+
+    uuid = fields.UUID(required=True)
+    widget_type = fields.String(required=True, validate=validate.Length(1, 250))
+    schema_version = fields.Integer(required=True, validate=validate.Range(min=1))
+    name = fields.String(required=True, validate=validate.Length(1, 250))
+    description = fields.String(allow_none=True)
+    props = fields.Dict(keys=fields.String(), load_default=dict)
+    version = fields.String(required=True)

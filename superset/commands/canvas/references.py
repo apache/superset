@@ -1,0 +1,125 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Portable references inside canvas definitions and widget props.
+
+Widget props name the chart, dataset or semantic view they query by numeric
+id (``chartId``, ``datasetId``, ``semanticViewId``), and those ids are local
+to one environment. Export rewrites each such reference to the referenced
+asset's UUID (``chartUuid`` and friends, mirroring how dashboard export
+rewrites native-filter ``datasetId`` to ``datasetUuid``); import resolves the
+UUID back to the target environment's id and refuses a reference it cannot
+resolve, rather than leaving a numeric id that would silently point at
+whatever asset happens to carry it there.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+# Prop key naming an asset by local numeric id -> the key export rewrites it
+# to, naming the same asset by UUID, and the asset kind it references.
+REFERENCE_KEYS: dict[str, tuple[str, str]] = {
+    "chartId": ("chartUuid", "chart"),
+    "datasetId": ("datasetUuid", "dataset"),
+    "semanticViewId": ("semanticViewUuid", "semantic_view"),
+}
+UUID_KEYS: dict[str, tuple[str, str]] = {
+    uuid_key: (id_key, kind) for id_key, (uuid_key, kind) in REFERENCE_KEYS.items()
+}
+
+
+def walk_mappings(value: Any) -> Iterator[dict[str, Any]]:
+    """Every mapping inside ``value``, itself included."""
+    if isinstance(value, dict):
+        yield value
+        for item in value.values():
+            yield from walk_mappings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from walk_mappings(item)
+
+
+def referenced_ids(value: Any) -> dict[str, set[int]]:
+    """The chart/dataset/semantic-view ids ``value`` references, by kind."""
+    refs: dict[str, set[int]] = {kind: set() for _, kind in REFERENCE_KEYS.values()}
+    for mapping in walk_mappings(value):
+        for id_key, (_, kind) in REFERENCE_KEYS.items():
+            ref_id = mapping.get(id_key)
+            if isinstance(ref_id, int) and not isinstance(ref_id, bool):
+                refs[kind].add(ref_id)
+    return refs
+
+
+def rewrite_ids_to_uuids(value: Any, uuids_by_kind: dict[str, dict[int, str]]) -> None:
+    """Rewrite numeric references in ``value`` to UUID references, in place.
+
+    A reference whose asset was not found (deleted, or not readable by the
+    exporter) keeps its numeric id and is logged; the importer refuses such
+    a bundle instead of guessing, so a broken canvas cannot silently become
+    a different canvas elsewhere.
+    """
+    for mapping in walk_mappings(value):
+        for id_key, (uuid_key, kind) in REFERENCE_KEYS.items():
+            ref_id = mapping.get(id_key)
+            if not isinstance(ref_id, int) or isinstance(ref_id, bool):
+                continue
+            if uuid := uuids_by_kind.get(kind, {}).get(ref_id):
+                del mapping[id_key]
+                mapping[uuid_key] = uuid
+            else:
+                logger.warning(
+                    "Canvas export: %s %s referenced by props was not found; "
+                    "exporting the local id, which import will refuse",
+                    kind,
+                    ref_id,
+                )
+
+
+def rewrite_uuids_to_ids(
+    value: Any, ids_by_kind: dict[str, dict[str, int]]
+) -> list[str]:
+    """Rewrite UUID references in ``value`` back to numeric ids, in place.
+
+    Returns a message for every reference that cannot be resolved on this
+    environment, including a numeric id that export could not rewrite.
+    """
+    errors: list[str] = []
+    for mapping in walk_mappings(value):
+        for id_key, (_, kind) in REFERENCE_KEYS.items():
+            if isinstance(mapping.get(id_key), int):
+                errors.append(
+                    f"{kind} reference {id_key}={mapping[id_key]} is a local "
+                    "id from another environment; re-export the canvas from "
+                    "an environment where that asset exists"
+                )
+        for uuid_key, (id_key, kind) in UUID_KEYS.items():
+            uuid = mapping.get(uuid_key)
+            if uuid is None:
+                continue
+            if ref_id := ids_by_kind.get(kind, {}).get(str(uuid)):
+                del mapping[uuid_key]
+                mapping[id_key] = ref_id
+            else:
+                errors.append(
+                    f"{kind} {uuid} referenced by the canvas does not exist "
+                    "in this environment and is not in the bundle"
+                )
+    return errors

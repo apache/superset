@@ -22,11 +22,13 @@ from marshmallow.exceptions import ValidationError
 
 from superset import db, security_manager
 from superset.annotation_layers.schemas import ImportV1AnnotationLayerSchema
+from superset.canvas.schemas import ImportV1CanvasSchema
 from superset.charts.schemas import ImportV1ChartSchema
 from superset.commands.annotation_layer.importers.v1.utils import (
     import_annotation_layer,
 )
 from superset.commands.base import BaseCommand
+from superset.commands.canvas.importers.v1.utils import import_canvas, import_widget
 from superset.commands.chart.importers.v1.utils import import_charts
 from superset.commands.dashboard.importers.v1.utils import (
     find_chart_uuids,
@@ -52,6 +54,7 @@ from superset.commands.importers.v1.utils import (
     validate_metadata_type,
 )
 from superset.commands.query.importers.v1.utils import import_saved_query
+from superset.commands.theme.import_themes import import_theme
 from superset.commands.utils import update_chart_config_dataset
 from superset.connectors.sqla.models import SqlaTable
 from superset.dashboards.schemas import ImportV1DashboardSchema
@@ -59,6 +62,7 @@ from superset.databases.schemas import ImportV1DatabaseSchema
 from superset.datasets.schemas import ImportV1DatasetSchema
 from superset.extensions import feature_flag_manager
 from superset.migrations.shared.native_filters import migrate_dashboard
+from superset.models.canvas import Canvas
 from superset.models.core import Database
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
@@ -71,6 +75,7 @@ from superset.semantic_layers.import_export import (
     SemanticReferenceError,
 )
 from superset.subjects.utils import get_default_viewers_for_current_user
+from superset.themes.schemas import ImportV1ThemeSchema
 from superset.time_range_limits.adjustments import (
     check_consent,
     TimeRangeAdjustment,
@@ -79,6 +84,8 @@ from superset.time_range_limits.adjustments import (
 )
 from superset.utils.core import get_user
 from superset.utils.decorators import on_error, transaction
+from superset.widgets.models import Widget
+from superset.widgets.schemas import ImportV1WidgetSchema
 
 
 def _on_import_error(ex: Exception) -> None:
@@ -132,7 +139,8 @@ def _can_write_dashboard(dashboard: Dashboard) -> bool:
 
 class ImportAssetsCommand(BaseCommand):
     """
-    Command for importing databases, datasets, charts, dashboards and saved queries.
+    Command for importing databases, datasets, charts, dashboards, saved
+    queries and canvases.
 
     This command is used for managing Superset assets externally under source control,
     and will overwrite everything.
@@ -145,6 +153,9 @@ class ImportAssetsCommand(BaseCommand):
         "datasets/": ImportV1DatasetSchema(),
         "databases/": ImportV1DatabaseSchema(),
         "queries/": ImportV1SavedQuerySchema(),
+        "canvases/": ImportV1CanvasSchema(),
+        "themes/": ImportV1ThemeSchema(),
+        "widgets/": ImportV1WidgetSchema(),
     }
 
     # pylint: disable=unused-argument
@@ -358,6 +369,32 @@ class ImportAssetsCommand(BaseCommand):
 
         check_consent(adjustments, adjust_time_ranges, fingerprint)
 
+        # Import canvases last: they place saved widgets and reference the
+        # charts, datasets and themes above by UUID. Canvases exist only
+        # behind the CANVAS flag, so a bundle carrying them is refused
+        # where the flag is off rather than landing invisible canvases.
+        canvas_configs = {
+            file_name: config
+            for file_name, config in configs.items()
+            if file_name.startswith(("canvases/", "widgets/"))
+        }
+        if canvas_configs:
+            if not feature_flag_manager.is_feature_enabled("CANVAS"):
+                raise ImportFailedError(
+                    "This bundle contains canvases, but the CANVAS feature "
+                    "flag is not enabled on this instance; enable it and "
+                    "retry the import"
+                )
+            for file_name, config in configs.items():
+                if file_name.startswith("themes/"):
+                    import_theme(config, overwrite=overwrite)
+            for file_name, config in canvas_configs.items():
+                if file_name.startswith("widgets/"):
+                    import_widget(config, overwrite=overwrite)
+            for file_name, config in canvas_configs.items():
+                if file_name.startswith("canvases/"):
+                    import_canvas(config, overwrite=overwrite)
+
         # Remove all obsolete filter-box charts.
         for chart in charts:
             if chart.viz_type == "filter_box":
@@ -384,6 +421,8 @@ class ImportAssetsCommand(BaseCommand):
         "charts/": Slice,
         "dashboards/": Dashboard,
         "queries/": SavedQuery,
+        "canvases/": Canvas,
+        "widgets/": Widget,
     }
 
     def _bundle_entries_by_prefix(self) -> dict[str, list[tuple[str, str]]]:

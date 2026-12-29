@@ -36,6 +36,7 @@ import {
 } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import {
+  ImportModal as ImportModelsModal,
   ListView,
   ListViewActionsBar,
   ListViewFilterOperator as FilterOperator,
@@ -48,8 +49,21 @@ import {
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { CanvasObject } from 'src/features/canvas/types';
 import CanvasShareModal from 'src/features/canvas/CanvasShareModal';
+import handleResourceExport from 'src/utils/export';
 
 const PAGE_SIZE = 25;
+const PASSWORDS_NEEDED_MESSAGE = t(
+  'The passwords for the databases below are needed in order to ' +
+    'import them together with the canvases. Please note that the ' +
+    '"Certificate" section of the database configuration is not ' +
+    'present in export files, and should be added manually after the ' +
+    'import if it is needed.',
+);
+const CONFIRM_OVERWRITE_MESSAGE = t(
+  'You are importing one or more canvases that already exist. ' +
+    'Overwriting might cause you to lose some of your work. Are you ' +
+    'sure you want to overwrite?',
+);
 
 /** Row actions stay visible, so Delete can be found without hovering. */
 const VisibleActions = styled.div`
@@ -104,32 +118,48 @@ function CanvasModifiedCell({
 
 function CanvasActionsCell({
   canvas: original,
+  canExport,
   onShare,
   onDelete,
+  onExport,
 }: {
   canvas: CanvasObject;
+  canExport: boolean;
   onShare: (canvas: CanvasObject) => void;
   onDelete: (canvas: CanvasObject) => void;
+  onExport: (canvases: CanvasObject[]) => void;
 }) {
-  // Both change the canvas, so they're offered on the terms its page offers
-  // Share: the row says whether this user may change it.
-  if (!original.can_edit) return null;
-  const actions: ListViewActionProps[] = [
-    {
+  const actions: ListViewActionProps[] = [];
+  // Share and Delete change the canvas, so they're offered on the terms its
+  // page offers Share: the row says whether this user may change it.
+  if (original.can_edit) {
+    actions.push({
       label: 'share-action',
       tooltip: t('Share canvas'),
       placement: 'bottom',
       icon: 'UserOutlined',
       onClick: () => onShare(original),
-    },
-    {
+    });
+  }
+  if (canExport) {
+    actions.push({
+      label: 'export-action',
+      tooltip: t('Export canvas'),
+      placement: 'bottom',
+      icon: 'DownloadOutlined',
+      onClick: () => onExport([original]),
+    });
+  }
+  if (original.can_edit) {
+    actions.push({
       label: 'delete-action',
       tooltip: t('Delete canvas'),
       placement: 'bottom',
       icon: 'DeleteOutlined',
       onClick: () => onDelete(original),
-    },
-  ];
+    });
+  }
+  if (!actions.length) return null;
   return (
     <VisibleActions>
       <ListViewActionsBar actions={actions} />
@@ -180,6 +210,8 @@ function CanvasList({
   );
   const [canvasSharing, setCanvasSharing] = useState<CanvasObject | null>(null);
   const canWrite = hasPerm('can_write');
+  const canExport = hasPerm('can_export');
+  const [importingCanvas, showImportModal] = useState<boolean>(false);
 
   // `undefined` while the name modal is closed.
   const [newTitle, setNewTitle] = useState<string>();
@@ -252,15 +284,38 @@ function CanvasList({
     );
   };
 
+  const handleBulkCanvasExport = useCallback(
+    async (canvasesToExport: CanvasObject[]) => {
+      try {
+        await handleResourceExport(
+          'canvas',
+          canvasesToExport.map(({ id }) => id),
+          () => {},
+        );
+      } catch {
+        addDangerToast(t('There was an issue exporting the selected canvases'));
+      }
+    },
+    [addDangerToast],
+  );
+
+  const handleCanvasImport = () => {
+    showImportModal(false);
+    refreshData();
+    addSuccessToast(t('Canvas imported'));
+  };
+
   const renderActionsCell = useCallback(
     ({ row: { original } }: any) => (
       <CanvasActionsCell
         canvas={original}
+        canExport={canExport}
         onShare={setCanvasSharing}
         onDelete={setCanvasDeleting}
+        onExport={handleBulkCanvasExport}
       />
     ),
-    [],
+    [canExport, handleBulkCanvasExport],
   );
 
   const initialSort = [{ id: 'changed_on', desc: true }];
@@ -293,7 +348,7 @@ function CanvasList({
         Header: t('Actions'),
         id: 'actions',
         disableSortBy: true,
-        hidden: !canWrite,
+        hidden: !canWrite && !canExport,
         layout: 'actions',
       },
       {
@@ -302,18 +357,33 @@ function CanvasList({
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [canWrite, renderActionsCell],
+    [canWrite, canExport, renderActionsCell],
   );
 
   const menuData: SubMenuProps = { name: t('Canvases') };
   const subMenuButtons: SubMenuProps['buttons'] = [];
   if (canWrite) {
+    subMenuButtons.push({
+      name: (
+        <Icons.Import
+          iconSize="l"
+          data-test="import-button"
+          aria-label={t('Import canvases')}
+        />
+      ),
+      buttonStyle: 'link',
+      onClick: () => showImportModal(true),
+    });
+  }
+  if (canWrite || canExport) {
+    subMenuButtons.push({
+      name: t('Bulk select'),
+      onClick: toggleBulkSelect,
+      buttonStyle: 'secondary',
+    });
+  }
+  if (canWrite) {
     subMenuButtons.push(
-      {
-        name: t('Bulk select'),
-        onClick: toggleBulkSelect,
-        buttonStyle: 'secondary',
-      },
       {
         name: t('Canvas'),
         buttonStyle: 'primary',
@@ -402,6 +472,17 @@ function CanvasList({
           show
         />
       )}
+      <ImportModelsModal
+        resourceName="canvas"
+        resourceLabel={t('canvas')}
+        passwordsNeededMessage={PASSWORDS_NEEDED_MESSAGE}
+        confirmOverwriteMessage={CONFIRM_OVERWRITE_MESSAGE}
+        addDangerToast={addDangerToast}
+        addSuccessToast={addSuccessToast}
+        onModelImport={handleCanvasImport}
+        show={importingCanvas}
+        onHide={() => showImportModal(false)}
+      />
       <ConfirmStatusChange
         title={t('Please confirm')}
         description={t(
@@ -410,16 +491,28 @@ function CanvasList({
         onConfirm={bulkDeleteCanvases}
       >
         {confirmDelete => {
-          const bulkActions: ListViewProps['bulkActions'] = canWrite
-            ? [
-                {
-                  key: 'delete',
-                  name: t('Delete'),
-                  onSelect: confirmDelete,
-                  type: 'danger',
-                },
-              ]
-            : [];
+          const bulkActions: ListViewProps['bulkActions'] = [
+            ...(canExport
+              ? [
+                  {
+                    key: 'export',
+                    name: t('Export'),
+                    onSelect: handleBulkCanvasExport,
+                    type: 'primary' as const,
+                  },
+                ]
+              : []),
+            ...(canWrite
+              ? [
+                  {
+                    key: 'delete',
+                    name: t('Delete'),
+                    onSelect: confirmDelete,
+                    type: 'danger' as const,
+                  },
+                ]
+              : []),
+          ];
           return (
             <ListView<CanvasObject>
               className="canvas-list-view"

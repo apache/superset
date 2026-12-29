@@ -189,6 +189,7 @@ under the License.
 | can recent activity on Log                       |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
 | can read on Canvas                               |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
 | can write on Canvas                              |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
+| can export on Canvas                             |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
 | can read on CurrentUserRestApi                   |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|
 | can write on CurrentUserRestApi                  |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
 | can read on Extensions                           |:heavy_check_mark:|O|O|O|O|

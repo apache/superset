@@ -27,6 +27,7 @@ from superset.commands.exceptions import (
     CreateFailedError,
     DeleteFailedError,
     ForbiddenError,
+    ImportFailedError,
     ObjectNotFoundError,
     UpdateFailedError,
 )
@@ -195,3 +196,7 @@ class DefinitionInvalidError(CommandException):
         if self.operation_index is not None:
             payload["operation"] = self.operation_index
         return payload
+
+
+class CanvasImportError(ImportFailedError):
+    message = _("Import canvas failed for an unknown reason")
