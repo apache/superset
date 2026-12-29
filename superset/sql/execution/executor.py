@@ -1624,8 +1624,7 @@ class SQLExecutor:
             _, blocks = build_statement_blocks(script, db_engine_spec, self.database)
             is_split = not db_engine_spec.run_multiple_statements_as_one
             executed = [
-                self.database.mutate_sql_based_on_config(block, is_split=is_split)
-                for block in blocks
+                _mutate_statement(self.database, block, is_split) for block in blocks
             ]
         except Exception:  # pylint: disable=broad-except
             return None

@@ -5323,3 +5323,45 @@ def test_execute_dml_not_committed_when_result_conversion_fails(
 
     assert result.status == QueryStatus.FAILED
     assert count_rows() == 0
+
+
+@pytest.mark.parametrize("mutate_after_split", [False, True])
+@pytest.mark.parametrize("empty_sql", ["  \n ", "-- no statement\n"])
+def test_execute_warm_cache_rejects_empty_mutator_output(
+    mocker: MockerFixture,
+    database_with_dml: Database,
+    transactional_target: Any,
+    mutate_after_split: bool,
+    empty_sql: str,
+) -> None:
+    """A warm read must validate empty mutator output just like a cold run."""
+    path, count_rows, contextmanager = transactional_target
+    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    store = _patch_dict_cache(mocker)
+    sql = "SELECT COUNT(*) FROM t"
+
+    first = database_with_dml.execute(sql)
+    assert first.status == QueryStatus.SUCCESS
+    assert len(store) == 1
+
+    def empty_statement(sql: str, **kwargs: Any) -> str:
+        """Remove all executable SQL from the statement."""
+        return empty_sql
+
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "MUTATE_AFTER_SPLIT": mutate_after_split,
+            "SQL_QUERY_MUTATOR": empty_statement,
+        },
+    )
+    warm = database_with_dml.execute(sql)
+    store.clear()
+    cold = database_with_dml.execute(sql)
+
+    assert cold.status == QueryStatus.FAILED
+    assert warm.status == cold.status
+    assert warm.error_message == cold.error_message
+    assert not warm.is_cached
+    assert store == {}
+    assert count_rows() == 0
