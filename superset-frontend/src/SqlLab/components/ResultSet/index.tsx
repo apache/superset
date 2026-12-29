@@ -776,113 +776,115 @@ const ResultSet = ({
     } else if (results?.data) {
       ({ data } = results);
     }
-    if (data && data.length > 0) {
-      const allowHTML = getItem(
-        LocalStorageKeys.SqllabIsRenderHtmlEnabled,
-        false,
-      );
+    if (data) {
+      if (data.length > 0) {
+        const allowHTML = getItem(
+          LocalStorageKeys.SqllabIsRenderHtmlEnabled,
+          false,
+        );
 
-      const tableProps = {
-        data,
-        queryId: query.id,
-        orderedColumnKeys,
-        filterText: searchText,
-        expandedColumns,
-        allowHTML,
-        expandLongText: true,
-        themeOverrides: resultsGridThemeOverrides,
-      };
+        const tableProps = {
+          data,
+          queryId: query.id,
+          orderedColumnKeys,
+          filterText: searchText,
+          expandedColumns,
+          allowHTML,
+          expandLongText: true,
+          themeOverrides: resultsGridThemeOverrides,
+        };
 
-      return (
-        <>
-          <ResultContainer>
-            <div
-              css={css`
-                display: flex;
-                align-items: center;
-                gap: ${GAP}px;
+        return (
+          <>
+            <ResultContainer>
+              <div
+                css={css`
+                  display: flex;
+                  align-items: center;
+                  gap: ${GAP}px;
 
-                & .ant-divider {
-                  height: ${theme.sizeUnit * 6}px;
-                  margin: 0 ${theme.sizeUnit * 2}px 0 0;
-                }
-              `}
-            >
-              {renderControls()}
-              <Divider type="vertical" />
-              {showSql && (
-                <>
-                  <div
-                    css={css`
-                      flex: 0 1 auto;
-                      min-width: 0;
-                      overflow: hidden;
-                      margin-right: ${theme.sizeUnit}px;
+                  & .ant-divider {
+                    height: ${theme.sizeUnit * 6}px;
+                    margin: 0 ${theme.sizeUnit * 2}px 0 0;
+                  }
+                `}
+              >
+                {renderControls()}
+                <Divider type="vertical" />
+                {showSql && (
+                  <>
+                    <div
+                      css={css`
+                        flex: 0 1 auto;
+                        min-width: 0;
+                        overflow: hidden;
+                        margin-right: ${theme.sizeUnit}px;
 
-                      & * {
-                        overflow: hidden !important;
-                        white-space: nowrap !important;
-                        text-overflow: ellipsis !important;
-                      }
+                        & * {
+                          overflow: hidden !important;
+                          white-space: nowrap !important;
+                          text-overflow: ellipsis !important;
+                        }
 
-                      pre {
-                        margin: 0 !important;
-                      }
-                    `}
-                  >
-                    {sql}
-                  </div>
-                  <Divider type="vertical" />
-                </>
-              )}
-              {renderRowsReturned()}
-              {search && (
-                <Input
-                  css={css`
-                    flex: none;
-                    width: 200px;
-                  `}
-                  onChange={changeSearch}
-                  value={searchText}
-                  placeholder={t('Filter results')}
-                />
-              )}
-            </div>
-            <div
-              css={css`
-                flex: 1 1 auto;
-                padding-bottom: ${theme.sizeUnit * 3}px;
-              `}
-            >
-              <AutoSizer
-                renderProp={({ height }) => (
-                  <ResultTable {...tableProps} height={height ?? 0} />
+                        pre {
+                          margin: 0 !important;
+                        }
+                      `}
+                    >
+                      {sql}
+                    </div>
+                    <Divider type="vertical" />
+                  </>
                 )}
-              />
-            </div>
-          </ResultContainer>
-          <StreamingExportModal
-            visible={showStreamingModal}
-            onCancel={handleCloseStreamingModal}
-            onRetry={retryExport}
-            progress={progress}
-          />
-          {ConfirmModal}
-        </>
-      );
-    }
-    if (data?.length === 0) {
-      return (
-        <>
-          <Alert type="warning" message={t('The query returned no data')} />
-          <StreamingExportModal
-            visible={showStreamingModal}
-            onCancel={handleCloseStreamingModal}
-            onRetry={retryExport}
-            progress={progress}
-          />
-        </>
-      );
+                {renderRowsReturned()}
+                {search && (
+                  <Input
+                    css={css`
+                      flex: none;
+                      width: 200px;
+                    `}
+                    onChange={changeSearch}
+                    value={searchText}
+                    placeholder={t('Filter results')}
+                  />
+                )}
+              </div>
+              <div
+                css={css`
+                  flex: 1 1 auto;
+                  padding-bottom: ${theme.sizeUnit * 3}px;
+                `}
+              >
+                <AutoSizer
+                  renderProp={({ height }) => (
+                    <ResultTable {...tableProps} height={height ?? 0} />
+                  )}
+                />
+              </div>
+            </ResultContainer>
+            <StreamingExportModal
+              visible={showStreamingModal}
+              onCancel={handleCloseStreamingModal}
+              onRetry={retryExport}
+              progress={progress}
+            />
+            {ConfirmModal}
+          </>
+        );
+      }
+      if (data?.length === 0) {
+        return (
+          <>
+            <Alert type="warning" message={t('The query returned no data')} />
+            <StreamingExportModal
+              visible={showStreamingModal}
+              onCancel={handleCloseStreamingModal}
+              onRetry={retryExport}
+              progress={progress}
+            />
+          </>
+        );
+      }
     }
   }
 
