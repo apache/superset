@@ -172,7 +172,7 @@ def test_malformed_requests_are_rejected(
 
 
 @CANVAS_ENABLED
-def test_structural_widget_types_are_refused_with_the_reason(
+def test_structural_widget_types_take_no_new_content_and_say_why(
     client: Any,
     full_api_access: None,
     tables: Session,
@@ -189,18 +189,33 @@ def test_structural_widget_types_are_refused_with_the_reason(
         "/api/v1/widget/",
         json={"widget_type": "filter.bar", "name": "Filters", "props": {}},
     )
-    updated = client.put(f"/api/v1/widget/{saved.uuid}", json={"name": "Renamed"})
+    reprops = client.put(
+        f"/api/v1/widget/{saved.uuid}", json={"props": {"title": "New"}}
+    )
+    renamed = client.put(f"/api/v1/widget/{saved.uuid}", json={"name": "Renamed"})
 
-    for response, widget_type in ((created, "filter.bar"), (updated, "tab")):
-        assert response.status_code == 422
-        assert response.json["message"] == {
-            "widget_type": {
-                "/widgetType": [
-                    f"{widget_type!r} is a structural widget type, which a canvas "
-                    "stores on its placement, not as a saved widget"
-                ]
-            }
+    assert created.status_code == 422
+    assert created.json["message"] == {
+        "widget_type": {
+            "/widgetType": [
+                "'filter.bar' is a structural widget type, which a canvas "
+                "stores on its placement, not as a saved widget"
+            ]
         }
+    }
+    assert reprops.status_code == 422
+    assert reprops.json["message"] == {
+        "props": {
+            "/props": [
+                "'tab' is a structural widget type, which a canvas stores on its "
+                "placement: the widget API changes only its name, description and "
+                "sharing"
+            ]
+        }
+    }
+    # One saved before the widget API refused its type can still be renamed.
+    assert renamed.status_code == 200
+    assert renamed.json["result"]["name"] == "Renamed"
 
 
 @CANVAS_ENABLED

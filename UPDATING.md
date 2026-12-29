@@ -402,19 +402,26 @@ assists people when migrating to a new version.
   `spark` and `hive`, or both `mariadb` and `mysql`); deployments that replace
   the dict wholesale should add the new engine keys themselves if they want
   these defaults.
-- The widget type API (`/api/v1/widgets/types` and `/api/v1/widgets/type/<widget_type>/…`)
-  is governed by the `Widget` permission, as the widget API is, instead of `Chart`: a
-  role reads it with `can_read` on `Widget`. So are the MCP tools `list_widget_types`
-  and `get_widget_control_schema`, instead of `Canvas`. Saved widgets, their APIs and
-  their MCP tools can also be turned on without Canvas, through the new `WIDGETS`
-  feature flag; `CANVAS` still turns them on. With `WIDGETS` alone, no route or MCP
-  tool runs a saved widget's query: the ones that do are Canvas's.
-- The widget API (`POST /api/v1/widget/` and `PUT /api/v1/widget/<uuid>`) refuses
-  structural widget types with a 422 naming the type: `markdown`, `group`, `tabs`,
-  `tab`, `filter.bar`, and any extension type whose `behavior.structural` is set. A
-  canvas stores those on their placement, not as saved widgets. A saved widget of
-  such a type can still be read and deleted through the API, but not changed or
-  re-shared there, and `WidgetDAO.editable_widget_ids` leaves it out.
+- [47823](https://github.com/apache/superset/pull/47823): **Breaking:** the widget
+  type API (`/api/v1/widgets/types` and `/api/v1/widgets/type/<widget_type>/…`) is
+  governed by the `Widget` permission, as the widget API is, instead of `Chart`, and
+  the MCP tools `list_widget_types` and `get_widget_control_schema` are governed by
+  `Widget` instead of `Canvas`. A role that reads them through `can_read` on `Chart`
+  or `Canvas` needs `can_read` on `Widget`. Saved widgets, their APIs and their MCP
+  tools can also be turned on without Canvas, through the new `WIDGETS` feature
+  flag; `CANVAS` still turns them on. With `WIDGETS` alone, no route or MCP tool
+  runs a saved widget's query: the ones that do are Canvas's.
+- [47823](https://github.com/apache/superset/pull/47823): **Breaking:** the widget
+  API saves no widget of a structural type: `POST /api/v1/widget/` answers a 422
+  naming the type for `markdown`, `group`, `tabs`, `tab`, `filter.bar` and any
+  extension type whose `behavior.structural` is set. A canvas stores those on their
+  placement, not as saved widgets. A saved widget of such a type keeps its content:
+  `PUT /api/v1/widget/<uuid>` still takes its `name`, `description`, `editors` and
+  `viewers`, and answers a 422 to a change of its `props` or `schema_version`.
+  `WidgetDAO.editable_widget_ids`, which answers who may change a widget's content,
+  leaves it out. `GET /api/v1/widgets/types` and `list_widget_types` mark every type
+  `structural` and `savable_as_widget`, whatever the flags, and the MCP tool's
+  `canvas` facts no longer carry `structural`.
 - Embedded guest chart-data requests that do not resolve to a saved chart
   (native filter values, Drill By, Drill to Detail and the layer charts of a
   deck.gl Multiple Layers chart) now have `extras.where` / `extras.having`

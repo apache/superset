@@ -391,6 +391,25 @@ def check_entity_type(
         )
 
 
+def check_structural_change(widget_type: str, changed: Iterable[str]) -> None:
+    """
+    Raise ``WidgetContentError`` when ``changed`` names the ``props`` or
+    ``schema_version`` of a saved widget of the structural ``widget_type``.
+    One saved before the widget API refused such types keeps its content,
+    while its name, description and sharing can still change: nothing on a
+    canvas writes those after creation.
+    """
+    pointers = {"props": "/props", "schema_version": "/schemaVersion"}
+    reason = (
+        f"{widget_type!r} is a structural widget type, which a canvas stores on "
+        "its placement: the widget API changes only its name, description and "
+        "sharing"
+    )
+    messages = {pointers[field]: [reason] for field in changed if field in pointers}
+    if messages:
+        raise WidgetContentError("props", messages)
+
+
 def entity_props(
     widget_type: str,
     props: dict[str, Any],

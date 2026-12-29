@@ -36,7 +36,11 @@ from superset.daos.widget import WidgetDAO
 from superset.exceptions import SupersetSecurityException
 from superset.utils.decorators import on_error, transaction
 from superset.widgets.models import Widget
-from superset.widgets.validation import check_entity_type, WidgetContentError
+from superset.widgets.validation import (
+    check_structural_change,
+    is_structural,
+    WidgetContentError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -98,11 +102,22 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
 
         exceptions: list[ValidationError] = []
         compute_subjects(self._model, self._properties, exceptions)
-        try:
-            # Whatever the change, even one that leaves the props alone.
-            check_entity_type(self._model.widget_type)
-        except WidgetContentError as ex:
-            exceptions.append(ValidationError(ex.messages, field_name=ex.field_name))
+        if is_structural(self._model.widget_type):
+            # ``validate_props`` would refuse the type outright. Values a request
+            # only repeats aren't changes, so a client can send the whole widget
+            # back with new sharing.
+            changed = [
+                field
+                for field in ("props", "schema_version")
+                if field in self._properties
+                and self._properties[field] != getattr(self._model, field)
+            ]
+            try:
+                check_structural_change(self._model.widget_type, changed)
+            except WidgetContentError as ex:
+                exceptions.append(
+                    ValidationError(ex.messages, field_name=ex.field_name)
+                )
         else:
             validate_props(self._properties, exceptions, self._model)
         if exceptions:

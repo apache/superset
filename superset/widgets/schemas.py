@@ -32,6 +32,14 @@ description_description = (
     "it to understand the widget without loading its full configuration."
 )
 props_description = "The widget's type-specific values, as a JSON object."
+structural_kept_description = (
+    "A widget of a structural type keeps it: the API changes only its name, "
+    "description and sharing."
+)
+put_schema_version_description = (
+    f"{schema_version_description} {structural_kept_description}"
+)
+put_props_description = f"{props_description} {structural_kept_description}"
 editors_description = (
     "A list of subject IDs (users, roles, or groups) that can alter the widget."
 )
@@ -78,7 +86,7 @@ class WidgetPutSchema(Schema):
     schema_version = fields.Integer(
         strict=True,
         validate=validate.Range(min=1),
-        metadata={"description": schema_version_description},
+        metadata={"description": put_schema_version_description},
     )
     name = fields.String(
         validate=validate.Length(1, 250), metadata={"description": name_description}
@@ -87,7 +95,7 @@ class WidgetPutSchema(Schema):
         allow_none=True, metadata={"description": description_description}
     )
     props = fields.Dict(
-        keys=fields.String(), metadata={"description": props_description}
+        keys=fields.String(), metadata={"description": put_props_description}
     )
     editors = fields.List(
         fields.Integer(), metadata={"description": editors_description}

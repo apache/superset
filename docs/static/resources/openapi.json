@@ -17516,11 +17516,11 @@
             "type": "string"
           },
           "props": {
-            "description": "The widget's type-specific values, as a JSON object.",
+            "description": "The widget's type-specific values, as a JSON object. A widget of a structural type keeps it: the API changes only its name, description and sharing.",
             "type": "object"
           },
           "schema_version": {
-            "description": "The version of the widget's schema that the props conform to.",
+            "description": "The version of the widget's schema that the props conform to. A widget of a structural type keeps it: the API changes only its name, description and sharing.",
             "minimum": 1,
             "type": "integer"
           },

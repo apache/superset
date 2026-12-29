@@ -62,10 +62,11 @@ class WidgetDAO(BaseDAO[Widget]):
     @classmethod
     def editable_widget_ids(cls, widget_ids: Iterable[str]) -> set[str]:
         """
-        Those of the saved widgets ``widget_ids`` (UUIDs) the current user may
-        change through the widget API: it is on, the user's role has
-        ``can_write`` on ``Widget``, the user is an editor of the widget, and
-        the widget isn't of a structural type, which the API doesn't change.
+        Those of the saved widgets ``widget_ids`` (UUIDs) whose content the
+        current user may change through the widget API: it is on, the user's
+        role has ``can_write`` on ``Widget``, the user is an editor of the
+        widget, and the widget isn't of a structural type, whose props the API
+        doesn't change (it takes only their name, description and sharing).
         """
         if not widgets_enabled() or not security_manager.can_access(
             "can_write", "Widget"

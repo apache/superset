@@ -1346,8 +1346,8 @@ def test_legacy_formats_survive_rename_unrelated_edits_and_draft_publish(
         response = client.put(
             f"/api/v1/widget/{widget_id}", json={"name": "REST rename"}
         )
-        # The widget API changes no saved widget of a structural type.
-        assert response.status_code == (422 if widget_type == "markdown" else 200)
+        # The widget API still renames one saved as a structural type.
+        assert response.status_code == 200
         apply_ops(
             canvas.revision, {"op": "rename", "id": "legacy", "name": "Canvas rename"}
         )

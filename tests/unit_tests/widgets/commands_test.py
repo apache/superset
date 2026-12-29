@@ -17,6 +17,7 @@
 """Tests for the saved widget commands, using real database rows."""
 
 from collections.abc import Iterator
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -148,11 +149,10 @@ def test_create_refuses_an_extension_type_that_is_structural(
     assert tables.query(Widget).count() == 0
 
 
-def test_update_refuses_structural_types_but_not_unregistered_ones(
+def test_update_renames_a_widget_whose_type_is_no_longer_registered(
     tables: Session, make_user: MakeUser, make_widget: MakeWidget
 ) -> None:
     alice_user, alice = make_user("alice", "Gamma")
-    tab = make_widget("Tab", editors=[alice], widget_type="tab", props={})
     # Its extension is gone, so its type is no longer registered.
     orphan = make_widget(
         "Orphan", editors=[alice], widget_type="extensions.gone.kpi.kpi", props={}
@@ -160,29 +160,94 @@ def test_update_refuses_structural_types_but_not_unregistered_ones(
     tables.commit()
 
     with override_user(alice_user):
-        with pytest.raises(WidgetInvalidError):
-            UpdateWidgetCommand(str(tab.uuid), {"name": "Renamed"}).run()
         renamed = UpdateWidgetCommand(str(orphan.uuid), {"name": "Renamed"}).run()
 
     assert renamed.name == "Renamed"
 
 
 @pytest.mark.parametrize("widget_type", STRUCTURAL_TYPES)
-def test_update_refuses_a_saved_widget_of_a_structural_type(
+def test_update_still_renames_describes_and_shares_a_structural_widget(
     tables: Session, make_user: MakeUser, make_widget: MakeWidget, widget_type: str
 ) -> None:
+    """One saved before the widget API refused structural types can still be
+    managed there: nothing on a canvas changes its sharing after creation.
+    Sending back the content it holds is no change to it."""
     alice_user, alice = make_user("alice", "Gamma")
+    _, bob = make_user("bob", "Gamma")
     # The database can hold one that the API wouldn't create.
-    widget = make_widget("Notes", editors=[alice], widget_type=widget_type)
+    widget = make_widget(
+        "Notes", editors=[alice], viewers=[bob], widget_type=widget_type
+    )
+    tables.commit()
+    props, version = deepcopy(widget.props), widget.schema_version
+
+    with override_user(alice_user):
+        updated = UpdateWidgetCommand(
+            str(widget.uuid),
+            {
+                "name": "Renamed",
+                "description": "Kept for the canvases that place it",
+                "editors": [alice.id, bob.id],
+                "viewers": [],
+                "props": props,
+                "schema_version": version,
+            },
+        ).run()
+
+    assert (updated.name, updated.description, updated.revision) == (
+        "Renamed",
+        "Kept for the canvases that place it",
+        2,
+    )
+    assert {subject.id for subject in updated.editors} == {alice.id, bob.id}
+    assert updated.viewers == []
+    assert (updated.props, updated.schema_version) == (props, version)
+
+
+@pytest.mark.parametrize(
+    ("change", "pointer"),
+    [
+        ({"props": {"content": "Changed"}}, "/props"),
+        ({"schema_version": 2}, "/schemaVersion"),
+    ],
+    ids=["props", "schema_version"],
+)
+def test_update_refuses_new_content_for_a_structural_widget(
+    tables: Session,
+    make_user: MakeUser,
+    make_widget: MakeWidget,
+    change: dict[str, Any],
+    pointer: str,
+) -> None:
+    alice_user, alice = make_user("alice", "Gamma")
+    widget = make_widget(
+        "Notes",
+        editors=[alice],
+        widget_type="markdown",
+        props={"content": "Hi"},
+        schema_version=1,
+    )
     tables.commit()
 
     with override_user(alice_user):
         with pytest.raises(WidgetInvalidError) as excinfo:
-            UpdateWidgetCommand(str(widget.uuid), {"name": "Renamed"}).run()
+            UpdateWidgetCommand(str(widget.uuid), {"name": "Renamed", **change}).run()
 
-    assert excinfo.value.normalized_messages() == structural_error(widget_type)
+    assert excinfo.value.normalized_messages() == {
+        "props": {
+            pointer: [
+                "'markdown' is a structural widget type, which a canvas stores on "
+                "its placement: the widget API changes only its name, description "
+                "and sharing"
+            ]
+        }
+    }
     tables.refresh(widget)
-    assert (widget.name, widget.revision) == ("Notes", 1)
+    assert (widget.name, widget.props, widget.revision) == (
+        "Notes",
+        {"content": "Hi"},
+        1,
+    )
 
 
 @pytest.mark.parametrize(
