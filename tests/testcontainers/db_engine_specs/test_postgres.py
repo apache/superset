@@ -807,6 +807,7 @@ def test_stop_cancels_sync_executor_statement_on_postgres(
     from typing import Any
     from unittest.mock import MagicMock, PropertyMock
 
+    from psycopg2 import OperationalError
     from sqlalchemy import text
     from sqlalchemy.orm import scoped_session, Session, sessionmaker
 
@@ -837,7 +838,7 @@ def test_stop_cancels_sync_executor_statement_on_postgres(
         try:
             yield connection
         finally:
-            connection.rollback()
+            # Pool cleanup preserves the execution error on a terminated connection.
             connection.close()
 
     database = MagicMock()
@@ -917,7 +918,9 @@ def test_stop_cancels_sync_executor_statement_on_postgres(
                         sessions.remove()
 
                 assert pool.submit(stop_request).result(timeout=10) == 200
-                worker.result(timeout=10)
+                result = worker.result(timeout=10)
+                assert isinstance(result, OperationalError), repr(result)
+                assert "server closed the connection unexpectedly" in str(result)
                 # The 30 s statement ends with the Stop, not when it completes.
                 assert time.monotonic() - started < 15
                 assert not set(backend) & set(pids())

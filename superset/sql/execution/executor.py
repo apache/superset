@@ -425,6 +425,8 @@ def publish_cancel_handle(database: Database, cursor: Any, query: Any) -> bool:
     cancel_query_id = None
     try:
         cancel_query_id = database.db_engine_spec.get_cancel_query_id(cursor, query)
+    except (*TIME_LIMIT_EXCEPTIONS, QueryStoppedException):
+        raise
     except Exception:  # pylint: disable=broad-except
         logger.warning("Could not read the engine cancel handle", exc_info=True)
     # Record dispatch even without a handle so a Stop can tell early intent

@@ -44,6 +44,7 @@ from superset.db_engine_specs.base import (
     BasicParametersType,
     BasicPropertiesType,
     DatabaseCategory,
+    TIME_LIMIT_EXCEPTIONS,
 )
 from superset.db_engine_specs.exceptions import SupersetDBAPIDatabaseError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -971,9 +972,11 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             db.session.flush()
             db.session.refresh(query)
             already_stopped = query.status == QueryStatus.STOPPED
+        except TIME_LIMIT_EXCEPTIONS:
+            raise
         except Exception:  # pylint: disable=broad-except
             # Best-effort, same as cancel_query()'s own refresh below: if
-            # this fails for any reason, fall back to dispatching the
+            # this fails without interrupting execution, fall back to dispatching the
             # statement rather than letting a diagnostic check become a
             # new failure mode of query execution itself.
             already_stopped = False

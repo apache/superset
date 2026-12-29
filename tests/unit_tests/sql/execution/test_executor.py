@@ -49,6 +49,7 @@ from superset_core.queries.types import (
 from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
 from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
+from superset.exceptions import QueryStoppedException
 from superset.models.core import Database
 from superset.sql.parse import LimitMethod, SQLScript
 from tests.unit_tests.conftest import with_feature_flags
@@ -5017,7 +5018,7 @@ def _sync_run_with_cancel_id(
     mocker: MockerFixture,
     mock_database: MagicMock,
     mock_query: MagicMock,
-    cancel_query_id: str | None | Exception,
+    cancel_query_id: str | None | BaseException,
     committed: bool = True,
 ) -> tuple[list[Any], MagicMock, list[str]]:
     """Run the sync executor's statement stage and record what happened when."""
@@ -5030,7 +5031,7 @@ def _sync_run_with_cancel_id(
 
     def get_cancel_query_id(cursor: Any, query: Any) -> str | None:
         events.append("get_cancel_query_id")
-        if isinstance(cancel_query_id, Exception):
+        if isinstance(cancel_query_id, BaseException):
             raise cancel_query_id
         return cancel_query_id
 
@@ -5226,3 +5227,81 @@ def test_sync_dispatch_retains_deadline_without_async_polling(
 
     execute.assert_called_once_with(cursor, "SELECT 1", mock_database)
     handle_cursor.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "exception_type", [*TIME_LIMIT_EXCEPTIONS, QueryStoppedException]
+)
+def test_sync_cancel_lookup_interrupt_prevents_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+    exception_type: type[BaseException],
+) -> None:
+    """A one-shot timeout or Stop during handle lookup must prevent execution."""
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Handle lookup timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    with pytest.raises(exception_type) as raised:
+        _sync_run_with_cancel_id(mocker, mock_database, mock_query, error)
+
+    assert raised.value is error
+    mock_database.db_engine_spec.execute.assert_not_called()
+    cursor = (
+        mock_database.get_raw_connection.return_value.__enter__.return_value.cursor()
+    )
+    cursor.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["flush", "refresh"])
+@pytest.mark.parametrize("exception_type", [*TIME_LIMIT_EXCEPTIONS, RuntimeError])
+def test_sync_clickhouse_metadata_interrupt_prevents_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    app_context: None,
+    operation: str,
+    exception_type: type[BaseException],
+) -> None:
+    """Metadata timeouts abort dispatch; ordinary metadata failures fall back."""
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+    from superset.models.sql_lab import Query
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Metadata refresh timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    session = mocker.patch("superset.db_engine_specs.clickhouse.db.session")
+    getattr(session, operation).side_effect = error
+    mocker.patch.object(
+        ClickHouseConnectEngineSpec, "get_log_comment", return_value=None
+    )
+    query = Query(id=42, database=mock_database, status="running", progress=0)
+    cursor = create_mock_cursor(["n"])
+    cursor.description = None
+
+    if isinstance(error, RuntimeError):
+        ClickHouseConnectEngineSpec.execute_sync_with_cursor(cursor, "SELECT 1", query)
+        cursor.execute.assert_called_once()
+    else:
+        with pytest.raises(exception_type) as raised:
+            ClickHouseConnectEngineSpec.execute_sync_with_cursor(
+                cursor, "SELECT 1", query
+            )
+        assert raised.value is error
+        cursor.execute.assert_not_called()
