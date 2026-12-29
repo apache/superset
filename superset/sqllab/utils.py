@@ -19,12 +19,16 @@ from __future__ import annotations
 from typing import Any, TYPE_CHECKING
 
 import pyarrow as pa
+from flask import current_app as app
 from flask_babel import gettext as __
 from jinja2.exceptions import TemplateError
 
 from superset import db, is_feature_enabled
 from superset.common.db_query_status import QueryStatus
-from superset.constants import QUERY_EXECUTED_SCRIPT_KEY
+from superset.constants import (
+    QUERY_EXECUTED_SCRIPT_KEY,
+    QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY,
+)
 from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetParseError
@@ -172,6 +176,26 @@ def get_export_sql(query: Query) -> str:
     if query.select_sql:
         return query.select_sql
     script = query.extra.get(QUERY_EXECUTED_SCRIPT_KEY)
+    stored_mode = query.extra.get(QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY)
+    if (
+        isinstance(script, str)
+        and isinstance(stored_mode, bool)
+        and stored_mode != bool(app.config["MUTATE_AFTER_SPLIT"])
+    ):
+        # The script was stored for the other mutation mode, so replaying it
+        # would apply the mutator twice or not at all.
+        raise SupersetErrorException(
+            SupersetError(
+                message=__(
+                    "The MUTATE_AFTER_SPLIT setting changed after this query ran, "
+                    "so its export cannot be replayed faithfully. Run the query "
+                    "again, then export."
+                ),
+                error_type=SupersetErrorType.RESULTS_BACKEND_ERROR,
+                level=ErrorLevel.ERROR,
+            ),
+            status=400,
+        )
     if isinstance(script, str) and is_export_sql_read_only(
         script, query.database.db_engine_spec.engine
     ):

@@ -47,6 +47,7 @@ from superset.constants import (
     QUERY_DISPATCHED_KEY,
     QUERY_EARLY_CANCEL_KEY,
     QUERY_EXECUTED_SCRIPT_KEY,
+    QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY,
 )
 from superset.dataframe import df_to_records
 from superset.db_engine_specs import BaseEngineSpec
@@ -714,8 +715,12 @@ def execute_sql_statements(  # noqa: C901
         parsed_script, db_engine_spec, database
     )
     if len(blocks) > 1 and len(statements) > 1:
-        replay = statements if app.config["MUTATE_AFTER_SPLIT"] else blocks
+        mutate_after_split = bool(app.config["MUTATE_AFTER_SPLIT"])
+        replay = statements if mutate_after_split else blocks
         query.set_extra_json_key(QUERY_EXECUTED_SCRIPT_KEY, "\n;\n".join(replay))
+        query.set_extra_json_key(
+            QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY, mutate_after_split
+        )
 
     with database.get_raw_connection(
         catalog=query.catalog,

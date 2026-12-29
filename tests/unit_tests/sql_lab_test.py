@@ -1048,6 +1048,10 @@ def test_execute_sql_statements_stores_script_the_export_replay_runs(
     ]
     assert len(stored) == 1
     assert stored[0].split("\n;\n")[-1] == stored_final
+    assert (
+        mocker.call("executed_script_mutate_after_split", mutate_after_split)
+        in query.set_extra_json_key.call_args_list
+    )
 
 
 def test_execute_sql_statements_raises_when_mutator_strips_all_statements(

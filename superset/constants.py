@@ -71,6 +71,9 @@ QUERY_EARLY_CANCEL_KEY = "early_cancel_query"
 QUERY_DISPATCHED_KEY = "query_dispatched"
 QUERY_TARGET_COMMITTED_KEY = "target_committed"
 QUERY_EXECUTED_SCRIPT_KEY = "executed_script"
+# `MUTATE_AFTER_SPLIT` as it was when the script was stored: whether the stored
+# statements are as submitted (True, the replay mutates them) or already mutated.
+QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY = "executed_script_mutate_after_split"
 
 LRU_CACHE_MAX_SIZE = 256
 
