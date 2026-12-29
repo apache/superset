@@ -44,7 +44,11 @@ from superset.commands.canvas.exceptions import (
 )
 from superset.daos.canvas import CanvasDAO
 from superset.mcp_service.canvas.schemas import PreviewWidgetResponse
-from superset.mcp_service.canvas.tool.canvas_draft_common import draft_url, NOT_FOUND
+from superset.mcp_service.canvas.tool.canvas_draft_common import (
+    canvas_mismatch,
+    draft_refusal,
+    draft_url,
+)
 from superset.mcp_service.canvas.tool.canvas_ops_common import (
     absolute_url,
     can_view_query,
@@ -257,13 +261,14 @@ def _definition(
     if draft_token:
         try:
             draft = load_draft(draft_token)
-        except (CanvasDraftNotFoundError, CanvasNotFoundError, CanvasForbiddenError):
-            return {"error": NOT_FOUND, "error_type": "DraftUnavailable"}
-        # The draft's canvas and the one named have to agree, as the REST
-        # route insists: a token must not read another canvas. Compared on
-        # the draft's own canvas, so the lookup stays a single one.
-        if str(canvas_id) not in {str(draft.canvas.id), str(draft.canvas.uuid)}:
-            return {"error": NOT_FOUND, "error_type": "DraftUnavailable"}
+        except (
+            CanvasDraftNotFoundError,
+            CanvasNotFoundError,
+            CanvasForbiddenError,
+        ) as ex:
+            return draft_refusal(ex)
+        if mismatch := canvas_mismatch(draft, canvas_id):
+            return {"error": mismatch, "error_type": "ValidationError"}
         return _PreviewSource(draft.definition, draft.canvas, draft.resolver(), draft)
     canvas = CanvasDAO.find_by_id_or_uuid(str(canvas_id))
     if canvas is None:
