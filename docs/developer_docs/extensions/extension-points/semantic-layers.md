@@ -34,7 +34,10 @@ Extensions can register custom semantic layer implementations that allow Superse
 ```python
 from typing import Any
 
-from superset_core.semantic_layers.context import SemanticCredentials, SemanticExecutionContext
+from superset_core.semantic_layers.context import (
+    SemanticCredentials,
+    SemanticExecutionContext,
+)
 from superset_core.semantic_layers.config import SemanticCredentialReadiness
 from superset_core.semantic_layers.decorators import semantic_layer
 from superset_core.semantic_layers.layer import SemanticLayer
@@ -53,8 +56,12 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
     configuration_class = MyConfig
 
     def __init__(
-        self, configuration: MyConfig, *, cache_token: str,
-        context: SemanticExecutionContext, transport: ProviderTransport,
+        self,
+        configuration: MyConfig,
+        *,
+        cache_token: str,
+        context: SemanticExecutionContext,
+        transport: ProviderTransport,
     ) -> None:
         self.configuration: MyConfig = configuration
         self.cache_token: str = cache_token
@@ -63,24 +70,37 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
 
     @classmethod
     def from_configuration(
-        cls, configuration: dict[str, Any], *, cache_token: str,
-        context: SemanticExecutionContext, transport: ProviderTransport,
+        cls,
+        configuration: dict[str, Any],
+        *,
+        cache_token: str,
+        context: SemanticExecutionContext,
+        transport: ProviderTransport,
         credentials: SemanticCredentials | None = None,
     ) -> "MySemanticLayer":
         config: MyConfig = MyConfig.model_validate(configuration)
-        return cls(config, cache_token=cache_token, context=context, transport=transport)
+        return cls(
+            config, cache_token=cache_token, context=context, transport=transport
+        )
 
     @classmethod
     def get_configuration_schema(
-        cls, configuration: MyConfig | None = None, *, transport: ProviderTransport,
+        cls,
+        configuration: MyConfig | None = None,
+        *,
+        transport: ProviderTransport,
         readiness: SemanticCredentialReadiness,
     ) -> dict[str, Any]:
         return MyConfig.model_json_schema()
 
     @classmethod
     def get_runtime_schema(
-        cls, configuration: MyConfig, runtime_data: dict[str, Any] | None = None,
-        *, transport: ProviderTransport, readiness: SemanticCredentialReadiness,
+        cls,
+        configuration: MyConfig,
+        runtime_data: dict[str, Any] | None = None,
+        *,
+        transport: ProviderTransport,
+        readiness: SemanticCredentialReadiness,
     ) -> dict[str, Any]:
         return {"type": "object", "properties": {}}
 
@@ -88,7 +108,9 @@ class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
         # Return available views from the external platform
         ...
 
-    def get_semantic_view(self, name: str, additional_configuration: dict) -> MySemanticView:
+    def get_semantic_view(
+        self, name: str, additional_configuration: dict
+    ) -> MySemanticView:
         # Return a specific view by name
         ...
 ```
@@ -111,8 +133,7 @@ A provider can declare a short display name and a logo, for compact UI such as a
     short_name="My Data Platform",
     logo="images/my-platform.svg",
 )
-class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
-    ...
+class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]): ...
 ```
 
 `GET /api/v1/semantic_layer/types` returns them for each provider as `short_name` and `logo_url`; either is `null` when the provider declares none or Superset refused the value. Clients should fall back to `name` and to a generic icon in that case.
@@ -137,9 +158,10 @@ supported = inspect.signature(decorators.semantic_layer).parameters
 display = {key: value for key, value in display.items() if key in supported}
 
 
-@decorators.semantic_layer(id="my_platform", name="My Data Platform Semantic Layer", **display)
-class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
-    ...
+@decorators.semantic_layer(
+    id="my_platform", name="My Data Platform Semantic Layer", **display
+)
+class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]): ...
 ```
 
 Hosts that support these arguments log a warning and ignore any registration argument they do not recognize, instead of failing to load the provider. Registration arguments are therefore limited to display metadata that is safe to ignore; anything that changes a provider's behavior is declared on the provider class, where the host can check for it.
@@ -732,6 +754,7 @@ from superset_core.semantic_layers.layer import (
     SemanticCacheResponsibility,
     SemanticCacheScope,
 )
+
 
 class MySemanticLayer(SemanticLayer[MyConfig, MySemanticView]):
     semantic_cache_responsibility = SemanticCacheResponsibility.SUPERSET

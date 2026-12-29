@@ -223,6 +223,56 @@ class TestLoggingMiddlewareOnCallTool:
         assert result.meta["existing_key"] == "existing_value"
         assert "mcp_call_id" in result.meta
 
+    @pytest.mark.parametrize("is_error", [False, True])
+    @pytest.mark.asyncio
+    async def test_call_id_reuses_payload_without_mutating_cached_result(
+        self, is_error: bool
+    ) -> None:
+        cached = ToolResult(
+            structured_content={"rows": [{"n": 1}], "_response_truncated": True},
+            meta={"existing": 42, "mcp_call_id": "previous"},
+            is_error=is_error,
+        )
+        call_next = AsyncMock(return_value=cached)
+        middleware = LoggingMiddleware()
+        context = _make_context(name="execute_sql")
+        with patch("superset.mcp_service.middleware.event_logger") as audit:
+            first = await middleware.on_call_tool(context, call_next)
+            second = await middleware.on_call_tool(context, call_next)
+
+        assert cached.meta == {"existing": 42, "mcp_call_id": "previous"}
+        assert first.meta["mcp_call_id"] != second.meta["mcp_call_id"]
+        for result, event in zip(
+            (first, second), audit.log.call_args_list, strict=True
+        ):
+            payload = event.kwargs["curated_payload"]
+            assert result.meta == {
+                "existing": 42,
+                "mcp_call_id": payload["mcp_call_id"],
+            }
+            assert result.structured_content is cached.structured_content
+            assert result.content is cached.content
+            assert result.is_error is is_error
+            assert payload["success"] is not is_error
+
+    def test_unrelated_rows_do_not_require_decoding_the_response(self) -> None:
+        result = ToolResult(content='{"rows":[{"value":"example"}]}')
+        middleware = LoggingMiddleware()
+        with patch("superset.utils.json.loads") as loads:
+            assert not middleware._is_error_response(result)
+            assert middleware._extract_output_ids(result) == (None, None)
+            loads.assert_not_called()
+
+    def test_escaped_audit_keys_still_use_the_first_text_block(self) -> None:
+        result = ToolResult(
+            content=r'{"\u0065rror_type":"failed","ch\u0061rt_id":42}',
+            structured_content={"error_type": None, "chart_id": 7},
+        )
+        middleware = LoggingMiddleware()
+        assert middleware._is_error_response(result)
+        assert middleware._extract_error_type_from_response(result) == "failed"
+        assert middleware._extract_output_ids(result) == (None, 42)
+
     @patch("superset.mcp_service.middleware.event_logger")
     @patch("superset.mcp_service.middleware.get_user_id", return_value=42)
     @pytest.mark.asyncio
