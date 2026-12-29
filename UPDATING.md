@@ -64,6 +64,14 @@ assists people when migrating to a new version.
   timestamp is read as UTC instead of reporting no age. Chart, dataset and
   dashboard links are omitted for objects in the trash, and dashboard chart
   links for charts the caller cannot open.
+- A chart update that carries only `query_context` and
+  `query_context_generation: true` is the background save Explore and reports
+  make for a chart that has no stored query context. When the user is not an
+  editor of the chart, such an update can now only fill in a missing query
+  context; replacing an existing one needs editorship, like any other chart
+  edit, and returns 403 otherwise. A backfill is also refused (422, with
+  `"reason": "query_context_basis_changed"`) if the chart gained a query context
+  after the request was validated. Editors are otherwise unaffected.
 - [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
   and MariaDB connections that use the `mariadbconnector` driver
   (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
@@ -299,6 +307,22 @@ assists people when migrating to a new version.
   worker that isn't upgraded yet (west of UTC) or return recently finished tasks
   again (east of UTC), and sorting tasks by `changed_on` is off across the
   upgrade. Hosts on UTC are unaffected.
+- [48482](https://github.com/apache/superset/pull/48482): `superset-extensions init`
+  now sets `publicPath: "auto"` in `frontend/webpack.config.js`, so an extension
+  loads its chunks from wherever the host loaded its remote entry. **An extension
+  scaffolded before this change has to make the same edit by hand to work when
+  Superset is served under a subpath** (for example `/analytics/`), because `init`
+  writes that file once and later builds don't regenerate it:
+
+  ```javascript
+  output: {
+    // ...existing keys
+    publicPath: "auto",
+  },
+  ```
+
+  Rebuild the extension afterwards. Without the edit it still works at the site
+  root, but fails with a `ChunkLoadError` under a subpath.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags

@@ -37,7 +37,10 @@ from superset.common.query_context_processor import (
 from superset.common.query_object import QueryObject
 from superset.common.utils.time_range_utils import get_since_until_from_time_range
 from superset.connectors.sqla.models import SqlaTable
-from superset.exceptions import QueryObjectValidationError
+from superset.exceptions import (
+    QueryObjectValidationError,
+    SupersetGenericDBErrorException,
+)
 from superset.superset_typing import AdhocColumn
 from superset.utils import json as superset_json
 from superset.utils.core import (
@@ -4936,3 +4939,138 @@ def test_get_query_result_discards_a_result_stopped_mid_statement() -> None:
     mock_datasource.get_query_result.assert_called_once()
     assert result.status == QueryStatus.FAILED
     assert result.df.empty
+
+
+@pytest.mark.parametrize("error", ["warehouse timed out", None])
+def test_failed_offset_is_not_cached_as_empty(
+    processor: QueryContextProcessor, error: str | None
+) -> None:
+    """A failed comparison must not become a cached empty comparison."""
+    from superset.models.helpers import ExploreMixin, QueryResult
+
+    datasource = cast(MagicMock, processor._qc_datasource)
+    query = QueryObject(
+        datasource=datasource,
+        granularity="ds",
+        columns=[],
+        metrics=["sum__num"],
+        is_timeseries=True,
+        time_offsets=["1 year ago"],
+    )
+    datasource.query.return_value = QueryResult(
+        df=pd.DataFrame(),
+        query="SELECT comparison",
+        duration=timedelta(),
+        status=QueryStatus.FAILED,
+        error_message=error,
+    )
+    frame = pd.DataFrame(
+        {"__timestamp": pd.to_datetime(["2026-05-01"]), "sum__num": [10]}
+    )
+    with (
+        patch(
+            "superset.models.helpers.get_since_until_from_query_object",
+            return_value=(datetime(2026, 5, 1), datetime(2026, 5, 2)),
+        ),
+        patch("superset.common.utils.query_cache_manager.QueryCacheManager") as caches,
+        patch.object(datasource, "get_time_grain", return_value=None),
+    ):
+        cache = caches.get.return_value
+        cache.is_loaded = False
+        try:
+            with pytest.raises(
+                SupersetGenericDBErrorException, match=error or "failed"
+            ):
+                ExploreMixin.processing_time_offsets(
+                    datasource,
+                    frame,
+                    query,
+                    cache_key_fn=lambda *_: "comparison-key",
+                    cache_timeout_fn=lambda: 300,
+                )
+        finally:
+            cache.set.assert_not_called()
+
+
+@pytest.mark.parametrize("error", ["warehouse timed out", None])
+def test_failed_totals_stop_payload_before_caching(error: str | None) -> None:
+    """A failed prerequisite cannot supply empty contribution totals."""
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.models.helpers import QueryResult
+
+    datasource = MagicMock()
+    totals_query = QueryObject(datasource=datasource, metrics=["count"])
+    main_query = QueryObject(
+        datasource=datasource,
+        metrics=["count"],
+        post_processing=[{"operation": "contribution", "options": {}}],
+    )
+    context = MagicMock()
+    context.queries = [main_query, totals_query]
+    context.cache_values = {"queries": [{}, {}]}
+    context.prepare_contribution_totals.return_value = ([0], 1)
+    context.client_id = None
+    context.honor_stop_intent = False
+    context.get_query_result.return_value = QueryResult(
+        df=pd.DataFrame(),
+        query="SELECT totals",
+        duration=timedelta(),
+        status=QueryStatus.FAILED,
+        error_message=error,
+    )
+    processor = QueryContextProcessor(context)
+    processor._qc_datasource = datasource
+    context.get_payload.side_effect = processor.get_payload
+    with (
+        patch.object(processor, "get_cache_timeout", return_value=300),
+        patch.object(processor, "query_cache_key", return_value="totals-key"),
+        patch.object(processor, "_resolve_forced_query", return_value=False),
+        patch(
+            "superset.common.query_context_processor.get_query_results_with_timing"
+        ) as payload,
+        patch(
+            "superset.common.utils.query_cache_manager.QueryCacheManager.set"
+        ) as cache_set,
+    ):
+        payload.return_value = QueryDataResult(
+            payload={"status": QueryStatus.SUCCESS, "data": []}, timing=_query_timing()
+        )
+        with pytest.raises(SupersetGenericDBErrorException, match=error or "failed"):
+            ChartDataCommand(context).run()
+        payload.assert_not_called()
+        cache_set.assert_not_called()
+    assert main_query.post_processing[0]["options"] == {}
+
+
+@pytest.mark.parametrize("values, expected", [([], {}), ([2, 3], {"count": 5})])
+def test_successful_totals_preserve_empty_and_populated_results(
+    values: list[int], expected: dict[str, int]
+) -> None:
+    """An empty successful result remains valid, unlike a failed result."""
+    from superset.models.helpers import QueryResult
+
+    datasource = MagicMock()
+    query = QueryObject(
+        datasource=datasource,
+        metrics=["count"],
+        post_processing=[{"operation": "contribution", "options": {}}],
+    )
+    context = MagicMock()
+    context.queries = [query]
+    context.client_id = None
+    context.honor_stop_intent = False
+    context.get_query_result.return_value = QueryResult(
+        df=pd.DataFrame({"count": values}) if values else pd.DataFrame(),
+        query="SELECT totals",
+        duration=timedelta(),
+        status=QueryStatus.SUCCESS,
+    )
+    processor = QueryContextProcessor(context)
+    processor._qc_datasource = datasource
+    with (
+        patch.object(processor, "get_cache_timeout", return_value=300),
+        patch.object(processor, "query_cache_key", return_value="totals-key"),
+        patch.object(processor, "_resolve_forced_query", return_value=False),
+    ):
+        processor.ensure_totals_available([0], 0)
+    assert query.post_processing[0]["options"]["contribution_totals"] == expected
