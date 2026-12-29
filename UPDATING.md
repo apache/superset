@@ -24,6 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
+  and MariaDB connections that use the `mariadbconnector` driver
+  (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
+  enforced connection arguments as the `mysqldb` and `mysqlconnector` drivers.
+  A SQLAlchemy URI with `local_infile` in its query string is rejected with
+  `Forbidden query parameter(s)`, including one that is already saved, and a
+  `local_infile` value in `connect_args` is replaced with `0`. Remove the
+  parameter from the URI to keep the connection working.
+
 - Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
   entry for the resolved schema, even when no row-level security rule applies.
   Affected charts are recomputed once after upgrading; subsequent requests reuse
@@ -115,6 +124,14 @@ assists people when migrating to a new version.
   selection can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [48535](https://github.com/apache/superset/pull/48535): In a terminal,
+  `superset import-dashboards --overwrite-all` now asks to confirm before it
+  imports, since it also deletes dataset columns, metrics and annotations
+  missing from the file and overwrites every annotation layer in the file.
+  Pass `--yes` (`-y`) to skip the question. When stdin isn't a terminal, as in
+  most scripts and CI jobs, nothing changes: the command doesn't ask. A job that
+  runs with a pseudo-terminal (`docker exec -it`, `kubectl exec -it`, some CI
+  runners) does get the question and waits: pass `--yes` there.
 - [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
   overwrite import refused because it changes a database's connection without
   the database password, or its SSH tunnel endpoint without the tunnel
@@ -950,8 +967,9 @@ assists people when migrating to a new version.
   are removed. Clients matching error types or message prefixes should handle
   these changes.
 
-- Chart-data requests with `result_type=samples` on a semantic view return
-  HTTP 400 instead of returning rows where the provider previously allowed it.
+- **Breaking:** Chart-data requests with `result_type=samples` on a semantic
+  view return HTTP 400 instead of returning rows where the provider previously
+  allowed it.
   Semantic views do not expose raw row samples; use a dataset for raw rows.
   Unsupported `samples` and `drill_detail` requests, including per-query
   overrides, are refused before contribution totals or async task submission
@@ -1969,6 +1987,16 @@ precedence over Hours offset. Columns that Superset reads as a date type are
 treated the same even if the database stores a time of day in them, such as
 Oracle `DATE`. `DATETIME` and `TIMESTAMP` columns are not affected.
 
+### Hours offset and date-only text columns
+
+On a text column whose `python_date_format` holds no time of day, such as
+`%Y-%m-%d` or `%d/%m/%Y`, only the whole days of a dataset's Hours offset apply
+to time range filters, as on a `DATE` column. An offset of 8 hours used to move
+such a range to the day before. Charts on these columns can return different rows
+if the dataset has an Hours offset that isn't a multiple of 24. Databases that
+compare text with a full timestamp, such as SQLite, are not affected, and neither
+are formats with a time of day.
+
 ### Dataset time zones in SQL (opt-in)
 
 These changes apply with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off too:
@@ -1980,12 +2008,9 @@ These changes apply with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
   reject that file with `Unknown field`. Remove the key from the YAML file to import
   it there. Exports of datasets without a time zone do not change.
 - An unusable timezone name, such as `America`, no longer breaks the charts of a
-  dataset. It is ignored, like any other unknown name.
-- Timezone names must match the IANA name exactly. `europe/berlin` and names under
-  `posix/` or `right/`, which work on some systems, are ignored, and so are `Factory`,
-  `localtime` and `posixrules`.
-  The Hours offset of the dataset applies instead, to time buckets as well as filters,
-  and results that were cached with such a name are not used again.
+  dataset. It is ignored, like any other unknown name. The Hours offset of the dataset
+  applies instead, to time buckets as well as filters, and results that were cached
+  with such a name are not used again.
 - A date with no local time in the timezone of the dataset, such as `9999-12-31` used
   for "no end", is shown as it is stored.
 - The `extra` field of a dataset is ignored when it is valid JSON but not an object.
@@ -1994,6 +2019,11 @@ These changes apply with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
 
 With the feature flag on:
 
+- Timezone names must match the IANA name exactly. `europe/berlin` and names under
+  `posix/` or `right/`, which work on some systems, are ignored, and so are `Factory`,
+  `localtime` and `posixrules`.
+  Older names, such as `US/Eastern`, are used as the current one, `America/New_York`.
+  They are also saved that way in the `timezone` field, with the flag off too.
 - No database can group in a time zone yet. Charts with a time grain fail for a dataset
   that has its own time zone, unless it is UTC. `DATASET_TIMEZONE_DEFAULT` has no
   effect, unless it is UTC.
@@ -3639,8 +3669,28 @@ longer has an "Advanced" section.
 
 Any saved charts with these fields set will simply ignore them going forward and fall back
 to deck.gl's built-in field-based tooltips (`tooltip_contents`/`tooltip_template`) and
-native click/cross-filter behavior. No migration is required; the fields are dropped
-silently on next save.
+native click/cross-filter behavior. For the tooltip and click fields, no migration is
+required. The fields are dropped silently on next save.
+
+`js_data_mutator` is different: it changed the data a layer plotted, not just how it was
+presented. A chart that used it still renders after the upgrade, but with the
+untransformed query results, so it can show different points or values without any
+error. To list those charts, run this against the metadata database before upgrading, or
+at least before anyone re-saves them (re-saving drops the field):
+
+```sql
+SELECT id, slice_name, viz_type
+FROM slices
+WHERE params LIKE '%"js_data_mutator":%'
+  AND params NOT LIKE '%"js_data_mutator":""%'
+  AND params NOT LIKE '%"js_data_mutator": ""%'
+  AND params NOT LIKE '%"js_data_mutator":null%'
+  AND params NOT LIKE '%"js_data_mutator": null%';
+```
+
+Transforms such as grouping or keeping the latest row per key can usually move into a
+virtual dataset, for example with `ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ... DESC)`
+filtered to the first row.
 
 ### Owners, dashboard roles, and RLS roles replaced by Subjects
 
@@ -3910,7 +3960,7 @@ The thumbnail endpoint redirects to the current digest URL regardless of whether
 
 Re-importing an existing dashboard previously overwrote only the dashboard itself; its related charts, datasets, and databases were never updated (the importer hardcoded `overwrite=False` for them). They can now be overwritten as part of the import.
 
-A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, and the CLI `superset import-dashboards` and the `ImportDashboardsCommand` likewise default `overwrite_all` to `false`.
+A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, the CLI `superset import-dashboards` turns it on with `--overwrite-all`, and `ImportDashboardsCommand` likewise defaults `overwrite_all` to `false`. With it on, dataset columns and metrics that exist on the target but not in the file are deleted, and every annotation layer in the file is overwritten, with its annotations that aren't in the file deleted.
 
 ### Tagging fix for `create_all`-bootstrapped schemas
 

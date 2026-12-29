@@ -350,6 +350,7 @@ class TestDatasetApi(SupersetTestCase):
             "schema",
             "sql",
             "table_name",
+            "timezone",
             "uuid",
         ]
         assert sorted(response["result"][0]) == expected_columns

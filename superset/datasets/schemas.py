@@ -59,6 +59,7 @@ from superset.utils.temporal_semantics import (
     parse_zone,
     zone_needs_no_conversion,
 )
+from superset.utils.timezone_names import current_zone_name
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -226,7 +227,7 @@ def store_updated_timezone(dataset: "SqlaTable", properties: dict[str, Any]) -> 
         # The zone, if any, lives in ``extra`` and nobody moved it.
         properties.pop("timezone", None)
         return
-    properties["timezone"] = zone
+    properties["timezone"] = current_zone_name(zone)
     extra = properties.get("extra", dataset.extra) or {}
     if not isinstance(extra, dict):
         try:
@@ -482,7 +483,8 @@ class DatasetPostSchema(Schema):
         validate=Length(0, 255),
         metadata={
             "description": "IANA time zone the dataset is bucketed and filtered in. "
-            "An empty string clears it."
+            "`null` uses the default of the deployment, if it has one. An empty "
+            "string means no time zone, also when there is a default."
         },
     )
 
@@ -524,7 +526,8 @@ class DatasetPutSchema(DiscardIsManagedExternallyMixin, Schema):
         validate=Length(0, 255),
         metadata={
             "description": "IANA time zone the dataset is bucketed and filtered in. "
-            "An empty string clears it."
+            "`null` uses the default of the deployment, if it has one. An empty "
+            "string means no time zone, also when there is a default."
         },
     )
 
@@ -752,6 +755,8 @@ class ImportV1DatasetSchema(Schema):
         if data.get("timezone") is None and (zone := get_extra_timezone(extra)):
             data["timezone"] = zone
             extra.pop("timezone")
+        if isinstance(data.get("timezone"), str):
+            data["timezone"] = current_zone_name(data["timezone"])
 
         return data
 

@@ -44,7 +44,7 @@ from superset.utils.date_parser import (
     reference_now,
     shift_range,
 )
-from superset.utils.temporal_semantics import parse_zone, TemporalSemantics
+from superset.utils.temporal_semantics import parse_dataset_zone, TemporalSemantics
 
 
 def get_zone_from_datasource(datasource: object | None) -> ZoneInfo | None:
@@ -103,7 +103,7 @@ def get_dataset_now(datasource: Any) -> datetime | None:
 def get_dataset_zone(datasource: Any) -> ZoneInfo | None:
     """The dataset's timezone, or ``None`` when it has none or it does not resolve."""
     get_timezone = getattr(datasource, "get_dataset_timezone", None)
-    return parse_zone(get_timezone() if callable(get_timezone) else None)
+    return parse_dataset_zone(get_timezone() if callable(get_timezone) else None)
 
 
 def get_time_range_from_filters(
