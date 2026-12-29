@@ -89,7 +89,8 @@ TOOL_BUDGETS = {
     "delete_dataset_metric": 1_300,
     "duplicate_dashboard": 1_900,
     "duplicate_chart": 4_800,
-    "execute_sql": 2_100,
+    # 2,130 bytes including the SQL search terms and request example.
+    "execute_sql": 2_300,
     "find_users": 1_500,
     "generate_bug_report": 2_600,
     "generate_chart": 2_800,
