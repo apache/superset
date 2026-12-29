@@ -731,6 +731,53 @@ def test_nested_big_integer_records() -> None:
     assert frame.iloc[0, 0] == [big, -big, 7]
 
 
+def test_ndarray_cell_big_integers_become_strings() -> None:
+    """Exact ``numpy.ndarray`` cells get the same leaf rules as list cells.
+
+    Some drivers hand array columns back as ndarrays; left as-is, the JSON
+    encoder emits their big integers as bare numbers that JavaScript rounds.
+    """
+    big = 2**53 + 1
+    frame = pd.DataFrame(
+        {
+            "ids": pd.Series([np.array([big, -big, 7], dtype=np.int64)], dtype=object),
+            "unsigned": pd.Series(
+                [np.array([2**64 - 1], dtype=np.uint64)], dtype=object
+            ),
+            "grid": pd.Series(
+                [np.array([[big, 1], [2, 3]], dtype=np.int64)], dtype=object
+            ),
+            "wrapped": pd.Series(
+                [{"ids": np.array([big], dtype=np.int64)}], dtype=object
+            ),
+            "floats": pd.Series([np.array([1.5, np.inf, np.nan])], dtype=object),
+            "empty": pd.Series([np.array([], dtype=np.int64)], dtype=object),
+        }
+    )
+
+    records = df_to_records(frame)
+
+    assert records == [
+        {
+            "ids": [str(big), str(-big), 7],
+            "unsigned": [str(2**64 - 1)],
+            "grid": [[str(big), 1], [2, 3]],
+            "wrapped": {"ids": [str(big)]},
+            "floats": [1.5, None, None],
+            "empty": [],
+        }
+    ]
+    assert superset_json.loads(superset_json.dumps(records)) == records
+    # The source array is copied, not mutated.
+    assert frame.iloc[0, 0].tolist() == [big, -big, 7]
+    # Opting out of big-integer conversion keeps ndarray values numeric.
+    assert df_to_records(frame, convert_big_integers=False)[0]["ids"] == [
+        big,
+        -big,
+        7,
+    ]
+
+
 def test_nested_big_integer_conversion_can_be_disabled() -> None:
     """``convert_big_integers=False`` keeps nested integers numeric too."""
     big = 2**53 + 1
