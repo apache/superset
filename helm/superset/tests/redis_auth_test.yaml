@@ -153,6 +153,12 @@ tests:
     set:
       extraSecretEnv.REDIS_PASSWORD: ""
     asserts: *conflictFails
+  - it: fails when extraSecretEnv overrides the bundled host with an existingSecret
+    template: secret-env.yaml
+    set:
+      redis.auth.existingSecret: my-own-secret
+      extraSecretEnv.REDIS_HOST: ext.example.com
+    asserts: *conflictFails
   - it: accepts the bundled host in extraSecretEnv
     template: secret-env.yaml
     set:

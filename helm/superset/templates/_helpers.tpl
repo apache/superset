@@ -286,20 +286,21 @@ subchart password, so that is the password. Empty when it is not known.
 Password Superset connects with (REDIS_PASSWORD, results and async-query
 backends). Falls back to the bundled Redis password only when the host is the
 bundled Redis, so that password is not sent to an external one. Fails when
-extraSecretEnv changes the host or password in the same env Secret, because the
-pods would then combine values of two different Redis instances. With
-cache.enabled=false the env Secret has no Redis entries to conflict with.
+extraSecretEnv changes the host, or the password when the chart knows it, in the
+same env Secret, because the pods would then combine values of two different
+Redis instances. With cache.enabled=false the env Secret has no Redis entries to
+conflict with.
 */}}
 {{- define "superset.redis.password" -}}
 {{- $password := include "superset.redis.explicitPassword" . -}}
 {{- if and .Values.redis.enabled (include "superset.redis.hostIsBundled" .) -}}
 {{- $bundled := include "superset.redis.bundledPassword" . -}}
-{{- if and $bundled .Values.cache.enabled .Values.secretEnv.create -}}
+{{- if and .Values.cache.enabled .Values.secretEnv.create -}}
 {{- $extraEnv := .Values.extraSecretEnv | default dict -}}
-{{- range $key, $expected := dict "REDIS_HOST" (include "superset.redis.host" .) "REDIS_PASSWORD" $bundled -}}
-{{- if and (hasKey $extraEnv $key) (ne (get $extraEnv $key | toString) $expected) -}}
-{{- fail "CONFIGURATION ERROR: extraSecretEnv sets REDIS_HOST or REDIS_PASSWORD, which conflicts with the password of the bundled Redis. Set cache.host and cache.password instead, or set redis.enabled=false if the bundled Redis is not used." -}}
-{{- end -}}
+{{- $hostConflict := and (hasKey $extraEnv "REDIS_HOST") (ne (get $extraEnv "REDIS_HOST" | toString) (include "superset.redis.host" .)) -}}
+{{- $passwordConflict := and $bundled (hasKey $extraEnv "REDIS_PASSWORD") (ne (get $extraEnv "REDIS_PASSWORD" | toString) $bundled) -}}
+{{- if or $hostConflict $passwordConflict -}}
+{{- fail "CONFIGURATION ERROR: extraSecretEnv sets REDIS_HOST or REDIS_PASSWORD, which conflicts with the bundled Redis settings. Set cache.host and cache.password instead, or set redis.enabled=false if the bundled Redis is not used." -}}
 {{- end -}}
 {{- end -}}
 {{- $password = $password | default $bundled -}}
