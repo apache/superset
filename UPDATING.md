@@ -467,10 +467,12 @@ assists people when migrating to a new version.
   on every engine, including partition-filter mirroring; date-only string
   columns round except on SQLite and D1, where the engine's own literal
   takes precedence and such a column is not treated as a calendar date.
-  Coarser formats such as `%Y-%m` are not rounded and still compare at
-  their own resolution, exactly as before: an end bound inside December
-  still renders `< '2024-12'`, rather than widening into January. A
-  native `DATE` column rounds whatever its `python_date_format` says.
+  Only day-resolution formats such as `%Y-%m-%d` and `%F` round. Coarser
+  formats such as `%Y-%m`, `%Y`, `%m/%Y` and `%G-W%V` are not rounded and
+  still compare at their own resolution, exactly as before: an end bound
+  inside December still renders `< '2024-12'`, rather than widening into
+  January. A native `DATE` column rounds whatever its
+  `python_date_format` says.
   In the Jinja `get_time_filter` macro this applies where the bounds
   render as date-typed literals — a `DATE` column or
   `target_type="DATE"` — and without `strftime`, compare `from_expr` with
