@@ -159,7 +159,7 @@ def test_canvas_operations_use_the_typed_format_boundary(
     mocker.patch.object(
         resolver,
         "widget_types",
-        side_effect=lambda ids: {widget_id: widget.widget_type for widget_id in ids},
+        side_effect=lambda ids: dict.fromkeys(ids, widget.widget_type),
     )
 
     def format_props(spec: str) -> dict[str, Any]:

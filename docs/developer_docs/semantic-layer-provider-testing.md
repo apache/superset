@@ -46,6 +46,7 @@ Inherit the suite in your own test module:
 ```python
 from superset_core.semantic_layers.testing import SemanticProviderConformance
 
+
 class TestMyProvider(SemanticProviderConformance):
     pass
 ```
