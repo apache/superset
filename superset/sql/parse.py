@@ -1977,10 +1977,6 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
     _MUTATING_COMMAND_NAMES: frozenset[str] = _NESTED_BODY_COMMAND_NAMES | frozenset(
         {
             "COPY",  # server-side file ingest into a table
-            # Redshift `UNLOAD ('SELECT ...') TO 's3://...'` writes the query
-            # result (or a whole table) to external storage. sqlglot has no
-            # node for it, so it always falls back to an opaque exp.Command.
-            "UNLOAD",
             "GRANT",
             "REVOKE",
             "REFRESH",  # REFRESH MATERIALIZED VIEW
@@ -5740,14 +5736,22 @@ def _find_unload_table_sources(
         try:
             _check_script_length(inner_sql, None)
             inner = sqlglot.parse_one(inner_sql, dialect=unload_dialect)
-        except (ParseError, SupersetParseError):
+        except (SqlglotError, SupersetParseError):
             return []
         if inner is None:
             return []
         return _find_table_sources(inner, unload_dialect, cte_forward_references)
 
     identifier = r'(?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*)'
-    match = re.match(rf"{identifier}(?:\.{identifier}){{0,2}}", text)
+    # Only a complete table form counts: the (possibly qualified) name must
+    # be followed by the closing parenthesis, the ``TO`` clause, or the end
+    # of the command tail. Without that, an unquoted query such as Athena's
+    # ``UNLOAD (SELECT 1) TO ...`` would report a table named ``SELECT``.
+    match = re.match(
+        rf"{identifier}(?:\.{identifier}){{0,2}}(?=\s*(?:\)|$|TO\b))",
+        text,
+        re.IGNORECASE,
+    )
     if not match or match.group(0).upper() == "TO":
         return []
     parts = [

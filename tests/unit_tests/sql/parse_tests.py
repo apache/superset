@@ -4288,6 +4288,15 @@ def test_redshift_unload_is_mutating() -> None:
     assert table_form.is_mutating()
     assert table_form.tables == {Table("my_table", "my_schema")}
 
+    # Athena's unquoted-query form must not report the query's first word
+    # as a source table.
+    athena = SQLStatement(
+        "UNLOAD (SELECT 1) TO 's3://scratch/x' WITH (format = 'PARQUET')",
+        "awsathena",
+    )
+    assert athena.is_mutating()
+    assert athena.tables == set()
+
     assert SQLScript(
         "UNLOAD ('SELECT * FROM my_schema.my_table') "
         "TO 's3://bucket/prefix' "
@@ -4304,6 +4313,9 @@ def test_redshift_unload_is_mutating() -> None:
     for sql in (
         # Inner query that does not parse.
         "UNLOAD ('SELECT FROM WHERE ((( ') TO 's3://bucket/prefix'",
+        # Inner query with an unfinished quoted identifier: sqlglot raises
+        # TokenError (a SqlglotError sibling of ParseError) for it.
+        "UNLOAD ('SELECT * FROM \"my_table') TO 's3://bucket/prefix'",
         # Empty inner literal.
         "UNLOAD ('') TO 's3://bucket/prefix'",
         # Star instead of a query or table name.
