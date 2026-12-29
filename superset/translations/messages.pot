@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 18:53-0800\n"
+"POT-Creation-Date: 2026-12-29 16:27+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -616,6 +616,12 @@ msgstr ""
 #, python-format
 msgid "%s chart"
 msgid_plural "%s charts"
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
+msgid "%s chart differs from global"
+msgid_plural "%s charts differ from global"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -2764,6 +2770,10 @@ msgstr ""
 msgid "Applied filters: %s"
 msgstr ""
 
+#, python-format
+msgid "Applied globally: %s"
+msgstr ""
+
 msgid "Applies only when \"Cell bars\" formatting is selected: cells matching the rule draw a bar even with \"Show cell bars\" off; enabling that flag also draws bars for the whole column."
 msgstr ""
 
@@ -2804,6 +2814,9 @@ msgid "Apply or Discard the changes from \"Sync columns from source\" first."
 msgstr ""
 
 msgid "Apply the level 1 date range to this level's time column."
+msgstr ""
+
+msgid "Apply to this chart"
 msgstr ""
 
 msgid "April"
@@ -3989,6 +4002,12 @@ msgid "Chart does not exist"
 msgstr ""
 
 msgid "Chart editors"
+msgstr ""
+
+msgid "Chart filters"
+msgstr ""
+
+msgid "Chart filters (differs from dashboard)"
 msgstr ""
 
 msgid "Chart has no query context saved. Please save the chart again."
@@ -11425,6 +11444,9 @@ msgstr ""
 msgid "No native filters affect this chart."
 msgstr ""
 
+msgid "No numeric metric values returned for this range."
+msgstr ""
+
 msgid "No partition column is set."
 msgstr ""
 
@@ -13618,6 +13640,9 @@ msgstr ""
 msgid "Reset all folders to default"
 msgstr ""
 
+msgid "Reset all to global"
+msgstr ""
+
 msgid "Reset and reselect values"
 msgstr ""
 
@@ -13631,6 +13656,9 @@ msgid "Reset password"
 msgstr ""
 
 msgid "Reset state"
+msgstr ""
+
+msgid "Reset to dashboard value"
 msgstr ""
 
 msgid "Reset to default datetime column"
@@ -16629,6 +16657,10 @@ msgstr ""
 msgid "The canvas could not be created."
 msgstr ""
 
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
 msgid "The canvas is ready. Everything on the dashboard was carried over."
 msgstr ""
 
@@ -16639,10 +16671,6 @@ msgid "The canvas was replaced since this draft started, so all your changes wer
 msgstr ""
 
 msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
-msgstr ""
-
-#, python-format
-msgid "The canvas could not be renamed: %s"
 msgstr ""
 
 #, python-format
@@ -22400,10 +22428,6 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
-msgstr ""
-
-#: superset/common/query_actions.py
-msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "⌘ + click"
