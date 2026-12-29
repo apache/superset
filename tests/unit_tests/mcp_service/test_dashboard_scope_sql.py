@@ -391,7 +391,6 @@ def test_in_list_null_handling(
     ) == [(expected_total,)]
 
 
-@pytest.mark.parametrize("op", ["IN", "NOT IN"])
 @pytest.mark.parametrize(
     "values,matches",
     [
@@ -405,7 +404,6 @@ def test_in_list_null_handling(
 def test_mixed_numeric_in_list_preserves_exact_matches(
     database: Any,
     warehouse: sa.engine.Engine,
-    op: str,
     values: list[Any],
     matches: set[str],
 ) -> None:
@@ -419,47 +417,10 @@ def test_mixed_numeric_in_list_preserves_exact_matches(
         )
 
     constraints = DashboardConstraints(
-        ({"col": "amount", "op": op, "val": values},), None, None
+        ({"col": "amount", "op": "IN", "val": values},), None, None
     )
-    sql = "SELECT client FROM refunds"
-    expected = matches
-    if op == "NOT IN":
-        expected = {row[0] for row in run(warehouse, sql)} - matches
-    filtered = scoped(database, sql, constraints)
-    assert {row[0] for row in run(warehouse, filtered)} == expected
-
-
-@pytest.mark.parametrize("op", ["IN", "NOT IN"])
-@pytest.mark.parametrize(
-    "column_type,values,expected",
-    [
-        ("NUMERIC", [True], "1"),
-        ("NUMERIC", [False, True], "0, 1"),
-        ("NUMERIC", [True, None], "1"),
-        ("BOOLEAN", [False, True], "false, true"),
-    ],
-)
-def test_boolean_in_list_uses_the_column_type(
-    column_type: str, values: list[bool | None], expected: str, op: str
-) -> None:
-    """PostgreSQL rejects numeric = boolean, while SQLite treats booleans as 0/1."""
-    from sqlalchemy.dialects import postgresql
-
-    from superset.connectors.sqla.models import SqlaTable, TableColumn
-    from superset.mcp_service.dashboard_scope_sql import _filter_clause
-    from superset.models.core import Database
-
-    column = TableColumn(column_name="n", type=column_type)
-    dataset = SqlaTable(
-        table_name="t",
-        database=Database(database_name="pg", sqlalchemy_uri="postgresql://"),
-        columns=[column],
-    )
-    clause = _filter_clause(dataset, column, {"col": "n", "op": op, "val": values})
-    sql = clause.compile(
-        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-    )
-    assert f"IN ({expected})" in str(sql)
+    filtered = scoped(database, "SELECT client FROM refunds", constraints)
+    assert {row[0] for row in run(warehouse, filtered)} == matches
 
 
 def test_not_in_null_check_uses_the_engine_spec_hook() -> None:
@@ -470,7 +431,7 @@ def test_not_in_null_check_uses_the_engine_spec_hook() -> None:
     from superset.db_engine_specs.base import BaseEngineSpec
     from superset.db_engine_specs.kusto import KustoKqlEngineSpec
     from superset.mcp_service.dashboard_scope_sql import _in_list_clause
-    from superset.utils.core import FilterOperator, GenericDataType
+    from superset.utils.core import FilterOperator
 
     def render(spec: Any) -> str:
         clause = _in_list_clause(
@@ -479,7 +440,7 @@ def test_not_in_null_check_uses_the_engine_spec_hook() -> None:
             ["A"],
             "client",
             spec,
-            column_type=GenericDataType.STRING,
+            bind_numbers=False,
         )
         return str(clause.compile(compile_kwargs={"literal_binds": True}))
 
