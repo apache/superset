@@ -1196,14 +1196,15 @@ class SQLExecutor:
                     return []
 
                 # Build the response before committing: a conversion failure
-                # closes the connection uncommitted, so a FAILED outcome never
-                # leaves a write behind for a retry to duplicate.
+                # rolls back only uncommitted writes when the connection closes.
+                # Autocommit or implicit commits can leave changes in place,
+                # so retrying a FAILED run can duplicate those writes.
                 statement_results = self._build_statement_results(
                     original_script, original_sqls, execution_results
                 )
 
-                # A raw DBAPI connection opens a transaction on its first
-                # statement and rolls it back when closed. Commit mutations,
+                # A non-autocommit DBAPI connection rolls back an open
+                # transaction when closed. Commit mutations,
                 # as the SQL Lab sync and async paths do, so the reported
                 # outcome matches the target database. The executed text is
                 # checked as well, since a per-statement `SQL_QUERY_MUTATOR`

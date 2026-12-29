@@ -5053,11 +5053,18 @@ def transactional_target(
 
 
 def _patch_real_connection(
-    mocker: MockerFixture, database: Database, path: str, contextmanager: Any
+    mocker: MockerFixture,
+    database: Database,
+    path: str,
+    contextmanager: Any,
+    *,
+    autocommit: bool = False,
 ) -> None:
+    """Use a real target connection with the requested transaction behavior."""
+
     @contextmanager
     def raw_connection(*args: Any, **kwargs: Any) -> Any:
-        conn = sqlite3.connect(path)
+        conn = sqlite3.connect(path, isolation_level=None if autocommit else "DEFERRED")
         try:
             yield conn
         finally:
@@ -5301,16 +5308,20 @@ def test_execute_per_statement_mutator_dml_is_committed_to_target(
         assert store == {}
 
 
-def test_execute_dml_not_committed_when_result_conversion_fails(
+@pytest.mark.parametrize("autocommit", [False, True])
+def test_execute_conversion_failure_preserves_only_autocommitted_writes(
     mocker: MockerFixture,
     database_with_dml: Database,
     transactional_target: Any,
+    autocommit: bool,
 ) -> None:
-    """A FAILED run leaves no committed write behind for a retry to duplicate."""
+    """Conversion failure rolls back pending writes, not autocommitted writes."""
     from superset.result_set import SupersetResultSet
 
     path, count_rows, contextmanager = transactional_target
-    _patch_real_connection(mocker, database_with_dml, path, contextmanager)
+    _patch_real_connection(
+        mocker, database_with_dml, path, contextmanager, autocommit=autocommit
+    )
     mocker.patch.object(
         SupersetResultSet,
         "to_pandas_df",
@@ -5322,7 +5333,7 @@ def test_execute_dml_not_committed_when_result_conversion_fails(
     )
 
     assert result.status == QueryStatus.FAILED
-    assert count_rows() == 0
+    assert count_rows() == int(autocommit)
 
 
 @pytest.mark.parametrize("mutate_after_split", [False, True])

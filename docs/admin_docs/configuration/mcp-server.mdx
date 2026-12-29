@@ -2402,9 +2402,11 @@ Async broker-submission failures finish the pending history entry with an end ti
 On databases that allow DML, successful synchronous SQL execution commits
 mutating scripts before closing the target connection. This includes mutations
 `SQL_QUERY_MUTATOR` adds to an otherwise read-only script, with either
-`MUTATE_AFTER_SPLIT` setting. Result rows are converted before the commit, so a
-run that fails during conversion leaves no write behind. A script whose executed
-text writes is never stored in or served from the results cache.
+`MUTATE_AFTER_SPLIT` setting. Result rows are converted before the commit; a
+conversion failure rolls back only uncommitted writes. Autocommit or implicit
+commits can leave changes in place, so retrying a failed run can duplicate writes.
+A script whose executed text writes is never stored in or served from the results
+cache.
 
 ## SQL execution row limits
 
