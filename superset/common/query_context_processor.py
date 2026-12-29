@@ -41,7 +41,10 @@ from superset.common.chart_data_timing import (
 )
 from superset.common.db_query_status import QueryStatus
 from superset.common.grouping_sets import grouping_marker_label
-from superset.common.query_actions import get_query_results_with_timing
+from superset.common.query_actions import (
+    get_query_results_with_timing,
+    validate_raw_row_support,
+)
 from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.common.utils.time_range_utils import (
     get_dataset_now,
@@ -2103,6 +2106,11 @@ class QueryContextProcessor:
                 raise SupersetTemplateException(str(ex)) from ex
         else:
             security_manager.raise_for_access(query_context=self._query_context)
+
+        # Refuse raw-row requests the source does not support before validating
+        # the queries, so the caller gets that refusal instead of guidance on
+        # the query's filters or time shift, and after the access decision.
+        validate_raw_row_support(self._query_context)
 
         for query in self._query_context.queries:
             query.validate()

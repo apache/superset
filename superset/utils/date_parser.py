@@ -327,13 +327,30 @@ def parse_human_datetime(human_readable: str) -> datetime:
     x_periods = r"^\s*([0-9]+)\s+(second|minute|hour|day|week|month|quarter|year)s?\s*$"
     if re.search(x_periods, human_readable, re.IGNORECASE):
         raise TimeRangeAmbiguousError(human_readable)
+    if (shift := _parse_numeric_shift(human_readable)) and (
+        _numeric_shift_out_of_range(shift, _now())
+    ):
+        # Neither parser can represent the result, and parsedatetime
+        # would echo the current time back for phrases like
+        # "10000 years from now", silently querying the wrong window.
+        raise DateArithmeticOutOfRangeError(
+            _(
+                "Date arithmetic out of range: %(phrase)s",
+                phrase=human_readable,
+            )
+        )
+    # Neither dateutil nor parsedatetime understands "N quarter(s)":
+    # "1 quarter ago" fails to parse and "1 quarter from now" silently
+    # resolves to now. Rewrite to months, as get_past_or_future does,
+    # so quarter phrases behave like every other unit here.
+    rewritten = _rewrite_quarters_as_months(human_readable)
     try:
         default = datetime(year=_now().year, month=1, day=1)
-        dttm = parse(human_readable, default=default)
+        dttm = parse(rewritten, default=default)
     except (ValueError, OverflowError) as ex:
         cal = parsedatetime.Calendar()
         parsed_dttm, parsed_flags = cal.parseDT(
-            human_readable, sourceTime=_reference_now.get()
+            rewritten, sourceTime=_reference_now.get()
         )
         # 0 == not parsed at all
         if parsed_flags == 0:
