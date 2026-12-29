@@ -83,6 +83,21 @@ class ExcelColumnDisplay:
     alignment: str | None = None
 
 
+def _normalize_d3_format(
+    d3_format: str | None,
+    currency: Mapping[str, Any] | None,
+) -> str | None:
+    """Apply the frontend's legacy format shims to a d3-format specifier."""
+    # The frontend replaces deprecated or mistyped formats before rendering, so
+    # apply the same substitution to match what the chart shows.
+    if not d3_format:
+        return d3_format
+    if currency and currency.get("symbol"):
+        # The chart drops ``$`` before the lookup when a currency is set
+        d3_format = d3_format.replace("$", "")
+    return LEGACY_FORMAT_SHIMS.get(d3_format, d3_format)
+
+
 def d3_number_to_excel(
     d3_format: str | None,
     currency: Mapping[str, Any] | None = None,
@@ -95,13 +110,7 @@ def d3_number_to_excel(
     and ``g`` count significant digits, so they use General too, unless the
     format groups thousands, which General cannot do.
     """
-    # The frontend replaces deprecated or mistyped formats before rendering, so
-    # apply the same substitution to match what the chart shows.
-    if d3_format:
-        if currency and currency.get("symbol"):
-            # The chart drops ``$`` before the lookup when a currency is set
-            d3_format = d3_format.replace("$", "")
-        d3_format = LEGACY_FORMAT_SHIMS.get(d3_format, d3_format)
+    d3_format = _normalize_d3_format(d3_format, currency)
     if not d3_format or d3_format in {SMART_NUMBER, SMART_NUMBER_SIGNED}:
         return _currency_excel_format("#,##0.00", currency) if currency else None
 
