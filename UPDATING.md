@@ -2019,6 +2019,9 @@ These changes apply with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
 
 With the feature flag on:
 
+- Timezone names must match the IANA name exactly. `europe/berlin` and names under
+  `posix/` or `right/`, which work on some systems, are ignored, and so are `Factory`,
+  `localtime` and `posixrules`.
 - No database can group in a time zone yet. Charts with a time grain fail for a dataset
   that has its own time zone, unless it is UTC. `DATASET_TIMEZONE_DEFAULT` has no
   effect, unless it is UTC.
@@ -2028,10 +2031,6 @@ With the feature flag on:
   before 2000 or after 2037 are not checked.
 - A filter with a time grain on a time column, such as a drill or a cross-filter on a
   time axis, is refused for a dataset grouped in its own time zone.
-
-With the feature flag on, timezone names must match the IANA name exactly.
-`europe/berlin` and names under `posix/` or `right/`, which work on some systems, are
-ignored, and so are `Factory`, `localtime` and `posixrules`.
 
 ### Table and AG Grid server pagination for semantic views
 
