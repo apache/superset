@@ -337,7 +337,7 @@ assists people when migrating to a new version.
   (`ON <schema>.database_user_oauth2_tokens` if the tables aren't on the default `search_path`).
   A manual `CREATE INDEX CONCURRENTLY` that is cancelled or fails leaves a new
   INVALID index, so start again from the `DROP`.
-  - Restoring a dashboard or dataset version whose slug / physical table
+- Restoring a dashboard or dataset version whose slug / physical table
   identity has since been claimed by another dashboard or dataset is now
   refused with 422 (previously the dashboard restore could fail with a
   generic update error, and the dataset restore could succeed and leave
