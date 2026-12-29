@@ -31,6 +31,14 @@ assists people when migrating to a new version.
   filter; it now fails with a `filter_not_applied` tool error. Filters the
   caller sends to `query_dataset` keep `strict_filters` as an opt-in.
 
+- A chart update that carries only `query_context` and
+  `query_context_generation: true` is the background save Explore and reports
+  make for a chart that has no stored query context. When the user is not an
+  editor of the chart, such an update can now only fill in a missing query
+  context; replacing an existing one needs editorship, like any other chart
+  edit, and returns 403 otherwise. A backfill is also refused (422, with
+  `"reason": "query_context_basis_changed"`) if the chart gained a query context
+  after the request was validated. Editors are otherwise unaffected.
 - [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
   and MariaDB connections that use the `mariadbconnector` driver
   (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
