@@ -369,6 +369,9 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "table.schema",
         "table.database_id",
         "table.catalog",
+        # Read by the thumbnail digest, for the time zone of the dataset.
+        "table.extra",
+        "table.offset",
     ]
     order_columns = [
         "changed_by.first_name",
