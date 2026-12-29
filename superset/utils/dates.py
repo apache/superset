@@ -209,13 +209,32 @@ def is_valid_python_date_format(
     ) is not None and engine_spec.is_string_column_type(column_type)
 
 
+def _strftime_directives(fmt: str | None) -> list[str]:
+    """The directive letters in a strftime format, ignoring escaped percents."""
+    return re.findall(r"%[-_0^#:]*\d*[EO]?([a-zA-Z+])", (fmt or "").replace("%%", ""))
+
+
 def is_date_only_format(fmt: str | None) -> bool:
     """Recognize calendar-only strftime formats without time or epoch fields."""
-    directives = re.findall(
-        r"%[-_0^#:]*\d*[EO]?([a-zA-Z+])", (fmt or "").replace("%%", "")
-    )
+    directives = _strftime_directives(fmt)
     return bool(directives) and all(
         char in "aAbBdehjmuUwWxyYDCFgGV" for char in directives
+    )
+
+
+def is_day_resolution_format(fmt: str | None) -> bool:
+    """Whether a date-only format holds a whole day, the finest it can compare.
+
+    ``%Y-%m-%d`` and ``%F`` do; a month-only (``%Y-%m``), year-only (``%Y``),
+    month/year (``%m/%Y``) or week-only (``%G-W%V``) format compares coarser
+    than a day. Rounding an end bound up to the next day on the last day of
+    such a period would carry it into the next month, year or week and widen
+    a range that used to compare at the format's own resolution, so only
+    day-resolution formats round outward. ``%d``/``%e`` (day of month), ``%j``
+    (day of year), ``%D``, ``%F`` and ``%x`` each hold a day.
+    """
+    return is_date_only_format(fmt) and bool(
+        set(_strftime_directives(fmt)) & set("dejDFx")
     )
 
 
@@ -278,18 +297,6 @@ def has_time_of_day(value: datetime | None) -> bool:
     return value is not None and bool(
         value.hour or value.minute or value.second or value.microsecond
     )
-
-
-def is_month_or_year_format(fmt: str | None) -> bool:
-    """Whether a date-only format holds nothing finer than a month.
-
-    Such a column compares at month or year resolution, so rounding an end
-    bound up to the next day would carry it into the next month or year.
-    """
-    directives = re.findall(
-        r"%[-_0^#:]*\d*[EO]?([a-zA-Z+])", (fmt or "").replace("%%", "")
-    )
-    return bool(directives) and set(directives) <= set("YyCmbBh")
 
 
 def round_date_bounds_outward(
