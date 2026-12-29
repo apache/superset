@@ -5060,6 +5060,11 @@
             },
             "type": "array"
           },
+          "effective_timezone": {
+            "description": "IANA time zone that the charts of this dataset use, or `null` for none.",
+            "nullable": true,
+            "type": "string"
+          },
           "fetch_values_predicate": {
             "type": "string"
           },

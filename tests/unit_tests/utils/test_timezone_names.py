@@ -32,8 +32,10 @@ def test_both_names_have_the_same_clock(older: str, current: str) -> None:
     assert current not in CURRENT_NAMES
     if before is None:
         pytest.skip("The tz database of this system does not have the older name")
+    # Only the past: a system can read the two names from copies of the tz database of
+    # different ages, which disagree about recent changes to the rules.
     start = datetime(1990, 1, 1, tzinfo=timezone.utc)
-    for week in range(48 * 52):
+    for week in range(34 * 52):
         instant = start + timedelta(weeks=week)
         assert instant.astimezone(before).utcoffset() == (
             instant.astimezone(after).utcoffset()
