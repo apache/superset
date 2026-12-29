@@ -3623,14 +3623,22 @@ for API changes that affect them — most 1.4 code already runs unmodified
 under 2.0's compatibility mode, but patterns like `Engine.execute()`,
 string-keyed `Row` access, and `MetaData(bind=)` are removed outright.
 
-**Several optional DB-connector extras remain capped below their
-SQLAlchemy-2.0-only releases**, either because that bump is a separate
-follow-up ([#42891](https://github.com/apache/superset/pull/42891): dremio,
-exasol, firebird, redshift, risingwave) or because the upstream dialect
-package has no SQLAlchemy 2.0 support yet at all (aurora-data-api, kusto,
-solr; ocient's 2.0 compatibility is unverified). Installing one of
-these extras continues to pull a SQLAlchemy-1.4-line version of that
-dialect; each package's constraint in `pyproject.toml` documents why.
+**The exasol, firebird, redshift and risingwave extras now install the
+SQLAlchemy 2.0 releases of their dialects**
+([#42891](https://github.com/apache/superset/pull/42891)). Two of them
+dropped the drivers that Superset documented before, so saved connections
+that use these drivers need a new SQLAlchemy URI:
+
+- **Firebird:** replace `firebird+fdb://` with `firebird+firebird://`. The new
+  driver needs Firebird 3.0 or later.
+- **Exasol:** replace `exa+pyodbc://` and `exa+turbodbc://` with
+  `exa+websocket://{username}:{password}@{host}:{port}/{schema}`. ODBC data
+  source names are no longer supported.
+
+**The dremio, kusto and solr extras cannot be installed with this version of
+Superset.** The kusto and solr packages still require SQLAlchemy 1.4, and the
+dremio package requires pyarrow 20. The aurora-data-api package installs, but
+does not support SQLAlchemy 2.0 yet. ocient's 2.0 compatibility is unverified.
 
 **`SQLALCHEMY_POOL_SIZE`, `SQLALCHEMY_MAX_OVERFLOW`, `SQLALCHEMY_POOL_TIMEOUT`
 and `SQLALCHEMY_POOL_RECYCLE` are deprecated.** flask-sqlalchemy 3 no longer
@@ -3638,8 +3646,8 @@ reads them. Superset still applies them and logs a warning, but they should move
 to `pool_size`, `max_overflow`, `pool_timeout` and `pool_recycle` in
 `SQLALCHEMY_ENGINE_OPTIONS`.
 
-No other application-level configuration changes are required for deployments
-that don't touch SQLAlchemy directly.
+No other configuration changes are required for deployments that don't touch
+SQLAlchemy directly.
 
 ### New metric aggregates: MEDIAN, Sample Standard Deviation, Sample Variance
 
