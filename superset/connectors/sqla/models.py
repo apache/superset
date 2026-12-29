@@ -1950,7 +1950,16 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
             self.table.database.backend,
             self.table.database.db_engine_spec,
         )
-        sqla_col: ColumnClause = literal_column(normalized_metric.expression)
+        # A trailing line comment would swallow whatever SQL follows the
+        # metric on the same line (its alias, following metrics, or a HAVING
+        # comparison). Parenthesize like calculated columns do, which also
+        # ends the expression with a newline so the closing paren survives.
+        if any(marker in normalized_metric.expression for marker in ("--", "#", "//")):
+            sqla_col: ColumnElement = grouped_literal_column(
+                normalized_metric.expression
+            )
+        else:
+            sqla_col = literal_column(normalized_metric.expression)
         return self.table.database.make_sqla_column_compatible(sqla_col, label)
 
     @property
