@@ -759,11 +759,14 @@ export const DashboardPage: FC<PageProps> = ({
 
   // Restore the app title on unmount. The title at mount is not a usable
   // fallback: a direct page load already has the server-rendered name in it.
+  // Read from a ref so a theme change doesn't restore it while still mounted.
+  const appName = useRef('Superset');
+  appName.current = theme?.brandAppName || theme?.brandLogoAlt || 'Superset';
   useEffect(
     () => () => {
-      document.title = theme?.brandAppName || theme?.brandLogoAlt || 'Superset';
+      document.title = appName.current;
     },
-    [theme?.brandAppName, theme?.brandLogoAlt],
+    [],
   );
 
   useEffect(() => {

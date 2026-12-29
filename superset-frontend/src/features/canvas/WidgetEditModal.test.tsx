@@ -17,6 +17,7 @@
  * under the License.
  */
 import { render, screen, userEvent } from 'spec/helpers/testing-library';
+import type { WidgetEditModalProps } from './WidgetEditModal';
 import WidgetEditModal from './WidgetEditModal';
 
 const renderModal = (
@@ -110,4 +111,53 @@ test('a currency is saved with its position', async () => {
       currencyFormat: { symbol: 'EUR', symbolPosition: 'suffix' },
     },
   });
+});
+
+test('a change to the widget while the editor is open is not overwritten', async () => {
+  const base: WidgetEditModalProps = {
+    title: 'Sales',
+    widgetType: 'metric-tile',
+    props: { numberFormat: ',.2f' },
+    saving: false,
+    onHide: jest.fn(),
+    onSave: jest.fn(),
+  };
+  const { rerender } = render(<WidgetEditModal {...base} />, {
+    useRedux: true,
+    initialState: { common: { currencies: ['USD', 'EUR'] } },
+  });
+
+  rerender(
+    <WidgetEditModal
+      {...base}
+      title="Revenue"
+      props={{ numberFormat: ',.1f' }}
+    />,
+  );
+
+  expect(
+    screen.getByText(/This widget was changed while the editor was open/),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+});
+
+test('a refresh that leaves the widget as it was keeps the editor open to save', async () => {
+  const onSave = jest.fn();
+  const base: WidgetEditModalProps = {
+    title: 'Sales',
+    widgetType: 'metric-tile',
+    props: { numberFormat: ',.2f' },
+    saving: false,
+    onHide: jest.fn(),
+    onSave,
+  };
+  const { rerender } = render(<WidgetEditModal {...base} />, {
+    useRedux: true,
+    initialState: { common: { currencies: ['USD', 'EUR'] } },
+  });
+  rerender(<WidgetEditModal {...base} props={{ numberFormat: ',.2f' }} />);
+
+  await userEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+  expect(onSave).toHaveBeenCalledWith({});
 });

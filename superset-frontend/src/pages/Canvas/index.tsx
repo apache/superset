@@ -248,12 +248,15 @@ function CanvasContent({ id }: { id: number }) {
     if (title) document.title = sanitizeDocumentTitle(title);
   }, [title]);
   // The app's name, not the title at mount: a direct load already shows the
-  // server-rendered one.
+  // server-rendered one. Read from a ref so a theme change doesn't restore it
+  // while the page is still open.
+  const appName = useRef('Superset');
+  appName.current = theme?.brandAppName || theme?.brandLogoAlt || 'Superset';
   useEffect(
     () => () => {
-      document.title = theme?.brandAppName || theme?.brandLogoAlt || 'Superset';
+      document.title = appName.current;
     },
-    [theme?.brandAppName, theme?.brandLogoAlt],
+    [],
   );
   // Clicking the title of a canvas you may edit starts (or resumes) a draft,
   // as Edit does, so the title can be changed without finding Edit first.

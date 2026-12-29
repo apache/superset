@@ -69,27 +69,37 @@ export function useDefaultTimeFilter(dataset?: Pick<Dataset, 'extra'>) {
   );
 }
 
-const plainEndpoint = (endpoint: string): string | null => {
+const DATE = 'MMM D, YYYY';
+
+const plainEndpoint = (endpoint: string, end = false): string | null => {
   if (endpoint === '-∞' || endpoint === '∞') return null;
   const parsed = extendedDayjs.utc(endpoint);
   if (!parsed.isValid()) return endpoint;
-  const midnight =
-    parsed.hour() === 0 && parsed.minute() === 0 && parsed.second() === 0;
-  return parsed.format(midnight ? 'MMM D, YYYY' : 'MMM D, YYYY HH:mm');
+  if (parsed.hour() === 0 && parsed.minute() === 0 && parsed.second() === 0) {
+    // A date-only end is exclusive, so the last day queried is the one before.
+    return (end ? parsed.subtract(1, 'day') : parsed).format(DATE);
+  }
+  return parsed.format(
+    parsed.second() === 0 ? `${DATE} HH:mm` : `${DATE} HH:mm:ss`,
+  );
 };
 
 /**
  * An evaluated range (`2005-01-01 ≤ col < 2005-03-31`) in plain words:
- * `Jan 1, 2005 – Mar 31, 2005`, or `From …` / `Before …` when one end is open.
- * Anything else, such as a range formatted with a display format, is returned
- * unchanged.
+ * `Jan 1, 2005 – Mar 30, 2005`, naming the last day queried, or `From …` /
+ * `Before …` when one end is open. Anything else, such as a range formatted
+ * with a display format, is returned unchanged.
  */
 export const plainTimeRange = (range: string): string => {
   const parts = range.split(' ≤ col < ');
   if (parts.length !== 2) return range;
-  const [since, until] = parts.map(plainEndpoint);
-  if (since && until) return `${since} – ${until}`;
+  const since = plainEndpoint(parts[0]);
+  if (since && parts[1] !== '∞') {
+    const until = plainEndpoint(parts[1], true);
+    return until === since ? since : `${since} – ${until}`;
+  }
   if (since) return t('From %s', since);
-  if (until) return t('Before %s', until);
+  const before = plainEndpoint(parts[1]);
+  if (before) return t('Before %s', before);
   return t('No filter');
 };

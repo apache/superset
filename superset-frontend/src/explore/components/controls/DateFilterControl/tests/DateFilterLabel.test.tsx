@@ -4067,9 +4067,9 @@ test('with plainRange, a custom range reads as plain dates and keeps the exact r
   );
 
   expect(
-    await screen.findByText('Jan 1, 2005 – Mar 31, 2005'),
+    await screen.findByText('Jan 1, 2005 – Mar 30, 2005'),
   ).toBeInTheDocument();
-  await userEvent.hover(screen.getByText('Jan 1, 2005 – Mar 31, 2005'));
+  await userEvent.hover(screen.getByText('Jan 1, 2005 – Mar 30, 2005'));
   expect(
     await screen.findByText('2005-01-01 ≤ col < 2005-03-31'),
   ).toBeInTheDocument();

@@ -203,12 +203,17 @@ test.each(['week to date', 'month to date', 'quarter to date', 'year to date'])(
 );
 
 test('plainTimeRange reads an evaluated range as plain dates', () => {
+  // The end is exclusive, so a date-only end names the day before it.
   expect(plainTimeRange('2005-01-01 ≤ col < 2005-03-31')).toBe(
-    'Jan 1, 2005 – Mar 31, 2005',
+    'Jan 1, 2005 – Mar 30, 2005',
   );
+  expect(plainTimeRange('2005-01-01 ≤ col < 2005-01-02')).toBe('Jan 1, 2005');
   expect(plainTimeRange('2005-01-01T09:30:00 ≤ col < 2005-01-02')).toBe(
-    'Jan 1, 2005 09:30 – Jan 2, 2005',
+    'Jan 1, 2005 09:30 – Jan 1, 2005',
   );
+  expect(
+    plainTimeRange('2005-01-01T09:30:15 ≤ col < 2005-01-01T10:00:45'),
+  ).toBe('Jan 1, 2005 09:30:15 – Jan 1, 2005 10:00:45');
   expect(plainTimeRange('2005-01-01 ≤ col < ∞')).toBe('From Jan 1, 2005');
   expect(plainTimeRange('-∞ ≤ col < 2005-03-31')).toBe('Before Mar 31, 2005');
   expect(plainTimeRange('-∞ ≤ col < ∞')).toBe('No filter');

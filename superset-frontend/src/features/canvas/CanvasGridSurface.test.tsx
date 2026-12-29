@@ -1979,8 +1979,9 @@ test("while editing, a widget's menu sits left of its handles", () => {
 
   const [menu] = screen.getAllByRole('button', { name: 'menu', hidden: true });
   // The remove button 4 units in, the grip a unit left of it, both 6 wide,
-  // then a unit's gap: the top right is the handles'.
-  expect(getComputedStyle(menu).right).toBe('72px');
+  // then a unit's gap: the top right is the handles'. Never further than
+  // leaves the button inside the widget's left edge.
+  expect(getComputedStyle(menu).right).toBe('min(72px, calc(100% - 32px))');
   // Above a container's change mark, which sits at 2 + depth.
   expect(getComputedStyle(menu).zIndex).toBe('3');
 });

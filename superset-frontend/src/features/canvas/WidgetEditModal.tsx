@@ -20,6 +20,7 @@ import { useMemo, useState } from 'react';
 import { t } from '@apache-superset/core/translation';
 import type { Currency } from '@superset-ui/core';
 import { D3_FORMAT_OPTIONS } from '@superset-ui/chart-controls';
+import { Alert } from '@apache-superset/core/components';
 import { Input, Modal, Select } from '@superset-ui/core/components';
 import { ModalFormField } from 'src/components/Modal';
 import CurrencyControl from 'src/explore/components/controls/CurrencyControl';
@@ -56,6 +57,14 @@ const asCurrency = (value: unknown): CurrencyFormat | undefined =>
     ? (value as CurrencyFormat)
     : undefined;
 
+/** The fields the editor changes, as a comparable string. */
+const edited = (title: string | undefined, props: Record<string, unknown>) =>
+  JSON.stringify([
+    title ?? null,
+    props.numberFormat ?? null,
+    props.currencyFormat ?? null,
+  ]);
+
 /** A widget's title and number format, edited by hand in a draft. */
 export default function WidgetEditModal({
   title,
@@ -66,11 +75,21 @@ export default function WidgetEditModal({
   onSave,
 }: WidgetEditModalProps) {
   const formats = NUMBER_FORMAT_TYPES.has(widgetType);
+  // What the editor opened on. A refresh can bring a newer title or format
+  // while it stays open; saving over that would silently undo it.
+  const [opened] = useState(() => ({
+    title,
+    props,
+    key: edited(title, props),
+  }));
+  const changedElsewhere = edited(title, props) !== opened.key;
   const [name, setName] = useState(title ?? '');
   const [numberFormat, setNumberFormat] = useState(
-    typeof props.numberFormat === 'string' ? props.numberFormat : undefined,
+    typeof opened.props.numberFormat === 'string'
+      ? opened.props.numberFormat
+      : undefined,
   );
-  const initialCurrency = asCurrency(props.currencyFormat);
+  const initialCurrency = asCurrency(opened.props.currencyFormat);
   const [currency, setCurrency] = useState<Partial<Currency>>(
     initialCurrency ?? {},
   );
@@ -82,7 +101,7 @@ export default function WidgetEditModal({
   const trimmed = name.trim();
   const save = () => {
     const edit: WidgetEdit = {};
-    if (title !== undefined && trimmed && trimmed !== title) {
+    if (opened.title !== undefined && trimmed && trimmed !== opened.title) {
       edit.name = trimmed;
     }
     if (formats) {
@@ -99,9 +118,9 @@ export default function WidgetEditModal({
         };
       }
       const changed =
-        (next.numberFormat ?? null) !== (props.numberFormat ?? null) ||
+        (next.numberFormat ?? null) !== (opened.props.numberFormat ?? null) ||
         JSON.stringify(next.currencyFormat ?? null) !==
-          JSON.stringify(props.currencyFormat ?? null);
+          JSON.stringify(opened.props.currencyFormat ?? null);
       if (changed) edit.props = next;
     }
     onSave(edit);
@@ -114,11 +133,22 @@ export default function WidgetEditModal({
       name="canvas-widget-edit"
       primaryButtonName={t('Apply')}
       primaryButtonLoading={saving}
-      disablePrimaryButton={title !== undefined && !trimmed}
+      disablePrimaryButton={
+        changedElsewhere || (title !== undefined && !trimmed)
+      }
       onHandledPrimaryAction={save}
       onHide={onHide}
       destroyOnHidden
     >
+      {changedElsewhere && (
+        <Alert
+          type="warning"
+          showIcon
+          message={t(
+            'This widget was changed while the editor was open. Close it and open it again to edit the latest version.',
+          )}
+        />
+      )}
       {title !== undefined && (
         <ModalFormField label={t('Title')} testId="canvas-widget-edit-title">
           <Input
