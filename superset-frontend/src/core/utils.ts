@@ -29,6 +29,9 @@ interface Activation {
 }
 
 let activation: Activation | undefined;
+// A sibling listener runs outside the activation, but its writes can still
+// observe temporary state. Flush them once the outermost factory settles.
+let pendingWrites: Set<Callback> | undefined;
 
 /**
  * Capture registrations only for the synchronous call to the entry point.
@@ -36,6 +39,8 @@ let activation: Activation | undefined;
  */
 export function runExtensionFactory(factory: () => unknown): void {
   const parent = activation;
+  const outerWrites = pendingWrites;
+  const writes = outerWrites ?? new Set<Callback>();
   const scope: Activation = {
     id: Symbol(),
     subscriptions: [],
@@ -43,8 +48,10 @@ export function runExtensionFactory(factory: () => unknown): void {
     commit: new Set(),
   };
   activation = scope;
+  pendingWrites = writes;
   try {
     factory();
+    scope.commit.forEach(commit => writes.add(commit));
   } catch (error) {
     activation = undefined;
     // A failed extension must not react to its own unregistration events.
@@ -61,8 +68,9 @@ export function runExtensionFactory(factory: () => unknown): void {
     throw error;
   } finally {
     activation = parent;
+    pendingWrites = outerWrites;
+    if (!outerWrites) writes.forEach(commit => commit());
   }
-  scope.commit.forEach(commit => commit());
 }
 
 /** Record the inverse of a registration only while an extension loads. */
@@ -75,34 +83,46 @@ export function trackSubscription(unsubscribe: Callback): void {
   activation?.subscriptions.push(unsubscribe);
 }
 
-/** Defer irreversible writes until the entry point returns successfully. */
+/** Discard a failed factory's writes and persist surviving changes after rollback. */
 export function afterExtensionLoad(commit: Callback): void {
-  if (activation) {
-    activation.commit.add(commit);
+  const queue = activation?.commit ?? pendingWrites;
+  if (queue) {
+    queue.add(commit);
   } else {
     commit();
   }
 }
 
-/** Unlike disposal, rollback must put back a displaced registration. */
+/**
+ * Return a remover for this entry only. If it is disposed before the factory
+ * throws, rollback can still restore its predecessor while the slot is free.
+ */
 export function setRegistration<K, V>(
   registry: Map<K, V>,
   key: K,
   value: V,
-): void {
+  onRestore?: (previous: V | undefined, disposed: boolean) => void,
+): () => boolean {
+  let disposed = false;
   if (activation) {
     const previous = registry.get(key);
     activation.undo.push(() => {
       // A listener outside this activation may have replaced the same key.
-      if (registry.get(key) !== value) return;
+      if (disposed ? registry.has(key) : registry.get(key) !== value) return;
       if (previous === undefined) {
         registry.delete(key);
       } else {
         registry.set(key, previous);
       }
+      onRestore?.(previous, disposed);
     });
   }
   registry.set(key, value);
+  return () => {
+    if (disposed || registry.get(key) !== value) return false;
+    disposed = registry.delete(key);
+    return disposed;
+  };
 }
 
 type Listener<T> = (e: T) => unknown;

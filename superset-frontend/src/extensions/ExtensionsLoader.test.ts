@@ -460,6 +460,170 @@ test.each([false, true])(
   },
 );
 
+// Verify the factory reached the intended throw. The loader also catches
+// unexpected errors in the setup, which would otherwise look like a rollback.
+async function failAfter(evaluate: (api: Namespaces) => void) {
+  const failure = new Error('entry point failed');
+  const warn = jest.spyOn(logging, 'warn').mockImplementation();
+  const logged = jest.spyOn(logging, 'error').mockImplementation();
+  try {
+    const loaded = await loadRemote('broken', api => {
+      evaluate(api);
+      throw failure;
+    });
+    expect(loaded).toBe(false);
+    expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+  } finally {
+    warn.mockRestore();
+    logged.mockRestore();
+  }
+}
+
+test.each([false, true])(
+  'restores a moved view alongside a sibling contribution (disposed early: %s)',
+  async disposeEarly => {
+    const x = { id: 'x', name: 'X' };
+    const y = { id: 'y', name: 'Y' };
+    const component = () => null;
+    const original = views.registerView(x, 'A', component);
+    let sibling: { dispose: () => void } | undefined;
+    const listener = views.onDidRegisterView(({ location }) => {
+      if (location === 'B') sibling = views.registerView(y, 'A', component);
+    });
+    try {
+      await failAfter(api => {
+        const moved = api.views.registerView(x, 'B', component);
+        if (disposeEarly) moved.dispose();
+      });
+      expect(views.getViews('A')).toEqual([x, y]);
+      expect(views.getViews('B')).toBeUndefined();
+    } finally {
+      listener.dispose();
+      sibling?.dispose();
+      original.dispose();
+    }
+  },
+);
+
+test.each(['none', 'before', 'after'])(
+  'restores an early-disposed command unless a sibling took its id (%s)',
+  async replacement => {
+    const original = { id: 'run', title: 'Original', description: '' };
+    const sibling = { ...original, title: 'Sibling' };
+    const disposables = [commands.registerCommand(original, () => 'original')];
+    disposables.push(
+      views.onDidRegisterView(() => {
+        disposables.push(commands.registerCommand(sibling, () => 'sibling'));
+      }),
+    );
+    try {
+      await failAfter(api => {
+        const temporary = api.commands.registerCommand(
+          { ...original, title: 'Temporary' },
+          () => 'temporary',
+        );
+        const trigger = () =>
+          api.views.registerView(
+            { id: 'trigger', name: 'Trigger' },
+            'A',
+            () => null,
+          );
+        if (replacement === 'before') trigger();
+        temporary.dispose();
+        expect(api.commands.getCommand(original.id)).toBe(
+          replacement === 'before' ? sibling : undefined,
+        );
+        if (replacement === 'after') trigger();
+      });
+      expect(commands.getCommand(original.id)).toBe(
+        replacement === 'none' ? original : sibling,
+      );
+      await expect(commands.executeCommand(original.id)).resolves.toBe(
+        replacement === 'none' ? 'original' : 'sibling',
+      );
+    } finally {
+      disposables.forEach(item => item.dispose());
+    }
+  },
+);
+
+test.each([false, true])(
+  'early disposal restores the renderer and only live editor bindings (original disposed: %s)',
+  async disposeOriginal => {
+    const component = () => null;
+    const editor = {
+      id: 'original',
+      name: 'Original',
+      languages: ['sql' as const],
+    };
+    const renderer = canvas.registerWidgetRenderer('widget', component);
+    const original = editors.registerEditor(editor, forwardRef(component));
+    const listener = editors.onDidRegisterEditor(() => {
+      if (disposeOriginal) original.dispose();
+    });
+    try {
+      await failAfter(api => {
+        api.canvas.registerWidgetRenderer('widget', () => null).dispose();
+        api.editors
+          .registerEditor(
+            { ...editor, id: 'temporary', languages: ['sql', 'json'] },
+            forwardRef(component),
+          )
+          .dispose();
+      });
+      expect(getWidgetRenderer('widget')).toBe(component);
+      expect(editors.getEditor('sql')?.editor).toBe(
+        disposeOriginal ? undefined : editor,
+      );
+      expect(editors.hasEditor('sql')).toBe(!disposeOriginal);
+      expect(editors.hasEditor('json')).toBe(false);
+    } finally {
+      listener.dispose();
+      original.dispose();
+      renderer.dispose();
+    }
+  },
+);
+
+test('a listener can fill slots vacated by a failing extension', async () => {
+  const component = () => null;
+  const sibling = { id: 'sibling', name: 'Sibling' };
+  const oracle = { wouldDefer: async () => ({}) };
+  const disposables: Array<{ dispose: () => void }> = [];
+  const listener = views.onDidRegisterView(() => {
+    disposables.push(
+      chat.registerChat(sibling, component, component),
+      deferredWrites.registerOracle(oracle),
+    );
+  });
+  try {
+    await failAfter(api => {
+      const temporary = api.chat.registerChat(
+        { id: 'temp', name: 'Temp' },
+        component,
+        component,
+      );
+      api.chat.open();
+      api.chat.close();
+      temporary.dispose();
+      api.deferredWrites
+        .registerOracle({ wouldDefer: async () => ({}) })
+        .dispose();
+      api.views.registerView(
+        { id: 'trigger', name: 'Trigger' },
+        'A',
+        component,
+      );
+    });
+    expect(chat.getChat()).toBe(sibling);
+    expect(chat.isOpen()).toBe(false);
+    expect(hasDeferralOracle()).toBe(true);
+  } finally {
+    listener.dispose();
+    disposables.forEach(item => item.dispose());
+  }
+});
+
 test('a failed extension rolls back its own listener after a foreign listener throws', async () => {
   const command = { id: 'broken.run', title: 'Run', description: '' };
   const foreign = views.onDidRegisterView(() => {

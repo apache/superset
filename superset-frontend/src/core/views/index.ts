@@ -30,11 +30,7 @@ import type { views as viewsApi } from '@apache-superset/core';
 import { ErrorBoundary } from 'src/components/ErrorBoundary';
 import ExtensionPlaceholder from 'src/extensions/ExtensionPlaceholder';
 import { Disposable } from '../models';
-import {
-  createEventEmitter,
-  onExtensionFailure,
-  setRegistration,
-} from '../utils';
+import { createEventEmitter, setRegistration } from '../utils';
 
 type View = viewsApi.View;
 type ViewRegisteredEvent = viewsApi.ViewRegisteredEvent;
@@ -182,37 +178,41 @@ export const registerView: typeof viewsApi.registerView = <Props>(
   // replacement, which sits at another location and is therefore not gated
   // by the page's permission.
   const previous = viewRegistry.get(id);
-  onExtensionFailure(() => {
-    notifyUnregister({ view, location });
-    if (previous) {
-      notifyRegister({ view: previous.view, location: previous.location });
-    }
-  });
+  const previousIds = previous && locationIndex.get(previous.location);
+  const position = previousIds ? Array.from(previousIds).indexOf(id) : 0;
   if (previous) {
     logging.warn(
       `View "${id}" is already registered. Overwriting the existing view.`,
     );
-    const remaining = new Set(locationIndex.get(previous.location));
-    remaining.delete(id);
-    setRegistration(locationIndex, previous.location, remaining);
+    previousIds?.delete(id);
   }
 
   const entry = { view, location, component, options };
-  setRegistration(viewRegistry, id, entry);
-
-  const ids = new Set(locationIndex.get(location));
+  const remove = setRegistration(
+    viewRegistry,
+    id,
+    entry,
+    (restored, disposed) => {
+      // Only undo this view's move. Other listeners may have changed either group.
+      locationIndex.get(location)?.delete(id);
+      if (restored) {
+        const group = Array.from(locationIndex.get(restored.location) ?? []);
+        group.splice(position, 0, id);
+        locationIndex.set(restored.location, new Set(group));
+      }
+      if (!disposed) notifyUnregister({ view, location });
+      if (restored && viewRegistry.get(id) === restored) {
+        notifyRegister({ view: restored.view, location: restored.location });
+      }
+    },
+  );
+  const ids = locationIndex.get(location) ?? new Set<string>();
   ids.add(id);
-  setRegistration(locationIndex, location, ids);
+  locationIndex.set(location, ids);
   notifyRegister({ view, location });
 
   return new Disposable(() => {
-    // Only if this registration still holds the id. Disposing one that has
-    // since been replaced would remove the replacement instead, so an
-    // extension tearing down its own view would take another's with it.
-    if (viewRegistry.get(id) !== entry) {
-      return;
-    }
-    viewRegistry.delete(id);
+    if (!remove()) return;
     locationIndex.get(location)?.delete(id);
     notifyUnregister({ view, location });
   });

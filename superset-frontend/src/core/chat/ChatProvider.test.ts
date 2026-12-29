@@ -352,6 +352,69 @@ test('rollback removes only the new subscription when a listener is reused', () 
   expect(listener.mock.contexts).toEqual([undefined, context, undefined]);
 });
 
+test('a disposed override restores the previous chat without unregistering twice', () => {
+  const provider = ChatProvider.getInstance();
+  const original = { id: 'original', name: 'Original' };
+  const temporary = { id: 'temp', name: 'Temp' };
+  provider.registerChat(original, trigger, panel);
+  provider.open();
+  const unregistered = jest.fn();
+  provider.onDidUnregisterChat(unregistered);
+  const warn = jest.spyOn(console, 'warn').mockImplementation();
+  try {
+    expect(() =>
+      runExtensionFactory(() => {
+        provider.registerChat(temporary, trigger, panel).dispose();
+        throw new Error('entry point failed');
+      }),
+    ).toThrow('entry point failed');
+    expect(provider.getChat()).toBe(original);
+    expect(provider.isOpen()).toBe(true);
+    expect(unregistered.mock.calls).toEqual([[original], [temporary]]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+function expectReloadedOpenChat(mode: 'floating' | 'panel') {
+  jest.isolateModules(() => {
+    const { default: ReloadedProvider } =
+      jest.requireActual<typeof import('./ChatProvider')>('./ChatProvider');
+    const reloaded = ReloadedProvider.getInstance();
+    expect(reloaded.isOpen()).toBe(true);
+    expect(reloaded.getDisplayMode()).toBe(mode);
+  });
+}
+
+test.each([false, true])(
+  'persists only the surviving listener change after rollback (nested factory: %s)',
+  nested => {
+    const provider = ChatProvider.getInstance();
+    provider.registerChat({ id: 'chat', name: 'Chat' }, trigger, panel);
+    provider.onDidChangeDisplayMode(mode => {
+      if (mode !== 'panel') return;
+      if (nested) runExtensionFactory(() => provider.open());
+      else provider.open();
+    });
+    const write = jest.spyOn(Storage.prototype, 'setItem');
+    try {
+      expect(() =>
+        runExtensionFactory(() => {
+          provider.setDisplayMode('panel');
+          expect(write).not.toHaveBeenCalled();
+          throw new Error('entry point failed');
+        }),
+      ).toThrow('entry point failed');
+      expect(provider.isOpen()).toBe(true);
+      expect(provider.getDisplayMode()).toBe('floating');
+      expectReloadedOpenChat('floating');
+      expect(write).toHaveBeenCalledTimes(1);
+    } finally {
+      write.mockRestore();
+    }
+  },
+);
+
 test('a successful activation persists only its final chat state', () => {
   const provider = ChatProvider.getInstance();
   const write = jest.spyOn(Storage.prototype, 'setItem');
@@ -363,13 +426,7 @@ test('a successful activation persists only its final chat state', () => {
       expect(write).not.toHaveBeenCalled();
     });
     expect(write).toHaveBeenCalledTimes(1);
-    jest.isolateModules(() => {
-      const { default: ReloadedProvider } =
-        jest.requireActual<typeof import('./ChatProvider')>('./ChatProvider');
-      const reloaded = ReloadedProvider.getInstance();
-      expect(reloaded.isOpen()).toBe(true);
-      expect(reloaded.getDisplayMode()).toBe('panel');
-    });
+    expectReloadedOpenChat('panel');
   } finally {
     write.mockRestore();
   }

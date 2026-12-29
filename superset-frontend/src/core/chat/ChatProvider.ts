@@ -96,6 +96,7 @@ class ChatProvider {
   };
 
   private notifyState(): void {
+    // Read both fields together once listener changes and any rollback have settled.
     afterExtensionLoad(this.persistState);
     this.stateSubscribers.forEach(fn => fn());
   }
@@ -103,7 +104,6 @@ class ChatProvider {
   private onStateRollback(restore: () => void): void {
     onExtensionFailure(() => {
       restore();
-      // The failed activation never committed its storage write.
       this.stateSubscribers.forEach(fn => fn());
     });
   }
@@ -129,7 +129,10 @@ class ChatProvider {
       panel: previousPanel,
       opened: wasOpen,
     } = this;
+    let disposed = false;
     this.onStateRollback(() => {
+      // A listener may have registered another chat after an early dispose.
+      if (this.chat !== (disposed ? undefined : chat)) return;
       const { chat: failed, opened: failedOpen } = this;
       this.chat = previous;
       this.trigger = previousTrigger;
@@ -161,7 +164,8 @@ class ChatProvider {
     this.notifyState();
 
     return new Disposable(() => {
-      if (this.chat !== chat) return;
+      if (disposed || this.chat !== chat) return;
+      disposed = true;
       this.chat = undefined;
       this.trigger = undefined;
       this.panel = undefined;
@@ -185,14 +189,20 @@ class ChatProvider {
 
   public open(): void {
     if (this.opened || !this.chat) return;
-    this.onStateRollback(() => this.closePanel());
+    const { chat } = this;
+    this.onStateRollback(() => {
+      if (this.chat === chat && this.opened) this.closePanel();
+    });
     this.openPanel();
     this.notifyState();
   }
 
   public close(): void {
     if (!this.opened || !this.chat) return;
-    this.onStateRollback(() => this.openPanel());
+    const { chat } = this;
+    this.onStateRollback(() => {
+      if (this.chat === chat && !this.opened) this.openPanel();
+    });
     this.closePanel();
     this.notifyState();
   }
