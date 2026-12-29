@@ -729,7 +729,7 @@ def test_export_example_command_handles_empty_sanitized_chart_name(
 
 
 def test_export_example_command_falls_back_on_short_uuid_collision() -> None:
-    """Full UUID and numeric suffix break collisions when short prefixes match."""
+    """Distinct UUIDs sharing a short prefix still produce unique files."""
     dataset = _make_definition_dataset(10, "sales")
     chart_a = _make_definition_chart(1, "Revenue", dataset)
     chart_b = _make_definition_chart(2, "Revenue", dataset)
@@ -738,7 +738,7 @@ def test_export_example_command_falls_back_on_short_uuid_collision() -> None:
     chart_a.uuid = "11111111-aaaa-bbbb-cccc-000000000001"
     chart_b.uuid = "11111111-aaaa-bbbb-cccc-000000000002"
     chart_c.uuid = "11111111-aaaa-bbbb-cccc-000000000003"
-    chart_d.uuid = "11111111-aaaa-bbbb-cccc-000000000003"
+    chart_d.uuid = "11111111-aaaa-bbbb-cccc-000000000004"
     dashboard = _make_definition_dashboard([chart_a, chart_b, chart_c, chart_d])
 
     with patch("superset.commands.dashboard.export_example.DashboardDAO") as mock_dao:
@@ -750,5 +750,64 @@ def test_export_example_command_falls_back_on_short_uuid_collision() -> None:
         "charts/Revenue.yaml",
         "charts/Revenue-11111111.yaml",
         "charts/Revenue-11111111-aaaa-bbbb-cccc-000000000003.yaml",
-        "charts/Revenue-11111111-aaaa-bbbb-cccc-000000000003-2.yaml",
+        "charts/Revenue-11111111-aaaa-bbbb-cccc-000000000004.yaml",
     ]
+
+
+def test_export_example_command_deduplicates_dataset_files() -> None:
+    datasets = [
+        _make_definition_dataset(10, "Sales/Total"),
+        _make_definition_dataset(11, "sales:total"),
+        _make_definition_dataset(12, "SALES_TOTAL"),
+        _make_definition_dataset(13, "???"),
+    ]
+    for index, dataset in enumerate(datasets, start=1):
+        dataset.uuid = f"11111111-aaaa-bbbb-cccc-{index:012d}"
+    charts = [
+        _make_definition_chart(index, f"Chart {index}", dataset)
+        for index, dataset in enumerate(datasets, start=1)
+    ]
+    dashboard = _make_definition_dashboard(charts)
+    with (
+        patch("superset.commands.dashboard.export_example.DashboardDAO") as mock_dao,
+        patch(
+            "superset.commands.dashboard.export_example.export_dataset_data",
+            return_value=b"data",
+        ),
+    ):
+        mock_dao.find_by_id.return_value = dashboard
+        files = dict(ExportExampleCommand(dashboard_id=1, export_data=True).run())
+
+    stems = [
+        "Sales_Total",
+        "sales_total-11111111",
+        "SALES_TOTAL-11111111-aaaa-bbbb-cccc-000000000003",
+        "dataset-11111111",
+    ]
+    assert [name for name in files if name.startswith("datasets/")] == [
+        f"datasets/{stem}.yaml" for stem in stems
+    ]
+    for stem, dataset in zip(stems, datasets, strict=True):
+        config = yaml.safe_load(files[f"datasets/{stem}.yaml"]())
+        assert config["uuid"] == str(dataset.uuid)
+        assert config["data_file"] == f"{stem}.parquet"
+        assert files[f"data/{stem}.parquet"]() == b"data"
+
+
+def test_export_example_command_handles_natural_uuid_suffix_collision() -> None:
+    dataset = _make_definition_dataset(10, "sales")
+    chart = _make_definition_chart(4, "Revenue", dataset)
+    chart.uuid = "11111111-aaaa-bbbb-cccc-000000000004"
+    charts = [
+        _make_definition_chart(1, "Revenue", dataset),
+        _make_definition_chart(2, "Revenue-11111111", dataset),
+        _make_definition_chart(3, f"Revenue-{chart.uuid}", dataset),
+        chart,
+    ]
+    dashboard = _make_definition_dashboard(charts)
+    with patch("superset.commands.dashboard.export_example.DashboardDAO") as mock_dao:
+        mock_dao.find_by_id.return_value = dashboard
+        files = dict(ExportExampleCommand(dashboard_id=1, export_data=False).run())
+
+    assert f"charts/Revenue-{chart.uuid}-2.yaml" in files
+    assert len([name for name in files if name.startswith("charts/")]) == 4

@@ -89,6 +89,27 @@ def sanitize_filename(name: str) -> str:
     return safe.strip("_")
 
 
+def get_unique_filename_stem(
+    name: str, uuid: str, seen: set[str], fallback: str
+) -> str:
+    """Reserve a sanitized stem, distinguishing names on case-insensitive disks."""
+    base = sanitize_filename(name) or f"{fallback}-{uuid[:8]}"
+    stem = base
+    if stem.casefold() in seen:
+        stem = f"{base}-{uuid[:8]}"
+    if stem.casefold() in seen:
+        stem = f"{base}-{uuid}"
+    if stem.casefold() in seen:
+        suffix = 2
+        while f"{base}-{uuid}-{suffix}".casefold() in seen:
+            suffix += 1
+        stem = f"{base}-{uuid}-{suffix}"
+    if stem != base:
+        logger.info("Filename collision for '%s', using '%s'", name, stem)
+    seen.add(stem.casefold())
+    return stem
+
+
 def get_referenced_tables(sql: str, engine: str = "base") -> set[Table]:
     """Extract table references from SQL using Superset's SQL parser.
 
@@ -749,23 +770,13 @@ class ExportExampleCommand(BaseCommand):
         # Datasets that need Parquet export = physical + materialized virtual
         datasets_needing_data = {**physical_datasets, **materialized_virtual}
 
-        # Build unique filenames for datasets (handle table_name collisions)
         dataset_filenames: dict[int, str] = {}
-        seen_table_names: dict[str, int] = {}  # table_name -> first dataset_id
+        seen_dataset_stems: set[str] = set()
 
         for ds_id, dataset in datasets.items():
-            table_name = dataset.table_name
-            if table_name in seen_table_names:
-                # Collision! Use UUID suffix for uniqueness
-                uuid_suffix = str(dataset.uuid)[:8]
-                filename = f"{table_name}-{uuid_suffix}"
-                logger.info(
-                    "Table name collision for '%s', using '%s'", table_name, filename
-                )
-            else:
-                filename = table_name
-                seen_table_names[table_name] = ds_id
-            dataset_filenames[ds_id] = filename
+            dataset_filenames[ds_id] = get_unique_filename_stem(
+                dataset.table_name, str(dataset.uuid), seen_dataset_stems, "dataset"
+            )
 
         # Export datasets
         multi_dataset = len(datasets) > 1
@@ -823,27 +834,9 @@ class ExportExampleCommand(BaseCommand):
         for chart in charts:
             dataset_uuid = chart_to_dataset_uuid.get(chart.id, "")
             chart_config = export_chart(chart, dataset_uuid)
-            chart_uuid = str(chart.uuid)
-            base = sanitize_filename(chart.slice_name or "") or (
-                f"chart-{chart_uuid[:8]}"
+            stem = get_unique_filename_stem(
+                chart.slice_name or "", str(chart.uuid), seen_chart_stems, "chart"
             )
-            stem = base
-            if stem.lower() in seen_chart_stems:
-                stem = f"{base}-{chart_uuid[:8]}"
-            if stem.lower() in seen_chart_stems:
-                stem = f"{base}-{chart_uuid}"
-            if stem.lower() in seen_chart_stems:
-                suffix = 2
-                while f"{base}-{chart_uuid}-{suffix}".lower() in seen_chart_stems:
-                    suffix += 1
-                stem = f"{base}-{chart_uuid}-{suffix}"
-            if stem != base:
-                logger.info(
-                    "Chart filename collision for '%s', using '%s'",
-                    chart.slice_name,
-                    stem,
-                )
-            seen_chart_stems.add(stem.lower())
             yield (f"charts/{stem}.yaml", _make_yaml_generator(chart_config))
 
         # Export dashboard
