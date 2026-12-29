@@ -85,6 +85,29 @@ def _is_trusted_missing_or_nonfinite(value: Any) -> bool:
     return False
 
 
+def _convert_container(
+    value: Any, convert_big_integers: bool, convert_decimals: bool
+) -> Any:
+    """Convert an exact dict/list/tuple/ndarray cell, leaf by leaf."""
+    if type(value) is dict:
+        return {
+            key: _convert_value(item, convert_big_integers, convert_decimals)
+            for key, item in dict.items(value)
+        }
+    if type(value) is tuple:
+        return tuple(
+            _convert_value(item, convert_big_integers, convert_decimals)
+            for item in value
+        )
+    if type(value) is np.ndarray and value.ndim == 0:
+        return _convert_value(value[()], convert_big_integers, convert_decimals)
+    # Lists and ndarrays both become lists of converted items; iterating an
+    # ndarray yields sub-arrays or NumPy scalars, which recurse the same way.
+    return [
+        _convert_value(item, convert_big_integers, convert_decimals) for item in value
+    ]
+
+
 def _convert_value(
     value: Any, convert_big_integers: bool, convert_decimals: bool
 ) -> Any:
@@ -92,27 +115,16 @@ def _convert_value(
 
     Array and JSON columns carry their values inside dicts, lists and tuples,
     so the same leaf rules apply at every depth: a big integer nested in a
-    container is quoted exactly like a top-level one, instead of reaching
-    the browser as a bare JSON number that ``JSON.parse`` rounds.
+    container is quoted exactly like a top-level one, since JavaScript
+    numbers can't hold it exactly. Exact ``numpy.ndarray`` cells (some
+    drivers return array columns that way) are walked the same way and
+    become lists.
     """
     # Match exact container types only, so object-column values never get to
     # run overridden ``items``/``__iter__`` hooks during conversion.
     value_type = type(value)
-    if value_type is dict:
-        return {
-            key: _convert_value(item, convert_big_integers, convert_decimals)
-            for key, item in dict.items(value)
-        }
-    if value_type is list:
-        return [
-            _convert_value(item, convert_big_integers, convert_decimals)
-            for item in value
-        ]
-    if value_type is tuple:
-        return tuple(
-            _convert_value(item, convert_big_integers, convert_decimals)
-            for item in value
-        )
+    if value_type in (dict, list, tuple, np.ndarray):
+        return _convert_container(value, convert_big_integers, convert_decimals)
     # Restore pandas' native scalar boxing without calling hooks on
     # arbitrary objects or scalar subclasses. Keep longdouble intact:
     # converting it to float can overflow or lose precision.
