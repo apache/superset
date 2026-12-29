@@ -1615,3 +1615,163 @@ def test_export_dashboards_run_loads_requested_dashboards_once() -> None:
         list(ExportDashboardsCommand([1, 2]).run())
 
     find_by_ids.assert_called_once_with([1, 2])
+
+
+def _slice(chart_id: int, chart_uuid: str, name: str) -> MagicMock:
+    """A dashboard member chart, as ``append_charts`` reads it."""
+    chart = MagicMock()
+    chart.id = chart_id
+    chart.uuid = uuid.UUID(chart_uuid)
+    chart.slice_name = name
+    return chart
+
+
+def _layout_with_charts(*metas: dict[str, Any]) -> dict[str, Any]:
+    """A one-row layout holding a ``CHART-<n>`` node for each of *metas*."""
+    keys = [f"CHART-{index}" for index in range(len(metas))]
+    return {
+        "DASHBOARD_VERSION_KEY": "v2",
+        "ROOT_ID": {"children": ["GRID_ID"], "id": "ROOT_ID", "type": "ROOT"},
+        "GRID_ID": {
+            "children": ["ROW-1"],
+            "id": "GRID_ID",
+            "parents": ["ROOT_ID"],
+            "type": "GRID",
+        },
+        "ROW-1": {
+            "children": keys,
+            "id": "ROW-1",
+            "meta": {"background": "BACKGROUND_TRANSPARENT"},
+            "parents": ["ROOT_ID", "GRID_ID"],
+            "type": "ROW",
+        },
+        **{
+            key: {
+                "children": [],
+                "id": key,
+                "meta": {"height": 50, "width": 4, **meta},
+                "parents": ["ROOT_ID", "GRID_ID", "ROW-1"],
+                "type": "CHART",
+            }
+            for key, meta in zip(keys, metas, strict=True)
+        },
+    }
+
+
+def _export_layout(
+    position: dict[str, Any],
+    charts: list[MagicMock],
+    json_metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Export a dashboard with this layout and these member charts."""
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    dashboard = _make_mock_dashboard(json_metadata or {})
+    dashboard.slices = charts
+    dashboard.export_to_dict.return_value["position_json"] = json.dumps(position)
+    with (
+        patch(
+            "superset.commands.dashboard.export.DatasetDAO.find_by_ids", return_value=[]
+        ),
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=False,
+        ),
+    ):
+        return yaml.safe_load(ExportDashboardsCommand._file_content(dashboard))
+
+
+CHART_UUID_1 = "11111111-1111-4111-8111-111111111111"
+CHART_UUID_2 = "22222222-2222-4222-8222-222222222222"
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        {"chartId": 36},
+        {"chartId": 36, "uuid": None},
+        {"chartId": 36, "uuid": ""},
+        {"chartId": "36"},
+        {"chartId": 36.0},
+    ],
+    ids=["missing", "null", "empty", "string-id", "float-id"],
+)
+def test_export_fills_missing_chart_uuid_from_chart_id(meta: dict[str, Any]) -> None:
+    """A placed chart whose node has no uuid is not exported as an orphan."""
+    from superset.commands.dashboard.export import stable_chart_id
+
+    position = _layout_with_charts(meta)
+
+    payload = _export_layout(
+        position,
+        [_slice(36, CHART_UUID_1, "One")],
+        {"timed_refresh_immune_slices": [36]},
+    )
+    exported = payload["position"]
+
+    # No ``ROW-N-<n>`` row and no second node: the layout has the same keys.
+    assert set(exported) == set(position)
+    assert exported["GRID_ID"] == position["GRID_ID"]
+    assert exported["ROW-1"] == position["ROW-1"]
+    assert exported["CHART-0"] == {
+        **position["CHART-0"],
+        "meta": {
+            "height": 50,
+            "width": 4,
+            "uuid": CHART_UUID_1,
+            "chartId": stable_chart_id(CHART_UUID_1),
+        },
+    }
+    assert payload["metadata"]["timed_refresh_immune_slices"] == [
+        stable_chart_id(CHART_UUID_1)
+    ]
+
+
+def test_export_import_maps_chart_whose_layout_uuid_is_missing() -> None:
+    """The original node and the metadata referencing it get the imported ID."""
+    from superset.commands.dashboard.importers.v1.utils import update_id_refs
+
+    config = _export_layout(
+        _layout_with_charts({"chartId": 36}, {"chartId": 37, "uuid": CHART_UUID_2}),
+        [_slice(36, CHART_UUID_1, "One"), _slice(37, CHART_UUID_2, "Two")],
+        {"expanded_slices": {"36": True}, "timed_refresh_immune_slices": [36, 37]},
+    )
+
+    imported = update_id_refs(config, {CHART_UUID_1: 201, CHART_UUID_2: 202}, {})
+
+    chart_ids = {
+        key: node["meta"]["chartId"]
+        for key, node in imported["position"].items()
+        if isinstance(node, dict) and node["type"] == "CHART"
+    }
+    assert chart_ids == {"CHART-0": 201, "CHART-1": 202}
+    assert imported["metadata"]["expanded_slices"] == {"201": True}
+    assert imported["metadata"]["timed_refresh_immune_slices"] == [201, 202]
+
+
+def test_export_leaves_node_of_non_member_chart_without_uuid() -> None:
+    """A chartId that is not one of the dashboard's charts gets no uuid, and a
+    chart the layout does not place is still appended in a new row."""
+    position = _layout_with_charts({"chartId": 999}, {"chartId": None}, {})
+
+    exported = _export_layout(position, [_slice(36, CHART_UUID_1, "One")])["position"]
+
+    for key in ("CHART-0", "CHART-1", "CHART-2"):
+        assert exported[key] == position[key]
+    assert exported["GRID_ID"]["children"] == ["ROW-1", "ROW-N-1"]
+    assert exported["ROW-N-1"]["children"] == [f"CHART-{CHART_UUID_1}"]
+
+
+def test_export_keeps_existing_chart_uuid() -> None:
+    """A uuid already in the layout wins, even if its chartId names another chart."""
+    position = _layout_with_charts(
+        {"chartId": 37, "uuid": CHART_UUID_1}, {"chartId": 36, "uuid": CHART_UUID_2}
+    )
+
+    exported = _export_layout(
+        position, [_slice(36, CHART_UUID_1, "One"), _slice(37, CHART_UUID_2, "Two")]
+    )["position"]
+
+    assert set(exported) == set(position)
+    assert exported["CHART-0"]["meta"]["uuid"] == CHART_UUID_1
+    assert exported["CHART-1"]["meta"]["uuid"] == CHART_UUID_2
