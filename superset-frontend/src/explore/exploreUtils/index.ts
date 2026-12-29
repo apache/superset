@@ -17,9 +17,9 @@
  * under the License.
  */
 
-import { useCallback, useEffect, DependencyList } from "react";
+import { useCallback, useEffect, DependencyList } from 'react';
 /* eslint camelcase: 0 */
-import URI from "urijs";
+import URI from 'urijs';
 import {
   buildQueryContext,
   ensureIsArray,
@@ -30,43 +30,43 @@ import {
   SetDataMaskHook,
   JsonObject,
   NO_TIME_RANGE,
-} from "@superset-ui/core";
+} from '@superset-ui/core';
 import {
   Dataset,
   getDatasetDefaultTimeFilter,
-} from "@superset-ui/chart-controls";
-import { availableDomains } from "src/utils/hostNamesConfig";
-import { safeStringify } from "src/utils/safeStringify";
-import { optionLabel } from "src/utils/common";
-import { ensureAppRoot } from "src/utils/navigationUtils";
-import { downloadBlob, getFilenameFromResponse } from "src/utils/export";
+} from '@superset-ui/chart-controls';
+import { availableDomains } from 'src/utils/hostNamesConfig';
+import { safeStringify } from 'src/utils/safeStringify';
+import { optionLabel } from 'src/utils/common';
+import { ensureAppRoot } from 'src/utils/navigationUtils';
+import { downloadBlob, getFilenameFromResponse } from 'src/utils/export';
 import {
   DOWNLOAD_REASON_FORMATS,
   isDownloadReasonRequired,
   requestDownloadReason,
   withDownloadReason,
-} from "src/utils/downloadReason";
-import { URL_PARAMS } from "src/constants";
+} from 'src/utils/downloadReason';
+import { URL_PARAMS } from 'src/constants';
 import {
   DISABLE_INPUT_OPERATORS,
   MULTI_OPERATORS,
   Operators,
   OPERATOR_ENUM_TO_OPERATOR_TYPE,
   UNSAVED_CHART_ID,
-} from "src/explore/constants";
-import { DashboardStandaloneMode } from "src/dashboard/util/constants";
-import { Slice } from "src/types/Chart";
+} from 'src/explore/constants';
+import { DashboardStandaloneMode } from 'src/dashboard/util/constants';
+import { Slice } from 'src/types/Chart';
 
 // Type definitions
 export type EndpointType =
-  | "base"
-  | "full"
-  | "json"
-  | "csv"
-  | "query"
-  | "results"
-  | "samples"
-  | "standalone";
+  | 'base'
+  | 'full'
+  | 'json'
+  | 'csv'
+  | 'query'
+  | 'results'
+  | 'samples'
+  | 'standalone';
 
 /**
  * Ask the backend to cancel the database query registered under `clientId`
@@ -80,7 +80,7 @@ export const stopChartQuery = (
   { keepalive = false }: { keepalive?: boolean } = {},
 ) =>
   SupersetClient.post({
-    endpoint: "/api/v1/chart/data/stop",
+    endpoint: '/api/v1/chart/data/stop',
     jsonPayload: { client_id: clientId },
     keepalive,
   });
@@ -103,7 +103,7 @@ interface GetExploreUrlParams {
   curUrl?: string | null;
   requestParams?: Record<string, string>;
   allowDomainSharding?: boolean;
-  method?: "GET" | "POST";
+  method?: 'GET' | 'POST';
   relative?: boolean;
   includeAppRoot?: boolean;
 }
@@ -136,7 +136,7 @@ interface ExportChartParams {
         url: string | null;
         payload: QueryFormData | ReturnType<typeof buildQueryContext>;
         exportType: string;
-        exportSource: "chart";
+        exportSource: 'chart';
       }) => void)
     | null;
 }
@@ -181,7 +181,7 @@ export function getAnnotationJsonUrl(
 
   const uri = URI(window.location.search);
   return uri
-    .pathname(ensureAppRoot("/api/v1/chart/data"))
+    .pathname(ensureAppRoot('/api/v1/chart/data'))
     .search({
       form_data: safeStringify({ slice_id }),
       force,
@@ -190,10 +190,10 @@ export function getAnnotationJsonUrl(
 }
 
 export function getURIDirectory(
-  endpointType: EndpointType | string = "base",
+  endpointType: EndpointType | string = 'base',
   includeAppRoot = true,
 ): string {
-  return includeAppRoot ? ensureAppRoot("/explore/") : "/explore/";
+  return includeAppRoot ? ensureAppRoot('/explore/') : '/explore/';
 }
 
 export function mountExploreUrl(
@@ -202,15 +202,15 @@ export function mountExploreUrl(
   force = false,
   includeAppRoot = true,
 ): string {
-  const uri = new URI("/");
+  const uri = new URI('/');
   const directory = getURIDirectory(endpointType, includeAppRoot);
   const search = uri.search(true) as Record<string, string | number>;
-  Object.keys(extraSearch).forEach((key) => {
+  Object.keys(extraSearch).forEach(key => {
     search[key] = extraSearch[key];
   });
   if (endpointType === URL_PARAMS.standalone.name) {
     if (force) {
-      search.force = "1";
+      search.force = '1';
     }
     // Callers pass the active mode through extraSearch (already merged above).
     // Only default when absent — unconditionally writing HideNav downgrades
@@ -234,7 +234,7 @@ export function getChartDataUri({
   let uri = new URI({
     protocol: window.location.protocol.slice(0, -1),
     hostname: getHostName(allowDomainSharding),
-    port: window.location.port ? window.location.port : "",
+    port: window.location.port ? window.location.port : '',
     path: ensureAppRoot(path),
   });
   if (qs) {
@@ -250,12 +250,12 @@ export function getChartDataUri({
  */
 export function getExploreUrl({
   formData,
-  endpointType = "base",
+  endpointType = 'base',
   force = false,
   curUrl = null,
   requestParams = {},
   allowDomainSharding = false,
-  method = "POST",
+  method = 'POST',
   relative = false,
   includeAppRoot = true,
 }: GetExploreUrlParams): string | null {
@@ -268,9 +268,9 @@ export function getExploreUrl({
   delete formData.label_colors;
 
   let uri = relative
-    ? new URI("/")
+    ? new URI('/')
     : getChartDataUri({
-        path: "/",
+        path: '/',
         allowDomainSharding,
       });
   if (curUrl) {
@@ -284,7 +284,7 @@ export function getExploreUrl({
   const { slice_id, extra_filters, adhoc_filters, viz_type } = formData;
   if (slice_id) {
     const form_data: Record<string, unknown> = { slice_id };
-    if (method === "GET") {
+    if (method === 'GET') {
       form_data.viz_type = viz_type;
       if (extra_filters && extra_filters.length) {
         form_data.extra_filters = extra_filters;
@@ -296,14 +296,14 @@ export function getExploreUrl({
     search.form_data = safeStringify(form_data);
   }
   if (force) {
-    search.force = "true";
+    search.force = 'true';
   }
   if (endpointType === URL_PARAMS.standalone.name) {
-    search.standalone = "1";
+    search.standalone = '1';
   }
   const paramNames = Object.keys(requestParams);
   if (paramNames.length) {
-    paramNames.forEach((name) => {
+    paramNames.forEach(name => {
       if (Object.hasOwn(requestParams, name)) {
         search[name] = requestParams[name];
       }
@@ -318,7 +318,7 @@ export const getQuerySettings = (
   const vizMetadata = formData.viz_type
     ? getChartMetadataRegistry().get(formData.viz_type)
     : undefined;
-  return [vizMetadata?.parseMethod ?? "json-bigint"];
+  return [vizMetadata?.parseMethod ?? 'json-bigint'];
 };
 
 export const buildV1ChartDataPayload = async ({
@@ -335,7 +335,7 @@ export const buildV1ChartDataPayload = async ({
   ReturnType<typeof buildQueryContext>
 > => {
   const defaultBuildQuery = (buildQueryFormData: QueryFormData) =>
-    buildQueryContext(buildQueryFormData, (baseQueryObject) => [
+    buildQueryContext(buildQueryFormData, baseQueryObject => [
       {
         ...baseQueryObject,
       },
@@ -380,8 +380,8 @@ export const buildV1ChartDataPayload = async ({
 
 export const exportChart = async ({
   formData,
-  resultFormat = "json",
-  resultType = "full",
+  resultFormat = 'json',
+  resultType = 'full',
   force = false,
   ownState = {},
   filename: requestedFilename,
@@ -389,7 +389,7 @@ export const exportChart = async ({
 }: ExportChartParams): Promise<void> => {
   // Only tabular downloads (csv/xlsx) are gated server-side; never prompt
   // for JSON exports.
-  let downloadReason = "";
+  let downloadReason = '';
   if (
     isDownloadReasonRequired() &&
     DOWNLOAD_REASON_FORMATS.includes(resultFormat)
@@ -400,7 +400,7 @@ export const exportChart = async ({
     }
     downloadReason = reason;
   }
-  const url = withDownloadReason("/api/v1/chart/data", downloadReason);
+  const url = withDownloadReason('/api/v1/chart/data', downloadReason);
   const payload = await buildV1ChartDataPayload({
     formData,
     force,
@@ -417,7 +417,7 @@ export const exportChart = async ({
       url: url ? ensureAppRoot(url) : url,
       payload,
       exportType: resultFormat,
-      exportSource: "chart",
+      exportSource: 'chart',
     });
   } else {
     // Use AJAX blob download instead of form submission to enable error handling.
@@ -429,10 +429,10 @@ export const exportChart = async ({
         ...(requestedFilename ? { filename: requestedFilename } : {}),
       });
 
-      const extension = resultFormat === "xlsx" ? "xlsx" : resultFormat;
+      const extension = resultFormat === 'xlsx' ? 'xlsx' : resultFormat;
       const timestamp = new Date()
         .toISOString()
-        .replace(/[:.]/g, "-")
+        .replace(/[:.]/g, '-')
         .slice(0, -5);
       const fallbackFilename = `chart_export_${timestamp}.${extension}`;
       const filename = getFilenameFromResponse(response, fallbackFilename);
@@ -460,7 +460,7 @@ export const exportChart = async ({
       };
       if (!exportError.status) {
         const enhancedError = new Error(
-          exportError.message || "Export failed",
+          exportError.message || 'Export failed',
         ) as Error & { status: number; originalError: unknown };
         enhancedError.status = 500;
         enhancedError.originalError = error;
@@ -478,7 +478,7 @@ export const exploreChart = (
 ): void => {
   const url = getExploreUrl({
     formData,
-    endpointType: "base",
+    endpointType: 'base',
     allowDomainSharding: false,
     requestParams,
   });
@@ -517,18 +517,18 @@ export const getSimpleSQLExpression = (
   const multiOperatorValues = [...MULTI_OPERATORS].map(
     (op: Operators) => OPERATOR_ENUM_TO_OPERATOR_TYPE[op].operation,
   );
-  const isMulti = multiOperatorValues.indexOf(operator ?? "") >= 0;
+  const isMulti = multiOperatorValues.indexOf(operator ?? '') >= 0;
   const disableInputOperatorValues = DISABLE_INPUT_OPERATORS.map(
     (op: Operators) => OPERATOR_ENUM_TO_OPERATOR_TYPE[op].operation,
   );
   const showComparator =
-    disableInputOperatorValues.indexOf(operator ?? "") === -1;
+    disableInputOperatorValues.indexOf(operator ?? '') === -1;
   // A dataset column carries column_name. Adhoc SQL carries sqlExpression.
   // The filter pill picks its own label and does not use this text.
   let expression: string =
-    typeof subject === "object"
-      ? (subject?.column_name ?? subject?.sqlExpression ?? "")
-      : (subject ?? "");
+    typeof subject === 'object'
+      ? (subject?.column_name ?? subject?.sqlExpression ?? '')
+      : (subject ?? '');
   if (subject && operator) {
     expression += ` ${operator}`;
     const firstValue =
@@ -537,22 +537,22 @@ export const getSimpleSQLExpression = (
     // Pattern operators compare text, so numeric-looking patterns such as
     // '0012' stay quoted.
     const isPatternOperator = [
-      "LIKE",
-      "ILIKE",
-      "NOT LIKE",
-      "NOT ILIKE",
+      'LIKE',
+      'ILIKE',
+      'NOT LIKE',
+      'NOT ILIKE',
     ].includes(operator);
     const isString =
       firstValue !== undefined &&
       (isPatternOperator ||
-        typeof firstValue === "boolean" ||
+        typeof firstValue === 'boolean' ||
         Number.isNaN(Number(firstValue)));
-    const quote = isString ? "'" : "";
-    const [prefix, suffix] = isMulti ? ["(", ")"] : ["", ""];
+    const quote = isString ? "'" : '';
+    const [prefix, suffix] = isMulti ? ['(', ')'] : ['', ''];
     if (comparatorArray.length > 0 && showComparator) {
-      const formattedComparators = comparatorArray.map((val) => {
+      const formattedComparators = comparatorArray.map(val => {
         if (!useDisplayValues) {
-          if (typeof val === "string") {
+          if (typeof val === 'string') {
             // Chart label maps and pivot keys stringify numeric dimensions
             // (Python str(): '2024', '20.0', '1.50', '1e-05', big integers).
             // Keep plain decimal literals bare for strict numeric comparisons.
@@ -562,10 +562,10 @@ export const getSimpleSQLExpression = (
             return `'${val.replace(/'/g, "''")}'`;
           }
           if (val === null) {
-            return "NULL";
+            return 'NULL';
           }
-          if (typeof val === "boolean") {
-            return val ? "TRUE" : "FALSE";
+          if (typeof val === 'boolean') {
+            return val ? 'TRUE' : 'FALSE';
           }
           return String(val);
         }
@@ -573,12 +573,12 @@ export const getSimpleSQLExpression = (
         // Array-literal values (e.g. ['a', 'b']) are shown as-is rather than
         // quoted/escaped as a string, so array-column filters read naturally.
         const asString = String(label);
-        if (asString.startsWith("[") && asString.endsWith("]")) {
+        if (asString.startsWith('[') && asString.endsWith(']')) {
           return asString;
         }
         return `${quote}${isString ? asString.replace(/'/g, "''") : label}${quote}`;
       });
-      expression += ` ${prefix}${formattedComparators.join(", ")}${suffix}`;
+      expression += ` ${prefix}${formattedComparators.join(', ')}${suffix}`;
     }
   }
   return expression;
@@ -587,7 +587,7 @@ export const getSimpleSQLExpression = (
 export function formatSelectOptions<T extends { toString(): string }>(
   options: T[],
 ): [T, string][] {
-  return options.map((opt) => [opt, opt.toString()]);
+  return options.map(opt => [opt, opt.toString()]);
 }
 
 /**
@@ -598,7 +598,7 @@ export function formatSelectOptions<T extends { toString(): string }>(
  */
 export function getInitialTimeRange(
   isNewChart: boolean,
-  dataset: Pick<Dataset, "extra"> | null | undefined,
+  dataset: Pick<Dataset, 'extra'> | null | undefined,
   defaultTimeFilter?: string,
 ): string {
   return (
