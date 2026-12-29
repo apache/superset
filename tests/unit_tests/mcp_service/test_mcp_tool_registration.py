@@ -796,6 +796,8 @@ CANVAS_ONLY_TOOLS = {
     "apply_canvas_draft_ops",
     "commit_canvas_draft",
     "delete_canvas_draft",
+    "list_canvas_versions",
+    "restore_canvas_version",
     "preview_widget",
     "get_canvas_data",
 }

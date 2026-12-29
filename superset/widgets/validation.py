@@ -375,7 +375,7 @@ def check_entity_type(
 ) -> None:
     """
     Raise ``WidgetContentError`` when ``widget_type`` is structural: the widget
-    API saves and changes no widget of such a type. A type that isn't
+    API saves no widget of such a type. A type that isn't
     registered passes here, so that a widget whose extension is gone can still
     be renamed or shared; ``entity_props`` refuses it where props are checked.
     """

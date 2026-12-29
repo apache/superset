@@ -129,17 +129,25 @@ def test_a_role_without_widget_write_may_edit_nothing(
 
 
 @WIDGETS_ON
-def test_the_widget_api_changes_no_widget_of_a_structural_type(
+def test_widgets_whose_props_the_api_refuses_are_left_out(
     make_user: MakeUser, make_widget: MakeWidget, widget_write: Any
 ) -> None:
+    """The widget API takes no props for a structural type, nor for a type no
+    longer registered, so neither widget's content can change there."""
     alice_user, alice = make_user("alice", "Gamma")
     tab = str(make_widget("Tab", editors=[alice], widget_type="tab").uuid)
+    # Its extension is gone, so its type is no longer registered.
+    orphan = str(
+        make_widget(
+            "Orphan", editors=[alice], widget_type="extensions.gone.kpi.kpi"
+        ).uuid
+    )
     tile = str(make_widget("Revenue", editors=[alice]).uuid)
 
     with override_user(alice_user):
-        assert WidgetDAO.editable_widget_ids([tab, tile]) == {tile}
-        # Its editor is still its editor.
-        assert editor_widget_ids([tab, tile]) == {tab, tile}
+        assert WidgetDAO.editable_widget_ids([tab, orphan, tile]) == {tile}
+        # Their editor is still their editor.
+        assert editor_widget_ids([tab, orphan, tile]) == {tab, orphan, tile}
 
 
 @pytest.mark.parametrize(

@@ -35,6 +35,11 @@ from superset.commands.widget.exceptions import (
 )
 from superset.commands.widget.update import UpdateWidgetCommand
 
+# Metric tiles: the widget API refuses new props for a widget of a structural
+# type, such as markdown.
+TILE = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
+SUM_TILE = {"dataBinding": {"datasetId": 1, "metrics": ["sum"]}}
+
 
 def _assert_validate_leaves_state_unchanged(command: BaseCommand) -> None:
     before = copy.deepcopy(command.__dict__)
@@ -48,9 +53,9 @@ def test_create_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
     mocker.patch("superset.commands.widget.create.populate_subjects")
     mocker.patch(
         "superset.commands.widget.utils.entity_props",
-        return_value=({"content": "Hi"}, 1),
+        return_value=(TILE, 1),
     )
-    submitted = {"widget_type": "markdown", "name": "Notes", "props": {"content": "Hi"}}
+    submitted = {"widget_type": "metric-tile", "name": "Notes", "props": TILE}
     command = CreateWidgetCommand(submitted)
 
     _assert_validate_leaves_state_unchanged(command)
@@ -58,12 +63,12 @@ def test_create_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
 
     CreateWidgetCommand.run.__wrapped__(command)
     created = dao.create.call_args.kwargs["attributes"]
-    assert created["props"] == {"content": "Hi"}
+    assert created["props"] == TILE
     assert created["schema_version"] == 1
     assert submitted == {
-        "widget_type": "markdown",
+        "widget_type": "metric-tile",
         "name": "Notes",
-        "props": {"content": "Hi"},
+        "props": TILE,
     }
 
 
@@ -75,7 +80,7 @@ def test_create_validate_leaves_state_unchanged_when_props_are_invalid(
         "superset.commands.widget.utils.entity_props",
         side_effect=WidgetContentError("props", {"/props": ["nope"]}),
     )
-    command = CreateWidgetCommand({"widget_type": "markdown", "props": {}})
+    command = CreateWidgetCommand({"widget_type": "metric-tile", "props": {}})
     before = copy.deepcopy(command.__dict__)
 
     with pytest.raises(WidgetInvalidError):
@@ -85,7 +90,7 @@ def test_create_validate_leaves_state_unchanged_when_props_are_invalid(
 
 
 def test_update_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
-    model = MagicMock(revision=3, widget_type="markdown", props={"content": "Hi"})
+    model = MagicMock(revision=3, widget_type="metric-tile", props=TILE)
     dao = mocker.patch("superset.commands.widget.update.WidgetDAO")
     dao.find_by_id.return_value = model
     dao.update.return_value = model
@@ -100,9 +105,9 @@ def test_update_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
     mocker.patch("superset.commands.widget.update.compute_subjects", side_effect=fill)
     mocker.patch(
         "superset.commands.widget.utils.entity_props",
-        return_value=({"content": "Hello"}, 2),
+        return_value=(SUM_TILE, 2),
     )
-    submitted = {"name": "Renamed", "props": {"content": "Hello"}}
+    submitted = {"name": "Renamed", "props": SUM_TILE}
     command = UpdateWidgetCommand("abc", submitted, expected_revision=3)
 
     _assert_validate_leaves_state_unchanged(command)
@@ -112,10 +117,10 @@ def test_update_validate_does_not_mutate_state(mocker: MockerFixture) -> None:
     UpdateWidgetCommand.run.__wrapped__(command)
     written = dao.update.call_args.args[1]
     assert written["editors"] == [model.id]
-    assert written["props"] == {"content": "Hello"}
+    assert written["props"] == SUM_TILE
     assert written["schema_version"] == 2
     assert written["revision"] == 4
-    assert submitted == {"name": "Renamed", "props": {"content": "Hello"}}
+    assert submitted == {"name": "Renamed", "props": SUM_TILE}
 
 
 def test_update_validate_leaves_state_unchanged_when_missing(

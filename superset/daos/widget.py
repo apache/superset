@@ -22,7 +22,8 @@ from superset.daos.base import BaseDAO
 from superset.widgets.filters import WidgetFilter
 from superset.widgets.flags import widgets_enabled
 from superset.widgets.models import Widget
-from superset.widgets.validation import is_structural
+from superset.widgets.registry import get_widget_types
+from superset.widgets.validation import savable_as_widget
 
 
 def _edited_widgets(widget_ids: Iterable[str]) -> list[Widget]:
@@ -65,15 +66,18 @@ class WidgetDAO(BaseDAO[Widget]):
         Those of the saved widgets ``widget_ids`` (UUIDs) whose content the
         current user may change through the widget API: it is on, the user's
         role has ``can_write`` on ``Widget``, the user is an editor of the
-        widget, and the widget isn't of a structural type, whose props the API
-        doesn't change (it takes only their name, description and sharing).
+        widget, and its type is registered and not structural. The API takes
+        no props for a structural type, nor for one no longer registered,
+        though it still takes their name, description and sharing.
         """
         if not widgets_enabled() or not security_manager.can_access(
             "can_write", "Widget"
         ):
             return set()
+        widget_types = get_widget_types()
         return {
             str(widget.uuid)
             for widget in _edited_widgets(widget_ids)
-            if not is_structural(widget.widget_type)
+            if (registered := widget_types.get(widget.widget_type)) is not None
+            and savable_as_widget(registered)
         }
