@@ -34,6 +34,8 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
+from superset.mcp_service.chart import registry
+
 ChartGoal = Literal[
     "comparison",
     "correlation",
@@ -86,15 +88,24 @@ class ChartGuidance:
         }
 
     def details(self) -> dict[str, Any]:
-        """Return every field as JSON-compatible data."""
+        """Return every field as JSON-compatible data.
+
+        Alternatives that are disabled in this deployment are left out, because
+        a client that follows one gets ``DISABLED_CHART_TYPE``.
+        """
         return {
             **asdict(self),
             "goals": list(self.goals),
-            "alternatives": dict(self.alternatives),
+            "alternatives": {
+                chart_type: reason
+                for chart_type, reason in self.alternatives.items()
+                if registry.is_enabled(chart_type)
+            },
         }
 
 
 #: Steps for choosing a type from data, shared by the listing tool and prompt.
+#: Describe charts in words, not by chart_type, which may be disabled.
 SELECTION_STEPS: tuple[str, ...] = (
     "Write the question as one sentence and match it to a goal. A chart that "
     "answers no question is not worth adding.",
@@ -108,8 +119,8 @@ SELECTION_STEPS: tuple[str, ...] = (
     "shown as parts of a whole. Averages, ratios, percentiles and distinct "
     "counts cannot.",
     "Drop every type whose 'avoid' text matches the data, then prefer position "
-    "and length (xy, bullet) over angle, area and color (pie, treemap_v2, "
-    "heatmap_v2) when readers must compare values precisely.",
+    "and length (bars, points) over angle, area and color (pie slices, treemap "
+    "tiles, heatmap cells) when readers must compare values precisely.",
     "For a dashboard, give each question its own chart. Use a different type "
     "because the question differs, not for variety.",
 )

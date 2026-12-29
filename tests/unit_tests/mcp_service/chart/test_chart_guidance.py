@@ -39,6 +39,9 @@ from superset.mcp_service.chart.guidance import (
     SELECTION_STEPS,
 )
 from superset.mcp_service.chart.registry import get_registry
+from superset.mcp_service.chart.resources.chart_configs import (
+    get_chart_configs_resource,
+)
 from superset.mcp_service.chart.tool.get_chart_type_schema import (
     _CHART_TYPE_ADAPTERS,
     _get_chart_type_schema_impl,
@@ -266,6 +269,42 @@ def test_list_chart_types_hides_disabled_types(monkeypatch: pytest.MonkeyPatch) 
     )
     listed = {entry["chart_type"] for entry in _list_chart_types_impl()["chart_types"]}
     assert listed == set(PLUGINS) - {"pie"}
+
+
+@pytest.mark.asyncio
+async def test_guidance_never_recommends_a_disabled_type(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Following a disabled alternative returns DISABLED_CHART_TYPE."""
+    assert "xy" in _get_chart_type_schema_impl("table")["guidance"]["alternatives"]
+    monkeypatch.setattr(
+        registry_module,
+        "_filter_config",
+        registry_module._PluginFilterConfig(disabled_plugins=frozenset({"xy"})),
+    )
+    enabled = set(PLUGINS) - {"xy"}
+    with patch(
+        "superset.mcp_service.auth.get_user_from_request",
+        return_value=Mock(id=1, username="admin"),
+    ):
+        resource = json.loads(await get_chart_configs_resource())["chart_type_guidance"]
+    assert set(resource) == enabled
+    for chart_type in enabled:
+        expected = {
+            other: reason
+            for other, reason in _guidance(chart_type).alternatives.items()
+            if other != "xy"
+        }
+        tool = _get_chart_type_schema_impl(chart_type)["guidance"]
+        assert tool["alternatives"] == expected
+        assert resource[chart_type]["alternatives"] == expected
+
+
+def test_selection_steps_do_not_name_chart_types() -> None:
+    """The steps are the same everywhere, but any type can be disabled."""
+    words = set(re.findall(r"\w+", " ".join(SELECTION_STEPS)))
+    # "pie" and "table" are also ordinary words.
+    assert not words & (set(PLUGINS) - {"pie", "table"})
 
 
 def test_plugin_without_guidance_is_still_listed_and_described(
