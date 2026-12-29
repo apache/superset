@@ -74,6 +74,10 @@ QUERY_EXECUTED_SCRIPT_KEY = "executed_script"
 # `MUTATE_AFTER_SPLIT` as it was when the script was stored: whether the stored
 # statements are as submitted (True, the replay mutates them) or already mutated.
 QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY = "executed_script_mutate_after_split"
+# The statements as submitted, before `SQL_QUERY_MUTATOR`. The access re-check
+# reads these (plus `executed_sql`) so a statement the mutator adds, such as
+# `SET ROLE`, is not parsed as part of the user's query.
+QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY = "executed_script_submitted"
 
 LRU_CACHE_MAX_SIZE = 256
 

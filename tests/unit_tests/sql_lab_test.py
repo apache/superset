@@ -1052,6 +1052,14 @@ def test_execute_sql_statements_stores_script_the_export_replay_runs(
         mocker.call("executed_script_mutate_after_split", mutate_after_split)
         in query.set_extra_json_key.call_args_list
     )
+    submitted = [
+        call.args[1]
+        for call in query.set_extra_json_key.call_args_list
+        if call.args[0] == "executed_script_submitted"
+    ]
+    assert len(submitted) == 1
+    assert "mutated" not in submitted[0]
+    assert submitted[0].split("\n;\n")[0].startswith("SET @v")
 
 
 def test_execute_sql_statements_raises_when_mutator_strips_all_statements(
