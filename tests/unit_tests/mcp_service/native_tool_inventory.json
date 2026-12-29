@@ -1303,14 +1303,14 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "compact_description_chars": 294,
-      "description_chars": 1245,
+      "compact_description_chars": 243,
+      "description_chars": 1379,
       "entry_bytes": {
-        "structured": 2610,
-        "text_only": 1588
+        "structured": 3059,
+        "text_only": 1724
       },
       "input_schema_bytes": 62,
-      "output_schema_bytes": 1006
+      "output_schema_bytes": 1319
     },
     "list_widgets": {
       "annotations": {

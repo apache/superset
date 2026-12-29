@@ -100,17 +100,16 @@ def list_widget_types() -> ListWidgetTypesResponse:
     then call ``get_widget_control_schema`` for its minimum-viable control schema
     (call it again with ``paths`` to drill into optional/nested branches).
     Returns each type's id, human name, description, the props it can't do
-    without (``requiredProps``), whether it is ``structural`` and whether it
-    is ``savable_as_widget``, and, under ``canvas`` (unset without Canvas), how
-    it nests and filters: containers list ``acceptedChildren`` and, when
-    they lay children out on a grid, its ``gridColumns``; a type that must sit
-    inside another lists ``allowedParents``, filters are ``filter``, widgets
-    that filters narrow are ``filterable``, and ``defaultSize`` is
-    ``[columns, rows]`` in the parent's grid. ``structural`` types (containers,
-    text) live in the canvas, so the widget API can't save one: only types
-    marked ``savable_as_widget`` can be saved as a widget. Adding any other type
-    to a canvas creates a saved widget, except a ``createdElsewhere`` type,
-    whose own tools create it: add an existing one by its widgetId.
+    without (``requiredProps``), ``structural`` and ``savable_as_widget``,
+    and, under ``canvas`` (unset without Canvas), how it nests and filters:
+    containers list ``acceptedChildren`` and, when they lay children out on a
+    grid, its ``gridColumns``; a type that must sit inside another lists
+    ``allowedParents``, filters are ``filter``, widgets that filters narrow are
+    ``filterable``, and ``defaultSize`` is ``[columns, rows]`` in the parent's
+    grid. ``structural`` types (containers, text) live in the canvas and can't
+    be saved as a widget; adding any other type creates a saved widget, except
+    a ``createdElsewhere`` type, whose own tools create it: add an existing one
+    by its widgetId.
     """
     definition_version = canvas_definition_version()
     return ListWidgetTypesResponse.model_validate(
