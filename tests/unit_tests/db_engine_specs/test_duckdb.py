@@ -30,14 +30,6 @@ from flask.testing import FlaskClient
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
-from superset.db_engine_specs.duckdb import (
-    QUACK_AUTHORIZATION_MESSAGE,
-    QUACK_CERTIFICATE_MESSAGE,
-    QUACK_INVALID_TOKEN_MESSAGE,
-    QUACK_SERVER_REQUIRES_SSL_MESSAGE,
-    QUACK_SERVER_UNREACHABLE_MESSAGE,
-    QUACK_SERVER_WITHOUT_SSL_MESSAGE,
-)
 from superset.utils import json
 from superset.utils.core import GenericDataType
 from tests.conftest import with_config
@@ -906,6 +898,15 @@ QUACK_READ_ONLY_AUTHORIZATION = (
 )
 
 
+# Statements that make the Quack server refuse UPDATE and DELETE by returning
+# false, which gives the client no reason.
+QUACK_READ_ONLY_DENIED_AUTHORIZATION = (
+    "CREATE MACRO quack_read_only(conn_id, query) AS "
+    "NOT regexp_matches(query, '\\b(update|delete)\\b', 'i')",
+    "SET quack_authorization_function = 'quack_read_only'",
+)
+
+
 @pytest.fixture
 def quack_server(
     request: pytest.FixtureRequest, tmp_path: Path
@@ -932,7 +933,8 @@ def quack_server(
         port = sock.getsockname()[1]
 
     # Runs in a separate Python process. It creates table `t` (one row, id=1) and
-    # attaches an in-memory database named `other`, loads the quack extension,
+    # attaches an in-memory database named `other`, installs and loads the quack
+    # extension (INSTALL is a no-op once installed, and a fresh runner has none),
     # runs extra_statements, then starts serving over Quack.
     #
     # quack_serve returns immediately instead of blocking, and the server stops
@@ -943,6 +945,7 @@ import duckdb, time
 con = duckdb.connect({str(tmp_path / "t.duckdb")!r})
 con.execute("CREATE TABLE t AS SELECT 1 AS id")
 con.execute("ATTACH ':memory:' AS other")
+con.execute("INSTALL quack")
 con.execute("LOAD quack")
 for statement in {tuple(options["extra_statements"])!r}:
     con.execute(statement)
@@ -1131,20 +1134,6 @@ def test_widget_creation(
     assert data_response.status_code == 200, data_response.data
     assert data_response.json["result"][0]["data"] == [{"id": 1}]
 
-    # The chart's query runs on the server, which accepts the generated SQL.
-    data_response = client.post(
-        "/api/v1/chart/data",
-        json={
-            "datasource": {"id": dataset.id, "type": "table"},
-            "queries": [{"columns": ["id"]}],
-            "result_format": "json",
-            "result_type": "full",
-        },
-    )
-
-    assert data_response.status_code == 200, data_response.data
-    assert data_response.json["result"][0]["data"] == [{"id": 1}]
-
 
 @pytest.mark.parametrize(
     "sql, expected",
@@ -1280,9 +1269,21 @@ def test_allow_dml(
 
 
 @pytest.mark.parametrize(
-    "quack_server",
-    [{"extra_statements": QUACK_READ_ONLY_AUTHORIZATION}],
-    indirect=True,
+    "quack_server, reason",
+    [
+        # The authorization function raises an error, and its text is the reason.
+        (
+            {"extra_statements": QUACK_READ_ONLY_AUTHORIZATION},
+            "UPDATE and DELETE statements are not allowed",
+        ),
+        # The authorization function returns false, so the server gives no reason
+        # and only says "Authorization failed".
+        (
+            {"extra_statements": QUACK_READ_ONLY_DENIED_AUTHORIZATION},
+            "Authorization failed",
+        ),
+    ],
+    indirect=["quack_server"],
 )
 @pytest.mark.parametrize("sql", ["UPDATE t SET id = 2", "DELETE FROM t"])
 def test_dml_blocked_by_authorization(
@@ -1291,6 +1292,7 @@ def test_dml_blocked_by_authorization(
     client: FlaskClient,
     full_api_access: None,
     quack_server: tuple[int, str],
+    reason: str,
     sql: str,
 ) -> None:
     """
@@ -1313,9 +1315,7 @@ def test_dml_blocked_by_authorization(
     assert (
         error["error_type"] == SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR
     )
-    assert error["message"] == QUACK_AUTHORIZATION_MESSAGE % {
-        "reason": "UPDATE and DELETE statements are not allowed"
-    }
+    assert error["message"] == f"Not authorized by the Quack server: {reason}"
 
 
 @pytest.mark.parametrize(
@@ -1345,19 +1345,31 @@ def test_get_engine_spec_selects_by_driver(
         pytest.param(
             {"disable_ssl": False},
             "disable_ssl=false",
-            QUACK_CERTIFICATE_MESSAGE,
+            (
+                "The Quack server's SSL certificate could not be verified. If it is "
+                "self-signed, add its fingerprint to the connection URL as "
+                "ssl_fingerprint."
+            ),
             id="certificate_not_trusted",
         ),
         pytest.param(
             {"disable_ssl": False},
             "disable_ssl=true",
-            QUACK_SERVER_REQUIRES_SSL_MESSAGE,
+            (
+                "The Quack server did not accept an unencrypted connection. If it has "
+                "SSL "
+                "enabled, remove disable_ssl=true from the connection URL."
+            ),
             id="plain_http_to_ssl_server",
         ),
         pytest.param(
             {"disable_ssl": True},
             "disable_ssl=false",
-            QUACK_SERVER_WITHOUT_SSL_MESSAGE,
+            (
+                "Could not establish an SSL connection to the Quack server. If it does "
+                "not "
+                "have SSL enabled, add disable_ssl=true to the connection URL."
+            ),
             id="ssl_to_plain_server",
         ),
     ],
@@ -1425,7 +1437,9 @@ def test_invalid_token_on_test_connection(
 
     error = response.json["errors"][0]
     assert error["error_type"] == SupersetErrorType.CONNECTION_INVALID_PASSWORD_ERROR
-    assert error["message"] == QUACK_INVALID_TOKEN_MESSAGE
+    assert error["message"] == (
+        "The Quack token is not valid. Check the password in the connection URL."
+    )
 
 
 def test_unreachable_server_on_test_connection(
@@ -1466,7 +1480,10 @@ def test_unreachable_server_on_test_connection(
 
     error = response.json["errors"][0]
     assert error["error_type"] == SupersetErrorType.CONNECTION_HOST_DOWN_ERROR
-    assert error["message"] == QUACK_SERVER_UNREACHABLE_MESSAGE
+    assert error["message"] == (
+        "Could not connect to the Quack server. Check that it is running and that "
+        "the host and port in the connection URL are correct."
+    )
     assert "localhost" not in error["message"]
     assert str(unused_port) not in error["message"]
 

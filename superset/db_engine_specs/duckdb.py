@@ -21,7 +21,7 @@ import re
 from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
-from typing import Any, cast, Literal, TYPE_CHECKING, TypedDict
+from typing import Any, TYPE_CHECKING, TypedDict
 
 import sqlalchemy as sa
 from apispec import APISpec
@@ -90,36 +90,14 @@ QUACK_SERVER_UNREACHABLE_REGEX = re.compile(
 QUACK_AUTHENTICATION_REGEX = re.compile("Authentication failed")
 # The Quack server's authorization function refused a statement, for example to
 # block UPDATE and DELETE. The reason is the server's own error text, passed
-# through to the user. The fix is on the server, in its authorization function.
+# through to the user. When the function raises an error, the text after
+# "Authorization callback failed: " is that error. When it returns false or NULL,
+# the server only says "Authorization failed", which becomes the reason. The fix
+# is on the server, in its authorization function.
 QUACK_AUTHORIZATION_REGEX = re.compile(
-    "Authorization callback failed: (?:Invalid Input Error: )?(?P<reason>.+)"
+    "(?:Authorization callback failed: (?:Invalid Input Error: )?"
+    "|(?=Authorization failed))(?P<reason>.+)"
 )
-# Shown for the scenario described above QUACK_CERTIFICATE_REGEX.
-QUACK_CERTIFICATE_MESSAGE = _(
-    "The Quack server's SSL certificate could not be verified. If it is "
-    "self-signed, add its fingerprint to the connection URL as ssl_fingerprint."
-)
-# Shown for the scenario described above QUACK_SERVER_REQUIRES_SSL_REGEX.
-QUACK_SERVER_REQUIRES_SSL_MESSAGE = _(
-    "The Quack server did not accept an unencrypted connection. If it has SSL "
-    "enabled, remove disable_ssl=true from the connection URL."
-)
-# Shown for the scenario described above QUACK_SERVER_WITHOUT_SSL_REGEX.
-QUACK_SERVER_WITHOUT_SSL_MESSAGE = _(
-    "Could not establish an SSL connection to the Quack server. If it does not "
-    "have SSL enabled, add disable_ssl=true to the connection URL."
-)
-# Shown for the scenario described above QUACK_SERVER_UNREACHABLE_REGEX.
-QUACK_SERVER_UNREACHABLE_MESSAGE = _(
-    "Could not connect to the Quack server. Check that it is running and that "
-    "the host and port in the connection URL are correct."
-)
-# Shown for the scenario described above QUACK_AUTHENTICATION_REGEX.
-QUACK_INVALID_TOKEN_MESSAGE = _(
-    "The Quack token is not valid. Check the password in the connection URL."
-)
-# Shown for the scenario described above QUACK_AUTHORIZATION_REGEX.
-QUACK_AUTHORIZATION_MESSAGE = _("Not authorized by the Quack server: %(reason)s")
 DEFAULT_ACCESS_TOKEN_URL = (
     "https://app.motherduck.com/token-request?appName=Superset&close=y"  # noqa: S105
 )
@@ -519,32 +497,53 @@ class QuackEngineSpec(DuckDBEngineSpec):
             {},
         ),
         QUACK_CERTIFICATE_REGEX: (
-            QUACK_CERTIFICATE_MESSAGE,
+            _(
+                "The Quack server's SSL certificate could not be verified. If it is "
+                "self-signed, add its fingerprint to the connection URL as "
+                "ssl_fingerprint."
+            ),  # QUACK_CERTIFICATE_MESSAGE
             SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
             {},
         ),
         QUACK_SERVER_REQUIRES_SSL_REGEX: (
-            QUACK_SERVER_REQUIRES_SSL_MESSAGE,
+            _(
+                "The Quack server did not accept an unencrypted connection. If it has "
+                "SSL "
+                "enabled, remove disable_ssl=true from the connection URL."
+            ),  # QUACK_SERVER_REQUIRES_SSL_MESSAGE
             SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
             {},
         ),
         QUACK_SERVER_WITHOUT_SSL_REGEX: (
-            QUACK_SERVER_WITHOUT_SSL_MESSAGE,
+            _(
+                "Could not establish an SSL connection to the Quack server. If it does "
+                "not "
+                "have SSL enabled, add disable_ssl=true to the connection URL."
+            ),  # QUACK_SERVER_WITHOUT_SSL_MESSAGE
             SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
             {},
         ),
         QUACK_SERVER_UNREACHABLE_REGEX: (
-            QUACK_SERVER_UNREACHABLE_MESSAGE,
+            _(
+                "Could not connect to the Quack server. Check that it is running and "
+                "that "
+                "the host and port in the connection URL are correct."
+            ),  # QUACK_SERVER_UNREACHABLE_MESSAGE
             SupersetErrorType.CONNECTION_HOST_DOWN_ERROR,
             {},
         ),
         QUACK_AUTHENTICATION_REGEX: (
-            QUACK_INVALID_TOKEN_MESSAGE,
+            _(
+                "The Quack token is not valid. Check the password in the connection "
+                "URL."
+            ),  # QUACK_INVALID_TOKEN_MESSAGE
             SupersetErrorType.CONNECTION_INVALID_PASSWORD_ERROR,
             {},
         ),
         QUACK_AUTHORIZATION_REGEX: (
-            QUACK_AUTHORIZATION_MESSAGE,
+            _(
+                "Not authorized by the Quack server: %(reason)s"
+            ),  # QUACK_AUTHORIZATION_MESSAGE
             SupersetErrorType.CONNECTION_DATABASE_PERMISSIONS_ERROR,
             {},
         ),
