@@ -400,6 +400,12 @@ afterEach(() => {
     'get-range-report',
     'put-range-report',
     'put-no-recipients',
+    'put-all-tabs-nested',
+    'put-single-top-level',
+    'put-legacy-all-tabs',
+    'put-partial-anchor',
+    'get-legacy-all-tabs',
+    'get-partial-anchor',
     'put-include-cta',
     'get-report-cta-false',
     'get-report-cta-absent',
@@ -3436,10 +3442,13 @@ const setupAnchorMocks = (
     all_tabs: Record<string, string>;
     tab_tree: { title: string; value: string }[];
   },
+  activeTabs?: string[],
 ) => {
   const payloadWithAnchor = {
     ...generateMockPayload(true),
-    extra: { dashboard: { anchor } },
+    extra: {
+      dashboard: activeTabs ? { anchor, activeTabs } : { anchor },
+    },
   };
 
   const defaultTabs = {
@@ -3670,6 +3679,40 @@ test('stale JSON array anchor is cleared without crash or toast', async () => {
     expect(body.extra.dashboard.anchor).toBeUndefined();
   } finally {
     fetchMock.removeRoute('put-report-1');
+    restoreAnchorMocks();
+  }
+});
+
+test('deleted anchor tab is explained instead of silently cleared', async () => {
+  const staleAnchor = JSON.stringify(['TAB-abc', 'TAB-missing']);
+  setupAnchorMocks({}, staleAnchor, {
+    all_tabs: { 'TAB-abc': 'Tab ABC' },
+    tab_tree: [{ title: 'Tab ABC', value: 'TAB-abc' }],
+  });
+
+  const store = createStore({}, reducerIndex);
+
+  try {
+    render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+      store,
+    });
+
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+
+    await waitFor(
+      () => {
+        const toasts = (store.getState() as Record<string, unknown>)
+          .messageToasts as { text: string }[];
+        expect(
+          toasts.some((toast: { text: string }) =>
+            toast.text.includes('no longer exists'),
+          ),
+        ).toBe(true);
+      },
+      { timeout: 10000 },
+    );
+  } finally {
     restoreAnchorMocks();
   }
 });
@@ -4031,6 +4074,112 @@ test('tabs metadata overwrites seeded filter options', async () => {
   expect(
     within(selectContainer).queryByTitle('Country'),
   ).not.toBeInTheDocument();
+});
+
+// A filter the report still stores after it was deleted from the dashboard.
+// It was the dashboard's only one, so the endpoint sends no filters at all --
+// not an empty ``all``.
+const deletedFilterTabs = {
+  result: {
+    all_tabs: { TAB_1: 'Tab 1' },
+    tab_tree: [{ title: 'Tab 1', value: 'TAB_1' }],
+    native_filters: {},
+  },
+};
+
+test('a filter deleted from the dashboard keeps its saved name in the row', async () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, deletedFilterTabs, { name: tabsEndpoint });
+
+  const props = generateMockedProps(true, true);
+  render(<AlertReportModal {...props} alert={{ ...validAlert, id: 3 }} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+
+  await waitFor(() => {
+    expect(
+      document.querySelector(selectedValueSelector('Country (deleted)')),
+    ).toBeInTheDocument();
+  });
+  // The raw id is what the row showed before, with nothing to explain it.
+  expect(
+    document.querySelector(selectedValueSelector('NATIVE_FILTER-abc123')),
+  ).not.toBeInTheDocument();
+});
+
+test('a filter deleted from the dashboard is explained, naming the filter', async () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, deletedFilterTabs, { name: tabsEndpoint });
+
+  const store = createStore({}, reducerIndex);
+  const props = generateMockedProps(true, true);
+  render(<AlertReportModal {...props} alert={{ ...validAlert, id: 3 }} />, {
+    store,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+
+  await waitFor(() => {
+    const toasts = (store.getState() as Record<string, unknown>)
+      .messageToasts as { text: string }[];
+    expect(
+      toasts.some(
+        toast =>
+          toast.text.includes('Country') &&
+          toast.text.includes('no longer exists'),
+      ),
+    ).toBe(true);
+  });
+});
+
+test('a filter the dashboard still has is not called deleted', async () => {
+  // The options a row is offered are scoped to the selected tab, so a filter
+  // missing from them is not necessarily gone from the dashboard.
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        all_tabs: { TAB_1: 'Tab 1' },
+        tab_tree: [{ title: 'Tab 1', value: 'TAB_1' }],
+        native_filters: {
+          all: [
+            {
+              id: 'NATIVE_FILTER-abc123',
+              name: 'Country',
+              filterType: 'filter_select',
+              targets: [{ column: { name: 'country' }, datasetId: 1 }],
+              adhoc_filters: [],
+            },
+          ],
+          TAB_1: [],
+        },
+      },
+    },
+    { name: tabsEndpoint },
+  );
+
+  const store = createStore({}, reducerIndex);
+  const props = generateMockedProps(true, true);
+  render(<AlertReportModal {...props} alert={{ ...validAlert, id: 3 }} />, {
+    store,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+
+  await waitFor(() => {
+    expect(
+      document.querySelector(selectedValueSelector('Country')),
+    ).toBeInTheDocument();
+  });
+  const toasts = (store.getState() as Record<string, unknown>)
+    .messageToasts as { text: string }[];
+  expect(toasts.some(toast => toast.text.includes('no longer exists'))).toBe(
+    false,
+  );
 });
 
 const semanticViewFilter = {
@@ -6413,4 +6562,376 @@ test('identifies missing editors on the editors select', async () => {
   const editors = screen.getByRole('combobox', { name: 'Editors' });
   expect(editors).toHaveAttribute('aria-invalid', 'true');
   expect(editors).toHaveAttribute('aria-describedby', error.id);
+});
+
+test('clearing a deleted anchor also drops it from activeTabs on save', async () => {
+  // The backend refuses the whole edit with "Invalid tab ids" when a deleted
+  // id is saved back in activeTabs, and the modal has no control for it.
+  const staleAnchor = JSON.stringify(['TAB-abc', 'TAB-missing']);
+  setupAnchorMocks(
+    {},
+    staleAnchor,
+    {
+      all_tabs: { 'TAB-abc': 'Tab ABC' },
+      tab_tree: [{ title: 'Tab ABC', value: 'TAB-abc' }],
+    },
+    ['TAB-abc', 'TAB-missing'],
+  );
+  fetchMock.put(
+    'glob:*/api/v1/report/1',
+    { id: 1, result: {} },
+    { name: 'put-active-tabs' },
+  );
+
+  try {
+    render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+      useRedux: true,
+    });
+
+    await userEvent.click(screen.getByTestId('contents-panel'));
+    await screen.findByText(/test dashboard/i);
+
+    await waitFor(
+      () => {
+        expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+      },
+      { timeout: 10000 },
+    );
+    await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    // Match the PUT by URL, not by route name: an earlier test leaves another
+    // route registered on the same glob, which would answer this call instead.
+    const reportPuts = () =>
+      fetchMock.callHistory
+        .calls()
+        .filter(
+          call =>
+            String(call.options?.method).toUpperCase() === 'PUT' &&
+            call.url.includes('/api/v1/report/1'),
+        );
+
+    await waitFor(() => {
+      expect(reportPuts().length).toBeGreaterThan(0);
+    });
+
+    const calls = reportPuts();
+    const body = JSON.parse(calls[calls.length - 1].options.body as string);
+
+    expect(body.extra.dashboard.activeTabs).not.toContain('TAB-missing');
+  } finally {
+    fetchMock.removeRoute('put-active-tabs');
+    restoreAnchorMocks();
+  }
+});
+
+// --------------- "All Tabs" must cover nested sub-tabs ------------------
+
+const reportPutEndpoint = 'glob:*/api/v1/report/1';
+
+// A dashboard whose first top-level tab holds nested sub-tabs, one of which
+// nests a further level. ``all_tabs`` is flat and complete (the API registers
+// every TAB node); ``tab_tree`` carries the same ids nested under ``children``.
+const nestedTabsResponse = {
+  result: {
+    all_tabs: {
+      TAB_GAMES: 'Games',
+      TAB_TOP_GAMES: 'Top Games',
+      TAB_OTHER_GAMES: 'Other Games',
+      TAB_DEEP: 'Deep',
+      TAB_DEEP_COUNT: 'Deep Count',
+      TAB_SUMMARY: 'Summary',
+    },
+    tab_tree: [
+      {
+        title: 'Games',
+        value: 'TAB_GAMES',
+        children: [
+          { title: 'Top Games', value: 'TAB_TOP_GAMES' },
+          { title: 'Other Games', value: 'TAB_OTHER_GAMES' },
+          {
+            title: 'Deep',
+            value: 'TAB_DEEP',
+            children: [{ title: 'Deep Count', value: 'TAB_DEEP_COUNT' }],
+          },
+        ],
+      },
+      { title: 'Summary', value: 'TAB_SUMMARY' },
+    ],
+    native_filters: {},
+  },
+};
+
+test('"All Tabs" anchors every tab including nested sub-tabs', async () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, nestedTabsResponse, { name: tabsEndpoint });
+  fetchMock.put(
+    reportPutEndpoint,
+    { id: 1, result: {} },
+    { name: 'put-all-tabs-nested' },
+  );
+
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  await waitFor(
+    () =>
+      expect(fetchMock.callHistory.calls(tabsEndpoint).length).toBeGreaterThan(
+        0,
+      ),
+    { timeout: 5000 },
+  );
+  // The picker only renders once the dashboard content type is resolved.
+  await waitFor(() => {
+    expect(screen.getAllByText(/select tab/i)).toHaveLength(1);
+  });
+
+  // Open the tab tree and pick the aggregate option.
+  const treeSelect = document.querySelector('.ant-tree-select') as HTMLElement;
+  expect(treeSelect).toBeInTheDocument();
+  await waitFor(() =>
+    expect(treeSelect).not.toHaveClass('ant-select-disabled'),
+  );
+  fireEvent.mouseDown(treeSelect);
+  await userEvent.click(await screen.findByText('All Tabs'));
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+  });
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+  // Filter the saved request by URL + method rather than by route name:
+  // earlier tests leave their own PUT routes on this URL registered, and
+  // fetch-mock serves whichever was registered first.
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(reportPutEndpoint, { method: 'PUT' }).length,
+    ).toBeGreaterThan(0),
+  );
+
+  const calls = fetchMock.callHistory.calls(reportPutEndpoint, {
+    method: 'PUT',
+  });
+  const body = JSON.parse(calls[calls.length - 1].options.body as string);
+
+  // The backend renders exactly one screenshot per anchor and does not expand
+  // a parent into its sub-tabs, so every nested id has to be in this list or
+  // its content is never delivered. Depth-first: parent before its children.
+  expect(JSON.parse(body.extra.dashboard.anchor)).toEqual([
+    'TAB_GAMES',
+    'TAB_TOP_GAMES',
+    'TAB_OTHER_GAMES',
+    'TAB_DEEP',
+    'TAB_DEEP_COUNT',
+    'TAB_SUMMARY',
+  ]);
+
+  fetchMock.removeRoute('put-all-tabs-nested');
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    { result: { all_tabs: {}, tab_tree: [] } },
+    { name: tabsEndpoint },
+  );
+});
+
+test('"All Tabs" is offered when a single top-level tab holds sub-tabs', async () => {
+  // Counting only top-level tabs hid the option entirely for this shape, even
+  // though the dashboard really has three deliverable tabs.
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    {
+      result: {
+        all_tabs: {
+          TAB_ONLY: 'Only',
+          TAB_FIRST: 'First',
+          TAB_SECOND: 'Second',
+        },
+        tab_tree: [
+          {
+            title: 'Only',
+            value: 'TAB_ONLY',
+            children: [
+              { title: 'First', value: 'TAB_FIRST' },
+              { title: 'Second', value: 'TAB_SECOND' },
+            ],
+          },
+        ],
+        native_filters: {},
+      },
+    },
+    { name: tabsEndpoint },
+  );
+  fetchMock.put(
+    reportPutEndpoint,
+    { id: 1, result: {} },
+    { name: 'put-single-top-level' },
+  );
+
+  render(<AlertReportModal {...generateMockedProps(true, true)} />, {
+    useRedux: true,
+  });
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  await waitFor(() => {
+    expect(screen.getAllByText(/select tab/i)).toHaveLength(1);
+  });
+
+  const treeSelect = document.querySelector('.ant-tree-select') as HTMLElement;
+  await waitFor(() =>
+    expect(treeSelect).not.toHaveClass('ant-select-disabled'),
+  );
+  fireEvent.mouseDown(treeSelect);
+  await userEvent.click(await screen.findByText('All Tabs'));
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled();
+  });
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(reportPutEndpoint, { method: 'PUT' }).length,
+    ).toBeGreaterThan(0),
+  );
+
+  const calls = fetchMock.callHistory.calls(reportPutEndpoint, {
+    method: 'PUT',
+  });
+  const body = JSON.parse(calls[calls.length - 1].options.body as string);
+  expect(JSON.parse(body.extra.dashboard.anchor)).toEqual([
+    'TAB_ONLY',
+    'TAB_FIRST',
+    'TAB_SECOND',
+  ]);
+
+  fetchMock.removeRoute('put-single-top-level');
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    { result: { all_tabs: {}, tab_tree: [] } },
+    { name: tabsEndpoint },
+  );
+});
+
+// A report saved before nested sub-tabs were collected holds the top-level ids
+// alone in its anchor. Reopening it has to land on the expanded list, or the
+// picker shows a raw value and re-saving keeps the nested tabs out.
+// Ids 102/103: 1-9 already carry module-level fixtures, and fetch-mock serves
+// whichever route for a URL was registered first.
+const LEGACY_ALL_TABS_REPORT = 'glob:*/api/v1/report/102';
+const PARTIAL_ANCHOR_REPORT = 'glob:*/api/v1/report/103';
+
+const savedReportResult = (id: number, anchor: string[]) => ({
+  result: {
+    ...generateMockPayload(true),
+    id,
+    type: 'Report',
+    extra: { dashboard: { anchor: JSON.stringify(anchor), nativeFilters: [] } },
+  },
+});
+
+const openSavedReport = async (id: number) => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(tabsEndpoint, nestedTabsResponse, { name: tabsEndpoint });
+
+  render(
+    <AlertReportModal
+      {...generateMockedProps(true, true)}
+      alert={{ ...validAlert, id }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.click(screen.getByTestId('contents-panel'));
+  await screen.findByText(/test dashboard/i);
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(tabsEndpoint).length).toBeGreaterThan(0),
+  );
+};
+
+const saveAndReadAnchor = async (endpoint: string) => {
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /save/i })).toBeEnabled(),
+  );
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls(endpoint, { method: 'PUT' }).length,
+    ).toBeGreaterThan(0),
+  );
+
+  const calls = fetchMock.callHistory.calls(endpoint, { method: 'PUT' });
+  const body = JSON.parse(calls[calls.length - 1].options.body as string);
+  return JSON.parse(body.extra.dashboard.anchor);
+};
+
+const restoreEmptyTabsEndpoint = () => {
+  fetchMock.removeRoute(tabsEndpoint);
+  fetchMock.get(
+    tabsEndpoint,
+    { result: { all_tabs: {}, tab_tree: [] } },
+    { name: tabsEndpoint },
+  );
+};
+
+test('reopening a legacy "All Tabs" report carries it onto the nested tabs', async () => {
+  fetchMock.get(
+    LEGACY_ALL_TABS_REPORT,
+    savedReportResult(102, ['TAB_GAMES', 'TAB_SUMMARY']),
+    { name: 'get-legacy-all-tabs' },
+  );
+  fetchMock.put(
+    LEGACY_ALL_TABS_REPORT,
+    { id: 102, result: {} },
+    { name: 'put-legacy-all-tabs' },
+  );
+
+  await openSavedReport(102);
+
+  // The picker resolves the option again rather than showing a raw value.
+  await waitFor(() =>
+    expect(
+      document.querySelector(selectedValueSelector('All Tabs')),
+    ).toBeInTheDocument(),
+  );
+
+  expect(await saveAndReadAnchor(LEGACY_ALL_TABS_REPORT)).toEqual([
+    'TAB_GAMES',
+    'TAB_TOP_GAMES',
+    'TAB_OTHER_GAMES',
+    'TAB_DEEP',
+    'TAB_DEEP_COUNT',
+    'TAB_SUMMARY',
+  ]);
+
+  fetchMock.removeRoute('get-legacy-all-tabs');
+  fetchMock.removeRoute('put-legacy-all-tabs');
+  restoreEmptyTabsEndpoint();
+});
+
+test('an anchor naming some of the tabs is left as it was saved', async () => {
+  // Only the exact legacy "All Tabs" list is carried over; a deliberate
+  // selection of a few tabs must survive a reopen untouched.
+  fetchMock.get(PARTIAL_ANCHOR_REPORT, savedReportResult(103, ['TAB_GAMES']), {
+    name: 'get-partial-anchor',
+  });
+  fetchMock.put(
+    PARTIAL_ANCHOR_REPORT,
+    { id: 103, result: {} },
+    { name: 'put-partial-anchor' },
+  );
+
+  await openSavedReport(103);
+
+  expect(await saveAndReadAnchor(PARTIAL_ANCHOR_REPORT)).toEqual(['TAB_GAMES']);
+
+  fetchMock.removeRoute('get-partial-anchor');
+  fetchMock.removeRoute('put-partial-anchor');
+  restoreEmptyTabsEndpoint();
 });

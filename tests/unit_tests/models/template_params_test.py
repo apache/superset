@@ -18,11 +18,15 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 import pytest
 
-from superset.jinja_context import RESERVED_TEMPLATE_PARAM_NAMES
+from superset.jinja_context import (
+    BaseTemplateProcessor,
+    RESERVED_TEMPLATE_PARAM_NAMES,
+)
 from superset.models.helpers import (
     json_to_dict,
     template_params_equivalent,
@@ -53,23 +57,35 @@ def test_template_params_equivalent_is_type_sensitive() -> None:
 
 def test_template_params_for_access_check_drops_reserved_names() -> None:
     """
-    Names the template processor consumes structurally are never exposed as
-    Jinja variables at execution, so they are dropped before a define/repoint
-    access check renders the SQL -- keeping the authorized render aligned with
-    execution. User params are kept.
+    Names the template processor takes as its own keyword arguments are never
+    exposed as Jinja variables at execution, so they are dropped before a
+    define/repoint access check renders the SQL -- keeping the authorized
+    render aligned with execution. Every other param is kept, including the
+    names of the processor's positional-only arguments, which execution
+    renders like any other template variable.
     """
+    rendered: dict[str, Any] = {
+        "user_var": 1,
+        "database": "d",
+        "query": "q",
+        "table": "t",
+        "self": "s",
+    }
     params: dict[str, Any] = dict.fromkeys(RESERVED_TEMPLATE_PARAM_NAMES, "x")
-    params["user_var"] = 1
-    assert template_params_for_access_check(params) == {"user_var": 1}
-    # The reserved set matches BaseTemplateProcessor's structural arguments.
-    assert {
-        "database",
-        "query",
-        "table",
-        "extra_cache_keys",
-        "removed_filters",
-        "applied_filters",
-    } <= RESERVED_TEMPLATE_PARAM_NAMES
+    params.update(rendered)
+    assert template_params_for_access_check(params) == rendered
+    # The reserved set is exactly BaseTemplateProcessor's own keyword arguments:
+    # the named parameters of its constructor that can be passed by keyword.
+    signature = inspect.signature(BaseTemplateProcessor.__init__)
+    assert RESERVED_TEMPLATE_PARAM_NAMES == {
+        name
+        for name, parameter in signature.parameters.items()
+        if parameter.kind
+        in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        )
+    }
 
 
 @pytest.mark.parametrize(

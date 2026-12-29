@@ -247,7 +247,6 @@ test('should handle server-side pagination', async () => {
   };
   render(<TableView {...serverPaginationProps} />);
 
-  // Click next page
   await userEvent.click(screen.getByRole('button', { name: 'Next Page' }));
 
   await waitFor(() => {
@@ -266,7 +265,6 @@ test('should handle server-side sorting', async () => {
   };
   render(<TableView {...serverPaginationProps} />);
 
-  // Click on sortable column
   await userEvent.click(screen.getAllByTestId('sort-header')[0]);
 
   await waitFor(() => {

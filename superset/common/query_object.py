@@ -23,7 +23,6 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pprint import pformat
 from typing import Any, cast, NamedTuple, TYPE_CHECKING
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app
 from flask_babel import gettext as _
@@ -57,6 +56,7 @@ from superset.utils.core import (
     is_adhoc_metric,
     QueryObjectFilterClause,
 )
+from superset.utils.dates import get_zone
 from superset.utils.hashing import hash_from_dict
 from superset.utils.json import json_int_dttm_ser
 
@@ -220,6 +220,13 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         self.group_others_when_limit_reached = group_others_when_limit_reached
         self.grouping_sets = grouping_sets or []
         self.time_range = time_range
+        # TEMPORAL_RANGE filters whose range the query context factory moved
+        # into ``time_range`` (see ``QueryContextFactory._apply_granularity``).
+        # Not part of the query; kept so request-dependent Jinja macros see the
+        # request as it was sent. ``cache_key`` keys whether the list is empty,
+        # only when a template could read the request. Code that reassigns
+        # ``time_range`` must clear the list, since it describes the old range.
+        self.folded_time_range_filters: list[QueryObjectFilterClause] = []
         self.time_shift = time_shift
         self.from_dttm = kwargs.get("from_dttm")
         self.to_dttm = kwargs.get("to_dttm")
@@ -619,9 +626,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             if clause and self.datasource:
                 try:
                     database = self.datasource.database
-                    processor = get_template_processor(
-                        database=database, table=self.datasource
-                    )
+                    processor = get_template_processor(database, self.datasource)
                     try:
                         clause = processor.process_template(clause, force=True)
                     except TemplateError as ex:
@@ -766,7 +771,7 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
                     normalized_filter.append({**flt, "val": sorted(val, key=sort_key)})
                     continue
             normalized_filter.append(flt)
-        if reordered and not self._filter_value_order_may_matter():
+        if reordered and not self._template_may_read_request():
             cache_dict["filter"] = normalized_filter
 
         # Force refresh and timeout control cache reads and retention, not the
@@ -785,6 +790,14 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             cache_dict["result_type"] = self.result_type
         if self.time_range:
             cache_dict["time_range"] = self.time_range
+        # A range the factory folded out of a TEMPORAL_RANGE filter is keyed
+        # as ``time_range`` above, like an explicit one, but the request did not
+        # send it as ``time_range``: ``get_time_filter()`` renders "No filter"
+        # for this query and the range for an explicit one. Key the two apart
+        # when a template could tell, and only then, so other keys stay as
+        # they were.
+        if self.folded_time_range_filters and self._template_may_read_request():
+            cache_dict["time_range_from_filter"] = True
         if self.post_processing:
             # Exclude contribution_totals from post_processing as it's computed at
             # runtime and varies per request, which would cause cache key mismatches
@@ -851,15 +864,19 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             )
         return cache_key
 
-    def _filter_value_order_may_matter(self) -> bool:
+    def _template_may_read_request(self) -> bool:
         """
-        Whether a template could read the order of the filter values. True
-        unless the datasource can rule it out, and always True with a
-        chart-backed annotation layer: its source chart runs inside this
-        request, where ``filter_values()`` reads this request's form data, and
-        its records are cached on this entry. Also True with time offsets: the
-        comparison queries can render expressions this query does not, and
-        their rows are cached on this entry too.
+        Whether a template rendered for this cache entry could read the
+        request's form data (``filter_values()``, ``get_time_filter()``, ...),
+        and so see what this query object's own fields do not, such as the
+        order of filter values. True unless the datasource can rule it out
+        (``filter_value_order_may_matter``: templating off, or no Jinja in its
+        templatable statements), and always True with a chart-backed annotation
+        layer: its source chart runs inside this request, where those macros
+        read this request's form data, and its records are cached on this
+        entry. Also True with time offsets: the comparison queries can render
+        expressions this query does not, and their rows are cached on this
+        entry too.
         """
         if self.time_offsets or any(
             layer.get("sourceType") in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
@@ -873,8 +890,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             return bool(may_matter(self.to_dict()))
         except Exception:  # pylint: disable=broad-except
             logger.debug(
-                "Could not check whether filter value order matters; "
-                "keeping it in the cache key",
+                "Could not check whether a template reads the request; "
+                "keying on the request as sent",
                 exc_info=True,
             )
             return True
@@ -1020,11 +1037,8 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             return bound.replace(tzinfo=None)
         get_timezone = getattr(self.datasource, "get_dataset_timezone", None)
         dataset_timezone = get_timezone() if callable(get_timezone) else None
-        if isinstance(dataset_timezone, str) and dataset_timezone:
-            try:
-                return bound.astimezone(ZoneInfo(dataset_timezone)).replace(tzinfo=None)
-            except ZoneInfoNotFoundError:
-                pass
+        if (zone := get_zone(dataset_timezone)) is not None:
+            return bound.astimezone(zone).replace(tzinfo=None)
         # normalize_dttm_col applies the legacy display offset after reading
         # UTC timestamps. Padding must use that same frame, exactly once.
         offset = getattr(self.datasource, "offset", 0) or 0

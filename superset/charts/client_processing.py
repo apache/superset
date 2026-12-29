@@ -678,8 +678,10 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     # totals below so each total divides by its own rollup, as the chart does.
     if not percent_mode:
         if aggfunc.endswith(" as Fraction of Total"):
+            # The grand total is a single number, so there are no per-column
+            # dtypes to cast to; dividing already gives fractions
             total = df.sum().sum()
-            df = df.astype(total.dtypes) / total
+            df = df / total
         elif aggfunc.endswith(" as Fraction of Columns"):
             total = df.sum(axis=axis["rows"])
             df = df.astype(total.dtypes).div(total, axis=axis["columns"])
@@ -1282,31 +1284,16 @@ def get_datasource_currency_formats(
     ``currency`` property in ``hydrateExplore.ts``. Report processing receives
     the raw datasource payload, so it performs the same derivation here.
     """
+    from superset.utils.excel_display import metric_currency_formats
+
     if not datasource:
         return {}, {}
 
     datasource_data = _get_datasource_data(datasource)
-    stored_currency_formats = datasource_data.get("currency_formats")
-    currency_formats: dict[str, dict[str, Any]] = (
-        {
-            metric: currency
-            for metric, currency in stored_currency_formats.items()
-            if isinstance(metric, str) and isinstance(currency, dict)
-        }
-        if isinstance(stored_currency_formats, dict)
-        else {}
+    return (
+        metric_currency_formats(datasource_data),
+        datasource_data.get("verbose_map") or {},
     )
-    currency_formats.update(
-        {
-            metric["metric_name"]: metric["currency"]
-            for metric in datasource_data.get("metrics") or []
-            if isinstance(metric, dict)
-            and isinstance(metric.get("metric_name"), str)
-            and isinstance(metric.get("currency"), dict)
-            and metric["currency"].get("symbol")
-        }
-    )
-    return currency_formats, datasource_data.get("verbose_map") or {}
 
 
 def get_datasource_currency_column(
@@ -1490,7 +1477,16 @@ def pivot_table_v2(
         """
         return verbose_map.get(raw_name, raw_name) if verbose_map else raw_name
 
-    metrics = [frame_label(name) for name in get_metric_names(form_data["metrics"])]
+    requested_metrics = form_data.get("metrics")
+    # No metrics key and ``null`` always crash below, as does an empty list
+    # once rows are grouped. An empty list with no row grouping still renders
+    # (an empty pivot), so it is left alone.
+    if requested_metrics is None or (
+        not requested_metrics and form_data.get("groupbyRows")
+    ):
+        raise QueryObjectValidationError(__("A pivot table needs at least one metric"))
+
+    metrics = [frame_label(name) for name in get_metric_names(requested_metrics)]
     # A non-additive metric makes the chart query every rollup level at once:
     # the leaf rows describe the table, the rest are its database-computed
     # totals.
@@ -1524,9 +1520,7 @@ def pivot_table_v2(
         "show_values_as": percent_mode,
         "metric_rollup_reducers": {
             frame_label(name): reducer
-            for name, reducer in get_metric_rollup_reducers(
-                form_data["metrics"]
-            ).items()
+            for name, reducer in get_metric_rollup_reducers(requested_metrics).items()
         },
         # The GROUPING() markers keep the raw labels (``verbose_map`` never
         # renames them), so key each level by the frame names its rows use.

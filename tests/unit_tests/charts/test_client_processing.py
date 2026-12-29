@@ -280,6 +280,43 @@ def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() 
         apply_client_processing(result, form_data)
 
 
+@pytest.mark.parametrize(
+    "form_data_metrics",
+    [
+        pytest.param({}, id="missing"),
+        pytest.param({"metrics": []}, id="empty"),
+        pytest.param({"metrics": None}, id="null"),
+    ],
+)
+def test_apply_client_processing_pivot_without_metrics_is_a_bad_request(
+    form_data_metrics: dict[str, Any],
+) -> None:
+    """A pivot request with no metrics is a bad request, not a KeyError or
+    TypeError (which the chart data API answers with a 500)."""
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.JSON,
+                "data": [{"region": "east", "sales": 1}],
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": [],
+        **form_data_metrics,
+    }
+    with pytest.raises(QueryObjectValidationError, match="at least one metric"):
+        apply_client_processing(result, form_data)
+
+
+def test_pivot_table_v2_empty_metrics_without_rows_still_renders() -> None:
+    """An empty metrics list with no row grouping renders today; keep it."""
+    df = pd.DataFrame({"region": ["east", "west"], "sales": [1, 2]})
+    pivot_table_v2(df, {"metrics": []})
+
+
 def test_apply_client_processing_pivot_stale_column_label_is_a_bad_request() -> None:
     """A stale ``groupbyColumns`` label absent from the query result is a bad
     request rather than a silently wrong pivot."""
@@ -7934,3 +7971,37 @@ def test_apply_client_processing_builds_datasource_data_once(viz_type: str) -> N
     # Outside apply_client_processing nothing is memoized.
     table(pd.DataFrame({"Sales": [1.0]}), form_data, datasource)
     assert data.call_count > 2
+
+
+@pytest.mark.parametrize(
+    "aggregate_function", ["Sum as Fraction of Total", "Count as Fraction of Total"]
+)
+def test_pivot_table_v2_fraction_of_total_without_show_values_as(
+    aggregate_function: str,
+) -> None:
+    """
+    A chart saved with a pre-SIP-216 "... as Fraction of Total" aggregate
+    function and no ``showValuesAs`` divides every cell by the grand total,
+    which is a single number rather than a Series.
+    """
+    df = pd.DataFrame(
+        {
+            "nation": ["US", "US", "UK"],
+            "gender": ["boy", "girl", "boy"],
+            "SUM(num)": [1, 3, 4],
+        }
+    )
+
+    result = pivot_table_v2(
+        df,
+        {
+            "groupbyRows": ["nation"],
+            "groupbyColumns": ["gender"],
+            "metrics": ["SUM(num)"],
+            "aggregateFunction": aggregate_function,
+        },
+    )
+
+    assert result.loc[("US",), ("SUM(num)", "boy")] == (
+        "0.125" if aggregate_function.startswith("Sum") else "0.3333"
+    )

@@ -21,11 +21,11 @@ from __future__ import annotations
 import copy
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial, wraps
-from typing import Any, Callable, cast, Collection, TYPE_CHECKING, TypedDict, Union
+from typing import Any, cast, TYPE_CHECKING, TypedDict, Union
 
 from flask import current_app, g, has_request_context, request
 from flask_babel import gettext as _
@@ -65,6 +65,8 @@ from superset.utils.core import (
     get_user_id,
     get_username,
     merge_extra_filters,
+    NO_VALUE_OPERATORS,
+    PRESERVED_NO_VALUE_OPERATORS,
 )
 from superset.utils.dates import normalize_time_bound
 
@@ -75,36 +77,6 @@ if TYPE_CHECKING:
     from superset.security.guest_token import GuestToken
 
 logger = logging.getLogger(__name__)
-
-# No-value operators other than IS NULL / IS NOT NULL, in both spellings
-# the adhoc ("IS TRUE") and native ("IS_TRUE") filter formats use.
-# ``get_filters`` returns them so templates can inspect and remove them,
-# but ``filter_values`` has no value to return for them, so it leaves
-# them in place for the outer query instead of removing them.
-PRESERVED_NO_VALUE_OPERATORS = frozenset(
-    {
-        FilterOperator.IS_TRUE,
-        FilterOperator.IS_FALSE,
-        FilterOperator.IS_EMPTY,
-        FilterOperator.IS_NOT_EMPTY,
-        "IS_TRUE",
-        "IS_FALSE",
-        "LATEST PARTITION",
-        "LATEST_PARTITION",
-    }
-)
-
-# Every operator that carries no comparator value. IS NULL / IS NOT NULL
-# have always been returned by ``get_filters``, so ``filter_values``
-# removing them is established behaviour and is kept as is.
-NO_VALUE_OPERATORS = PRESERVED_NO_VALUE_OPERATORS | frozenset(
-    {
-        FilterOperator.IS_NULL,
-        FilterOperator.IS_NOT_NULL,
-        "IS_NULL",
-        "IS_NOT_NULL",
-    }
-)
 
 
 class UndefinedTemplateFunctionException(SupersetTemplateException):
@@ -1245,16 +1217,16 @@ def _discovery_value(value: Any) -> Any:
     return _OpaqueValue()
 
 
-# Names taken by ``BaseTemplateProcessor.__init__`` as structural arguments
-# rather than passed through ``set_context``, so they are never exposed as
-# Jinja variables in the render context. A define/repoint access check renders
-# the SQL with the submitted ``template_params``; dropping these first keeps
-# that render matching execution (see ``template_params_for_access_check``).
+# Keyword arguments ``BaseTemplateProcessor.__init__`` takes for itself rather
+# than passing through ``set_context``, so a template param with one of these
+# names is never exposed as a Jinja variable in the render context. A
+# define/repoint access check renders the SQL with the submitted
+# ``template_params``; dropping these first keeps that render matching execution
+# (see ``template_params_for_access_check``). ``database``, ``query`` and
+# ``table`` are positional-only there, so params with those names are ordinary
+# template variables and are not listed.
 RESERVED_TEMPLATE_PARAM_NAMES: frozenset[str] = frozenset(
     {
-        "database",
-        "query",
-        "table",
         "extra_cache_keys",
         "removed_filters",
         "applied_filters",
@@ -1275,6 +1247,7 @@ class BaseTemplateProcessor:
         database: "Database",
         query: "Query" | None = None,
         table: "SqlaTable" | None = None,
+        /,
         extra_cache_keys: list[Any] | None = None,
         removed_filters: list[str] | None = None,
         applied_filters: list[str] | None = None,
@@ -1305,7 +1278,7 @@ class BaseTemplateProcessor:
         self.env.filters["where_in"] = WhereInMacro(database.get_dialect())
         self.env.filters["to_datetime"] = to_datetime
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         self._context.update(kwargs)
         self._context.update(context_addons())
 
@@ -1559,7 +1532,7 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
         }
     )
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         super().set_context(**kwargs)
         extra_cache = ExtraCache(
             extra_cache_keys=self._extra_cache_keys,
@@ -1666,7 +1639,7 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
 
     engine = "presto"
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         super().set_context(**kwargs)
         self._context[self.engine] = {
             "first_latest_partition": partial(safe_proxy, self.first_latest_partition),
@@ -1811,15 +1784,31 @@ def get_template_processor(
     database: "Database",
     table: "SqlaTable" | None = None,
     query: "Query" | None = None,
+    /,
     **kwargs: Any,
 ) -> BaseTemplateProcessor:
+    """
+    Build the template processor for a database.
+
+    ``database``, ``table`` and ``query`` are positional-only, so a keyword
+    argument with one of those names is a template variable (a dataset's
+    template params can be named ``database`` or ``table``, for example). The
+    exceptions are the names in ``RESERVED_TEMPLATE_PARAM_NAMES``, which the
+    processor takes as its own keyword arguments. A template variable named
+    after a built-in macro (such as ``url_param`` or ``filter_values``), a
+    ``JINJA_CONTEXT_ADDONS`` entry, or the engine's namespace on Presto, Hive,
+    Spark and Trino (Spark also sets ``hive``, Trino also sets ``presto``) is
+    hidden by that macro. The processor class is called as
+    ``template_processor(database, query, table, **kwargs)``; note that
+    ``query`` comes before ``table`` there, unlike in this function.
+    """
     if feature_flag_manager.is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
         template_processor = get_template_processors().get(
             database.backend, JinjaTemplateProcessor
         )
     else:
         template_processor = NoOpTemplateProcessor
-    return template_processor(database=database, table=table, query=query, **kwargs)
+    return template_processor(database, query, table, **kwargs)
 
 
 def i18n_macro(default_text: str) -> str:

@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { t } from '@apache-superset/core/translation';
 import {
   AdhocColumn,
   BuildQuery,
@@ -27,6 +28,7 @@ import {
   QueryObject,
   buildQueryContext,
   ensureIsArray,
+  getColumnLabel,
   getMetricLabel,
   isPhysicalColumn,
   removeDuplicates,
@@ -36,7 +38,7 @@ import {
 import {
   getTotalsMetrics,
   omitDormantTimeGrain,
-  isTimeComparison,
+  isTimeComparisonWithPercentMetrics,
   timeCompareOperator,
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
@@ -66,7 +68,9 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
 ) => {
   const {
     percent_metrics: percentMetrics,
-    order_desc: orderDesc = false,
+    // A missing direction takes the control's default, descending, as the
+    // server does. A saved null stays falsy and sorts ascending.
+    order_desc: orderDesc = true,
     extra_form_data,
   } = formData;
   const queryMode = getQueryMode(formData);
@@ -109,21 +113,24 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       (shift: string) => shift === 'custom' || shift === 'inherit',
     );
 
+    // Percent metrics are compared too, so a chart with only percent metrics
+    // still requests the time offsets. They join `metrics` only further down,
+    // in aggregate mode, so they're added here for the check.
+    const isComparing = isTimeComparisonWithPercentMetrics(
+      formData,
+      baseQueryObject,
+      queryMode === QueryMode.Aggregate ? percentMetrics : undefined,
+    );
+
     let timeOffsets: string[] = [];
 
     // Shifts for non-custom or non inherit time comparison
-    if (
-      isTimeComparison(formData, baseQueryObject) &&
-      !isEmpty(nonCustomNorInheritShifts)
-    ) {
+    if (isComparing && !isEmpty(nonCustomNorInheritShifts)) {
       timeOffsets = nonCustomNorInheritShifts;
     }
 
     // Shifts for custom or inherit time comparison
-    if (
-      isTimeComparison(formData, baseQueryObject) &&
-      !isEmpty(customOrInheritShifts)
-    ) {
+    if (isComparing && !isEmpty(customOrInheritShifts)) {
       if (customOrInheritShifts.includes('custom')) {
         timeOffsets = timeOffsets.concat([formData.start_date_offset]);
       }
@@ -153,10 +160,7 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       }
       // add postprocessing for percent metrics only when in aggregation mode
       if (percentMetrics && percentMetrics.length > 0) {
-        const percentMetricsLabelsWithTimeComparison = isTimeComparison(
-          formData,
-          baseQueryObject,
-        )
+        const percentMetricsLabelsWithTimeComparison = isComparing
           ? addComparisonPercentMetrics(
               percentMetrics.map(getMetricLabel),
               timeOffsets,
@@ -181,7 +185,9 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
         postProcessing.push(contributionPostProcessing);
       }
 
-      // Add the operator for the time comparison if some is selected
+      // Add the operator for the time comparison if some is selected. It
+      // compares the regular metrics only; the table compares percent metrics
+      // itself, from the `%metric__offset` columns built above.
       if (!isEmpty(timeOffsets)) {
         postProcessing.push(timeCompareOperator(formData, baseQueryObject));
       }
@@ -266,9 +272,37 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
 
     // getting sort by in case of server pagination from own state
     let sortByFromOwnState: QueryFormOrderBy[] | undefined;
-    if (Array.isArray(ownState?.sortBy) && ownState?.sortBy.length > 0) {
-      const sortByItem = ownState?.sortBy[0];
-      sortByFromOwnState = [[sortByItem?.key, !sortByItem?.desc]];
+    // Saved state can hold a malformed first entry, so read it defensively.
+    const { key, desc } = ensureIsArray(ownState?.sortBy)[0] ?? {};
+    if (typeof key === 'string') {
+      const metricLabels = ensureIsArray(metrics).map(getMetricLabel);
+      // A percent metric `%metric` sorts by `metric`: the same order while the
+      // metric's total is positive, which covers the usual case.
+      const findMetric = (metricKey: string) =>
+        metricLabels.find(metric => metric === metricKey) ??
+        metricLabels.find(metric => `%${metric}` === metricKey);
+      // With time comparison the table shows "Main <metric>" next to the
+      // "#", "△" and "%" comparison columns. "Main" is the metric itself, so it
+      // can sort on the server. The comparison columns are computed after the
+      // query runs, so the table doesn't offer sorting on them.
+      const mainPrefix = [`${t('Main')} `, 'Main '].find(prefix =>
+        key.startsWith(prefix),
+      );
+      const label =
+        [
+          ...columns,
+          ...ensureIsArray(formData.extra_form_data?.interactive_groupby),
+        ]
+          .map(getColumnLabel)
+          .find(column => column === key) ??
+        findMetric(key) ??
+        (isComparing && mainPrefix
+          ? findMetric(key.slice(mainPrefix.length))
+          : undefined);
+      // the chart may no longer have the column
+      if (label) {
+        sortByFromOwnState = [[label, !desc]];
+      }
     }
 
     const requestedOrderby =
@@ -329,6 +363,11 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
       updateTableOwnState(options?.hooks?.setDataMask, modifiedOwnState);
     }
 
+    // Because we use same buildQuery for all table on the page we need split them by id
+    options?.hooks?.setCachedChanges({
+      [formData.slice_id]: queryObject.filters,
+    });
+
     if (formData.server_pagination) {
       // Add search filter if search text exists
       if (ownState.searchText && ownState?.searchColumn) {
@@ -345,11 +384,6 @@ export const buildQuery: BuildQuery<TableChartFormData> = (
         };
       }
     }
-
-    // Because we use same buildQuery for all table on the page we need split them by id
-    options?.hooks?.setCachedChanges({
-      [formData.slice_id]: queryObject.filters,
-    });
 
     const extraQueries: QueryObject[] = [];
 
