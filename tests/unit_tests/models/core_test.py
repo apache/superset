@@ -3646,6 +3646,7 @@ def test_get_raw_connection_survives_a_lost_refresh_race(
     non-blocking refresh lock. The losers must pick up the committed token rather
     than failing with an opaque lock error.
     """
+    mocker.patch("superset.utils.oauth2._synchronize_oauth2_token")
     mocker.patch("time.sleep")  # avoid backoff delays in tests
     engine = mocker.MagicMock()
     connection = mocker.MagicMock()

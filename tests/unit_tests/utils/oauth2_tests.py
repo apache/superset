@@ -94,6 +94,7 @@ def test_get_oauth2_access_token_base_refresh(mocker: MockerFixture) -> None:
     """
     Test `get_oauth2_access_token` when the token needs to be refreshed.
     """
+    mocker.patch("superset.utils.oauth2._synchronize_oauth2_token")
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
     db_engine_spec = mocker.MagicMock()
@@ -313,6 +314,7 @@ def test_execute_with_oauth2_retry_forces_refresh_once(
     database.db_engine_spec.needs_oauth2.return_value = True
     database.get_oauth2_config.return_value = DUMMY_OAUTH2_CONFIG
     mocker.patch("superset.utils.oauth2.g").user.id = 2
+    synchronize = mocker.patch("superset.utils.oauth2._synchronize_oauth2_token")
     db = mocker.patch("superset.utils.oauth2.db")
     token = mocker.MagicMock(access_token="stale-token")  # noqa: S106
     db.session.query().filter_by().one_or_none.return_value = token
@@ -331,7 +333,7 @@ def test_execute_with_oauth2_retry_forces_refresh_once(
         force=True,
         rejected_access_token="stale-token",  # noqa: S106
     )
-    db.session.expire.assert_called_once_with(token)
+    synchronize.assert_called_once_with(token)
 
 
 @pytest.mark.parametrize("retry_fails", [False, True])
@@ -385,7 +387,7 @@ def test_execute_with_oauth2_retry_guards_both_attempts(
     assert is_oauth2_retry_active() is outer_active
 
 
-def test_execute_with_oauth2_retry_expires_token_from_ambient_session(
+def test_execute_with_oauth2_retry_updates_token_from_ambient_session(
     mocker: MockerFixture,
 ) -> None:
     """The retry observes a forced refresh committed by an isolated session."""
@@ -1223,6 +1225,7 @@ def test_execute_with_oauth2_retry_survives_lock_contention(
     Without contention tolerance the lock failure is not an OAuth2 error, so it
     escapes as an opaque `AcquireDistributedLockFailedException` and the chart fails.
     """
+    mocker.patch("superset.utils.oauth2._synchronize_oauth2_token")
     mocker.patch("time.sleep")  # avoid backoff delays in tests
     operation = mocker.Mock(side_effect=[RuntimeError("stale OAuth token"), "result"])
     database = mocker.MagicMock()

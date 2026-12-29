@@ -73,8 +73,8 @@ rejects the refresh before contacting the provider. This avoids consuming a
 rotating refresh token that cannot be saved independently of the pending metadata
 write. Superset does not commit that unrelated work to make room for the token.
 Refresh the token outside the metadata write transaction before retrying the
-operation. Dataset refresh defers its partition-mapping cleanup writes until
-after source metadata access, so pending changes do not trigger this limitation.
+operation. Dataset refresh runs after the preceding dataset update commits;
+its partition-mapping cleanup retains its normal flush behavior.
 This limitation does not apply to a token that is still valid.
 
 ## Configuring a client

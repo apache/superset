@@ -21,7 +21,7 @@ from typing import Optional
 from flask import current_app
 from flask_appbuilder.models.sqla import Model
 
-from superset import db, security_manager
+from superset import security_manager
 from superset.commands.base import BaseCommand
 from superset.commands.dataset.exceptions import (
     DatasetForbiddenError,
@@ -57,9 +57,7 @@ class RefreshDatasetCommand(BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=DatasetRefreshFailedError))
     def run(self) -> Model:
-        # Validation reads must not flush pending writes before OAuth2 refresh.
-        with db.session.no_autoflush:
-            self.validate()
+        self.validate()
         assert self._model
         # Before the metadata lands as well as after, the way `DatasetDAO.update`
         # does it -- and for the reason spelled out on
@@ -75,8 +73,7 @@ class RefreshDatasetCommand(BaseCommand):
         # which nobody asked to activate, went live and started adding its own
         # predicate to every filter, while the previously mapped column's real
         # transform was the one erased.
-        with db.session.no_autoflush:
-            DatasetDAO.clear_unmapped_partition_transforms(self._model, flush=False)
+        DatasetDAO.clear_unmapped_partition_transforms(self._model)
         try:
             self._model.fetch_metadata()
             self.metadata_refreshed = True

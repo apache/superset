@@ -32,9 +32,8 @@ import jwt
 import requests
 from flask import current_app as app, g, url_for
 from marshmallow import EXCLUDE, fields, post_load, Schema, validate
-from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import SingletonThreadPool, StaticPool
+from sqlalchemy.orm.attributes import set_committed_value
 from werkzeug.routing import BuildError
 
 from superset import db
@@ -46,10 +45,11 @@ from superset.exceptions import (
     OAuth2TokenRefreshError,
 )
 from superset.superset_typing import OAuth2ClientConfig, OAuth2State
+from superset.utils.metadata import has_sqlite_transaction, independent_metadata_engine
 
 if TYPE_CHECKING:
     from superset.db_engine_specs.base import BaseEngineSpec
-    from superset.models.core import Database
+    from superset.models.core import Database, DatabaseUserOAuth2Tokens
 
 JWT_EXPIRATION = timedelta(minutes=5)
 
@@ -141,9 +141,8 @@ def get_oauth2_access_token(
         access_token = refresh_oauth2_token(
             config, database_id, user_id, db_engine_spec
         )
-        # The refreshed token was committed through an isolated session; expire the
-        # copy held by the request's session so later reads in this request see it.
-        db.session.expire(token)
+        if access_token is not None:
+            _synchronize_oauth2_token(token)
         return access_token
 
     # since the access token is expired and there's no refresh token, delete the entry
@@ -155,27 +154,32 @@ def get_oauth2_access_token(
 @contextmanager
 def _oauth2_token_session() -> Iterator[Session]:
     """Isolate token work without depending on spare request-pool capacity."""
-    bind = db.session.get_bind()
-    engine = bind.engine if isinstance(bind, Connection) else bind
-    isolated_engine: Engine | None = None
-    if engine.dialect.name != "sqlite" or not isinstance(
-        engine.pool, (SingletonThreadPool, StaticPool)
-    ):
-        # Preserve the configured connection creator and pool connect hooks.
-        # Do not replace or dispose the pool serving the caller's transaction.
-        isolated_engine = Engine(
-            engine.pool.recreate(),
-            engine.dialect,
-            engine.url,
-            execution_options=engine.get_execution_options(),
+    with independent_metadata_engine(db.session.get_bind()) as engine:
+        token_session = Session(bind=engine)
+        try:
+            yield token_session
+        finally:
+            token_session.close()
+
+
+def _synchronize_oauth2_token(token: DatabaseUserOAuth2Tokens) -> None:
+    """Copy committed credentials without reloading the caller's old snapshot."""
+    # pylint: disable=import-outside-toplevel
+    from superset.models.core import DatabaseUserOAuth2Tokens
+
+    with _oauth2_token_session() as token_session:
+        refreshed = (
+            token_session.query(DatabaseUserOAuth2Tokens)
+            .filter_by(user_id=token.user_id, database_id=token.database_id)
+            .one_or_none()
         )
-    token_session = Session(bind=isolated_engine or engine)
-    try:
-        yield token_session
-    finally:
-        token_session.close()
-        if isolated_engine is not None:
-            isolated_engine.dispose()
+        if refreshed is not None:
+            for attribute in (
+                "access_token",
+                "access_token_expiration",
+                "refresh_token",
+            ):
+                set_committed_value(token, attribute, getattr(refreshed, attribute))
 
 
 def refresh_oauth2_token(  # noqa: C901
@@ -217,11 +221,7 @@ def _refresh_oauth2_token_locked(  # noqa: C901
     # pylint: disable=import-outside-toplevel
     from superset.models.core import DatabaseUserOAuth2Tokens
 
-    if db.session.get_bind().dialect.name == "sqlite" and getattr(
-        db.session.connection().connection.driver_connection,
-        "in_transaction",
-        False,
-    ):
+    if has_sqlite_transaction(db.session.connection()):
         # SQLite cannot durably store a rotated token on another connection
         # while the caller owns the writer. Never consume that credential or
         # commit unrelated caller work to make room for the token update.
@@ -451,16 +451,16 @@ def execute_with_oauth2_retry(  # noqa: C901
 
     user = getattr(g, "user", None)
     user_id = getattr(user, "id", None)
-    rejected_access_token = None
+    token = None
     if user_id is not None:
+        # Retain the identity-map entry while operation() refreshes it, even if
+        # the caller's transaction can only reload an older database snapshot.
         with db.session.no_autoflush:
             token = (
                 db.session.query(DatabaseUserOAuth2Tokens)
                 .filter_by(user_id=user_id, database_id=database.id)
                 .one_or_none()
             )
-        rejected_access_token = token.access_token if token is not None else None
-
     retry_context = _oauth2_retry_active.set(True)
     try:
         try:
@@ -498,6 +498,10 @@ def execute_with_oauth2_retry(  # noqa: C901
             app.config["STATS_LOGGER"].incr("oauth2.forced_refresh.unavailable")
             raise
 
+        # Connection creation can refresh an expired token inside operation().
+        # Capture the credential that failed, not the one preceding that refresh.
+        rejected_access_token = token.access_token if token is not None else None
+
         stats_logger = app.config["STATS_LOGGER"]
         stats_logger.incr("oauth2.forced_refresh.exchange_attempt")
         logger.info(
@@ -526,10 +530,8 @@ def execute_with_oauth2_retry(  # noqa: C901
             stats_logger.incr("oauth2.forced_refresh.unavailable")
             database.start_oauth2_dance()
 
-        # The forced refresh commits through an isolated session. Expire the token
-        # loaded above so connection creation for the retry observes that commit.
-        if token is not None:
-            db.session.expire(token)
+        if token is not None and access_token is not None:
+            _synchronize_oauth2_token(token)
 
         stats_logger.incr("oauth2.forced_refresh.exchange_success")
         # Connection creation inside the retry must still defer to this operation.
