@@ -16,7 +16,8 @@
 # under the License.
 """can_access remembers its answers within a dashboard load, per user."""
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from flask import Flask, request

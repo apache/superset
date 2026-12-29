@@ -22,11 +22,11 @@ copies. These checks run no data queries.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from operator import attrgetter
-from typing import Any, Callable, cast, TYPE_CHECKING
+from typing import Any, cast, TYPE_CHECKING
 
 from marshmallow import ValidationError
 

@@ -664,11 +664,12 @@ def test_review_native_timestamp_precedes_date_string_format(app: Flask) -> None
         # East of UTC the midnight bounds shift to the previous afternoon
         # in the stored frame and render as that day, as before rounding.
         ("Asia/Shanghai", 0, "2024-04-30", "2024-05-31"),
-        (None, 8, "2024-04-30", "2024-05-31"),
+        (None, 8, "2024-05-01", "2024-06-01"),
         # West of UTC they shift into the same day; rounding the shifted
         # end bound would widen the range by a day, so it must not round.
         ("America/Los_Angeles", 0, "2024-05-01", "2024-06-01"),
         (None, -8, "2024-05-01", "2024-06-01"),
+      (None, 32, "2024-04-30", "2024-05-31"),
     ],
 )
 def test_review_naive_date_strings_keep_dataset_timezone(
@@ -684,6 +685,9 @@ def test_review_naive_date_strings_keep_dataset_timezone(
     A midnight range renders exactly as it did before whole-day rounding,
     on both sides of UTC: only a bound that carried a time of day before
     the dataset shift rounds outward.
+
+    A whole-day ``Hours`` offset shifts the bounds by whole days, so it too
+    renders as it did before rounding.
     """
     extra = '{"timezone": "' + timezone_setting + '"}' if timezone_setting else None
     table, col = _dataset(

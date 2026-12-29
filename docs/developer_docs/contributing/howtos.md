@@ -311,9 +311,9 @@ Edit `superset_config.py`:
 
 ```python
 LANGUAGES = {
-    'en': {'flag': 'us', 'name': 'English'},
-    'fr': {'flag': 'fr', 'name': 'French'},
-    'zh': {'flag': 'cn', 'name': 'Chinese'},
+    "en": {"flag": "us", "name": "English"},
+    "fr": {"flag": "fr", "name": "French"},
+    "zh": {"flag": "cn", "name": "Chinese"},
 }
 ```
 
@@ -369,6 +369,29 @@ Check its limits before you use it:
 - It renders nothing until its markdown libraries load.
 - Its links open in the same tab. A markdown link has no `target` attribute,
   and the sanitizer removes one written in HTML.
+
+### Nesting one `t()` call in another
+
+Do not put a `t()` or `tn()` call inside the arguments of another one. The
+extraction reads only the outer call, so the inner string never reaches
+`messages.pot` and cannot be translated.
+
+❌ **Wrong:** the extraction misses `DB engine`.
+
+```tsx
+t('%s Error', name || t('DB engine'));
+```
+
+✅ **Right:** assign the inner string first, so the extraction finds both
+strings.
+
+```tsx
+const engineName = name || t('DB engine');
+t('%s Error', engineName);
+```
+
+The custom rules check in pre-commit reports nested calls. The template drift
+check cannot, because its own extraction misses the inner string too.
 
 ### Adding context for translators
 
@@ -858,7 +881,8 @@ To do this, you'll need to:
 
   ```python
   from flask_caching.backends.filesystemcache import FileSystemCache
-  RESULTS_BACKEND = FileSystemCache('/tmp/sqllab')
+
+  RESULTS_BACKEND = FileSystemCache("/tmp/sqllab")
   ```
 
 - Start up a celery worker
