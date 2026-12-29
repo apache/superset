@@ -549,3 +549,28 @@ test.each(['box', 'violin', 'ridgeline'])(
     );
   },
 );
+
+test('ridgeline draws every baseline and keeps a top y-axis title at the top', () => {
+  const { yAxis } = ridgelineOptions({
+    yAxisTitle: 'Region',
+    yAxisTitlePosition: 'Top',
+  });
+  expect(yAxis.splitLine).toEqual({ show: true, interval: 0 });
+  expect(yAxis.nameLocation).toBe('start');
+});
+
+test('axis titles stay with their axes when switching to ridgeline', () => {
+  const titles = { xAxisTitle: 'Region', yAxisTitle: 'Price' };
+  const box = ridgelineOptions({ ...titles, distributionStyle: 'box' });
+  expect([box.xAxis.name, box.yAxis.name]).toEqual(['Region', 'Price']);
+  const ridgeline = ridgelineOptions(titles);
+  expect([ridgeline.xAxis.name, ridgeline.yAxis.name]).toEqual([
+    'Price',
+    'Region',
+  ]);
+});
+
+test('ridgeline truncates long group names to a quarter of the chart', () => {
+  const { yAxis } = ridgelineOptions();
+  expect(yAxis.axisLabel).toEqual({ width: 200, overflow: 'truncate' });
+});

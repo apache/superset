@@ -428,10 +428,14 @@ export default function transformProps(
     : [boxSeries, ...outlierData];
   const series = isRidgeline ? [ridgelineSeries] : distributionSeries;
 
+  // titles follow their axes when ridgeline puts the groups on the y-axis
+  const [bottomTitle, sideTitle] = isRidgeline
+    ? [yAxisTitle, xAxisTitle]
+    : [xAxisTitle, yAxisTitle];
   const addYAxisTitleOffset =
-    !!yAxisTitle && convertInteger(yAxisTitleMargin) !== 0;
+    !!sideTitle && convertInteger(yAxisTitleMargin) !== 0;
   const addXAxisTitleOffset =
-    !!xAxisTitle && convertInteger(xAxisTitleMargin) !== 0;
+    !!bottomTitle && convertInteger(xAxisTitleMargin) !== 0;
   const chartPadding = getPadding(
     true,
     legendOrientation,
@@ -482,7 +486,7 @@ export default function transformProps(
       axisLabel: isRidgeline
         ? { ...axisLabel, formatter: numberFormatter }
         : axisLabel,
-      name: xAxisTitle,
+      name: bottomTitle,
       nameGap: convertInteger(xAxisTitleMargin),
       nameLocation: 'middle',
     },
@@ -494,13 +498,20 @@ export default function transformProps(
             // first group at the top, reading downwards
             inverse: true,
             axisTick: { show: false },
+            axisLabel: { width: width * 0.25, overflow: 'truncate' },
             // the lines between categories are the baselines of the curves
-            splitLine: { show: true },
+            splitLine: { show: true, interval: 0 },
           }
         : { ...valueAxis, axisLabel: { formatter: numberFormatter } }),
-      name: yAxisTitle,
+      name: sideTitle,
       nameGap: convertInteger(yAxisTitleMargin),
-      nameLocation: yAxisTitlePosition === 'Left' ? 'middle' : 'end',
+      ...(isRidgeline ? { nameMoveOverlap: true } : {}),
+      nameLocation:
+        yAxisTitlePosition === 'Left'
+          ? 'middle'
+          : isRidgeline
+            ? 'start' // the axis is inverted, so its start is at the top
+            : 'end',
     },
     tooltip: {
       ...getDefaultTooltip(refs),
