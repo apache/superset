@@ -117,7 +117,9 @@ def apply_canvas_draft_ops(
     - ``add`` takes either ``widgetType`` with ``props`` for a new widget
       (get its props schema with ``get_widget_control_schema``) or
       ``widgetId`` to place an existing one, never both. A new chart, table
-      or filter becomes a saved widget when the draft is published.
+      or filter becomes a saved widget when the draft is published. A type
+      ``list_widget_types`` marks ``createdElsewhere`` is only placed by
+      ``widgetId``.
     - ``set_props`` replaces all props, on every canvas that places the
       widget after commit. Read its effective props from
       ``get_canvas_draft``'s ``widgets`` map and send the complete

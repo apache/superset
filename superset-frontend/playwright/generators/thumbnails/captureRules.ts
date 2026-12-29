@@ -132,3 +132,28 @@ export async function canCaptureDark(
   }
   return (await readThemeMode('dark')) === 'dark';
 }
+
+const CARTO = 'https://basemaps.cartocdn.com';
+const LIGHT_CARTO_STYLE =
+  /^https:\/\/basemaps\.cartocdn\.com\/gl\/(?:positron|voyager)-gl-style\/style\.json(?:\?.*)?$/;
+const LIGHT_RASTER_TILE =
+  /^https:\/\/(?:(?:[abc]\.)?tile\.openstreetmap\.org|(?:[a-d]\.)?basemaps\.cartocdn\.com\/(?:light_all|rastertiles\/voyager))\/(\d+)\/(\d+)\/(\d+)(@2x)?\.png$/;
+
+/**
+ * Map charts keep the base map saved with the chart in either theme, so their
+ * dark captures would show a light map next to dark chrome. Returns the CARTO
+ * Dark Matter equivalent of a light base-map request (keyless, like the light
+ * ones), or null for any other URL, so the capture can swap it in for dark
+ * images only.
+ */
+export function darkBaseMapUrl(url: string): string | null {
+  if (LIGHT_CARTO_STYLE.test(url)) {
+    return `${CARTO}/gl/dark-matter-gl-style/style.json`;
+  }
+  const tile = url.match(LIGHT_RASTER_TILE);
+  if (tile) {
+    const [, z, x, y, retina = ''] = tile;
+    return `${CARTO}/dark_all/${z}/${x}/${y}${retina}.png`;
+  }
+  return null;
+}
