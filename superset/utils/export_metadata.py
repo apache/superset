@@ -26,10 +26,10 @@ from __future__ import annotations
 import csv
 import io
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, TYPE_CHECKING, TypedDict
 
-from flask import current_app
 from flask_babel import gettext as _
 
 from superset.utils.core import FilterOperator, get_column_name
@@ -165,10 +165,18 @@ def _format_filter_value_with_grain(value: Any, grain: Any) -> str:
     return f"{text} ({grain_name})" if grain_name else text
 
 
-def format_time_range(
+TimeBounds = tuple[datetime | None, datetime | None]
+
+
+def format_time_range(  # pylint: disable=too-many-arguments
     time_range: str,
     time_shift: str | None = None,
     extras: dict[str, Any] | None = None,
+    *,
+    bounds: TimeBounds | None = None,
+    now: datetime | None = None,
+    time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
+    | None = None,
 ) -> str:
     """
     Describe a time range with the dates it resolved to.
@@ -176,6 +184,11 @@ def format_time_range(
     :param time_range: a time range expression such as "Last week"
     :param time_shift: the query's time shift, if any
     :param extras: the query's extras, which may hold relative start and end
+    :param bounds: the dates the query already resolved the range to, listed
+        as they are instead of resolving the range again
+    :param now: the wall-clock time relative dates resolve against: the
+        dataset's clock, or ``None`` for the server clock, as in the query
+    :param time_range_normalizer: the filtered column's SQL time semantics
     :return: text such as "Last week (2026-10-12 to 2026-10-19)"
     """
     # pylint: disable=import-outside-toplevel
@@ -183,28 +196,22 @@ def format_time_range(
         get_since_until_from_time_range,
     )
 
-    try:
-        resolved_extras = {
-            key: value for key, value in (extras or {}).items() if value is not None
-        }
-        default_anchors = {
-            "relative_start": current_app.config["DEFAULT_RELATIVE_START_TIME"],
-            "relative_end": current_app.config["DEFAULT_RELATIVE_END_TIME"],
-        }
-        today = datetime.now().date().isoformat()
-        for bound, default in default_anchors.items():
-            anchor = resolved_extras.get(bound, default)
-            if anchor in (None, "today"):
-                resolved_extras[bound] = today
-        since, until = get_since_until_from_time_range(
-            time_range=time_range, time_shift=time_shift, extras=resolved_extras
-        )
-    except Exception:  # pylint: disable=broad-except
-        # An unparseable range still ran through the query's own handling;
-        # listing the expression is better than failing the export.
-        logger.warning("Could not resolve time range %s", time_range, exc_info=True)
-        return time_range
+    if bounds is None:
+        try:
+            bounds = get_since_until_from_time_range(
+                time_range=time_range,
+                time_shift=time_shift,
+                extras=extras,
+                time_range_normalizer=time_range_normalizer,
+                now=now,
+            )
+        except Exception:  # pylint: disable=broad-except
+            # An unparseable range still ran through the query's own handling;
+            # listing the expression is better than failing the export.
+            logger.warning("Could not resolve time range %s", time_range, exc_info=True)
+            return time_range
 
+    since, until = bounds
     if since and until:
         resolved = _(
             "%(since)s to %(until)s",
@@ -286,19 +293,53 @@ def build_filter_rows(
         if applied_filters is not None
         else None
     )
+    # pylint: disable=import-outside-toplevel
+    from superset.common.utils.time_range_utils import (
+        get_dataset_now,
+        get_time_range_filter,
+        get_time_range_normalizer,
+    )
+
     dashboard_time_range = _dashboard_time_range(form_data)
     operator_words = _operator_words()
     chart_source = _("Chart filter")
     dashboard_source = _("Dashboard filter")
+    # Relative dates resolve on the clock the query read them on, so that
+    # "Last week" covers the dataset timezone's week, as the query did.
+    now = get_dataset_now(datasource)
+    query_bounds: TimeBounds | None = (
+        (query_obj.from_dttm, query_obj.to_dttm)
+        if query_obj.from_dttm is not None or query_obj.to_dttm is not None
+        else None
+    )
+    # The temporal filter the query resolved its bounds from, chosen as
+    # ``QueryObjectFactory.create`` chooses it.
+    bounds_filter = (
+        get_time_range_filter(query_obj.filter, query_obj.columns)
+        if query_obj.time_range is None and query_obj.granularity is None
+        else None
+    )
 
-    def time_row(column: Any, time_range: str, is_extra: bool) -> FilterRow:
+    def time_row(
+        column: Any, time_range: str, is_extra: bool, bounds: TimeBounds | None
+    ) -> FilterRow:
         # Superset only marks a replaced time range as a dashboard filter when
         # the saved range was unbounded, so also compare with the dashboard's.
         from_dashboard = is_extra or time_range == dashboard_time_range
+        value = format_time_range(
+            time_range,
+            query_obj.time_shift,
+            query_obj.extras,
+            bounds=bounds,
+            now=now,
+            time_range_normalizer=get_time_range_normalizer(
+                datasource, filter_column=column
+            ),
+        )
         return FilterRow(
             filter=get_column_name(column, verbose_map),
             condition=operator_words[FilterOperator.TEMPORAL_RANGE],
-            value=format_time_range(time_range, query_obj.time_shift, query_obj.extras),
+            value=value,
             source=dashboard_source if from_dashboard else chart_source,
         )
 
@@ -313,7 +354,8 @@ def build_filter_rows(
         is_extra = bool(filter_.get("isExtra"))
         if operator == FilterOperator.TEMPORAL_RANGE:
             if isinstance(value, str) and not is_no_time_range(value):
-                rows.append(time_row(column, value, is_extra))
+                bounds = query_bounds if filter_ is bounds_filter else None
+                rows.append(time_row(column, value, is_extra, bounds))
                 has_time_row = True
             continue
         rows.append(
@@ -337,7 +379,10 @@ def build_filter_rows(
         and query_obj.time_range
         and not is_no_time_range(query_obj.time_range)
     ):
-        rows.append(time_row(query_obj.granularity, query_obj.time_range, False))
+        # The query resolved its bounds from this range.
+        rows.append(
+            time_row(query_obj.granularity, query_obj.time_range, False, query_bounds)
+        )
 
     rows.extend(_custom_sql_rows(query_obj))
     return rows

@@ -26,6 +26,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from freezegun import freeze_time
 
+from superset.common.chart_data import ChartDataResultType
+from superset.common.query_object_factory import QueryObjectFactory
 from superset.utils.core import FilterOperator
 from superset.utils.export_metadata import (
     build_filter_rows,
@@ -50,20 +52,28 @@ def make_query(
     granularity: str | None = None,
     extras: dict[str, Any] | None = None,
     raw_clauses: dict[str, str] | None = None,
+    from_dttm: datetime | None = None,
+    to_dttm: datetime | None = None,
 ) -> MagicMock:
     query = MagicMock()
     query.filter = filters or []
+    query.columns = []
     query.time_range = time_range
     query.time_shift = None
     query.granularity = granularity
     query.extras = extras or {}
     query.raw_clauses = raw_clauses or {}
+    query.from_dttm = from_dttm
+    query.to_dttm = to_dttm
     return query
 
 
-def make_datasource(verbose_map: dict[str, str] | None = None) -> MagicMock:
+def make_datasource(
+    verbose_map: dict[str, str] | None = None, dataset_timezone: str | None = None
+) -> MagicMock:
     datasource = MagicMock()
     datasource.verbose_map = verbose_map or {}
+    datasource.get_dataset_timezone.return_value = dataset_timezone
     return datasource
 
 
@@ -247,6 +257,66 @@ def test_time_range_lists_resolved_dates(app_context: None) -> None:
 
     assert rows == [
         row("ds", "is within", "Last week (2026-10-12 to 2026-10-19)", "Chart filter")
+    ]
+
+
+# 12:30 UTC on October 19 is already 01:30 on October 20 in Auckland.
+@freeze_time("2026-10-19T12:30:00Z")
+def test_time_ranges_resolve_on_the_dataset_clock_across_local_midnight(
+    app_context: None,
+) -> None:
+    """The file lists the dates the query ran with, not the server's dates."""
+    datasource = make_datasource(dataset_timezone="Pacific/Auckland")
+    factory = QueryObjectFactory(
+        {
+            "ROW_LIMIT": 5000,
+            "SAMPLES_ROW_LIMIT": 1000,
+            "DEFAULT_RELATIVE_START_TIME": "today",
+            "DEFAULT_RELATIVE_END_TIME": "today",
+        },
+        MagicMock(),
+    )
+    query = factory.create(
+        ChartDataResultType.FULL,
+        datasource_model_instance=datasource,
+        columns=["name"],
+        metrics=[],
+        filters=[
+            {"col": "ds", "op": "TEMPORAL_RANGE", "val": "Last week"},
+            {"col": "shipped_at", "op": "TEMPORAL_RANGE", "val": "Last day"},
+        ],
+    )
+    assert (query.from_dttm, query.to_dttm) == (
+        datetime(2026, 10, 13),
+        datetime(2026, 10, 20),
+    )
+
+    rows = build_filter_rows(query, datasource, applied("ds", "shipped_at"), {})
+
+    assert rows == [
+        row("ds", "is within", "Last week (2026-10-13 to 2026-10-20)", "Chart filter"),
+        row(
+            "shipped_at",
+            "is within",
+            "Last day (2026-10-19 to 2026-10-20)",
+            "Chart filter",
+        ),
+    ]
+
+
+@freeze_time("2026-10-19")
+def test_legacy_time_column_lists_the_query_bounds(app_context: None) -> None:
+    query = make_query(
+        time_range="Last week",
+        granularity="ds",
+        from_dttm=datetime(2026, 10, 13),
+        to_dttm=datetime(2026, 10, 20),
+    )
+
+    rows = build_filter_rows(query, make_datasource(), [], {})
+
+    assert rows == [
+        row("ds", "is within", "Last week (2026-10-13 to 2026-10-20)", "Chart filter")
     ]
 
 
