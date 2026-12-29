@@ -396,26 +396,62 @@ def _pivot_metric_format(header: str, column_formats: Mapping[str, Any]) -> Any:
     return best_fmt
 
 
+def _pivot_dimension_headers(
+    form_data: Mapping[str, Any],
+    verbose_map: Mapping[str, Any] | None = None,
+) -> set[str]:
+    """Exported headers that are Pivot Rows/Columns fields, not metrics.
+
+    A dimension entry is a column name or an adhoc column dict carrying its
+    ``label``. Exported headers may use the verbose label instead of the raw
+    name, so both spellings are kept.
+    """
+    headers: set[str] = set()
+    for key in ("groupbyRows", "groupbyColumns"):
+        entries = form_data.get(key)
+        if not isinstance(entries, (list, tuple)):
+            continue
+        for entry in entries:
+            name: Any = None
+            if isinstance(entry, str):
+                name = entry
+            elif isinstance(entry, Mapping):
+                name = entry.get("label") or entry.get("sqlExpression")
+            if not isinstance(name, str) or not name:
+                continue
+            headers.add(name)
+            if verbose_map and isinstance(verbose_map.get(name), str):
+                headers.add(str(verbose_map[name]))
+    return headers
+
+
 def styles_from_pivot_form_data(
     column_headers: list[Any],
     form_data: Mapping[str, Any],
     detected_currency: str | None = None,
+    verbose_map: Mapping[str, Any] | None = None,
 ) -> dict[str, ExcelColumnDisplay]:
     """
     Apply ``valueFormat`` / per-metric ``columnFormats`` to pivoted headers.
 
     Flattened export headers are ``" ".join(levels)``, so a metric name is
     matched when it is the header or appears as a suffix/prefix token.
+    Rows/Columns dimension headers are skipped: the chart formats only the
+    metrics, so a date or year dimension must not inherit the value format
+    or currency (a date would render as its Excel serial number).
     """
     value_format = form_data.get("valueFormat") or form_data.get("number_format")
     column_formats = form_data.get("columnFormats") or {}
     currency = form_data.get("currencyFormat") or form_data.get("currency_format")
     currency = currency if isinstance(currency, dict) else None
     currency = _resolved_currency(currency, detected_currency)
+    dimension_headers = _pivot_dimension_headers(form_data, verbose_map)
 
     styles: dict[str, ExcelColumnDisplay] = {}
     for header in column_headers:
         text = str(header)
+        if text in dimension_headers:
+            continue
         d3 = None
         if isinstance(column_formats, dict):
             d3 = _pivot_metric_format(text, column_formats)

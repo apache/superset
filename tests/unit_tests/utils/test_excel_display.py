@@ -260,6 +260,38 @@ def test_styles_from_pivot_form_data_prefers_longer_metric() -> None:
     assert styles["num"].number_format == "0"
 
 
+def test_styles_from_pivot_form_data_skips_dimension_headers() -> None:
+    """Rows/Columns dimensions do not inherit the metric value format/currency."""
+    styles = styles_from_pivot_form_data(
+        ["date", "year", "SUM(num)"],
+        {
+            "valueFormat": ",.2f",
+            "currencyFormat": {"symbol": "USD", "symbolPosition": "prefix"},
+            "groupbyRows": ["date", "year"],
+            "groupbyColumns": [],
+            "metrics": ["SUM(num)"],
+        },
+    )
+    assert list(styles) == ["SUM(num)"]
+    assert styles["SUM(num)"].number_format == '"$"#,##0.00'
+
+
+def test_styles_from_pivot_form_data_skips_verbose_and_adhoc_dimensions() -> None:
+    """Dimension headers match by verbose label and by adhoc column label."""
+    styles = styles_from_pivot_form_data(
+        ["Date", "Order year", "2024 SUM(num)"],
+        {
+            "valueFormat": ",.2f",
+            "groupbyRows": ["ds"],
+            "groupbyColumns": [{"label": "Order year"}],
+            "metrics": ["SUM(num)"],
+        },
+        verbose_map={"ds": "Date"},
+    )
+    assert list(styles) == ["2024 SUM(num)"]
+    assert styles["2024 SUM(num)"].number_format == "#,##0.00"
+
+
 def test_styles_from_table_form_data_resolves_auto_currency() -> None:
     """AUTO uses one detected currency code and stays plain when currencies mix."""
     styles = styles_from_table_form_data(

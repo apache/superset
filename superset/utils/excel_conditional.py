@@ -1128,7 +1128,9 @@ def _display_styles(
             detected_currency=detected,
         )
         return _with_chart_date_alignment(df, styles)
-    return styles_from_pivot_form_data(headers, form_data, detected_currency=detected)
+    return styles_from_pivot_form_data(
+        headers, form_data, detected_currency=detected, verbose_map=verbose_map
+    )
 
 
 def _writer_column_formats(
