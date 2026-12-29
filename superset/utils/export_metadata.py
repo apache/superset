@@ -27,6 +27,7 @@ import csv
 import io
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, TYPE_CHECKING, TypedDict
 
@@ -55,6 +56,20 @@ class FilterRow(TypedDict):
     condition: str
     value: str
     source: str
+
+
+@dataclass(frozen=True)
+class ParentQueryFilters:
+    """
+    The parent query of a Tree export, kept for the export's filter table.
+
+    A Tree export with non-date filters runs them in a parent query and limits
+    its rows query to the parent IDs that query found, so the filters a person
+    chose are read from the parent query.
+    """
+
+    query: QueryObject
+    applied_filter_columns: list[Any]
 
 
 def _operator_words() -> dict[str, str]:

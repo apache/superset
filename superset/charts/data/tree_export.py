@@ -53,6 +53,7 @@ from superset.exceptions import QueryObjectValidationError
 from superset.models.helpers import ExploreMixin
 from superset.utils.core import DatasourceType
 from superset.utils.date_parser import is_no_time_range
+from superset.utils.export_metadata import ParentQueryFilters
 
 if TYPE_CHECKING:
     from superset.common.query_context import QueryContext
@@ -256,6 +257,11 @@ def resolve_tree_export_parents(query_context: QueryContext) -> None:
             result.error_message or _("Tree export parent query failed")
         )
 
+    # The rows query keeps only its date filters and gains the ID filters
+    # below, so an export listing its filters reads the rest from here.
+    rows.parent_query_filters = ParentQueryFilters(
+        query=parents, applied_filter_columns=result.applied_filter_columns
+    )
     values = [] if result.df.empty else result.df[id_column].tolist()
     ids = list(dict.fromkeys(None if isna(value) else value for value in values))
     if ids:

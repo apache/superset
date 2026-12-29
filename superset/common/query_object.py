@@ -63,6 +63,7 @@ from superset.utils.json import json_int_dttm_ser
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import BaseDatasource
     from superset.semantic_layers.models import SemanticView
+    from superset.utils.export_metadata import ParentQueryFilters
 
 logger = logging.getLogger(__name__)
 
@@ -250,6 +251,9 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             for clause in ("where", "having")
             if isinstance(sql := self.extras.get(clause), str)
         }
+        # Set on a Tree export's rows query once its parent query has run (see
+        # ``resolve_tree_export_parents``), for exports that list the filters.
+        self.parent_query_filters: ParentQueryFilters | None = None
 
     def _set_annotation_layers(
         self, annotation_layers: list[dict[str, Any]] | None

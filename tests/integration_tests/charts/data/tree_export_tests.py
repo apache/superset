@@ -895,6 +895,34 @@ class TestTreeTableExport(SupersetTestCase):
         finally:
             drop_dataset(name)
 
+    def test_separate_filters_file_lists_the_parent_filters(self) -> None:
+        """The filters file lists the chosen filter, not the parent IDs it found."""
+        export = copy.deepcopy(SESSION_EXPORT)
+        export["query"]["filters"] = [{"col": "channel", "op": "IN", "val": ["Voice"]}]
+        body = self._body(self.workflow, export)
+        body["filter_metadata"] = "separate"
+
+        response = self._post(body)
+
+        assert response.status_code == 200, response.data
+        assert response.mimetype == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            files = {
+                name: list(
+                    csv.reader(io.StringIO(archive.read(name).decode("utf-8-sig")))
+                )
+                for name in archive.namelist()
+            }
+        filters = files.pop("filters.csv")
+        header = ["Filter", "Condition", "Value", "Source"]
+        assert filters[filters.index(header) + 1 :] == [
+            ["Channel", "is one of", "Voice", "Chart filter"]
+        ]
+        ((_, (data_header, *rows)),) = files.items()
+        assert data_header[column("channel")] == "Channel"
+        assert rows
+        assert {row[column("channel")] for row in rows} == {"Voice"}
+
     def test_post_reads_export_parameters_once(self) -> None:
         reader = ChartDataRestApi._extract_export_params_from_request
         cases = (
