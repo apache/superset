@@ -157,7 +157,7 @@ const NewTabPopup = forwardRef<
       if (typeof ref === 'function') {
         ref(node);
       } else if (ref) {
-        ref.current = node;
+        (ref as MutableRefObject<HTMLDivElement | null>).current = node;
       }
     }}
     onClick={e => e.stopPropagation()}
