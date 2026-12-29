@@ -16,10 +16,20 @@
 # under the License.
 """Tests for server-side sessions set up during app initialization."""
 
+from collections.abc import Iterator
+
 import pytest
 from flask import Flask, session
 
 from superset.extensions import db
+
+
+@pytest.fixture(autouse=True)
+def remove_sessions_table() -> Iterator[None]:
+    """Let the next app define the table again, also after a failed test."""
+    yield
+    if (table := db.metadata.tables.get("sessions")) is not None:
+        db.metadata.remove(table)
 
 
 @pytest.mark.parametrize(
@@ -39,5 +49,4 @@ def test_sqlalchemy_sessions_use_the_metadata_database(app: Flask) -> None:
     with app.test_request_context(headers={"Cookie": response.headers["Set-Cookie"]}):
         assert session["key"] == "value"
 
-    # Raises if the table is missing, and lets the next app define it again
-    db.metadata.remove(db.metadata.tables["sessions"])
+    assert "sessions" in db.metadata.tables
