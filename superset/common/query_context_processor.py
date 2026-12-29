@@ -613,10 +613,16 @@ class QueryContextProcessor:
     enforce_numerical_metrics: ClassVar[bool] = True
 
     def get_df_payload(
-        self, query_obj: QueryObject, force_cached: bool | None = False
+        self,
+        query_obj: QueryObject,
+        force_cached: bool | None = False,
+        *,
+        force_query: bool = False,
     ) -> dict[str, Any]:
         """Return the historical dataframe payload without timing metadata."""
-        return self.get_df_payload_result(query_obj, force_cached).payload
+        return self.get_df_payload_result(
+            query_obj, force_cached, force_query=force_query
+        ).payload
 
     @staticmethod
     def _force_marker_key(nonce: str, cache_key: str) -> str:
@@ -709,14 +715,20 @@ class QueryContextProcessor:
             logger.warning("Force-nonce marker write failed; may recompute once more")
 
     def get_df_payload_result(
-        self, query_obj: QueryObject, force_cached: bool | None = False
+        self,
+        query_obj: QueryObject,
+        force_cached: bool | None = False,
+        *,
+        force_query: bool = False,
     ) -> QueryAcquisitionResult:
         """Acquire a dataframe and return timing as a typed sidecar."""
         metrics_start_ns = now_ns()
         phases: dict[str, int] = {}
         tags = self._metric_tags()
         try:
-            result = self._get_df_payload_result(query_obj, force_cached, phases, tags)
+            result = self._get_df_payload_result(
+                query_obj, force_cached, phases, tags, force_query=force_query
+            )
         finally:
             self._emit_acquisition_metrics(phases, metrics_start_ns, tags)
         return result
@@ -734,6 +746,8 @@ class QueryContextProcessor:
         force_cached: bool | None,
         phases: dict[str, int],
         tags: dict[str, str] | None = None,
+        *,
+        force_query: bool = False,
     ) -> QueryAcquisitionResult:
         """
         Acquire a dataframe, recording phase starts and durations in ``phases``
@@ -753,7 +767,8 @@ class QueryContextProcessor:
             cache_key = self.query_cache_key(query_obj)
         timeout = self.get_cache_timeout()
         force_query = (
-            self._resolve_forced_query(query_obj, cache_key)
+            force_query
+            or self._resolve_forced_query(query_obj, cache_key)
             or timeout == CACHE_DISABLED_TIMEOUT
         )
         if query_obj:
@@ -1628,6 +1643,50 @@ class QueryContextProcessor:
             writer.write_table(table)
         return sink.getvalue().to_pybytes()
 
+    def _is_query_cached(self, query_obj: QueryObject) -> bool:
+        """Whether ``query_obj`` has a usable entry in the data result cache."""
+        query_obj.validate()
+        cache_key = self.query_cache_key(query_obj)
+        if not cache_key:
+            return False
+        timeout = self.get_cache_timeout()
+        if (
+            self._resolve_forced_query(query_obj, cache_key)
+            or timeout == CACHE_DISABLED_TIMEOUT
+        ):
+            return False
+        cache = QueryCacheManager.get(key=cache_key, region=CacheRegion.DATA)
+        if (
+            cache.is_loaded
+            and not cache.applied_filter_columns
+            and not cache.rejected_filter_columns
+            and query_obj.filter
+        ):
+            return False
+        return cache.is_loaded
+
+    def _get_totals_payload(
+        self,
+        totals_query: QueryObject,
+        queries_needing_totals: Sequence[int],
+    ) -> dict[str, Any]:
+        """Load totals, refreshing cached all-records totals on any page miss."""
+        payload = self.get_df_payload(totals_query)
+        if (
+            not totals_query.is_window_totals
+            and payload.get("is_cached") is True
+            and not all(
+                self._is_query_cached(self._query_context.queries[idx])
+                for idx in queries_needing_totals
+            )
+        ):
+            prior_force = totals_query.force_query
+            try:
+                payload = self.get_df_payload(totals_query, force_query=True)
+            finally:
+                totals_query.force_query = prior_force
+        return payload
+
     def ensure_totals_available(
         self,
         queries_needing_totals: Sequence[int] | None = None,
@@ -1655,7 +1714,7 @@ class QueryContextProcessor:
 
         totals_query = self._query_context.queries[totals_idx]
         # Totals share the chart result-cache path, including force and Stop handling.
-        payload = self.get_df_payload(totals_query)
+        payload = self._get_totals_payload(totals_query, queries_needing_totals)
         self._honor_recorded_stop()
         if self._stop_requested():
             return

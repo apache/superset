@@ -219,6 +219,80 @@ def test_all_records_totals_query_uses_the_result_cache(
     spy.assert_not_called()
 
 
+def test_all_records_totals_refresh_on_page_miss(
+    table: SqlaTable, data_cache: Cache
+) -> None:
+    """
+    A cached all-records totals entry refreshes when a dependent page misses
+    the result cache, while a fully cached page still skips database reads.
+    """
+
+    def paged_queries(offset: int) -> list[dict[str, Any]]:
+        return [
+            {
+                **GROUPED,
+                "orderby": [("region", True)],
+                "row_limit": 1,
+                "row_offset": offset,
+                "post_processing": [
+                    {
+                        "operation": "contribution",
+                        "options": {
+                            "columns": ["revenue_sum"],
+                            "rename_columns": ["%revenue_sum"],
+                        },
+                    }
+                ],
+            },
+            {"columns": [], "metrics": ["revenue_sum"]},
+        ]
+
+    _, cold_body = _request(table, paged_queries(0))
+    page_one = cold_body["result"][0]["data"][0]
+    assert page_one["region"] == "A"
+    assert page_one["revenue_sum"] == 40
+    assert page_one["%revenue_sum"] == pytest.approx(40 / 115)
+    assert cold_body["result"][1]["data"][0]["revenue_sum"] == 115
+
+    get_query_result = SqlaTable.get_query_result
+    with patch.object(
+        SqlaTable, "get_query_result", autospec=True, side_effect=get_query_result
+    ) as spy:
+        cached, cached_body = _request(table, paged_queries(0))
+    assert cached["is_cached"] == [True, True]
+    assert cached_body["result"][0]["data"][0]["%revenue_sum"] == pytest.approx(
+        40 / 115
+    )
+    spy.assert_not_called()
+
+    connection = sqlite3.connect(
+        table.database.sqlalchemy_uri.removeprefix("sqlite:///")
+    )
+    try:
+        connection.execute("INSERT INTO sales VALUES (?, ?)", ("E", 150))
+        connection.commit()
+    finally:
+        connection.close()
+
+    logged, miss_body = _request(table, paged_queries(4))
+    page_five = miss_body["result"][0]["data"][0]
+    assert page_five["region"] == "E"
+    assert page_five["revenue_sum"] == 150
+    assert page_five["%revenue_sum"] == pytest.approx(150 / 265)
+    assert miss_body["result"][1]["data"][0]["revenue_sum"] == 265
+    assert logged["is_cached"] == [None, True]
+
+    with patch.object(
+        SqlaTable, "get_query_result", autospec=True, side_effect=get_query_result
+    ) as spy:
+        reloaded, reloaded_body = _request(table, paged_queries(4))
+    assert reloaded["is_cached"] == [True, True]
+    assert reloaded_body["result"][0]["data"][0]["%revenue_sum"] == pytest.approx(
+        150 / 265
+    )
+    spy.assert_not_called()
+
+
 def test_window_totals_query_is_logged_as_a_hit(
     table: SqlaTable, data_cache: Cache
 ) -> None:

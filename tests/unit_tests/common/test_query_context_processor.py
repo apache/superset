@@ -5115,6 +5115,9 @@ def test_ensure_totals_available_reads_cached_totals_without_querying(
     processor._qc_datasource = datasource
     cache = MagicMock(
         is_loaded=True,
+        is_cached=True,
+        applied_filter_columns=[],
+        rejected_filter_columns=[],
         df=pd.DataFrame({"metric": [100.0]}),
         status=QueryStatus.SUCCESS,
         bq_memory_limited=False,
@@ -5123,7 +5126,10 @@ def test_ensure_totals_available_reads_cached_totals_without_querying(
         patch.object(processor, "get_cache_timeout", return_value=300),
         patch.object(processor, "query_cache_key", return_value="totals-key"),
         patch.object(processor, "_resolve_forced_query", return_value=False),
-        patch.object(processor, "_read_result_cache", return_value=cache) as read,
+        patch(
+            "superset.common.query_context_processor.QueryCacheManager.get",
+            return_value=cache,
+        ) as read,
         patch.object(
             processor, "get_query_result", side_effect=AssertionError("Database read")
         ) as execute,
@@ -5131,10 +5137,69 @@ def test_ensure_totals_available_reads_cached_totals_without_querying(
         processor.ensure_totals_available([0], 1)
         processor.ensure_totals_available([0], 1)
     execute.assert_not_called()
-    assert read.call_count == 2
+    assert read.call_count == (2 if window else 4)
     assert page.post_processing[0]["options"]["contribution_totals"] == {
         "metric": 100.0
     }
+
+
+def test_ensure_totals_available_raises_when_refreshed_totals_fail_on_page_miss() -> (
+    None
+):
+    page_options: dict[str, Any] = {"columns": ["metric"]}
+    page = QueryObject(
+        metrics=["metric"],
+        post_processing=[{"operation": "contribution", "options": page_options}],
+    )
+    totals = QueryObject(metrics=["metric"], is_window_totals=False)
+    totals.force_query = False
+    context = MagicMock(
+        queries=[page, totals],
+        result_type=ChartDataResultType.FULL,
+        honor_stop_intent=False,
+        client_id="client-1",
+    )
+    processor = QueryContextProcessor(context)
+    payloads = [
+        {
+            "df": pd.DataFrame({"metric": [100.0]}),
+            "status": QueryStatus.SUCCESS,
+            "is_cached": True,
+        },
+        {
+            "df": pd.DataFrame(),
+            "status": QueryStatus.FAILED,
+            "error": "Query timeout",
+        },
+    ]
+
+    def fake_get_df_payload(
+        query_obj: QueryObject,
+        force_cached: bool | None = False,
+        *,
+        force_query: bool = False,
+    ) -> dict[str, Any]:
+        if force_query:
+            query_obj.force_query = True
+            return payloads[1]
+        return payloads[0]
+
+    with (
+        patch.object(
+            processor, "get_df_payload", side_effect=fake_get_df_payload
+        ) as acquire,
+        patch.object(processor, "_is_query_cached", return_value=False),
+        pytest.raises(
+            QueryObjectValidationError,
+            match="Could not compute contribution totals: Query timeout",
+        ),
+    ):
+        processor.ensure_totals_available([0], 1)
+
+    assert acquire.call_count == 2
+    assert acquire.call_args_list[1].kwargs == {"force_query": True}
+    assert totals.force_query is False
+    assert "contribution_totals" not in page_options
 
 
 def test_main_query_runs_inside_the_cancel_scope() -> None:
