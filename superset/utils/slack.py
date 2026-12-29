@@ -19,10 +19,10 @@
 import functools
 import logging
 import warnings
+from collections.abc import Callable
 from http.client import RemoteDisconnected
 from typing import (
     Any,
-    Callable,
     NotRequired,
     Optional,
     TypedDict,

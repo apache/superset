@@ -328,11 +328,16 @@ def test_render_and_authorize_sql_custom_processor_without_kwargs(
     to the constructor, and partition macros it did not check are refused.
     """
     from superset.exceptions import SupersetParseError
-    from superset.jinja_context import PrestoTemplateProcessor
+    from superset.jinja_context import (
+        get_template_processor,
+        PrestoTemplateProcessor,
+    )
 
     class NarrowPrestoTemplateProcessor(PrestoTemplateProcessor):
-        def __init__(self, database: Any, table: Any = None, query: Any = None):
-            super().__init__(database, table=table, query=query)
+        def __init__(
+            self, database: Any, query: Any = None, table: Any = None, /
+        ) -> None:
+            super().__init__(database, query, table)
 
     database = _presto_database()
     checked = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('secret.t') }}'"
@@ -357,9 +362,17 @@ def test_render_and_authorize_sql_custom_processor_without_kwargs(
             render_and_authorize_sql(
                 database, unchecked, {}, catalog=None, schema="main"
             )
+        # ``get_template_processor`` takes (database, table, query) and builds
+        # the processor with (database, query, table); each lands in its slot.
+        table = mock.MagicMock(name="table")
+        query = mock.MagicMock(name="query")
+        processor = get_template_processor(database, table, query)
 
     assert rendered == "SELECT * FROM t WHERE ds = '2024-01-01'"
     database.db_engine_spec.latest_partition.assert_called_once()
+    assert isinstance(processor, NarrowPrestoTemplateProcessor)
+    assert processor._table is table
+    assert processor._query is query
 
 
 def test_render_and_authorize_sql_database_access_runs_any_partition_macro(

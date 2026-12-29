@@ -536,7 +536,6 @@ class TestCombineScreenshotTiles:
 
         result = combine_screenshot_tiles([tile1, tile2, tile3])
 
-        # Verify result is not empty
         assert result != b""
 
         # Verify the combined image has correct dimensions
@@ -544,7 +543,6 @@ class TestCombineScreenshotTiles:
         assert combined_img.width == 100  # Max width of all tiles
         assert combined_img.height == 150  # Sum of all heights (50 + 75 + 25)
 
-        # Verify the image format is PNG
         assert combined_img.format == "PNG"
 
     def test_combine_tiles_different_widths(self):

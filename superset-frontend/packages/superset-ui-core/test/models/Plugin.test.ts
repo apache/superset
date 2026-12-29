@@ -19,61 +19,49 @@
 
 import { Plugin } from '@superset-ui/core';
 
-describe('Plugin', () => {
-  test('exists', () => {
-    expect(Plugin).toBeDefined();
-  });
+test('Plugin exists', () => {
+  expect(Plugin).toBeDefined();
+});
 
-  describe('new Plugin()', () => {
-    test('creates a new plugin', () => {
-      const plugin = new Plugin();
-      expect(plugin).toBeInstanceOf(Plugin);
-    });
-  });
+test('Plugin new Plugin() creates a new plugin', () => {
+  const plugin = new Plugin();
+  expect(plugin).toBeInstanceOf(Plugin);
+});
 
-  describe('.configure(config, replace)', () => {
-    test('extends the default config with given config when replace is not set or false', () => {
-      const plugin = new Plugin();
-      plugin.configure({ key: 'abc', foo: 'bar' });
-      plugin.configure({ key: 'def' });
-      expect(plugin.config).toEqual({ key: 'def', foo: 'bar' });
-    });
-    test('replaces the default config with given config when replace is true', () => {
-      const plugin = new Plugin();
-      plugin.configure({ key: 'abc', foo: 'bar' });
-      plugin.configure({ key: 'def' }, true);
-      expect(plugin.config).toEqual({ key: 'def' });
-    });
-    test('returns the plugin itself', () => {
-      const plugin = new Plugin();
-      expect(plugin.configure({ key: 'abc' })).toBe(plugin);
-    });
-  });
+test('Plugin .configure(config, replace) extends the default config with given config when replace is not set or false', () => {
+  const plugin = new Plugin();
+  plugin.configure({ key: 'abc', foo: 'bar' });
+  plugin.configure({ key: 'def' });
+  expect(plugin.config).toEqual({ key: 'def', foo: 'bar' });
+});
+test('Plugin .configure(config, replace) replaces the default config with given config when replace is true', () => {
+  const plugin = new Plugin();
+  plugin.configure({ key: 'abc', foo: 'bar' });
+  plugin.configure({ key: 'def' }, true);
+  expect(plugin.config).toEqual({ key: 'def' });
+});
+test('Plugin .configure(config, replace) returns the plugin itself', () => {
+  const plugin = new Plugin();
+  expect(plugin.configure({ key: 'abc' })).toBe(plugin);
+});
 
-  describe('.resetConfig()', () => {
-    test('resets config back to default', () => {
-      const plugin = new Plugin();
-      plugin.configure({ key: 'abc', foo: 'bar' });
-      plugin.resetConfig();
-      expect(plugin.config).toEqual({});
-    });
-    test('returns the plugin itself', () => {
-      const plugin = new Plugin();
-      expect(plugin.resetConfig()).toBe(plugin);
-    });
-  });
+test('Plugin .resetConfig() resets config back to default', () => {
+  const plugin = new Plugin();
+  plugin.configure({ key: 'abc', foo: 'bar' });
+  plugin.resetConfig();
+  expect(plugin.config).toEqual({});
+});
+test('Plugin .resetConfig() returns the plugin itself', () => {
+  const plugin = new Plugin();
+  expect(plugin.resetConfig()).toBe(plugin);
+});
 
-  describe('.register()', () => {
-    test('returns the plugin itself', () => {
-      const plugin = new Plugin();
-      expect(plugin.register()).toBe(plugin);
-    });
-  });
+test('Plugin .register() returns the plugin itself', () => {
+  const plugin = new Plugin();
+  expect(plugin.register()).toBe(plugin);
+});
 
-  describe('.unregister()', () => {
-    test('returns the plugin itself', () => {
-      const plugin = new Plugin();
-      expect(plugin.unregister()).toBe(plugin);
-    });
-  });
+test('Plugin .unregister() returns the plugin itself', () => {
+  const plugin = new Plugin();
+  expect(plugin.unregister()).toBe(plugin);
 });

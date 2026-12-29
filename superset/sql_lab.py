@@ -355,11 +355,31 @@ def apply_limit(query: Query, parsed_statement: BaseSQLStatement[Any]) -> None:
         query.limit = sql_max_row
 
     if query.limit:
-        parsed_statement.set_limit_value(
-            # fetch an extra row to inform user if there are more rows
-            query.limit + 1,
-            query.database.db_engine_spec.get_limit_method(query.database),
-        )
+        # fetch an extra row to inform user if there are more rows
+        cap = query.limit + 1
+        method = query.database.db_engine_spec.get_limit_method(query.database)
+        current_limit = parsed_statement.get_limit_value()
+        if current_limit == query.limit:
+            # The statement's own fixed limit is the binding one
+            # (``query.limit`` is the smaller of it and the dropdown), so
+            # raise it by the probe row instead of capping it away.
+            parsed_statement.set_limit_value(cap, method)
+        elif query.database.db_engine_spec.engine == "mssql" and current_limit is None:
+            # SQL Server cannot wrap a ``TOP ... PERCENT`` / ``WITH TIES``
+            # query in a derived table (unnamed or duplicate output
+            # columns), and its fetch path loads every row before
+            # trimming, so preserving the clause would send the query out
+            # uncapped. Keep the old replacement with the fixed cap here,
+            # as ``Database.apply_limit_to_sql`` does.
+            parsed_statement.set_limit_value(cap, method)
+        else:
+            # Cap, never enlarge: a smaller fixed limit stays as written,
+            # and a non-fixed limit (``WITH TIES``, an expression,
+            # ``LIMIT ALL``) is preserved under the cap rather than
+            # replaced by it, which would silently change the result set
+            # the query asks for. This matches the unified SQL executor
+            # and ``Database.apply_limit_to_sql``.
+            parsed_statement.cap_limit_value(cap, method)
 
 
 def execute_query(  # pylint: disable=too-many-statements, too-many-locals  # noqa: C901

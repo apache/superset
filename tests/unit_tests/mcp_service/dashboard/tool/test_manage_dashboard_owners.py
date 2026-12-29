@@ -22,7 +22,7 @@ Subject-based model apache/superset#38831 introduced, replacing the legacy
 ``owners`` relationship).
 """
 
-from typing import Callable
+from collections.abc import Callable
 from unittest.mock import Mock, patch
 
 import pytest

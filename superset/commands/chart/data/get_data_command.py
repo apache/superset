@@ -171,5 +171,6 @@ class ChartDataCommand(BaseCommand):
         raise ChartDataQueryFailedError(message)
 
     def validate(self) -> None:
+        # Also refuses samples and drill to detail on a source without them.
         self._query_context.raise_for_access()
         validate_query_context_chart_type(self._query_context)

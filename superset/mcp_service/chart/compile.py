@@ -35,7 +35,7 @@ from __future__ import annotations
 import logging
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal
+from typing import Any, Literal
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -98,12 +98,12 @@ class CompileResult:
     error_code: str | None = None
     tier: Literal["validation", "compile"] | None = None
     error_obj: ChartGenerationError | None = None
-    warnings: List[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     row_count: int | None = None
 
 
 def _compile_chart(  # noqa: C901
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     dataset_id: int,
     datasource_type: str = "table",
 ) -> CompileResult:
@@ -215,7 +215,7 @@ def _compile_chart(  # noqa: C901
             )
         assert data is not None
 
-        warnings: List[str] = []
+        warnings: list[str] = []
         row_count = 0
         for query in result["queries"]:
             query_data = query.get("data")
@@ -318,10 +318,10 @@ def _adhoc_filter_column_valid(
 
 
 def _validate_adhoc_filter_columns(  # noqa: C901
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     dataset_context: DatasetContext,
     *,
-    temporal_form_data: Dict[str, Any] | None = None,
+    temporal_form_data: dict[str, Any] | None = None,
 ) -> ChartGenerationError | None:
     """Tier-1 check for SIMPLE filter columns and values stored in ``form_data``.
 
@@ -421,7 +421,7 @@ def _validate_adhoc_filter_columns(  # noqa: C901
                 return error
         return None
 
-    suggestions: List[str] = []
+    suggestions: list[str] = []
     for column, _ in invalid:
         for suggestion in DatasetValidator._get_column_suggestions(
             column, dataset_context, include_metrics=False
@@ -749,7 +749,7 @@ def _native_metric_ref(value: Any) -> tuple[str, str] | None:
 
 
 def _native_reference_error(  # noqa: C901
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     dataset_context: DatasetContext,
     dataset_id: int,
     *,
@@ -968,11 +968,11 @@ def _metric_label_for_validation(metric: Any) -> str | None:
 
 def validate_and_compile(  # noqa: C901
     config: Any,
-    form_data: Dict[str, Any],
+    form_data: dict[str, Any],
     dataset: Any,
     *,
     run_compile_check: bool = True,
-    temporal_form_data: Dict[str, Any] | None = None,
+    temporal_form_data: dict[str, Any] | None = None,
 ) -> CompileResult:
     """Run schema validation (Tier 1) and optionally a compile check (Tier 2).
 
