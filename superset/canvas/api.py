@@ -621,6 +621,18 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                               type: string
                             source:
                               type: string
+                      notices:
+                        description: >-
+                          Worth knowing about the new canvas, such as a name
+                          it shares; nothing was left out for these.
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            code:
+                              type: string
+                            message:
+                              type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -649,6 +661,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             id=converted.canvas.id,
             uuid=str(converted.canvas.uuid),
             report=report_payload(converted.report),
+            notices=report_payload(converted.notices),
         )
 
     @expose("/<int:pk>", methods=("PUT",))

@@ -424,14 +424,14 @@
       ]
     },
     {
-      "name": "a child that something above reaches down into goes down, not across, even with room beside it",
+      "name": "a child that a container grew into goes down, not across, even with room beside it",
       "columns": 24,
       "layouts": [
         {
           "col": 1,
           "row": 1,
           "colSpan": 16,
-          "rowSpan": 3
+          "rowSpan": 6
         },
         {
           "col": 1,
@@ -446,22 +446,23 @@
           "rowSpan": 2
         }
       ],
+      "grownFrom": [2, null, null],
       "expected": [
         {
           "col": 1,
           "row": 1,
           "colSpan": 16,
-          "rowSpan": 3
+          "rowSpan": 6
         },
         {
           "col": 1,
-          "row": 4,
+          "row": 7,
           "colSpan": 8,
           "rowSpan": 2
         },
         {
           "col": 9,
-          "row": 4,
+          "row": 7,
           "colSpan": 8,
           "rowSpan": 2
         }
@@ -471,17 +472,17 @@
           "col": 1,
           "row": 1,
           "colSpan": 16,
-          "rowSpan": 3
+          "rowSpan": 6
         },
         {
           "col": 1,
-          "row": 4,
+          "row": 7,
           "colSpan": 8,
           "rowSpan": 2
         },
         {
           "col": 9,
-          "row": 4,
+          "row": 7,
           "colSpan": 8,
           "rowSpan": 2
         }

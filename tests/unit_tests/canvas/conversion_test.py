@@ -31,6 +31,8 @@ from superset.canvas.conversion import (
 # Reported for every dashboard with charts and cross-filtering on, which is
 # the default when its metadata leaves the key out.
 CROSS_FILTERING = ("unsupported_setting", "cross_filters_enabled")
+# Said once for a conversion with a select filter that accepts typed values.
+CREATABLE = ("unsupported_filter_setting", None)
 
 CHARTS = {
     1: ChartInfo(1, "Revenue trend"),
@@ -305,7 +307,10 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
             "scope": {"mode": "custom", "targets": ["orders"]},
         },
     ]
-    assert [(i.code, i.source) for i in result.report] == [CROSS_FILTERING]
+    assert [(i.code, i.source) for i in result.report] == [
+        CREATABLE,
+        CROSS_FILTERING,
+    ]
 
 
 def test_a_horizontal_dashboard_bar_stays_a_band_above_the_content() -> None:
@@ -339,6 +344,29 @@ def test_a_horizontal_dashboard_bar_stays_a_band_above_the_content() -> None:
     }
 
 
+def test_a_horizontal_bar_counts_its_dividers_and_its_own_rows() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1"]),
+        **{"CHART-1": component("CHART", "CHART-1", chartId=1)},
+    )
+    select = {
+        "filterType": "filter_select",
+        "targets": [{"datasetId": 7, "column": {"name": "region"}}],
+    }
+    metadata = {
+        "filter_bar_orientation": "HORIZONTAL",
+        "native_filter_configuration": [
+            {"id": "d", "type": "DIVIDER", "title": "Where"},
+            *({"id": f"f{i}", "name": f"F{i}", **select} for i in range(4)),
+        ],
+    }
+    placed = adds(convert_dashboard(position, metadata, CHARTS).ops)
+
+    # The divider and three filters fill the first line and the fourth wraps:
+    # two lines of the bar's 20px rows, three canvas rows.
+    assert placed["filters"]["layout"]["rowSpan"] == 3
+
+
 def test_select_filter_settings_carry_over_or_are_reported() -> None:
     position = dashboard(
         component("ROW", "ROW-1", ["CHART-1"]),
@@ -352,7 +380,11 @@ def test_select_filter_settings_carry_over_or_are_reported() -> None:
                 "name": "State",
                 "filterType": "filter_select",
                 "targets": target,
-                "controlValues": {"inverseSelection": True, "multiSelect": False},
+                "controlValues": {
+                    "inverseSelection": True,
+                    "multiSelect": False,
+                    "operatorType": "ilike_contains",
+                },
                 # An inverse selection's default, kept only as its query filter.
                 "defaultDataMask": {
                     "extraFormData": {
@@ -371,6 +403,7 @@ def test_select_filter_settings_carry_over_or_are_reported() -> None:
                     "enableEmptyFilter": True,
                     "defaultToFirstItem": True,
                     "sortAscending": False,
+                    "creatable": False,
                 },
                 "defaultDataMask": {"filterState": {"value": [2008, 2009.0]}},
             },
@@ -395,16 +428,32 @@ def test_select_filter_settings_carry_over_or_are_reported() -> None:
     ] == [
         (
             "unsupported_filter_setting",
-            "picky",
-            f"Filter 'Year' {what}; the canvas filter does not.",
-        )
-        for what in (
-            "a value is required",
-            "selects the first value by default",
-            "sorts its values descending",
-            "sorts its values by a metric",
-            "depends on another filter's selection",
-        )
+            "not-other",
+            "Filter 'State' matches values that contain the text; the canvas "
+            "filter does not.",
+        ),
+        *(
+            (
+                "unsupported_filter_setting",
+                "picky",
+                f"Filter 'Year' {what}; the canvas filter does not.",
+            )
+            for what in (
+                "a value is required",
+                "selects the first value by default",
+                "sorts its values descending",
+                "sorts its values by a metric",
+                "depends on another filter's selection",
+            )
+        ),
+        # Accepting typed values is the default, so it is said once, not per
+        # filter; "Year" turned it off and "State" never set it.
+        (
+            "unsupported_filter_setting",
+            None,
+            "Select filters accept values not in their list; the canvas filter "
+            "does not.",
+        ),
     ]
 
 
@@ -652,6 +701,7 @@ def test_numeric_select_defaults_become_strings() -> None:
     assert "defaultSelection" not in placed["filter-c"]["props"]
     assert [(i.code, i.source) for i in result.report] == [
         ("unsupported_filter_default", "c"),
+        CREATABLE,
         CROSS_FILTERING,
     ]
 

@@ -125,6 +125,9 @@ class RuntimeFilter(BaseModel):
             raise ValueError("A filter takes values or a timeRange")
         if self.values and self.time_range is not None:
             raise ValueError("A filter takes either values or a timeRange, not both")
+        # A range is always kept: there is no "outside this range" filter.
+        if self.exclude and self.time_range is not None:
+            raise ValueError("A timeRange filter cannot exclude")
         return self
 
     @model_validator(mode="after")

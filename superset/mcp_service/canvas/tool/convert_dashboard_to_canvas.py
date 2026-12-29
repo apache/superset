@@ -81,6 +81,7 @@ def _convert_dashboard_to_canvas_impl(
         "url": absolute_url(canvas.url),
         "revision": canvas.revision,
         "report": report_payload(converted.report),
+        "notices": report_payload(converted.notices),
     }
 
 
@@ -109,7 +110,8 @@ def convert_dashboard_to_canvas(
     native select and time range filters become filter widgets, and
     settings carry over. ``report`` lists what the canvas does not model and
     was left out, such as cross-filtering, other filter types or charts the
-    caller cannot read; tell the person about each entry. Pass
+    caller cannot read; tell the person about each entry. ``notices`` says
+    what else is worth knowing, such as another canvas with the same name. Pass
     ``title`` to name the canvas (the dashboard's title by default) and
     ``slug`` for a readable URL. Edit the result with ``create_canvas_draft``.
     The canvas is published as it is created, so this tool is available only

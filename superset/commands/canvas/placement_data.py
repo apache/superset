@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from flask import current_app
 from superset_core.canvas import StoredWidget
 
 from superset.canvas.data import (
@@ -155,10 +156,6 @@ class GetPlacementDataCommand(BaseCommand):
         return binding
 
 
-# As many options as a dashboard select filter fetches by default.
-FILTER_OPTIONS_LIMIT = 1000
-
-
 def filter_options_binding(props: dict[str, Any]) -> dict[str, Any] | None:
     """
     The query for a dataset ``filter.select``'s options: its column's distinct
@@ -174,5 +171,6 @@ def filter_options_binding(props: dict[str, Any]) -> dict[str, Any] | None:
         "datasetId": dataset_id,
         "dimensions": [column],
         "orderBy": [{"field": column}],
-        "rowLimit": FILTER_OPTIONS_LIMIT,
+        # As many options as a dashboard select filter fetches.
+        "rowLimit": current_app.config["NATIVE_FILTER_DEFAULT_ROW_LIMIT"] or 1000,
     }

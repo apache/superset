@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
 
@@ -58,6 +58,8 @@ class ConvertedDashboard:
     canvas: Canvas
     # What the dashboard had that the canvas does not.
     report: list[Issue]
+    # Worth knowing about the new canvas, but nothing was left out for it.
+    notices: list[Issue] = field(default_factory=list)
 
 
 class ConvertDashboardToCanvasCommand(BaseCommand):
@@ -106,9 +108,11 @@ class ConvertDashboardToCanvasCommand(BaseCommand):
         )
         title = self._title or dashboard.dashboard_title or "Untitled"
         # Converting again makes another canvas; say so rather than leave two
-        # with one name to tell apart.
+        # with one name to tell apart. Not in the report, which lists what was
+        # left out.
+        notices: list[Issue] = []
         if CanvasDAO.filter_by(title=title):
-            conversion.report.append(
+            notices.append(
                 Issue(
                     "duplicate_title",
                     f"You can already see a canvas named {title!r}; this one "
@@ -152,7 +156,7 @@ class ConvertDashboardToCanvasCommand(BaseCommand):
                     + "; ".join(error["msg"] for error in ex.errors())
                 ) from ex
             ApplyCanvasOperationsCommand(canvas.id, canvas.revision, ops).run()
-        return ConvertedDashboard(canvas, conversion.report)
+        return ConvertedDashboard(canvas, conversion.report, notices)
 
     def validate(self) -> None:
         self._validated_dashboard()

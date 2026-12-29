@@ -123,6 +123,10 @@ export interface SelectFilterValue {
   /** For a semantic view: the version `column` was picked under. */
   semanticSelectionVersion?: string;
   column: string;
+  /**
+   * A temporal column's are epoch milliseconds, which the server reads as
+   * instants on that column.
+   */
   values: string[];
   /** Keep the rows whose value is not one of `values`. */
   exclude?: boolean;
@@ -323,6 +327,7 @@ export async function fetchPlacementData({
   versionUuid,
   filters,
   grained,
+  raw = false,
 }: {
   canvasId: number;
   placementId: string;
@@ -332,6 +337,8 @@ export async function fetchPlacementData({
   filters: RuntimeFilterValue[];
   /** The binding's grained column, to label its periods. */
   grained?: { column: string; grain: TimeGrain };
+  /** Keep temporal values as the epoch milliseconds they arrive as. */
+  raw?: boolean;
 }): Promise<PlacementData> {
   const headers = {
     ...(draftToken ? { [DRAFT_TOKEN_HEADER]: draftToken } : {}),
@@ -347,7 +354,9 @@ export async function fetchPlacementData({
   const dataset = json?.result?.datasets?.[0];
   const coltypes = dataset?.coltypes ?? {};
   return {
-    rows: withTemporalValues(dataset?.inline_data ?? [], coltypes, grained),
+    rows: raw
+      ? (dataset?.inline_data ?? [])
+      : withTemporalValues(dataset?.inline_data ?? [], coltypes, grained),
     coltypes,
     fields: dataset?.fields,
     monthlyFormats:

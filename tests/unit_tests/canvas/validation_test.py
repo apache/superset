@@ -551,6 +551,35 @@ def test_a_group_grows_by_its_title_row_and_pushes_its_sibling_down(
     assert context["placements"]["below"]["row"] == 8
 
 
+def test_a_widget_a_group_grows_into_goes_under_it_not_beside_it() -> None:
+    # Room beside the group, and the group grows by five rows: the widget was
+    # under it, so under it is where it stays, however far the group grew.
+    raw = canvas(
+        {
+            "g": group(
+                "KPIs", ["a"], {"col": 1, "row": 1, "colSpan": 16, "rowSpan": 2}
+            ),
+            "a": node(
+                "chart-1", layout={"col": 1, "row": 1, "colSpan": 8, "rowSpan": 6}
+            ),
+            "below": node(
+                "chart-2", layout={"col": 1, "row": 3, "colSpan": 8, "rowSpan": 2}
+            ),
+        },
+        children=["g", "below"],
+    )
+
+    result = normalize_with_real_group(raw)
+
+    assert result["nodes"]["g"]["layout"]["rowSpan"] == 7
+    assert result["nodes"]["below"]["layout"] == {
+        "col": 1,
+        "row": 8,
+        "colSpan": 8,
+        "rowSpan": 2,
+    }
+
+
 def test_an_auto_placed_sibling_lands_below_the_grown_group() -> None:
     raw = canvas(
         {

@@ -52,7 +52,10 @@ from typing import Any
 from superset.canvas.definition.placements import new_placement_id
 from superset.canvas.definition.schemas import ROOT_ID
 from superset.utils import json
-from superset.widgets.filter_bar_layout import vertical_bar_rows
+from superset.widgets.filter_bar_layout import (
+    horizontal_bar_rows,
+    vertical_bar_rows,
+)
 
 # Dashboard layout: 12 columns, heights in 8px units (``GRID_BASE_UNIT``).
 DASHBOARD_COLUMNS = 12
@@ -83,6 +86,14 @@ FILTER_TYPE_NAMES = {
     "filter_range": "numerical range",
     "filter_timecolumn": "time column",
     "filter_timegrain": "time grain",
+}
+
+# A select filter's match modes besides an exact one, which the canvas
+# filter's IN cannot express.
+OPERATOR_TYPE_NAMES = {
+    "ilike_contains": "contain the text",
+    "ilike_starts_with": "start with the text",
+    "ilike_ends_with": "end with the text",
 }
 
 # Dashboard metadata that a canvas has no equivalent for; reported when set.
@@ -178,6 +189,8 @@ class _Converter:
         self.taken: set[str] = set()
         # Canvas placement id of each converted native filter, by filter id.
         self.filter_nodes: dict[str, str] = {}
+        # Whether a select filter takes typed values, said once per conversion.
+        self.creatable_selects = False
         # Dashboard component ids on the path to each chart placement, by
         # node id, for filter and cross-filter scopes, which name tabs and the
         # root.
@@ -553,6 +566,12 @@ class _Converter:
                 ops.append(self.filter_divider(config, bar_id, vertical))
             elif op := self.filter_widget(config, bar_id, vertical):
                 ops.append(op)
+        if self.creatable_selects:
+            self.report(
+                "unsupported_filter_setting",
+                "Select filters accept values not in their list; the canvas "
+                "filter does not.",
+            )
         if not any(op["widgetType"] != "markdown" for op in ops):
             # Titles with no filters under them are not a bar.
             self.taken.discard(bar_id)
@@ -573,15 +592,15 @@ class _Converter:
                 "rowSpan": vertical_bar_rows(len(ops), manual=True),
             }
         else:
+            # Dividers take a filter's slot on the bar's grid too.
             per_row = CANVAS_COLUMNS // FILTER_COL_SPAN
-            placed = sum(1 for op in ops if op["widgetType"] != "markdown")
-            rows = math.ceil(placed / per_row) * FILTER_ROW_SPAN
+            lines = math.ceil(len(ops) / per_row)
             layout = {
                 "col": 1,
                 "row": 1,
                 "colSpan": CANVAS_COLUMNS,
                 # Its buttons sit beside the filters, as on a dashboard.
-                "rowSpan": rows,
+                "rowSpan": horizontal_bar_rows(lines * FILTER_ROW_SPAN),
             }
         bar: dict[str, Any] = {
             "id": bar_id,
@@ -717,10 +736,17 @@ class _Converter:
                 ("enableEmptyFilter", "a value is required"),
                 ("defaultToFirstItem", "selects the first value by default"),
                 ("searchAllOptions", "searches all options on the database"),
-                ("creatable", "accepts values not in the list"),
             )
             if controls.get(key)
         ]
+        # On by default, and saved by the filter modal, so almost every select
+        # filter has it: one entry for the conversion rather than one each.
+        if controls.get("creatable") is not False:
+            self.creatable_selects = True
+        operator = controls.get("operatorType")
+        if operator and operator != "exact":
+            what = OPERATOR_TYPE_NAMES.get(str(operator), str(operator))
+            dropped.append(f"matches values that {what}")
         if controls.get("sortAscending") is False:
             dropped.append("sorts its values descending")
         if config.get("sortMetric"):

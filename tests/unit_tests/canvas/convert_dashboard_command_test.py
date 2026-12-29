@@ -163,7 +163,7 @@ def test_a_given_title_wins_and_an_empty_conversion_applies_nothing(
     apply.assert_not_called()
 
 
-def test_converting_again_reports_the_name_already_in_use(
+def test_converting_again_notes_the_name_already_in_use(
     app_context: None, mocker: MockerFixture, dashboard: MagicMock, canvas: MagicMock
 ) -> None:
     mocker.patch(f"{MODULE}.convert_dashboard", return_value=Conversion())
@@ -171,8 +171,10 @@ def test_converting_again_reports_the_name_already_in_use(
 
     converted = ConvertDashboardToCanvasCommand(7).run()
 
-    assert [issue.code for issue in converted.report] == ["duplicate_title"]
-    assert "'Sales'" in converted.report[0].message
+    # A notice, not a report entry: nothing of the dashboard was left out.
+    assert converted.report == []
+    assert [issue.code for issue in converted.notices] == ["duplicate_title"]
+    assert "'Sales'" in converted.notices[0].message
 
 
 @pytest.mark.parametrize("error", [DashboardNotFoundError, DashboardAccessDeniedError])

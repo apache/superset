@@ -46,7 +46,9 @@ def test_from_dashboard_returns_the_canvas_and_the_report(
     canvas = MagicMock(id=42, uuid="0f5d1e7a-5b4c-4a7e-9d2c-3b6f1a2c4d5e")
     command = mocker.patch(COMMAND)
     command.return_value.run.return_value = ConvertedDashboard(
-        canvas, [Issue("unsupported_filter", "left out", "NATIVE_FILTER-1")]
+        canvas,
+        [Issue("unsupported_filter", "left out", "NATIVE_FILTER-1")],
+        [Issue("duplicate_title", "same name")],
     )
 
     response = client.post(URL, json={"title": "Sales v2", "slug": "sales-v2"})
@@ -62,6 +64,7 @@ def test_from_dashboard_returns_the_canvas_and_the_report(
                 "source": "NATIVE_FILTER-1",
             }
         ],
+        "notices": [{"code": "duplicate_title", "message": "same name"}],
     }
     assert command.call_args.args == ("sales", "Sales v2", "sales-v2")
 

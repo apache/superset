@@ -540,3 +540,69 @@ test('turning exclusion on republishes the selection as an exclusion', () => {
     exclude: true,
   });
 });
+
+test('turning off multiple values keeps one, shown and published alike', () => {
+  const initial = {
+    ...widget,
+    props: {
+      ...widget.props,
+      options: ['north', 'south'],
+      defaultSelection: ['north', 'south'],
+    },
+  };
+  const { rerender } = render(<FilterSelectRenderer {...initial} />);
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith({
+    datasetId: 13,
+    column: 'region',
+    values: ['north', 'south'],
+  });
+
+  rerender(
+    <FilterSelectRenderer
+      {...initial}
+      props={{ ...initial.props, multiple: false }}
+    />,
+  );
+
+  expect(screen.getByTestId('selection')).toHaveTextContent('"north"');
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith({
+    datasetId: 13,
+    column: 'region',
+    values: ['north'],
+  });
+});
+
+test("a time column's options match on its milliseconds and read as dates", async () => {
+  jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    response: new Response(),
+    json: {
+      result: {
+        datasets: [
+          {
+            // Two instants within one second, which a date label alone
+            // would merge.
+            inline_data: [{ region: 1704110400123 }, { region: 1704110400789 }],
+            coltypes: { region: 2 },
+          },
+        ],
+      },
+    },
+  });
+  render(<FilterSelectRenderer {...widget} />);
+
+  const options = await screen.findAllByRole('option', {
+    name: '2024-01-01 12:00:00',
+  });
+  expect(options.map(option => option.getAttribute('value'))).toEqual([
+    '1704110400123',
+    '1704110400789',
+  ]);
+  fireEvent.change(screen.getByRole('listbox'), {
+    target: { value: '1704110400789' },
+  });
+  expect(widget.setFilterValue).toHaveBeenLastCalledWith({
+    datasetId: 13,
+    column: 'region',
+    values: ['1704110400789'],
+  });
+});

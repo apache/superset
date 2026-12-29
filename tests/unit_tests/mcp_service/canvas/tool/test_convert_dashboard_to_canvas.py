@@ -67,6 +67,7 @@ def test_converts_and_returns_the_report() -> None:
                 "source": "NATIVE_FILTER-1",
             }
         ],
+        "notices": [],
     }
     # The response model keeps every field the tool returns.
     response = ConvertDashboardResponse.model_validate(result).model_dump()

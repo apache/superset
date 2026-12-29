@@ -16,7 +16,7 @@
 # under the License.
 import pytest
 
-from superset.widgets.filter_bar_layout import vertical_bar_rows
+from superset.widgets.filter_bar_layout import horizontal_bar_rows, vertical_bar_rows
 
 
 @pytest.mark.parametrize(
@@ -41,5 +41,15 @@ def test_the_filter_bar_widget_sizes_a_vertical_bar_from_its_rows() -> None:
     vertical = {"orientation": "vertical", "applyMode": "manual"}
     assert FilterBar.content_rows(vertical, 4) == vertical_bar_rows(4, manual=True)
     assert FilterBar.content_rows(vertical, 0) == 0
-    # A horizontal bar lays its filters out on the canvas's own rows.
-    assert FilterBar.content_rows({"orientation": "horizontal"}, 2) == 2
+    # A horizontal bar's rows are its own, shorter than the canvas's.
+    assert FilterBar.content_rows({"orientation": "horizontal"}, 4) == 3
+
+
+@pytest.mark.parametrize(
+    ("bar_rows", "rows"),
+    [(0, 0), (2, 2), (4, 3), (6, 5), (8, 6)],
+)
+def test_a_horizontal_bar_is_as_tall_as_its_lines_of_filters(
+    bar_rows: int, rows: int
+) -> None:
+    assert horizontal_bar_rows(bar_rows) == rows

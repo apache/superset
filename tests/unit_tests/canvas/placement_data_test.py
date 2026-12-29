@@ -194,6 +194,20 @@ def test_a_select_filters_options_are_its_columns_distinct_values(
     assert client.post(URL.format("region"), json={}).status_code == 422
 
 
+def test_a_select_filter_fetches_as_many_options_as_the_dashboard_does(
+    app: Any,
+    client: Any,
+    full_api_access: None,
+    canvas: Any,
+    run_binding: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch.dict(app.config, {"NATIVE_FILTER_DEFAULT_ROW_LIMIT": 2000})
+
+    assert client.post(URL.format("region"), json={}).status_code == 200
+    assert run_binding.call_args.args[0]["rowLimit"] == 2000
+
+
 @pytest.mark.parametrize(
     "caller, status",
     [("viewer", 200), ("stranger", 404), ("guest", 404)],
@@ -833,6 +847,15 @@ def test_a_time_range_filter_becomes_a_temporal_range_filter() -> None:
             id="both",
         ),
         pytest.param({"datasetId": 13, "column": "order_date"}, id="neither"),
+        pytest.param(
+            {
+                "datasetId": 13,
+                "column": "order_date",
+                "timeRange": "Last month",
+                "exclude": True,
+            },
+            id="excluded-range",
+        ),
         pytest.param(
             {"datasetId": 13, "column": "order_date", "timerange": "Last month"},
             id="misspelt",

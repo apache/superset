@@ -178,6 +178,13 @@ class ConvertDashboardResponse(_Compact):
     report: list[ConversionIssue] | None = Field(
         default=None, description="What the dashboard had that was left out."
     )
+    notices: list[ConversionIssue] | None = Field(
+        default=None,
+        description=(
+            "Worth knowing about the new canvas, such as another canvas with "
+            "its name; nothing was left out for these."
+        ),
+    )
     error: str | None = None
     error_type: CanvasErrorType | None = None
     errors: Any | None = None

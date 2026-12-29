@@ -82,6 +82,11 @@ def _blocker(rect: Rect, placed: list[Rect]) -> Rect | None:
     return next((other for other in placed if rect.overlaps(other)), None)
 
 
+def _blocking(rect: Rect, placed: list[Rect]) -> int | None:
+    """The index in ``placed`` of the first rectangle ``rect`` overlaps."""
+    return next((i for i, other in enumerate(placed) if rect.overlaps(other)), None)
+
+
 def _next_row(row: int, row_span: int, placed: list[Rect]) -> int:
     """
     The first row past ``row`` where a ``row_span``-tall band can have room
@@ -139,15 +144,24 @@ def unpositioned(layout: dict[str, Any], columns: int) -> dict[str, Any]:
 
 
 def resolve_grid(
-    layouts: list[dict[str, Any]], columns: int
+    layouts: list[dict[str, Any]],
+    columns: int,
+    grown_from: list[int | None] | None = None,
 ) -> tuple[list[Rect], list[dict[str, Any]]]:
     """
     Resolve placement for children in reading order.
 
     Returns the resolved rectangles and the layouts to store, where explicitly
     placed children that collided carry the ``col``/``row`` they settled on.
+
+    ``grown_from`` is, per child, the row span a container had before this
+    write grew it to fit its content, ``None`` for one that did not grow. A
+    widget a container has grown into goes down under it rather than across:
+    it was clear of the container until it grew, so it was never beside it.
     """
     placed: list[Rect] = []
+    # Where each placed rectangle ended before it grew, for those that did.
+    bottoms_before: list[int | None] = []
     cursor_row, cursor_col = 1, 1
     rects: list[Rect] = []
     stored: list[dict[str, Any]] = []
@@ -159,23 +173,23 @@ def resolve_grid(
         if layout.get("col") is not None:
             home = layout["col"]
             rect = Rect(home, layout["row"], col_span, row_span)
-            while blocker := _blocker(rect, placed):
+            while (hit := _blocking(rect, placed)) is not None:
                 # Every column short of the blocker's right edge still
                 # overlaps it, so the slide skips straight past it.
-                # Reaching down into its top from above -- a container grown
-                # taller, say -- is not being beside it.
-                from_above = blocker.row < rect.row and blocker.bottom < rect.bottom
-                if not from_above and blocker.right + col_span - 1 <= columns:
+                right = placed[hit].right
+                before = bottoms_before[hit]
+                grown_into = before is not None and before <= rect.row
+                if not grown_into and right + col_span - 1 <= columns:
                     # Room beside it on this row: a widget dropped on the left
                     # half of a row should slide its neighbour into the free
                     # right half, not send it to a row of its own and leave
                     # that half empty.
-                    rect = Rect(blocker.right, rect.row, col_span, row_span)
+                    rect = Rect(right, rect.row, col_span, row_span)
                 else:
-                    # The row is full to the right, or the blocker reaches
-                    # into it from above, so down it goes -- back at the
-                    # column it asked for. Sliding sideways from above would
-                    # send a widget under a grown container across the canvas.
+                    # The row is full to the right, or a container grew into
+                    # it from above, so down it goes -- back at the column it
+                    # asked for. Sliding sideways would send a widget under a
+                    # grown container across the canvas.
                     row = _next_row(rect.row, row_span, placed)
                     rect = Rect(home, row, col_span, row_span)
             stored.append({**layout, "col": rect.col, "row": rect.row})
@@ -197,6 +211,12 @@ def resolve_grid(
 
         placed.append(rect)
         rects.append(rect)
+        span_before = grown_from[len(rects) - 1] if grown_from else None
+        bottoms_before.append(
+            rect.row + span_before
+            if span_before is not None and span_before < rect.row_span
+            else None
+        )
 
     return rects, stored
 

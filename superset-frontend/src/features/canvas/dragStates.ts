@@ -200,12 +200,22 @@ export function clearOf(
   }
   const maxCols = Math.ceil(target.colSpan / 2);
   const maxRows = Math.ceil(target.rowSpan / 2);
+  // Shifts come from everything within reach, not only what is hit: clear of
+  // one neighbour can be into the next, and the way out of both is then an
+  // edge of the second.
+  const reach = {
+    col: target.col - maxCols,
+    row: target.row - maxRows,
+    colSpan: target.colSpan + 2 * maxCols,
+    rowSpan: target.rowSpan + 2 * maxRows,
+  };
+  const near = others.filter(other => shared(reach, other) > 0);
   const shifts = (
     axis: (other: GridPlacement) => [number, number],
     max: number,
   ): number[] => [
     0,
-    ...hit.flatMap(axis).filter(shift => Math.abs(shift) <= max),
+    ...near.flatMap(axis).filter(shift => Math.abs(shift) <= max),
   ];
   const cols = shifts(
     other => [
@@ -486,3 +496,46 @@ export const changesAnything = (
 ): boolean =>
   !samePlacement(settled.drop.target, origin) &&
   !samePlacement(settled.drop.target, current);
+
+/**
+ * What a key press moving `nodeId` one cell to `target` means.
+ *
+ * A drop's reading first, as a drag there would have. But a key press has no
+ * near miss to correct: stepping into a touching neighbour reads as grazing
+ * it, which clears back to where the widget started, and then no arrow key
+ * could ever move a widget towards a neighbour it touches. So when that is
+ * all a press would do, it trades places with the one neighbour it stepped
+ * into -- or, stepping into several, pushes them as a literal drop does.
+ */
+export function chooseNudge(
+  grid: GridState,
+  nodeId: string,
+  origin: GridPlacement,
+  target: GridPlacement,
+  aim: Aim,
+): Settled | undefined {
+  const chosen = chooseDrop(grid, nodeId, 'move', target, aim);
+  if (!chosen || changesAnything(chosen, origin, origin)) return chosen;
+  const hit = grid.childIds.filter(
+    id =>
+      id !== nodeId &&
+      grid.placements[id] &&
+      shared(target, grid.placements[id]) > 0,
+  );
+  if (hit.length === 0) return chosen;
+  if (hit.length > 1) {
+    return resolve(grid, nodeId, {
+      id: identify('place', target),
+      kind: 'place',
+      target,
+    });
+  }
+  const [partner] = hit;
+  const slot = grid.placements[partner];
+  return resolve(grid, nodeId, {
+    id: identify('swap', slot, partner),
+    kind: 'swap',
+    target: { ...slot, colSpan: target.colSpan, rowSpan: target.rowSpan },
+    partner,
+  });
+}

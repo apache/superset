@@ -91,6 +91,8 @@ METADATA = {
             "filterType": "filter_select",
             "targets": [{"datasetId": 7, "column": {"name": "region"}}],
             "scope": {"rootPath": ["TAB-a"], "excluded": []},
+            # Only values from its list, as the canvas filter takes.
+            "controlValues": {"creatable": False},
         }
     ],
     "color_scheme": "supersetColors",

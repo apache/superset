@@ -22,6 +22,7 @@ import {
   candidates,
   changesAnything,
   chooseDrop,
+  chooseNudge,
   clearOf,
   type Drop,
   enumerate,
@@ -504,4 +505,61 @@ test('clearing never moves a drop further than half its own size', () => {
   expect(
     clearOf({ col: 10, row: 1, colSpan: 4, rowSpan: 2 }, sides, 24),
   ).toBeUndefined();
+});
+
+test('an arrow key towards a touching neighbour trades places with it', () => {
+  // Every tile of the row touches the next, so a one-cell step only grazes:
+  // read as a drop that clears back to where it started, and no arrow key
+  // moved any tile at all.
+  const right = { col: 2, row: 1, colSpan: 8, rowSpan: 4 };
+  const chosen = chooseNudge(
+    tiles,
+    'orders',
+    tiles.placements.orders,
+    right,
+    aimAt(2, 1),
+  );
+
+  expect(chosen?.drop.kind).toBe('swap');
+  expect(chosen?.drop.partner).toBe('revenue');
+  expect(chosen?.placements.orders).toEqual(tiles.placements.revenue);
+  expect(chosen?.placements.revenue).toEqual(tiles.placements.orders);
+  expect(
+    changesAnything(chosen!, tiles.placements.orders, tiles.placements.orders),
+  ).toBe(true);
+
+  const left = { col: 8, row: 1, colSpan: 8, rowSpan: 4 };
+  expect(
+    chooseNudge(tiles, 'revenue', tiles.placements.revenue, left, aimAt(8, 1))
+      ?.drop.partner,
+  ).toBe('orders');
+});
+
+test('an arrow key into open space just moves', () => {
+  const free = grid({
+    a: { col: 1, row: 1, colSpan: 4, rowSpan: 2 },
+    b: { col: 9, row: 1, colSpan: 4, rowSpan: 2 },
+  });
+  const step = { col: 2, row: 1, colSpan: 4, rowSpan: 2 };
+  const chosen = chooseNudge(free, 'a', free.placements.a, step, aimAt(2, 1));
+
+  expect(chosen?.placements.a).toEqual(step);
+  expect(chosen?.placements.b).toEqual(free.placements.b);
+});
+
+test('clearing a graze looks past the neighbour it would run into next', () => {
+  // Dropped beside A it grazes A; the spot clear of A runs into B, and the
+  // way clear of both is one row down, which only B's edge supplies.
+  const pair = grid({
+    a: { col: 1, row: 1, colSpan: 3, rowSpan: 4 },
+    b: { col: 7, row: 1, colSpan: 2, rowSpan: 2 },
+  });
+  const snap = { col: 3, row: 2, colSpan: 4, rowSpan: 3 };
+
+  expect(clearOf(snap, [pair.placements.a, pair.placements.b], 24)).toEqual({
+    col: 4,
+    row: 3,
+    colSpan: 4,
+    rowSpan: 3,
+  });
 });

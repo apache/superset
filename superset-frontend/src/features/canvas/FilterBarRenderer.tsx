@@ -35,6 +35,27 @@ export const VERTICAL_BAR_ROW_UNIT = 56;
  * and its padding inside the bar's own two rows.
  */
 export const HORIZONTAL_BAR_ROW_UNIT = 20;
+/** A horizontal bar's padding above and below its filters, together. */
+const HORIZONTAL_BAR_PADDING = 16;
+
+/**
+ * The canvas rows a horizontal bar takes whose filters fill `rows` of its own
+ * rows. Mirrors the server's `horizontal_bar_rows`.
+ */
+export const horizontalBarRows = (
+  rows: number,
+  gap: number,
+  canvasRowUnit: number,
+): number =>
+  rows
+    ? Math.ceil(
+        (rows * HORIZONTAL_BAR_ROW_UNIT +
+          (rows - 1) * gap +
+          HORIZONTAL_BAR_PADDING +
+          gap) /
+          (canvasRowUnit + gap),
+      )
+    : 0;
 
 const Bar = styled.div`
   display: flex;

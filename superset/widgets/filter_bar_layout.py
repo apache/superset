@@ -15,9 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 """
-How tall a vertical filter bar is on the canvas grid.
+How tall a filter bar is on the canvas grid.
 
-A horizontal bar lays its filters out on the canvas's own rows. A vertical bar
+A horizontal bar lays its filters out on rows of ``HORIZONTAL_ROW_PX`` (the
+frontend's ``HORIZONTAL_BAR_ROW_UNIT``), a filter two of them. A vertical bar
 is the dashboard's panel: one filter per row of ``VERTICAL_ROW_PX`` (the
 frontend's ``VERTICAL_BAR_ROW_UNIT``), the canvas gap between them, and its
 Apply and Clear all under them when it applies manually. Its height on the
@@ -33,6 +34,8 @@ import math
 VERTICAL_ROW_PX = 56
 VERTICAL_BUTTONS_PX = 72
 VERTICAL_PADDING_PX = 16
+HORIZONTAL_ROW_PX = 20
+HORIZONTAL_PADDING_PX = 16
 CANVAS_ROW_PX = 40
 CANVAS_GAP_PX = 16
 
@@ -47,4 +50,21 @@ def vertical_bar_rows(filter_rows: int, manual: bool) -> int:
         + (VERTICAL_BUTTONS_PX if manual else 0)
         + VERTICAL_PADDING_PX
     )
+    return _canvas_rows(pixels)
+
+
+def horizontal_bar_rows(bar_rows: int) -> int:
+    """Canvas rows a horizontal bar whose filters fill ``bar_rows`` of its own
+    rows takes; its buttons sit beside the filters."""
+    if not bar_rows:
+        return 0
+    pixels = (
+        bar_rows * HORIZONTAL_ROW_PX
+        + (bar_rows - 1) * CANVAS_GAP_PX
+        + HORIZONTAL_PADDING_PX
+    )
+    return _canvas_rows(pixels)
+
+
+def _canvas_rows(pixels: int) -> int:
     return math.ceil((pixels + CANVAS_GAP_PX) / (CANVAS_ROW_PX + CANVAS_GAP_PX))

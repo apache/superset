@@ -98,6 +98,35 @@ test('says so when everything was carried over', async () => {
   ).toBeInTheDocument();
 });
 
+test('a name already in use is a note, not something left out', async () => {
+  fetchMock.post(ENDPOINT, {
+    status: 201,
+    body: {
+      id: 1,
+      uuid: 'u',
+      report: [],
+      notices: [
+        {
+          code: 'duplicate_title',
+          message: "You can already see a canvas named 'Sales'.",
+        },
+      ],
+    },
+  });
+  setup();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Create canvas' }));
+
+  expect(
+    await screen.findByText(
+      'The canvas is ready. Everything on the dashboard was carried over.',
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("You can already see a canvas named 'Sales'."),
+  ).toBeInTheDocument();
+});
+
 test('shows the server error and keeps the form', async () => {
   fetchMock.post(ENDPOINT, { status: 403, body: { message: 'Forbidden' } });
   setup();

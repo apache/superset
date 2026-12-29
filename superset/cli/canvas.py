@@ -80,3 +80,5 @@ def from_dashboard(
         click.echo(f"  - {issue.code}{where}: {issue.message}")
     if not converted.report:
         click.echo("  Everything on the dashboard was carried over.")
+    for issue in converted.notices:
+        click.echo(f"  Note: {issue.message}")
