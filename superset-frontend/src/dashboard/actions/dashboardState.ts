@@ -786,7 +786,7 @@ export function saveDashboardRequest(
               ...(cleanedData.viewers != null && {
                 viewers: cleanedData.viewers,
               }),
-              tags: cleanedData.tags || [],
+              tags: cleanedData.tags,
               theme_id: cleanedData.theme_id,
               json_metadata: safeStringify({
                 ...(cleanedData?.metadata as JsonObject),
