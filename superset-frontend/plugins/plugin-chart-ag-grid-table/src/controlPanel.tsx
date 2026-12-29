@@ -41,7 +41,7 @@ import {
   isPercentMetric,
   isServerPaginationUnsupported,
   hasMatchingDatasourceMetadata,
-  isTimeComparison,
+  isTimeComparisonWithPercentMetrics,
   ConditionalFormattingConfig,
   ObjectFormattingEnum,
   ColorSchemeEnum,
@@ -60,6 +60,7 @@ import {
   validateInteger,
   QueryFormColumn,
   QueryFormData,
+  QueryFormMetric,
   QueryMode,
   QueryObject,
   SMART_DATE_ID,
@@ -228,10 +229,9 @@ function getPercentMetricsWarning(
   ) {
     return undefined;
   }
-  // As buildQuery decides: only regular metrics are compared, so without any
-  // the request carries no time offsets and the backend does not refuse it.
+  // As buildQuery decides: regular and percent metrics are both compared.
   if (
-    isTimeComparison(
+    isTimeComparisonWithPercentMetrics(
       {
         // form_data only satisfies the type; the controls below decide.
         ...formData,
@@ -243,6 +243,7 @@ function getPercentMetricsWarning(
           | undefined,
       },
       { metrics: ensureIsArray(controls.metrics?.value) } as QueryObject,
+      ensureIsArray(controls.percent_metrics?.value) as QueryFormMetric[],
     )
   ) {
     return t(
@@ -835,6 +836,8 @@ const config: ControlPanelConfig = {
             name: 'column_config',
             config: {
               type: 'ColumnConfigControl',
+              // cell links are only rendered by the Table chart
+              excludedConfigKeys: ['urlTemplate'],
               label: t('Customize columns'),
               description: t('Further customize how to display each column'),
               width: 400,
