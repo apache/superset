@@ -35,12 +35,10 @@ import {
   LegendState,
   WithLegend,
   ensureIsArray,
-  createTimeRangeFromGranularity,
   VizType,
 } from '@superset-ui/core';
 import { styled, useTheme } from '@apache-superset/core/theme';
 import { GenericDataType } from '@apache-superset/core/common';
-import { logging } from '@apache-superset/core/utils';
 import type {
   ECElementEvent,
   ViewRootGroup,
@@ -96,13 +94,17 @@ import {
   getTimeAxisDrillByValue,
   parseTemporalValue,
 } from '../utils/xAxisDrillByFilter';
+import {
+  getTimeAxisCrossFilter,
+  getTimestampFromTimeAxisValue,
+  getXAxisCrossFilter,
+} from '../utils/xAxisCrossFilter';
 import { useLegendEventHandlers } from '../utils/legendEventHandlers';
 import { ExtraControls } from '../components/ExtraControls';
 import TimeseriesLegend from './TimeseriesLegend';
 import {
   DEFAULT_HIGHLIGHT_FORM_DATA,
   TIMESERIES_CONSTANTS,
-  X_AXIS_CROSS_FILTER_SOURCE,
 } from '../constants';
 
 const TIMER_DURATION = 300;
@@ -200,30 +202,6 @@ export const getTimeseriesLegendMaxHeight = (
       0,
     ),
   );
-
-const getTimestampFromTimeAxisValue = (value: string | number) => {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : undefined;
-  }
-  const timestamp = Date.parse(value);
-  if (Number.isNaN(timestamp)) {
-    logging.warn('Unable to parse time axis value for cross-filtering', value);
-  }
-  return Number.isNaN(timestamp) ? undefined : timestamp;
-};
-
-// Day, month, and year ranges end at 23:59:59.999, so adding 1ms lands on a
-// whole-second next bucket boundary. The formatter intentionally emits seconds.
-const formatDateTime = (date: Date) =>
-  `${[
-    date.getUTCFullYear(),
-    String(date.getUTCMonth() + 1).padStart(2, '0'),
-    String(date.getUTCDate()).padStart(2, '0'),
-  ].join('-')}T${[
-    String(date.getUTCHours()).padStart(2, '0'),
-    String(date.getUTCMinutes()).padStart(2, '0'),
-    String(date.getUTCSeconds()).padStart(2, '0'),
-  ].join(':')}`;
 
 // Percent-change draggable baseline handle geometry, in pixels.
 const BASELINE_HANDLE_WIDTH = 8;
@@ -517,108 +495,33 @@ export default function EchartsTimeseries({
 
   // Cross-filter using X-axis value when no dimensions are set (issue #25334)
   const getXAxisCrossFilterDataMask = useCallback(
-    (xAxisValue: string | number) => {
-      const stringValue = String(xAxisValue);
-      const selected: string[] = Object.values(selectedValues);
-      let values: string[];
-      if (selected.includes(stringValue)) {
-        values = selected.filter(v => v !== stringValue);
-      } else {
-        values = [stringValue];
-      }
-      return {
-        dataMask: {
-          extraFormData: {
-            filters:
-              values.length === 0
-                ? []
-                : [
-                    {
-                      col: xAxisColumn,
-                      op: 'IN' as const,
-                      val: values,
-                    },
-                  ],
-          },
-          filterState: {
-            label: values.length ? values : undefined,
-            value: values.length ? values : null,
-            selectedValues: values.length ? values : null,
-            ...(values.length && {
-              crossFilterSource: X_AXIS_CROSS_FILTER_SOURCE,
-            }),
-          },
-        },
-        isCurrentValueSelected: selected.includes(stringValue),
-      };
-    },
+    (xAxisValue: string | number) =>
+      getXAxisCrossFilter(
+        xAxisValue,
+        xAxisColumn,
+        Object.values(selectedValues),
+      ),
     [selectedValues, xAxisColumn],
   );
 
   const getTimeAxisCrossFilterDataMask = useCallback(
-    (clickedTimestamp: number) => {
-      const filterColumn =
-        xAxisColumn === DTTM_ALIAS ? formData.granularitySqla : xAxisColumn;
-      const grain = resolvedTimeGrain as TimeGranularity | undefined;
-
-      if (!filterColumn || !grain) {
-        return {
-          dataMask: {
-            extraFormData: {
-              filters: [],
-            },
-            filterState: {
-              label: undefined,
-              value: null,
-              selectedValues: null,
-            },
-          },
-          isCurrentValueSelected: false,
-        };
-      }
-
-      const [start, inclusiveEnd] = createTimeRangeFromGranularity(
-        new Date(clickedTimestamp),
-        grain,
-        false,
-      );
-      const exclusiveEnd = new Date(inclusiveEnd.getTime() + 1);
-      const timeRange = `${formatDateTime(start)} : ${formatDateTime(exclusiveEnd)}`;
-      const selected: string[] = Object.values(selectedValues);
-      const isCurrentValueSelected = selected.includes(timeRange);
-      const values = isCurrentValueSelected ? [] : [timeRange];
-
-      return {
-        dataMask: {
-          extraFormData: {
-            filters:
-              values.length === 0
-                ? []
-                : [
-                    {
-                      col: filterColumn,
-                      op: 'TEMPORAL_RANGE' as const,
-                      val: timeRange,
-                    },
-                  ],
-            // The backend rewrites every TEMPORAL_RANGE filter's value with the
-            // query's time_range, so without this override target charts would
-            // keep their own saved range and ignore the clicked bucket.
-            ...(values.length ? { time_range: timeRange } : {}),
-          },
-          filterState: {
-            label: values.length ? values : undefined,
-            value: values.length ? values : null,
-            selectedValues: values.length ? values : null,
-            ...(values.length && {
-              crossFilterSource: X_AXIS_CROSS_FILTER_SOURCE,
-            }),
-          },
-        },
-        isCurrentValueSelected,
-      };
-    },
-    [formData.granularitySqla, resolvedTimeGrain, selectedValues, xAxisColumn],
+    (clickedTimestamp: number) =>
+      getTimeAxisCrossFilter(
+        clickedTimestamp,
+        xAxisColumn === DTTM_ALIAS
+          ? (formData.extraFormData?.granularity_sqla ??
+              formData.granularitySqla)
+          : xAxisColumn,
+        resolvedTimeGrain as TimeGranularity | undefined,
+        Object.values(selectedValues),
+      ),
+    [
+      formData.extraFormData?.granularity_sqla,
+      formData.granularitySqla,
+      resolvedTimeGrain,
+      selectedValues,
+      xAxisColumn,
+    ],
   );
 
   const handleChange = useCallback(
