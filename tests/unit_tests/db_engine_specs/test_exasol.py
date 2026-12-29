@@ -14,6 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import time
+
 import pytest
 from sqlalchemy.exc import DBAPIError, StatementError
 
@@ -95,6 +97,35 @@ def test_time_grain_expressions(time_grain: str | None, expected: str) -> None:
         (
             "column MY.COL not found [line 1, column 8]",
             SupersetErrorType.COLUMN_DOES_NOT_EXIST_ERROR,
+        ),
+        (
+            'table "Mixed.Case" does not exist [line 1, column 15]',
+            SupersetErrorType.TABLE_DOES_NOT_EXIST_ERROR,
+        ),
+        (
+            'table "DEMO"."MISSING" does not exist [line 1, column 15]',
+            SupersetErrorType.TABLE_DOES_NOT_EXIST_ERROR,
+        ),
+        (
+            "ETL job aborted: staging table STG.ORDERS does not exist yet; "
+            "upstream loader is still running",
+            SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+        ),
+        (
+            "lookup table for STG.ORDERS does not exist",
+            SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+        ),
+        (
+            "table STG.ORDERS is locked; partition P1 does not exist",
+            SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+        ),
+        (
+            "SUBTABLE X does not exist",
+            SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+        ),
+        (
+            "staging column STG.C not found",
+            SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
         ),
         ("object AMBIGUOUS not found", SupersetErrorType.GENERIC_DB_ENGINE_ERROR),
         ("object COLUMN not found", SupersetErrorType.GENERIC_DB_ENGINE_ERROR),
@@ -225,3 +256,20 @@ def test_extract_verbose_empty_diagnostic(diagnostic: str, wrapped: bool) -> Non
     assert errors[0].message == prefix + envelope.strip()
     assert "code         =>  42000" in errors[0].message
     assert sql not in errors[0].message
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "table " + "A." * 20_000 + " does not exist",
+        "column " + '"x".' * 20_000 + " not found",
+        "table " + "x " * 20_000,
+    ],
+    ids=["dotted-table", "quoted-column", "spaced-table"],
+)
+def test_extract_errors_long_message_is_fast(message: str) -> None:
+    """Long near-miss diagnostics classify quickly, without regex backtracking."""
+    start = time.perf_counter()
+    errors = ExasolEngineSpec.extract_errors(Exception(message))
+    assert time.perf_counter() - start < 1
+    assert errors[0].error_type == SupersetErrorType.GENERIC_DB_ENGINE_ERROR
