@@ -3606,8 +3606,28 @@ longer has an "Advanced" section.
 
 Any saved charts with these fields set will simply ignore them going forward and fall back
 to deck.gl's built-in field-based tooltips (`tooltip_contents`/`tooltip_template`) and
-native click/cross-filter behavior. No migration is required; the fields are dropped
-silently on next save.
+native click/cross-filter behavior. For the tooltip and click fields, no migration is
+required. The fields are dropped silently on next save.
+
+`js_data_mutator` is different: it changed the data a layer plotted, not just how it was
+presented. A chart that used it still renders after the upgrade, but with the
+untransformed query results, so it can show different points or values without any
+error. To list those charts, run this against the metadata database before upgrading, or
+at least before anyone re-saves them (re-saving drops the field):
+
+```sql
+SELECT id, slice_name, viz_type
+FROM slices
+WHERE params LIKE '%"js_data_mutator":%'
+  AND params NOT LIKE '%"js_data_mutator":""%'
+  AND params NOT LIKE '%"js_data_mutator": ""%'
+  AND params NOT LIKE '%"js_data_mutator":null%'
+  AND params NOT LIKE '%"js_data_mutator": null%';
+```
+
+Transforms such as grouping or keeping the latest row per key can usually move into a
+virtual dataset, for example with `ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ... DESC)`
+filtered to the first row.
 
 ### Owners, dashboard roles, and RLS roles replaced by Subjects
 
