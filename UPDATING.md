@@ -338,13 +338,13 @@ assists people when migrating to a new version.
   A manual `CREATE INDEX CONCURRENTLY` that is cancelled or fails leaves a new
   INVALID index, so start again from the `DROP`.
   - Restoring a dashboard or dataset version whose slug / physical table
-  identity has since been claimed by another asset, or whose chart ids
-  belong to another dashboard, is now refused with a `409`, where it used
-  to take the identity over or re-point charts to the restored dashboard.
-  Rename or delete the asset holding that identity, or remove the charts
-  from the other dashboard, then restore again. The restore of a
-  soft-deleted asset whose identity is free, or of a version whose
-  identity still belongs to the same asset, is unchanged.
+  identity has since been claimed by another dashboard or dataset is now
+  refused with 422 (previously the dashboard restore could fail with a
+  generic update error, and the dataset restore could succeed and leave
+  two datasets referencing the same physical table). The MCP version
+  restore tools report the same refusal as `RestoreConflict`. Rename or
+  delete the claiming row, then retry the restore. An archived dataset still
+  holds its physical table until it is deleted permanently.
 - **Breaking:** Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
