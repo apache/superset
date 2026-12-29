@@ -40,6 +40,12 @@
         "description": "Experimental PyArrow engine for CSV parsing (may have issues with dates/nulls)"
       },
       {
+        "name": "DASHBOARD_CHART_FILTERS",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Let viewers override the dashboard time filter for a single chart"
+      },
+      {
         "name": "DATASET_FOLDERS",
         "default": false,
         "lifecycle": "development",

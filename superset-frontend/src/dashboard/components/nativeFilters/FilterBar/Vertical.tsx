@@ -51,6 +51,7 @@ import FilterControls from './FilterControls/FilterControls';
 import CrossFiltersVertical from './CrossFilters/Vertical';
 import { crossFiltersSelector } from './CrossFilters/selectors';
 import UrlFiltersVertical from './UrlFilters/Vertical';
+import ChartFiltersNotice from '../../ChartFilters/Notice';
 
 enum SectionType {
   Filters = 'filters',
@@ -395,6 +396,7 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
               onScroll={onScroll}
             >
               <>
+                <ChartFiltersNotice />
                 <UrlFiltersVertical />
                 <CrossFiltersVertical hideHeader={hasOnlyOneSectionType} />
                 {filterControls}
