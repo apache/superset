@@ -22,7 +22,7 @@ from typing import Any
 
 import requests
 from flask import current_app as app
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import joinedload, Query
 
 try:
@@ -244,11 +244,22 @@ class DatabaseDAO(BaseDAO[Database]):
         if is_feature_enabled("SOFT_DELETE"):
             dataset_ids = dataset_ids.where(SqlaTable.deleted_at.is_(None))
 
+        # Charts built on a saved query lose their datasource too, because the
+        # saved query is deleted along with the database.
+        saved_query_ids = select(SavedQuery.id).where(SavedQuery.db_id == database.id)
         charts = (
             db.session.query(Slice)
             .filter(
-                Slice.datasource_id.in_(dataset_ids),
-                Slice.datasource_type == DatasourceType.TABLE,
+                or_(
+                    and_(
+                        Slice.datasource_id.in_(dataset_ids),
+                        Slice.datasource_type == DatasourceType.TABLE,
+                    ),
+                    and_(
+                        Slice.datasource_id.in_(saved_query_ids),
+                        Slice.datasource_type == DatasourceType.SAVEDQUERY,
+                    ),
+                )
             )
             .all()
         )
