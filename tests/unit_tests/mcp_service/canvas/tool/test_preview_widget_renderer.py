@@ -35,6 +35,7 @@ from superset.mcp_service.canvas.tool.preview_widget import (
     _preview_widget_impl,
     NO_RENDERER_MESSAGE,
     RENDERER_FAILURE_MESSAGE,
+    SAVED_CHART_MESSAGE,
     UNSUPPORTED_MESSAGE,
 )
 from superset.mcp_service.constants import DEFAULT_MAX_RESPONSE_BYTES
@@ -112,6 +113,33 @@ def test_any_widget_type_is_drawn_with_the_layers_asked_for() -> None:
     assert result["checks"] == [{"kind": "clipped", "message": "A cell is cut off."}]
     # Not asked for, so not passed on.
     assert "outline" not in result
+
+
+def test_a_saved_chart_is_left_unchecked_instead_of_drawn_empty() -> None:
+    """Its rows come from the saved chart's own query, which the preview
+    doesn't run: drawn without them, it would pass as checked."""
+    result, image, post = preview(
+        {"widgetType": "chart", "props": {"chartId": 3}},
+        answer(body={"png": "aGk=", **SIZE, "checks": []}),
+    )
+
+    post.assert_not_called()
+    assert image is None
+    assert result["rendered"] is False
+    assert result["warnings"][0] == SAVED_CHART_MESSAGE
+    assert PreviewWidgetResponse.model_validate(result).rendered is False
+
+
+def test_the_not_checked_warning_survives_the_cap_on_renderer_hints() -> None:
+    """Ten hints and nothing to check the widget by: the warning that it wasn't
+    checked comes first, so capping the warnings can't drop it."""
+    hints = [f"Hint {number}" for number in range(10)]
+
+    result, image, _ = preview(TABLE, answer(body={"warnings": hints}))
+
+    assert image is None
+    assert result["rendered"] is False
+    assert result["warnings"] == [RENDERER_FAILURE_MESSAGE, *hints[:9]]
 
 
 def test_include_outline_asks_for_the_widget_as_text() -> None:

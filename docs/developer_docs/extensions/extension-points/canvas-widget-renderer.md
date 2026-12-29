@@ -38,8 +38,10 @@ that follows this contract.
 For any widget type, `preview_widget` sends `POST <url>/render/<widget type>`,
 the type URL-encoded: an extension's widget goes to
 `<url>/render/extensions.<publisher>.<extension>.<type>`. A query string in the
-URL is kept, after the path. The body is a JSON object, sent as
-`application/json`, with these fields:
+URL is kept, after the path. A `chart` widget, which places a saved chart, is
+not sent: its rows come from the chart's own query, which the preview doesn't
+run, so the preview answers `rendered: false` with a warning instead. The
+body is a JSON object, sent as `application/json`, with these fields:
 
 | Field             | What it holds                                                                                                  |
 | ----------------- | -------------------------------------------------------------------------------------------------------------- |

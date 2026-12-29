@@ -71,6 +71,11 @@ RENDERER_FAILURE_MESSAGE = (
     "The renderer could not check the widget, so it was not checked visually; "
     "don't report it as verified."
 )
+SAVED_CHART_MESSAGE = (
+    "A saved chart's rows come from the chart's own query, which this preview "
+    "doesn't run, so it was not checked visually; don't report it as verified. "
+    "Preview the chart itself by its chartId."
+)
 # How a renderer says it doesn't draw a widget type.
 UNSUPPORTED_STATUSES = frozenset({404, 501})
 UNSUPPORTED_MESSAGE = (
@@ -306,8 +311,19 @@ def _with_layers(
         # An answer with nothing the caller can check the widget by.
         logger.warning("Canvas widget renderer answered with no layer asked for")
         result["rendered"] = False
-        result["warnings"].append(RENDERER_FAILURE_MESSAGE)
+        # First, so the cap on warnings can't drop it after the renderer's.
+        result["warnings"].insert(0, RENDERER_FAILURE_MESSAGE)
     return None
+
+
+def _not_drawn(result: dict[str, Any], renderer: bool, outline: bool) -> None:
+    """Say why the widget wasn't sent to the renderer."""
+    if renderer and result.get("widget_type") == "chart":
+        # Sent without its rows, it would be drawn empty and pass as checked.
+        result["rendered"] = False
+        result.setdefault("warnings", []).insert(0, SAVED_CHART_MESSAGE)
+    elif outline:
+        result.setdefault("warnings", []).append(NO_RENDERER_MESSAGE)
 
 
 def _layers(outline: bool, image: bool) -> list[Layer]:
@@ -462,9 +478,8 @@ def _preview_widget_unbounded(
             "axes. Add series to echartsOptions, or set chartType."
         )
     url = current_app.config.get("CANVAS_WIDGET_RENDERER_URL")
-    if not url or not widget_type:
-        if include_outline:
-            result.setdefault("warnings", []).append(NO_RENDERER_MESSAGE)
+    if not url or not widget_type or widget_type == "chart":
+        _not_drawn(result, bool(url), include_outline)
         return result, None, advisory
     size = _pixel_size(definition, placement_id)
     image = _with_render(
@@ -538,8 +553,10 @@ def preview_widget(
     rows. When the deployment has a widget renderer, it also draws the widget:
     a PNG at the placement's size (skip it with ``include_image=False``),
     ``checks`` of what it shows and, with ``include_outline``, the widget as
-    text. For ``echarts`` widgets it also returns the option as rendered and
-    warnings (unbound fields, empty data, raw objects in tooltips or labels).
+    text. A ``chart`` widget, which places a saved chart, isn't drawn: its rows
+    come from the chart, so preview the chart itself. For ``echarts`` widgets
+    it also returns the option as rendered and warnings (unbound fields,
+    empty data, raw objects in tooltips or labels).
     ``dark`` renders with the dark theme. Fix what it reports with
     ``apply_canvas_draft_ops`` and preview again. ECharts and bound Markdown
     widgets also get advisory warnings for a literal dollar before a currency
