@@ -10161,6 +10161,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr ""
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -16264,6 +16267,10 @@ msgid "Table already exists. You can change your 'if table already exists' strat
 msgstr ""
 
 msgid "Table cache timeout"
+msgstr ""
+
+#, python-brace-format
+msgid "Table chart only. Show cells as links that open in a new tab. {value} is replaced with the cell value, for example https://example.com/items/{value}. Exports keep the plain value."
 msgstr ""
 
 msgid "Table columns"
@@ -22384,6 +22391,10 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
+msgstr ""
+
+#: superset/common/query_actions.py
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "⌘ + click"

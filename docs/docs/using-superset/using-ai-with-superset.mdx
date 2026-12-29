@@ -331,7 +331,7 @@ the corresponding catalog asset type, subject to the caller's permissions.
 | `get_dataset_info`       | Get dataset metadata (columns, metrics, schema details)                                                                      |
 | `create_dataset`         | Register a physical table as a dataset on an existing database connection (requires write access)                             |
 | `create_virtual_dataset` | Create a virtual dataset from a SQL query                                                                                    |
-| `update_dataset`         | Update a dataset's name, SQL (virtual datasets), description, default datetime column or cache timeout; columns are re-synced when the SQL changes (requires dataset ownership) |
+| `update_dataset`         | Update a dataset's name, SQL (virtual datasets), description, default datetime column, currency code column or cache timeout; columns are re-synced when the SQL changes (requires dataset ownership) |
 | `query_dataset`          | Query a dataset through its saved metrics, dimensions and filters, without a saved chart                                     |
 | `delete_dataset`         | Delete a dataset by ID or UUID. Destructive: charts built on it stop working. Soft-deletes to trash when `SOFT_DELETE` is enabled, permanent otherwise (requires editor rights: owner or Admin) |
 | `restore_dataset`        | Restore a soft-deleted dataset from trash by ID or UUID; only datasets trashed under `SOFT_DELETE` can be restored (requires editor rights: owner or Admin) |

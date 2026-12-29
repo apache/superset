@@ -24,6 +24,32 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
+  entry for the resolved schema, even when no row-level security rule applies.
+  Affected charts are recomputed once after upgrading; subsequent requests reuse
+  the new cache entry while the schema and other cache-key inputs remain unchanged.
+
+- [47807](https://github.com/apache/superset/pull/47807): **Breaking:** JWT access and
+  refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
+  the way browser sessions do: after a password change or reset, an admin
+  ending the user's sessions, or a disable, a credential issued before that
+  moment is refused. Token issue times are in whole seconds and the sign-out
+  time is rounded up to the next second, so a token from a login in the same
+  second as the sign-out is refused too. Scripts that change a password and log
+  straight back in may need to wait one second before logging in. API keys are
+  compared by their creation time, which is stored in the server's local time,
+  so Superset processes sharing a metadata database must run with the same `TZ`.
+  External MCP bearer tokens must include a usable `iat` claim in epoch seconds
+  for users with a recorded sign-out time. A missing or invalid issue time,
+  including an `iat` more than 30 seconds ahead of the server clock, is treated
+  as unknown and refused for those users.
+
+- Amazon Redshift columns whose date format is `epoch_ms` or `epoch_us` now
+  keep their sub-second part when converted to timestamps. Previously an
+  integer column was divided by 1000 in integer arithmetic (twice for
+  `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
+  groupings, and cached results may show the old values until they expire.
+
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means
