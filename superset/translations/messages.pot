@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-23 18:53-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -121,30 +121,6 @@ msgid " to see details."
 msgstr ""
 
 msgid "!= (Is not equal)"
-msgstr ""
-
-msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
-msgstr ""
-
-msgid "Canvas title"
-msgstr ""
-
-msgid "Create canvas"
-msgstr ""
-
-msgid "Create canvas from dashboard"
-msgstr ""
-
-msgid "Open canvas"
-msgstr ""
-
-msgid "The canvas could not be created."
-msgstr ""
-
-msgid "The canvas is ready. Everything on the dashboard was carried over."
-msgstr ""
-
-msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
 msgstr ""
 
 #, python-format
@@ -524,6 +500,10 @@ msgid "%s (copy from %s)"
 msgstr ""
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -668,6 +648,10 @@ msgid "%s column(s)"
 msgstr ""
 
 #, python-format
+msgid "%s could not be tagged because you don’t have edit permissions to all selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -741,10 +725,6 @@ msgstr[1] ""
 
 #, python-format
 msgid "%s item(s)"
-msgstr ""
-
-#, python-format
-msgid "%s items could not be tagged because you don’t have edit permissions to all selected objects."
 msgstr ""
 
 #, python-format
@@ -836,6 +816,12 @@ msgstr[1] ""
 #, python-format
 msgid "%s saved metric(s)"
 msgstr ""
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "%s second"
@@ -1303,6 +1289,13 @@ msgstr ""
 msgid "A dashboard filter or display control has incompatible semantic selections. Dynamic group-by is unsupported on versioned semantic views; remove this chart from that control's scope. For other filters or controls, reset and reselect fields or saved values. If it targets another semantic view, remove this chart from its scope."
 msgstr ""
 
+msgid "A dashboard filter this report refers to no longer exists. Update the report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid "A dashboard filter this report uses no longer exists: %(filters)s. The report will not be sent until you remove or replace it."
+msgstr ""
+
 msgid "A database error occurred. Please try again shortly."
 msgstr ""
 
@@ -1370,6 +1363,9 @@ msgstr ""
 msgid "A multiplier applied to the point radius. Use this to uniformly scale all points."
 msgstr ""
 
+msgid "A new canvas is created with the same charts, filters and layout. This dashboard is not changed."
+msgstr ""
+
 msgid "A new chart and dashboard will be created."
 msgstr ""
 
@@ -1416,6 +1412,9 @@ msgstr ""
 
 #, python-format
 msgid "A password reset was requested for the %(app_name)s account \"%(username)s\"."
+msgstr ""
+
+msgid "A pivot table needs at least one metric"
 msgstr ""
 
 msgid "A polar coordinate chart where the circle is broken into wedges of equal angle, and the value represented by any wedge is illustrated by its area, rather than its radius or sweep angle. Click a wedge to expand its time period into a full pie."
@@ -2259,7 +2258,7 @@ msgstr ""
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
-msgid "Also overwrite all assets (charts, datasets and databases)"
+msgid "Also overwrite all assets (charts, datasets, databases and annotation layers). Dataset columns, metrics and annotations missing from the file are deleted."
 msgstr ""
 
 msgid "Altered"
@@ -3607,6 +3606,10 @@ msgstr ""
 msgid "Cannot find the table (%s) metadata."
 msgstr ""
 
+#, python-format
+msgid "Cannot flatten the result: the column(s) %(names)s are present both as an index level and as a column. Rename or remove the duplicate column or dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr ""
 
@@ -3640,6 +3643,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -4597,10 +4603,10 @@ msgstr ""
 msgid "Column containing ISO 3166-2 codes of region/province/department in your table."
 msgstr ""
 
-msgid "Column containing latitude data"
+msgid "Column containing latitude data, in decimal degrees"
 msgstr ""
 
-msgid "Column containing longitude data"
+msgid "Column containing longitude data, in decimal degrees"
 msgstr ""
 
 msgid "Column data types"
@@ -5258,6 +5264,12 @@ msgstr ""
 msgid "Create and explore dataset"
 msgstr ""
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 msgid "Create chart"
 msgstr ""
 
@@ -5510,6 +5522,9 @@ msgstr ""
 
 #, python-format
 msgid "DB column %(col_name)s has unknown type: %(value_type)s"
+msgstr ""
+
+msgid "DB engine"
 msgstr ""
 
 msgid "DD/MM format dates, international and European format"
@@ -5950,6 +5965,9 @@ msgstr ""
 
 #, python-format
 msgid "Dataset renamed to '%s'"
+msgstr ""
+
+msgid "Dataset saved, columns not refreshed"
 msgstr ""
 
 #, python-format
@@ -6799,6 +6817,9 @@ msgid "Drag and drop components to this tab"
 msgstr ""
 
 msgid "Drag columns and metrics here to customize tooltip content. Order matters - items will appear in the same order in tooltips. Click the button to manually select columns and metrics."
+msgstr ""
+
+msgid "Drag to move"
 msgstr ""
 
 msgid "Drag to reorder"
@@ -8074,6 +8095,10 @@ msgid "Failed to export chart data. Please try again or contact your administrat
 msgstr ""
 
 msgid "Failed to fetch API keys"
+msgstr ""
+
+#, python-format
+msgid "Failed to fetch user info: %s"
 msgstr ""
 
 msgid "Failed to generate chart edit URL"
@@ -10139,6 +10164,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr ""
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -10723,6 +10751,9 @@ msgstr ""
 msgid "Metric percent change in value from `since` to `until`"
 msgstr ""
 
+msgid "Metric separator"
+msgstr ""
+
 msgid "Metric that defines the size of the bubble"
 msgstr ""
 
@@ -11167,6 +11198,9 @@ msgid "Network throughput in bytes/s as bits (1000000 => 8Mbps)"
 msgstr ""
 
 msgid "New"
+msgstr ""
+
+msgid "New canvas"
 msgstr ""
 
 msgid "New chart"
@@ -11791,9 +11825,6 @@ msgstr ""
 msgid "Off"
 msgstr ""
 
-msgid "Offline"
-msgstr ""
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr ""
 
@@ -11961,6 +11992,9 @@ msgstr ""
 msgid "Open as new dashboard"
 msgstr ""
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr ""
 
@@ -12045,6 +12079,9 @@ msgid "Optional metric whose value sets the start of the gauge axis. Overrides M
 msgstr ""
 
 msgid "Optional name of the data column."
+msgstr ""
+
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
 msgstr ""
 
 msgid "Optional warning about use of this metric"
@@ -13010,6 +13047,9 @@ msgid "Ranking"
 msgstr ""
 
 msgid "Ratio"
+msgstr ""
+
+msgid "Ratio (%)"
 msgstr ""
 
 msgid "Raw epoch conversion does not specify the partition bucket. Use the expression that populates the partition key, including its hour or day rounding and timezone. Filters will not be mirrored."
@@ -15940,6 +15980,9 @@ msgstr ""
 msgid "Stop running (Ctrl + x)"
 msgstr ""
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr ""
 
@@ -16229,6 +16272,10 @@ msgstr ""
 msgid "Table cache timeout"
 msgstr ""
 
+#, python-brace-format
+msgid "Table chart only. Show cells as links that open in a new tab. {value} is replaced with the cell value, for example https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 msgid "Table columns"
 msgstr ""
 
@@ -16296,8 +16343,9 @@ msgstr ""
 msgid "Tag updated"
 msgstr ""
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
+msgid "Tagged %s"
 msgstr ""
 
 msgid "Tagged Object could not be deleted."
@@ -16421,6 +16469,9 @@ msgid "Text / Markdown"
 msgstr ""
 
 msgid "Text align"
+msgstr ""
+
+msgid "Text displayed between the primary and secondary metrics"
 msgstr ""
 
 msgid "Text embedded in email"
@@ -16575,7 +16626,23 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid "The canvas is ready. These parts of the dashboard have no canvas equivalent and were left out:"
+msgstr ""
+
 msgid "The canvas was replaced since this draft started, so all your changes were reapplied to it without checking what they overwrite. Review them, then save."
+msgstr ""
+
+msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
 msgstr ""
 
 #, python-format
@@ -16706,6 +16773,9 @@ msgstr ""
 msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
+msgid "The dashboard tab this report was sending no longer exists. Select a tab before saving, or the report will send the whole dashboard."
+msgstr ""
+
 msgid "The dashboard this report targets was deleted. Restore the dashboard, or update the report to point at an active dashboard."
 msgstr ""
 
@@ -16807,6 +16877,13 @@ msgid "The dataset was changed by another user or browser tab after you opened i
 msgstr ""
 
 msgid "The dataset was changed by another user or browser tab after you opened it. Reopen it to pick up the latest version, then reapply your changes."
+msgstr ""
+
+#, python-format
+msgid "The dataset was saved, but its columns could not be refreshed from its SQL: %(error)s"
+msgstr ""
+
+msgid "The dataset was saved, but its columns could not be refreshed."
 msgstr ""
 
 msgid "The datasource couldn't be loaded"
@@ -17541,6 +17618,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr ""
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 msgid "The version of the service"
 msgstr ""
 
@@ -18030,6 +18110,9 @@ msgstr ""
 msgid "This chart can't be shown here because its database connection isn't set up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
 
+msgid "This chart can't render because the Content Security Policy blocks the code Handlebars generates from templates. Ask your administrator about allowing 'unsafe-eval' in script-src."
+msgstr ""
+
 msgid "This chart couldn't be drawn."
 msgstr ""
 
@@ -18392,6 +18475,10 @@ msgid "This placement has no data binding."
 msgstr ""
 
 msgid "This query asks for more rows than this semantic provider can return. Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+#, python-format
+msgid "This report refers to %(missing)s, which no longer exists on the dashboard. Update the report to refer to active filters."
 msgstr ""
 
 #, python-format
@@ -19396,6 +19483,9 @@ msgid "Unknown user"
 msgstr ""
 
 msgid "Unknown value"
+msgstr ""
+
+msgid "Unnamed filter"
 msgstr ""
 
 msgid "Unpin"
@@ -20618,7 +20708,7 @@ msgid "You already had unsaved changes to this canvas, so they were reopened. Di
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
+msgid "You are adding tags to %s"
 msgstr ""
 
 msgid "You are already subscribed to this chart. Your existing report has been opened for editing."
@@ -21060,6 +21150,9 @@ msgstr ""
 msgid "ZIP file contains no data files"
 msgstr ""
 
+msgid "ZIP file is corrupt or password-protected"
+msgstr ""
+
 msgid "Zebra striping"
 msgstr ""
 
@@ -21097,6 +21190,9 @@ msgid "[desc]"
 msgstr ""
 
 msgid "[optional] this secondary metric is used to define the color as a ratio against the primary metric. When omitted, the color is categorical and based on labels"
+msgstr ""
+
+msgid "[unknown error]"
 msgstr ""
 
 msgid "[untitled customization]"
@@ -21351,6 +21447,9 @@ msgid "css"
 msgstr ""
 
 msgid "css_template"
+msgstr ""
+
+msgid "ctrl + click"
 msgstr ""
 
 msgid "cumsum"
@@ -21868,6 +21967,9 @@ msgstr ""
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr ""
 
+msgid "new label"
+msgstr ""
+
 msgid "no SQL validator is configured"
 msgstr ""
 
@@ -22298,4 +22400,11 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
+msgstr ""
+
+#: superset/common/query_actions.py
+msgid "No numeric metric values returned for this range."
+msgstr ""
+
+msgid "⌘ + click"
 msgstr ""

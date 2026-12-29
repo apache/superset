@@ -24,7 +24,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Any, Callable, TYPE_CHECKING, TypeVar, Union
+from collections.abc import Callable
+from typing import Any, TYPE_CHECKING, TypeVar, Union
 
 from flask import current_app
 from redis.exceptions import RedisError, TimeoutError as RedisTimeoutError

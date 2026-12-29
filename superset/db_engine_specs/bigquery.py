@@ -21,9 +21,10 @@ import logging
 import re
 import sys
 import urllib
+from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
-from typing import Any, Callable, TYPE_CHECKING, TypedDict
+from typing import Any, TYPE_CHECKING, TypedDict
 
 import pandas as pd
 from apispec import APISpec

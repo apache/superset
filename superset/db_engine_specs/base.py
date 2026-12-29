@@ -21,17 +21,15 @@ from __future__ import annotations
 import logging
 import re
 import warnings
-from collections.abc import Collection, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 from inspect import signature
 from re import Match, Pattern
 from typing import (
     Any,
-    Callable,
     cast,
-    ContextManager,
     NamedTuple,
     Optional,
     TYPE_CHECKING,
@@ -1687,7 +1685,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         catalog: str | None = None,
         schema: str | None = None,
         source: utils.QuerySource | None = None,
-    ) -> ContextManager[Engine]:
+    ) -> AbstractContextManager[Engine]:
         """
         Return an engine context manager.
 
@@ -1786,6 +1784,25 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return isinstance(sqla_type, types.String) or (
             isinstance(sqla_type, type) and issubclass(sqla_type, types.String)
         )
+
+    @classmethod
+    def get_parsed_temporal_column_expr(
+        cls,
+        col: ColumnClause,
+        pdf: str | None,
+    ) -> ColumnClause:
+        """
+        The timestamp a temporal string column parses to, for
+        `get_temporal_column_shift_expr` to shift.
+
+        `get_timestamp_expr` converts such a column inside the time grain
+        expression, so a shift applied to the column itself would land on the
+        text. Engines that convert there override this to convert first; the
+        column is returned unchanged where the shift accepts it as is. Epoch
+        columns aren't handled here: they come back unchanged on every engine,
+        including those that can't add an interval to a number.
+        """
+        return col
 
     @classmethod
     def get_temporal_column_shift_expr(
