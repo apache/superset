@@ -23,10 +23,12 @@ from marshmallow import Schema
 from sqlalchemy.orm import Session  # noqa: F401
 
 from superset.commands.database.exceptions import DatabaseImportError
-from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.importers.v1 import ImportModelsCommand
-from superset.commands.importers.v1.errors import import_error_context
+from superset.commands.importers.v1.errors import (
+    import_databases,
+    import_error_context,
+)
 from superset.daos.database import DatabaseDAO
 from superset.databases.schemas import ImportV1DatabaseSchema
 from superset.datasets.schemas import ImportV1DatasetSchema
@@ -51,19 +53,8 @@ class ImportDatabasesCommand(ImportModelsCommand):
         contents: dict[str, Any] | None = None,
     ) -> None:
         # first import databases
-        database_ids: dict[str, int] = {}
-        database_configs: dict[str, dict[str, Any]] = {}
-        for file_name, config in configs.items():
-            if file_name.startswith("databases/"):
-                # Keep engine metadata after import_database consumes the config.
-                database_config = config.copy()
-                # An overwrite replaces the existing connection's name and URI.
-                with import_error_context(
-                    file_name, database_config, use_existing=not overwrite
-                ):
-                    database = import_database(config, overwrite=overwrite)
-                database_ids[str(database.uuid)] = database.id
-                database_configs[str(database.uuid)] = database_config
+        # An overwrite replaces the existing connection's name and URI.
+        database_ids, database_configs = import_databases(configs, overwrite=overwrite)
 
         # import related datasets
         for file_name, config in configs.items():

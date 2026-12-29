@@ -22,6 +22,12 @@ from superset.constants import TimeGrain
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
 from superset.errors import SupersetErrorType
 
+# An error keyword that starts the diagnostic: not preceded by another word
+# (``staging table``), a quoted name, or an identifier character.
+_KEYWORD_START = r'(?<![\w"] )(?<![\w.$"])'
+# One identifier, plain or double-quoted, optionally schema-qualified.
+_IDENTIFIER = r'(?:"[^"\n]*"|[\w$]+)(?:\.(?:"[^"\n]*"|[\w$]+))*'
+
 
 class ExasolEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-method
     """Engine spec for Exasol"""
@@ -38,7 +44,15 @@ class ExasolEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-method
             SupersetErrorType.SYNTAX_ERROR,
             {},
         ),
-        re.compile(r"(?P<message>table [^\n]* does not exist[^\n]*)", re.IGNORECASE): (
+        # Exasol reports a missing table as ``table <NAME> does not exist``.
+        # Like the column pattern below, the keyword must start the diagnostic
+        # (not follow another word, as in ``staging table X does not exist``)
+        # and be followed by at most one qualified identifier.
+        re.compile(
+            rf"(?P<message>{_KEYWORD_START}table(?: {_IDENTIFIER})?"
+            r" does not exist[^\n]*)",
+            re.IGNORECASE,
+        ): (
             "%(message)s",
             SupersetErrorType.TABLE_DOES_NOT_EXIST_ERROR,
             {},
@@ -48,8 +62,7 @@ class ExasolEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-method
         # ``object COLUMN not found``) and be followed by at most one qualified
         # identifier.
         re.compile(
-            r'(?P<message>(?<![\w"] )(?<![\w.$"])column'
-            r'(?: (?:"[^"\n]*"|[\w$]+)(?:\.(?:"[^"\n]*"|[\w$]+))*)?'
+            rf"(?P<message>{_KEYWORD_START}column(?: {_IDENTIFIER})?"
             r" not found[^\n]*)",
             re.IGNORECASE,
         ): (

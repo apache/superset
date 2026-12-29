@@ -251,6 +251,95 @@ test('drops an empty list, which the backend rejects', () => {
   );
 });
 
+test('an operator object with two keys applies both conditions', () => {
+  expect(parseRisonFilters('(year:(gte:2020,lte:2024))')).toEqual([
+    { subject: 'year', operator: '>=', comparator: 2020 },
+    { subject: 'year', operator: '<=', comparator: 2024 },
+  ]);
+});
+
+test('an operator object with two keys reads back after encoding', () => {
+  const filters = parseRisonFilters('(year:(gte:2020,lte:2024),country:USA)');
+  const readBack = parseRisonFilters(risonFiltersToString(filters));
+  expect(readBack).toHaveLength(filters.length);
+  expect(readBack).toEqual(expect.arrayContaining(filters));
+});
+
+test('an operator object with a key it does not know is dropped whole', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(parseRisonFilters('(year:(gte:2020,ilike:x),country:USA)')).toEqual([
+      { subject: 'country', operator: '==', comparator: 'USA' },
+    ]);
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring unsupported Rison condition:',
+      'year',
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('NOT drops an operator object with two keys it cannot negate', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(
+      parseRisonFilters('(NOT:(year:(gte:2020,lte:2024)),country:USA)'),
+    ).toEqual([{ subject: 'country', operator: '==', comparator: 'USA' }]);
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring unsupported Rison NOT condition:',
+      'year',
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test('OR drops a branch with an operator object of two keys', () => {
+  expect(
+    parseRisonFilters('(OR:!((year:(gte:2020,lte:2024)),(year:2025)),x:1)'),
+  ).toEqual([{ subject: 'x', operator: '==', comparator: 1 }]);
+});
+
+test('an empty operator object is skipped and the other filters still apply', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    expect(parseRisonFilters('(name:(),year:2024)')).toEqual([
+      { subject: 'year', operator: '==', comparator: 2024 },
+    ]);
+    expect(warn).toHaveBeenCalledWith(
+      'Ignoring unsupported Rison condition:',
+      'name',
+    );
+    expect(parseRisonFilters('(NOT:(name:()),year:2024)')).toEqual([
+      { subject: 'year', operator: '==', comparator: 2024 },
+    ]);
+    expect(parseRisonFilters('(OR:!((name:()),(name:x)),year:2024)')).toEqual([
+      { subject: 'year', operator: '==', comparator: 2024 },
+    ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test.each(['(between:5)', '(between:!(5))', '(between:!(1,2,3))'])(
+  'a between that is not a two-value list is skipped: %s',
+  operatorObject => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(parseRisonFilters(`(x:${operatorObject},year:2024)`)).toEqual([
+        { subject: 'year', operator: '==', comparator: 2024 },
+      ]);
+      expect(warn).toHaveBeenCalledWith(
+        'Ignoring unsupported Rison condition:',
+        'x',
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  },
+);
+
 test('should parse comparison operators', () => {
   expect(parseRisonFilters('(sales:(gt:100000))')[0].operator).toBe('>');
   expect(parseRisonFilters('(age:(gte:18))')[0].operator).toBe('>=');
@@ -1181,23 +1270,127 @@ test('a later-target clause on a required filter keeps the default', () => {
   expect(hydrated.shared.filterState?.value).toEqual(['USA']);
 });
 
-test('a second clause on a range filter goes to URL Filters', () => {
+test.each([
+  ['one operator object', '(year:(gte:2020,lte:2024))'],
+  ['the upper bound first', '(year:(lte:2024,gte:2020))'],
+  ['an AND branch', '(year:(gte:2020),AND:!((year:(lte:2024))))'],
+  ['another spelling', '(year:(gte:2020),Year:(lte:2024))'],
+  [
+    'a repeated bound',
+    '(year:(gte:2020,lte:2024),AND:!((year:(gte:2020)),(year:(lte:2024))))',
+  ],
+  [
+    'the same range repeated as a between',
+    '(year:(gte:2020,lte:2024),AND:!((year:(between:!(2020,2024)))))',
+  ],
+])('two inclusive bounds fill a range filter: %s', (_, url) => {
   const result = injectRisonFiltersIntelligently(
-    parseRisonFilters('(year:(gte:2020),AND:!((year:(lte:2024))))'),
+    parseRisonFilters(url),
     mockNativeFilters,
     mockDataMask,
   );
 
   expect(result.updatedDataMask.filter_2.filterState?.value).toEqual([
-    2020,
-    null,
+    2020, 2024,
   ]);
   expect(result.updatedDataMask.filter_2.extraFormData).toEqual({
-    filters: [{ col: 'year', op: '>=', val: 2020 }],
+    filters: [
+      { col: 'year', op: '>=', val: 2020 },
+      { col: 'year', op: '<=', val: 2024 },
+    ],
   });
-  expect(result.unmatchedFilters).toEqual([
-    { subject: 'year', operator: '<=', comparator: 2024 },
+  expect(result.unmatchedFilters).toEqual([]);
+});
+
+test('a repeated bound is not routed when both bounds are the same value', () => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(year:(gte:2020,lte:2020),AND:!((year:(gte:2020))))'),
+    mockNativeFilters,
+    mockDataMask,
+  );
+
+  expect(result.updatedDataMask.filter_2.filterState?.value).toEqual([
+    2020, 2020,
   ]);
+  expect(result.updatedDataMask.filter_2.extraFormData).toEqual({
+    filters: [{ col: 'year', op: '==', val: 2020 }],
+  });
+  expect(result.unmatchedFilters).toEqual([]);
+});
+
+test.each([
+  ['strict upper', '(year:(gte:2020,lt:2024))', [2020, null], ['<']],
+  ['strict lower', '(year:(gt:2020,lte:2024))', [null, 2024], ['>']],
+  ['both strict', '(year:(gt:2020,lt:2024))', [null, null], ['>', '<']],
+  ['min above max', '(year:(gte:2024,lte:2020))', [2024, null], ['<=']],
+  ['text bound', "(year:(gte:2020,lte:'2024'))", [2020, null], ['<=']],
+  [
+    'two lower bounds',
+    '(year:(gte:2020),Year:(gte:2021))',
+    [2020, null],
+    ['>='],
+  ],
+  [
+    'a bound beside a between',
+    '(year:(between:!(2020,2024)),Year:(gte:2021,lte:2023))',
+    [2020, 2024],
+    ['>=', '<='],
+  ],
+  [
+    'a third bound beside a combined range',
+    '(year:(gte:2020,lte:2024),Year:(lte:2023))',
+    [2020, 2024],
+    ['<='],
+  ],
+])(
+  'range filter bounds that do not make one range go to URL Filters: %s',
+  (_, url, shown, routed) => {
+    const result = injectRisonFiltersIntelligently(
+      parseRisonFilters(url),
+      mockNativeFilters,
+      mockDataMask,
+    );
+
+    expect(result.updatedDataMask.filter_2.filterState?.value).toEqual(shown);
+    expect(result.unmatchedFilters.map(({ operator }) => operator)).toEqual(
+      routed,
+    );
+  },
+);
+
+test.each([
+  ['Minimum', 0, [2020, null], '<='],
+  ['Maximum', 2, [null, 2024], '>='],
+])(
+  'a range filter limited to one value does not combine bounds: %s',
+  (_, enableSingleValue, shown, routed) => {
+    const result = injectRisonFiltersIntelligently(
+      parseRisonFilters('(year:(gte:2020,lte:2024))'),
+      {
+        filter_2: {
+          ...mockNativeFilters.filter_2,
+          controlValues: { enableSingleValue },
+        },
+      },
+      {},
+    );
+
+    expect(result.updatedDataMask.filter_2.filterState?.value).toEqual(shown);
+    expect(result.unmatchedFilters.map(({ operator }) => operator)).toEqual([
+      routed,
+    ]);
+  },
+);
+
+test('two bounds only combine on a range filter', () => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(year:(gte:2020,lte:2024))'),
+    { filter_2: { ...mockNativeFilters.filter_2, filterType: 'other' } },
+    {},
+  );
+
+  expect(result.updatedDataMask.filter_2.filterState?.value).toEqual([2020]);
+  expect(result.unmatchedFilters).toHaveLength(1);
 });
 
 // Known limit: the rewritten URL holds only the routed clause, and nothing
@@ -1235,3 +1428,85 @@ test.each([
     );
   },
 );
+
+test.each([
+  [
+    'two inclusive bounds survive, since nothing is left in the URL',
+    '(year:(gte:2020,lte:2024))',
+    [2020, 2024],
+    '',
+    [2020, 2024],
+  ],
+  [
+    'known limit: a strict second bound clears the first one',
+    '(year:(gte:2020,lt:2024))',
+    [2020, null],
+    '(year:(lt:2024))',
+    [null, null],
+  ],
+  [
+    'between survives, since nothing is left in the URL',
+    '(year:(between:!(2020,2024)))',
+    [2020, 2024],
+    '',
+    [2020, 2024],
+  ],
+])(
+  'a range written in the URL, then reloaded: %s',
+  (_, url, loaded, rewrittenUrl, reloaded) => {
+    const firstLoad = injectRisonFiltersIntelligently(
+      parseRisonFilters(url),
+      mockNativeFilters,
+      mockDataMask,
+    );
+    expect(firstLoad.updatedDataMask.filter_2.filterState?.value).toEqual(
+      loaded,
+    );
+    const rewritten = risonFiltersToString(firstLoad.unmatchedFilters);
+    expect(rewritten).toBe(rewrittenUrl);
+
+    const reload = injectRisonFiltersIntelligently(
+      parseRisonFilters(rewritten),
+      mockNativeFilters,
+      firstLoad.updatedDataMask,
+    );
+    expect(reload.updatedDataMask.filter_2.filterState?.value).toEqual(
+      reloaded,
+    );
+  },
+);
+
+const yearClause = { filters: [{ col: 'year', op: '>=' as const, val: 2020 }] };
+
+test.each([
+  [
+    'keeps a non-empty restored range',
+    [2020, null],
+    { filterState: { value: [2020, null] }, extraFormData: yearClause },
+  ],
+  [
+    'clears a range that is already empty',
+    [null, null],
+    { filterState: { value: [null, null] }, extraFormData: {} },
+  ],
+])('a later-target clause on a range filter %s', (_, restored, expected) => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(nation:(gte:5))'),
+    multiTargetFilters('filter_range'),
+    {
+      shared: {
+        id: 'shared',
+        filterState: { value: restored },
+        extraFormData: yearClause,
+        ownState: {},
+      },
+    },
+  );
+
+  expect(result.unmatchedFilters).toEqual([
+    { subject: 'Nation', operator: '>=', comparator: 5 },
+  ]);
+  expect(result.updatedDataMask.shared).toEqual(
+    expect.objectContaining(expected),
+  );
+});

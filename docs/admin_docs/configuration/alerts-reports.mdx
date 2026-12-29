@@ -686,6 +686,13 @@ The same action is available through the API as
 run. It responds with `403` for users who aren't editors of the schedule and
 `503` when the Celery broker can't be reached.
 
+## Alert History Chart
+
+An alert's execution log has an **Alert History Chart** link, next to **Back to all**. It plots
+the value the alert's query returned on each past run that ended in **Success** or **Not
+triggered**, over time. **Number of runs** picks how many of the latest runs to read: 100, 300 or 500 (the default). Runs that
+returned no numeric value are left out. Reports have no such chart.
+
 ## External Link Redirection
 
 For security, Superset rewrites external links in alert/report email HTML so
@@ -729,7 +736,7 @@ like any other. This is configured per report in the
 - **Enable Retries** – turn on automatic retries for this report.
 - **Maximum Retry Attempts** – how many times to retry before giving up (1–10, default 3).
 - **Send Failed Reports** – send a final failure notification to the report's recipients once all retries fail (default off).
-- **Failure Notifications** – choose whether **Owners** and/or **Report Recipients** get a notification after a failed retry attempt (not the initial failure). Report recipients are notified on their configured channel (email, Slack, etc). Owner notifications only go to owners who are individual users — a report owned solely through a role or group won't get an owner notification even with this enabled.
+- **Failure Notifications** – choose whether **Owners** and/or **Report Recipients** get a notification after a failed retry attempt (not the initial failure). Report recipients are notified on their configured channel (email, Slack, etc). Owner notifications go to every active owner who is an individual user. A role or group that owns the report isn't notified as a whole: only the report's creator and last modifier are, if they are active and still belong to it.
 
 While a retry is pending, the report's status shows as **Retrying**
 (`RETRYING` in `ReportState`) rather than `Error`. Each retry uses

@@ -796,6 +796,12 @@ class RLSAsSubqueryTransformer(RLSTransformer):
         return node
 
 
+_RLS_TRANSFORMERS: dict[RLSMethod, type[RLSTransformer]] = {
+    RLSMethod.AS_PREDICATE: RLSAsPredicateTransformer,
+    RLSMethod.AS_SUBQUERY: RLSAsSubqueryTransformer,
+}
+
+
 @dataclass(eq=True, frozen=True)
 class Table:
     """
@@ -1223,6 +1229,7 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
 
         :param catalog: The default catalog for non-qualified table names
         :param schema: The default schema for non-qualified table names
+        :param predicates: The rules to apply, by table.
         :param method: The method to use for applying the rules.
         :param subquery_predicates: The rules for tables read inside a sub-query
             (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
@@ -1940,6 +1947,13 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # table locks that hold until released or the session ends.
             "LOCK",
             "UNLOCK",
+            # Redshift/Athena `UNLOAD (...) TO 's3://...'` writes query results
+            # to object storage, the counterpart of `COPY ... TO`.
+            "UNLOAD",
+            # Teradata `COLLECT STATISTICS` / `COLLECT STATS` writes optimizer
+            # statistics, like ANALYZE. (Teradata `COMMENT` is handled in
+            # is_mutating(), since one of its forms is a read.)
+            "COLLECT",
             # NOTE: `SHOW` is intentionally NOT included. It is a read (mutates
             # nothing), so classifying it as mutating would be wrong for every
             # is_mutating()/has_mutation() consumer (the commit decision, the
@@ -1948,6 +1962,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # `SHOW server_version` belongs in a denylist (DISALLOWED_SQL_FUNCTIONS
             # already blocks version()/pg_read_file), not in the mutation check.
         }
+    )
+
+    # A string literal, or an AS/IS clause, in the body of an unparsed COMMENT.
+    _COMMENT_WRITE_RE = re.compile(r"'|\b(?:AS|IS)\b", re.IGNORECASE)
+    # Double-quoted identifiers and comments, removed first so their contents
+    # can't match.
+    _COMMENT_IGNORED_TEXT_RE = re.compile(
+        r'"(?:[^"]|"")*"|/\*.*?\*/|--[^\n]*', re.DOTALL
     )
 
     # Stage file-management heads: ``PUT``/``GET`` move files between the host
@@ -3099,6 +3121,20 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             if (
                 self._dialect in self._SET_RESET_MUTATING_DIALECTS
                 and command_name in self._SET_RESET_COMMAND_NAMES
+            ):
+                return True
+
+            # Unparsed COMMENT (Teradata `COMMENT [ON] <object> [AS|IS] 'text'`)
+            # writes the catalog, like COMMENT ON. Teradata's `COMMENT <object>`
+            # with no text reads the comment back, so only a body carrying text
+            # or an AS/IS clause counts as a write.
+            # Matched on the leading keyword, like the check above.
+            if command_name.partition(" ")[0] == "COMMENT" and (
+                self._COMMENT_WRITE_RE.search(
+                    self._COMMENT_IGNORED_TEXT_RE.sub(
+                        "", str(self._parsed.expression or "")
+                    )
+                )
             ):
                 return True
 
@@ -4585,6 +4621,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         :param catalog: The default catalog for non-qualified table names
         :param schema: The default schema for non-qualified table names
+        :param predicates: The rules to apply, by table.
         :param method: The method to use for applying the rules.
         :param subquery_predicates: The rules for tables read inside a sub-query
             (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
@@ -4599,19 +4636,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if not predicates and not subquery_predicates:
             return False
 
-        transformers = {
-            RLSMethod.AS_PREDICATE: RLSAsPredicateTransformer,
-            RLSMethod.AS_SUBQUERY: RLSAsSubqueryTransformer,
-        }
-        if method not in transformers:
+        if method not in _RLS_TRANSFORMERS:
             raise ValueError(f"Invalid RLS method: {method}")
 
-        transformer = transformers[method](catalog, schema, predicates, catalog_schemas)
+        transformer_class = _RLS_TRANSFORMERS[method]
+        transformer = transformer_class(catalog, schema, predicates, catalog_schemas)
         subquery_transformer = transformer
         scopes = _traverse_statement_scopes(self._parsed)
         subquery_scopes: set[int] = set()
         if subquery_predicates is not None:
-            subquery_transformer = transformers[method](
+            subquery_transformer = transformer_class(
                 catalog, schema, subquery_predicates, catalog_schemas
             )
             subquery_scopes = _find_subquery_scopes(scopes)
@@ -5437,7 +5471,18 @@ def _traverse_statement_scopes(statement: exp.Expression) -> list[Scope]:
         queries it left out
     """
     scopes = traverse_scope(statement)
-    if not isinstance(statement, (exp.Query, exp.DDL, exp.DML, exp.Values)):
+    if not isinstance(
+        statement,
+        (
+            exp.Query,
+            exp.DDL,
+            exp.DML,
+            exp.Values,
+            exp.IfBlock,
+            exp.WhileBlock,
+            exp.Block,
+        ),
+    ):
         return scopes
 
     traversed = {id(scope.expression): scope for scope in scopes}

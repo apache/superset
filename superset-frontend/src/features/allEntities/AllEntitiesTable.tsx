@@ -29,7 +29,6 @@ import { TagsList, type TagType } from 'src/components';
 import { SubjectPile } from 'src/features/subjects/SubjectPile';
 import { ViewersCell } from 'src/features/subjects/ViewersCell';
 import { TaggedObject, TaggedObjects } from 'src/types/TaggedObject';
-import type Subject from 'src/types/Subject';
 import { Typography } from '@superset-ui/core/components/Typography';
 import { ensureAppRoot } from 'src/utils/navigationUtils';
 
@@ -62,6 +61,50 @@ interface AllEntitiesTableProps {
   objects: TaggedObjects;
   canEditTag: boolean;
 }
+
+// Cells live at module level so React keeps the same component between renders.
+interface EntityCellProps {
+  row: {
+    original: Partial<
+      Pick<TaggedObject, 'tags' | 'editors' | 'viewers' | 'published'>
+    >;
+  };
+}
+
+// Only show custom type tags
+const TagsCell = ({
+  row: {
+    original: { tags = [] },
+  },
+}: EntityCellProps) => (
+  <TagsList
+    tags={tags.filter(
+      (tag: TagType) =>
+        tag.type !== undefined && ['TagType.custom', 1].includes(tag.type),
+    )}
+    maxTags={MAX_TAGS_TO_SHOW}
+  />
+);
+
+const EditorsCell = ({
+  row: {
+    original: { editors = [] },
+  },
+}: EntityCellProps) => <SubjectPile subjects={editors} />;
+
+// The tag API always sends no viewers for saved queries, so "All users" would
+// be wrong for them: they get a plain list instead of a ViewersCell.
+const QueryViewersCell = ({
+  row: {
+    original: { viewers = [] },
+  },
+}: EntityCellProps) => <SubjectPile subjects={viewers} />;
+
+const EntityViewersCell = ({
+  row: {
+    original: { viewers = [], published },
+  },
+}: EntityCellProps) => <ViewersCell viewers={viewers} published={published} />;
 
 export default function AllEntitiesTable({
   search: _search = '',
@@ -101,38 +144,14 @@ export default function AllEntitiesTable({
             id: type,
           },
           {
-            Cell: ({
-              row: {
-                original: { tags = [] },
-              },
-            }: {
-              row: {
-                original: {
-                  tags: TagType[];
-                };
-              };
-            }) => (
-              // Only show custom type tags
-              <TagsList
-                tags={tags.filter(
-                  (tag: TagType) =>
-                    tag.type !== undefined &&
-                    ['TagType.custom', 1].includes(tag.type),
-                )}
-                maxTags={MAX_TAGS_TO_SHOW}
-              />
-            ),
+            Cell: TagsCell,
             Header: t('Tags'),
             accessor: 'tags',
             disableSortBy: true,
             id: 'tags',
           },
           {
-            Cell: ({
-              row: {
-                original: { editors = [] },
-              },
-            }: any) => <SubjectPile subjects={editors} />,
+            Cell: EditorsCell,
             Header: t('Editors'),
             accessor: 'editors',
             disableSortBy: true,
@@ -142,22 +161,7 @@ export default function AllEntitiesTable({
           ...(isFeatureEnabled(FeatureFlag.EnableViewers)
             ? [
                 {
-                  Cell: ({
-                    row: {
-                      original: { viewers = [], published },
-                    },
-                  }: {
-                    row: {
-                      original: { viewers?: Subject[]; published?: boolean };
-                    };
-                  }) =>
-                    // The tag API always sends no viewers for saved queries,
-                    // so "All users" would be wrong for them.
-                    type === 'query' ? (
-                      <SubjectPile subjects={viewers} />
-                    ) : (
-                      <ViewersCell viewers={viewers} published={published} />
-                    ),
+                  Cell: type === 'query' ? QueryViewersCell : EntityViewersCell,
                   Header: t('Viewers'),
                   accessor: 'viewers',
                   disableSortBy: true,
