@@ -22,14 +22,51 @@ import re
 
 import pytest
 from fastmcp.tools import Tool
+from jsonschema import Draft202012Validator
 
-from superset.mcp_service.app import mcp
+from superset.mcp_service.app import get_default_instructions, mcp
 from superset.mcp_service.mcp_config import MCP_TOOL_SEARCH_CONFIG
 from superset.mcp_service.server import (
     _create_search_result_serializer,
     _request_instructions,
     _truncate_description,
 )
+from superset.utils import json
+
+
+@pytest.mark.asyncio
+async def test_data_tool_examples_match_served_schemas() -> None:
+    """Check complete arguments, including a tool without a request wrapper."""
+    tools = {tool.name: tool for tool in await mcp.list_tools(run_middleware=True)}
+    section = get_default_instructions().split("IMPORTANT - Request Wrapper:")[1]
+    examples = dict(re.findall(r"^  (\w+) (\{.*\})$", section.split("\n\n")[0], re.M))
+    for name, raw in examples.items():
+        schema = tools[name].to_mcp_tool().inputSchema
+        Draft202012Validator(schema).validate(json.loads(raw))
+    assert "get_chart_type_schema" in examples
+    for name in (
+        "get_database_info",
+        "get_dataset_info",
+        "query_dataset",
+        "execute_sql",
+    ):
+        assert name in examples
+        tool = tools[name]
+        validator = Draft202012Validator(tool.to_mcp_tool().inputSchema)
+        blocks = re.findall(r"```json\s*(.*?)```", tool.description or "", re.S)
+        if name == "execute_sql":
+            summary = _create_search_result_serializer({"include_schemas": False})
+            blocks = re.findall(r"``(\{.*?\})``", summary([tool])[0]["description"])
+        assert blocks, name
+        for block in blocks:
+            arguments = json.loads(block)
+            validator.validate(arguments)
+            assert not validator.is_valid(arguments["request"])
+            if name == "query_dataset":
+                bounds = arguments["request"]["filters"]
+                assert [f["op"] for f in bounds] == [">=", "<="]
+                assert bounds[0]["col"] == bounds[1]["col"]
+
 
 CONSTRAINTS = {
     "list_dashboards": ("Do NOT pass", "top-level", '{"request": {'),
