@@ -31,6 +31,7 @@ from superset.mcp_service.middleware import ToolResultCompatibilityMiddleware
 from superset.mcp_service.query.schemas import (
     ListQueriesRequest,
     QueryFilter,
+    QueryInfo,
 )
 from superset.utils import json
 from superset.utils.error_sanitization import GENERIC_ERROR_MESSAGE
@@ -92,6 +93,105 @@ class TestQueryFilterSchema:
         f = QueryFilter(col="start_time", opr=opr, value=value)
         assert f.value == value
         assert isinstance(f.value, type(value))
+
+    @pytest.mark.parametrize("col", ["database_id", "user_id"])
+    @pytest.mark.parametrize("value", ["abc", "", "1.5", "1e3", "1_000", 1.5, True])
+    def test_id_filter_rejects_non_integer(self, col, value):
+        """Integer columns; PostgreSQL raises DataError/ProgrammingError on these."""
+        with pytest.raises(ValidationError, match="filter_value_not_integer_id"):
+            QueryFilter(col=col, opr="eq", value=value)
+
+    @pytest.mark.parametrize("col", ["database_id", "user_id"])
+    @pytest.mark.parametrize(
+        ("value", "expected"), [(7, 7), ("7", 7), (" 7 ", 7), ("-1", -1), (7.0, 7)]
+    )
+    def test_id_filter_coerces_integer_values(self, col, value, expected):
+        f = QueryFilter(col=col, opr="eq", value=value)
+        assert f.value == expected
+        assert type(f.value) is int
+
+    @pytest.mark.parametrize("opr", ["in", "nin"])
+    def test_id_filter_validates_list_values(self, opr):
+        assert QueryFilter(col="database_id", opr=opr, value=["1", 2]).value == [1, 2]
+        with pytest.raises(ValidationError, match="filter_value_not_integer_id"):
+            QueryFilter(col="database_id", opr=opr, value=[1, "abc"])
+
+    @pytest.mark.parametrize("opr", ["is_null", "is_not_null"])
+    def test_id_null_operators_skip_value_coercion(self, opr):
+        f = QueryFilter(col="user_id", opr=opr, value="")
+        assert f.value == ""
+
+    @pytest.mark.parametrize("opr", ["sw", "ew", "ct", "like", "ilike"])
+    def test_id_pattern_operators_keep_text_values(self, opr):
+        """Pattern operators match text, as they did before; values pass through."""
+        f = QueryFilter(col="database_id", opr=opr, value="1")
+        assert f.value == "1"
+
+
+@pytest.mark.parametrize("col", ["database_id", "user_id"])
+async def test_id_filter_error_names_reason_on_the_wire(col):
+    """The middleware exposes the server-owned reason, not the generic text."""
+    server = FastMCP("id-filter-validation")
+    server.add_middleware(ToolResultCompatibilityMiddleware())
+
+    def validate(request: ListQueriesRequest) -> str:
+        """Validate a request without executing a tool."""
+        return "ok"
+
+    server.tool(validate)
+    bad_value = "not-an-id-xyz"
+    async with Client(server) as client:
+        result = await client.call_tool_mcp(
+            "validate",
+            {"request": {"filters": [{"col": col, "opr": "eq", "value": bad_value}]}},
+        )
+    assert result.isError is True
+    message = " ".join(
+        block.text for block in result.content if isinstance(block, TextContent)
+    )
+    assert "Filter value must be an integer ID for this column" in message
+    assert "Invalid value; check the field schema" not in message
+    assert bad_value not in message
+
+
+@patch("superset.daos.query.QueryDAO.list")
+@pytest.mark.asyncio
+async def test_list_queries_rejects_non_integer_database_id(mock_list, mcp_server):
+    """A non-numeric ID is refused before the DAO builds any SQL."""
+    async with Client(mcp_server) as client:
+        with pytest.raises(ToolError):
+            await client.call_tool(
+                "list_queries",
+                {
+                    "request": {
+                        "filters": [{"col": "database_id", "opr": "eq", "value": "abc"}]
+                    }
+                },
+            )
+    mock_list.assert_not_called()
+
+
+@patch("superset.daos.query.QueryDAO.list")
+@pytest.mark.asyncio
+async def test_list_queries_passes_integer_ids_to_dao(mock_list, mcp_server):
+    """Integer strings reach the DAO as ints, so PostgreSQL compares integers."""
+    mock_list.return_value = ([], 0)
+    async with Client(mcp_server) as client:
+        await client.call_tool(
+            "list_queries",
+            {
+                "request": {
+                    "filters": [
+                        {"col": "database_id", "opr": "eq", "value": "3"},
+                        {"col": "user_id", "opr": "in", "value": ["4", 5]},
+                    ]
+                }
+            },
+        )
+    filters = mock_list.call_args.kwargs["column_operators"]
+    values = {f.col: f.value for f in filters}
+    assert values["database_id"] == 3
+    assert values["user_id"] == [4, 5]
 
 
 async def test_start_time_filter_error_names_reason_on_the_wire():
@@ -477,3 +577,11 @@ async def test_tool_errors_report_superset_message_to_signed_in_users_only(
         assert all(str(GENERIC_ERROR_MESSAGE) in text for text in reported)
     else:
         assert all(f"{summary}: {_LEAK_MARKER}" in text for text in reported)
+
+
+@pytest.mark.parametrize("field", ["start_time", "end_time"])
+def test_query_info_time_fields_are_described_in_milliseconds(field):
+    """Query stores epoch milliseconds (now_as_float); the schema must say so."""
+    description = QueryInfo.model_fields[field].description
+    assert "milliseconds" in description
+    assert "(seconds since epoch)" not in description

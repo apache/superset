@@ -62,6 +62,7 @@ import {
   isObject,
   makeQuoteAwareTokenizer,
   mapOptions,
+  renderOption,
   sortComparatorWithSearchHelper,
   sortSelectedFirstHelper,
   splitWithQuoteEscaping,
@@ -73,7 +74,6 @@ import {
   StyledCheckOutlined,
   StyledContainer,
   StyledHeader,
-  StyledNewOptionBadge,
   StyledSelect,
   StyledStopOutlined,
 } from './styles';
@@ -1079,18 +1079,7 @@ const Select = forwardRef(
             )
           }
           options={visibleOptions}
-          optionRender={option =>
-            isNewOption(option.data) || isNewOption(option) ? (
-              <>
-                {option.label || option.value}
-                <StyledNewOptionBadge data-test="new-option-badge">
-                  {t('New')}
-                </StyledNewOptionBadge>
-              </>
-            ) : (
-              option.label || option.value
-            )
-          }
+          optionRender={renderOption}
           oneLine={oneLine}
           popupMatchSelectWidth={oneLine ? dropdownWidth : true}
           builtinPlacements={DROPDOWN_BUILTIN_PLACEMENTS}
