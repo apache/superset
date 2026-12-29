@@ -565,3 +565,43 @@ test.each([
     );
   },
 );
+
+test('"View as table" renews the rows of a server-paginated table once per refresh', async () => {
+  mockResultsRequest({ Dental: 111 });
+  const store = createDashboardStore();
+  const loadChart = (count: number) => {
+    act(() => {
+      store.dispatch(startQuery());
+    });
+    act(() => {
+      store.dispatch(
+        chartUpdateSucceeded([createResult({ Dental: count })], SLICE_ID),
+      );
+    });
+  };
+  const getForced = () =>
+    mockGetChartDataRequest.mock.calls.map(([{ force }]) => force);
+  loadChart(111);
+  const props = createProps();
+  renderWrapper(
+    { ...props, formData: { ...props.formData, server_pagination: true } },
+    store,
+  );
+  await openViewAsTable();
+  await waitFor(() => expect(screen.getByText('111')).toBeInTheDocument());
+  expect(getForced()).toEqual([true]);
+
+  // The first request renewed the rows in the server's cache.
+  await userEvent.click(screen.getByText('Close'));
+  await waitFor(() =>
+    expect(screen.queryByText('111')).not.toBeInTheDocument(),
+  );
+  await openViewAsTable();
+  await waitFor(() => expect(screen.getByText('111')).toBeInTheDocument());
+  expect(getForced()).toEqual([true, false]);
+
+  mockResultsRequest({ Dental: 555 });
+  loadChart(555);
+  await waitFor(() => expect(screen.getByText('555')).toBeInTheDocument());
+  expect(getForced()).toEqual([true, false, true]);
+});

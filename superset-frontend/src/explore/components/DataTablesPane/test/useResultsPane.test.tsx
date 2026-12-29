@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { useState } from 'react';
 import {
   act,
   screen,
@@ -24,16 +25,26 @@ import {
   userEvent,
 } from 'spec/helpers/testing-library';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
-import { getChartDataRequest } from 'src/components/Chart/chartAction';
+import {
+  getChartDataRequest,
+  getDatasourceSamples,
+} from 'src/components/Chart/chartAction';
+import { DataTablesPane } from '..';
 import { ResultsPaneOnDashboard } from '../components';
-import { createResultsPaneOnDashboardProps } from './fixture';
+import { DataTablesPaneProps } from '../types';
+import {
+  createDataTablesPaneProps,
+  createResultsPaneOnDashboardProps,
+} from './fixture';
 
 // Mocked so each test can assert whether the results branch hit the network.
 jest.mock('src/components/Chart/chartAction', () => ({
   getChartDataRequest: jest.fn(),
+  getDatasourceSamples: jest.fn(),
 }));
 
 const mockedGetChartDataRequest = getChartDataRequest as jest.Mock;
+const mockedGetDatasourceSamples = getDatasourceSamples as jest.Mock;
 
 beforeAll(() => {
   setupAGGridModules();
@@ -301,6 +312,143 @@ test.each(['finishes', 'fails'])(
     expect(screen.queryByText('Old')).not.toBeInTheDocument();
   },
 );
+
+// Explore with the results of a server-paginated table open. As on the server,
+// the rows of each row limit have a cache entry of their own.
+const setupServerPaginatedTable = async (sliceId: number) => {
+  let genre = 'Old';
+  const serverCache = new Map<number, string>();
+  mockedGetChartDataRequest.mockReset();
+  mockedGetChartDataRequest.mockImplementation(async ({ formData, force }) => {
+    const limit = formData.row_limit;
+    if (force || !serverCache.has(limit)) serverCache.set(limit, genre);
+    return {
+      json: {
+        result: [
+          {
+            colnames: ['genre'],
+            coltypes: [1],
+            data: [{ genre: serverCache.get(limit) }],
+            rowcount: 1,
+          },
+        ],
+      },
+    };
+  });
+  mockedGetDatasourceSamples.mockReset();
+  mockedGetDatasourceSamples.mockResolvedValue({
+    data: [{ genre: 'Sample' }],
+    colnames: ['genre'],
+    coltypes: [1],
+    rowcount: 1,
+  });
+
+  const loadPage = (page: number): Partial<DataTablesPaneProps> => ({
+    chartStatus: 'success',
+    queriesResponse: [
+      {
+        colnames: ['genre'],
+        coltypes: [1],
+        data: [{ genre: `Page ${page}` }],
+        rowcount: 1,
+      },
+      { colnames: ['rowcount'], coltypes: [0], data: [{ rowcount: 3 }] },
+    ],
+  });
+  const props = createDataTablesPaneProps(sliceId);
+  const queryFormData = { ...props.queryFormData, server_pagination: true };
+  let updateChart: (chart: Partial<DataTablesPaneProps>) => void = () => {};
+  let setForce: (force: boolean) => void = () => {};
+  const Explore = () => {
+    const [chart, setChart] = useState(() => loadPage(1));
+    const [queryForce, setQueryForce] = useState(false);
+    updateChart = change => setChart(prev => ({ ...prev, ...change }));
+    setForce = setQueryForce;
+    return (
+      <DataTablesPane
+        {...props}
+        {...chart}
+        queryFormData={queryFormData}
+        queryForce={queryForce}
+        setForceQuery={setQueryForce}
+      />
+    );
+  };
+
+  localStorage.clear();
+  render(<Explore />, { useRedux: true });
+  await userEvent.click(screen.getByText('Results'));
+  expect(await screen.findByText('Old')).toBeInTheDocument();
+
+  const update = (chart: Partial<DataTablesPaneProps>) =>
+    act(async () => updateChart(chart));
+  return {
+    startForceRefresh: async () => {
+      genre = 'New';
+      act(() => setForce(true));
+      await update({ chartStatus: 'loading' });
+    },
+    finishQuery: (page = 1) => update(loadPage(page)),
+    stopQuery: () => update({ chartStatus: 'stopped' }),
+    selectRowLimit: async (from: string, to: string) => {
+      await userEvent.click(screen.getByText(from));
+      await userEvent.click(await screen.findByText(to));
+    },
+  };
+};
+
+test.each([
+  ['Results', 211],
+  ['Samples', 212],
+])(
+  'Force refresh with the %s tab open renews the results of a server-paginated table',
+  async (tab, sliceId) => {
+    const { startForceRefresh, finishQuery } =
+      await setupServerPaginatedTable(sliceId);
+    await userEvent.click(screen.getByText('Samples'));
+    expect(await screen.findByText('Sample')).toBeInTheDocument();
+    await userEvent.click(screen.getByText(tab));
+
+    await startForceRefresh();
+    await finishQuery();
+    if (tab === 'Samples') await userEvent.click(screen.getByText('Results'));
+
+    expect(await screen.findByText('New')).toBeInTheDocument();
+    expect(screen.queryByText('Old')).not.toBeInTheDocument();
+    expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('Force refresh renews the results of a server-paginated table for every row limit', async () => {
+  const { startForceRefresh, finishQuery, selectRowLimit } =
+    await setupServerPaginatedTable(213);
+  await selectRowLimit('1k rows', '5k rows');
+  expect(await screen.findByText('Old')).toBeInTheDocument();
+
+  await startForceRefresh();
+  await finishQuery();
+  expect(await screen.findByText('New')).toBeInTheDocument();
+
+  await selectRowLimit('5k rows', '1k rows');
+  expect(await screen.findByText('New')).toBeInTheDocument();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(4);
+});
+
+test('a stopped refresh and another page keep the results of a server-paginated table', async () => {
+  const { startForceRefresh, stopQuery, finishQuery } =
+    await setupServerPaginatedTable(214);
+  await startForceRefresh();
+  await stopQuery();
+  expect(await screen.findByText('Old')).toBeInTheDocument();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(1);
+
+  await startForceRefresh();
+  await finishQuery();
+  expect(await screen.findByText('New')).toBeInTheDocument();
+  await finishQuery(2);
+  expect(screen.getByText('New')).toBeInTheDocument();
+  expect(mockedGetChartDataRequest).toHaveBeenCalledTimes(2);
+});
 
 test('renders an empty (0 rows) result from reused data without an API call', async () => {
   mockedGetChartDataRequest.mockReset();

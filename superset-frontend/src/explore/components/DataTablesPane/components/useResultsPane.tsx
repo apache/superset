@@ -56,6 +56,12 @@ const StyledDiv = styled.div`
 
 const cache = new WeakMap();
 
+// The row limits whose rows were requested again after a refresh, by the data
+// the chart got from it: the server caches the rows of each limit separately.
+// Kept outside of the pane, because a dashboard mounts a new one every time
+// "View as table" is opened.
+const renewedLimits = new WeakMap<QueryData[], Set<number>>();
+
 // `queriesResponse` is the loose `QueryData`; only reuse it when every entry is
 // a full v1 result (colnames/coltypes/data arrays), else fall back to the API.
 const isV1QueryResult = (query: QueryData): query is ChartDataResponseResult =>
@@ -87,6 +93,8 @@ export const useResultsPane = ({
   const queryCount = metadata?.queryObjectCount ?? 1;
   const isQueryCountDynamic = metadata?.dynamicQueryObjectCount;
   const latestLoadId = useRef(0);
+  const isRefreshPending = useRef(false);
+  const limitsSinceRefresh = useRef<Set<number>>();
 
   const noOpInputChange = useCallback(() => {}, []);
 
@@ -116,6 +124,24 @@ export const useResultsPane = ({
     },
     [cappedFormData],
   );
+
+  // `queryForce` alone doesn't tell whether the rows are outdated. Explore clears
+  // it after one request, which can be for another row limit or for the samples.
+  useEffect(() => {
+    if (queryForce) isRefreshPending.current = true;
+  }, [queryForce]);
+
+  // The rows are outdated once the chart has its new data. If the refresh is
+  // stopped, they still match the chart.
+  useEffect(() => {
+    if (!isRefreshPending.current) return;
+    isRefreshPending.current = false;
+    const limits =
+      (queriesResponse && renewedLimits.get(queriesResponse)) ||
+      new Set<number>();
+    if (queriesResponse) renewedLimits.set(queriesResponse, limits);
+    limitsSinceRefresh.current = limits;
+  }, [queriesResponse]);
 
   useEffect(() => {
     // it's an invalid formData when gets a errorMessage
@@ -166,6 +192,10 @@ export const useResultsPane = ({
       return;
     }
 
+    const limits = limitsSinceRefresh.current;
+    const force = !!limits && !limits.has(effectiveRowLimit);
+    if (force) cache.delete(cappedFormData);
+
     // Fallback: use cached data
     if (cache.has(cappedFormData)) {
       setResultResp(
@@ -183,7 +213,7 @@ export const useResultsPane = ({
     setIsLoading(true);
     getChartDataRequest({
       formData: cappedFormData,
-      force: queryForce,
+      force,
       resultFormat: 'json',
       resultType: 'results',
       ownState,
@@ -193,6 +223,7 @@ export const useResultsPane = ({
         setResultResp(ensureIsArray(json.result) as QueryResultInterface[]);
         setResponseError('');
         cache.set(cappedFormData, json.result);
+        limits?.add(effectiveRowLimit);
         if (queryForce) {
           setForceQuery?.(false);
         }
