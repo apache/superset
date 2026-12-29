@@ -16,6 +16,8 @@
 # under the License.
 import io
 import math
+import numbers
+import re
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -205,6 +207,17 @@ def _is_excel_date(value: Any) -> bool:
     )
 
 
+def without_empty_decimals(number_format: str, value: Any) -> str:
+    """Drop optional decimals for a whole value, so Excel shows no bare point."""
+    match = re.search(r"\.(#+)", number_format)
+    if not match or isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return number_format
+    scaled = value * 100 if "%" in number_format else value
+    if round(scaled, len(match.group(1))) % 1:
+        return number_format
+    return re.sub(r"\.#+", "", number_format)
+
+
 def _temporal_num_format(value: date, num_fmt: Optional[str]) -> str:
     """Excel date format for one cell: the column format, else the pandas default."""
     if num_fmt:
@@ -212,6 +225,40 @@ def _temporal_num_format(value: date, num_fmt: Optional[str]) -> str:
     if type(value) is date:
         return "YYYY-MM-DD"
     return "YYYY-MM-DD HH:MM:SS"
+
+
+def _rewrite_whole_number_cells(
+    writer: Any,
+    worksheet: Any,
+    series: pd.Series,
+    column: int,
+    first_data_row: int,
+    num_fmt: Optional[str],
+    align: Optional[str],
+) -> None:
+    """Restamp whole numbers with a format that has no empty decimals.
+
+    The column format reaches every cell, so a whole value in an optional-digit
+    column would show a trailing decimal point otherwise.
+    """
+    if not num_fmt or ".#" not in num_fmt:
+        return
+    formats: dict[str, Any] = {}
+    for row_offset, value in enumerate(series):
+        chosen = without_empty_decimals(num_fmt, value)
+        if chosen == num_fmt:
+            continue
+        cell_format = formats.get(chosen)
+        if cell_format is None:
+            props: dict[str, str] = {"num_format": chosen}
+            if align:
+                props["align"] = align
+            cell_format = writer.book.add_format(props)
+            formats[chosen] = cell_format
+        number = value.item() if hasattr(value, "item") else value
+        worksheet.write_number(
+            first_data_row + row_offset, column, number, cell_format
+        )
 
 
 def _rewrite_temporal_cells(
@@ -278,6 +325,15 @@ def _apply_writer_formats(
         column = first_data_column + int(offset)
         worksheet.set_column(column, column, None, writer.book.add_format(props))
         _rewrite_temporal_cells(
+            writer,
+            worksheet,
+            df.iloc[:, int(offset)],
+            column,
+            first_data_row,
+            chosen,
+            align if align else None,
+        )
+        _rewrite_whole_number_cells(
             writer,
             worksheet,
             df.iloc[:, int(offset)],

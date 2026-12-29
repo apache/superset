@@ -36,7 +36,8 @@ from flask import current_app
 from openpyxl.reader.excel import load_workbook
 from openpyxl.styles import Alignment
 
-from superset.utils.number_format import LEGACY_FORMAT_SHIMS
+from superset.utils.excel import without_empty_decimals
+from superset.utils.number_format import AUTO_CURRENCY, LEGACY_FORMAT_SHIMS
 
 # Same grammar as ``superset.utils.number_format.D3_FORMAT_RE``.
 D3_FORMAT_RE = re.compile(
@@ -446,6 +447,10 @@ def styles_from_pivot_form_data(
     currency = form_data.get("currencyFormat") or form_data.get("currency_format")
     currency = currency if isinstance(currency, dict) else None
     currency = _resolved_currency(currency, detected_currency)
+    if currency and currency.get("symbol") == AUTO_CURRENCY:
+        # An unresolved AUTO falls back to the plain number formatter in the
+        # chart, which looks the format up with ``$`` intact.
+        currency = None
 
     styles: dict[str, ExcelColumnDisplay] = {}
     for header in column_headers:
@@ -471,17 +476,6 @@ def refresh_sheet_bounds(sheet: Any) -> None:
         return
     sheet._max_row = None  # noqa: SLF001
     sheet._max_column = None  # noqa: SLF001
-
-
-def _without_empty_decimals(number_format: str, value: Any) -> str:
-    """Drop optional decimals for a whole value, so Excel shows no bare point."""
-    match = re.search(r"\.(#+)", number_format)
-    if not match or not isinstance(value, (int, float)):
-        return number_format
-    scaled = value * 100 if "%" in number_format else value
-    if round(scaled, len(match.group(1))) % 1:
-        return number_format
-    return re.sub(r"\.#+", "", number_format)
 
 
 def stamp_column_display(
@@ -510,7 +504,7 @@ def stamp_column_display(
                 cell.data_type in _NUMERIC_CELL_TYPES
                 or isinstance(cell.value, (int, float, datetime, date))
             ):
-                cell.number_format = _without_empty_decimals(
+                cell.number_format = without_empty_decimals(
                     style.number_format, cell.value
                 )
             if alignment is not None:

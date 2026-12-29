@@ -23,6 +23,7 @@ import pandas as pd
 import pytest
 from openpyxl import load_workbook, Workbook
 
+from superset.utils.excel_conditional import write_explore_xlsx
 from superset.utils.excel_display import (
     apply_column_display,
     attach_datasource_formats,
@@ -423,3 +424,37 @@ def test_stamp_column_display_whole_numbers_have_no_bare_point(
         sheet, {"sales": ExcelColumnDisplay(number_format="#,##0.####")}
     )
     assert sheet["A2"].number_format == expected
+
+
+def test_styles_from_pivot_form_data_unresolved_auto_currency_keeps_dollar() -> None:
+    """An unresolved AUTO falls back to the plain formatter, so ``$`` stays."""
+    form_data = {
+        "valueFormat": "$,0f",
+        "currencyFormat": {"symbol": "AUTO", "symbolPosition": "prefix"},
+    }
+    styles = styles_from_pivot_form_data(["SUM(revenue)"], form_data)
+    assert styles["SUM(revenue)"].number_format == '"$"#,##0.0000'
+    euro = styles_from_pivot_form_data(
+        ["SUM(revenue)"], form_data, detected_currency="EUR"
+    )
+    assert euro["SUM(revenue)"].number_format == '"€"#,##0'
+
+
+def test_write_explore_xlsx_whole_numbers_have_no_bare_point() -> None:
+    """The default download path drops optional decimals for whole values too."""
+    frame = pd.DataFrame({"sales": [1234, 1234.5]})
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {"sales": {"d3NumberFormat": ",0"}},
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].number_format == "#,##0"
+    assert sheet["A3"].number_format == "#,##0.####"
