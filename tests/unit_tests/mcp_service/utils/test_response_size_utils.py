@@ -491,6 +491,26 @@ class TestGenerateSizeReductionSuggestions:
         )
         assert any("'dashboards'" in s for s in suggestions)
 
+    def test_tool_specific_suggestions_get_chart_data(self) -> None:
+        """Should suggest a row limit or CSV output for get_chart_data."""
+        suggestions = generate_size_reduction_suggestions(
+            tool_name="get_chart_data",
+            params={},
+            actual_bytes=50000,
+            max_bytes=25000,
+        )
+        assert any("For get_chart_data" in s and "format=csv" in s for s in suggestions)
+
+    def test_tool_specific_suggestions_list_datasets(self) -> None:
+        """Should suggest leaving columns and metrics out of list_datasets."""
+        suggestions = generate_size_reduction_suggestions(
+            tool_name="list_datasets",
+            params={},
+            actual_bytes=50000,
+            max_bytes=25000,
+        )
+        assert any("For list_datasets" in s and "'metrics'" in s for s in suggestions)
+
     def test_suggests_search_parameter(self) -> None:
         """Should suggest using search parameter."""
         suggestions = generate_size_reduction_suggestions(

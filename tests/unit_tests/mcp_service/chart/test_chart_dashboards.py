@@ -240,6 +240,22 @@ def test_chart_info_omits_dashboards_that_were_not_looked_up() -> None:
     assert ChartInfo(id=1, dashboards=[]).model_dump()["dashboards"] == []
 
 
+def test_chart_info_keeps_a_set_unavailable_reason() -> None:
+    chart = ChartInfo(id=1, unavailable_reason="Dataset was deleted")
+
+    assert chart.model_dump()["unavailable_reason"] == "Dataset was deleted"
+    assert chart.model_dump(context={"select_columns": ["id"]}) == {
+        "id": 1,
+        "unavailable_reason": "Dataset was deleted",
+    }
+
+
+def test_chart_info_ignores_a_context_without_select_columns() -> None:
+    chart = ChartInfo(id=1, slice_name="Sales")
+
+    assert chart.model_dump(context={"other": True}) == chart.model_dump()
+
+
 async def _get_chart_info(session: Session, request: dict[str, Any]) -> dict[str, Any]:
     def find(identifier: int, **_: Any) -> Slice | None:
         return session.query(Slice).filter(Slice.id == identifier).one_or_none()
@@ -373,3 +389,15 @@ async def test_chart_tools_omit_dashboards_without_dashboard_read(
     assert all("dashboards" not in chart for chart in listed["charts"])
     assert listed["columns_loaded"] == ["id"]
     lookup.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_list_charts_loads_a_selected_datasource_type_once(
+    session: Session, persisted: Persisted
+) -> None:
+    with patch.object(ChartDAO, "list", wraps=ChartDAO.list) as dao_list:
+        data = await _list_charts({"select_columns": ["id", "datasource_type"]})
+
+    assert data["charts"]
+    assert all(chart["datasource_type"] == "table" for chart in data["charts"])
+    assert dao_list.call_args.kwargs["columns"] == ["id", "datasource_type"]
