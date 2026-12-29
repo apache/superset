@@ -524,7 +524,7 @@ test.each(['box', 'violin', 'ridgeline'])(
       }) as unknown as EchartsBoxPlotChartProps,
     );
     const { click, contextmenu } = allEventHandlers(transformed) as any;
-    const { name } = (transformed.echartOptions as any).series[0].data[0];
+    const [{ name }] = (transformed.echartOptions as any).series[0].data;
     expect(name).toBe('North, sales');
 
     click({ name });
