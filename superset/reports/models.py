@@ -27,14 +27,17 @@ from sqlalchemy import (
     Boolean,
     Column,
     DateTime,
+    event,
     Float,
     ForeignKey,
     Index,
+    inspect,
     Integer,
     String,
     Text,
 )
-from sqlalchemy.orm import backref, relationship
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import backref, Mapper, relationship
 from sqlalchemy.schema import UniqueConstraint
 from sqlalchemy_utils import UUIDType
 
@@ -566,6 +569,46 @@ class ReportSchedule(AuditMixinNullable, ExtraJSONMixin, Model):
         )
         logger.warning(warning_msg)
         return {}, warning_msg
+
+
+# What a run writes back to its schedule. Writing these is not an edit: the
+# last modifier is shown in the list, gets failure emails and is preferred as
+# the executor, so a run must not replace it with the executor or with nobody.
+REPORT_RUN_STATE_COLUMNS = frozenset(
+    {
+        "last_eval_dttm",
+        "last_state",
+        "last_value",
+        "last_value_row_json",
+        "retry_attempt",
+        "retry_scheduled_dttm",
+        "execution_owner",
+        "execution_window",
+    }
+)
+
+# Add to the values of a bulk run-state UPDATE. A column named in the SET
+# clause skips its ``onupdate``, so the audit columns keep their values.
+KEEP_LAST_EDIT: dict[Any, Any] = {
+    ReportSchedule.changed_on: ReportSchedule.changed_on,
+    ReportSchedule.changed_by_fk: ReportSchedule.changed_by_fk,
+}
+
+
+@event.listens_for(ReportSchedule, "before_update")
+def keep_last_edit_on_run_state_flush(
+    mapper: Mapper, connection: Connection, target: ReportSchedule
+) -> None:
+    state = inspect(target)
+    changed = {
+        key
+        for key in mapper.column_attrs.keys()
+        if state.attrs[key].history.has_changes()
+    }
+    if changed and changed <= REPORT_RUN_STATE_COLUMNS:
+        # SQL expressions, so this works whether or not the values are loaded.
+        target.changed_on = ReportSchedule.changed_on
+        target.changed_by_fk = ReportSchedule.changed_by_fk
 
 
 class ReportRecipients(Model, AuditMixinNullable):

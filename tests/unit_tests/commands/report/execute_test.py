@@ -72,6 +72,7 @@ from superset.daos.report import (
 from superset.dashboards.permalink.types import DashboardPermalinkState
 from superset.exceptions import SupersetException
 from superset.reports.models import (
+    KEEP_LAST_EDIT,
     ReportDataFormat,
     ReportRecipients,
     ReportRecipientType,
@@ -4853,6 +4854,7 @@ def test_working_state_timeout_resets_to_noop_and_retries(
         ReportSchedule.execution_owner: str(state._execution_id),
         ReportSchedule.execution_window: normalize_window(state._scheduled_dttm),
         ReportSchedule.last_eval_dttm: mock.ANY,
+        **KEEP_LAST_EDIT,
     }
     create_log.assert_called_once_with(
         REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
@@ -4953,7 +4955,10 @@ def test_working_state_timeout_after_failed_retry_falls_back_to_error(
 
     # The owner claim identifies the stuck execution even without its log.
     find_reset.assert_called_once_with(state._report_schedule, stuck_owner)
-    assert cas_update.call_args.args[0] == {ReportSchedule.execution_owner: None}
+    assert cas_update.call_args.args[0] == {
+        ReportSchedule.execution_owner: None,
+        **KEEP_LAST_EDIT,
+    }
     update_and_log.assert_called_once_with(
         ReportState.ERROR,
         error_message=str(ReportScheduleWorkingTimeoutError()),
@@ -4978,7 +4983,10 @@ def test_working_state_timeout_same_window_falls_back_to_error(
         state.next()
 
     find_reset.assert_not_called()
-    assert cas_update.call_args.args[0] == {ReportSchedule.execution_owner: None}
+    assert cas_update.call_args.args[0] == {
+        ReportSchedule.execution_owner: None,
+        **KEEP_LAST_EDIT,
+    }
     update_and_log.assert_called_once_with(
         ReportState.ERROR,
         error_message=str(ReportScheduleWorkingTimeoutError()),
@@ -5004,7 +5012,10 @@ def test_working_state_timeout_same_execution_id_falls_back_to_error(
 
     # The id match short-circuits before the stuck-reset log lookup.
     find_reset.assert_not_called()
-    assert cas_update.call_args.args[0] == {ReportSchedule.execution_owner: None}
+    assert cas_update.call_args.args[0] == {
+        ReportSchedule.execution_owner: None,
+        **KEEP_LAST_EDIT,
+    }
     update_and_log.assert_called_once_with(
         ReportState.ERROR,
         error_message=str(ReportScheduleWorkingTimeoutError()),

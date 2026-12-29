@@ -96,6 +96,7 @@ from superset.extensions import feature_flag_manager, machine_auth_provider_fact
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.reports.models import (
+    KEEP_LAST_EDIT,
     ReportConfigKey,
     ReportDataFormat,
     ReportExecutionLog,
@@ -410,6 +411,7 @@ def persist_owned_report_execution_terminal_error(
                     {
                         ReportSchedule.last_state: ReportState.ERROR,
                         ReportSchedule.last_eval_dttm: naive_utcnow(),
+                        **KEEP_LAST_EDIT,
                     },
                     synchronize_session="fetch",
                 )
@@ -504,6 +506,7 @@ def persist_owned_report_execution_terminal_error(
                         {
                             ReportSchedule.last_state: ReportState.ERROR,
                             ReportSchedule.last_eval_dttm: ended_at,
+                            **KEEP_LAST_EDIT,
                         },
                         synchronize_session=False,
                     )
@@ -688,6 +691,7 @@ class BaseReportState:
                         {
                             ReportSchedule.last_state: state,
                             ReportSchedule.last_eval_dttm: naive_utcnow(),
+                            **KEEP_LAST_EDIT,
                         },
                         synchronize_session=False,
                     )
@@ -1263,7 +1267,10 @@ class BaseReportState:
                     ReportSchedule.execution_owner == str(self._execution_id),
                 )
                 .update(
-                    {ReportSchedule.execution_owner: str(self._execution_id)},
+                    {
+                        ReportSchedule.execution_owner: str(self._execution_id),
+                        **KEEP_LAST_EDIT,
+                    },
                     synchronize_session=False,
                 )
             )
@@ -3179,7 +3186,7 @@ class ReportWorkingState(BaseReportState):
                         ReportSchedule.last_eval_dttm
                         == self._report_schedule.last_eval_dttm,
                     )
-                    .update(takeover, synchronize_session=False)
+                    .update({**takeover, **KEEP_LAST_EDIT}, synchronize_session=False)
                 )
             if recovered != 1:
                 db.session.rollback()  # pylint: disable=consider-using-transaction

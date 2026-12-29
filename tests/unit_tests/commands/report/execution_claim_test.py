@@ -21,12 +21,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Barrier
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from flask import g
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from sqlalchemy.orm import sessionmaker
@@ -478,3 +480,130 @@ def test_same_id_takeover_loser_leaves_the_live_retry_alone(
         assert row.execution_owner == str(task_id)
         assert not check.query(ReportExecutionLog).count()
     send_error.assert_not_called()
+
+
+LAST_EDIT = datetime(2020, 1, 1, 12, 0, 0)
+
+
+def record_last_edit(sessions: sessionmaker) -> None:
+    with sessions() as session:
+        session.execute(
+            sa.update(ReportSchedule.__table__).values(
+                changed_by_fk=7, changed_on=LAST_EDIT
+            )
+        )
+        session.commit()
+
+
+def last_edit(sessions: sessionmaker) -> tuple[int | None, datetime | None]:
+    with sessions() as session:
+        schedule = session.query(ReportSchedule).one()
+        return schedule.changed_by_fk, schedule.changed_on
+
+
+def test_claim_keeps_the_last_edit(sessions: sessionmaker) -> None:
+    """Running a schedule is not an edit, so the last editor stays on record."""
+    record_last_edit(sessions)
+    g.user = SimpleNamespace(id=9)
+    with sessions() as session:
+        assert claim(session, utc_now())
+    assert last_edit(sessions) == (7, LAST_EDIT)
+
+
+def test_terminal_error_without_a_user_keeps_the_last_edit(
+    sessions: sessionmaker, mocker: MockerFixture
+) -> None:
+    """The boundary write runs after the executor is gone and must not clear it."""
+    from superset.commands.report.execute import (
+        BaseReportState,
+        persist_owned_report_execution_terminal_error,
+    )
+    from superset.reports.models import ReportExecutionLog
+    from superset.utils.report_execution import (
+        ReportExecutionContext,
+        ReportExecutionDeadline,
+    )
+
+    with sessions.kw["bind"].begin() as connection:
+        connection.execute(
+            sa.schema.CreateTable(
+                ReportExecutionLog.__table__, include_foreign_key_constraints=[]
+            )
+        )
+    record_last_edit(sessions)
+    execution_id = uuid4()
+    g.user = None
+    with sessions() as session:
+        assert claim_execution(
+            session,
+            1,
+            str(execution_id),
+            utc_now(),
+            is_retry=False,
+            expected_owner=None,
+            retries_enabled=True,
+            stale_retry_seconds=4140,
+        )
+        mocker.patch("superset.commands.report.execute.db.session", session)
+        mocker.patch.object(
+            BaseReportState, "is_in_error_grace_period", return_value=False
+        )
+        mocker.patch.object(BaseReportState, "send_error")
+        assert persist_owned_report_execution_terminal_error(
+            1,
+            execution_id,
+            "escaped",
+            "RuntimeError",
+            ReportExecutionContext(
+                execution_id=execution_id,
+                report_schedule_id=1,
+                execution_claimed=True,
+                deadline=ReportExecutionDeadline(total_seconds=60),
+            ),
+        )
+    assert last_edit(sessions) == (7, LAST_EDIT)
+
+
+def test_cancelled_retry_keeps_the_last_edit(sessions: sessionmaker) -> None:
+    window = utc_now().replace(microsecond=0)
+    with sessions() as session:
+        session.execute(
+            sa.update(ReportSchedule.__table__).values(
+                last_state=ReportState.RETRYING,
+                execution_owner="owner",
+                execution_window=window,
+                retry_scheduled_dttm=window,
+            )
+        )
+        session.commit()
+    record_last_edit(sessions)
+    g.user = None
+    with sessions() as session:
+        assert cancel_disabled_retry(session, 1, window, "owner", retries_enabled=False)
+    assert last_edit(sessions) == (7, LAST_EDIT)
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_run_state_flush_keeps_the_last_edit(
+    sessions: sessionmaker, expired: bool
+) -> None:
+    """Run results written through the ORM keep the last edit; edits still count."""
+    record_last_edit(sessions)
+    g.user = SimpleNamespace(id=9)
+    with sessions() as session:
+        schedule = session.query(ReportSchedule).one()
+        if expired:
+            session.expire(schedule)
+        schedule.last_state = ReportState.SUCCESS
+        schedule.last_eval_dttm = utc_now()
+        schedule.last_value = 1.5
+        session.commit()
+    assert last_edit(sessions) == (7, LAST_EDIT)
+
+    with sessions() as session:
+        session.query(ReportSchedule).one().name = "renamed"
+        session.commit()
+    changed_by, changed_on = last_edit(sessions)
+    assert changed_by == 9
+    assert changed_on is not None
+    assert changed_on > LAST_EDIT
