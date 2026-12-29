@@ -616,12 +616,11 @@ export default function CanvasGrid({
           widget={{ canvasId, nodeId }}
           widgetType={widgetType}
           container={Array.isArray(node.children)}
-          contextKeys={menuContexts.keysOf(nodeId, widgetType)}
+          contextKeys={menuContexts.keysOf(nodeId, widgetType, Renderer)}
           onEdit={editableByHand(nodeId) ? () => setEditing(nodeId) : undefined}
         >
           <MenuContextScope
-            setMenuContext={menuContexts.setterOf(nodeId, widgetType)}
-            renderer={Renderer}
+            setMenuContext={menuContexts.setterOf(nodeId, widgetType, Renderer)}
           >
             <Renderer
               canvasId={canvasId}
@@ -651,7 +650,11 @@ export default function CanvasGrid({
               colors={sharedColors}
               showTimestamp={display.showTimestamps}
               refreshKey={refreshKeys[nodeId] ?? 0}
-              setMenuContext={menuContexts.setterOf(nodeId, widgetType)}
+              setMenuContext={menuContexts.setterOf(
+                nodeId,
+                widgetType,
+                Renderer,
+              )}
               childNodes={childNodes}
               renderGrid={options =>
                 childGridColumns !== undefined ? (

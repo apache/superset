@@ -17,7 +17,7 @@
  * under the License.
  */
 import { render, screen } from 'spec/helpers/testing-library';
-import { WidgetError } from './WidgetStates';
+import { WidgetError, WidgetSkeleton } from './WidgetStates';
 
 test('a failed query offers a retry', () => {
   render(<WidgetError message="boom" onRetry={jest.fn()} />);
@@ -37,4 +37,28 @@ test('a refused query says the viewer lacks access, with no retry', () => {
   expect(
     screen.queryByRole('button', { name: 'Retry' }),
   ).not.toBeInTheDocument();
+});
+
+
+test('the chart placeholder is sized on the node itself', () => {
+  const { container } = render(<WidgetSkeleton shape="chart" />);
+  // An inline style, because antd sizes the node from
+  // `.ant-skeleton-element .ant-skeleton-node`, which outranks any rule the
+  // wrapper can carry -- so a stylesheet override leaves the placeholder at
+  // antd's 96px default in the corner of the widget.
+  expect(container.querySelector('.ant-skeleton-node')).toHaveStyle({
+    width: '100%',
+    height: '100%',
+  });
+});
+
+test('every shape marks itself busy', () => {
+  (['chart', 'metric', 'table', 'text'] as const).forEach(shape => {
+    const { unmount } = render(<WidgetSkeleton shape={shape} />);
+    expect(screen.getByTestId('canvas-widget-loading')).toHaveAttribute(
+      'aria-busy',
+      'true',
+    );
+    unmount();
+  });
 });

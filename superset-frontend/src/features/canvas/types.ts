@@ -277,6 +277,8 @@ export interface CanvasObject {
   viewers?: Subject[];
   /** The caller has unsaved changes to it in an open draft. */
   openDraft?: boolean;
+  /** Whether the current user may change it, as the canvas page's `canEdit`. */
+  can_edit?: boolean;
 }
 
 /** `GET /api/v1/canvas/<id>`. */

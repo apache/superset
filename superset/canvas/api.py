@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from functools import wraps
 from typing import Any
 from uuid import UUID
@@ -302,6 +302,7 @@ def describe_widget(widget: type[Widget]) -> dict[str, Any]:
         "schemaVersion": widget.schema_version,
         "container": behavior.container,
         "structural": behavior.structural,
+        "createdElsewhere": behavior.created_elsewhere,
         "acceptedChildren": names(behavior.accepted_children),
         "allowedParents": names(behavior.allowed_parents),
         "gridColumns": behavior.grid_columns,
@@ -320,9 +321,9 @@ def describe_widget(widget: type[Widget]) -> dict[str, Any]:
     }
 
 
-def _can_edit(canvas: Canvas) -> bool:
+def _editable(canvases: Iterable[Canvas]) -> set[int]:
     """
-    Whether the current user may change ``canvas``.
+    The ids of the ``canvases`` the current user may change.
 
     Both gates the write route applies: the route-level ``can_write`` on
     Canvas that ``@protect()`` enforces, and the object-level editorship
@@ -330,12 +331,20 @@ def _can_edit(canvas: Canvas) -> bool:
     editorship would advertise editing to a role the route itself refuses.
     """
     if not security_manager.can_access("can_write", "Canvas"):
-        return False
-    try:
-        security_manager.raise_for_editorship(canvas)
-    except SupersetSecurityException:
-        return False
-    return True
+        return set()
+    editable = set()
+    for canvas in canvases:
+        try:
+            security_manager.raise_for_editorship(canvas)
+        except SupersetSecurityException:
+            continue
+        editable.add(canvas.id)
+    return editable
+
+
+def _can_edit(canvas: Canvas) -> bool:
+    """Whether the current user may change ``canvas``; see ``_editable``."""
+    return canvas.id in _editable([canvas])
 
 
 def _get_canvas(id_or_uuid: str) -> Canvas:
@@ -470,14 +479,6 @@ class CanvasRestApi(BaseSupersetModelRestApi):
 
     allowed_rel_fields = {"created_by", "changed_by", "editors", "viewers"}
 
-    def pre_get_list(self, data: dict[str, Any]) -> None:
-        """Mark each canvas the caller has unsaved changes to, as ``openDraft``."""
-        super().pre_get_list(data)
-        rows = data.get("result") or []
-        open_ids = open_draft_canvas_ids(row["id"] for row in rows if "id" in row)
-        for row in rows:
-            row["openDraft"] = row.get("id") in open_ids
-
     order_rel_fields = {"editors": ("label", "asc"), "viewers": ("label", "asc")}
     text_field_rel_fields = {"editors": "label", "viewers": "label"}
     extra_fields_rel_fields = {
@@ -500,6 +501,24 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             ["type", subject_type_filter("SUBJECTS_RELATED_TYPES_CANVASES"), lambda: []]
         ],
     }
+
+    def pre_get_list(self, data: dict[str, Any]) -> None:
+        """
+        Say on each row whether the current user may change that canvas, on the
+        terms the canvas page's ``canEdit`` uses, and whether they have unsaved
+        changes to it, as ``openDraft``. Editorship can come through a role or
+        a group, so a client can't work it out from ``editors``.
+        """
+        super().pre_get_list(data)
+        ids = data.get("ids", [])
+        # Iterated only past the can_write check, so a caller without it
+        # reads nothing.
+        editable = _editable(CanvasDAO.find_for_editorship(ids))
+        # A draft is only marked on a canvas the caller can still edit.
+        open_ids = open_draft_canvas_ids(i for i in ids if i in editable)
+        for row, row_id in zip(data.get("result", []), ids, strict=False):
+            row["can_edit"] = row_id in editable
+            row["openDraft"] = row_id in open_ids
 
     @expose("/", methods=("POST",))
     @protect()
