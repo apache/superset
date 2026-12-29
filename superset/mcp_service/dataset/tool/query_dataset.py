@@ -154,13 +154,13 @@ def _time_range_status(
             "No effective time column is configured, so the engine does not "
             "apply the time range"
         )
+    if column in _string_list(query_result.get("applied_template_filters")):
+        return FILTER_UNRESOLVED, _TEMPLATE_CONSUMED_REASON
     if column not in datetime_columns:
         # The bounds are rendered as datetime literals and compared with the
         # column's stored type (text sorts lexically), so a boundary row can
         # fall on the wrong side of the window.
         return FILTER_UNRESOLVED, _NON_DATETIME_TIME_COLUMN_REASON
-    if column in _string_list(query_result.get("applied_template_filters")):
-        return FILTER_UNRESOLVED, _TEMPLATE_CONSUMED_REASON
     if query_result.get("from_dttm") is None and query_result.get("to_dttm") is None:
         return FILTER_UNRESOLVED, "the engine reported no time bounds for this range"
     return FILTER_APPLIED, None
@@ -505,15 +505,6 @@ async def _query_dataset(  # noqa: C901
                         f"'{main_dttm_col}' for time filtering instead."
                     )
                     temporal_col = main_dttm_col
-                if main_dttm_col is not None and main_dttm_col not in dttm_cols:
-                    warnings.append(
-                        f"Column '{main_dttm_col}' is not marked as a datetime "
-                        "column, so the time range bounds are compared as the "
-                        "column's stored type (for example as text). Values in "
-                        "another format can fall outside the window, and the "
-                        "range cannot be confirmed. Mark the column as datetime "
-                        "or set its date format in the dataset settings."
-                    )
 
             query_filters.append(
                 {
@@ -711,6 +702,19 @@ async def _query_dataset(  # noqa: C901
             effective_time_column=_effective_time_column(granularity, dataset),
             datetime_columns=_dttm_cols(dataset),
         )
+        # Derive this warning from the status so template-consumed and
+        # unbounded ranges cannot claim that SQL compared the bounds.
+        for status in filter_status:
+            if status.reason == _NON_DATETIME_TIME_COLUMN_REASON:
+                warnings.append(
+                    f"Column '{status.col}' is not marked as a datetime "
+                    "column, so the time range bounds are compared as the "
+                    "column's stored type (for example as text). Values in "
+                    "another format can fall outside the window, and the "
+                    "range cannot be confirmed. Mark the column as datetime "
+                    "in the dataset settings, and set its date format if it "
+                    "is stored as text or a number."
+                )
         main_dttm_col = getattr(dataset, "main_dttm_col", None)
         if (
             getattr(dataset, "always_filter_main_dttm", False) is True

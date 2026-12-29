@@ -2217,7 +2217,13 @@ explicit comparison filters for additional column constraints.
   main datetime column instead. The tool names that fallback in `warnings`
   and reports the effective column in `applied_filters` and `filter_status`.
   The engine uses a configured main column even when it is not marked as
-  datetime. With no main datetime column, the range is rejected.
+  datetime. A bounded range on that unmarked column is `unresolved`: bounds
+  compared with the stored type may not enforce the intended window. Mark the
+  column as datetime in dataset settings, and set its date format if stored as
+  text or a number. If a template consumes the column, the reason instead
+  reports template consumption, without claiming a stored-type comparison.
+  `time_range: "No filter"` is unbounded and does not produce this warning.
+  With no main datetime column, a bounded range is rejected.
 - If the dataset enables `always_filter_main_dttm` and a different datetime
   column is selected, `warnings` also names the additional main-column time
   bounds. If a template consumes the main column, the warning reports that
