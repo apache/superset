@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import unittest
 from datetime import timedelta
 from io import BytesIO
@@ -3106,6 +3107,60 @@ class TestDatasetApi(SupersetTestCase):
 
         assert rv.status_code == 200
         assert response == {"message": "OK", "warnings": []}
+
+        # clean up
+        database = (
+            db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
+        )
+        dataset = database.tables[0]
+
+        self.items_to_delete = [dataset, database]
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_dataset_overwrite_single_file_upload(self, mock_add_permissions):
+        """
+        Dataset API: re-importing a single (non-zip) dataset YAML without
+        ``overwrite=true`` must return a 422 and log the rejection at DEBUG,
+        same as the zip-bundle path covered by ``test_import_dataset_overwrite``.
+
+        Some automation (e.g. a git-based dataset sync job) uploads one
+        ``datasets/<path>.yaml`` file at a time rather than bundling it in a
+        zip, so this path never went through ``get_contents_from_bundle``'s
+        root-stripping and was untested; this locks in that it behaves the
+        same as the bundle path and never escalates past DEBUG.
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/dataset/import/"
+        content = yaml.safe_dump(dataset_config).encode()
+        file_name = "datasets/dataset.yaml"
+
+        rv = self.client.post(
+            uri,
+            data={"formData": (BytesIO(content), file_name)},
+            content_type="multipart/form-data",
+        )
+        assert rv.status_code == 200
+
+        logger_name = "superset.commands.importers.v1.utils"
+        with self.assertLogs(logger_name, level="DEBUG") as cm:
+            rv = self.client.post(
+                uri,
+                data={"formData": (BytesIO(content), file_name)},
+                content_type="multipart/form-data",
+            )
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 422
+        error = response["errors"][0]
+        assert "Dataset already exists and `overwrite=true` was not passed" in str(
+            error["extra"]
+        )
+        assert any(
+            record.levelno == logging.DEBUG
+            and "already exists" in record.getMessage()
+            for record in cm.records
+        )
+        assert not any(record.levelno > logging.DEBUG for record in cm.records)
 
         # clean up
         database = (
