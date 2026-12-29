@@ -1776,14 +1776,26 @@ test('dashboard Chart omits SQL cross-filter using the emitter datasource in Red
   expect(formData.semantic_selection_version).toBe('cube-member-id-v1');
 });
 test.each([
-  [{ rowcount: 10, total_rowcount: 40 }, true, 'the first 10 of 40 rows'],
-  [{ rowcount: 10 }, true, 'the first 10 rows, and there may be more'],
-  [{ rowcount: 8, total_rowcount: 8 }, true, null],
+  [
+    { rowcount: 10, total_rowcount: 40 },
+    true,
+    'the first 10 of 40 rows',
+    undefined,
+  ],
+  [
+    { rowcount: 10 },
+    true,
+    'the first 10 rows, and there may be more',
+    undefined,
+  ],
+  [{ rowcount: 8, total_rowcount: 8 }, true, null, undefined],
   // the download reason dialog was canceled, so there is no file
-  [{ rowcount: 10 }, false, null],
+  [{ rowcount: 10 }, false, null, undefined],
+  // a Tree count is of parent rows, not of the rows in the file
+  [{ rowcount: 10 }, true, null, 'tree'],
 ])(
   'warns when a CSV download is cut at the row limit: %o, downloaded: %s',
-  async (count, downloaded, text) => {
+  async (count, downloaded, text, queryMode: string | undefined) => {
     // earlier tests in this file leave the action binding mocked
     jest.spyOn(redux, 'bindActionCreators').mockRestore();
     const exportChart = jest
@@ -1794,7 +1806,8 @@ test.each([
     const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
     const formData = {
       ...chartQueries[queryId].form_data,
-      viz_type: VizType.Table,
+      viz_type: queryMode ? VizType.TableAgGrid : VizType.Table,
+      query_mode: queryMode,
       server_pagination: true,
       row_limit: 10,
     };

@@ -79,6 +79,7 @@ import {
   addWarningToast,
   removeToast,
 } from '../../../../components/MessageToasts/actions';
+import { isTreeQueryMode } from '@superset-ui/plugin-chart-ag-grid-table';
 import {
   setFocusedFilterField,
   toggleExpandSlice,
@@ -688,7 +689,10 @@ const Chart = (props: ChartProps) => {
         (format === 'csv' && 'CSV') || (format === 'xlsx' && 'Excel');
       let limitWarning: string | undefined;
       const rowLimit = Number((exportFormData as JsonObject)?.row_limit);
-      if (fileKind && isTableViz && !isPivot && rowLimit) {
+      // a Tree export has a row per child, so its parent count says nothing here
+      const isFlatTable =
+        isTableViz && !isTreeQueryMode(formData as JsonObject);
+      if (fileKind && isFlatTable && !isPivot && rowLimit) {
         const counted = (queriesResponse?.[1] as JsonObject)?.data?.[0];
         // only charts showing total rows know how many there are past the limit
         const total: number | undefined = counted?.total_rowcount;
