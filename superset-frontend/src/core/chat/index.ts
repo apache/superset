@@ -29,7 +29,7 @@
  */
 
 import { useSyncExternalStore } from 'react';
-import memoizeOne from 'memoize-one';
+import { memoizeOne } from 'memoize-one';
 import type { chat as chatApi } from '@apache-superset/core';
 import ChatProvider from './ChatProvider';
 

@@ -31,6 +31,21 @@ metadata:
     - 48bf196c-f5fe-4e6c-b8ed-166e36b6648b
     - fe23db78-c168-4ce2-86b0-38d82bb37d88
     - ed3032d8-7961-4576-8fc4-2a61639a38bf
+    - 658307e1-48a8-4622-a54a-f9731f3b55fb
+    - f0316454-d3f5-4228-8739-b5be5e0f4a2d
+    - c6f5c35e-1c0b-48ac-978d-d540b594e89f
+    - 3bfacf28-5940-40f1-af24-60d24d5be57d
+    - 5c4b004d-4326-45fa-a684-98072029fe30
+    - 013d4dd9-de3b-49c2-8ad5-319330d7186e
+    - ef13dcad-c918-4367-ab17-a31d56e770e0
+    - 1acf135b-2c1f-4ee6-8a11-e4b4be52d1ea
+    - a71ebf2f-338d-466f-a862-48d068832295
+    - 55ad4f1d-debc-42c7-b359-f9bbdb569a10
+    - 5f1c946b-4894-4546-866a-944bf1bb569f
+    - c35ddd67-03af-4f99-a316-86665adf89d5
+    - 0c2ec098-172e-436f-ad89-803e8e939156
+    - c50f8942-080d-4bab-8a2a-3889f490d03d
+    - 5c200054-aa65-4d6b-aa64-42358a9ff4a8
     scope:
       excluded: []
       rootPath:
@@ -125,10 +140,225 @@ position:
     - GRID_ID
     - ROW-SytNzNA4X
     type: CHART
+  CHART-misc-population-time-series:
+    children: []
+    id: CHART-misc-population-time-series
+    meta:
+      chartId: 90001
+      height: 50
+      sliceName: Population Time Series
+      uuid: 658307e1-48a8-4622-a54a-f9731f3b55fb
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-timeseries
+    type: CHART
+  CHART-misc-population-smooth-line:
+    children: []
+    id: CHART-misc-population-smooth-line
+    meta:
+      chartId: 90002
+      height: 50
+      sliceName: Population Smooth Line
+      uuid: f0316454-d3f5-4228-8739-b5be5e0f4a2d
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-timeseries
+    type: CHART
+  CHART-misc-population-step-line:
+    children: []
+    id: CHART-misc-population-step-line
+    meta:
+      chartId: 90003
+      height: 50
+      sliceName: Population Step Line
+      uuid: c6f5c35e-1c0b-48ac-978d-d540b594e89f
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-timeseries
+    type: CHART
+  CHART-misc-population-nightingale-rose:
+    children: []
+    id: CHART-misc-population-nightingale-rose
+    meta:
+      chartId: 90004
+      height: 50
+      sliceName: Population Nightingale Rose
+      uuid: 3bfacf28-5940-40f1-af24-60d24d5be57d
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-echarts
+    type: CHART
+  CHART-misc-total-sales-bullet:
+    children: []
+    id: CHART-misc-total-sales-bullet
+    meta:
+      chartId: 90005
+      height: 50
+      sliceName: Total Sales Bullet
+      uuid: 5c4b004d-4326-45fa-a684-98072029fe30
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-echarts
+    type: CHART
+  CHART-misc-sales-period-pivot:
+    children: []
+    id: CHART-misc-sales-period-pivot
+    meta:
+      chartId: 90006
+      height: 50
+      sliceName: Sales Period Pivot
+      uuid: 013d4dd9-de3b-49c2-8ad5-319330d7186e
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-echarts
+    type: CHART
+  CHART-misc-sales-calendar-heatmap:
+    children: []
+    id: CHART-misc-sales-calendar-heatmap
+    meta:
+      chartId: 90007
+      height: 50
+      sliceName: Sales Calendar Heatmap
+      uuid: ef13dcad-c918-4367-ab17-a31d56e770e0
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-svg
+    type: CHART
+  CHART-misc-population-partition:
+    children: []
+    id: CHART-misc-population-partition
+    meta:
+      chartId: 90008
+      height: 50
+      sliceName: Population Partition
+      uuid: 1acf135b-2c1f-4ee6-8a11-e4b4be52d1ea
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-svg
+    type: CHART
+  CHART-misc-population-paired-t-test:
+    children: []
+    id: CHART-misc-population-paired-t-test
+    meta:
+      chartId: 90009
+      height: 50
+      sliceName: Population Paired t-Test
+      uuid: a71ebf2f-338d-466f-a862-48d068832295
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-svg
+    type: CHART
+  CHART-misc-product-line-time-table:
+    children: []
+    id: CHART-misc-product-line-time-table
+    meta:
+      chartId: 90010
+      height: 50
+      sliceName: Product Line Time Table
+      uuid: 55ad4f1d-debc-42c7-b359-f9bbdb569a10
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-tables
+    type: CHART
+  CHART-misc-sales-handlebars-list:
+    children: []
+    id: CHART-misc-sales-handlebars-list
+    meta:
+      chartId: 90011
+      height: 50
+      sliceName: Sales Handlebars List
+      uuid: 5f1c946b-4894-4546-866a-944bf1bb569f
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-tables
+    type: CHART
+  CHART-misc-point-cluster-map:
+    children: []
+    id: CHART-misc-point-cluster-map
+    meta:
+      chartId: 90012
+      height: 50
+      sliceName: Point Cluster Map
+      uuid: c35ddd67-03af-4f99-a316-86665adf89d5
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-tables
+    type: CHART
+  CHART-misc-deck-gl-contour:
+    children: []
+    id: CHART-misc-deck-gl-contour
+    meta:
+      chartId: 90013
+      height: 50
+      sliceName: Deck.gl Contour
+      uuid: 0c2ec098-172e-436f-ad89-803e8e939156
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-deckgl
+    type: CHART
+  CHART-misc-deck-gl-heatmap:
+    children: []
+    id: CHART-misc-deck-gl-heatmap
+    meta:
+      chartId: 90014
+      height: 50
+      sliceName: Deck.gl Heatmap
+      uuid: c50f8942-080d-4bab-8a2a-3889f490d03d
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-deckgl
+    type: CHART
+  CHART-misc-deck-gl-geojson:
+    children: []
+    id: CHART-misc-deck-gl-geojson
+    meta:
+      chartId: 90015
+      height: 50
+      sliceName: Deck.gl GeoJson
+      uuid: 5c200054-aa65-4d6b-aa64-42358a9ff4a8
+      width: 4
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-misc-deckgl
+    type: CHART
   DASHBOARD_VERSION_KEY: v2
   GRID_ID:
     children:
     - ROW-SytNzNA4X
+    - ROW-misc-timeseries
+    - ROW-misc-echarts
+    - ROW-misc-svg
+    - ROW-misc-tables
+    - ROW-misc-deckgl
     id: GRID_ID
     parents:
     - ROOT_ID
@@ -149,6 +379,66 @@ position:
     - CHART-S1WYNz4AVX
     - CHART-explore-160-1
     id: ROW-SytNzNA4X
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-misc-timeseries:
+    children:
+    - CHART-misc-population-time-series
+    - CHART-misc-population-smooth-line
+    - CHART-misc-population-step-line
+    id: ROW-misc-timeseries
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-misc-echarts:
+    children:
+    - CHART-misc-population-nightingale-rose
+    - CHART-misc-total-sales-bullet
+    - CHART-misc-sales-period-pivot
+    id: ROW-misc-echarts
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-misc-svg:
+    children:
+    - CHART-misc-sales-calendar-heatmap
+    - CHART-misc-population-partition
+    - CHART-misc-population-paired-t-test
+    id: ROW-misc-svg
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-misc-tables:
+    children:
+    - CHART-misc-product-line-time-table
+    - CHART-misc-sales-handlebars-list
+    - CHART-misc-point-cluster-map
+    id: ROW-misc-tables
+    meta:
+      background: BACKGROUND_TRANSPARENT
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    type: ROW
+  ROW-misc-deckgl:
+    children:
+    - CHART-misc-deck-gl-contour
+    - CHART-misc-deck-gl-heatmap
+    - CHART-misc-deck-gl-geojson
+    id: ROW-misc-deckgl
     meta:
       background: BACKGROUND_TRANSPARENT
     parents:

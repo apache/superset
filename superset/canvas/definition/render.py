@@ -52,9 +52,18 @@ from pydantic import ValidationError
 from superset_core.canvas import GridPlacement, WidgetResolver
 from superset_core.widgets import Widget, WidgetUi
 
-from superset.canvas.definition.grid import resolve_grid, span_errors, unpositioned
+from superset.canvas.definition.grid import (
+    resolve_grid,
+    span_errors,
+    SpanLimits,
+    unpositioned,
+)
 from superset.canvas.definition.pending import widget_payload
-from superset.canvas.definition.placements import placement_types, upgrade_entities
+from superset.canvas.definition.placements import (
+    placement_types,
+    row_limits,
+    upgrade_entities,
+)
 from superset.canvas.definition.registry import (
     get_widget_resolver,
     get_widget_types,
@@ -111,6 +120,16 @@ def render_context(
         grid_extents[parent] = max((r.row + r.row_span - 1 for r in rects), default=0)
 
     content_rows = _content_rows(nodes, node_types, grid_extents)
+    parents = {child: parent for parent, children, _ in grids for child in children}
+    row_spans = {
+        node_id: row_limits(
+            widget,
+            node_types.get(parents[node_id]),
+            (nodes.get(parents[node_id]) or {}).get("props"),
+        )
+        for node_id, widget in node_types.items()
+        if node_id in parents
+    }
     hidden_titles = set(
         definition.get("settings", {}).get("display", {}).get("hiddenTitles", [])
     )
@@ -142,7 +161,7 @@ def render_context(
             if node_id in placements
             and (
                 constraints := _span_constraints(
-                    widget.ui, content_rows.get(node_id, 0)
+                    widget.ui, row_spans[node_id], content_rows.get(node_id, 0)
                 )
             )
         },
@@ -200,9 +219,12 @@ def _content_rows(
     return content_rows
 
 
-def _span_constraints(ui: WidgetUi, content_rows: int = 0) -> dict[str, int]:
+def _span_constraints(
+    ui: WidgetUi, rows: SpanLimits, content_rows: int = 0
+) -> dict[str, int]:
     """
-    A widget's span limits, omitting the ones it leaves open.
+    A widget's span limits, omitting the ones it leaves open. ``rows`` is its
+    row span limits where it is placed; see ``row_limits``.
 
     ``content_rows`` is the rows a container's children occupy. Validation
     grows a container to fit them and never shrinks it, so that is a real
@@ -213,13 +235,13 @@ def _span_constraints(ui: WidgetUi, content_rows: int = 0) -> dict[str, int]:
     """
     # A minimum of one row is what every widget already gets, so it is left
     # out rather than sent as a constraint that constrains nothing.
-    rows = max(ui.min_row_span or 0, content_rows)
+    minimum = max(rows.min_row_span or 0, content_rows)
     default_col, default_row = ui.default_size or (None, None)
     limits = {
         "minColSpan": ui.min_col_span,
         "maxColSpan": ui.max_col_span,
-        "minRowSpan": rows if rows > 1 else None,
-        "maxRowSpan": ui.max_row_span,
+        "minRowSpan": minimum if minimum > 1 else None,
+        "maxRowSpan": rows.max_row_span,
         # Its natural size, for a client that moves it onto a grid laid out
         # differently from the one it came from.
         "defaultColSpan": default_col,
