@@ -289,3 +289,15 @@ test('BoxPlot buildQuery selects separately saved mappings of the same adhoc col
 
   expect(query.columns).toEqual(['team', q1, 'med', 'q3', 'hi', 'outs']);
 });
+
+test('BoxPlot keeps different expressions with the same label for query validation', () => {
+  const lo = { expressionType: 'SQL', sqlExpression: 'lo', label: 'shared' };
+  const q1 = { ...lo, sqlExpression: 'q1' };
+  const [query] = buildQuery({
+    ...precomputed,
+    lower_whisker_column: lo,
+    q1_column: q1,
+  }).queries;
+
+  expect(query.columns).toEqual(['team', lo, q1, 'med', 'q3', 'hi', 'outs']);
+});

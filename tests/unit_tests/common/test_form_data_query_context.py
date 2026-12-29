@@ -30,6 +30,8 @@ from superset.common.form_data_query_context import (
     query_fields_from_form_data,
     retain_mixed_timeseries_secondary_form_data,
 )
+from superset.common.query_object import QueryObject
+from superset.exceptions import QueryObjectValidationError
 from superset.utils.core import get_column_name, QueryObjectFilterClause
 
 DATASOURCE = {"id": 7, "type": "table"}
@@ -1911,6 +1913,24 @@ def test_precomputed_box_plot_sorts_an_adhoc_dimension_by_label() -> None:
     ][0]
     assert query["columns"] == [adhoc, "region", "lo"]
     assert query["orderby"] == [["upper_team", True], ["region", True]]
+
+
+def test_precomputed_box_plot_keeps_conflicting_labels_for_validation() -> None:
+    lo = {"expressionType": "SQL", "sqlExpression": "lo", "label": "shared"}
+    q1 = {**lo, "sqlExpression": "q1"}
+    form_data = {
+        "stats_input": "precomputed",
+        "groupby": ["team"],
+        "lower_whisker_column": lo,
+        "q1_column": q1,
+        "median_column": dict(q1),
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "box_plot")[
+        "queries"
+    ][0]
+    assert query["columns"] == ["team", lo, q1]
+    with pytest.raises(QueryObjectValidationError, match="Duplicate column/metric"):
+        QueryObject(columns=query["columns"]).validate()
 
 
 def test_calculated_box_plot_is_unchanged_by_the_statistics_mode() -> None:

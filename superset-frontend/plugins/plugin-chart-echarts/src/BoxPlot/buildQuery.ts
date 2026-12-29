@@ -22,9 +22,9 @@ import {
   ensureIsArray,
   getColumnLabel,
   isPhysicalColumn,
-  removeDuplicates,
 } from '@superset-ui/core';
 import { boxplotOperator } from '@superset-ui/chart-controls';
+import { uniqWith } from 'lodash-es';
 import { BoxPlotQueryFormData } from './types';
 
 const PRECOMPUTED_STAT_CONTROLS = [
@@ -44,15 +44,21 @@ export default function buildQuery(formData: BoxPlotQueryFormData) {
     return buildQueryContext(formData, baseQueryObject => [
       {
         ...baseQueryObject,
-        // one column can feed several statistics, but may be selected only once
-        columns: removeDuplicates(
+        // Keep conflicting labels so query validation can report them.
+        columns: uniqWith(
           [
             ...ensureIsArray(formData.groupby),
             ...PRECOMPUTED_STAT_CONTROLS.map(name => formData[name]).filter(
               Boolean,
             ),
           ],
-          getColumnLabel,
+          (a, b) => {
+            if (isPhysicalColumn(a) || isPhysicalColumn(b)) return a === b;
+            return (
+              getColumnLabel(a) === getColumnLabel(b) &&
+              a.sqlExpression === b.sqlExpression
+            );
+          },
         ),
         // by label: an adhoc column object in `orderby` is read as a metric
         orderby: ensureIsArray(formData.groupby).map(column => [
