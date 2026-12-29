@@ -3534,7 +3534,6 @@ SESSION_SERVER_SIDE = False
 # SESSION_REDIS = Redis(host="localhost", port=6379, db=0)
 #
 # With SESSION_TYPE = "sqlalchemy" the sessions are stored in the metadata database.
-# Saving a session commits db.session, including any uncommitted changes in it.
 #
 # Other possible config options and backends:
 # # https://flask-session.readthedocs.io/en/latest/config.html

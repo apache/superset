@@ -16,37 +16,57 @@
 # under the License.
 """Tests for server-side sessions set up during app initialization."""
 
-from collections.abc import Iterator
-
 import pytest
 from flask import Flask, session
 
 from superset.extensions import db
 
-
-@pytest.fixture(autouse=True)
-def remove_sessions_table() -> Iterator[None]:
-    """Let the next app define the table again, also after a failed test."""
-    yield
-    if (table := db.metadata.tables.get("sessions")) is not None:
-        db.metadata.remove(table)
+SQLALCHEMY_SESSIONS = {"SESSION_SERVER_SIDE": True, "SESSION_TYPE": "sqlalchemy"}
 
 
-@pytest.mark.parametrize(
-    "app",
-    [
-        {"SESSION_SERVER_SIDE": True, "SESSION_TYPE": "sqlalchemy"},
-        {"SESSION_SERVER_SIDE": True, "SESSION_TYPE": "SQLAlchemy"},
-    ],
-    indirect=True,
-)
-def test_sqlalchemy_sessions_use_the_metadata_database(app: Flask) -> None:
+def save_session(app: Flask) -> str:
+    """Save a session in its own request and return its cookie."""
     with app.test_request_context():
         session["key"] = "value"
         response = app.make_response("")
         app.session_interface.save_session(app, session, response)
+    return response.headers["Set-Cookie"]
 
-    with app.test_request_context(headers={"Cookie": response.headers["Set-Cookie"]}):
+
+@pytest.mark.parametrize(
+    "app",
+    [SQLALCHEMY_SESSIONS, {**SQLALCHEMY_SESSIONS, "SESSION_TYPE": "SQLAlchemy"}],
+    indirect=True,
+)
+def test_sqlalchemy_sessions_use_the_metadata_database(app: Flask) -> None:
+    cookie = save_session(app)
+
+    with app.test_request_context(headers={"Cookie": cookie}):
         assert session["key"] == "value"
+        assert app.config["SESSION_SQLALCHEMY"].engine.url == db.engine.url
+        assert app.extensions["sqlalchemy"] is db
 
-    assert "sessions" in db.metadata.tables
+
+@pytest.mark.parametrize("app", [SQLALCHEMY_SESSIONS], indirect=True)
+def test_saving_a_session_keeps_db_session_uncommitted(app: Flask) -> None:
+    from superset.models.core import CssTemplate
+
+    with app.app_context():
+        template = CssTemplate(template_name="unsaved")
+        db.session.add(template)
+        try:
+            save_session(app)
+            assert template in db.session.new
+        finally:
+            db.session.rollback()
+
+
+@pytest.mark.parametrize("app", [SQLALCHEMY_SESSIONS], indirect=True)
+def test_connection_is_released_after_reading_a_session(app: Flask) -> None:
+    cookie = save_session(app)
+    store = app.config["SESSION_SQLALCHEMY"].session
+
+    with app.test_request_context(headers={"Cookie": cookie}):
+        assert store.registry.has()
+        app.preprocess_request()
+        assert not store.registry.has()

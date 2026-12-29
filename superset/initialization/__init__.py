@@ -85,6 +85,7 @@ from superset.utils.core import is_test, pessimistic_connection_handling
 from superset.utils.decorators import transaction
 from superset.utils.log import DBEventLogger, get_event_logger_from_cfg_value
 from superset.utils.report_execution import validate_report_execution_config
+from superset.utils.session_store import SessionStoreSQLAlchemy
 
 if TYPE_CHECKING:
     from superset.app import SupersetApp
@@ -1392,7 +1393,9 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             ):
                 # Flask-Session would create its own SQLAlchemy extension, but
                 # Flask-SQLAlchemy 3 allows only one per app
-                self.config["SESSION_SQLALCHEMY"] = db
+                self.config["SESSION_SQLALCHEMY"] = SessionStoreSQLAlchemy(
+                    self.superset_app
+                )
             Session(self.superset_app)
 
     def register_request_handlers(self) -> None:
