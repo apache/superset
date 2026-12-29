@@ -193,6 +193,12 @@ def _requires_row_locks() -> None:
 
 
 def _set_short_lock_wait(connection: Connection) -> None:
+    """Shorten the lock wait on ``connection``, which closes instead of being reused.
+
+    MySQL keeps the setting for the whole session, so a pooled connection would
+    carry it into later tests.
+    """
+    connection.detach()
     if connection.dialect.name == "postgresql":
         connection.exec_driver_sql("SET lock_timeout = '1s'")
     else:
