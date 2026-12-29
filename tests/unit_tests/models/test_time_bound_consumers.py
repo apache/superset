@@ -250,6 +250,15 @@ def test_date_only_string_column_bounds_round_outward(app: Flask, fmt: str) -> N
         ("%Y", datetime(2024, 1, 1), datetime(2025, 1, 1), "2024", "2025"),
         # Bounds carrying a time of day keep the old rendering too: an end
         # bound inside December does not widen into the next month or year.
+        # The last day of the period renders the same as the day before it,
+        # exactly as it did before whole-day rounding.
+        (
+            "%Y-%m",
+            datetime(2024, 12, 1, 12),
+            datetime(2024, 12, 30, 13, 30),
+            "2024-12",
+            "2024-12",
+        ),
         (
             "%Y-%m",
             datetime(2024, 12, 1, 12),
@@ -260,9 +269,25 @@ def test_date_only_string_column_bounds_round_outward(app: Flask, fmt: str) -> N
         (
             "%Y",
             datetime(2024, 1, 1, 12),
+            datetime(2024, 12, 30, 13, 30),
+            "2024",
+            "2024",
+        ),
+        (
+            "%Y",
+            datetime(2024, 1, 1, 12),
             datetime(2024, 12, 31, 13, 30),
             "2024",
             "2024",
+        ),
+        # A week-only format is coarser than a day too: rounding the Sunday
+        # end bound up to Monday would widen it into the next ISO week.
+        (
+            "%G-W%V",
+            datetime(2024, 12, 1, 12),
+            datetime(2024, 12, 29, 13, 30),
+            "2024-W48",
+            "2024-W52",
         ),
     ],
 )
@@ -281,6 +306,56 @@ def test_coarse_date_only_string_column_bounds_are_not_widened(
         sql = str(table.get_time_filter(col, start, end))
     assert f">= '{expected_start}'" in sql
     assert f"< '{expected_end}'" in sql
+
+
+@pytest.mark.parametrize("end_day", [30, 31])
+def test_month_year_string_column_bounds_keep_master_rendering(
+    app: Flask, end_day: int
+) -> None:
+    """A ``%m/%Y`` column compares at month resolution, as before rounding.
+
+    The parsed column and both bounds sit at the start of December whether
+    the end bound falls on the 30th or the 31st; rounding the 31st up to
+    1 January would widen the range into the next month and year.
+    """
+    table, col = _dataset(column_type="VARCHAR", uri="postgresql://")
+    col.python_date_format = "%m/%Y"
+    with app.app_context():
+        sql = str(
+            table.get_time_filter(
+                col, datetime(2024, 12, 1, 12), datetime(2024, 12, end_day, 13, 30)
+            )
+        )
+    assert ">= CAST('2024-12-01 00:00:00.000000' AS TIMESTAMP)" in sql
+    assert "< CAST('2024-12-01 00:00:00.000000' AS TIMESTAMP)" in sql
+    assert "2025" not in sql
+
+
+@pytest.mark.parametrize("fmt", ["%Y-%m-%d", "%F"])
+def test_day_resolution_string_column_bounds_round_at_year_end(
+    app: Flask, fmt: str
+) -> None:
+    """Day-resolution formats, ``%F`` included, still round outward.
+
+    An intraday end bound on 31 December widens to 1 January so the whole
+    last day is included; a midnight end bound is already a whole day and
+    stays put.
+    """
+    table, col = _dataset(column_type="VARCHAR", uri="postgresql://")
+    col.python_date_format = fmt
+    with app.app_context():
+        intraday_sql = str(
+            table.get_time_filter(
+                col, datetime(2024, 12, 1, 12), datetime(2024, 12, 31, 13, 30)
+            )
+        )
+        midnight_sql = str(
+            table.get_time_filter(col, datetime(2024, 12, 1), datetime(2024, 12, 31))
+        )
+    assert ">= '2024-12-01'" in intraday_sql
+    assert "< '2025-01-01'" in intraday_sql
+    assert ">= '2024-12-01'" in midnight_sql
+    assert "< '2024-12-31'" in midnight_sql
 
 
 def test_date_column_with_coarse_format_still_rounds_outward(app: Flask) -> None:
