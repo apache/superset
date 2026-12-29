@@ -1807,12 +1807,15 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                 ),
             )
             if effective_offset_hours:
-                # Text is parsed before the shift; the grain then truncates the
-                # shifted timestamp.
+                # Text and epochs are converted before the shift; the grain then
+                # truncates the shifted timestamp.
                 col = self.db_engine_spec.get_temporal_column_shift_expr(
                     self.db_engine_spec.get_parsed_temporal_column_expr(col, pdf),
                     effective_offset_hours,
                 )
+                if is_epoch:
+                    # Already converted; the grain must not convert it again.
+                    pdf = None
             if sql_shifted_temporal_labels is not None:
                 sql_shifted_temporal_labels.add(label)
         time_expr = self.db_engine_spec.get_timestamp_expr(col, pdf, time_grain)
@@ -2767,17 +2770,22 @@ class SqlaTable(
         sqla_column: ColumnClause,
         effective_offset_hours: float,
         pdf: str | None = None,
-    ) -> ColumnClause:
+    ) -> tuple[ColumnClause, str | None]:
         """
         Apply a nonzero effective dataset offset to a temporal expression,
-        parsing text stored in the ``pdf`` format first.
+        converting text or an epoch stored in the ``pdf`` format first.
+
+        :returns: The expression and the format the time grain still has to
+            read it with: ``None`` for an epoch converted here, so that it isn't
+            converted twice.
         """
         if not effective_offset_hours:
-            return sqla_column
-        return self.db_engine_spec.get_temporal_column_shift_expr(
+            return sqla_column, pdf
+        shifted = self.db_engine_spec.get_temporal_column_shift_expr(
             self.db_engine_spec.get_parsed_temporal_column_expr(sqla_column, pdf),
             effective_offset_hours,
         )
+        return shifted, None if pdf in EPOCH_FORMATS else pdf
 
     def _probe_adhoc_column(
         self, sql: str, sql_expression: str
@@ -2957,7 +2965,7 @@ class SqlaTable(
                     if col_in_metadata
                     else None,
                 )
-                sqla_column = self._shift_temporal_column_if_needed(
+                sqla_column, pdf = self._shift_temporal_column_if_needed(
                     sqla_column,
                     effective_offset_hours,
                     pdf,

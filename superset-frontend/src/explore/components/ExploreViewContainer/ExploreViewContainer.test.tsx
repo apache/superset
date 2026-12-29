@@ -121,13 +121,13 @@ jest.mock('re-resizable', () => ({
 
 jest.mock('../ExploreChartPanel', () => ({
   __esModule: true,
-  default: ({
+  default: function MockExploreChartPanel({
     standalone,
     onQuery,
   }: {
     standalone?: number;
     onQuery?: () => void;
-  }) => {
+  }) {
     const { useEffect, useRef } = jest.requireActual('react');
     const { ExploreStandaloneMode } = jest.requireActual(
       'src/explore/constants',
