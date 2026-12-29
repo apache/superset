@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useLayoutEffect } from 'react';
+import {
+  ComponentType,
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from 'react';
 import type { CanvasRendererProps } from 'src/core/canvas/types';
 import {
   act,
@@ -457,6 +464,68 @@ test('a renderer that takes over keeps the context keys it sets in a layout effe
     });
 
     expect(await screen.findByText('kpi keyed')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'More Options' }),
+    ).toBeInTheDocument();
+  } finally {
+    disposables.forEach(disposable => disposable.dispose());
+  }
+});
+
+test('context keys set in an effect survive the canvas suspending', async () => {
+  let resolveLazy: (module: { default: ComponentType }) => void = () => {};
+  const Lazy = lazy(
+    () =>
+      new Promise<{ default: ComponentType }>(resolve => {
+        resolveLazy = resolve;
+      }),
+  );
+  let showLazy: (show: boolean) => void = () => {};
+  // Loads something lazily with no Suspense of its own, so the nearest one
+  // above the canvas hides the whole grid while it loads.
+  const Keyed = ({ setMenuContext }: CanvasRendererProps) => {
+    const [lazyShown, setLazyShown] = useState(false);
+    showLazy = setLazyShown;
+    useEffect(() => setMenuContext?.(['acme.kpi.hasValue']), [setMenuContext]);
+    return <span>kpi keyed{lazyShown && <Lazy />}</span>;
+  };
+  const disposables = [
+    registerWidgetRenderer('test.kpi', Keyed),
+    commands.registerCommand(
+      { id: 'acme.kpi.copy', title: 'Copy value' },
+      jest.fn(),
+    ),
+    menus.registerMenuItem(
+      { view: 'test.kpi', command: 'acme.kpi.copy', when: 'acme.kpi.hasValue' },
+      WIDGET_MENU_LOCATION,
+      'primary',
+    ),
+  ];
+  try {
+    render(
+      <Suspense fallback={<span>loading</span>}>
+        <CanvasGrid
+          canvasId={7}
+          result={kpiCanvas}
+          values={emptyScopeValues()}
+          onValueChange={jest.fn()}
+          events={{}}
+          onPublish={jest.fn()}
+          refreshKeys={{}}
+          layout={layoutOf(kpiCanvas)}
+          editable={false}
+        />
+      </Suspense>,
+    );
+    expect(
+      await screen.findByRole('button', { name: 'More Options' }),
+    ).toBeInTheDocument();
+
+    await act(async () => showLazy(true));
+    expect(screen.getByText('loading')).toBeInTheDocument();
+    await act(async () => resolveLazy({ default: () => <i>lazy done</i> }));
+
+    expect(await screen.findByText('lazy done')).toBeInTheDocument();
     expect(
       await screen.findByRole('button', { name: 'More Options' }),
     ).toBeInTheDocument();
