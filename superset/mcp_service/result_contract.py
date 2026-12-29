@@ -963,6 +963,7 @@ CLIENT_RULES: dict[str, Any] = {
         STATUS_SUCCESS: ACTION_CONTINUE,
     },
     "completeness": {
+        "truncated": {"reporting": ACTION_WARN, "strict": ACTION_BLOCK},
         "unknown": {"reporting": ACTION_WARN, "strict": ACTION_BLOCK},
     },
     "filters": {
@@ -983,7 +984,8 @@ RESULT_CONTRACT_INSTRUCTIONS = (
     f"{RESULT_STATUS_META_KEY}, and advertised as the experimental capability "
     f"{RESULT_CONTRACT_CAPABILITY}). Before using numbers from a result: status "
     "failure means do not use the result; partial means warn and name the "
-    "reasons; completeness unknown or filters unverified means warn (do not use "
+    "reasons; completeness truncated or unknown, or filters unverified, means "
+    "warn (do not use "
     "the numbers in strict reporting); empty means the query matched no rows, "
     "so report no rows, never zero."
 )
@@ -1052,7 +1054,7 @@ def client_action(  # noqa: C901
     if isinstance(completeness, dict):
         if completeness.get("status") == "truncated":
             for reason in completeness.get("reasons") or ["truncated"]:
-                raise_to(ACTION_WARN, str(reason))
+                raise_to(CLIENT_RULES["completeness"]["truncated"][mode], str(reason))
         elif completeness.get("status") == "unknown":
             raise_to(
                 CLIENT_RULES["completeness"]["unknown"][mode], "completeness_unknown"

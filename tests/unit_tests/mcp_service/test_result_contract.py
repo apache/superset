@@ -512,7 +512,7 @@ UNVERIFIED = {"status": "unverified", "applied": [], "rejected": [], "unresolved
          ["query_failed"]),
         (_env("failure"), True, "block", ["tool_error"]),
         (_env("partial", completeness=CUT), False, "warn", ["row_limit"]),
-        (_env("partial", completeness=CUT), True, "warn", ["row_limit"]),
+        (_env("partial", completeness=CUT), True, "block", ["row_limit"]),
         (_env("partial", filters={**UNVERIFIED, "status": "verified",
                                   "rejected": ["x"]}),
          False, "warn", ["filters_rejected"]),
@@ -764,7 +764,10 @@ def test_canvas_partial_data_warns_reporting_client(
     assert envelope["status"] == "partial"
     assert envelope["completeness"]["status"] == "truncated"
     assert reason in envelope["completeness"]["reasons"]
-    assert client_action(envelope, strict=strict) == ("warn", [reason])
+    assert client_action(envelope, strict=strict) == (
+        "block" if strict else "warn",
+        [reason],
+    )
 
 
 def test_canvas_without_coverage_evidence_remains_unknown() -> None:
@@ -837,7 +840,7 @@ def test_dashboard_completeness_requires_every_query(
         == {
             "complete": "continue",
             "unknown": "block",
-            "truncated": "warn",
+            "truncated": "block",
         }[expected]
     )
 
@@ -906,15 +909,28 @@ def test_empty_and_failed_children_are_partial(tool: str, key: str) -> None:
     assert _status(payload, tool)["status"] == "partial"
 
 
-def test_strict_reporting_distinguishes_known_cuts_from_unknown_coverage() -> None:
-    """The version-one policy warns on known cuts but blocks unknown coverage."""
-    for status, action in [("truncated", "warn"), ("unknown", "block")]:
-        envelope = (
-            _status({"data": ROWS, "truncated": True})
-            if status == "truncated"
-            else _status({"data": ROWS})
-        )
-        assert client_action(envelope, strict=True)[0] == action
+@pytest.mark.parametrize("completeness", ["truncated", "unknown"])
+@pytest.mark.parametrize("strict", [False, True])
+def test_reporting_consistently_handles_incomplete_coverage(
+    completeness: str, strict: bool
+) -> None:
+    """Known and possible cuts both block strict reporting, but warn otherwise."""
+    envelope = (
+        _status({"data": ROWS, "truncated": True})
+        if completeness == "truncated"
+        else _status({"data": ROWS})
+    )
+    assert client_action(envelope, strict=strict)[0] == ("block" if strict else "warn")
+
+
+def test_advertised_truncation_rule_matches_strict_client_action() -> None:
+    """Initialize must advertise the same truncation policy as the client."""
+    rules = CLIENT_RULES["completeness"]
+    assert (
+        rules["truncated"]
+        == rules["unknown"]
+        == {"reporting": "warn", "strict": "block"}
+    )
 
 
 def test_documented_filter_shapes_match_contract() -> None:
