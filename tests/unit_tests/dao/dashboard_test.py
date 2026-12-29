@@ -1634,8 +1634,11 @@ def _save_review_layout(
     command: UpdateDashboardCommand = UpdateDashboardCommand(
         dashboard.id, {field: json.dumps(payload)}
     )
-    command._model = dashboard  # noqa: SLF001
-    with patch.object(command, "validate"):
+    with patch.object(
+        command,
+        "_validated_model_and_properties",
+        return_value=(dashboard, command._properties),  # noqa: SLF001
+    ):
         command.run()
     db.session.flush()
     db.session.expire(dashboard, ["position_json"])
@@ -1913,6 +1916,67 @@ def test_copy_dashboard_duplicate_slices_remaps_native_filters(
         copied_slices["chart_2"],
     ]
     assert copied_filters[0]["scope"]["excluded"] == [copied_slices["chart_2"]]
+
+
+def test_copy_dashboard_duplicate_slices_keeps_query_context_not_certification(
+    session: Session,
+) -> None:
+    """Cloned charts must stay queryable, without inheriting certification.
+
+    ``Slice.clone()`` used to drop ``query_context``, so the chart data API
+    and report execution refused the clone with "Chart has no query context
+    saved" until it was manually re-saved, even though export/import
+    preserves it. Certification deliberately does not carry over: a copy of
+    a certified chart is not itself certified. The copied ``params`` /
+    ``query_context`` must also point at the clone's own id, not the
+    source chart's, and malformed stored JSON must not fail the copy.
+    """
+    dashboard, (chart1, chart2) = _make_dashboard_with_slices(session)
+    chart1.params = json.dumps({"slice_id": chart1.id, "viz_type": "table"})
+    chart1.query_context = json.dumps(
+        {
+            "datasource": {"id": chart1.datasource_id, "type": "table"},
+            "form_data": {"slice_id": chart1.id, "viz_type": "table"},
+            "queries": [{"metrics": ["count"]}],
+        }
+    )
+    chart1.certified_by = "Data Team"
+    chart1.certification_details = "Verified Q4"
+    chart2.params = "not json"
+    chart2.query_context = "also not json"
+    session.flush()
+
+    json_metadata = _make_sample_native_filter_metadata(slices=[chart1, chart2])
+    copy_data = {
+        "dashboard_title": "copied_dash",
+        "duplicate_slices": True,
+        "json_metadata": json.dumps(json_metadata),
+    }
+
+    with (
+        patch.object(security_manager, "is_editor", return_value=True),
+        patch.object(security_manager, "can_access_chart", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=False),
+        patch("superset.daos.dashboard.g") as mock_g,
+    ):
+        mock_g.user = None
+        copied_dash = DashboardDAO.copy_dashboard(dashboard, copy_data)
+
+    copied = {s.slice_name: s for s in copied_dash.slices}
+    clone = copied["chart_1"]
+    assert clone.id != chart1.id
+    assert clone.certified_by is None
+    assert clone.certification_details is None
+    assert json.loads(clone.params)["slice_id"] == clone.id
+    context = json.loads(clone.query_context)
+    assert context["form_data"]["slice_id"] == clone.id
+    assert context["queries"] == [{"metrics": ["count"]}]
+    # The source chart is untouched.
+    assert json.loads(chart1.params)["slice_id"] == chart1.id
+    assert json.loads(chart1.query_context)["form_data"]["slice_id"] == chart1.id
+    # Malformed stored JSON is carried over as-is, not a copy failure.
+    assert copied["chart_2"].params == "not json"
+    assert copied["chart_2"].query_context == "also not json"
 
 
 def test_copy_dashboard_handles_dividers_and_unscoped_filters(

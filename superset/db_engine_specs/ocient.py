@@ -18,8 +18,9 @@
 import contextlib
 import re
 import threading
+from collections.abc import Callable
 from re import Pattern
-from typing import Any, Callable, NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
 
 from flask_babel import gettext as __
 from sqlalchemy.engine.reflection import Inspector
@@ -235,6 +236,8 @@ class OcientEngineSpec(BaseEngineSpec):
     # They are then removed, either upon cancellation or query completion
     query_id_mapping: dict[str, str] = {}
     query_id_mapping_lock = threading.Lock()
+    # The mapping above is keyed by the ``Query`` row's id.
+    cancel_requires_query_row = True
 
     metadata = {
         "description": "Ocient is a hyperscale data analytics database.",

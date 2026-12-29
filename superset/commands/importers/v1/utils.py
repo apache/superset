@@ -15,17 +15,15 @@
 
 import copy
 import logging
-import lzma
-import zlib
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, IO, Iterator, Optional, Type, Union
-from zipfile import BadZipFile, ZipFile
+from typing import Any, IO, Optional, Union
+from zipfile import ZipFile
 
 import yaml
 from flask import current_app
 from flask_babel import gettext as _
-from jsonpath_ng.exceptions import JSONPathError
 from marshmallow import fields, Schema, validate
 from marshmallow.exceptions import ValidationError
 from marshmallow.schema import SCHEMA
@@ -48,7 +46,7 @@ from superset.models.dashboard import dashboard_slices
 from superset.models.helpers import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.tags.models import Tag, TaggedObject
 from superset.utils import json
-from superset.utils.core import check_is_safe_zip
+from superset.utils.core import check_is_safe_zip, ZIP_READ_ERRORS
 from superset.utils.decorators import transaction
 
 METADATA_FILE_NAME = "metadata.yaml"
@@ -514,16 +512,17 @@ def load_configs(
                         temp_dict = json.set_masked_fields(
                             temp_dict, normalized_secrets
                         )
-                    except (JSONPathError, AttributeError) as ex:
-                        # A key that doesn't parse as JSONPath, or one that
-                        # resolves to something other than an object field
-                        # (``$``, ``$.foo[0]``), can't be written to.
+                    except json.JSONPathFieldError as ex:
+                        # A key that doesn't parse as JSONPath, one with a
+                        # step other than a field name or a single list
+                        # position (``$.*``, ``$..foo``, ``$.a[0:2].b``), or
+                        # one that resolves to something other than an object
+                        # field (``$``, ``$.foo[0]``) can't be written to. The
+                        # helper's messages are fixed text that never holds a
+                        # key or a value, so they are passed through to say
+                        # what is wrong. No other error type is caught here.
                         raise ValidationError(
-                            {
-                                "encrypted_extra_secrets": [
-                                    "Each key must be a JSONPath to an object field."
-                                ]
-                            }
+                            {"encrypted_extra_secrets": [str(ex)]}
                         ) from ex
                     config["masked_encrypted_extra"] = json.dumps(temp_dict)
 
@@ -639,33 +638,17 @@ def open_import_bundle(upload: Union[IO[bytes], FileStorage]) -> Iterator[ZipFil
     Open an uploaded import bundle as a ZIP file.
 
     ``zipfile.is_zipfile`` only validates the end-of-central-directory record,
-    so a corrupt or truncated archive can pass it and still fail when opened
-    or when a member is read. Depending on the damage, ``zipfile`` raises:
-
-    - ``BadZipFile`` for a corrupt central directory, header, or CRC;
-    - ``zlib.error`` for a corrupt deflate stream;
-    - ``NotImplementedError`` for an unsupported compression method;
-    - ``RuntimeError`` for an encrypted member (password required);
-    - ``EOFError`` for a truncated member;
-    - ``OSError`` for a corrupt bzip2 stream;
-    - ``lzma.LZMAError`` for a corrupt LZMA stream.
-
-    Convert those errors into ``IncorrectFormatError`` so the API returns a 422
-    instead of a 500. Because some of these exception types are broad, the
-    body of the ``with`` block should be limited to reading the bundle.
+    so a damaged archive can pass it and still fail when opened or when a
+    member is read. Convert the errors ``zipfile`` raises then (listed in
+    ``ZIP_READ_ERRORS``, which includes ``ValueError``) into
+    ``IncorrectFormatError`` so the API returns a 422 instead of a 500. Because
+    some of these exception types are broad, the body of the ``with`` block
+    should be limited to reading the bundle.
     """
     try:
         with ZipFile(upload) as bundle:
             yield bundle
-    except (
-        BadZipFile,
-        zlib.error,
-        NotImplementedError,
-        RuntimeError,
-        EOFError,
-        OSError,
-        lzma.LZMAError,
-    ) as ex:
+    except ZIP_READ_ERRORS as ex:
         raise IncorrectFormatError("Invalid or corrupted ZIP file") from ex
 
 
@@ -889,10 +872,10 @@ def _prime_versioning_unit_of_work() -> None:
 
 
 def get_resource_mappings_batched(
-    model_class: Type[Any],
+    model_class: type[Any],
     batch_size: int = 1000,
     value_func: Callable[[Any], Any] = lambda x: x.id,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     offset = 0
     mapping = {}
     while True:

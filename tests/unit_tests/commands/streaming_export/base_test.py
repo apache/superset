@@ -101,6 +101,11 @@ class _FailingExportCommand(BaseStreamingCSVExportCommand):
             "000666 (57014): Your account is suspended due to lack of payment method.",
             "warning",
         ),
+        (
+            "000604 (57014): SQL execution canceled: Statement reached its "
+            "statement or warehouse timeout of 300 second(s) and was canceled.",
+            "warning",
+        ),
         ("connection reset by peer", "error"),
     ],
 )

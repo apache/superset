@@ -41,6 +41,7 @@ from superset.models.core import Theme
 from superset.utils import json
 from superset.utils.decorators import on_error, transaction
 from superset.versioning.baseline import OPERATION_DELETE
+from superset.versioning.etag import raise_for_stale_write
 from superset.versioning.queries import resolve_version
 from superset.versioning.utils import capture_enabled
 
@@ -73,29 +74,41 @@ class RestoreCanvasVersionCommand(BaseCommand):
     carried onto the restored canvas unchecked, for its editor to review.
     """
 
-    def __init__(self, canvas_uuid: UUID, version_uuid: UUID) -> None:
+    def __init__(
+        self,
+        canvas_uuid: UUID,
+        version_uuid: UUID,
+        enforce_if_match: bool = False,
+    ) -> None:
+        """
+        :param enforce_if_match: Refuse the restore when the request's
+            ``If-Match`` no longer names the canvas' live version, as the
+            chart, dashboard and dataset restores do.
+        """
         self._uuid = canvas_uuid
         self._version_uuid = version_uuid
-        self._canvas_id = 0
+        self._enforce_if_match = enforce_if_match
 
     def run(self) -> RestoreResult:
-        result = self._restore()
-        publish_canvas_changed(self._canvas_id)
+        canvas_id, result = self._restore()
+        publish_canvas_changed(canvas_id)
         return result
 
     @transaction(on_error=partial(on_error, reraise=CanvasUpdateFailedError))
-    def _restore(self) -> RestoreResult:
+    def _restore(self) -> tuple[int, RestoreResult]:
         session = db.session()
         if not session.in_transaction():
             session.begin()
-        self.validate()
-        canvas = CanvasDAO.lock(self._canvas_id)
+        canvas = CanvasDAO.lock(self._validated_canvas().id)
 
         resolved = resolve_version(
             Canvas, self._uuid, self._version_uuid, entity=canvas
         )
         if resolved is None:
             raise CanvasVersionNotFoundError()
+        if self._enforce_if_match:
+            # After the row lock, so no save can land between check and write.
+            self._raise_for_stale_canvas(canvas)
         version_number, transaction_id = resolved
         target = (
             db.session.query(version_class(Canvas))
@@ -117,9 +130,31 @@ class RestoreCanvasVersionCommand(BaseCommand):
         canvas.definition_version = definition["version"]
         canvas.revision += 1
         CanvasDAO.prune(canvas.id)
-        return RestoreResult(revision=canvas.revision, skipped_placements=skipped)
+        return canvas.id, RestoreResult(
+            revision=canvas.revision, skipped_placements=skipped
+        )
+
+    def _raise_for_stale_canvas(self, canvas: Canvas) -> None:
+        """Raise ``StaleEntityError`` if ``If-Match`` names an older version."""
+        # pylint: disable=import-outside-toplevel
+        from superset.versioning.api_helpers import (
+            concurrency_token_from,
+            current_entity_version_info,
+        )
+
+        raise_for_stale_write(
+            concurrency_token_from(
+                current_entity_version_info(
+                    Canvas, canvas.id, self._uuid, lock_for_stale_check=True
+                )
+            )
+        )
 
     def validate(self) -> None:
+        self._validated_canvas()
+
+    def _validated_canvas(self) -> Canvas:
+        """Load the canvas and refuse a restore it cannot accept."""
         # Without capture the restore would be an untracked overwrite.
         if not capture_enabled(db.session()):
             raise CanvasNotFoundError()
@@ -133,7 +168,7 @@ class RestoreCanvasVersionCommand(BaseCommand):
         # Its source of truth is elsewhere, and would overwrite the restore.
         if canvas.is_managed_externally:
             raise CanvasForbiddenError()
-        self._canvas_id = canvas.id
+        return canvas
 
     @staticmethod
     def _stamp_restore(canvas: Canvas, version_uuid: UUID, version_number: int) -> None:
