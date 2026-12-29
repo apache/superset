@@ -311,9 +311,21 @@ const Chart = (props: ChartProps) => {
       },
     });
 
+  // a streamed export warns about the row limit only once its file is saved
+  const streamingLimitWarning = useRef<string>();
+  const addLimitWarning = useCallback(
+    (warning?: string) => {
+      if (warning) {
+        boundActionCreators.addWarningToast(warning, { duration: 15000 });
+      }
+    },
+    [boundActionCreators.addWarningToast],
+  );
+
   const handleDownloadComplete = useCallback(() => {
     boundActionCreators.addSuccessToast(t('CSV file downloaded successfully'));
-  }, [boundActionCreators]);
+    addLimitWarning(streamingLimitWarning.current);
+  }, [boundActionCreators, addLimitWarning]);
   // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/use-memo
   const resize = useCallback(
     debounce(() => {
@@ -781,7 +793,7 @@ const Chart = (props: ChartProps) => {
             : undefined,
           onStartStreamingExport: shouldUseStreaming
             ? (exportParams: JsonObject) => {
-                exportStarted = true;
+                streamingLimitWarning.current = limitWarning;
                 setIsStreamingModalVisible(true);
                 startExport({
                   ...(exportParams as Record<string, unknown>),
@@ -791,11 +803,7 @@ const Chart = (props: ChartProps) => {
               }
             : null,
         });
-        if (exportStarted && limitWarning) {
-          boundActionCreators.addWarningToast(limitWarning, {
-            duration: 15000,
-          });
-        }
+        if (exportStarted) addLimitWarning(limitWarning);
       } catch (error) {
         const exportError = error as Error & {
           status?: number;
@@ -834,7 +842,7 @@ const Chart = (props: ChartProps) => {
       props.id,
       boundActionCreators.logEvent,
       boundActionCreators.addDangerToast,
-      boundActionCreators.addWarningToast,
+      addLimitWarning,
       boundActionCreators.addInfoToast,
       boundActionCreators.removeToast,
       queriesResponse,
@@ -1101,6 +1109,7 @@ const Chart = (props: ChartProps) => {
         visible={isStreamingModalVisible}
         onCancel={() => {
           cancelExport();
+          streamingLimitWarning.current = undefined;
           setIsStreamingModalVisible(false);
           resetExport();
         }}

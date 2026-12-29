@@ -21,6 +21,7 @@ import { act, fireEvent, render, waitFor } from 'spec/helpers/testing-library';
 import {
   DatasourceType,
   FeatureFlag,
+  SupersetClient,
   TimeGranularity,
   VizType,
 } from '@superset-ui/core';
@@ -791,6 +792,78 @@ test('should skip streaming export for semantic_view charts above threshold', as
     }),
   );
   stubbedExportCSV.mockRestore();
+});
+
+test('a streamed CSV export warns about the row limit only once the file is saved', async () => {
+  jest.spyOn(redux, 'bindActionCreators').mockRestore();
+  const exportChart = jest
+    .spyOn(exploreUtils, 'exportChart')
+    .mockImplementation(async ({ onStartStreamingExport }) => {
+      onStartStreamingExport?.({
+        url: '/api/v1/chart/data',
+        payload: {} as never,
+        exportType: 'csv',
+        exportSource: 'chart',
+      });
+    });
+  const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
+  const csrf = jest
+    .spyOn(SupersetClient, 'getCSRFToken')
+    .mockResolvedValue('token');
+  const originalFetch = window.fetch;
+  window.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    headers: { get: () => null },
+    body: { getReader: () => ({ read: async () => ({ done: true }) }) },
+  });
+  URL.createObjectURL = jest.fn(() => 'blob:csv');
+  URL.revokeObjectURL = jest.fn();
+  const formData = {
+    ...chartQueries[queryId].form_data,
+    viz_type: VizType.Table,
+    row_limit: 150000,
+  };
+  const { findByText, findByRole, getByRole } = setup(
+    {},
+    {
+      charts: {
+        [queryId]: {
+          ...chartQueries[queryId],
+          form_data: formData,
+          queriesResponse: [{ data: [] }, { data: [{ rowcount: 150000 }] }],
+        },
+      },
+      sliceEntities: {
+        ...sliceEntities,
+        slices: {
+          [queryId]: {
+            ...sliceEntities.slices[queryId],
+            viz_type: VizType.Table,
+            form_data: formData,
+          },
+        },
+      },
+      dashboardInfo: {
+        ...defaultState.dashboardInfo,
+        superset_can_download: true,
+      },
+    },
+  );
+  fireEvent.click(getByRole('button', { name: 'More Options' }));
+  fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+  fireEvent.click(await findByText('Export to .CSV', {}, { timeout: 5000 }));
+  const download = await findByRole('button', { name: 'Download' });
+  await waitFor(() => expect(download).toBeEnabled());
+  expect(addWarningToast).not.toHaveBeenCalled();
+  fireEvent.click(download);
+  expect(addWarningToast).toHaveBeenCalledWith(
+    expect.stringContaining('limit reached'),
+    expect.anything(),
+  );
+  window.fetch = originalFetch;
+  csrf.mockRestore();
+  exportChart.mockRestore();
+  addWarningToast.mockRestore();
 });
 
 test.each([
