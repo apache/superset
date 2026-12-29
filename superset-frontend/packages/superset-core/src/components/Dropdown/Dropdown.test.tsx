@@ -55,6 +55,17 @@ test('MenuDotsDropdown opens the menu when activated with the keyboard', async (
   expect(await screen.findByText('Test Overlay')).toBeInTheDocument();
 });
 
+test('MenuDotsDropdown shows the items of a menu given without an overlay', async () => {
+  render(
+    <MenuDotsDropdown
+      menu={{ items: [{ key: 'details', label: 'View details' }] }}
+      trigger={['click']}
+    />,
+  );
+  fireEvent.click(screen.getByTestId('dropdown-trigger'));
+  expect(await screen.findByText('View details')).toBeInTheDocument();
+});
+
 test('MenuDotsDropdown shows a horizontal ellipsis when asked', () => {
   render(
     <MenuDotsDropdown

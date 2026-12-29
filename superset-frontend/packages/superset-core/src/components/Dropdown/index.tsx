@@ -94,7 +94,7 @@ export const MenuDotsDropdown = forwardRef<
   HTMLButtonElement,
   MenuDotsDropdownProps
 >(({ overlay, iconOrientation = IconOrientation.Vertical, ...rest }, ref) => (
-  <AntdDropdown popupRender={() => overlay} {...rest}>
+  <AntdDropdown popupRender={node => overlay ?? node} {...rest}>
     <MenuDotsWrapper
       ref={ref}
       type="button"
