@@ -30,7 +30,7 @@ assists people when migrating to a new version.
   chart. Previously the server-side denominator added every metric together,
   so exported percentages for such charts were shares of a combined total
   and did not match Explore.
-  
+
 - [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
   and MariaDB connections that use the `mariadbconnector` driver
   (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
