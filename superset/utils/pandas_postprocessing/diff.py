@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from pandas import DataFrame
+from pandas import DataFrame, to_numeric
 
 from superset.constants import PandasAxis
 from superset.utils.pandas_postprocessing.utils import (
@@ -33,6 +33,10 @@ def diff(
 ) -> DataFrame:
     """
     Calculate row-by-row or column-by-column difference for select columns.
+
+    Unsigned values are subtracted as Python integers to prevent wrapping, then
+    converted back to numeric columns for subsequent post-processing. Large
+    differences can round to float64, as on the signed path.
 
     :param df: DataFrame on which the diff will be based.
     :param columns: columns on which to perform diff, mapping source column to
@@ -54,4 +58,7 @@ def diff(
     if len(unsigned_columns):
         # Later steps such as contribution and resample skip object columns.
         df_diff = df_diff.infer_objects()
+        for column in unsigned_columns:
+            if df_diff[column].dtype == object:
+                df_diff[column] = to_numeric(df_diff[column])
     return _append_columns(df, df_diff, columns)

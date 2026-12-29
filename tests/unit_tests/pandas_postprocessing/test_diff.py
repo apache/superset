@@ -49,10 +49,55 @@ def test_diff_unsigned_decreases_do_not_wrap(
     pd.testing.assert_frame_equal(df, original)
 
 
-def test_diff_uint64_keeps_exact_large_integer_differences() -> None:
-    df = pd.DataFrame({"v": pd.Series([2**64 - 1, 0], dtype="uint64")})
+@pytest.mark.parametrize("dtype", ["uint64", "UInt64"])
+def test_diff_uint64_large_differences_are_numeric(dtype: str) -> None:
+    df = pd.DataFrame({"v": pd.Series([2**64 - 1, 0], dtype=dtype)})
     result = diff(df, columns={"v": "delta"})
-    assert result["delta"].iloc[1] == -(2**64 - 1)
+    assert result["delta"].dtype == "float64"
+    assert result["delta"].iloc[1] == float(-(2**64 - 1))
+
+
+@pytest.mark.parametrize(
+    "dtype,values",
+    [
+        ("uint64", [2**64 - 1, 0, 1]),
+        ("UInt64", [2**64 - 1, 0, None]),
+    ],
+)
+def test_diff_unsigned_can_chain_contribution(
+    dtype: str, values: list[int | None]
+) -> None:
+    df = pd.DataFrame({"v": pd.Series(values, dtype=dtype)})
+    original = df.copy()
+    result = QueryObject(
+        post_processing=[
+            {"operation": "diff", "options": {"columns": {"v": "delta"}}},
+            {
+                "operation": "contribution",
+                "options": {"columns": ["delta"], "orientation": "column"},
+            },
+        ]
+    ).exec_post_processing(df)
+
+    assert pd.api.types.is_numeric_dtype(result["delta"])
+    assert result["delta"].iloc[1] == 1.0
+    pd.testing.assert_frame_equal(df, original)
+
+
+def test_diff_nullable_unsigned_can_chain_resample() -> None:
+    df = pd.DataFrame(
+        {"v": pd.array([5, 4, 1, None], dtype="UInt64")},
+        index=pd.to_datetime(["2024-01-01", "2024-01-03", "2024-01-05", "2024-01-07"]),
+    )
+    result = QueryObject(
+        post_processing=[
+            {"operation": "diff", "options": {"columns": {"v": "delta"}}},
+            {"operation": "resample", "options": {"rule": "1D", "method": "linear"}},
+        ]
+    ).exec_post_processing(df)
+
+    assert pd.api.types.is_numeric_dtype(result["delta"])
+    assert result.loc["2024-01-04", "delta"] == -2.0
 
 
 def test_diff_unsigned_columns_do_not_wrap() -> None:
