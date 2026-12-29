@@ -83,9 +83,9 @@ class ImportCanvasesCommand(ImportModelsCommand):
     def _dataset_overwrite(self) -> bool:
         return self.overwrite and self.overwrite_all
 
-    @staticmethod
     # ruff: noqa: C901
     def _import(
+        self,
         configs: dict[str, Any],
         overwrite: bool = False,
         contents: dict[str, Any] | None = None,
@@ -143,8 +143,8 @@ class ImportCanvasesCommand(ImportModelsCommand):
         # that exist and are readable by the importer.
         for file_name, config in configs.items():
             if file_name.startswith("widgets/"):
-                import_widget(config, overwrite=overwrite)
+                import_widget(config, overwrite=overwrite, warnings=self.warnings)
 
         for file_name, config in configs.items():
             if file_name.startswith("canvases/"):
-                import_canvas(config, overwrite=overwrite)
+                import_canvas(config, overwrite=overwrite, warnings=self.warnings)

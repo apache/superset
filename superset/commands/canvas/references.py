@@ -21,9 +21,11 @@ id (``chartId``, ``datasetId``, ``semanticViewId``), and those ids are local
 to one environment. Export rewrites each such reference to the referenced
 asset's UUID (``chartUuid`` and friends, mirroring how dashboard export
 rewrites native-filter ``datasetId`` to ``datasetUuid``); import resolves the
-UUID back to the target environment's id and refuses a reference it cannot
-resolve, rather than leaving a numeric id that would silently point at
-whatever asset happens to carry it there.
+UUID back to the target environment's id. A reference it cannot resolve --
+the asset was deleted, or is not in the bundle and not on the target --
+becomes a placeholder and is reported as a warning, matching how a canvas
+keeps a placement whose chart was deleted: the placement stays and renders
+as a placeholder instead of refusing the whole bundle.
 """
 
 from __future__ import annotations
@@ -72,9 +74,10 @@ def rewrite_ids_to_uuids(value: Any, uuids_by_kind: dict[str, dict[int, str]]) -
     """Rewrite numeric references in ``value`` to UUID references, in place.
 
     A reference whose asset was not found (deleted, or not readable by the
-    exporter) keeps its numeric id and is logged; the importer refuses such
-    a bundle instead of guessing, so a broken canvas cannot silently become
-    a different canvas elsewhere.
+    exporter) keeps its numeric id and is logged; the importer turns it
+    into a placeholder (dropping the id, which would name some other
+    asset there) and warns, so a broken canvas cannot silently become a
+    different canvas elsewhere.
     """
     for mapping in walk_mappings(value):
         for id_key, (uuid_key, kind) in REFERENCE_KEYS.items():
@@ -87,7 +90,8 @@ def rewrite_ids_to_uuids(value: Any, uuids_by_kind: dict[str, dict[int, str]]) -
             else:
                 logger.warning(
                     "Canvas export: %s %s referenced by props was not found; "
-                    "exporting the local id, which import will refuse",
+                    "exporting the local id, which import will keep as a "
+                    "placeholder",
                     kind,
                     ref_id,
                 )
@@ -98,17 +102,26 @@ def rewrite_uuids_to_ids(
 ) -> list[str]:
     """Rewrite UUID references in ``value`` back to numeric ids, in place.
 
-    Returns a message for every reference that cannot be resolved on this
-    environment, including a numeric id that export could not rewrite.
+    Returns a warning for every reference that cannot be resolved on this
+    environment. Such a reference becomes a placeholder, as a canvas
+    keeps a placement whose chart was deleted: a UUID reference stays in
+    place (so re-exporting carries it, and a later import resolves it
+    once the asset exists), while a numeric id that export could not
+    rewrite is dropped -- it is local to the exporting environment and
+    would silently name whatever asset carries it here. Either way the
+    placement renders as a placeholder until it is pointed at an asset
+    that exists.
     """
-    errors: list[str] = []
+    warnings: list[str] = []
     for mapping in walk_mappings(value):
         for id_key, (_, kind) in REFERENCE_KEYS.items():
-            if isinstance(mapping.get(id_key), int):
-                errors.append(
-                    f"{kind} reference {id_key}={mapping[id_key]} is a local "
-                    "id from another environment; re-export the canvas from "
-                    "an environment where that asset exists"
+            ref_id = mapping.get(id_key)
+            if isinstance(ref_id, int) and not isinstance(ref_id, bool):
+                del mapping[id_key]
+                warnings.append(
+                    f"{kind} reference {id_key}={ref_id} could not be "
+                    "resolved (the asset was deleted, or was not readable "
+                    "by the exporter); kept as a placeholder"
                 )
         for uuid_key, (id_key, kind) in UUID_KEYS.items():
             uuid = mapping.get(uuid_key)
@@ -118,8 +131,9 @@ def rewrite_uuids_to_ids(
                 del mapping[uuid_key]
                 mapping[id_key] = ref_id
             else:
-                errors.append(
+                warnings.append(
                     f"{kind} {uuid} referenced by the canvas does not exist "
-                    "in this environment and is not in the bundle"
+                    "in this environment and is not in the bundle; kept "
+                    "as a placeholder"
                 )
-    return errors
+    return warnings

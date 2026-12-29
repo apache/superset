@@ -36,7 +36,7 @@ from superset.canvas.definition.ops import (
     unsupported_bindings,
     with_selection_versions,
 )
-from superset.canvas.definition.registry import get_widget_resolver
+from superset.canvas.definition.registry import get_widget_resolver, get_widget_types
 from superset.canvas.definition.validation import (
     DefinitionValidationError,
     normalize_definition,
@@ -45,9 +45,11 @@ from superset.canvas.definition.versions import (
     check_definition_version,
     DefinitionVersionError,
 )
+from superset.commands.canvas.apply_ops import publish_canvas_changed
 from superset.commands.canvas.exceptions import CanvasImportError
 from superset.commands.canvas.export import placed_widget_uuids
 from superset.commands.canvas.references import (
+    REFERENCE_KEYS,
     rewrite_uuids_to_ids,
     UUID_KEYS,
     walk_mappings,
@@ -62,6 +64,7 @@ from superset.models.slice import Slice
 from superset.semantic_layers.models import SemanticView
 from superset.utils import json
 from superset.utils.core import get_user
+from superset.widgets.format_validation import control_value_errors
 from superset.widgets.models import Widget
 
 _MODELS_BY_KIND: dict[str, Any] = {
@@ -93,12 +96,62 @@ def _ids_by_kind(value: Any) -> dict[str, dict[str, int]]:
     return ids
 
 
-def _resolve_references(value: Any, owner: str) -> None:
-    """Rewrite UUID references in ``value`` to local ids, or refuse."""
-    if errors := rewrite_uuids_to_ids(value, _ids_by_kind(value)):
-        raise CanvasImportError(
-            f"Cannot import {owner}: " + "; ".join(sorted(set(errors)))
-        )
+def _resolve_references(
+    value: Any, owner: str, warnings: list[str] | None = None
+) -> list[str]:
+    """Rewrite UUID references in ``value`` to local ids.
+
+    References that cannot be resolved become placeholders (see
+    ``superset.commands.canvas.references``) and are appended to
+    ``warnings`` when given; the unresolved warnings are also returned,
+    so the caller can leave placeholder props exactly as stored.
+    """
+    unresolved = rewrite_uuids_to_ids(value, _ids_by_kind(value))
+    if warnings is not None:
+        warnings.extend(f"{owner}: {warning}" for warning in sorted(set(unresolved)))
+    return unresolved
+
+
+def _has_reference_key(props: Any, keys: Any) -> bool:
+    return any(key in mapping for mapping in walk_mappings(props) for key in keys)
+
+
+def _placed_placeholder_nodes(definition: dict[str, Any]) -> set[str]:
+    """Placements of saved widgets whose props are a placeholder.
+
+    A saved widget imported with an unresolved chart/dataset reference
+    keeps placeholder props (a kept ``chartUuid``, or no ``chartId`` at
+    all); placing it must not refuse the canvas over the very reference
+    that could not be resolved. A placement counts as a placeholder
+    only when every props error names a reference key, so genuinely
+    invalid props still refuse the import.
+    """
+    nodes = definition.get("nodes") or {}
+    placed = {
+        node_id: node["widgetId"]
+        for node_id, node in nodes.items()
+        if isinstance(node, dict) and isinstance(node.get("widgetId"), str)
+    }
+    if not placed:
+        return set()
+    stored = get_widget_resolver().widgets(set(placed.values()))
+    widget_types = get_widget_types()
+    reference_keys = set(REFERENCE_KEYS) | set(UUID_KEYS)
+    placeholders: set[str] = set()
+    for node_id, widget_id in placed.items():
+        entity = stored.get(widget_id)
+        widget = widget_types.get(entity.widget_type) if entity else None
+        if entity is None or widget is None:
+            continue
+        if _has_reference_key(entity.props, UUID_KEYS):
+            placeholders.add(node_id)
+            continue
+        errors = control_value_errors(widget, entity.props, None)
+        if errors and all(
+            error["loc"] and error["loc"][-1] in reference_keys for error in errors
+        ):
+            placeholders.add(node_id)
+    return placeholders
 
 
 def _check_bindings(props: dict[str, Any], owner: str) -> dict[str, Any]:
@@ -135,7 +188,11 @@ def _may_overwrite(existing: Any, resource: str) -> bool:
     return security_manager.is_admin() or security_manager.is_editor(existing)
 
 
-def import_widget(config: dict[str, Any], overwrite: bool = False) -> Widget:
+def import_widget(
+    config: dict[str, Any],
+    overwrite: bool = False,
+    warnings: list[str] | None = None,
+) -> Widget:
     """Import a saved widget, updating the row with its UUID on overwrite."""
     existing = db.session.query(Widget).filter_by(uuid=config["uuid"]).one_or_none()
     if existing and not overwrite:
@@ -156,12 +213,19 @@ def import_widget(config: dict[str, Any], overwrite: bool = False) -> Widget:
         "description": config.get("description"),
         "props": copy.deepcopy(config.get("props") or {}),
     }
-    _resolve_references(properties["props"], f"widget '{config['name']}'")
+    unresolved = _resolve_references(
+        properties["props"], f"widget '{config['name']}'", warnings
+    )
     properties["props"] = _check_bindings(
         properties["props"], f"widget '{config['name']}'"
     )
     exceptions: list[ValidationError] = []
-    validate_props(properties, exceptions, existing)
+    # A widget whose chart/dataset reference is a placeholder keeps its
+    # props exactly as stored, like an unresolved placement on a canvas:
+    # the controls schema requires the very id that could not be
+    # resolved, so checking it would refuse the placeholder outright.
+    if not unresolved:
+        validate_props(properties, exceptions, existing)
     if exceptions:
         raise CanvasImportError(
             f"Cannot import widget '{config['name']}': "
@@ -184,7 +248,11 @@ def import_widget(config: dict[str, Any], overwrite: bool = False) -> Widget:
 
 
 # ruff: noqa: C901
-def import_canvas(config: dict[str, Any], overwrite: bool = False) -> Canvas:
+def import_canvas(
+    config: dict[str, Any],
+    overwrite: bool = False,
+    warnings: list[str] | None = None,
+) -> Canvas:
     """Import a canvas, updating the row with its UUID on overwrite."""
     existing = db.session.query(Canvas).filter_by(uuid=config["uuid"]).one_or_none()
     if existing and not overwrite:
@@ -218,7 +286,20 @@ def import_canvas(config: dict[str, Any], overwrite: bool = False) -> Canvas:
         raise CanvasImportError(
             f"Cannot import canvas '{config['title']}': {ex}"
         ) from ex
-    _resolve_references(definition, f"canvas '{config['title']}'")
+    # Placements carrying a numeric reference export could not rewrite
+    # become placeholders too; note them before resolving drops the id.
+    placeholder_nodes = {
+        node_id
+        for node_id, node in (definition.get("nodes") or {}).items()
+        if isinstance(node, dict)
+        and _has_reference_key(node.get("props"), REFERENCE_KEYS)
+    }
+    _resolve_references(definition, f"canvas '{config['title']}'", warnings)
+    placeholder_nodes.update(
+        node_id
+        for node_id, node in (definition.get("nodes") or {}).items()
+        if isinstance(node, dict) and _has_reference_key(node.get("props"), UUID_KEYS)
+    )
     # A placement may only name a saved widget that exists here and that
     # the importer can read, as canvas creation requires; the bundle's own
     # widgets are imported before its canvases.
@@ -230,13 +311,24 @@ def import_canvas(config: dict[str, Any], overwrite: bool = False) -> Canvas:
                 f"Cannot import canvas '{config['title']}': unknown widget, "
                 f"or no access to it: {', '.join(sorted(missing))}"
             )
+    placeholder_nodes.update(_placed_placeholder_nodes(definition))
     for node in (definition.get("nodes") or {}).values():
         if isinstance(node, dict) and isinstance(node.get("props"), dict):
             node["props"] = _check_bindings(
                 node["props"], f"canvas '{config['title']}'"
             )
     try:
-        definition = normalize_definition(definition)
+        # Placeholder placements keep their props exactly as stored, as
+        # unresolved placements do on any canvas write; every other
+        # placement's props are checked as written.
+        definition = normalize_definition(
+            definition,
+            props_nodes={
+                node_id
+                for node_id in (definition.get("nodes") or {})
+                if node_id not in placeholder_nodes
+            },
+        )
     except DefinitionValidationError as ex:
         issues = "; ".join(f"{issue.path}: {issue.message}" for issue in ex.issues)
         raise CanvasImportError(
@@ -276,6 +368,9 @@ def import_canvas(config: dict[str, Any], overwrite: bool = False) -> Canvas:
         existing.revision += 1
         CanvasDAO.prune(existing.id, keep_after_revision=existing.revision)
         db.session.flush()
+        # Open pages keep showing the old version until they hear the
+        # canvas changed, as after a draft commit or a version restore.
+        publish_canvas_changed(existing.id)
         return existing
 
     canvas = Canvas(uuid=config["uuid"], revision=1, **properties)

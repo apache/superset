@@ -64,7 +64,7 @@ def test_reference_rewrite_round_trip() -> None:
         "dataBinding": {"datasetUuid": "dataset-uuid", "semanticViewUuid": "view-uuid"},
         "nested": [{"chartUuid": "chart-uuid"}],
     }
-    errors = rewrite_uuids_to_ids(
+    warnings = rewrite_uuids_to_ids(
         props,
         {
             "chart": {"chart-uuid": 70},
@@ -74,14 +74,22 @@ def test_reference_rewrite_round_trip() -> None:
     )
     assert props["chartId"] == 70
     assert props["dataBinding"]["datasetId"] == 90
-    assert len(errors) == 1
-    assert "semantic_view view-uuid" in errors[0]
+    # The unresolved semantic view stays as a placeholder, UUID kept.
+    assert props["dataBinding"]["semanticViewUuid"] == "view-uuid"
+    assert len(warnings) == 1
+    assert "semantic_view view-uuid" in warnings[0]
+    assert "placeholder" in warnings[0]
 
 
-def test_reference_rewrite_refuses_local_ids() -> None:
-    errors = rewrite_uuids_to_ids({"chartId": 7}, {"chart": {}})
-    assert len(errors) == 1
-    assert "local id" in errors[0]
+def test_reference_rewrite_drops_local_ids_as_placeholders() -> None:
+    props: dict[str, Any] = {"chartId": 7}
+    warnings = rewrite_uuids_to_ids(props, {"chart": {}})
+    # The exporting environment's id names some other chart here, so it
+    # is dropped and the placement kept as a placeholder.
+    assert props == {}
+    assert len(warnings) == 1
+    assert "chartId=7" in warnings[0]
+    assert "placeholder" in warnings[0]
 
 
 @pytest.fixture
@@ -378,3 +386,270 @@ def test_export_and_import_endpoints(
     )
     assert response.status_code == 200
     assert response.json["message"] == "OK"
+
+
+def test_canvas_viewer_who_cannot_read_widgets_can_export(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """A canvas viewer exports the placed widgets too, without a 500.
+
+    The viewer is not an editor or viewer of the saved widget, so the
+    widget DAO's base filter hides it; the export must carry the widgets
+    the (already access-checked) canvas places instead of re-looking them
+    up through that filter.
+    """
+    from superset.canvas.definition.schemas import empty_definition
+    from superset.commands.canvas.export import ExportCanvasesCommand
+    from superset.models.canvas import Canvas
+    from superset.subjects.models import Subject
+    from superset.widgets.models import Widget
+
+    Canvas.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    me = Subject(id=1, label="me", type=1)
+    other = Subject(id=2, label="other", type=1)
+    widget = Widget(
+        widget_type="markdown",
+        schema_version=1,
+        name="Intro",
+        props={"content": "Hello"},
+        revision=1,
+        editors=[other],
+    )
+    session.add_all([me, other, widget])
+    session.flush()
+    definition = empty_definition()
+    definition["nodes"] = {"intro": {"widgetId": str(widget.uuid)}}
+    definition["root"]["children"] = ["intro"]
+    canvas = Canvas(
+        title="Shared",
+        definition=json.dumps(definition),
+        definition_version=1,
+        revision=1,
+        editors=[other],
+        viewers=[me],
+    )
+    session.add(canvas)
+    session.commit()
+
+    for module in ("superset.canvas.filters", "superset.widgets.filters"):
+        mocker.patch(f"{module}.security_manager.is_admin", return_value=False)
+        mocker.patch(f"{module}.security_manager.is_guest_user", return_value=False)
+        mocker.patch(f"{module}.get_user_id", return_value=7)
+    mocker.patch("superset.subjects.filters.get_user_id", return_value=7)
+    mocker.patch(
+        "superset.subjects.utils.get_user_subject_ids_subquery",
+        return_value=[1],
+    )
+
+    contents = {
+        file_name: file_content()
+        for file_name, file_content in ExportCanvasesCommand(
+            [canvas.id], export_related=False
+        ).run()
+    }
+    assert any(name.startswith("canvases/") for name in contents)
+    assert any(name.startswith("widgets/") for name in contents)
+
+
+def _canvas_config(definition: dict[str, Any], **overrides: Any) -> dict[str, Any]:
+    config: dict[str, Any] = {
+        "uuid": str(uuid.uuid4()),
+        "title": "Imported",
+        "description": None,
+        "definition": definition,
+        "definition_version": definition["version"],
+        "slug": None,
+        "css": None,
+        "theme_uuid": None,
+        "version": "1.0.0",
+    }
+    config.update(overrides)
+    return config
+
+
+def _chart_bundle(widget_props: dict[str, Any]) -> dict[str, str]:
+    """A bundle whose canvas places a saved chart widget with ``widget_props``."""
+    from superset.canvas.definition.schemas import empty_definition
+
+    widget_uuid = str(uuid.uuid4())
+    definition = empty_definition()
+    definition["nodes"] = {"chart": {"widgetId": widget_uuid}}
+    definition["root"]["children"] = ["chart"]
+    return {
+        "metadata.yaml": yaml.safe_dump(
+            {"version": "1.0.0", "type": "Canvas", "timestamp": "2026-01-01"}
+        ),
+        "widgets/revenue.yaml": yaml.safe_dump(
+            {
+                "uuid": widget_uuid,
+                "widget_type": "chart",
+                "schema_version": 1,
+                "name": "Revenue",
+                "description": None,
+                "props": widget_props,
+                "version": "1.0.0",
+            }
+        ),
+        "canvases/imported.yaml": yaml.safe_dump(
+            _canvas_config(definition, slug="imported")
+        ),
+    }
+
+
+def test_import_canvas_with_deleted_chart_keeps_placeholder(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """A chart deleted before export imports as a placeholder, with a warning.
+
+    Export keeps the local numeric id of a chart it cannot find; import
+    drops that id (it names some other chart here) and keeps the
+    placement, as the canvas itself renders a deleted chart.
+    """
+    from superset.commands.canvas.importers.dispatcher import ImportCanvasesCommand
+    from superset.models.canvas import Canvas
+    from superset.widgets.models import Widget
+
+    command = ImportCanvasesCommand(_chart_bundle({"chartId": 999999}))
+    command.run()
+    session.commit()
+    assert session.query(Canvas).filter_by(slug="imported").one()
+    widget = session.query(Widget).filter_by(name="Revenue").one()
+    assert "chartId" not in widget.props
+    assert any("999999" in warning for warning in command.warnings)
+
+
+def test_import_canvas_with_missing_chart_uuid_keeps_placeholder(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """A chart UUID absent here imports as a placeholder, with a warning.
+
+    The UUID stays in props, so re-exporting carries it and a later
+    import resolves it once the chart exists; the renderer shows its
+    no-chart placeholder meanwhile.
+    """
+    from superset.commands.canvas.importers.dispatcher import ImportCanvasesCommand
+    from superset.widgets.models import Widget
+
+    chart_uuid = str(uuid.uuid4())
+    command = ImportCanvasesCommand(_chart_bundle({"chartUuid": chart_uuid}))
+    command.run()
+    session.commit()
+    widget = session.query(Widget).filter_by(name="Revenue").one()
+    assert widget.props == {"chartUuid": chart_uuid}
+    assert any(chart_uuid in warning for warning in command.warnings)
+
+
+def test_import_widget_with_missing_chart_keeps_placeholder(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    from superset.commands.canvas.importers.v1.utils import import_widget
+    from superset.widgets.models import Widget
+
+    chart_uuid = str(uuid.uuid4())
+    warnings: list[str] = []
+    widget = import_widget(
+        {
+            "uuid": str(uuid.uuid4()),
+            "widget_type": "chart",
+            "schema_version": 1,
+            "name": "Revenue",
+            "description": None,
+            "props": {"chartUuid": chart_uuid},
+            "version": "1.0.0",
+        },
+        warnings=warnings,
+    )
+    session.commit()
+    stored = session.query(Widget).filter_by(id=widget.id).one()
+    assert stored.props == {"chartUuid": chart_uuid}
+    assert len(warnings) == 1
+    assert chart_uuid in warnings[0]
+
+
+def test_overwrite_import_publishes_canvas_changed(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """An overwrite import nudges open pages, like a draft commit does."""
+    from superset.commands.canvas.importers.dispatcher import ImportCanvasesCommand
+
+    publish = mocker.patch(
+        "superset.commands.canvas.importers.v1.utils.publish_canvas_changed"
+    )
+    ImportCanvasesCommand(bundle["contents"], overwrite=True).run()
+    publish.assert_called_once_with(bundle["canvas"].id)
+
+
+def _assets_configs(bundle: dict[str, Any], *, with_canvas: bool) -> dict[str, Any]:
+    configs = {
+        name: yaml.safe_load(content)
+        for name, content in bundle["contents"].items()
+        if name.startswith("themes/")
+        or (with_canvas and name.startswith(("canvases/", "widgets/")))
+    }
+    if with_canvas:
+        widget_file = next(n for n in configs if n.startswith("widgets/"))
+        configs[widget_file].update(widget_type="chart", props={"chartId": 999999})
+    configs["dashboards/themed.yaml"] = {
+        "dashboard_title": "Themed",
+        "description": None,
+        "css": "",
+        "slug": None,
+        "uuid": str(uuid.uuid4()),
+        "position": {},
+        "metadata": {},
+        "theme_uuid": str(bundle["theme"].uuid),
+        "version": "1.0.0",
+    }
+    return configs
+
+
+def test_assets_import_applies_theme_to_dashboard_without_canvas(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """A theme in an assets bundle reaches its dashboard, canvas or not."""
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.dashboard import Dashboard
+
+    mocker.patch(
+        "superset.commands.importers.v1.assets.security_manager.can_access",
+        return_value=True,
+    )
+    ImportAssetsCommand._import(_assets_configs(bundle, with_canvas=False))  # noqa: SLF001
+    session.commit()
+    dashboard = session.query(Dashboard).one()
+    assert dashboard.theme_id == bundle["theme"].id
+
+
+def test_assets_import_with_deleted_chart_canvas_still_imports_dashboard(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """One canvas with a deleted chart does not block the whole bundle."""
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.canvas import Canvas
+    from superset.models.dashboard import Dashboard
+
+    mocker.patch(
+        "superset.commands.importers.v1.assets.security_manager.can_access",
+        return_value=True,
+    )
+    warnings: list[str] = []
+    ImportAssetsCommand._import(  # noqa: SLF001
+        _assets_configs(bundle, with_canvas=True), warnings=warnings
+    )
+    session.commit()
+    dashboard = session.query(Dashboard).one()
+    assert dashboard.theme_id == bundle["theme"].id
+    assert session.query(Canvas).one()
+    from superset.widgets.models import Widget
+
+    assert "chartId" not in session.query(Widget).one().props
+    assert any("999999" in warning for warning in warnings)

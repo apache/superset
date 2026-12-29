@@ -63,7 +63,7 @@ from superset.datasets.schemas import ImportV1DatasetSchema
 from superset.extensions import feature_flag_manager
 from superset.migrations.shared.native_filters import migrate_dashboard
 from superset.models.canvas import Canvas
-from superset.models.core import Database
+from superset.models.core import Database, Theme
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.models.sql_lab import SavedQuery
@@ -195,6 +195,7 @@ class ImportAssetsCommand(BaseCommand):
         overwrite: bool = True,
         adjust_time_ranges: bool = False,
         fingerprint: Optional[str] = None,
+        warnings: Optional[list[str]] = None,
     ) -> None:
         contents = {} if contents is None else contents
         semantic_info: dict[str, dict[str, Any]] = resolve_bundle_references(configs)
@@ -276,6 +277,16 @@ class ImportAssetsCommand(BaseCommand):
                 if "tags" in config:
                     import_tag(config["tags"], contents, chart.id, "chart", db.session)
 
+        # Import themes before dashboards (and canvases), whenever the
+        # bundle carries them: a dashboard's theme travels by UUID and
+        # can only be mapped to a local id once the theme exists here.
+        theme_ids: dict[str, int] = {}
+        for file_name, config in configs.items():
+            if file_name.startswith("themes/"):
+                theme = import_theme(config, overwrite=overwrite)
+                if theme:
+                    theme_ids[str(theme.uuid)] = theme.id
+
         # import dashboards
         adjustments: list[TimeRangeAdjustment] = []
         for file_name, config in configs.items():
@@ -284,6 +295,21 @@ class ImportAssetsCommand(BaseCommand):
                     config.get("metadata") or {}, semantic_info
                 )
                 config = update_id_refs(config, chart_ids, dataset_info)
+                # Map the dashboard's theme UUID to a local id, as the
+                # dashboard importer does; a theme already here (sparse
+                # import) resolves too, and one that resolves nowhere
+                # falls back to no theme.
+                if "theme_uuid" in config:
+                    theme_uuid = config.pop("theme_uuid")
+                    theme_id = theme_ids.get(str(theme_uuid)) if theme_uuid else None
+                    if theme_id is None and theme_uuid:
+                        existing_theme = (
+                            db.session.query(Theme)
+                            .filter_by(uuid=str(theme_uuid))
+                            .one_or_none()
+                        )
+                        theme_id = existing_theme.id if existing_theme else None
+                    config["theme_id"] = theme_id
                 try:
                     dashboard, changes = import_dashboard(
                         config, overwrite=overwrite, default_viewers=default_viewers
@@ -385,15 +411,12 @@ class ImportAssetsCommand(BaseCommand):
                     "flag is not enabled on this instance; enable it and "
                     "retry the import"
                 )
-            for file_name, config in configs.items():
-                if file_name.startswith("themes/"):
-                    import_theme(config, overwrite=overwrite)
             for file_name, config in canvas_configs.items():
                 if file_name.startswith("widgets/"):
-                    import_widget(config, overwrite=overwrite)
+                    import_widget(config, overwrite=overwrite, warnings=warnings)
             for file_name, config in canvas_configs.items():
                 if file_name.startswith("canvases/"):
-                    import_canvas(config, overwrite=overwrite)
+                    import_canvas(config, overwrite=overwrite, warnings=warnings)
 
         # Remove all obsolete filter-box charts.
         for chart in charts:
@@ -411,6 +434,7 @@ class ImportAssetsCommand(BaseCommand):
                 self.overwrite,
                 self.adjust_time_ranges,
                 self.time_range_adjustments_fingerprint,
+                warnings=self.warnings,
             )
 
     # Maps asset file prefixes to the model class used to look up UUIDs for

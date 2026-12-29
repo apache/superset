@@ -69,9 +69,23 @@ class ExportWidgetsCommand(ExportModelsCommand):
         model_ids: list[int],
         export_related: bool = True,
         uuids_by_kind: dict[str, dict[int, str]] | None = None,
+        widgets: list[Widget] | None = None,
     ):
         super().__init__(model_ids, export_related=export_related)
         self._uuids_by_kind = uuids_by_kind or {}
+        # Widgets already loaded by the caller (a canvas export carries
+        # the widgets its canvas places). They are exported as given:
+        # re-looking them up through WidgetDAO would hide the ones the
+        # caller is neither editor nor viewer of -- a canvas viewer, say
+        # -- and fail the whole export, even though the canvas itself
+        # was already access-checked.
+        self._widgets = widgets
+
+    def validate(self) -> None:
+        if self._widgets is not None:
+            self._models = list(self._widgets)
+            return
+        super().validate()
 
     @staticmethod
     def _file_name(model: Widget) -> str:

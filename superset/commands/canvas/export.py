@@ -179,6 +179,7 @@ class ExportCanvasesCommand(ExportModelsCommand):
                 [widget.id for widget in widgets],
                 export_related=False,
                 uuids_by_kind=uuids_by_kind,
+                widgets=widgets,
             ).run(seen=seen)
         if model.theme:
             # pylint: disable=import-outside-toplevel
