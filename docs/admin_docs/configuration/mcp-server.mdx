@@ -2219,7 +2219,8 @@ explicit comparison filters for additional column constraints.
   and reports the effective column in `applied_filters` and `filter_status`.
   The engine uses a configured main column even when it is not marked as
   datetime. A bounded range on that unmarked column is `unresolved`: bounds
-  compared with the stored type may not enforce the intended window. Mark the
+  compared with the stored type may not enforce the intended window. With
+  `strict_filters: true`, this returns `FilterNotApplied` instead of rows. Mark the
   column as datetime in dataset settings, and set its date format if stored as
   text or a number. If a template consumes the column, the reason instead
   reports template consumption, without claiming a stored-type comparison.
