@@ -8078,7 +8078,6 @@ def test_pivot_df_fraction_of_columns_with_metrics_on_rows() -> None:
     assert result.loc[("m1", "a"), ("x",)] == pytest.approx(10 / 70)
 
 
-
 @pytest.mark.parametrize("combine_metrics", [False, True])
 @pytest.mark.parametrize(
     "aggfunc,df",
@@ -8125,3 +8124,43 @@ def test_pivot_df_fraction_zero_denominator_is_blank_not_infinite(
     m2_columns = [col for col in result.columns if "m2" in col]
     assert result[m1_columns].isna().all().all()
     assert (result[m2_columns] == 0.5).all().all()
+
+
+def test_pivot_df_fraction_zero_denominator_total_row_is_blank() -> None:
+    """An all-blank fraction column must stay blank in the total row.
+
+    ``m1`` cancels to a zero denominator, so its detail cells are blank;
+    summing those blanks for the column total must not turn them into a
+    measured ``0``. ``m2`` divides by its own 200, so its total is 1.
+    """
+    result = pivot_df(
+        pd.DataFrame({"r": ["a", "b"], "m1": [10, -10], "m2": [100, 100]}),
+        rows=["r"],
+        columns=[],
+        metrics=["m1", "m2"],
+        aggfunc="Sum as Fraction of Total",
+        show_columns_total=True,
+    )
+
+    assert result[("m1",)].iloc[:-1].isna().all()
+    assert pd.isna(result[("m1",)].iloc[-1])
+    assert result[("m2",)].iloc[-1] == pytest.approx(1)
+
+
+def test_pivot_df_fraction_zero_denominator_row_total_is_blank() -> None:
+    """The row total of an all-blank fraction row likewise stays blank."""
+    result = pivot_df(
+        pd.DataFrame(
+            {"r": ["a", "a"], "c": ["x", "y"], "m1": [10, -10], "m2": [100, 100]}
+        ),
+        rows=["r"],
+        columns=["c"],
+        metrics=["m1", "m2"],
+        aggfunc="Sum as Fraction of Total",
+        show_rows_total=True,
+    )
+
+    m1_total = [col for col in result.columns if col[0] == "m1"][-1]
+    m2_total = [col for col in result.columns if col[0] == "m2"][-1]
+    assert pd.isna(result[m1_total].iloc[0])
+    assert result[m2_total].iloc[0] == pytest.approx(1)
