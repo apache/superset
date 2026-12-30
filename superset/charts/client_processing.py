@@ -1049,6 +1049,11 @@ _SERIES_ONLY_SUMMARY_REDUCERS: dict[str, Callable[[pd.Series], Any]] = {
 
 def summarize_frame(aggfunc: str, data: pd.DataFrame, axis: int) -> pd.Series:
     """Reduce a DataFrame along ``axis`` with the named pivot aggregation."""
+    if aggfunc.startswith("Sum as Fraction of "):
+        # A fraction with a zero denominator is blank, and summing blanks
+        # must keep the total blank: pandas otherwise defaults an all-NaN
+        # sum to 0, turning an undefined fraction into a measured zero.
+        return _reduce(data, "sum", axis=axis)
     reducer = _SERIES_ONLY_SUMMARY_REDUCERS.get(aggfunc)
     if reducer is None:
         return pivot_v2_aggfunc_map[aggfunc](data, axis=axis)
