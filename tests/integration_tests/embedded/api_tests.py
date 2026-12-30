@@ -43,7 +43,7 @@ class TestEmbeddedDashboardApi(SupersetTestCase):
     def test_get_embedded_dashboard(self):
         self.login(ADMIN_USERNAME)
         self.dash = db.session.query(Dashboard).filter_by(slug="births").first()
-        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(self.dash, [])
         db.session.flush()
         uri = f"api/v1/{self.resource_name}/{self.embedded.uuid}"
         response = self.client.get(uri)

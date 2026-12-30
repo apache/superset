@@ -492,6 +492,42 @@ def test_scan_partition_macros_returns_tables_and_unresolvable_flag(
     ) == (set(), True)
 
 
+def test_scan_partition_macros_treats_deep_nesting_as_unresolvable(
+    app_context: None,
+) -> None:
+    """
+    A template nested too deeply for the parser is unresolvable, like one that
+    does not parse, so the callers' access check still runs.
+    """
+    from superset.sqllab.utils import scan_partition_macros
+
+    sql = "SELECT {{ " + "(" * 200 + "1" + ")" * 200 + " }}"
+
+    assert scan_partition_macros(sql, _presto_database()) == (set(), True)
+
+
+def test_render_and_authorize_sql_checks_access_for_a_deeply_nested_template(
+    app_context: None,
+) -> None:
+    """
+    The access check before the render runs for a template nested too deeply
+    to scan, and the render then refuses it as a template error.
+    """
+    from superset.exceptions import SupersetTemplateException
+
+    sql = "SELECT {{ " + "(" * 200 + "1" + ")" * 200 + " }}"
+    security_manager = mock.MagicMock()
+
+    with (
+        mock.patch("superset.security_manager", security_manager),
+        pytest.raises(SupersetTemplateException, match="nested too deeply"),
+    ):
+        render_and_authorize_sql(_presto_database(), sql, {}, catalog=None, schema=None)
+
+    security_manager.raise_for_access.assert_called_once()
+    assert security_manager.raise_for_access.call_args.kwargs["rendered_sql"] == ""
+
+
 def test_render_and_authorize_sql_scans_partition_macros_once(
     app_context: None,
 ) -> None:
