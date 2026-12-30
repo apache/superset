@@ -19,7 +19,8 @@
 ``UserApi.post``/``put`` call ``pre_add``/``pre_update``, then the
 ``datamodel`` write that commits, then ``post_add``/``post_update``. These
 tests make the same calls, with another edit committed between the write and
-the ``post_*`` hook, or with the role lookup failing in the database.
+the ``post_*`` hook, with another session committing an edit before the
+``pre_*`` hook, or with the role lookup failing in the database.
 
 The app's metadata database is in-memory SQLite unless
 ``SUPERSET__SQLALCHEMY_DATABASE_URI`` names another one. The failed lookup is
@@ -37,8 +38,9 @@ from typing import Any
 from unittest.mock import MagicMock, patch, PropertyMock
 
 import pytest
-from flask_appbuilder.security.sqla.models import User
+from flask_appbuilder.security.sqla.models import Role, User
 from sqlalchemy import event, text
+from sqlalchemy.orm import Session
 
 from superset import db
 from superset.security.manager import _capture_user_audit_values
@@ -58,6 +60,42 @@ def _change_everything_in_a_later_edit(user: User) -> None:
     user.active = False
     user.roles = []
     db.session.commit()
+
+
+def _role(session: Session, name: str) -> Role:
+    """A stored role by name, created when the test database does not have it."""
+    role = session.query(Role).filter_by(name=name).one_or_none()
+    if role is None:
+        role = Role(name=name)
+        session.add(role)
+        session.commit()
+    return role
+
+
+def _commit_in_another_session(user_id: int, **changes: Any) -> None:
+    """Save an edit to the user the way another request would: in a session of
+    its own, which leaves the copy ``db.session`` loaded untouched."""
+    with Session(db.session.get_bind()) as other:
+        user = other.get(User, user_id)
+        if "roles" in changes:
+            changes["roles"] = [_role(other, name) for name in changes["roles"]]
+            user = other.get(User, user_id)
+        for attribute, value in changes.items():
+            setattr(user, attribute, value)
+        other.commit()
+
+
+def _stored(user_id: int) -> dict[str, Any]:
+    """The audit payload as the database holds it."""
+    db.session.expire_all()
+    user = db.session.get(User, user_id)
+    return {
+        "target_username": user.username,
+        "target_user_id": user.id,
+        "email": user.email,
+        "active": user.active,
+        "roles": sorted(role.name for role in user.roles),
+    }
 
 
 @contextmanager
@@ -234,5 +272,121 @@ def test_capturing_values_does_not_flush_the_pending_edit(
         "target_user_id": user.id,
         "email": "audit_values_no_flush@example.org",
         "active": True,
+        "roles": ["Admin"],
+    }
+
+
+@pytest.mark.parametrize(
+    "username,earlier_roles",
+    [
+        ("audit_values_earlier", ["audit_values_earlier_role"]),
+        ("audit_values_earlier_no_roles", []),
+    ],
+)
+@patch("superset.security.manager._log_audit_event")
+def test_user_updated_reads_its_values_together_when_an_earlier_edit_lands_first(
+    audit: MagicMock,
+    username: str,
+    earlier_roles: list[str],
+    after_each: None,  # noqa: F811
+) -> None:
+    """An edit loads the user, and another session saves a new email, active
+    status and roles before the edit reaches ``pre_update``. The record
+    carries what the edit leaves stored: its own pending change on top of the
+    other session's values, not the email and status loaded before them."""
+    user_id = _make_persisted_user(username).id
+    for name in earlier_roles:
+        _role(db.session, name)
+    api = _api_for()
+    api.appbuilder.sm.current_user.id = user_id
+    db.session.expire_all()
+    user = api.datamodel.get(user_id)
+    user.first_name = "Edited"
+    user.username = f"{username}_renamed"
+
+    _commit_in_another_session(
+        user_id,
+        email=f"{username}_earlier@example.org",
+        active=False,
+        roles=earlier_roles,
+    )
+    api.pre_update(user, {})
+    api.datamodel.edit(user)
+    api.post_update(user)
+
+    expected = {
+        "target_username": f"{username}_renamed",
+        "target_user_id": user_id,
+        "email": f"{username}_earlier@example.org",
+        "active": False,
+        "roles": earlier_roles,
+    }
+    audit.assert_called_once_with("UserUpdated", expected)
+    assert _stored(user_id) == expected
+    assert db.session.get(User, user_id).first_name == "Edited"
+
+
+@pytest.mark.parametrize(
+    "username,pending_roles",
+    [
+        ("audit_values_role_added", ["Admin", "audit_values_pending_role"]),
+        ("audit_values_roles_removed", []),
+    ],
+)
+@patch("superset.security.manager._log_audit_event")
+def test_user_updated_keeps_pending_changes_over_an_earlier_edit(
+    audit: MagicMock,
+    username: str,
+    pending_roles: list[str],
+    after_each: None,  # noqa: F811
+) -> None:
+    """The edit being saved changes the email, active status and roles, and
+    another session renamed the user before ``pre_update``. The pending
+    values are recorded, next to the name the other session stored."""
+    user_id = _make_persisted_user(username).id
+    roles = [_role(db.session, name) for name in pending_roles]
+    api = _api_for()
+    api.appbuilder.sm.current_user.id = user_id
+    db.session.expire_all()
+    user = api.datamodel.get(user_id)
+    # Replacing the roles loads the stored ones, which would flush the email
+    # and status first. They stay pending here: in-memory SQLite gives both
+    # sessions one connection, and a flush left open on it would not survive
+    # the other session's commit.
+    with db.session.no_autoflush:
+        user.email = f"{username}_pending@example.org"
+        user.active = False
+        user.roles = roles
+
+    _commit_in_another_session(user_id, username=f"{username}_renamed")
+    api.pre_update(user, {})
+    api.datamodel.edit(user)
+    api.post_update(user)
+
+    expected = {
+        "target_username": f"{username}_renamed",
+        "target_user_id": user_id,
+        "email": f"{username}_pending@example.org",
+        "active": False,
+        "roles": sorted(pending_roles),
+    }
+    audit.assert_called_once_with("UserUpdated", expected)
+    assert _stored(user_id) == expected
+
+
+def test_user_without_a_stored_row_is_read_as_it_is(
+    after_each: None,  # noqa: F811
+) -> None:
+    """A user added to the session and not flushed has no row to read."""
+    user = _make_pending_user("audit_values_unflushed")
+    with db.session.no_autoflush:
+        db.session.add(user)
+        _capture_user_audit_values(user)
+
+    assert user._audit_values == {
+        "target_username": "audit_values_unflushed",
+        "target_user_id": None,
+        "email": "audit_values_unflushed@example.org",
+        "active": None,
         "roles": ["Admin"],
     }

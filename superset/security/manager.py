@@ -436,6 +436,64 @@ def _summarize_permissions(names: list[str], limit: int = 10) -> str:
     return shown
 
 
+_USER_AUDIT_ATTRIBUTES = {
+    "target_username": "username",
+    "target_user_id": "id",
+    "email": "email",
+    "active": "active",
+}
+
+
+def _stored_user_audit_values(
+    connection: Connection | None, user: Any
+) -> dict[str, Any]:
+    """Read what a user's audit record carries as the save is about to store it.
+
+    The username, email, active flag and role names are read from the
+    database in one statement, so they belong together even when another
+    session committed a change to the user after ``user`` was loaded. The
+    changes pending on ``user`` are then put on top, since the save writes
+    those and leaves every other column and role as stored. The pending
+    changes come from the attribute history, which loads nothing.
+
+    A save that commits between this read and the write of ``user`` is not
+    seen; the row is not locked for the audit record.
+
+    :param connection: The connection of the session ``user`` is in, if any
+    :param user: The user about to be saved
+    :returns: The values, or an empty dict when the user has no stored row
+    """
+    if connection is None:
+        return {}
+    state = inspect(user)
+    model = state.mapper.class_
+    role_model = state.mapper.relationships["roles"].mapper.class_
+    rows = connection.execute(
+        select(model.username, model.email, model.active, role_model.name)
+        .select_from(model)
+        .outerjoin(model.roles)
+        .where(model.id == user.id)
+    ).all()
+    if not rows:
+        return {}
+    values: dict[str, Any] = {
+        "target_username": rows[0][0],
+        "email": rows[0][1],
+        "active": rows[0][2],
+    }
+    for key in values:
+        attribute = _USER_AUDIT_ATTRIBUTES[key]
+        if state.attrs[attribute].history.has_changes():
+            values[key] = getattr(user, attribute)
+    # The outer join returns one row with no role name for a user without roles.
+    roles = {row[3] for row in rows if row[3] is not None}
+    pending_roles = state.attrs.roles.history
+    roles.difference_update(role.name for role in pending_roles.deleted)
+    roles.update(role.name for role in pending_roles.added)
+    values["roles"] = sorted(roles)
+    return values
+
+
 def _capture_user_audit_values(user: Any) -> None:
     """Keep the values a user's audit record carries, as a save stores them.
 
@@ -444,8 +502,12 @@ def _capture_user_audit_values(user: Any) -> None:
     later save stored. The ``pre_*`` hooks call this instead, and the
     ``post_*`` hooks put what it kept on the audit record.
 
+    A user in a session is read by ``_stored_user_audit_values``, so that a
+    change another session committed after the user was loaded is not mixed
+    with values loaded before it. A user with no stored row is read as is.
+
     Never raises, and never flushes: it runs ahead of the save, inside the
-    save's transaction. The reads run in a savepoint on the session's
+    save's transaction. The read runs in a savepoint on the session's
     connection (``Session.begin_nested`` would flush), so a read that fails
     is rolled back on its own and the transaction stays usable for the save.
     A failure is logged and leaves the audit record without the values not
@@ -457,14 +519,21 @@ def _capture_user_audit_values(user: Any) -> None:
     try:
         session = object_session(user)
         with ExitStack() as stack:
+            connection = None
             if session is not None:
                 stack.enter_context(session.no_autoflush)
-                stack.enter_context(session.connection().begin_nested())
-            values["target_username"] = user.username
+                connection = session.connection()
+                stack.enter_context(connection.begin_nested())
             values["target_user_id"] = user.id
-            values["email"] = user.email
-            values["active"] = user.active
-            values["roles"] = sorted(role.name for role in user.roles)
+            values.update(
+                _stored_user_audit_values(connection, user)
+                or {
+                    "target_username": user.username,
+                    "email": user.email,
+                    "active": user.active,
+                    "roles": sorted(role.name for role in user.roles),
+                }
+            )
     except Exception:  # pylint: disable=broad-except
         # Nothing raised here may reach the save. ``KeyboardInterrupt`` and
         # ``SystemExit`` (a worker being stopped) are not ``Exception`` and
@@ -475,14 +544,6 @@ def _capture_user_audit_values(user: Any) -> None:
             exc_info=True,
         )
     user._audit_values = values  # pylint: disable=protected-access
-
-
-_USER_AUDIT_ATTRIBUTES = {
-    "target_username": "username",
-    "target_user_id": "id",
-    "email": "email",
-    "active": "active",
-}
 
 
 def _user_audit_payload(user: Any, keys: Iterable[str]) -> dict[str, Any]:

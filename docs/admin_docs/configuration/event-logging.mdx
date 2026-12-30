@@ -149,6 +149,8 @@ If Superset cannot work those values out, the event is still written. For `UserC
 `UserUpdated`, `roles` is `null` and any other value that could not be read ahead of the
 save is read after it; for `RolePermissionsUpdated` every key except `role_id` is `null`.
 The reason is written to the application log as a warning, and the save is not affected.
+`permission_count` is based on the permissions found just before the save, so it can differ
+from the saved number if one of them is removed at the same moment.
 
 ## StatsD Logging
 
