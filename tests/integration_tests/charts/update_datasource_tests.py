@@ -116,7 +116,7 @@ def test_update_rejects_datasource_changed_after_validation(
 
     load = command._validated_model_and_properties
 
-    def validate_then_repoint() -> tuple[Slice, dict[str, Any]]:
+    def validate_then_repoint() -> tuple[Any, ...]:
         """Commit a second request after the first validates its loaded row."""
         validated = load()
         connection: Connection
@@ -196,7 +196,7 @@ def test_repoint_persists_context_after_concurrent_save(
 
     load = command._validated_model_and_properties
 
-    def validate_then_save_context() -> tuple[Slice, dict[str, Any]]:
+    def validate_then_save_context() -> tuple[Any, ...]:
         """Save a valid context for the old source through another connection."""
         validated = load()
         connection: Connection
@@ -263,7 +263,7 @@ def test_concurrent_save_keeps_requested_query_definition_together(
 
     load = command._validated_model_and_properties
 
-    def validate_then_save_definition() -> tuple[Slice, dict[str, Any]]:
+    def validate_then_save_definition() -> tuple[Any, ...]:
         """Another writer commits P2/Q2 after this request validates P1/Q1."""
         validated = load()
         connection: Connection

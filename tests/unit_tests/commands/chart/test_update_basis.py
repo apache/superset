@@ -103,7 +103,7 @@ def test_stale_certified_update_does_not_overwrite(
         mocker.patch.object(
             command,
             "_validated_model_and_properties",
-            return_value=(chart, command._properties.copy()),
+            return_value=(chart, command._properties.copy(), None),
         )
         with app.app_context():
             g.user = None

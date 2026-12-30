@@ -103,6 +103,7 @@ from superset.constants import (
 from superset.databases.error_provenance import mark_database_engine_error
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.base import BaseEngineSpec, MetricType, TimeGrain
+from superset.db_engine_specs.exceptions import SupersetDBAPIError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetGenericDBErrorException
 from superset.extensions import (
@@ -643,7 +644,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     def function_names(self) -> list[str]:
         try:
             return self.db_engine_spec.get_function_names(self)
-        except DBAPIError as ex:
+        except (DBAPIError, SupersetDBAPIError) as ex:
             # an unreachable database is an expected, transient condition
             logger.warning(
                 "Unable to fetch database function names: %s",
@@ -2013,6 +2014,20 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                 statement.set_limit_value(limit, limit_method)
 
         return script.format()
+
+    def get_zero_row_probe_sql(self, sql: str) -> str:
+        """
+        Wrap SQL so that it describes its columns but returns no rows.
+
+        Databases name a column without an alias after its text. The query is
+        formatted before it is wrapped, so that a multi-line expression keeps the
+        indentation, and thus the name, that it has in `apply_limit_to_sql`.
+        """
+        script = SQLScript(sql, self.db_engine_spec.engine)
+        return (
+            f"SELECT * FROM (\n{script.format()}\n) "  # noqa: S608
+            "AS __superset_probe WHERE 1 = 0"
+        )
 
     def get_column_description_limit_size(self) -> int:
         return self.db_engine_spec.get_column_description_limit_size()

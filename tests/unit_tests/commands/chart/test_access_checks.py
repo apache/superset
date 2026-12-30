@@ -453,5 +453,5 @@ def test_update_chart_command_enforces_saved_query_ownership(mocker: Any) -> Non
 
     get_datasource.return_value = _saved_query_owned_by(caller)
     command = UpdateChartCommand(1, dict(properties))
-    _, validated = command._validated_model_and_properties()
+    _, validated, _ = command._validated_model_and_properties()
     assert validated["datasource_name"] == "My saved query"

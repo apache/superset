@@ -190,7 +190,7 @@ def test_update_validate_does_not_mutate_state(
 ) -> None:
     _assert_state_unchanged(update_command)
 
-    model, properties = update_command._validated_model_and_properties()
+    model, properties, _ = update_command._validated_model_and_properties()
     assert model is chart
     assert properties["datasource_name"] == "my_table"
     assert [dashboard.id for dashboard in properties["dashboards"]] == [3]
