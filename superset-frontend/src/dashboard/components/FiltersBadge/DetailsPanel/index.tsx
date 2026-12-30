@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { KeyboardEvent, RefObject, useEffect, useRef, useState } from 'react';
+import { KeyboardEvent, RefObject, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { t } from '@apache-superset/core/translation';
 import { Menu, MenuProps } from '@superset-ui/core/components/Menu';
@@ -32,8 +32,10 @@ export interface DetailsPanelProps {
   onHighlightFilterSource: (path: string[]) => void;
   children: JSX.Element;
   popoverVisible: boolean;
+  popoverPinned?: boolean;
   popoverTriggerRef: RefObject<HTMLButtonElement>;
   setPopoverVisible: (visible: boolean) => void;
+  setPopoverPinned?: (pinned: boolean) => void;
 }
 
 const DetailsPanelPopover = ({
@@ -43,32 +45,19 @@ const DetailsPanelPopover = ({
   onHighlightFilterSource,
   children,
   popoverVisible,
+  popoverPinned = false,
   popoverTriggerRef,
   setPopoverVisible,
+  setPopoverPinned,
 }: DetailsPanelProps) => {
   const activeTabs = useSelector<RootState>(
     state => state.dashboardState?.activeTabs,
   );
-  const [isPinned, setIsPinned] = useState(false);
-  const isHoveringRef = useRef(false);
-  const openedByHoverRef = useRef(false);
-  const clickedSinceEnterRef = useRef(false);
-  const suppressNextCloseRef = useRef(false);
-
-  const resetInteractionState = () => {
-    openedByHoverRef.current = false;
-    clickedSinceEnterRef.current = false;
-    suppressNextCloseRef.current = false;
-    setIsPinned(false);
-  };
 
   useEffect(() => {
-    openedByHoverRef.current = false;
-    clickedSinceEnterRef.current = false;
-    suppressNextCloseRef.current = false;
-    setIsPinned(false);
+    setPopoverPinned?.(false);
     setPopoverVisible(false);
-  }, [activeTabs, setPopoverVisible]);
+  }, [activeTabs, setPopoverPinned, setPopoverVisible]);
 
   const indicatorKey = (indicator: Indicator): string =>
     `${indicator.column} - ${indicator.name} - ${indicator.path?.join('>') ?? ''}`;
@@ -89,49 +78,9 @@ const DetailsPanelPopover = ({
   };
 
   const closeAndFocusTrigger = () => {
-    resetInteractionState();
+    setPopoverPinned?.(false);
     popoverTriggerRef?.current?.focus();
     setPopoverVisible(false);
-  };
-
-  const handleMouseEnter = () => {
-    isHoveringRef.current = true;
-  };
-
-  const handleMouseLeave = () => {
-    isHoveringRef.current = false;
-    clickedSinceEnterRef.current = false;
-  };
-
-  const handleTriggerClickCapture = () => {
-    if (!popoverVisible) {
-      openedByHoverRef.current = false;
-      clickedSinceEnterRef.current = true;
-      suppressNextCloseRef.current = false;
-      setIsPinned(true);
-    } else if (openedByHoverRef.current) {
-      // Pin a hover-opened popover instead of immediately closing on first click.
-      openedByHoverRef.current = false;
-      suppressNextCloseRef.current = true;
-      setIsPinned(true);
-    } else {
-      resetInteractionState();
-    }
-  };
-
-  const handleOpenChange = (visible: boolean) => {
-    if (!visible && suppressNextCloseRef.current) {
-      suppressNextCloseRef.current = false;
-      return;
-    }
-    if (visible && !popoverVisible) {
-      openedByHoverRef.current =
-        !clickedSinceEnterRef.current && isHoveringRef.current;
-      clickedSinceEnterRef.current = false;
-    } else if (!visible) {
-      resetInteractionState();
-    }
-    setPopoverVisible(visible);
   };
 
   const menuItems: MenuProps['items'] = [];
@@ -192,6 +141,7 @@ const DetailsPanelPopover = ({
             // keyboard activation lands on the menu item instead.
             const indicator = indicatorsByItemKey.get(key);
             if (indicator && 'key' in domEvent) {
+              domEvent.preventDefault();
               onHighlightFilterSource([
                 ...(indicator.path ?? []),
                 `LABEL-${indicator.column}`,
@@ -212,19 +162,15 @@ const DetailsPanelPopover = ({
         minWidth: 200,
         maxWidth: 300,
       }}
-      trigger={isPinned ? ['click'] : ['hover', 'click']}
+      trigger={popoverVisible && popoverPinned ? ['click'] : ['hover']}
       open={popoverVisible}
-      onOpenChange={handleOpenChange}
+      onOpenChange={visible => {
+        setPopoverPinned?.(false);
+        setPopoverVisible(visible);
+      }}
       placement="bottomRight"
     >
-      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/mouse-events-have-key-events */}
-      <span
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-        onClickCapture={handleTriggerClickCapture}
-      >
-        {children}
-      </span>
+      <span>{children}</span>
     </NoAnimationDropdown>
   );
 };

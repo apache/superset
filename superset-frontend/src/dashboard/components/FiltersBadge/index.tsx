@@ -28,7 +28,6 @@ import {
   DataMaskStateWithId,
   DatasourceType,
   Filters,
-  handleKeyboardActivation,
   JsonObject,
   usePrevious,
 } from '@superset-ui/core';
@@ -137,6 +136,7 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
     indicatorsInitialState,
   );
   const [popoverVisible, setPopoverVisible] = useState(false);
+  const [popoverPinned, setPopoverPinned] = useState(false);
   const popoverTriggerRef = useRef<HTMLButtonElement>(null);
 
   const onHighlightFilterSource = useCallback(
@@ -146,9 +146,12 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
     [dispatch],
   );
 
-  const handleKeyDown = handleKeyboardActivation(() => {
-    setPopoverVisible(visible => !visible);
-  });
+  const handleClick = () => {
+    if (!(popoverVisible && popoverPinned)) {
+      setPopoverPinned(true);
+      setPopoverVisible(true);
+    }
+  };
 
   const prevChart = usePrevious(chart);
   const prevChartStatus = prevChart?.chartStatus;
@@ -309,6 +312,8 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
       onHighlightFilterSource={onHighlightFilterSource}
       setPopoverVisible={setPopoverVisible}
       popoverVisible={popoverVisible}
+      popoverPinned={popoverPinned}
+      setPopoverPinned={setPopoverPinned}
       popoverTriggerRef={popoverTriggerRef}
     >
       <StyledFilterCount
@@ -325,7 +330,7 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
           'filter-counts',
           !!appliedCrossFilterIndicators.length && 'has-cross-filters',
         )}
-        onKeyDown={handleKeyDown}
+        onClick={handleClick}
       >
         <Icons.FilterOutlined iconSize="m" />
         <StyledBadge

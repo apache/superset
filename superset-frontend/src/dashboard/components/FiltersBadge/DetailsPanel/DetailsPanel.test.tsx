@@ -427,19 +427,34 @@ const StatefulDetailsPanel = ({
   onHighlightFilterSource?: jest.Mock;
 }) => {
   const [open, setOpen] = useState(initialOpen);
+  const [pinned, setPinned] = useState(false);
   const baseProps = useMemo(() => {
     const props = createKeyboardProps();
     props.onHighlightFilterSource = onHighlightFilterSource;
     return props;
   }, [onHighlightFilterSource]);
 
+  const handleClick = () => {
+    if (!(open && pinned)) {
+      setPinned(true);
+      setOpen(true);
+    }
+  };
+
   return (
     <DetailsPanel
       {...baseProps}
       popoverVisible={open}
+      popoverPinned={pinned}
       setPopoverVisible={setOpen}
+      setPopoverPinned={setPinned}
     >
-      <button type="button" aria-expanded={open} aria-haspopup="true">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="true"
+        onClick={handleClick}
+      >
         Filter status
       </button>
     </DetailsPanel>
@@ -543,4 +558,31 @@ test('Clicking opens popover and selecting a filter indicator highlights once an
   await waitFor(() =>
     expect(screen.queryByRole('menu')).not.toBeInTheDocument(),
   );
+});
+
+test('Picking a filter with Enter does not let the key press click the badge', async () => {
+  render(<StatefulDetailsPanel initialOpen />, { useRedux: true });
+  const item = (await screen.findByText('Clinical Stage')).closest(
+    '[role="menuitem"]',
+  ) as HTMLElement;
+
+  // fireEvent returns false when the default action was prevented.
+  expect(fireEvent.keyDown(item, { key: 'Enter', keyCode: 13 })).toBe(false);
+});
+
+test('Hover still opens the popover after closing a click-pinned popover', async () => {
+  render(<StatefulDetailsPanel />, { useRedux: true });
+  const trigger = screen.getByRole('button', { name: 'Filter status' });
+
+  await userEvent.click(trigger);
+  expect(await screen.findByRole('menu')).toBeInTheDocument();
+
+  await userEvent.click(trigger);
+  await waitFor(() =>
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument(),
+  );
+
+  await userEvent.hover(trigger);
+  expect(await screen.findByRole('menu')).toBeInTheDocument();
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
 });

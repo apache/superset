@@ -21,13 +21,7 @@ import { getSelectExtraFormData } from 'src/filters/utils';
 import { ReactNode } from 'react';
 import { Store } from 'redux';
 import { DatasourceType, Filters, NativeFilterType } from '@superset-ui/core';
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  userEvent,
-} from 'spec/helpers/testing-library';
+import { act, render, screen, userEvent } from 'spec/helpers/testing-library';
 import {
   CHART_RENDERING_SUCCEEDED,
   CHART_UPDATE_SUCCEEDED,
@@ -57,17 +51,27 @@ jest.mock('src/dashboard/components/FiltersBadge/DetailsPanel', () => {
   const MockDetailsPanel = ({
     children,
     popoverVisible,
+    popoverPinned,
     setPopoverVisible,
+    setPopoverPinned,
   }: {
     children: ReactNode;
     popoverVisible: boolean;
+    popoverPinned: boolean;
     setPopoverVisible: (visible: boolean) => void;
+    setPopoverPinned: (pinned: boolean) => void;
   }) => (
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div
       data-test="mock-details-panel"
       data-popover-visible={String(popoverVisible)}
-      onClick={() => setPopoverVisible(!popoverVisible)}
+      data-popover-pinned={String(popoverPinned)}
+      onClick={() => {
+        if (popoverVisible && popoverPinned) {
+          setPopoverPinned(false);
+          setPopoverVisible(false);
+        }
+      }}
     >
       {children}
     </div>
@@ -547,17 +551,20 @@ test('initial aria-expanded is false and click toggles popover open and closed',
 
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   expect(panel).toHaveAttribute('data-popover-visible', 'false');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'false');
 
   await userEvent.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
   expect(panel).toHaveAttribute('data-popover-visible', 'true');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'true');
 
   await userEvent.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   expect(panel).toHaveAttribute('data-popover-visible', 'false');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'false');
 });
 
-test('Enter toggles the popover and updates aria-expanded', () => {
+test('Enter toggles the popover and clears the pin on close', async () => {
   setupWithAppliedFilter();
   const trigger = screen.getByRole('button', { name: /Applied filters/ });
   const panel = screen.getByTestId('mock-details-panel');
@@ -565,50 +572,44 @@ test('Enter toggles the popover and updates aria-expanded', () => {
   trigger.focus();
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
-  fireEvent.keyDown(trigger, { key: 'Enter' });
+  await userEvent.keyboard('{Enter}');
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
   expect(panel).toHaveAttribute('data-popover-visible', 'true');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'true');
 
-  fireEvent.keyDown(trigger, { key: 'Enter' });
-  expect(trigger).toHaveAttribute('aria-expanded', 'false');
-  expect(panel).toHaveAttribute('data-popover-visible', 'false');
-});
-
-test('Space toggles the popover, prevents scrolling, and updates aria-expanded', () => {
-  setupWithAppliedFilter();
-  const trigger = screen.getByRole('button', { name: /Applied filters/ });
-  const panel = screen.getByTestId('mock-details-panel');
-
-  trigger.focus();
-  const openEvent = new KeyboardEvent('keydown', {
-    key: ' ',
-    bubbles: true,
-    cancelable: true,
-  });
-  fireEvent(trigger, openEvent);
-  expect(openEvent.defaultPrevented).toBe(true);
-  expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  expect(panel).toHaveAttribute('data-popover-visible', 'true');
-
-  fireEvent.keyDown(trigger, { key: ' ' });
+  await userEvent.keyboard('{Enter}');
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
   expect(panel).toHaveAttribute('data-popover-visible', 'false');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'false');
 });
 
-test('repeated Enter and Space keydown events do not toggle repeatedly', () => {
+test('Space toggles the popover and clears the pin on close', async () => {
   setupWithAppliedFilter();
   const trigger = screen.getByRole('button', { name: /Applied filters/ });
   const panel = screen.getByTestId('mock-details-panel');
 
   trigger.focus();
-  fireEvent.keyDown(trigger, { key: 'Enter' });
-  expect(trigger).toHaveAttribute('aria-expanded', 'true');
-
-  fireEvent.keyDown(trigger, { key: 'Enter', repeat: true });
+  await userEvent.keyboard(' ');
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
   expect(panel).toHaveAttribute('data-popover-visible', 'true');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'true');
 
-  fireEvent.keyDown(trigger, { key: ' ', repeat: true });
+  await userEvent.keyboard(' ');
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('data-popover-visible', 'false');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'false');
+});
+
+test('closing a click-opened popover with Enter clears the pin', async () => {
+  setupWithAppliedFilter();
+  const trigger = screen.getByRole('button', { name: /Applied filters/ });
+  const panel = screen.getByTestId('mock-details-panel');
+
+  await userEvent.click(trigger);
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  expect(panel).toHaveAttribute('data-popover-visible', 'true');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'true');
+
+  await userEvent.keyboard('{Enter}');
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'false');
 });
