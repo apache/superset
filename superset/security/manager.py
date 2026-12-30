@@ -422,6 +422,14 @@ _RLSCacheKey = tuple[str, int | str]
 _RLSCache = dict[_RLSCacheKey, list[SqlaQuery]]
 
 
+def _summarize_permissions(names: list[str], limit: int = 10) -> str:
+    """Join permission names for a log line, capping how many are spelled out."""
+    shown = ", ".join(names[:limit])
+    if len(names) > limit:
+        return f"{shown} and {len(names) - limit} more"
+    return shown
+
+
 def _log_audit_event(action: str, payload: dict[str, Any]) -> None:
     """Log an audit event via the configured event logger.
 
@@ -483,6 +491,83 @@ class SupersetRoleApi(RoleApi):
 
     def post_delete(self, item: Model) -> None:
         _log_audit_event("RoleDeleted", {"role_name": item.name, "role_id": item.id})
+
+    @expose("/<int:role_id>/permissions", methods=["POST"])
+    @protect()
+    @safe
+    @permission_name("add_role_permissions")
+    def add_role_permissions(self, role_id: int) -> Response:
+        """add role permissions
+        ---
+        post:
+          parameters:
+          - in: path
+            schema:
+              type: integer
+            name: role_id
+          requestBody:
+            description: Add role permissions schema
+            required: true
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/RolePermissionPostSchema'
+          responses:
+            200:
+              description: Permissions added
+              content:
+                application/json:
+                  schema:
+                    type: object
+                    properties:
+                      result:
+                        $ref: '#/components/schemas/RolePermissionPostSchema'
+            400:
+              $ref: '#/components/responses/400'
+            401:
+              $ref: '#/components/responses/401'
+            404:
+              $ref: '#/components/responses/404'
+            422:
+              $ref: '#/components/responses/422'
+            500:
+              $ref: '#/components/responses/500'
+        """
+        response = super().add_role_permissions(role_id)
+        if response.status_code == 200:
+            self._record_role_permissions(role_id)
+        return response
+
+    def _record_role_permissions(self, role_id: int) -> None:
+        """Add a role's replaced permission list to the audit log.
+
+        ``RoleApi.add_role_permissions`` saves the role directly, without the
+        ``post_update`` hook the other role writes go through, so this is the
+        only record of the change. Permissions that role sync keeps for Admin
+        alone are named in the record, and logged, when the role is not Admin.
+        """
+        role = self.datamodel.get(role_id)
+        if not role:
+            return
+        admin_only = self.appbuilder.sm.get_admin_only_permissions(role)
+        _log_audit_event(
+            "RolePermissionsUpdated",
+            {
+                "role_name": role.name,
+                "role_id": role.id,
+                "permission_count": len(role.permissions),
+                "admin_only_permissions": admin_only,
+            },
+        )
+        if admin_only:
+            logger.warning(
+                "Role %s was given %d permission(s) that role sync keeps for "
+                "%s alone: %s",
+                role.name,
+                len(admin_only),
+                self.appbuilder.sm.auth_role_admin,
+                _summarize_permissions(admin_only),
+            )
 
 
 class GroupAllTextFilter(BaseAllTextFilter):  # pylint: disable=too-few-public-methods
@@ -824,6 +909,7 @@ class SupersetUserApi(UserApi):
                 "target_username": item.username,
                 "target_user_id": item.id,
                 "email": item.email,
+                "roles": sorted(role.name for role in item.roles),
             },
         )
 
@@ -835,6 +921,7 @@ class SupersetUserApi(UserApi):
                 "target_user_id": item.id,
                 "email": item.email,
                 "active": item.active,
+                "roles": sorted(role.name for role in item.roles),
             },
         )
 
@@ -5503,6 +5590,68 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             )
         self.create_missing_perms()
         self.clean_perms()
+        self.check_guest_role_permissions()
+
+    def get_admin_only_permissions(self, role: Role) -> list[str]:
+        """
+        Name the permissions on a role that role sync keeps for Admin alone.
+
+        These are the permissions ``_is_admin_only`` classifies, minus the
+        ones role sync hands out regardless: ``_is_accessible_to_all`` (to
+        Alpha and Gamma) and ``_is_sql_lab_pvm`` (to ``sql_lab``). The Admin
+        role itself has none by this measure: holding them is what makes it
+        Admin.
+
+        :param role: The role to inspect
+        :returns: Sorted "<permission> on <view menu>" names, empty for Admin
+        """
+        if role.name == self.auth_role_admin:
+            return []
+        return sorted(
+            f"{pvm.permission.name} on {pvm.view_menu.name}"
+            for pvm in role.permissions
+            if pvm.permission
+            and pvm.view_menu
+            and self._is_admin_only(pvm)
+            and not self._is_accessible_to_all(pvm)
+            and not self._is_sql_lab_pvm(pvm)
+        )
+
+    def check_guest_role_permissions(self) -> None:
+        """
+        Log a warning when the role embedded guests receive is Admin-equivalent.
+
+        ``GUEST_ROLE_NAME`` is meant to name a role scoped for embedded
+        viewers. Runs at the end of role sync, when the role's permissions are
+        settled, and only when ``EMBEDDED_SUPERSET`` is on. It never changes
+        the role or refuses to start.
+        """
+        from superset import is_feature_enabled
+
+        if not is_feature_enabled("EMBEDDED_SUPERSET"):
+            return
+        guest_role_name = get_conf()["GUEST_ROLE_NAME"]
+        admin_role_name = self.auth_role_admin
+        if guest_role_name == admin_role_name:
+            logger.warning(
+                "GUEST_ROLE_NAME is set to the %s role, so every embedded "
+                "guest receives all of its permissions. Point GUEST_ROLE_NAME "
+                "at a role scoped for embedded viewers.",
+                admin_role_name,
+            )
+            return
+        role = self.find_role(guest_role_name)
+        if not role:
+            return
+        if admin_only := self.get_admin_only_permissions(role):
+            logger.warning(
+                "GUEST_ROLE_NAME role %s holds %d permission(s) that role sync "
+                "keeps for %s alone: %s. Every embedded guest receives them.",
+                guest_role_name,
+                len(admin_only),
+                admin_role_name,
+                _summarize_permissions(admin_only),
+            )
 
     def _get_all_pvms(self) -> list[PermissionView]:
         """

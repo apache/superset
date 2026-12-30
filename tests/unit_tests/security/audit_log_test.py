@@ -123,6 +123,7 @@ def test_user_api_post_add_logs_event(mock_log: MagicMock) -> None:
     user.username = "testuser"
     user.id = 7
     user.email = "test@example.com"
+    user.roles = [Role(name="Gamma"), Role(name="Alpha")]
     api.post_add(user)
     mock_log.assert_called_once_with(
         "UserCreated",
@@ -130,6 +131,7 @@ def test_user_api_post_add_logs_event(mock_log: MagicMock) -> None:
             "target_username": "testuser",
             "target_user_id": 7,
             "email": "test@example.com",
+            "roles": ["Alpha", "Gamma"],
         },
     )
 
@@ -143,6 +145,7 @@ def test_user_api_post_update_logs_event(mock_log: MagicMock) -> None:
     user.id = 7
     user.email = "test@example.com"
     user.active = True
+    user.roles = [Role(name="Gamma"), Role(name="Alpha")]
     api.post_update(user)
     mock_log.assert_called_once_with(
         "UserUpdated",
@@ -151,6 +154,7 @@ def test_user_api_post_update_logs_event(mock_log: MagicMock) -> None:
             "target_user_id": 7,
             "email": "test@example.com",
             "active": True,
+            "roles": ["Alpha", "Gamma"],
         },
     )
 
