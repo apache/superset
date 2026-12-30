@@ -154,6 +154,7 @@ from superset.exceptions import (
     SupersetSecurityException,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
+    TimeOffsetQueryFailedException,
 )
 from superset.extensions import feature_flag_manager
 from superset.jinja_context import (
@@ -3915,6 +3916,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
             # Call the unified query method on the datasource
             result = self.query(query_object_clone_dct)
+            if result.status == QueryStatus.FAILED:
+                raise TimeOffsetQueryFailedException(
+                    result.error_message or _("Time comparison query failed")
+                )
 
             queries.append(result.query)
             cache_keys.append(None)

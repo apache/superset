@@ -44,7 +44,11 @@ function getComponentRegistry() {
     // Build component registry with antd as base fallback layer.
     // Some Superset components (e.g., Typography) use styled-components that may
     // fail to initialize in the docs build. Antd originals serve as fallbacks.
-    componentRegistry = { ...antd, ...SupersetComponents, ...CoreUI };
+    // The host's components win over core's: the stories of components that
+    // moved to core stay with the host's wrappers, whose own props (Table's
+    // resizable and reorderable, say) core doesn't implement. Core's own
+    // stories name components the host doesn't export.
+    componentRegistry = { ...antd, ...CoreUI, ...SupersetComponents };
 
     return componentRegistry;
   } catch (error) {
