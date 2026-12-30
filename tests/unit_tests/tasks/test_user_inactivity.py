@@ -18,9 +18,10 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -48,6 +49,11 @@ OPTIONS: dict[str, Any] = {
 
 def ago(days: int) -> datetime:
     return NOW - timedelta(days=days)
+
+
+def local(when: datetime) -> datetime:
+    """A naive UTC time as Flask-AppBuilder stores it: naive server-local."""
+    return when.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
 
 
 def record(
@@ -80,7 +86,7 @@ def test_plan_warns_from_the_first_inactive_day() -> None:
 def test_plan_removes_only_after_the_grace_period() -> None:
     result = decide(
         [
-            record(1, ago(200), notices=[ago(13), ago(7), ago(1)]),
+            record(1, ago(200), notices=[ago(13), ago(6), ago(0)]),
             record(2, ago(200), notices=[ago(14)]),
         ]
     )
@@ -98,6 +104,9 @@ def test_plan_removes_only_after_the_grace_period() -> None:
         # A skipped run: one email with the days actually left, not two.
         ([9], [14, 7, 1], 5),
         ([9, 0], [14, 7, 1], None),
+        # A skipped run with close reminder days: the missed ones stay missed.
+        ([10], [14, 7, 6, 5, 1], 4),
+        ([11, 1], [14, 7, 6, 5, 1], None),
         # A single entry means a single email.
         ([7], [14], None),
         # Every day is a countdown.
@@ -113,10 +122,26 @@ def test_plan_sends_reminders_on_the_listed_days(
     assert result.waiting == ([1] if expected is None else [])
 
 
-def test_plan_counts_whole_days() -> None:
-    """A run a few seconds earlier than the first email's does not lose a day."""
-    user = record(1, ago(200), notices=[ago(7) + timedelta(seconds=30)])
-    assert decide([user]).notify == {1: 7}
+@pytest.mark.parametrize("early", [timedelta(seconds=30), timedelta(hours=1)])
+def test_plan_allows_a_run_slightly_early(early: timedelta) -> None:
+    """The time emails took, or a daylight saving change, does not cost a day."""
+    result = decide(
+        [
+            record(1, ago(200), notices=[ago(7) + early]),
+            record(2, ago(200), notices=[ago(14) + early]),
+        ]
+    )
+    assert (result.notify, result.remove) == ({1: 7}, [2])
+
+
+def test_plan_gives_the_whole_grace_period_on_any_schedule() -> None:
+    """Fourteen calendar days can be little more than thirteen days."""
+    warned = ago(14) + timedelta(hours=23)
+    reminded = [warned, ago(7) + timedelta(hours=23), ago(0)]
+    result = decide([record(1, ago(200), notices=reminded)])
+    assert (result.remove, result.waiting) == ([], [1])
+    result = decide([record(1, ago(200), notices=[warned])])
+    assert (result.notify, result.remove) == ({1: 1}, [])
 
 
 def test_plan_warns_again_when_the_notice_is_older_than_the_last_use() -> None:
@@ -151,14 +176,16 @@ def test_plan_reports_users_it_must_not_touch(overrides: dict[str, Any]) -> None
     assert (result.notify, result.remove) == ({}, [])
 
 
-def test_plan_skips_users_who_only_hold_the_kept_role() -> None:
+# find_role ignores case on some databases, so the setting may differ in case.
+@pytest.mark.parametrize("kept_role", ["Public", "public"])
+def test_plan_skips_users_who_only_hold_the_kept_role(kept_role: str) -> None:
     result = decide(
         [
             record(1, ago(300), roles=["Public"]),
             record(2, ago(300), roles=[]),
             record(3, ago(300), roles=["Public", "Gamma"]),
         ],
-        kept_role="Public",
+        kept_role=kept_role,
     )
     assert result.notify == {3: 14}
 
@@ -179,6 +206,12 @@ def test_notice_email_names_the_window_and_the_link(kept_role: str | None) -> No
     assert "14 days" in body
     assert '<a href="https://superset.example.com/">Superset</a>' in body
     assert ("deactivated" in body) is (kept_role is None)
+
+
+def test_notice_email_on_the_last_day() -> None:
+    _, body = notice_email(180, 1, "https://superset.example.com/", None)
+    assert "not used 1 day from now" in body
+    assert "within 1 day." in body
 
 
 @contextmanager
@@ -210,8 +243,8 @@ def users(session: Session) -> Iterator[dict[str, Any]]:
             last_name="Last",
             email=f"u{uid}@example.com",
             active=True,
-            created_on=ago(400),
-            last_login=ago(300),
+            created_on=local(ago(400)),
+            last_login=local(ago(300)),
             roles=[gamma],
         )
         for uid in (1, 2)
@@ -277,7 +310,7 @@ def test_load_users_counts_api_key_use(users: dict[str, Any]) -> None:
             key_hash="hash",
             key_prefix="sst_",
             user_id=1,
-            last_used_on=ago(2),
+            last_used_on=local(ago(2)),
         )
     )
     session.commit()
@@ -287,6 +320,18 @@ def test_load_users_counts_api_key_use(users: dict[str, Any]) -> None:
 
     assert by_id[1]["last_activity"] == ago(2)
     assert by_id[2]["last_activity"] == ago(300)
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs time.tzset")
+def test_local_times_are_read_as_utc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A login after a notice must not sort before it west of UTC."""
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    try:
+        assert module._local_to_utc(datetime(2026, 6, 1, 20)) == datetime(2026, 6, 2, 3)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 def test_first_run_only_warns(users: dict[str, Any]) -> None:
@@ -323,12 +368,19 @@ def test_use_while_the_email_is_sent_starts_a_new_window(
     session, log = users["session"], users["log"]
     used = NOW + timedelta(seconds=1)
 
-    def send(to: str, *args: Any, **kwargs: Any) -> None:
-        if to == "u1@example.com":
-            session.add(log(action="dashboard", user_id=1, dttm=used))
-            session.commit()
+    with (
+        patch.object(module, "naive_utcnow", return_value=NOW) as clock,
+        patch("superset.utils.core.send_email_smtp") as send_email,
+    ):
 
-    with patch("superset.utils.core.send_email_smtp", side_effect=send):
+        def send(to: str, *args: Any, **kwargs: Any) -> None:
+            if to == "u1@example.com":
+                session.add(log(action="dashboard", user_id=1, dttm=used))
+                session.commit()
+            # Sending took time: a clock read from here on is after the use.
+            clock.return_value = used + timedelta(seconds=1)
+
+        send_email.side_effect = send
         module.review_inactive_users()
 
     later = used + timedelta(days=180)
@@ -353,7 +405,7 @@ def test_incomplete_action_log_aborts(users: dict[str, Any], missing: str) -> No
             last_name="Last",
             email="u3@example.com",
             active=True,
-            created_on=ago(400),
+            created_on=local(ago(400)),
         )
     )
     session.commit()

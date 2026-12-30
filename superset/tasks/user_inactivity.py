@@ -35,9 +35,10 @@ kept as an Action Log row and nowhere else.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, TypedDict
 
 from flask import current_app
@@ -61,6 +62,10 @@ REMOVAL_ACTION: str = "user_inactivity_removal"
 
 # With no Action Log row for this long, actions are assumed not to be logged.
 _LOG_SILENCE: timedelta = timedelta(days=7)
+
+# A run may come this much early without counting a day less: it covers the time
+# earlier emails took and a daylight saving change of a local-time schedule.
+_SCHEDULE_SLACK: timedelta = timedelta(hours=2)
 
 
 class UserRecord(TypedDict):
@@ -108,15 +113,20 @@ def plan(
     result = InactivityPlan()
     grace_days = max(notice_days)
     excluded = {role.lower() for role in excluded_roles}
+
+    def days_left(first: datetime, when: datetime) -> int:
+        """Days from ``when`` to the removal, by elapsed time, rounded up."""
+        remaining = timedelta(days=grace_days) - (when - first) - _SCHEDULE_SLACK
+        return math.ceil(remaining / timedelta(days=1))
+
     for user in users:
         last = user["last_activity"]
         if not user["active"] or last is None or now - last < timedelta(days=days):
             continue
-        if kept_role is not None and set(user["roles"]) <= {kept_role}:
+        held = {role.lower() for role in user["roles"]}
+        if kept_role is not None and held <= {kept_role.lower()}:
             continue
-        if not user["email"].strip() or any(
-            role.lower() in excluded for role in user["roles"]
-        ):
+        if not user["email"].strip() or held & excluded:
             result.excluded.append(user["id"])
             continue
         # A notice older than the last activity belongs to an earlier window.
@@ -124,14 +134,15 @@ def plan(
         if not notices:
             result.notify[user["id"]] = grace_days
             continue
-        # Whole days: a run a few seconds early must not count a day less.
-        left = grace_days - (now.date() - notices[0].date()).days
+        left = days_left(notices[0], now)
         if left <= 0:
             result.remove.append(user["id"])
-        # One email per run at most: reminders missed by a skipped run are not
-        # sent late, the next one carries the days that are actually left.
-        elif len(notices) < sum(
-            1 for days_before in notice_days if days_before >= left
+        # A reminder day was reached since the last email. One email per run at
+        # most: reminders missed by a skipped run are not sent late, the next one
+        # carries the days that are actually left.
+        elif any(
+            left <= days_before < days_left(notices[0], notices[-1])
+            for days_before in notice_days
         ):
             result.notify[user["id"]] = left
         else:
@@ -161,13 +172,19 @@ def notice_email(
         else "your account will be deactivated"
     )
     subject = "Your Superset account has not been used recently"
+    span = "1 day" if grace_days == 1 else f"{grace_days} days"
     body = (
         f"<p>Your Superset account has not been used for {days} days.</p>"
-        f"<p>If it is still not used {grace_days} days from now, {outcome}.</p>"
+        f"<p>If it is still not used {span} from now, {outcome}.</p>"
         f'<p>To keep your access, log in to <a href="{url}">Superset</a> '
-        f"within {grace_days} days.</p>"
+        f"within {span}.</p>"
     )
     return subject, body
+
+
+def _local_to_utc(when: datetime) -> datetime:
+    """Convert a naive time in the server's time zone to naive UTC."""
+    return when.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _latest(column: Any, key: Any, *criteria: Any) -> dict[int, datetime]:
@@ -230,16 +247,19 @@ def _load_users(
 
     records: list[UserRecord] = []
     for user in db.session.query(user_model).filter(*only_users).all():
+        # Flask-AppBuilder stores these in the server's local time, while the
+        # Action Log, and so the notices, are in UTC.
         seen = [
-            when
+            _local_to_utc(when)
             for when in (
                 user.created_on,
                 user.last_login,
                 api_key_used.get(user.id),
-                used.get(user.id),
             )
             if when is not None
         ]
+        if user.id in used:
+            seen.append(used[user.id])
         records.append(
             {
                 "id": user.id,
@@ -454,9 +474,7 @@ def review_inactive_users() -> dict[str, Any]:
         if isinstance(options, str):
             return _aborted(options)
 
-        # Naive UTC, as the Action Log. Logins and API key use are stored in
-        # the server's local time; the difference is hours against a window
-        # of days.
+        # Naive UTC, as the Action Log.
         now = naive_utcnow()
         decision = plan(_load_users(now, options["days"]), now=now, **options)
         # End the read transaction before the slower steps.
