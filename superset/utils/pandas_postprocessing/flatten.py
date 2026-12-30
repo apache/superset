@@ -22,6 +22,7 @@ import pandas as pd
 from flask_babel import gettext as _
 
 from superset.exceptions import InvalidPostProcessingError
+from superset.result_set import dedup
 from superset.utils.pandas_postprocessing.utils import (
     _is_multi_index_on_columns,
     escape_separator,
@@ -90,9 +91,9 @@ def flatten(
     2  2021-01-03        1        1        1        1
     """
     if _is_multi_index_on_columns(df):
-        df.columns = df.columns.droplevel(drop_levels)
+        columns = df.columns.droplevel(drop_levels)
         _columns = []
-        for series in df.columns.to_flat_index():
+        for series in columns.to_flat_index():
             _cells = []
             for cell in series if is_sequence(series) else [series]:
                 if pd.notnull(cell):
@@ -100,7 +101,7 @@ def flatten(
                     _cells.append(escape_separator(str(cell)))
             _columns.append(FLAT_COLUMN_SEPARATOR.join(_cells))
 
-        df.columns = _columns
+        df.columns = dedup(_columns)
 
     if reset_index and not isinstance(df.index, pd.RangeIndex):
         # every level of a MultiIndex, e.g. a pivot with several index columns
