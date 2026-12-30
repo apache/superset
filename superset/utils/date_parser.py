@@ -523,10 +523,16 @@ def _invert_display_time_shift(time_shift: str) -> str:
     """
     phrase = time_shift.strip()
     if match := re.search(r"\b(ago|later|after|from\s+now)\s*$", phrase, re.IGNORECASE):
-        if phrase.startswith(("+", "-")):
-            return time_shift
+        # The parser ignores a leading sign when a direction word is
+        # present ("-59 days ago" shifts back 59 days, like the unsigned
+        # phrase), so drop the sign and invert the direction as usual.
+        unsigned = phrase[1:].lstrip() if phrase.startswith(("+", "-")) else phrase
+        match = re.search(
+            r"\b(ago|later|after|from\s+now)\s*$", unsigned, re.IGNORECASE
+        )
+        assert match is not None
         inverse = "later" if match.group(1).lower() == "ago" else "ago"
-        return f"{phrase[: match.start()]}{inverse}"
+        return f"{unsigned[: match.start()]}{inverse}"
     unit = r"(?:second|minute|hour|day|week|month|quarter|year)s?"
     if re.fullmatch(rf"[0-9]+\s+{unit}", phrase, re.IGNORECASE):
         return f"{phrase} ago"
