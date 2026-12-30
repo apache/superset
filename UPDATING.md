@@ -69,6 +69,16 @@ assists people when migrating to a new version.
   `local_infile` value in `connect_args` is replaced with `0`. Remove the
   parameter from the URI to keep the connection working.
 
+- `preview_widget` sends every widget type except `chart` to the
+  `CANVAS_WIDGET_RENDERER_URL` renderer, not only `echarts`, at
+  `<url>/render/<widget type>`, and the
+  request body gains `widgetType` and `layers`. Its rows carry dates as epoch
+  milliseconds, as the canvas page gets them. ECharts requests
+  keep their other fields and their answers are read as before. A renderer
+  that answers 404 or 501 for a type it doesn't draw needs no change: those
+  previews carry a warning instead of an image, and each such answer is logged
+  at `WARNING`.
+
 - Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
   entry for the resolved schema, even when no row-level security rule applies.
   Affected charts are recomputed once after upgrading; subsequent requests reuse

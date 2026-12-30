@@ -1464,13 +1464,13 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 151,
-      "description_chars": 1184,
+      "description_chars": 1328,
       "entry_bytes": {
-        "structured": 5798,
-        "text_only": 2765
+        "structured": 6710,
+        "text_only": 3014
       },
-      "input_schema_bytes": 1313,
-      "output_schema_bytes": 3017
+      "input_schema_bytes": 1416,
+      "output_schema_bytes": 3680
     },
     "query_dataset": {
       "annotations": {
