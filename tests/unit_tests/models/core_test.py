@@ -3712,6 +3712,7 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
         spec, "get_oauth2_fresh_token", side_effect=ValueError("refresh refused")
     )
     metadata_db = mocker.patch("superset.utils.oauth2.db")
+    retire = mocker.patch("superset.utils.oauth2._retire_token")
     token = mocker.MagicMock(
         access_token="expired-token",  # noqa: S106
         access_token_expiration=datetime.now() - timedelta(seconds=1),
@@ -3740,7 +3741,7 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
 
     assert not isinstance(exc.value, OAuth2TokenRefreshError)
     exchange.assert_called_once_with({}, "refused-token")
-    metadata_db.session.delete.assert_called_once_with(token)
+    retire.assert_called_once_with(metadata_db.session, token)
     metadata_db.session.flush.assert_called_once()
     metadata_db.session.commit.assert_not_called()
     isolated_session.assert_not_called()
