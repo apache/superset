@@ -3423,6 +3423,9 @@ msgstr ""
 msgid "CC recipients"
 msgstr ""
 
+msgid "CONNECT and DISCONNECT can not be used in a proxied Quack session."
+msgstr ""
+
 msgid "CREATE TABLE AS"
 msgstr ""
 
@@ -3569,9 +3572,6 @@ msgid "Calendar Heatmap is not yet supported on semantic views. Use a Line or Ba
 msgstr ""
 
 msgid "Can make limits stricter, never looser"
-msgstr ""
-
-msgid "CONNECT and DISCONNECT can not be used in a proxied Quack session."
 msgstr ""
 
 msgid "Can not move top level tab into nested tabs"
@@ -5877,6 +5877,9 @@ msgid "DataFrame must include temporal column"
 msgstr ""
 
 msgid "Database"
+msgstr ""
+
+msgid "Database (catalog) on the server to use"
 msgstr ""
 
 msgid "Database Connections"
@@ -9132,6 +9135,9 @@ msgstr ""
 #. i18n: hostname of the database server, as it appears in the user's own
 #. database tooling
 msgid "Host"
+msgstr ""
+
+msgid "Host name of the Quack server"
 msgstr ""
 
 msgid "Hostname or IP address"
@@ -12902,6 +12908,9 @@ msgid "Port %(port)s on hostname \"%(hostname)s\" refused the connection."
 msgstr ""
 
 msgid "Port out of range 0-65535"
+msgstr ""
+
+msgid "Port the Quack server listens on"
 msgstr ""
 
 msgid "Position"
@@ -19197,6 +19206,9 @@ msgid "Toggle to show/hide the All, Invert, and Highlight buttons in the legend.
 msgstr ""
 
 msgid "Token Request URI"
+msgstr ""
+
+msgid "Token the Quack server was started with"
 msgstr ""
 
 msgid "Tokens expired or expiring soon"
