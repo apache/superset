@@ -443,7 +443,7 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         """
         expr = super().get_timestamp_expr(col, pdf, time_grain)
         col_type = getattr(col, "type", None)
-# ``year_to_dttm`` has already converted a bare-year (``%Y``) column
+        # ``year_to_dttm`` has already converted a bare-year (``%Y``) column
         if (
             time_grain
             and cls._is_temporal_string(col, pdf)
