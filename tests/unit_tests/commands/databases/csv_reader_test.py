@@ -357,6 +357,58 @@ def test_csv_reader_encoding_detection_iso88591():
     assert df.values.tolist() == [["Café", "naïve"]]
 
 
+def test_csv_reader_encoding_detection_cp1252_punctuation():
+    """Windows-1252 quotes, dashes and euro signs are read as those characters."""
+    csv_reader = CSVReader(
+        options=CSVReaderOptions(),
+    )
+    binary_data = "name,note\nShop,“Best” – 5 €\n".encode("cp1252")
+    df = csv_reader.file_to_dataframe(FileStorage(io.BytesIO(binary_data)))
+    assert df.values.tolist() == [["Shop", "“Best” – 5 €"]]
+
+
+def test_csv_reader_encoding_detection_past_an_ascii_start():
+    """A file that starts in plain ASCII is still detected by its later bytes."""
+    csv_reader = CSVReader(
+        options=CSVReaderOptions(),
+    )
+    for rows in (200, 7000):  # past the first sample, and past the largest one
+        content = "name,city\n" + "Anna,Berlin\n" * rows + "José,München\n"
+        df = csv_reader.file_to_dataframe(
+            FileStorage(io.BytesIO(content.encode("cp1252")))
+        )
+        assert len(df) == rows + 1
+        assert df.values.tolist()[-1] == ["José", "München"]
+
+
+def test_csv_reader_encoding_detection_reads_large_files_in_chunks():
+    """Detection past the largest sample never reads the whole file at once."""
+    content = "name,city\n" + "Anna,Berlin\n" * 7000 + "José,München\n"
+    file = FileStorage(io.BytesIO(content.encode("cp1252")))
+    original_read = file.read
+    read_sizes = []
+
+    def track_read(size=-1):
+        read_sizes.append(size)
+        return original_read(size)
+
+    file.read = track_read
+
+    assert CSVReader._detect_encoding(file) == "cp1252"
+    assert read_sizes
+    assert all(0 < size <= 65536 for size in read_sizes)
+
+
+def test_csv_reader_encoding_detection_keeps_utf8_start_with_stray_byte():
+    """A file whose start is real UTF-8 is not re-read as cp1252 over one bad byte."""
+    content = (
+        "name,city\nJosé,München\n".encode() + b"Anna,Berlin\n" * 200 + b"Bob,Caf\xe9\n"
+    )
+    file = FileStorage(io.BytesIO(content))
+
+    assert CSVReader._detect_encoding(file) == "utf-8"
+
+
 @pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
 def test_csv_reader_column_types_kept_for_detected_encoding(encoding: str) -> None:
     """Requested column types apply whichever encoding the file turns out to use."""
@@ -1358,8 +1410,8 @@ def test_csv_reader_progressive_encoding_detection():
 
     # Should detect the correct encoding
     assert detected_encoding in [
+        "cp1252",
         "latin-1",
-        "utf-8",
     ], f"Should detect valid encoding, got {detected_encoding}"
 
     # Should have made multiple read attempts with different sizes
@@ -1433,6 +1485,23 @@ def test_csv_reader_chunk_concatenation_error_warning(caplog):
             "inconsistent date parsing across chunks" in record.message
             for record in caplog.records
         )
+
+
+@pytest.mark.parametrize("stray", [0x81, 0x8D, 0x8F, 0x90, 0x9D])
+def test_csv_reader_encoding_detection_checks_cp1252_pick_against_whole_file(
+    stray: int,
+) -> None:
+    """A cp1252 pick from a partial sample is dropped if a later byte is undefined."""
+    content = (
+        "name,city\nJosé,München\n".encode("latin-1")
+        + b"Anna,Berlin\n" * 200
+        + b"Bob,Caf"
+        + bytes([stray])
+        + b"\n"
+    )
+    file = FileStorage(io.BytesIO(content))
+
+    assert CSVReader._detect_encoding(file) == "latin-1"
 
 
 @pytest.fixture
@@ -1594,6 +1663,24 @@ def test_csv_reader_dates_survive_encoding_retry(small_chunks):
 
     assert df["name"].iloc[0] == "caf\xe90"
     assert df["day"].iloc[14] == pd.Timestamp("2024-01-15")
+
+
+def test_csv_reader_cp1252_file_with_mixed_column_across_chunks(small_chunks):
+    """
+    A cp1252 file is read again as cp1252 once UTF-8 fails, and a column that
+    only turns into text in a later chunk is then re-read as text, still as
+    cp1252.
+    """
+    rows = ["name,code"] + [f"Shop {i},007" for i in range(25)]
+    rows.append("“Best” – 5 €,A07")
+    file = FileStorage(
+        stream=io.BytesIO("\n".join(rows).encode("cp1252")), filename="t.csv"
+    )
+
+    df = CSVReader(options=CSVReaderOptions()).file_to_dataframe(file)
+
+    assert df["code"].tolist() == ["007"] * 25 + ["A07"]
+    assert df["name"].iloc[25] == "“Best” – 5 €"
 
 
 def test_csv_reader_guesses_date_format_after_empty_first_chunk(small_chunks):
@@ -1801,3 +1888,69 @@ def test_csv_reader_keeps_time_zone_with_blank_chunk(small_chunks):
     assert all(isinstance(day, pd.Timestamp) for day in dates)
     assert {str(day.tz) for day in dates} == {"UTC+01:00"}
     assert df["day"].iloc[29] == pd.Timestamp("2024-01-30 10:00:00+01:00")
+
+
+@pytest.mark.parametrize("time", ["", " 10:00:00+01:00", "T10:00:00Z"])
+@pytest.mark.parametrize("blank_chunk", [0, 1, 2])
+def test_csv_reader_keeps_date_type_with_blank_chunk(small_chunks, blank_chunk, time):
+    """
+    A chunk where a date column is blank has no time zone. Joined with chunks
+    that have one, the column must still be a datetime column, with the blanks
+    as NaT, as a single read gives.
+    """
+    data = [["day", "value"]]
+    for i in range(30):
+        day = "" if i // 10 == blank_chunk else f"2024-01-{i + 1:02d}{time}"
+        data.append([day, str(i)])
+    file = create_csv_file(data)
+    expected = pd.read_csv(io.BytesIO(file.stream.getvalue()), parse_dates=["day"])
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"]),
+    ).file_to_dataframe(file)
+
+    assert pd.api.types.is_datetime64_any_dtype(df["day"])
+    pd.testing.assert_frame_equal(df, expected)
+
+
+def test_csv_reader_keeps_unparsed_dates_with_blank_chunk(small_chunks):
+    """
+    Text that can't be read as a date is kept, not turned into a blank, when
+    another chunk of that date column is blank.
+    """
+    data = [["day", "value"]]
+    for i in range(30):
+        data.append(["" if 10 <= i < 20 else "unknown", str(i)])
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"]),
+    ).file_to_dataframe(create_csv_file(data))
+
+    assert df["day"].iloc[10:20].isna().all()
+    assert df["day"].dropna().tolist() == ["unknown"] * 20
+
+
+@pytest.mark.parametrize("time", ["", " 10:00:00+01:00", "T10:00:00Z"])
+@pytest.mark.parametrize("blank_chunk", [0, 1, 2])
+def test_csv_reader_keeps_date_index_type_with_blank_chunk(
+    small_chunks, blank_chunk, time
+):
+    """
+    A date column that is also the index column stays a datetime index when it
+    is blank in a whole chunk, as a single read gives.
+    """
+    data = [["day", "value"]]
+    for i in range(30):
+        day = "" if i // 10 == blank_chunk else f"2024-01-{i + 1:02d}{time}"
+        data.append([day, str(i)])
+    file = create_csv_file(data)
+    expected = pd.read_csv(
+        io.BytesIO(file.stream.getvalue()), parse_dates=["day"], index_col="day"
+    )
+
+    df = CSVReader(
+        options=CSVReaderOptions(column_dates=["day"], index_column="day"),
+    ).file_to_dataframe(file)
+
+    assert pd.api.types.is_datetime64_any_dtype(df.index)
+    pd.testing.assert_frame_equal(df, expected)

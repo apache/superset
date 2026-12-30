@@ -2069,11 +2069,11 @@ class BaseReportState:
         notification = create_notification(recipient, notification_content)
         if app.config["ALERT_REPORTS_NOTIFICATION_DRY_RUN"]:
             logger.info(
-                "Would send notification for alert %s, to %s. "
+                "Would send %s notification for alert %s. "
                 "ALERT_REPORTS_NOTIFICATION_DRY_RUN is enabled, "
                 "set it to False to send notifications.",
+                recipient.type,
                 self._report_schedule.name,
-                recipient.recipient_config_json,
             )
             return
 
