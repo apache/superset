@@ -24,6 +24,42 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
+  (embedded) data requests that resolve no saved chart -- a native
+  filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
+  Layers layer -- may send only `extras.where`/`extras.having` SQL that a chart
+  or filter on the requesting dashboard was saved with, plus the `1 = 0`
+  empty-filter predicate, and that SQL must also be what the request's own
+  flow was saved with (see the entry below on chart-data requests that do not
+  resolve to a saved chart). Drill By on a Custom SQL dimension sends the
+  clicked value as a filter on that dimension, not as SQL in `extras`; the
+  filter's column must then be the saved expression. On SQL datasets, ad-hoc
+  SQL columns (including string columns that
+  are not dataset columns), metrics, order-by terms, series-limit metrics and
+  structured-filter columns on these requests must be an expression saved on
+  one of the dashboard's charts, the name of one of the dataset's own columns,
+  `COUNT(*)`, or the `REPLACE(<column>, ' ', '')` deck.gl Path and GeoJSON
+  cross-filters compare (and `__timestamp`). Plain strings in column controls
+  and dict-form column references must belong to the request's dataset;
+  references read from a stored query context also require its own datasource
+  to match when present.
+  Nested display labels do not qualify. Other saved Custom SQL dimensions
+  remain available to cross-filters across the dashboard. A request that names no
+  `dashboardId`, or names a
+  dashboard the guest token does not grant, may send only the empty-filter
+  predicate and those built-in terms, and a column or time-grain options
+  request may send no other filter clause. An embedded
+  integration that builds its own chart-data payloads with SQL of its own gets
+  a 403; save the SQL on a chart or native filter on the dashboard instead.
+
+- A chart update that carries only `query_context` and
+  `query_context_generation: true` is the background save Explore and reports
+  make for a chart that has no stored query context. When the user is not an
+  editor of the chart, such an update can now only fill in a missing query
+  context; replacing an existing one needs editorship, like any other chart
+  edit, and returns 403 otherwise. A backfill is also refused (422, with
+  `"reason": "query_context_basis_changed"`) if the chart gained a query context
+  after the request was validated. Editors are otherwise unaffected.
 - [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
   and MariaDB connections that use the `mariadbconnector` driver
   (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
@@ -59,6 +95,13 @@ assists people when migrating to a new version.
   `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
   groupings, and cached results may show the old values until they expire.
 
+- [48579](https://github.com/apache/superset/pull/48579): **Breaking:** MySQL
+  connections using the `pymysql` driver (such as `mysql+pymysql://`,
+  `mariadb+pymysql://` and `starrocks://`) now reject `local_infile` in the
+  SQLAlchemy URI and always connect with `local_infile=0`, as `mysqldb`
+  connections already do.
+  A saved connection with `local_infile` in its URI, whatever the value, fails
+  with `Forbidden query parameter(s)` until the parameter is removed.
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means
@@ -252,6 +295,22 @@ assists people when migrating to a new version.
   worker that isn't upgraded yet (west of UTC) or return recently finished tasks
   again (east of UTC), and sorting tasks by `changed_on` is off across the
   upgrade. Hosts on UTC are unaffected.
+- [48482](https://github.com/apache/superset/pull/48482): `superset-extensions init`
+  now sets `publicPath: "auto"` in `frontend/webpack.config.js`, so an extension
+  loads its chunks from wherever the host loaded its remote entry. **An extension
+  scaffolded before this change has to make the same edit by hand to work when
+  Superset is served under a subpath** (for example `/analytics/`), because `init`
+  writes that file once and later builds don't regenerate it:
+
+  ```javascript
+  output: {
+    // ...existing keys
+    publicPath: "auto",
+  },
+  ```
+
+  Rebuild the extension afterwards. Without the edit it still works at the site
+  root, but fails with a `ChunkLoadError` under a subpath.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
@@ -328,6 +387,8 @@ assists people when migrating to a new version.
   and run
   `CREATE INDEX CONCURRENTLY idx_oauth2_tokens_database_id ON database_user_oauth2_tokens (database_id)`
   (`ON <schema>.database_user_oauth2_tokens` if the tables aren't on the default `search_path`).
+  A manual `CREATE INDEX CONCURRENTLY` that is cancelled or fails leaves a new
+  INVALID index, so start again from the `DROP`.
 - **Breaking:** Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
@@ -428,7 +489,12 @@ assists people when migrating to a new version.
   `self` itself, so `{{ self }}` does not render the param). `extra_cache_keys`,
   `removed_filters` and `applied_filters` are still keyword arguments of
   `BaseTemplateProcessor.__init__`, so template params with those names are not
-  exposed as template variables. Code that calls these by keyword
+  exposed as template variables. A template param named after a built-in macro
+  (such as `url_param` or `filter_values`), a `JINJA_CONTEXT_ADDONS` entry, or
+  the engine's namespace on Presto, Hive, Spark and Trino (`presto`, `hive`,
+  `spark`, `trino`; Spark also sets `hive`, Trino also sets `presto`) is hidden
+  by that macro: the name renders the macro, not the param. Code that calls
+  these functions by keyword
   (`get_template_processor(database=db, table=t)`) should pass the arguments
   positionally (`get_template_processor(db, t)`). Custom template processors
   (set through `CUSTOM_TEMPLATE_PROCESSORS`) are now constructed positionally,
