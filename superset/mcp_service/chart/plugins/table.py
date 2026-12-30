@@ -157,7 +157,9 @@ class TableChartPlugin(BaseChartPlugin):
             "hard to see. In raw mode set `sort_by` together with `row_limit`, "
             "because a limited result without an order is an arbitrary subset. "
             "With metrics the table ranks by the one metric in `sort_by`, or by "
-            "the first metric, descending, when `sort_by` is not set."
+            "the first metric descending by default. On updates, omitting "
+            "`sort_by` keeps a compatible saved sort. Pass an empty list to "
+            "clear it."
         ),
         avoid=(
             "The answer is a trend, a shape or a relative size; large results that "
