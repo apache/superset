@@ -42,6 +42,7 @@ from sqlalchemy.sql.elements import BinaryExpression
 from superset_core.common.models import Chart as CoreChart
 
 from superset import db, is_feature_enabled, security_manager
+from superset.common.utils.time_grain_utils import normalize_saved_axes
 from superset.legacy import update_time_range
 from superset.models.helpers import (
     AuditMixinNullable,
@@ -543,6 +544,7 @@ class Slice(  # pylint: disable=too-many-public-methods
                     self.id,
                 )
                 return None
+            normalize_saved_axes(query_context_payload, self.viz_type)
             if dashboard_overrides or dashboard_filters:
                 # pylint: disable=import-outside-toplevel
                 # Deferred to avoid a circular import:

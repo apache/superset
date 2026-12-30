@@ -36,6 +36,30 @@ from superset.utils.core import get_column_name, QueryObjectFilterClause
 DATASOURCE = {"id": 7, "type": "table"}
 
 
+@pytest.mark.parametrize(
+    "viz", ["table", "echarts_timeseries_line", "mixed_timeseries"]
+)
+def test_saved_snowflake_iso_grain_slots_are_unchanged(viz: str) -> None:
+    """Legacy requests retain the standard slots, without even an empty map."""
+    form: dict[str, Any] = {
+        "datasource": "42__semantic_view",
+        "viz_type": viz,
+        "metrics": ["SALES"],
+        "groupby": ["ORDER_DATE"],
+        "time_grain_sqla": "P1M",
+        "semantic_selection_version": "snowflake-table-qualified-v1",
+    }
+    if viz != "table":
+        form.update(x_axis="ORDER_DATE", groupby=["REGION"], metrics_b=["TAX"])
+    queries: list[dict[str, Any]] = build_query_objects_from_form_data(form)
+    assert len(queries) == (2 if viz == "mixed_timeseries" else 1)
+    query: dict[str, Any]
+    for query in queries:
+        assert query["extras"] == {"time_grain_sqla": "P1M"}
+        if viz != "table":
+            assert query["columns"][0]["timeGrain"] == "P1M"
+
+
 def test_mixed_grains_share_one_axis_and_validate_the_union() -> None:
     """A B-only field is selected, but it must not leak into query A."""
     grains: dict[str, str | None] = {
@@ -1570,6 +1594,28 @@ def test_box_plot_marks_grained_time_column_only_on_semantic_views(
         },
         "region",
     ]
+
+
+def test_semantic_rebuild_preserves_explicit_axis_over_default() -> None:
+    """Rebuilding a saved physical reference cannot manufacture a conflict."""
+    form: dict[str, Any] = {
+        "datasource": "7__semantic_view",
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": {
+            "sqlExpression": "ds",
+            "label": "ds",
+            "expressionType": "SQL",
+            "isColumnReference": True,
+            "timeGrain": "P1D",
+        },
+        "metrics": ["sales"],
+        "time_grain_sqla": "P1M",
+    }
+    result: dict[str, Any] = build_query_context_from_form_data(
+        form, {"id": 7, "type": "semantic_view"}
+    )
+    assert result["queries"][0]["columns"][0]["timeGrain"] == "P1D"
+    assert result["queries"][0]["extras"]["time_grain_sqla"] == "P1D"
 
 
 WATERFALL_FORM_DATA = {

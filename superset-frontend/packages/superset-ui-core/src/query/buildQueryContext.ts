@@ -24,10 +24,43 @@ import { QueryFieldAliases, QueryFormData } from './types/QueryFormData';
 import { QueryContext, QueryObject } from './types/Query';
 import { SetDataMaskHook } from '../chart';
 import { JsonObject } from '../connection';
+import { TimeGranularity } from '../time-format/types';
 import { normalizeTimeColumn } from './normalizeTimeColumn';
 import { isXAxisSet } from './getXAxis';
 
 const WRAP_IN_ARRAY = (baseQueryObject: QueryObject) => [baseQueryObject];
+
+const isoGrains = Object.values(TimeGranularity).filter(
+  value => value.startsWith('P') && !value.includes('/'),
+);
+
+// Box Plot and explicitly grained x-axes retain the saved grain even when
+// dashboard extras specify a different default. Align only generated pairs.
+function keepSavedAxisGrain(form: QueryFormData, query: QueryObject) {
+  const grain = query.extras?.time_grain_sqla;
+  const axis = form.x_axis;
+  if (!grain || !isoGrains.includes(grain)) return query;
+  for (const column of query.columns ?? []) {
+    if (
+      typeof column !== 'string' &&
+      column.columnType === 'BASE_AXIS' &&
+      column.isColumnReference &&
+      (!query.granularity || query.granularity === column.sqlExpression) &&
+      (form.viz_type === 'box_plot' ||
+        (axis?.timeGrain === column.timeGrain &&
+          axis?.sqlExpression === column.sqlExpression))
+    ) {
+      const saved = isoGrains.find(value => value === column.timeGrain);
+      if (saved && saved !== grain) {
+        return {
+          ...query,
+          extras: { ...query.extras, time_grain_sqla: saved },
+        };
+      }
+    }
+  }
+  return query;
+}
 
 /** Leave stale keys on the main request for the server to reject. */
 export function projectDimensionGrains(queries: QueryObject[], mixed = false) {
@@ -90,7 +123,8 @@ export default function buildQueryContext(
   const datasource = new DatasourceKey(formData.datasource).toObject();
   if (datasource.type === DatasourceType.SemanticView) {
     queries = projectDimensionGrains(queries);
-    queries = queries.map(query => {
+    queries = queries.map(original => {
+      const query = keepSavedAxisGrain(formData, original);
       const hasInferredSeriesColumns =
         query.is_timeseries && query.metrics?.length && query.columns?.length;
       return (query.series_limit ?? 0) > 0 &&

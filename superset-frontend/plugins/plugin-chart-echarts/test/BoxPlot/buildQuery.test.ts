@@ -37,6 +37,25 @@ const formData: BoxPlotQueryFormData = {
   yAxisFormat: 'SMART_NUMBER',
 };
 
+test.each([
+  ['5__semantic_view', 'P1D'],
+  ['5__table', 'P1M'],
+])(
+  'Box Plot preserves the saved semantic axis on %s',
+  (datasource, expected) => {
+    const [query] = buildQuery({
+      ...formData,
+      datasource,
+      viz_type: 'box_plot',
+      time_grain_sqla: 'P1D',
+      temporal_columns_lookup: { ds: true },
+      extra_form_data: { time_grain_sqla: 'P1M' },
+    }).queries;
+    expect(query.columns?.[0]).toMatchObject({ timeGrain: 'P1D' });
+    expect(query.extras?.time_grain_sqla).toBe(expected);
+  },
+);
+
 test('BoxPlot buildQuery should build timeseries when series columns is empty', () => {
   const queryContext = buildQuery(formData);
   const [query] = queryContext.queries;

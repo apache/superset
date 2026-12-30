@@ -51,6 +51,19 @@ test('Mixed projects a single calendar map across the union of both groupings', 
   ).toHaveProperty('shipped');
 });
 
+test('Mixed refuses a separate B-only calendar map before splitting controls', () => {
+  expect(() =>
+    buildQuery({
+      datasource: '1__semantic_view',
+      viz_type: 'mixed_timeseries',
+      x_axis: 'day',
+      metrics: ['sales'],
+      metrics_b: ['cost'],
+      dimension_grains_b: { day: 'calendar:sunday' },
+    }),
+  ).toThrow(/dimension_grains_b/);
+});
+
 const formDataMixedChart = {
   datasource: 'dummy',
   viz_type: 'my_chart',

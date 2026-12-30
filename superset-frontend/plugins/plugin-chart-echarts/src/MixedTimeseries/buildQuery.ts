@@ -43,6 +43,14 @@ import {
 } from '../utils/formDataSuffix';
 
 export default function buildQuery(formData: QueryFormData) {
+  if (
+    formData.datasource?.endsWith('__semantic_view') &&
+    'dimension_grains_b' in formData
+  ) {
+    throw new Error(
+      'Mixed charts share one dimension_grains map; dimension_grains_b is not supported.',
+    );
+  }
   const baseFormData = {
     ...formData,
   };

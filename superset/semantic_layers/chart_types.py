@@ -24,6 +24,7 @@ from typing import Any, TYPE_CHECKING
 from flask_babel import lazy_gettext as _
 from flask_babel.speaklater import LazyString
 
+from superset.common.utils.time_grain_utils import normalize_saved_axes
 from superset.exceptions import QueryObjectValidationError
 from superset.utils import json
 
@@ -156,6 +157,8 @@ def pin_saved_chart_type(
     charts keep their saved export post-processing.
     """
     saved_form_data: dict[str, Any] = payload.get("form_data") or {}
+    if datasource_type == "semantic_view":
+        normalize_saved_axes(payload, viz_type)
     if (
         semantic_chart_refusal(datasource_type, viz_type) is None
         and semantic_chart_refusal(datasource_type, saved_form_data.get("viz_type"))

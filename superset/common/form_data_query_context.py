@@ -42,7 +42,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from superset.common.utils.time_grain_utils import grouping_fields, project_grains
+from superset.common.utils.time_grain_utils import (
+    grouping_fields,
+    keep_saved_axis_grain,
+    project_grains,
+)
 from superset.exceptions import QueryObjectValidationError
 from superset.utils import json
 from superset.utils.core import (
@@ -1191,6 +1195,8 @@ def normalize_time_column(
     normalized_columns[axis_index] = normalized_axis
     normalized["columns"] = normalized_columns
     normalized.pop("is_timeseries", None)
+    if str(form_data.get("datasource")).endswith("__semantic_view"):
+        keep_saved_axis_grain(normalized, form_data, form_data.get("viz_type"))
     return normalized
 
 
