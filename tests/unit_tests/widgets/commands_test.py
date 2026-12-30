@@ -97,7 +97,7 @@ def test_create_refuses_what_a_canvas_would_refuse(
     assert tables.query(Widget).count() == 0
 
 
-def test_a_widget_type_unavailable_to_the_user_can_be_neither_saved_nor_changed(
+def test_a_widget_type_unavailable_to_the_user_refuses_new_widgets_and_props(
     tables: Session, make_user: MakeUser, make_widget: MakeWidget
 ) -> None:
     from superset.widgets.registry import registry
@@ -122,6 +122,15 @@ def test_a_widget_type_unavailable_to_the_user_can_be_neither_saved_nor_changed(
     tables.refresh(widget)
     assert (widget.props, widget.revision) == ({"content": "Notes"}, 1)
     assert tables.query(Widget).count() == 1
+
+    # Only its content is refused: its name and editors don't use its type.
+    with (
+        override_user(alice_user),
+        patch.object(registry["markdown"], "is_available", return_value=False),
+    ):
+        UpdateWidgetCommand(str(widget.uuid), {"name": "Old notes"}).run()
+    tables.refresh(widget)
+    assert (widget.name, widget.props) == ("Old notes", {"content": "Notes"})
 
 
 def test_update_refuses_props_a_canvas_would_refuse(
