@@ -515,6 +515,18 @@ def test_short_action_log_aborts(users: dict[str, Any]) -> None:
         ({"USER_INACTIVITY_NOTICE_DAYS": []}, "USER_INACTIVITY_NOTICE_DAYS"),
         ({"USER_INACTIVITY_NOTICE_DAYS": [7, 0]}, "USER_INACTIVITY_NOTICE_DAYS"),
         ({"USER_INACTIVITY_ROLE": "Missing"}, "USER_INACTIVITY_ROLE"),
+        # Either would give inactive users more access instead of less.
+        (
+            {"USER_INACTIVITY_ROLE": "Admin", "USER_INACTIVITY_EXCLUDED_ROLES": []},
+            "must not be the admin role",
+        ),
+        (
+            {
+                "USER_INACTIVITY_ROLE": "Alpha",
+                "USER_INACTIVITY_EXCLUDED_ROLES": ["alpha"],
+            },
+            "must not be the admin role",
+        ),
         ({"USER_INACTIVITY_MAX_PER_RUN": 1}, "USER_INACTIVITY_MAX_PER_RUN"),
     ],
 )

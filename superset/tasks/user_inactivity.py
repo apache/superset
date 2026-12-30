@@ -407,6 +407,7 @@ def _options(config: Any) -> dict[str, Any] | str:
         int(d) for d in config.get("USER_INACTIVITY_NOTICE_DAYS", [14, 7, 1])
     ]
     kept_role = config.get("USER_INACTIVITY_ROLE")
+    excluded_roles = config.get("USER_INACTIVITY_EXCLUDED_ROLES", ["Admin"])
     if days <= 0:
         return "USER_INACTIVITY_DAYS must be positive"
     if not notice_days or min(notice_days) < 1:
@@ -416,11 +417,19 @@ def _options(config: Any) -> dict[str, Any] | str:
         return "USER_INACTIVITY_NOTICE_DAYS must be shorter than USER_INACTIVITY_DAYS"
     if kept_role is not None and security_manager.find_role(kept_role) is None:
         return f"USER_INACTIVITY_ROLE names a role that does not exist: {kept_role}"
+    # The kept role replaces the user's roles, so it must never be a privileged one.
+    if kept_role is not None and kept_role.lower() in {
+        role.lower() for role in (*excluded_roles, config["AUTH_ROLE_ADMIN"])
+    }:
+        return (
+            "USER_INACTIVITY_ROLE must not be the admin role or one of "
+            f"USER_INACTIVITY_EXCLUDED_ROLES: {kept_role}"
+        )
     return {
         "days": days,
         "notice_days": notice_days,
         "max_per_run": int(config.get("USER_INACTIVITY_MAX_PER_RUN", 10)),
-        "excluded_roles": config.get("USER_INACTIVITY_EXCLUDED_ROLES", ["Admin"]),
+        "excluded_roles": excluded_roles,
         "kept_role": kept_role,
     }
 

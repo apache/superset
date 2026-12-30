@@ -92,7 +92,7 @@ class CeleryConfig:
 | --- | --- | --- |
 | `USER_INACTIVITY_DAYS` | `None` | Days without use before the email. `None` disables the task. |
 | `USER_INACTIVITY_NOTICE_DAYS` | `[14, 7, 1]` | An email goes out this many days before the removal. The largest is the first email and the grace period, and must be shorter than `USER_INACTIVITY_DAYS`. Use `[14]` for a single email. |
-| `USER_INACTIVITY_ROLE` | `None` | See [What is removed](#what-is-removed). |
+| `USER_INACTIVITY_ROLE` | `None` | See [What is removed](#what-is-removed). The admin role and the roles in `USER_INACTIVITY_EXCLUDED_ROLES` are refused. |
 | `USER_INACTIVITY_DRY_RUN` | `True` | Only log the user ids the run would act on. |
 | `USER_INACTIVITY_MAX_PER_RUN` | `10` | The run changes nothing when more users than this would be emailed or changed. |
 | `USER_INACTIVITY_EXCLUDED_ROLES` | `["Admin"]` | Users holding one of these roles, directly or through a group, are reported and never emailed or changed. |
