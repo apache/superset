@@ -18,6 +18,7 @@
  */
 
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
 import {
   act,
   createEvent,
@@ -309,6 +310,40 @@ test('Should fetch the search keyword when total count exceeds initial options',
   expect(fetchMock.callHistory.calls(databaseApiRoute)[1].url).toContain(
     'keywordtest',
   );
+});
+
+test('keeps special characters in the database search', async () => {
+  // `databaseApiRoute` matches the raw query, so it misses an encoded search.
+  const databaseListRoute = 'glob:*/api/v1/database/?q=*';
+  fetchMock.removeRoute(databaseApiRoute);
+  fetchMock.get(databaseListRoute, {
+    ...fakeDatabaseApiResult,
+    count: fakeDatabaseApiResult.result.length + 1,
+  });
+
+  render(<DatabaseSelector {...createProps()} />, { useRedux: true, store });
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(databaseListRoute)).toHaveLength(1),
+  );
+  await userEvent.type(
+    screen.getByRole('combobox', {
+      name: 'Select database or type to search databases',
+    }),
+    'R&D #1 C++',
+  );
+
+  await waitFor(() => {
+    const searches = fetchMock.callHistory
+      .calls(databaseListRoute)
+      .map(({ url }) => rison.decode(new URL(url).searchParams.get('q')!));
+    expect(searches).toContainEqual(
+      expect.objectContaining({
+        filters: expect.arrayContaining([
+          { col: 'database_name', opr: 'ct', value: 'R&D #1 C++' },
+        ]),
+      }),
+    );
+  });
 });
 
 test('should show empty state if there are no options', async () => {
