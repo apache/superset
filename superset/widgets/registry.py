@@ -53,6 +53,12 @@ def is_available(widget: type[Widget]) -> bool:
         return False
 
 
+def available_widget(widget_type: str) -> type[Widget] | None:
+    """The registered widget type ``widget_type``, if the request may use it."""
+    widget = registry.get(widget_type)
+    return widget if widget is not None and is_available(widget) else None
+
+
 def available_widgets() -> dict[str, type[Widget]]:
     """The registered widget types the current request may use."""
     return {

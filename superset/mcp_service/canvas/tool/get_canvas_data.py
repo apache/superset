@@ -28,8 +28,7 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 from superset.canvas.data import run_binding, RuntimeFilter, source_of
 from superset.canvas.definition.registry import (
     get_widget_resolver,
-    widget_type_available,
-    widget_type_unavailable,
+    widget_type_availability,
 )
 from superset.canvas.definition.render import render_context
 from superset.canvas.definition.versions import DefinitionVersionError
@@ -191,8 +190,9 @@ def _get_canvas_data_impl(
     )
     types = {node["widgetType"] for node in nodes.values() if "widgetType" in node}
     types |= {widget.widget_type for widget in widgets.values()}
-    available = {t for t in types if widget_type_available(t)}
-    unavailable = {t for t in types if widget_type_unavailable(t)}
+    states = {t: widget_type_availability(t) for t in types}
+    available = {t for t, state in states.items() if state}
+    unavailable = {t for t, state in states.items() if state is False}
     entries: list[dict[str, Any]] = []
     skipped: list[str] = []
     unread: list[dict[str, Any]] = []

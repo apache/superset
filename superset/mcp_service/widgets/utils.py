@@ -29,7 +29,7 @@ from typing import Any
 
 from superset_core.widgets import Widget
 
-from superset.widgets.registry import available_widgets
+from superset.widgets.registry import available_widget, available_widgets
 
 
 def valid_widget_types() -> list[str]:
@@ -52,7 +52,7 @@ def unknown_widget_type_error(widget_type: str) -> dict[str, Any]:
 
 def resolve_widget(widget_type: str) -> type[Widget] | None:
     """The registered widget type, if it is available to the request."""
-    return available_widgets().get(widget_type)
+    return available_widget(widget_type)
 
 
 def unknown_node_error(node_id: str) -> dict[str, Any]:

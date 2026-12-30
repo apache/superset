@@ -134,6 +134,19 @@ def test_create_refuses_a_widget_type_unavailable_to_the_author(
     ]
 
 
+def test_saved_widgets_are_looked_up_only_while_a_type_is_unavailable(
+    widget_types: FakeResolver,
+) -> None:
+    from superset.canvas.definition.registry import unavailable_widgets
+
+    resolver = MagicMock(wraps=widget_types)
+
+    assert unavailable_widgets(resolver, {"chart-1", "filter-1"}) == set()
+    resolver.widget_types.assert_not_called()
+    with unavailable("chart"):
+        assert unavailable_widgets(resolver, {"chart-1", "filter-1"}) == {"chart-1"}
+
+
 def test_create_refuses_a_binding_to_a_dataset_the_author_cannot_read(
     create_deps: None, mocker: MockerFixture
 ) -> None:

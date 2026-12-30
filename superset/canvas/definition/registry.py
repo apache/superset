@@ -43,12 +43,20 @@ def get_widget_types() -> WidgetTypes:
     return available_widgets()
 
 
-def widget_type_available(widget_type: str) -> bool:
-    """Whether ``widget_type`` is registered here and available to this request."""
+def widget_type_availability(widget_type: str) -> bool | None:
+    """
+    Whether ``widget_type`` is available to this request, or ``None`` when
+    this host doesn't have it registered at all.
+    """
     from superset.widgets.registry import is_available, registry
 
     widget = registry.get(widget_type)
-    return widget is not None and is_available(widget)
+    return None if widget is None else is_available(widget)
+
+
+def widget_type_available(widget_type: str) -> bool:
+    """Whether ``widget_type`` is registered here and available to this request."""
+    return widget_type_availability(widget_type) is True
 
 
 def widget_type_unavailable(widget_type: str) -> bool:
@@ -56,10 +64,7 @@ def widget_type_unavailable(widget_type: str) -> bool:
     Whether ``widget_type`` is registered here but not available to this
     request, as opposed to one this host doesn't know at all.
     """
-    from superset.widgets.registry import is_available, registry
-
-    widget = registry.get(widget_type)
-    return widget is not None and not is_available(widget)
+    return widget_type_availability(widget_type) is False
 
 
 def unavailable_widgets(resolver: WidgetResolver, widget_ids: set[str]) -> set[str]:
@@ -67,15 +72,21 @@ def unavailable_widgets(resolver: WidgetResolver, widget_ids: set[str]) -> set[s
     The saved widgets among ``widget_ids`` whose type is registered here but
     not available to the request.
     """
-    types = resolver.widget_types(widget_ids) if widget_ids else {}
+    from superset.widgets.registry import is_available, registry
+
+    if not widget_ids:
+        return set()
     unavailable = {
         widget_type
-        for widget_type in set(types.values())
-        if widget_type_unavailable(widget_type)
+        for widget_type, widget in registry.items()
+        if not is_available(widget)
     }
+    # The types first: while every one is available, no widget is looked up.
+    if not unavailable:
+        return set()
     return {
         widget_id
-        for widget_id, widget_type in types.items()
+        for widget_id, widget_type in resolver.widget_types(widget_ids).items()
         if widget_type in unavailable
     }
 
