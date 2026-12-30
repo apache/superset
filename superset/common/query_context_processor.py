@@ -1083,6 +1083,21 @@ class QueryContextProcessor:
         rls: list[str] = security_manager.get_rls_cache_key(datasource)
         extra_cache_keys = datasource.get_extra_cache_keys(query_obj.to_dict())
 
+        # A result computed from a rewritten fetch values predicate is keyed
+        # apart from one computed from the stored text. Only looked up for a
+        # query that applies the predicate, and only added when it is
+        # rewritten, so every other key keeps its bytes.
+        if (
+            query_obj.apply_fetch_values_predicate
+            and isinstance(datasource, SqlaTable)
+            and (
+                predicate_key := datasource.get_fetch_values_predicate_cache_key(
+                    query_obj.to_dict()
+                )
+            )
+        ):
+            kwargs["fetch_values_predicate"] = predicate_key
+
         # Annotation data is cached on the same entry as the dataframe, so the
         # key must also bind the annotation sources' security context.
         if query_obj and query_obj.annotation_layers:

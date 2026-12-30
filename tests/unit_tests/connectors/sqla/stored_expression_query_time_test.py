@@ -466,3 +466,465 @@ def test_expression_rules_are_collected_for_a_series_limit_prequery(
     prequery = collector.call_args_list[1].args[1]
     assert prequery["row_limit"] == 5
     assert prequery["extras"] == {"where": PREDICATE}
+
+
+FILTERED_READ = "SELECT * FROM ruled_sales WHERE (warehouse_id = 23)"
+FILTERED_SUBQUERY = (
+    "(SELECT MAX(amount) FROM "
+    "(SELECT * FROM ruled_sales WHERE (warehouse_id = 23)) AS <alias>)"
+)
+HAVING_PREDICATE = "MAX(amount) = (SELECT MAX(amount) FROM ruled_sales)"
+
+
+def _use_backend(mocker: Any, orders: SqlaTable, uri: str) -> None:
+    """Point the dataset's database at another dialect, without a connection."""
+    orders.database.sqlalchemy_uri = uri
+    mocker.patch.object(orders.database, "get_default_catalog", return_value=None)
+    mocker.patch.object(orders.database, "get_default_schema", return_value="main")
+
+
+def _filtered_subquery(alias: str) -> str:
+    """The sub-query of the predicate once its table carries the rule."""
+    return FILTERED_SUBQUERY.replace("<alias>", alias)
+
+
+def _condition(sql: str, engine: str) -> exp.Expression:
+    """Parse ``sql`` where a predicate is embedded: on a ``WHERE``."""
+    statement = SQLScript(f"SELECT 1 WHERE {sql}", engine).statements[0]  # noqa: S608
+    select = cast(exp.Select, statement._parsed)
+    return select.args["where"].this
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_predicate_stays_a_comparison_on_mssql(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """T-SQL reads ``amount = (...)`` in a select list as an alias."""
+    orders, _ = orders_dataset
+    _use_backend(mocker, orders, "mssql+pymssql://")
+    orders.fetch_values_predicate = PREDICATE
+
+    predicate = str(orders.get_fetch_values_predicate())
+
+    assert predicate == "amount = " + _filtered_subquery("[ruled_sales]")
+    condition = _condition(predicate, "mssql")
+    assert isinstance(condition, exp.EQ)
+    assert isinstance(condition.left, exp.Column)
+    assert isinstance(condition.right, exp.Subquery)
+    assert not list(condition.find_all(exp.Alias))
+    # the embedded text reads back as the same condition
+    assert _condition(condition.sql(dialect="tsql"), "mssql") == condition
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_chart_query_keeps_the_predicate_a_comparison_on_mssql(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    orders, _ = orders_dataset
+    _use_backend(mocker, orders, "mssql+pymssql://")
+    orders.fetch_values_predicate = PREDICATE
+    query = QueryObject(
+        datasource=orders,
+        columns=["amount"],
+        metrics=[],
+        apply_fetch_values_predicate=True,
+    )
+
+    sql = orders.get_query_str_extended(query.to_dict()).sql
+
+    parsed = cast(exp.Select, SQLScript(sql, "mssql").statements[0]._parsed)
+    condition = parsed.args["where"].this
+    assert isinstance(condition, exp.EQ), sql
+    assert FILTERED_READ in sql
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+@pytest.mark.parametrize(
+    "expression, expression_type, expected",
+    [
+        (
+            PREDICATE,
+            SqlExpressionType.WHERE,
+            "amount = " + _filtered_subquery("[ruled_sales]"),
+        ),
+        (
+            HAVING_PREDICATE,
+            SqlExpressionType.HAVING,
+            "MAX(amount) = " + _filtered_subquery("[ruled_sales]"),
+        ),
+        # a select-list expression is still read as one, alias included
+        (
+            PREDICATE,
+            SqlExpressionType.COLUMN,
+            _filtered_subquery("[ruled_sales]") + " AS amount",
+        ),
+    ],
+)
+def test_validate_expression_parses_a_condition_as_one_on_mssql(
+    orders_dataset: tuple[SqlaTable, list[str]],
+    mocker: Any,
+    expression: str,
+    expression_type: SqlExpressionType,
+    expected: str,
+) -> None:
+    orders, _ = orders_dataset
+    _use_backend(mocker, orders, "mssql+pymssql://")
+    execute = mocker.patch.object(
+        SqlaTable,
+        "_execute_validation_query",
+        return_value={"valid": True, "errors": []},
+    )
+
+    assert orders.validate_expression(expression, expression_type)["valid"]
+
+    # the last argument is the expression the validation query embeds
+    assert execute.call_args.args[-1] == expected
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+@pytest.mark.parametrize(
+    "uri, expected",
+    [
+        ("sqlite://", "amount = " + _filtered_subquery('"ruled_sales"')),
+        ("postgresql://", "amount = " + _filtered_subquery('"ruled_sales"')),
+        ("mysql://", "amount = " + _filtered_subquery("`ruled_sales`")),
+    ],
+)
+def test_predicate_renders_the_same_in_or_out_of_a_select_list(
+    orders_dataset: tuple[SqlaTable, list[str]],
+    mocker: Any,
+    uri: str,
+    expected: str,
+) -> None:
+    """Where a select list reads a comparison as one, both contexts agree."""
+    orders, _ = orders_dataset
+    _use_backend(mocker, orders, uri)
+    orders.fetch_values_predicate = PREDICATE
+
+    assert str(orders.get_fetch_values_predicate()) == expected
+    assert orders._validate_stored_expression(PREDICATE) == expected
+    assert orders._validate_stored_expression(PREDICATE, predicate=True) == expected
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+@pytest.mark.parametrize(
+    "predicate",
+    [
+        f"{PREDICATE} GROUP BY amount",
+        f"{PREDICATE} ORDER BY amount",
+        f"{PREDICATE} LIMIT 1",
+    ],
+)
+def test_predicate_with_a_trailing_clause_is_refused_when_rewritten(
+    orders_dataset: tuple[SqlaTable, list[str]], predicate: str
+) -> None:
+    """Text that is more than one condition can't be put back as one."""
+    orders, _ = orders_dataset
+
+    with pytest.raises(QueryObjectValidationError, match="cannot be safely rewritten"):
+        orders._validate_stored_expression(predicate, predicate=True)
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+@pytest.mark.parametrize(
+    "predicate",
+    [
+        # no sub-query
+        "amount   >=  10",
+        # a sub-query on a table without row filters
+        "amount = (SELECT MAX(amount) FROM orders)",
+        # not parseable as a condition
+        "amount = (SELECT MAX(amount) FROM",
+        "",
+    ],
+)
+def test_predicate_that_needs_no_rewrite_is_returned_as_written(
+    orders_dataset: tuple[SqlaTable, list[str]], predicate: str
+) -> None:
+    orders, _ = orders_dataset
+
+    assert orders._validate_stored_expression(predicate, predicate=True) == predicate
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_predicate_of_two_statements_is_refused(
+    orders_dataset: tuple[SqlaTable, list[str]],
+) -> None:
+    orders, _ = orders_dataset
+
+    with pytest.raises(QueryObjectValidationError, match="single SQL statement"):
+        orders._validate_stored_expression(f"{PREDICATE}; SELECT 1", predicate=True)
+
+
+def test_predicate_subquery_is_refused_as_a_condition_when_the_flag_is_off(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    orders, _ = orders_dataset
+    _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=False)
+
+    with pytest.raises(QueryObjectValidationError, match="sub-queries"):
+        orders._validate_stored_expression(PREDICATE, predicate=True)
+
+
+def test_validate_expression_reads_an_empty_condition_as_written(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    orders, _ = orders_dataset
+    collector = mocker.spy(SqlaTable, "_validate_stored_expression")
+    execute = mocker.patch.object(
+        SqlaTable,
+        "_execute_validation_query",
+        return_value={"valid": True, "errors": []},
+    )
+
+    assert orders.validate_expression("", SqlExpressionType.WHERE)["valid"]
+
+    collector.assert_not_called()
+    assert execute.call_args.args[-1] == ""
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_validate_expression_reports_a_condition_it_cannot_put_back(
+    orders_dataset: tuple[SqlaTable, list[str]],
+) -> None:
+    orders, statements = orders_dataset
+    expression = f"{PREDICATE} GROUP BY amount"
+
+    result = orders.validate_expression(expression, SqlExpressionType.WHERE)
+
+    assert result == {
+        "valid": False,
+        "errors": [
+            {
+                "message": "Custom SQL fields cannot be safely rewritten "
+                "with RLS filters.",
+                "line_number": 1,
+                "start_column": 0,
+                "end_column": len(expression),
+            }
+        ],
+    }
+    assert not [sql for sql in statements if "ruled_sales" in sql]
+
+
+MARKER = "fetch_values_predicate_query_time:1"
+
+
+def _chart_query(**kwargs: Any) -> dict[str, Any]:
+    return {"columns": ["amount"], "metrics": [], **kwargs}
+
+
+def _chart_extra_keys(orders: SqlaTable, **kwargs: Any) -> list[Any]:
+    return sorted(orders.get_extra_cache_keys(cast(Any, _chart_query(**kwargs))))
+
+
+def _chart_marker(orders: SqlaTable, **kwargs: Any) -> str | None:
+    return orders.get_fetch_values_predicate_cache_key(
+        cast(Any, _chart_query(**kwargs))
+    )
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_chart_key_marks_a_query_that_embeds_the_rewritten_predicate(
+    orders_dataset: tuple[SqlaTable, list[str]],
+) -> None:
+    """The key carries the same row filters whether the query embeds the stored
+    text or the rewritten one, so the marker is what tells the results apart."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+
+    assert _chart_marker(orders, apply_fetch_values_predicate=True) == MARKER
+    assert _chart_extra_keys(orders, apply_fetch_values_predicate=True) == [RULE_KEY]
+
+
+@pytest.mark.parametrize(
+    "flag, rule, predicate, query, expected",
+    [
+        # the predicate is not applied
+        (True, RULE_CLAUSE, PREDICATE, {}, []),
+        (True, RULE_CLAUSE, PREDICATE, {"apply_fetch_values_predicate": False}, []),
+        # not applied, next to another expression that reads the ruled table
+        (True, RULE_CLAUSE, PREDICATE, {"extras": {"where": PREDICATE}}, [RULE_KEY]),
+        # applied, but its tables carry no row filters
+        (True, None, PREDICATE, {"apply_fetch_values_predicate": True}, []),
+        (
+            True,
+            RULE_CLAUSE,
+            "amount = (SELECT MAX(amount) FROM orders)",
+            {"apply_fetch_values_predicate": True},
+            [],
+        ),
+        # applied, without a sub-query
+        (
+            True,
+            RULE_CLAUSE,
+            "amount   >=  10",
+            {"apply_fetch_values_predicate": True},
+            [],
+        ),
+        # applied without a sub-query, next to an expression that has one
+        (
+            True,
+            RULE_CLAUSE,
+            "amount   >=  10",
+            {"apply_fetch_values_predicate": True, "extras": {"where": PREDICATE}},
+            [RULE_KEY],
+        ),
+        # no predicate to apply
+        (
+            True,
+            RULE_CLAUSE,
+            None,
+            {"apply_fetch_values_predicate": True, "extras": {"where": PREDICATE}},
+            [RULE_KEY],
+        ),
+        (True, RULE_CLAUSE, "", {"apply_fetch_values_predicate": True}, []),
+        # sub-queries are refused, so nothing is rewritten
+        (False, RULE_CLAUSE, PREDICATE, {"apply_fetch_values_predicate": True}, []),
+    ],
+)
+def test_chart_key_is_not_marked_when_the_predicate_is_not_rewritten(
+    orders_dataset: tuple[SqlaTable, list[str]],
+    mocker: Any,
+    flag: bool,
+    rule: str | None,
+    predicate: str | None,
+    query: dict[str, Any],
+    expected: list[str],
+) -> None:
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = predicate
+    _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=flag)
+    _use_rule(mocker, rule)
+    collector = mocker.spy(SqlaTable, "_get_query_rls_cache_keys")
+
+    assert _chart_marker(orders, **query) is None
+    # the predicate's own row filters are only collected when it is applied
+    applied = bool(query.get("apply_fetch_values_predicate") and predicate)
+    assert collector.call_count == (1 if applied else 0)
+    assert _chart_extra_keys(orders, **query) == expected
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_chart_key_marker_reads_the_predicate_the_chart_query_renders(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """A chart query renders the predicate with the dataset's template
+    parameters, and the marker follows that rendering."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = "amount = (SELECT MAX(amount) FROM {{ source }})"
+    _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
+
+    orders.template_params = '{"source": "ruled_sales"}'
+    assert _chart_marker(orders, apply_fetch_values_predicate=True) == MARKER
+    orders.template_params = '{"source": "orders"}'
+    assert _chart_marker(orders, apply_fetch_values_predicate=True) is None
+
+
+def _chart_cache_key(orders: SqlaTable, **kwargs: Any) -> str | None:
+    from superset.common.query_context_factory import QueryContextFactory
+
+    context = QueryContextFactory().create(
+        datasource={"id": orders.id, "type": "table"},
+        queries=[_chart_query(**kwargs)],
+    )
+    return context.query_cache_key(context.queries[0])
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_chart_cache_key_changes_only_for_a_rewritten_predicate(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """Through the chart key itself: without the marker, the key of a chart
+    that embeds a rewritten predicate differs, and every other key is equal."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+    queries: list[dict[str, Any]] = [
+        {"apply_fetch_values_predicate": True},
+        {},
+        {"extras": {"where": PREDICATE}},
+        {"apply_fetch_values_predicate": True, "row_limit": 5},
+    ]
+
+    marked = [_chart_cache_key(orders, **query) for query in queries]
+    mocker.patch.object(
+        SqlaTable, "get_fetch_values_predicate_cache_key", return_value=None
+    )
+    unmarked = [_chart_cache_key(orders, **query) for query in queries]
+
+    assert all(marked)
+    assert all(unmarked)
+    assert [a == b for a, b in zip(marked, unmarked, strict=True)] == [
+        False,
+        True,
+        True,
+        False,
+    ]
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_chart_cache_key_material_gains_only_the_marker(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """The hashed material of a marked key is the unmarked material plus one
+    entry, and a query that is not marked hashes nothing more."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+    hashed = mocker.patch(
+        "superset.common.query_object.hash_from_dict", return_value="hash"
+    )
+
+    def material(**query: Any) -> dict[str, Any]:
+        _chart_cache_key(orders, **query)
+        return dict(hashed.call_args.args[0])
+
+    marked = material(apply_fetch_values_predicate=True)
+    assert marked.pop("fetch_values_predicate") == MARKER
+    assert "fetch_values_predicate" not in material()
+    assert "fetch_values_predicate" not in material(extras={"where": PREDICATE})
+
+    mocker.patch.object(
+        SqlaTable, "get_fetch_values_predicate_cache_key", return_value=None
+    )
+    assert material(apply_fetch_values_predicate=True) == marked
+
+
+def test_chart_cache_key_of_another_datasource_type_has_no_marker(
+    app_context: None, mocker: Any
+) -> None:
+    """Only a dataset has a fetch values predicate to look up."""
+    from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
+    from superset.common.query_context import QueryContext
+    from superset.models.sql_lab import Query
+
+    mocker.patch(
+        "superset.common.query_context_processor.security_manager.get_rls_cache_key",
+        return_value=[],
+    )
+    hashed = mocker.patch(
+        "superset.common.query_object.hash_from_dict", return_value="hash"
+    )
+    datasource = MagicMock(spec=Query)
+    datasource.uid = "1__query"
+    datasource.database = None
+    datasource.changed_on = None
+    datasource.verbose_map = {}
+    datasource.get_extra_cache_keys.return_value = []
+    query = QueryObject(
+        datasource=datasource,
+        columns=["amount"],
+        metrics=[],
+        apply_fetch_values_predicate=True,
+    )
+    context = QueryContext(
+        datasource=datasource,
+        queries=[query],
+        slice_=None,
+        form_data=None,
+        result_type=ChartDataResultType.FULL,
+        result_format=ChartDataResultFormat.JSON,
+        cache_values={},
+    )
+
+    assert context.query_cache_key(query) == "hash"
+    assert "fetch_values_predicate" not in hashed.call_args.args[0]
