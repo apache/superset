@@ -972,13 +972,15 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         query: QueryObject = QueryObject(
             datasource=self, filters=args.pop("filter", []), **args
         )
-        fields: set[tuple[str, str, str]] = set()
+        # Repeated operands matter: a filter may switch to native while the
+        # grouping still uses the same calendar on that field.
+        fields: list[tuple[str, str, str]] = []
         operand: DimensionSelection
         for operand in calendar_operands(validate_mapped_grains(query)[0]):
             grain: Grain | None = operand.grain
             if not grain or not grain.definition:
                 raise IncompleteCalendarDefinitionError
-            fields.add((operand.name, grain.representation, grain.definition))
+            fields.append((operand.name, grain.representation, grain.definition))
         return sorted(fields)
 
     def get_extra_cache_keys(self, query_obj: QueryObjectDict) -> list[Hashable]:
@@ -1003,7 +1005,8 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             keys.append("semantic-series-rank-first-metric-v1")
         if (partition := user_cache_partition()) is not None:
             keys.append(partition)
-        if calendars := self._calendar_keys(query_obj):
+        calendars: list[tuple[str, str, str]] = self._calendar_keys(query_obj)
+        if calendars:
             keys.append(("semantic-calendars", *calendars))
         return keys
 

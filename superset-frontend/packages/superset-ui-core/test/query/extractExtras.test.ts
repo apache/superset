@@ -20,6 +20,18 @@ import { TimeGranularity } from '@superset-ui/core';
 import extractExtras from '../../src/query/extractExtras';
 import { isGrainOnlyExtraFormData } from '../../src/query/semanticSelection';
 
+test('a saved map reaches semantic extras without manufacturing an ISO slot', () => {
+  const form = { datasource: '1__semantic_view', viz_type: 'table' };
+  const dimension_grains = { placed: 'calendar:retail', shipped: null };
+  const { extras } = extractExtras({ ...form, dimension_grains });
+  expect(extras.dimension_grains).toEqual(dimension_grains);
+  expect(extras.dimension_grains).not.toBe(dimension_grains);
+  expect(extras.time_grain_sqla).toBeUndefined();
+  expect(
+    extractExtras({ ...form, dimension_grains: {} }).extras,
+  ).not.toHaveProperty('dimension_grains');
+});
+
 test.each([
   ['empty grain', { time_grain_sqla: '' }],
   ['null grain', { time_grain_sqla: null }],

@@ -24,6 +24,7 @@ from superset.exceptions import QueryObjectValidationError
 
 def grouping_fields(columns: list[Any]) -> set[str]:
     """Use the physical member, not the display label of a generic axis."""
+    name: Any
     return {
         name
         for column in columns
@@ -39,7 +40,10 @@ def project_grains(extras: dict[str, Any], columns: list[Any]) -> dict[str, Any]
     result: dict[str, Any] = dict(extras)
     grains: dict[str, str | None] = result.pop("dimension_grains", {})
     selected: set[str] = grouping_fields(columns)
-    if retained := {key: grain for key, grain in grains.items() if key in selected}:
+    retained: dict[str, str | None] = {
+        key: grain for key, grain in grains.items() if key in selected
+    }
+    if retained:
         result["dimension_grains"] = retained
     return result
 

@@ -48,6 +48,7 @@ from superset.semantic_layers.mapper import (
     SemanticQueryInputError,
     ValidatedQueryObject,
 )
+from superset.superset_typing import AdhocColumn
 from superset.utils.core import QueryObjectFilterClause
 
 
@@ -214,6 +215,30 @@ def test_calendar_only_in_selected_map_before_cache(slot: str) -> None:
         map_query_object(query)
 
 
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_conflicting_standard_grains_before_cache(duplicate: bool) -> None:
+    """Neither a second label nor an absent map excuses competing ISO slots."""
+    source: MagicMock = datasource(GrainView(time_dimension()))
+    source.type = "semantic_view"
+    column: AdhocColumn = {
+        "sqlExpression": "event_time",
+        "columnType": "BASE_AXIS",
+        "label": "event_time",
+        "isColumnReference": True,
+        "timeGrain": "P1D",
+    }
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=source,
+        columns=[column],
+        metrics=[],
+        extras={} if duplicate else {"time_grain_sqla": "P1M"},
+    )
+    if duplicate:
+        query.columns.append({**column, "timeGrain": "P1M", "label": "other"})
+    with pytest.raises(QueryObjectValidationError, match="Conflicting"):
+        query.validate()
+
+
 def test_calendar_cache_key_tracks_bound_definition_before_lookup() -> None:
     """A provider edit under the same name matters, but relabeling does not."""
     from unittest.mock import patch
@@ -279,6 +304,11 @@ def test_calendar_cache_key_tracks_bound_definition_before_lookup() -> None:
         query.filter = [{"col": "event_time", "op": "==", "val": "2026-04-01"}]
         view.catalog = view.contextual = {replace(dimension, ungrained_filter=april)}
         assert host.get_extra_cache_keys(query.to_dict()) == original
+        query.columns = ["event_time"]
+        query.extras = {"dimension_grains": {"event_time": april.representation}}
+        both: list[Any] = host.get_extra_cache_keys(query.to_dict())
+        view.catalog = view.contextual = {dimension}
+        assert host.get_extra_cache_keys(query.to_dict()) != both
 
 
 def test_group_order_limit_and_raw_bounds_are_independent() -> None:

@@ -50,14 +50,13 @@ export interface SemanticGrainState {
   };
 }
 
-// Absence keeps legacy support. An empty or malformed list grants no buckets.
+// Absence keeps legacy support; malformed data leaves choices unavailable.
 const optionIds = (options: GrainField['grain_options']) => {
   if (options == null) return undefined;
   const ids = new Set<string>();
-  if (!Array.isArray(options)) return ids;
+  if (!Array.isArray(options)) return null;
   for (const option of options) {
-    if (typeof option?.id !== 'string' || ids.has(option.id))
-      return new Set<string>();
+    if (typeof option?.id !== 'string' || ids.has(option.id)) return null;
     ids.add(option.id);
   }
   return ids;
@@ -96,19 +95,20 @@ export const semanticGrainProps = (
   // Table/Pivot groupings have no single axis. The catalog remains selectable
   // until there is verified support for a specific axis. Never coerce a saved
   // bucket to null (an explicit native request) while metadata is unavailable.
-  if (
-    !name ||
-    ['table', 'pivot_table_v2', 'sunburst_v2'].includes(
-      state.form_data?.viz_type ?? '',
-    )
-  ) {
+  if (!name) {
     return { choices, clearable: true };
   }
   const field = state.datasource.columns?.find(
     column => column.column_name === name,
   );
-  const catalog = optionIds(field?.grain_options);
-  const contextual = optionIds(support?.grain_options);
+  const singleAxis = !['table', 'pivot_table_v2', 'sunburst_v2'].includes(
+    state.form_data?.viz_type ?? '',
+  );
+  const catalog = singleAxis ? optionIds(field?.grain_options) : undefined;
+  const contextual = singleAxis ? optionIds(support?.grain_options) : undefined;
+  if (catalog === null || contextual === null) {
+    return { choices: null, clearable: false };
+  }
   // This control writes time_grain_sqla: keep its choices strictly standard.
   return {
     choices:

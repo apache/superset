@@ -45,6 +45,13 @@ export default function extractExtras(formData: QueryFormData): ExtractedExtra {
   const applied_time_extras: AppliedTimeExtras = {};
   const filters: QueryObjectFilterClause[] = [];
   const extras: QueryObjectExtras = {};
+  if (
+    formData.datasource?.endsWith('__semantic_view') &&
+    formData.dimension_grains &&
+    Object.keys(formData.dimension_grains).length
+  ) {
+    extras.dimension_grains = { ...formData.dimension_grains };
+  }
   const extract: ExtractedExtra = {
     filters,
     extras,

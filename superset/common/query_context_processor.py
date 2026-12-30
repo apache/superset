@@ -20,7 +20,7 @@ import copy
 import logging
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Hashable, Sequence
 from contextlib import nullcontext
 from datetime import timedelta
 from typing import Any, cast, ClassVar, TYPE_CHECKING
@@ -813,7 +813,7 @@ class QueryContextProcessor:
         )
 
         data_acquisition_ns: int | None = None
-        if query_obj and cache_key and not cache.is_loaded:
+        if query_obj and not cache.is_loaded:
             data_acquisition_start_ns = time.perf_counter_ns()
             phases["data_acquisition_start_ns"] = data_acquisition_start_ns
             try:
@@ -868,7 +868,7 @@ class QueryContextProcessor:
                 # Execution can discover a different schema than a cold worker
                 # borrowed for its key. Bind the stored rows to the live RLS.
                 cache_key = (
-                    cast(str, self.query_cache_key(query_obj))
+                    self.query_cache_key(query_obj)
                     if any(
                         engine.dialect.default_schema_name is not None
                         and engine.dialect.default_schema_name != shared_schema
@@ -1095,14 +1095,14 @@ class QueryContextProcessor:
         # Reject unenforceable restrictions before provider identity or cache reads.
         rls: list[str] = security_manager.get_rls_cache_key(datasource)
         try:
-            extra_cache_keys = datasource.get_extra_cache_keys(query_obj.to_dict())
+            extra_cache_keys: list[Hashable] = datasource.get_extra_cache_keys(
+                query_obj.to_dict()
+            )
+            # Annotation rows share this entry, even for a SQL parent.
+            if query_obj and query_obj.annotation_layers:
+                kwargs["annotation_context"] = self._annotation_cache_context(query_obj)
         except IncompleteCalendarDefinitionError:
             return None
-
-        # Annotation data is cached on the same entry as the dataframe, so the
-        # key must also bind the annotation sources' security context.
-        if query_obj and query_obj.annotation_layers:
-            kwargs["annotation_context"] = self._annotation_cache_context(query_obj)
 
         # Downloads fetch past an engine's memory cap (see
         # ``_execute_query_object``), so key them apart: a capped on-screen
@@ -1151,6 +1151,7 @@ class QueryContextProcessor:
         source_embedded_identity: dict[str, dict[str, Any]] = {}
         source_versions: dict[str, tuple[str, str]] = {}
         metadata_versions: dict[str, str] = {}
+        calendars: dict[str, list[tuple[str, str, str]]] = {}
         for layer in query_obj.annotation_layers:
             if (
                 layer.get("sourceType")
@@ -1190,6 +1191,22 @@ class QueryContextProcessor:
                 )
                 if discriminator is not None:
                     source_versions[str(layer_value)] = discriminator
+                chart: Slice = self._annotation_chart(layer)
+                if isinstance(chart.query_context, str) and json.loads(
+                    chart.query_context
+                ).get("queries"):
+                    context_for_layer: QueryContext = self._annotation_query_context(
+                        chart, layer, force=False, host_query=query_obj
+                    )
+                    dependencies: list[tuple[str, str, str]] = [
+                        key
+                        for source in context_for_layer.queries
+                        for key in annotation_datasource._calendar_keys(
+                            source.to_dict()
+                        )
+                    ]
+                    if dependencies:
+                        calendars.setdefault(str(layer_value), []).extend(dependencies)
         context: dict[str, Any] = {
             "user_id": get_user_id(),
             "source_rls": source_rls,
@@ -1203,6 +1220,7 @@ class QueryContextProcessor:
         # Omit optional components when empty to preserve unaffected key bytes.
         for key, component in (
             ("semantic_result_versions", source_versions),
+            ("semantic_calendars", calendars),
             ("source_rendered_rls", source_rendered_rls),
             ("source_inner_rls", source_inner_rls),
             ("source_embedded_identity", source_embedded_identity),

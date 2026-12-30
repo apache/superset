@@ -330,7 +330,7 @@ class GetTableRequest(BaseModel):
     dimension_grains: dict[str, str | None] = Field(
         default_factory=dict,
         description=(
-            "Semantic-view ISO grains by selected dimension; null is native, "
+            "Semantic grain IDs by selected dimension; null is native, "
             "omitted keys use defaults."
         ),
     )

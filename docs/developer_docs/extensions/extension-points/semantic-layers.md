@@ -325,6 +325,17 @@ use it to calculate boundaries. Return period starts in the field's declared
 date or timestamp type. Supply an immutable `definition` string covering the
 boundary rules or their revision; it stays out of the ID and option metadata.
 
+Explore and the compatibility API expose `grain_options` on each time field.
+An empty list means no explicit buckets, even if another field supports them.
+A missing or null list means support is unknown; use the legacy grain metadata.
+Use the exact option ID for a selected field in chart data, for example
+`extras.dimension_grains = {"orders.date": "calendar:fiscal_year"}`.
+Keep `time_grain_sqla` and column `timeGrain` for standard durations only.
+Each query can name only fields it groups by. A Mixed chart saves one map,
+shares the x-axis selection and sends each series only its own fields.
+Annotations cannot inherit a field-specific calendar. Configure their grain
+independently. Time comparisons and forecasts require standard grains.
+
 :::caution
 Do not advertise named grains to a duration-only host. The host must resolve
 the ID against the current catalog and account for definition changes before

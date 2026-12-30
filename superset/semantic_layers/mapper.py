@@ -1842,17 +1842,21 @@ def _explicit_column_grains(
 ) -> dict[str, Grain | None]:
     """Read applicable grains attached to physical BASE_AXIS references."""
     dimension_names: set[str] = set(all_dimensions)
-    return {
-        _normalize_column(column, dimension_names): _convert_time_grain(
-            column["timeGrain"]
-        )
-        for column in query_object.columns or []
-        if isinstance(column, dict)
-        and column.get("columnType") == "BASE_AXIS"
-        and column.get("isColumnReference") is True
-        and column.get("timeGrain")
-        and not _is_non_temporal_column(column, all_dimensions, view_dimensions)
-    }
+    grains: dict[str, Grain | None] = {}
+    column: str | AdhocColumn
+    for column in query_object.columns or []:
+        if (
+            isinstance(column, dict)
+            and column.get("columnType") == "BASE_AXIS"
+            and column.get("isColumnReference") is True
+            and column.get("timeGrain")
+            and not _is_non_temporal_column(column, all_dimensions, view_dimensions)
+        ):
+            name: str = _normalize_column(column, dimension_names)
+            grain: Grain | None = _convert_time_grain(column["timeGrain"])
+            if grains.setdefault(name, grain) != grain:
+                raise GrainSelectionError("Conflicting time grains for one field.")
+    return grains
 
 
 def _get_grain_time_axis_column(

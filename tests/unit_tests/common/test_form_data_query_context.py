@@ -62,6 +62,13 @@ def test_mixed_grains_share_one_axis_and_validate_the_union() -> None:
         build_query_objects_from_form_data({**form, "groupby_b": []})
     with pytest.raises(QueryObjectValidationError):
         build_query_objects_from_form_data({**form, "dimension_grains_b": grains})
+    override: dict[str, Any] = {"dimension_grains": {"day": "calendar:fiscal"}}
+    rebuilt: list[dict[str, Any]] = build_query_objects_from_form_data(
+        {**form, "extra_form_data": override}
+    )
+    assert [q["extras"]["dimension_grains"] for q in rebuilt] == [
+        {**q["extras"]["dimension_grains"], "day": "calendar:fiscal"} for q in queries
+    ]
     form.pop("viz_type")
     explicit: list[dict[str, Any]] = build_query_objects_from_form_data(
         form, viz_type="mixed_timeseries"

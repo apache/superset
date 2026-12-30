@@ -193,8 +193,24 @@ test('catalog and contextual lists narrow the bound axis, including known empty 
         columns: [{ column_name: 'event_time', grain_options: [month, month] }],
       },
     }).choices,
-  ).toEqual([]);
+  ).toBeNull();
 });
+
+test.each(['table', 'pivot_table_v2', 'sunburst_v2'])(
+  '%s keeps legacy choices, not a single field catalog',
+  viz_type => {
+    expect(
+      semanticGrainProps({
+        datasource: {
+          ...state.datasource,
+          columns: [{ column_name: 'event_time', grain_options: [] }],
+        },
+        controls: state.controls,
+        form_data: { viz_type },
+      }).choices,
+    ).toEqual(choices);
+  },
+);
 
 test('an adhoc axis resolves support by its SQL expression', () => {
   expect(

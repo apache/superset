@@ -30,6 +30,7 @@ import {
   ControlType,
   ControlValueValidator,
   CustomControlItem,
+  sharedControls,
 } from '@superset-ui/chart-controls';
 import { getSectionsToRender } from './getSectionsToRender';
 import { getControlConfig } from './getControlConfig';
@@ -131,7 +132,16 @@ export function applyMapStateToPropsToControl<T = ControlType>(
     value = [value];
   }
   state.value = value;
-  return execControlValidator(handleMissingChoice(state), state);
+  // Keep a saved semantic bucket visible for repair. Dropping it substitutes
+  // the provider's default, which may describe a different reporting period.
+  const keepGrain =
+    controlPanelState?.datasource?.type === DatasourceType.SemanticView &&
+    mapStateToProps === sharedControls.time_grain_sqla.mapStateToProps &&
+    controlPanelState.form_data?.time_grain_sqla === value;
+  return execControlValidator(
+    keepGrain ? state : handleMissingChoice(state),
+    state,
+  );
 }
 
 export function getControlStateFromControlConfig<T = ControlType>(

@@ -132,6 +132,9 @@ def test_should_run_async_requires_async_mode_flag() -> None:
         assert api._should_run_async({"async_mode": True}, qc) is False
         qc.query_cache_key.return_value = "calendar-bound"
         assert api._should_run_async({"async_mode": True}, qc) is True
+        qc.query_cache_key.side_effect = QueryObjectValidationError("Unknown calendar")
+        assert api._should_run_async({"async_mode": True}, qc) is False
+        qc.query_cache_key.side_effect = None
         # Absent or false → synchronous (programmatic clients keep the 200 flow).
         assert api._should_run_async({}, qc) is False
         assert api._should_run_async({"async_mode": False}, qc) is False

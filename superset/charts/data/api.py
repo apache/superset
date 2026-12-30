@@ -689,7 +689,7 @@ class ChartDataRestApi(ChartRestApi):
         client's read-back could pick different windows and cache keys, and the
         read-back would run the query again.
         """
-        return (
+        eligible: bool = (
             not query_context.limit_value_list_window
             and bool(json_body.get("async_mode"))
             and is_feature_enabled("GLOBAL_ASYNC_QUERIES")
@@ -712,12 +712,20 @@ class ChartDataRestApi(ChartRestApi):
             # otherwise the 202 is unresolvable (e.g. a guest on the default Public
             # role). Fall back to sync when it can't.
             and security_manager.can_access("can_read", "Task")
-            # A named bucket without a definition can only run synchronously.
-            and (
-                query_context.datasource.type != "semantic_view"
-                or all(query_context.query_cache_key(q) for q in query_context.queries)
-            )
         )
+        if eligible and (
+            query_context.datasource.type == "semantic_view"
+            or any(q.annotation_layers for q in query_context.queries)
+        ):
+            # A named bucket without a definition cannot satisfy async read-back.
+            # Let the normal response path handle validation errors.
+            try:
+                return all(
+                    query_context.query_cache_key(q) for q in query_context.queries
+                )
+            except QueryObjectValidationError:
+                return False
+        return eligible
 
     def _run_async(
         self,

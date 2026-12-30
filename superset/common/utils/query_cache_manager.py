@@ -103,7 +103,7 @@ class QueryCacheManager:
     # pylint: disable=too-many-arguments
     def set_query_result(
         self,
-        key: str,
+        key: str | None,
         query_result: QueryResult,
         annotation_data: dict[str, Any] | None = None,
         force_query: bool | None = False,

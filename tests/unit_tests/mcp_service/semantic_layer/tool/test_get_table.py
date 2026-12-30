@@ -1338,6 +1338,11 @@ def test_get_table_calendar_requires_map() -> None:
     assert error is not None
     assert "P1D (Day)" in error.error
     assert "(Retail)" not in error.error
+    request.dimensions = ["metric_time__Retail"]
+    messages: list[str] = get_table_module._validate_request_names(
+        request, {"metric_time"}, set(), {"metric_time": {"calendar:retail": "Retail"}}
+    )
+    assert "dimension_grains={'metric_time': 'calendar:retail'}" in messages[-1]
 
 
 def test_get_table_unsupported_time_grain(temporal_view: MagicMock) -> None:

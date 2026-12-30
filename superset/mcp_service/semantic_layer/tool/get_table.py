@@ -597,9 +597,14 @@ def _validate_request_names(
         if dimension not in valid_columns and base in valid_columns:
             for duration, name in (valid_grains or {}).get(base, {}).items():
                 if suffix.casefold() == name.casefold():
+                    choice: str = (
+                        f"dimension_grains={{'{base}': '{duration}'}}"
+                        if duration.startswith("calendar:")
+                        else f"time_grain='{duration}'"
+                    )
                     errors.append(
                         f"For '{dimension}', request dimension '{base}' and pass "
-                        f"time_grain='{duration}' instead."
+                        f"{choice} instead."
                     )
     return errors
 

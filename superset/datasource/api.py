@@ -116,6 +116,11 @@ def _valid_grain_projection(
     support: Any = cached.get("dimension_support")
     if cached.get("_grain_format") != 1 or not isinstance(support, dict):
         return False
+    compatible: Any = cached.get("compatible_dimensions")
+    if not isinstance(compatible, list) or any(
+        not isinstance(key, str) or key not in support for key in compatible
+    ):
+        return False
     name: str
     record: Any
     for name, record in support.items():
@@ -840,7 +845,7 @@ class DatasourceRestApi(BaseSupersetApi):
                     dimension_grains:
                       type: object
                       description: >-
-                        Selected dimension names mapped to ISO durations;
+                        Selected dimensions mapped to grain_options IDs;
                         null explicitly requests native values.
                       additionalProperties:
                         type: string

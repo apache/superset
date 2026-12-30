@@ -3668,6 +3668,30 @@ def test_semantic_annotation_generation_versions_sql_parent(
     provider.assert_not_called()
 
 
+def test_calendar_annotation_keys_sql_parent(processor: QueryContextProcessor) -> None:
+    """The parent stores annotation rows, so it must bind their calendar too."""
+    from superset.semantic_layers.mapper import IncompleteCalendarDefinitionError
+    from superset.semantic_layers.models import SemanticView
+
+    host: QueryObject = QueryObject(columns=["day"], metrics=[])
+    host.annotation_layers = [{"sourceType": "line", "value": 7}]
+    view: MagicMock = MagicMock(spec=SemanticView)
+    chart: MagicMock = MagicMock(query_context='{"queries":[{}]}')
+    chart.get_query_context.return_value.queries = [_source_query()]
+    with (
+        patch.object(processor, "_annotation_source_datasource", return_value=view),
+        patch.object(processor, "_annotation_chart", return_value=chart),
+        patch("superset.common.query_context_processor.security_manager"),
+        patch("superset.common.query_context_processor.get_user_id", return_value=42),
+    ):
+        view._calendar_keys.return_value = [("day", "calendar:fiscal", "april")]
+        original: dict[str, Any] = processor._annotation_cache_context(host)
+        view._calendar_keys.return_value = [("day", "calendar:fiscal", "july")]
+        assert processor._annotation_cache_context(host) != original
+        view._calendar_keys.side_effect = IncompleteCalendarDefinitionError
+        assert processor.query_cache_key(host) is None
+
+
 def test_completeness_annotation_failure_preserves_subtype(app_context: Any) -> None:
     from superset.exceptions import SemanticResultCompletenessError
 
@@ -4749,6 +4773,35 @@ def _stub_result(df: pd.DataFrame | None = None, status: str | None = None):
         duration=timedelta(seconds=0),
         status=status or QueryStatus.SUCCESS,
     )
+
+
+def test_incomplete_calendar_executes_without_cache(app_context: Any) -> None:
+    """An absent definition disables reuse, not live data acquisition."""
+    from superset.common.utils.query_cache_manager import QueryCacheManager
+    from superset.exceptions import CacheLoadError
+    from superset.semantic_layers.mapper import IncompleteCalendarDefinitionError
+
+    source: MagicMock = MagicMock(type="semantic_view", column_names=["day"])
+    source.get_extra_cache_keys.side_effect = IncompleteCalendarDefinitionError
+    context: MagicMock = MagicMock(datasource=source, force=False, client_id=None)
+    processor: QueryContextProcessor = QueryContextProcessor(context)
+    query: QueryObject = QueryObject(datasource=source, columns=["day"])
+    with (
+        patch.object(query, "validate"),
+        patch("superset.common.query_context_processor.security_manager"),
+        patch.object(processor, "get_cache_timeout", return_value=300),
+        patch.object(processor, "get_query_result", return_value=_stub_result()) as run,
+        patch.object(processor, "get_annotation_data", return_value={}),
+        patch.object(QueryCacheManager, "set") as write,
+    ):
+        with pytest.raises(CacheLoadError):
+            processor.get_df_payload(query, force_cached=True)
+        run.assert_not_called()
+        result: dict[str, Any] = processor.get_df_payload(query)
+        run.assert_called_once_with(query)
+        assert result["cache_key"] is None
+        assert result["df"]["metric"].tolist() == [1]
+        write.assert_not_called()
 
 
 def test_get_query_result_is_skipped_once_a_stop_was_requested() -> None:

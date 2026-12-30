@@ -67,7 +67,7 @@ from superset.semantic_layers.models import (
     SemanticLayer,
     SemanticView,
 )
-from superset.superset_typing import ExplorableData
+from superset.superset_typing import DatasetColumnData, ExplorableData
 from superset.utils.core import GenericDataType
 
 # =============================================================================
@@ -1569,6 +1569,7 @@ def test_semantic_view_data_for_slices(
     ):
         explore: ExplorableData = view.data
         assert any("grain_options" in field for field in explore["columns"])
+        field: DatasetColumnData
         for field in explore["columns"]:
             field.pop("grain_options", None)
         assert view.data_for_slices([]) == explore

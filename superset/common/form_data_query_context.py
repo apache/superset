@@ -1203,7 +1203,8 @@ def _finalize_query_objects(
     ]
     if "dimension_grains_b" in form_data:
         raise QueryObjectValidationError("Mixed charts share one dimension_grains map.")
-    if "dimension_grains" not in form_data:
+    overrides: Mapping[str, Any] = form_data.get("extra_form_data") or {}
+    if "dimension_grains" not in form_data and "dimension_grains" not in overrides:
         return result
     # Mixed has two primary queries. Totals and rollups are projections, not
     # additional selections that can legitimize a stale saved field.
@@ -1211,19 +1212,24 @@ def _finalize_query_objects(
     selected: set[str] = set().union(
         *(grouping_fields(q.get("columns") or []) for q in primary)
     )
-    grains: object = form_data["dimension_grains"]
-    if not isinstance(grains, dict) or not grains.keys() <= selected:
-        raise QueryObjectValidationError(
-            "dimension_grains requires selected dimensions."
-        )
+    grains: dict[str, str | None] = {}
+    source: Mapping[str, Any]
+    for source in (form_data, overrides):
+        candidate: object = source.get("dimension_grains", {})
+        if not isinstance(candidate, dict) or not candidate.keys() <= selected:
+            raise QueryObjectValidationError(
+                "dimension_grains requires selected dimensions."
+            )
+        grains.update(candidate)
     query: dict[str, Any]
     for query in result:
         extras: dict[str, Any] = query.get("extras") or {}
         if "dimension_grains" in extras:
             raise QueryObjectValidationError("Supply only one dimension_grains map.")
-        if projected := project_grains(
+        projected: dict[str, Any] = project_grains(
             {**extras, "dimension_grains": grains}, query.get("columns") or []
-        ):
+        )
+        if projected:
             query["extras"] = projected
     return result
 
