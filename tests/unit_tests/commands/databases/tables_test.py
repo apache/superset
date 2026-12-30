@@ -123,7 +123,10 @@ def test_tables_with_catalog(
 
     db = mocker.patch("superset.commands.database.tables.db")
     table = mocker.MagicMock()
-    table.name = "table1"
+    # SqlaTable.name is schema-qualified when a schema is set; the command
+    # must key extra metadata by the unqualified table_name.
+    table.name = "schema1.table1"
+    table.table_name = "table1"
     table.extra_dict = {"foo": "bar"}
     db.session.query().filter().options().all.return_value = [table]
 
@@ -245,7 +248,10 @@ def test_tables_without_catalog(
 
     db = mocker.patch("superset.commands.database.tables.db")
     table = mocker.MagicMock()
-    table.name = "table1"
+    # SqlaTable.name is schema-qualified when a schema is set; the command
+    # must key extra metadata by the unqualified table_name.
+    table.name = "schema1.table1"
+    table.table_name = "table1"
     table.extra_dict = {"foo": "bar"}
     db.session.query().filter().options().all.return_value = [table]
 
