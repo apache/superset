@@ -502,7 +502,6 @@ def _aborted(reason: str) -> dict[str, Any]:
 def review_inactive_users() -> dict[str, Any]:
     """Celery entry point. Returns counts; never raises so beat keeps firing."""
     try:
-
         config = current_app.config
         if config.get("USER_INACTIVITY_DAYS") is None:
             logger.info("user_inactivity: USER_INACTIVITY_DAYS is not set")
