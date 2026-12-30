@@ -1955,10 +1955,13 @@ class ChartDataResponseResult(Schema):
         metadata={"description": "Error"},
         allow_none=True,
     )
-    is_cached = fields.Boolean(
-        metadata={"description": "Is the result cached"},
+    is_cached: fields.Boolean = fields.Boolean(
+        metadata={
+            "description": "True for a result cache hit. A miss or forced refresh "
+            "can return null."
+        },
         required=True,
-        allow_none=None,
+        allow_none=True,
     )
     semantic_cache_status: fields.String = fields.String(
         metadata={
@@ -2040,7 +2043,12 @@ class ChartDataResponseResult(Schema):
         allow_none=True,
     )
     warning = fields.String(
-        metadata={"description": "Warning message when results were truncated"},
+        metadata={
+            "description": (
+                "Advisory warning about the query result, "
+                "including truncation or NULL metrics"
+            )
+        },
         allow_none=True,
     )
     timing = fields.Nested(

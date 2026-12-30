@@ -33,7 +33,6 @@ import {
   scopeDatasetIds,
   useChartDatasetIds,
 } from 'src/dashboard/components/nativeFilters/FilterBar/utils';
-import useEffectEvent from 'src/hooks/useEffectEvent';
 import {
   BaseModalWrapper,
   BaseModalBody,
@@ -520,9 +519,9 @@ function FiltersConfigModal({
     [canEditProperties, timeRangeLimits, editProperties],
   );
 
-  const toggleExpand = useEffectEvent(() => {
-    setExpanded(!expanded);
-  });
+  const toggleExpand = useCallback(() => {
+    setExpanded(prev => !prev);
+  }, []);
 
   const ToggleIcon = expanded
     ? Icons.FullscreenExitOutlined
@@ -608,7 +607,7 @@ function FiltersConfigModal({
     <BaseModalWrapper
       open={isOpen}
       maskClosable={false}
-      title={t('Add or edit display controls')}
+      title={t('Add or edit filters and controls')}
       expanded={expanded}
       destroyOnHidden
       onCancel={handleCancel}

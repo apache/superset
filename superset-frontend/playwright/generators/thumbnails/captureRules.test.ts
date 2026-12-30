@@ -16,7 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { canCaptureDark, discoverExampleCharts, GetJson } from './captureRules';
+import {
+  canCaptureDark,
+  darkBaseMapUrl,
+  discoverExampleCharts,
+  GetJson,
+} from './captureRules';
 
 const EXAMPLES_UUID = 'a2dc77af-e654-49bb-b321-40f6b559a1ee';
 
@@ -115,4 +120,27 @@ test('stops when the light scheme does not render a light theme', async () => {
   await expect(canCaptureDark(async () => 'dark')).rejects.toThrow(
     'rendered a "dark" theme',
   );
+});
+
+test('swaps light base maps for CARTO Dark Matter', () => {
+  expect(
+    darkBaseMapUrl(
+      'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+    ),
+  ).toBe('https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json');
+  expect(darkBaseMapUrl('https://tile.openstreetmap.org/12/655/1583.png')).toBe(
+    'https://basemaps.cartocdn.com/dark_all/12/655/1583.png',
+  );
+  expect(
+    darkBaseMapUrl('https://b.basemaps.cartocdn.com/light_all/3/1/2@2x.png'),
+  ).toBe('https://basemaps.cartocdn.com/dark_all/3/1/2@2x.png');
+});
+
+test('leaves other requests alone', () => {
+  [
+    'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+    'https://basemaps.cartocdn.com/dark_all/1/2/3.png',
+    'https://tiles.basemaps.cartocdn.com/vectortiles/carto.streets/v1/1/2/3.mvt',
+    'http://localhost:8088/api/v1/chart/data',
+  ].forEach(url => expect(darkBaseMapUrl(url)).toBeNull());
 });
