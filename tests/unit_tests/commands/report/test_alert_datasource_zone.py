@@ -40,7 +40,7 @@ SQL = (
 )
 
 
-def _rendered(mocker: MockerFixture, chart: Any) -> str:
+def _rendered(mocker: MockerFixture, chart: Any, database_id: int = 1) -> str:
     """The SQL an alert sends to its database."""
     database = Database(database_name="db", sqlalchemy_uri="sqlite://")
     get_df = mocker.patch.object(Database, "get_df", return_value=pd.DataFrame())
@@ -52,7 +52,9 @@ def _rendered(mocker: MockerFixture, chart: Any) -> str:
     )
     mocker.patch("superset.commands.report.alert.security_manager", new=MagicMock())
     mocker.patch("superset.commands.report.alert.override_user", new=MagicMock())
-    schedule = MagicMock(chart=chart, database=database, sql=SQL)
+    schedule = MagicMock(
+        chart=chart, database=database, database_id=database_id, sql=SQL
+    )
     AlertCommand(report_schedule=schedule, execution_id=uuid4())._execute_query()
     return get_df.call_args.kwargs.get("sql") or get_df.call_args.args[0]
 
@@ -65,11 +67,16 @@ def test_an_alert_reads_today_on_the_clock_of_its_chart(mocker: MockerFixture) -
         table_name="events",
         columns=[TableColumn(column_name="ts", is_dttm=True, type="TIMESTAMP")],
         database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+        database_id=1,
         extra='{"timezone": "Pacific/Auckland"}',
     )
     # Midnight on the 1st in Auckland, in the UTC frame the column is stored in.
     assert _rendered(mocker, SimpleNamespace(datasource=table)).endswith(
         "2026-10-31 11:00:00'"
+    )
+    # The alert reads another database than its chart.
+    assert _rendered(mocker, SimpleNamespace(datasource=table), 2).endswith(
+        "2026-10-31 00:00:00'"
     )
     # No chart, or a chart whose datasource has no time zone support.
     for chart in (None, SimpleNamespace(datasource=SimpleNamespace())):
@@ -89,6 +96,7 @@ def test_an_alert_keeps_its_own_schema(
         schema="other",
         columns=[],
         database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+        database_id=1,
         extra='{"timezone": "Pacific/Auckland"}',
     )
     _rendered(mocker, SimpleNamespace(datasource=table))

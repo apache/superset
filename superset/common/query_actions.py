@@ -264,6 +264,21 @@ def _semantic_null_metric_warning(
     return None
 
 
+def selected_column_names(query_obj: QueryObject) -> set[str]:
+    """
+    The columns of the dataset that a query selects under their own name.
+
+    By what is selected and not by what is returned, because a metric or an
+    expression can have the name of a column.
+    """
+    names = set()
+    for column in query_obj.columns:
+        name = column.get("sqlExpression") if isinstance(column, dict) else column
+        if isinstance(name, str) and get_column_name(column) == name:
+            names.add(name)
+    return names - set(query_obj.metric_names)
+
+
 def _unconverted_temporal_labels(
     datasource: Explorable, query_obj: QueryObject, df: pd.DataFrame
 ) -> list[str]:
@@ -275,9 +290,10 @@ def _unconverted_temporal_labels(
         return []
     handled = {label for label, _fmt in collect(query_obj)}
     is_date_only = getattr(datasource, "_is_date_only_column", None)
+    selected = selected_column_names(query_obj)
     labels: list[str] = []
     for label in df.columns:
-        if label in handled or label == "__timestamp" or not (col := get_column(label)):
+        if label in handled or label not in selected or not (col := get_column(label)):
             continue
         is_dttm = (
             col.get("is_dttm") if isinstance(col, dict) else getattr(col, "is_dttm", 0)
@@ -355,6 +371,19 @@ def _local_temporal_labels(
     ]
 
 
+def _long_bucket_labels(query_obj: QueryObject, local: list[str]) -> list[str]:
+    """
+    The columns of ``local`` that hold buckets longer than an hour.
+
+    Such a bucket starts at the first of the two times when clocks repeat its start.
+    """
+    grain = (query_obj.extras or {}).get("time_grain_sqla")
+    if not grain or is_hour_or_less(grain):
+        return []
+    axes = {DTTM_ALIAS, query_obj.granularity, *get_base_axis_labels(query_obj.columns)}
+    return [label for label in local if label in axes]
+
+
 def _with_utc_offsets(
     query_obj: QueryObject,
     df: pd.DataFrame,
@@ -368,9 +397,7 @@ def _with_utc_offsets(
     :param instants: columns that hold instants, so every offset is known
     :param local: columns that already hold wall clock times in ``zone``
     """
-    grain = query_obj.extras.get("time_grain_sqla")
-    long_buckets = bool(grain) and not is_hour_or_less(grain)
-    axes = {DTTM_ALIAS, query_obj.granularity, *get_base_axis_labels(query_obj.columns)}
+    long_buckets = _long_bucket_labels(query_obj, local)
 
     def as_text(value: Any, label: str) -> Any:
         if not isinstance(value, dt.datetime) or pd.isna(value):
@@ -379,7 +406,7 @@ def _with_utc_offsets(
             value = value.to_pydatetime(warn=False)
         if label in instants or value.tzinfo:
             return instant_with_offset(value, zone)
-        return local_with_offset(value, zone, long_buckets and label in axes)
+        return local_with_offset(value, zone, label in long_buckets)
 
     df = df.copy()
     for label in [*instants, *local]:
@@ -428,6 +455,8 @@ def _materialize_full_payload(
             payload["column_timezones"] = dict.fromkeys(labels, semantics.zone_name)
             if buckets and not as_text:
                 payload["instant_columns"] = buckets
+            if long_buckets := _long_bucket_labels(query_obj, local):
+                payload["long_bucket_columns"] = long_buckets
         payload["colnames"] = list(df.columns)
         payload["indexnames"] = list(df.index)
         payload["coltypes"] = extract_dataframe_dtypes(df, datasource)

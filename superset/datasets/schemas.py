@@ -483,7 +483,8 @@ class DatasetPostSchema(Schema):
         validate=Length(0, 255),
         metadata={
             "description": "IANA time zone the dataset is bucketed and filtered in. "
-            "`null` uses the default of the deployment, if it has one. An empty "
+            "`null` uses the `timezone` in `extra`, if there is one, and then the "
+            "default of the deployment. An empty "
             "string means no time zone, also when there is a default."
         },
     )
@@ -526,7 +527,8 @@ class DatasetPutSchema(DiscardIsManagedExternallyMixin, Schema):
         validate=Length(0, 255),
         metadata={
             "description": "IANA time zone the dataset is bucketed and filtered in. "
-            "`null` uses the default of the deployment, if it has one. An empty "
+            "`null` uses the `timezone` in `extra`, if there is one, and then the "
+            "default of the deployment. An empty "
             "string means no time zone, also when there is a default."
         },
     )

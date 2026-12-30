@@ -403,9 +403,8 @@ export const useExploreAdditionalActionsMenu = (
   const chart = useSelector<ExploreState, ChartState | undefined>(state =>
     state.explore ? state.charts?.[getChartKey(state.explore)] : undefined,
   );
-  const columnTimezones = (
-    chart?.queriesResponse?.[0] as ChartDataResponseResult | undefined
-  )?.column_timezones;
+  const chartResult = chart?.queriesResponse?.[0] as
+    ChartDataResponseResult | undefined;
   const exploreChartState = useSelector<ExploreState, JsonObject | undefined>(
     state => {
       const chartKey = state.explore ? getChartKey(state.explore) : undefined;
@@ -957,7 +956,7 @@ export const useExploreAdditionalActionsMenu = (
             if (downloadReason === undefined) return;
             const { rows = [], columns = [] } = ownState.clientView;
             downloadClientCSV(
-              withUtcOffsets(rows, columnTimezones),
+              withUtcOffsets(rows, chartResult),
               columns,
               slice?.slice_name || 'current_view',
             );
@@ -996,7 +995,7 @@ export const useExploreAdditionalActionsMenu = (
           ) {
             const { rows = [], columns = [] } = ownState.clientView;
             downloadClientJSON(
-              withUtcOffsets(rows, columnTimezones),
+              withUtcOffsets(rows, chartResult),
               columns,
               slice?.slice_name || 'current_view',
             );
@@ -1066,7 +1065,7 @@ export const useExploreAdditionalActionsMenu = (
             if (downloadReason === undefined) return;
             const { rows = [], columns = [] } = ownState.clientView;
             await downloadClientXLSX(
-              withUtcOffsets(rows, columnTimezones),
+              withUtcOffsets(rows, chartResult),
               columns,
               slice?.slice_name || 'current_view',
             );
@@ -1251,7 +1250,7 @@ export const useExploreAdditionalActionsMenu = (
     canModifySlice,
     canViewQuery,
     chart?.id,
-    columnTimezones,
+    chartResult,
     copyLink,
     dashboards,
     dashboardMenuItems,

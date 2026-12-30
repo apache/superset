@@ -315,6 +315,8 @@ def test_a_shift_moves_days_on_the_clock_and_hours_as_elapsed_time(
         # 2 March at noon, 17:00Z, on the other side of the change.
         ("1 week 48 hours ago", "02-28 17:00"),
         ("1 month 24 hours ago", "02-08 17:00"),
+        ("1 quarter 24 hours ago", "12-08 17:00"),
+        ("3 months 24 hours ago", "12-08 17:00"),
         ("2 days ago", "03-07 17:00"),
         ("48 hours ago", "03-07 16:00"),
     ],

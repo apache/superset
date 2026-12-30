@@ -2046,6 +2046,14 @@ class ChartDataResponseResult(Schema):
             "instead of wall clock times. See `separate_repeated_hours`."
         },
     )
+    long_bucket_columns = fields.List(
+        fields.String(),
+        metadata={
+            "description": "Columns of `column_timezones` that hold time buckets "
+            "longer than an hour. When clocks repeat the start of such a bucket, it "
+            "starts at the first of the two times."
+        },
+    )
     detected_currency = fields.String(
         metadata={
             "description": "Detected ISO 4217 currency code when AUTO mode is used. "

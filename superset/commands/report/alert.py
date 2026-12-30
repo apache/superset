@@ -208,12 +208,18 @@ class AlertCommand(BaseCommand):
         """
         The dataset whose time zone an alert's ``get_time_filter`` resolves in, so
         the alert covers the same rows as its chart. ``None`` when no zone is in
-        effect, which leaves the template as it is without a dataset.
+        effect, or when the alert reads another database than its chart, which leaves
+        the template as it is without a dataset.
 
         ``current_user_rls_rules`` then returns the rules of this dataset too.
         """
         chart = getattr(self._report_schedule, "chart", None)
         datasource = getattr(chart, "datasource", None)
+        if (
+            getattr(datasource, "database_id", None)
+            != self._report_schedule.database_id
+        ):
+            return None
         return datasource if get_zone_from_datasource(datasource) else None
 
     @logs_context(context_func=_get_alert_metadata_from_object)

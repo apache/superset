@@ -29,6 +29,7 @@ from sqlalchemy.orm.session import Session
 
 from superset import security_manager
 from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
+from superset.commands.database.export import ExportDatabasesCommand
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.importers.v1 import ImportModelsCommand
@@ -74,7 +75,9 @@ def _import(
     payload: dict[str, Any],
     uri: str,
     warnings: list[str] | None = None,
+    **stored: Any,
 ) -> SqlaTable:
+    """Import ``payload``, over a dataset with the ``stored`` fields if any."""
     mocker.patch.object(security_manager, "can_access", return_value=True)
     config = ImportV1DatasetSchema().load(payload)
     config |= {
@@ -82,8 +85,12 @@ def _import(
         "uuid": uuid.uuid4(),
         "table_name": "imported",
     }
+    if stored:
+        ids = {key: config[key] for key in ("database_id", "uuid", "table_name")}
+        session.add(SqlaTable(**ids, **stored))
+        session.flush()
     with collect_import_warnings([] if warnings is None else warnings):
-        return import_dataset(config, ignore_permissions=True)
+        return import_dataset(config, overwrite=bool(stored), ignore_permissions=True)
 
 
 def test_an_export_leaves_out_the_deployment_default(
@@ -101,6 +108,36 @@ def test_a_zone_survives_a_round_trip(session: Session, mocker: MockerFixture) -
     imported = _import(session, mocker, payload, SUPPORTED, warnings)
     assert imported.timezone == "Europe/Berlin"
     assert not warnings
+
+
+@pytest.mark.parametrize(
+    ("exported", "zone"),
+    [
+        ({}, None),
+        ({"timezone": ""}, ""),
+        ({"timezone": "Europe/Berlin"}, "Europe/Berlin"),
+        ({"extra": '{"timezone": "Europe/Berlin"}'}, "Europe/Berlin"),
+    ],
+)
+def test_an_overwrite_replaces_the_stored_zone(
+    session: Session, mocker: MockerFixture, exported: dict[str, str], zone: str | None
+) -> None:
+    payload = _export(session, **exported)
+    imported = _import(session, mocker, payload, SUPPORTED, timezone="Asia/Tokyo")
+    assert imported.get_dataset_timezone() == zone
+
+
+@pytest.mark.parametrize("zone", [None, "Europe/Berlin"])
+def test_a_database_export_leaves_out_an_unset_zone(
+    session: Session, zone: str | None
+) -> None:
+    """Earlier versions refuse a file with a key that they do not know."""
+    database = _database(session, SUPPORTED)
+    session.add(SqlaTable(table_name="events", database=database, timezone=zone))
+    session.flush()
+    files = dict(ExportDatabasesCommand._export(database))
+    (content,) = (read() for name, read in files.items() if name.startswith("datasets"))
+    assert yaml.safe_load(content).get("timezone", "missing") == (zone or "missing")
 
 
 @pytest.mark.parametrize(

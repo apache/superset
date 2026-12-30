@@ -174,6 +174,8 @@ def test_the_deployment_default_converts_the_mirror(
         ("America/New_York", datetime(2026, 11, 1)),
         ("America/New_York", datetime(2026, 3, 8)),
         ("Antarctica/Troll", datetime(2026, 10, 25)),
+        # The day after clocks go back two hours, inside the widening window.
+        ("Antarctica/Troll", datetime(2026, 10, 26)),
         ("Australia/Lord_Howe", datetime(2026, 4, 5)),
         # Samoa had no 30 December 2011.
         ("Pacific/Apia", datetime(2011, 12, 29)),
@@ -196,6 +198,23 @@ def test_a_filter_with_a_grain_covers_its_local_buckets(
         local = instant.astimezone(tz).replace(tzinfo=None)
         if start - width < local < end + width:
             assert low <= instant.replace(tzinfo=None) <= high
+
+
+@pytest.mark.parametrize("grain", ["P1D", "P1W", "P1M"])
+@pytest.mark.parametrize(
+    ("start", "mirrored"),
+    [(datetime(1994, 1, 31), False), (datetime(1994, 6, 15), True)],
+)
+def test_a_filter_near_a_large_clock_change_is_not_mirrored(
+    start: datetime, mirrored: bool, grain: str
+) -> None:
+    """Vostok went back seven hours, so the bucket ends after any widened bound."""
+    end = start + timedelta(minutes=30)
+    bounds = _mirrored(
+        _table("Antarctica/Vostok"),
+        **_range(start.isoformat(), end.isoformat(), grain=grain),
+    )
+    assert bool(bounds) is mirrored
 
 
 def test_a_filter_with_a_grain_is_widened_more_in_a_zone(

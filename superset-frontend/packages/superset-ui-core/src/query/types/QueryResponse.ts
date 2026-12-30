@@ -92,6 +92,11 @@ export interface ChartDataResponseResult {
    * repeats in them.
    */
   instant_columns?: string[];
+  /**
+   * Columns of `column_timezones` that hold time buckets longer than an hour. When
+   * clocks repeat the start of such a bucket, it starts at the first of the two times.
+   */
+  long_bucket_columns?: string[];
   error: string | null;
   is_cached: boolean;
   semantic_cache_status?: SemanticCacheStatus | null;

@@ -53,7 +53,7 @@ test('adds offsets to the times of the dataset only', () => {
     { ts: empty, day, n: 2 },
     { ts: null, day, n: 3 },
   ];
-  expect(withUtcOffsets(rows, { ts: NEW_YORK })).toEqual([
+  expect(withUtcOffsets(rows, { column_timezones: { ts: NEW_YORK } })).toEqual([
     { ts: '2026-12-04 12:00:00-05:00', day, n: 1 },
     { ts: empty, day, n: 2 },
     { ts: null, day, n: 3 },
@@ -82,4 +82,16 @@ test('tells the two hours apart in the table of a chart', () => {
       data: data.slice(0, 1),
     }),
   ).toEqual([{ ts: '2026-11-01 05:00:00+00:00', n: 1 }]);
+});
+
+test('starts a bucket longer than an hour at the first of two midnights', () => {
+  // Clocks in Havana go back from 01:00 to 00:00 on November 1.
+  const rows = [{ day: Date.parse('2026-11-01'), ts: Date.parse('2026-11-01') }];
+  const zone = 'America/Havana';
+  expect(
+    withUtcOffsets(rows, {
+      column_timezones: { day: zone, ts: zone },
+      long_bucket_columns: ['day'],
+    }),
+  ).toEqual([{ day: '2026-11-01 00:00:00-04:00', ts: '2026-11-01 00:00:00' }]);
 });

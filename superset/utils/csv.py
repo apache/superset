@@ -343,7 +343,8 @@ def _localize_value(value: Any, zone: ZoneInfo, string_format: str | None) -> An
     A naive datetime is UTC. Anything that is not a datetime, or a value that does
     not match ``string_format``, is returned as it is.
     """
-    if string_format in EPOCH_FORMATS:
+    # A bucket of an epoch column is a datetime already.
+    if string_format in EPOCH_FORMATS and not isinstance(value, datetime):
         if isinstance(value, bool) or not isinstance(value, (Real, Decimal)):
             return value
         try:
@@ -358,7 +359,12 @@ def _localize_value(value: Any, zone: ZoneInfo, string_format: str | None) -> An
         try:
             value = datetime.strptime(value, string_format)  # noqa: DTZ007
         except ValueError:
-            return value
+            # Text can go on after the format, as in ``normalize_dttm_col``.
+            try:
+                parsed = pd.to_datetime(value, format=string_format, exact=False)
+                value = parsed.to_pydatetime(warn=False)
+            except (OverflowError, ValueError):
+                return value
     if not isinstance(value, datetime) or pd.isna(value):
         return value
     return instant_with_offset(value, zone)
@@ -404,6 +410,7 @@ def build_export_timezone_plan(
     granularity: str | None = None,
     local_labels: Iterable[str] = (),
     time_grain: str | None = None,
+    selected: Iterable[str] | None = None,
 ) -> ExportTimezonePlan | None:
     """
     The plan for a streamed export, or ``None`` when no zone is in effect.
@@ -414,11 +421,14 @@ def build_export_timezone_plan(
     :param granularity: the column behind the ``__timestamp`` label
     :param local_labels: labels the SQL already returns in the dataset zone
     :param time_grain: the time grain of those labels
+    :param selected: the columns of the dataset that the query selects under their own
+        name, or ``None`` for all. A metric can have the name of another column.
     """
     semantics = getattr(datasource, "temporal_semantics", None)
     if not isinstance(semantics, TemporalSemantics) or semantics.zone is None:
         return None
 
+    names = None if selected is None else {*selected, *local_labels}
     formats: dict[str, str | None] = {}
     for column in datasource.columns:
         name = column.column_name
@@ -430,6 +440,8 @@ def build_export_timezone_plan(
         formats[name] = column.python_date_format
     if granularity in formats:
         formats[DTTM_ALIAS] = formats[granularity]
+    if names is not None:
+        formats = {k: v for k, v in formats.items() if k in {*names, DTTM_ALIAS}}
     if not formats:
         return None
     local = frozenset(label for label in local_labels if label in formats)

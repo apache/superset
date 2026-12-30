@@ -54,12 +54,19 @@ export const instantWithOffset = (
  * offset, in the format of the server's exports: `2026-12-04 14:31:00-05:00`.
  *
  * A time in the hour that clocks repeat gets no offset, because it could be either.
+ * A bucket longer than an hour starts at the first of the two.
  */
-export const localTimeWithOffset = (wall: number, timezone: string): string => {
+export const localTimeWithOffset = (
+  wall: number,
+  timezone: string,
+  isLongBucket = false,
+): string => {
   const time = asText(wall);
   try {
     const offsets = getWallTimeOffsets(wall, timezone);
-    return offsets.length > 1 ? time : `${time}${formatUtcOffset(offsets[0])}`;
+    return offsets.length > 1 && !isLongBucket
+      ? time
+      : `${time}${formatUtcOffset(offsets[0])}`;
   } catch {
     // The browser does not know the time zone, or the date is out of its range.
     return time;
@@ -69,9 +76,12 @@ export const localTimeWithOffset = (wall: number, timezone: string): string => {
 /** The rows of the current view, with the times of the dataset as text. */
 export const withUtcOffsets = <T extends Record<string, unknown>>(
   rows: T[],
-  columnTimezones?: Record<string, string>,
+  result?: Pick<
+    ChartDataResponseResult,
+    'column_timezones' | 'long_bucket_columns'
+  >,
 ): T[] => {
-  const zones = Object.entries(columnTimezones ?? {});
+  const zones = Object.entries(result?.column_timezones ?? {});
   if (!zones.length) return rows;
   return rows.map(row => {
     const times = zones.flatMap(([column, timezone]) => {
@@ -80,7 +90,16 @@ export const withUtcOffsets = <T extends Record<string, unknown>>(
       const isEmpty = value instanceof DateWithFormatter && value.input == null;
       const wall = value instanceof Date ? value.getTime() : value;
       return !isEmpty && typeof wall === 'number' && Number.isFinite(wall)
-        ? [[column, localTimeWithOffset(wall, timezone)]]
+        ? [
+            [
+              column,
+              localTimeWithOffset(
+                wall,
+                timezone,
+                result?.long_bucket_columns?.includes(column),
+              ),
+            ],
+          ]
         : [];
     });
     return { ...row, ...Object.fromEntries(times) };
@@ -98,7 +117,7 @@ export const withInstantsAsText = (result: QueryData): QueryData['data'] => {
       columns.flatMap(column => {
         const value = row[column];
         const timezone = timezones?.[column];
-        return timezone && typeof value === 'number'
+        return timezone && typeof value === 'number' && Number.isFinite(value)
           ? [[column, instantWithOffset(value, timezone)]]
           : [];
       }),
