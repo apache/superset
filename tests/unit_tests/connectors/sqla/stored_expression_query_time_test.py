@@ -40,6 +40,7 @@ from sqlglot import exp
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.exceptions import QueryObjectValidationError
+from superset.extensions import feature_flag_manager
 from superset.models.core import Database
 from superset.models.helpers import SqlExpressionType
 from superset.sql.parse import SQLScript
@@ -263,3 +264,205 @@ def test_predicate_subquery_is_still_refused_when_the_flag_is_off(
         orders.values_for_column("amount")
 
     assert not [sql for sql in statements if "ruled_sales" in sql]
+
+
+def _use_rule(mocker: Any, clause: str | None) -> None:
+    """Give ``ruled_sales`` the rule ``clause``, or no rule at all."""
+    rules = [MagicMock(clause=clause, group_key=None)] if clause else []
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        side_effect=lambda dataset: rules if dataset.id == 1 else [],
+    )
+
+
+def _values_cache_key(orders: SqlaTable) -> str:
+    from superset.datasource.api import _column_values_cache_key
+
+    return _column_values_cache_key(orders, {"col": "amount"})
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_values_cache_key_tracks_predicate_rules(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+
+    def key(clause: str | None) -> str:
+        _use_rule(mocker, clause)
+        return _values_cache_key(orders)
+
+    keys = [key("warehouse_id = 23"), key("warehouse_id = 40"), key(None)]
+    assert len(set(keys)) == 3
+    assert key("warehouse_id = 23") == keys[0]
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_values_cache_key_tracks_rules_of_nested_predicate_tables(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = (
+        "amount IN (SELECT amount FROM (SELECT amount FROM ruled_sales) AS inner_sales)"
+    )
+
+    _use_rule(mocker, "warehouse_id = 23")
+    first = _values_cache_key(orders)
+    _use_rule(mocker, "warehouse_id = 40")
+
+    assert _values_cache_key(orders) != first
+
+
+def _use_flags(mocker: Any, **flags: bool) -> None:
+    mocker.patch.object(feature_flag_manager, "get_feature_flags", return_value=flags)
+
+
+@pytest.mark.parametrize(
+    "templating, predicate",
+    [
+        # a macro, whose SQL is only known once it runs
+        (True, "amount = (SELECT MAX(amount) FROM {{ current_username() }})"),
+        # a macro and no sub-query
+        (True, "amount = {{ current_user_id() }}"),
+        # not parseable as an expression
+        (False, "amount = (SELECT MAX(amount) FROM"),
+    ],
+)
+def test_values_cache_key_is_per_viewer_for_an_unreadable_predicate(
+    orders_dataset: tuple[SqlaTable, list[str]],
+    mocker: Any,
+    templating: bool,
+    predicate: str,
+) -> None:
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = predicate
+    _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=templating)
+    viewer = mocker.patch("superset.utils.rls.get_user_id", return_value=1)
+
+    first = _values_cache_key(orders)
+    assert _values_cache_key(orders) == first
+    viewer.return_value = 2
+
+    assert _values_cache_key(orders) != first
+
+
+def test_values_cache_key_reads_the_predicate_the_value_query_renders(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """The value query renders the predicate without the dataset's template
+    parameters, and so does the key."""
+    orders, statements = orders_dataset
+    orders.template_params = '{"source": "orders"}'
+    orders.fetch_values_predicate = (
+        "amount = (SELECT MAX(amount) FROM "
+        "{% if source is defined %}{{ source }}{% else %}ruled_sales{% endif %})"
+    )
+    _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
+
+    _use_rule(mocker, "warehouse_id = 23")
+    first = _values_cache_key(orders)
+    assert orders.values_for_column("amount") == [10]
+    assert _reads_of_ruled_sales_are_all_filtered(statements[-1]), statements[-1]
+    _use_rule(mocker, "warehouse_id = 40")
+
+    assert _values_cache_key(orders) != first
+
+
+@pytest.mark.parametrize(
+    "flag, predicate",
+    [
+        (True, None),
+        (True, ""),
+        (True, "amount   >=  10"),
+        (False, PREDICATE),
+    ],
+)
+def test_values_cache_key_is_unchanged_without_a_predicate_subquery(
+    orders_dataset: tuple[SqlaTable, list[str]],
+    mocker: Any,
+    flag: bool,
+    predicate: str | None,
+) -> None:
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = predicate
+    _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=flag)
+    hashed = mocker.patch("superset.datasource.api.hash_from_dict", return_value="hash")
+
+    collector = mocker.spy(SqlaTable, "_get_query_rls_cache_keys")
+
+    assert _values_cache_key(orders) == "col_values:hash"
+    # a dataset without a predicate skips the collection
+    assert collector.call_count == (1 if predicate else 0)
+    assert "predicate_rls" not in hashed.call_args.args[0]
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_column_values_endpoint_caches_per_predicate_rule(
+    orders_dataset: tuple[SqlaTable, list[str]],
+    client: Any,
+    full_api_access: None,
+    mocker: Any,
+    session: Session,
+) -> None:
+    from flask_caching.backends import SimpleCache
+
+    orders, statements = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+    # ``changed_on`` is part of the key, so save the predicate before the requests
+    session.flush()
+    mocker.patch("superset.datasource.api.cache_manager", data_cache=SimpleCache())
+    url = f"/api/v1/datasource/table/{orders.id}/column/amount/values/"
+
+    def values(clause: str) -> list[int]:
+        _use_rule(mocker, clause)
+        response = client.get(url)
+        assert response.status_code == 200, response.json
+        return response.json["result"]
+
+    assert values("warehouse_id = 23") == [10]
+    assert values("warehouse_id = 40") == [1000]
+    queries = len(statements)
+    # the same rule again reads the entry stored for it
+    assert values("warehouse_id = 23") == [10]
+    assert len(statements) == queries
+
+
+RULE_KEY = '["rls", null, "main", "ruled_sales", "(warehouse_id = 23)"]'
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_expression_rules_are_collected_when_the_time_column_is_unknown(
+    orders_dataset: tuple[SqlaTable, list[str]],
+) -> None:
+    orders, _ = orders_dataset
+
+    keys = orders._get_query_rls_cache_keys(
+        {"granularity": "not_a_time_column", "extras": {"where": PREDICATE}}
+    )
+
+    assert keys == [RULE_KEY]
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_expression_rules_are_collected_for_a_series_limit_prequery(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    orders, _ = orders_dataset
+    # an engine without joins finds the top series with a query of its own
+    mocker.patch.object(orders.db_engine_spec, "allows_joins", False)
+    collector = mocker.spy(SqlaTable, "_get_query_rls_cache_keys")
+
+    keys = orders._get_query_rls_cache_keys(
+        {
+            "metrics": [],
+            "groupby": ["amount"],
+            "series_limit": 5,
+            "extras": {"where": PREDICATE},
+        }
+    )
+
+    assert keys == [RULE_KEY]
+    assert collector.call_count == 2
+    prequery = collector.call_args_list[1].args[1]
+    assert prequery["row_limit"] == 5
+    assert prequery["extras"] == {"where": PREDICATE}

@@ -5374,6 +5374,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         default_schema: str | None = None,
         resolve_catalog: Callable[[], str | None] | None = None,
         resolve_schema: Callable[[], RLSSchema] | None = None,
+        template_processor: BaseTemplateProcessor | None = None,
     ) -> list[str]:
         """Collect expression-only RLS rules without building or executing SQL.
 
@@ -5381,6 +5382,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         datasource SQL's resolved schema, or resolve it once for physical datasets.
         Do not exclude the dataset's own id: an independent expression subquery is
         not constrained by the outer query's RLS.
+
+        Expressions render with the chart query's template context, unless the
+        caller passes the ``template_processor`` its own query renders them with.
         """
         from superset.utils.rls import (
             _get_cache_identity,
@@ -5395,9 +5399,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if granularity is not None and granularity not in self.dttm_cols:
             granularity = self.main_dttm_col
         removed_filters: list[str] = []
-        template_processor = self._get_cache_key_template_processor(
-            query_obj, removed_filters
-        )
+        if template_processor is None:
+            template_processor = self._get_cache_key_template_processor(
+                query_obj, removed_filters
+            )
         predicates: set[str] = set()
         opaque_templates: list[str] = []
         prequery_objs: list[QueryObjectDict] = []
