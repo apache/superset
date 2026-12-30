@@ -40,9 +40,11 @@ one envelope, ``result_status``, to every JSON tool result and to the result
 ``status`` is ``failure`` for a raised or returned error, ``partial`` when rows
 are known to be cut or the engine reported a filter rejected or unresolved,
 ``empty`` for a successful query with no rows, and ``success`` otherwise.
-``completeness`` and ``filters`` are only present for data tools. ``unknown``
-completeness and ``unverified`` filters do not change ``status``; they are
-reported as such, never as complete or verified, and a reporting client should
+Data tools include ``completeness`` with row counts and limits, and ``filters``.
+Truncated non-data results include only ``status`` and ``reasons`` in
+``completeness``, without ``filters``. ``unknown`` completeness and ``unverified``
+filters do not change ``status``; they are reported as such, never as complete
+or verified, and a reporting client should
 warn on them. ``error_code`` is a stable code; ``error_type`` values differ per
 tool and can change. Version 1 has no transient/unavailable code and does not
 indicate retryability.

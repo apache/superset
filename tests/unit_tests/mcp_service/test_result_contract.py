@@ -965,6 +965,33 @@ def test_documented_filter_shapes_match_contract() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "tool", ["get_dataset_info", "get_chart_info", "get_dashboard_info"]
+)
+def test_documented_truncated_info_shape_matches_contract(tool: str) -> None:
+    """Non-data truncation examples must match the reduced completeness shape."""
+    import re
+    from pathlib import Path
+
+    docs = (
+        Path(__file__).parents[3] / "docs/admin_docs/configuration/mcp-server.mdx"
+    ).read_text()
+    section = docs.split("### Result status contract", 1)[1].split(
+        "### Error Sanitization", 1
+    )[0]
+    examples = [
+        json.loads(block)
+        for block in re.findall(r"```json\n(.*?)\n```", section, re.DOTALL)
+    ]
+    envelope = _status({"_response_truncated": True}, tool=tool)
+    assert {"result_status": envelope} in examples
+    assert "row_count" not in envelope["completeness"]
+    assert "row_limit" not in envelope["completeness"]
+    assert "filters" not in envelope
+    assert client_action(envelope, strict=True) == ("block", ["response_size_limit"])
+    assert "`completeness` and `filters` are present for data tools only" not in section
+
+
 def test_result_contract_is_documented_as_experimental() -> None:
     """Warn adopters that the opt-in contract is not a stable client API."""
     from pathlib import Path

@@ -1764,9 +1764,25 @@ existing payload byte budget, not the size of the whole MCP transport message
 tools and the minimal-confirmation exception for completed writes retain their
 existing size-guard behavior.
 
-`completeness` and `filters` are present for data tools only. The three filter
-lists are present only when the tool reports filter outcomes (including ignored
-`extra_form_data` keys); otherwise `filters` has just a `status`, plus a
+Data tools include `completeness` with `row_count` and `row_limit`, and a
+`filters` object. Non-data tools normally omit both objects. When a non-data
+result is marked `_response_truncated`, for example from `get_dataset_info`,
+its envelope includes `completeness` with only `status` and `reasons`: there
+are no row counts or limits to report, and `filters` is absent.
+
+```json
+{
+  "result_status": {
+    "contract_version": "1",
+    "status": "partial",
+    "error_code": null,
+    "completeness": {"status": "truncated", "reasons": ["response_size_limit"]}
+  }
+}
+```
+
+The three filter lists are present only when the tool reports filter outcomes
+(including ignored `extra_form_data` keys); otherwise `filters` has just a `status`, plus a
 `reason` when it is `unverified`. Clients should read optional lists with a
 default, for example `filters.get("rejected", [])`. With no requested filters:
 
