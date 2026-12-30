@@ -189,6 +189,47 @@ test('calls onExtraEditorChange when metadata_params json editor changes', async
   });
 });
 
+const renderBigQueryOAuth2Checkbox = (value: unknown) => {
+  const db = {
+    ...defaultDb,
+    backend: 'bigquery',
+    impersonate_user: true,
+    extra: JSON.stringify({ use_bigquery_oauth2: value }),
+  };
+  renderComponent(db);
+  fireEvent.click(screen.getByText(t('Security')));
+  return screen.getByLabelText(t('Use BigQuery OAuth2'));
+};
+
+test('edits the saved BigQuery OAuth2 setting in Extra', () => {
+  const checkbox = renderBigQueryOAuth2Checkbox(true);
+  expect(checkbox).toBeChecked();
+  fireEvent.click(checkbox);
+  expect(onExtraInputChange).toHaveBeenCalledWith(
+    expect.objectContaining({
+      target: expect.objectContaining({
+        name: 'use_bigquery_oauth2',
+        checked: false,
+      }),
+    }),
+  );
+});
+
+test.each(['true', 'false', 1])(
+  'leaves BigQuery OAuth2 unchecked for a saved non-boolean value of %p',
+  value => {
+    expect(renderBigQueryOAuth2Checkbox(value)).not.toBeChecked();
+  },
+);
+
+test('hides BigQuery OAuth2 for other engines', () => {
+  renderComponent();
+  fireEvent.click(screen.getByText(t('Security')));
+  expect(
+    screen.queryByLabelText(t('Use BigQuery OAuth2')),
+  ).not.toBeInTheDocument();
+});
+
 test('calls onTextChange when server certificate textarea is changed', () => {
   jest.clearAllMocks();
   renderComponent();

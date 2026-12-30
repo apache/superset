@@ -162,6 +162,7 @@ def test_contribution_totals_round_trip_preserves_cache_key(
     datasource.database.embedded_fallback_applies.return_value = False
     datasource.database.embedded_guest_missing_oauth2_client.return_value = False
     datasource.database.impersonate_user = False
+    datasource.database.db_engine_spec.requires_per_user_caching.return_value = False
     datasource.database.db_engine_spec.get_impersonation_key.return_value = None
     datasource.database.db_engine_spec.has_fetch_memory_cap.return_value = (
         fetch_memory_cap is not None

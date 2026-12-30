@@ -379,6 +379,7 @@ export const forceSSLField = ({
 );
 
 export const projectIdfield = ({
+  required,
   changeMethods,
   getValidation,
   validationErrors,
@@ -389,7 +390,7 @@ export const projectIdfield = ({
     <ValidatedInput
       id="project_id"
       name="project_id"
-      required
+      required={required}
       isValidating={isValidating}
       value={db?.parameters?.project_id}
       validationMethods={{ onBlur: getValidation }}

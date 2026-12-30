@@ -25,7 +25,11 @@ import {
   useCallback,
 } from 'react';
 import { t } from '@apache-superset/core/translation';
-import { SupersetClient, SupersetError } from '@superset-ui/core';
+import {
+  ErrorTypeEnum,
+  SupersetClient,
+  SupersetError,
+} from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import rison from 'rison';
 import RefreshLabel from '@superset-ui/core/components/RefreshLabel';
@@ -636,9 +640,34 @@ export function DatabaseSelector({
   }
 
   function renderError() {
-    return errorPayload ? (
+    if (!errorPayload) return null;
+
+    const error = (
       <ErrorMessageWithStackTrace error={errorPayload} source="crud" />
-    ) : null;
+    );
+    if (
+      !sqlLabMode ||
+      currentDb?.backend !== 'bigquery' ||
+      errorPayload.error_type !== ErrorTypeEnum.OAUTH2_REDIRECT
+    ) {
+      return error;
+    }
+
+    // Keep the authorization link and dismiss button from opening the
+    // surrounding SQL Lab connection picker and fetching schemas again.
+    return (
+      <div
+        role="presentation"
+        onClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.stopPropagation();
+          }
+        }}
+      >
+        {error}
+      </div>
+    );
   }
 
   return (

@@ -1460,6 +1460,9 @@ msgstr ""
 msgid "A set of parameters that become available in the query using Jinja templating syntax"
 msgstr ""
 
+msgid "A single index label requires a single-level index."
+msgstr ""
+
 #, python-format
 msgid "A soft-deleted dataset (uuid %(uuid)s) already references this table. Restore it via POST /api/v1/dataset/%(uuid)s/restore before creating a new dataset over this table, or use a different table name."
 msgstr ""
@@ -1982,6 +1985,9 @@ msgstr ""
 msgid "After"
 msgstr ""
 
+msgid "After authorizing, check whether the upload finished before trying again."
+msgstr ""
+
 msgid "After making the changes, copy the query and paste in the virtual dataset SQL snippet settings."
 msgstr ""
 
@@ -2256,6 +2262,9 @@ msgid "Also known as a box and whisker plot, this visualization compares the dis
 msgstr ""
 
 msgid "Also overwrite all assets (charts, datasets, databases and annotation layers). Dataset columns, metrics and annotations missing from the file are deleted."
+msgstr ""
+
+msgid "Also select Use BigQuery OAuth2 to run queries with each user’s own Google account."
 msgstr ""
 
 msgid "Altered"
@@ -4145,6 +4154,9 @@ msgstr ""
 msgid "Choose a new password"
 msgstr ""
 
+msgid "Choose a non-empty index label distinct from the data columns."
+msgstr ""
+
 msgid "Choose a number format"
 msgstr ""
 
@@ -5118,6 +5130,9 @@ msgstr ""
 
 #, python-format
 msgid "Could not connect to database: \"%(database)s\""
+msgstr ""
+
+msgid "Could not convert the uploaded data to the BigQuery table schema. Check the column types."
 msgstr ""
 
 msgid "Could not enrich the controls for this widget; showing the default form. See the server logs for details."
@@ -8539,6 +8554,9 @@ msgstr ""
 msgid "For further instructions, consult the"
 msgstr ""
 
+msgid "For per-user OAuth2, use the SQLAlchemy URI form below and enable both impersonation and BigQuery OAuth2 under Advanced → Security."
+msgstr ""
+
 msgid "For regular filters, these are the subjects (users, roles, groups) this filter will be applied to. For base filters, these are the subjects that the filter DOES NOT apply to, e.g. Admin if admin should see all data."
 msgstr ""
 
@@ -9139,6 +9157,9 @@ msgid "Image (PNG) embedded in email"
 msgstr ""
 
 msgid "Image download failed, please refresh and try again."
+msgstr ""
+
+msgid "Impersonate logged in user"
 msgstr ""
 
 msgid "Impersonate logged in user (Presto, Trino, Drill, Hive, Databricks, Snowflake and Google Sheets)"
@@ -13593,6 +13614,9 @@ msgstr ""
 msgid "Requires an OAuth2 client ID and secret, and “Impersonate logged in user” (Advanced → Security)."
 msgstr ""
 
+msgid "Requires impersonation and a configured OAuth2 client. Each user authorizes Superset separately."
+msgstr ""
+
 msgid "Resample"
 msgstr ""
 
@@ -15168,6 +15192,9 @@ msgid "Set up an email report"
 msgstr ""
 
 msgid "Set up basic details, such as name and description."
+msgstr ""
+
+msgid "Set use_bigquery_oauth2 to true or false without quotes."
 msgstr ""
 
 msgid "Sets the default temporal column for this dataset. Automatically selected as the time column when building charts that require a time dimension and used in dashboard level time filters."
@@ -19673,6 +19700,9 @@ msgid "Use :value for the filter bound."
 msgstr ""
 
 msgid "Use Area Proportions"
+msgstr ""
+
+msgid "Use BigQuery OAuth2"
 msgstr ""
 
 msgid "Use Handlebars syntax to create custom tooltips. Available variables are based on your tooltip contents selection above."

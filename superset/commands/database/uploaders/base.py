@@ -38,6 +38,7 @@ from superset.commands.database.exceptions import (
 )
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.database import DatabaseDAO
+from superset.exceptions import OAuth2RedirectError
 from superset.models.core import Database
 from superset.sql.parse import Table
 from superset.utils.backports import StrEnum
@@ -137,6 +138,9 @@ class BaseDataReader:
                 )
             ) from ex
         except Exception as ex:
+            # Keep the authorization URL and tab ID for the upload dialog.
+            if isinstance(ex, OAuth2RedirectError) and database.backend == "bigquery":
+                raise
             message = ex.message if hasattr(ex, "message") and ex.message else str(ex)
             raise DatabaseUploadFailed(message=message, exception=ex) from ex
 
@@ -324,7 +328,9 @@ class UploadCommand(BaseCommand):
         existing dataset over the same table (see #36305)."""
         try:
             return database.get_default_schema(database.get_default_catalog())
-        except Exception:  # pylint: disable=broad-except
+        except Exception as ex:  # pylint: disable=broad-except
+            if isinstance(ex, OAuth2RedirectError) and database.backend == "bigquery":
+                raise
             # Resolution opens an inspector connection; a failure here must
             # degrade to the no-schema behavior rather than fail the upload.
             logger.warning(
