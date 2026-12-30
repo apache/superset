@@ -17,7 +17,10 @@
  * under the License.
  */
 
-import { DateWithFormatter } from '@superset-ui/core';
+import {
+  type ChartDataResponseResult,
+  DateWithFormatter,
+} from '@superset-ui/core';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -56,8 +59,13 @@ const formatOffset = (offset: number): string => {
  * offset, in the format of the server's exports: `2026-12-04 14:31:00-05:00`.
  *
  * A time in the hour that clocks repeat gets no offset, because it could be either.
+ * A bucket longer than an hour starts at the first of the two.
  */
-export const localTimeWithOffset = (wall: number, timezone: string): string => {
+export const localTimeWithOffset = (
+  wall: number,
+  timezone: string,
+  isLongBucket = false,
+): string => {
   const [text, fraction] = new Date(wall)
     .toISOString()
     .replace('T', ' ')
@@ -71,7 +79,7 @@ export const localTimeWithOffset = (wall: number, timezone: string): string => {
     const [first, second] = [before, after].map(
       offset => offsetAt(wall - offset, timezone) === offset,
     );
-    if (first && second && before !== after) return time;
+    if (first && second && before !== after && !isLongBucket) return time;
     return `${time}${formatOffset(second && !first ? after : before)}`;
   } catch {
     // The browser does not know the time zone, or the date is out of its range.
@@ -82,9 +90,12 @@ export const localTimeWithOffset = (wall: number, timezone: string): string => {
 /** The rows of the current view, with the times of the dataset as text. */
 export const withUtcOffsets = <T extends Record<string, unknown>>(
   rows: T[],
-  columnTimezones?: Record<string, string>,
+  result?: Pick<
+    ChartDataResponseResult,
+    'column_timezones' | 'long_bucket_columns'
+  >,
 ): T[] => {
-  const zones = Object.entries(columnTimezones ?? {});
+  const zones = Object.entries(result?.column_timezones ?? {});
   if (!zones.length) return rows;
   return rows.map(row => {
     const times = zones.flatMap(([column, timezone]) => {
@@ -93,7 +104,16 @@ export const withUtcOffsets = <T extends Record<string, unknown>>(
       const isEmpty = value instanceof DateWithFormatter && value.input == null;
       const wall = value instanceof Date ? value.getTime() : value;
       return !isEmpty && typeof wall === 'number' && Number.isFinite(wall)
-        ? [[column, localTimeWithOffset(wall, timezone)]]
+        ? [
+            [
+              column,
+              localTimeWithOffset(
+                wall,
+                timezone,
+                result?.long_bucket_columns?.includes(column),
+              ),
+            ],
+          ]
         : [];
     });
     return { ...row, ...Object.fromEntries(times) };

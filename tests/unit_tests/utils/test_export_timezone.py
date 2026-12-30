@@ -88,12 +88,16 @@ def _stream(
     row: tuple[Any, ...],
     local_labels: frozenset[str] = frozenset(),
     granularity: str | None = None,
+    columns: list[Any] | None = None,
 ) -> list[str]:
-    """One data row, as the streaming export writes it."""
+    """One data row, as the streaming export writes it. ``columns`` are selected."""
+    columns = header if columns is None else columns
     datasource.get_query_str_extended.return_value = SimpleNamespace(
-        full_sql="SELECT 1", sql_shifted_temporal_labels=local_labels
+        full_sql="SELECT 1",
+        sql_shifted_temporal_labels=local_labels,
+        labels_expected=columns,
     )
-    query = MagicMock(granularity=granularity)
+    query = MagicMock(granularity=granularity, columns=columns)
     command = StreamingCSVExportCommand(
         SimpleNamespace(datasource=datasource, queries=[query])  # type: ignore[arg-type]
     )
@@ -117,6 +121,10 @@ def _stream(
         ("2024-01-01", "%Y-%m-%d", MIDNIGHT_IN_KOLKATA),
         ("2024-01-01", None, "2024-01-01"),
         ("not a date", "%Y-%m-%d", "not a date"),
+        # Text that goes on after the format, as a chart reads it.
+        ("2024-01-01 00:00:00.000", "%Y-%m-%d %H:%M:%S", MIDNIGHT_IN_KOLKATA),
+        # A bucket of an epoch column.
+        (MIDNIGHT_UTC, "epoch_ms", MIDNIGHT_IN_KOLKATA),
         (dt.date(2024, 1, 1), None, dt.date(2024, 1, 1)),
         (1704067200, None, 1704067200),
         (1704067200, "epoch_s", MIDNIGHT_IN_KOLKATA),
@@ -154,6 +162,17 @@ def test_a_date_with_no_local_time_does_not_stop_the_export() -> None:
 def test_streamed_raw_values_are_converted() -> None:
     row = _stream(_datasource(), ["ts", "n"], (MIDNIGHT_UTC, 7))
     assert row == ["2024-01-01 05:30:00+05:30", "7"]
+
+
+def test_a_column_that_the_engine_renames_is_converted() -> None:
+    """Drill adds a suffix to every label."""
+    row = _stream(_datasource(), ["ts__ab12c"], (MIDNIGHT_UTC,), columns=["ts"])
+    assert row == [MIDNIGHT_IN_KOLKATA]
+
+
+def test_a_metric_with_the_name_of_a_column_is_not_converted() -> None:
+    row = _stream(_datasource(), ["ts"], (MIDNIGHT_UTC,), columns=["n"])
+    assert row == [str(MIDNIGHT_UTC)]
 
 
 def test_streamed_buckets_are_not_converted_a_second_time() -> None:

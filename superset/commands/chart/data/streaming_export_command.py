@@ -22,6 +22,7 @@ import io
 from typing import Any, TYPE_CHECKING
 
 from superset.commands.streaming_export.base import BaseStreamingCSVExportCommand
+from superset.common.query_actions import selected_column_names
 from superset.models.helpers import ExploreMixin
 from superset.utils.csv import build_export_timezone_plan, ExportTimezonePlan
 
@@ -55,6 +56,7 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
         self._query_context = query_context
         self._timezone_plan: ExportTimezonePlan | None = None
         self._columns: list[str] = []
+        self._labels: list[str] = []
 
     def validate(self) -> None:
         """Validate permissions and query context."""
@@ -79,7 +81,9 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
                 query_obj.granularity,
                 local_labels=query.sql_shifted_temporal_labels,
                 time_grain=(query_obj.extras or {}).get("time_grain_sqla"),
+                selected=selected_column_names(query_obj),
             )
+            self._labels = query.labels_expected
         else:
             sql_query = datasource.get_query_str(query_obj.to_dict())
         database = getattr(datasource, "database", None)
@@ -92,7 +96,9 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
         self, columns: list[str], csv_writer: Any, buffer: io.StringIO
     ) -> tuple[str, int]:
         """Write the header, keeping the labels to convert each row by."""
-        self._columns = columns
+        # Some engines, such as Drill, return other names than those of the query.
+        matches = len(self._labels) == len(columns)
+        self._columns = self._labels if matches else columns
         return super()._write_csv_header(columns, csv_writer, buffer)
 
     def _format_row_values(

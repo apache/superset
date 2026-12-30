@@ -141,6 +141,21 @@ def test_chart_data_names_the_zone_of_each_time_column(
     assert payload["data"]["ts"].tolist() == [pd.Timestamp("2026-02-26 19:00")]
 
 
+@pytest.mark.usefixtures("_flag")
+@pytest.mark.parametrize(
+    ("grain", "expected"), [("P1D", ["ts"]), ("PT1H", None), (None, None)]
+)
+def test_chart_data_names_the_buckets_longer_than_an_hour(
+    grain: str | None, expected: list[str] | None
+) -> None:
+    """Their start is the first of the two times that a clock repeats."""
+    table = _table(NEW_YORK)
+    df, query = _rows(table)
+    query.granularity, query.extras = "ts", {"time_grain_sqla": grain}
+    payload = _payload(table, df, query, ChartDataResultFormat.JSON)
+    assert payload.get("long_bucket_columns") == expected
+
+
 @pytest.mark.parametrize(
     "_flag,zone", [(False, NEW_YORK), (True, None)], indirect=["_flag"]
 )
