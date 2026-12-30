@@ -589,16 +589,19 @@ class Query(
         if col_in_metadata := self.get_column(sql_expression):
             is_dttm = col_in_metadata.is_temporal
             pdf = col_in_metadata.python_date_format
-            # A TIME result column reports a STRING generic type, but engines
-            # such as PostgreSQL reject LIKE/ILIKE on it without a string cast.
-            # Carrying the TIME type on the expression lets the filter loop
-            # apply that cast; other types keep an untyped column.
+            # A TIME or INTERVAL result column reports a STRING generic type,
+            # but engines such as PostgreSQL and DuckDB reject LIKE/ILIKE on
+            # it without a string cast. Carrying that type on the expression
+            # lets the filter loop apply the cast; other types keep an
+            # untyped column.
             spec = (
                 self.db_engine_spec.get_column_spec(col_in_metadata.type)
                 if col_in_metadata.type
                 else None
             )
-            if spec and isinstance(spec.sqla_type, sqla.types.Time):
+            if spec and isinstance(
+                spec.sqla_type, (sqla.types.Time, sqla.types.Interval)
+            ):
                 sqla_type = spec.sqla_type
 
         expression = self._process_sql_expression(

@@ -4059,7 +4059,11 @@ class TableChartConfig(BaseChartConfig):
         description="Columns to sort by. Each entry is either a column-name "
         "string (defaults to descending) or a SortByConfig object with "
         "explicit `ascending`. Descending matches the sort-by-metric "
-        "top-N pattern most common for tables.",
+        "top-N pattern most common for tables. Raw tables accept several "
+        "columns. A table with metrics accepts exactly one metric: name it by "
+        "its label, or set saved_metric=true to rank by a dataset saved metric's "
+        "own name, displayed or not. Without sort_by it ranks by the first metric, "
+        "descending.",
         validation_alias=AliasChoices("sort_by", "order_by_cols", "order_by"),
     )
     row_limit: int = Field(1000, description="Max rows returned", ge=1, le=50000)
@@ -4134,6 +4138,108 @@ class TableChartConfig(BaseChartConfig):
             )
 
         return self
+
+    @model_validator(mode="after")
+    def validate_aggregate_sort(self) -> "TableChartConfig":
+        """Reject sorts an aggregate table would silently ignore."""
+        self.resolve_aggregate_sort()
+        return self
+
+    def resolve_aggregate_sort(self) -> tuple[ColumnRef, bool] | None:
+        """Return the ``(metric, ascending)`` an aggregate table ranks by.
+
+        Aggregate tables order their query by one metric only, so any other
+        ``sort_by`` raises. Returns ``None`` for raw tables and without a sort.
+        """
+        metrics = [col for col in self.columns if col.is_metric]
+        if self.query_mode == "raw" or not metrics or not self.sort_by:
+            return None
+        available = ", ".join(repr(_metric_display_label(col)) for col in metrics)
+        if len(self.sort_by) > 1:
+            raise _table_sort_error(
+                "sort_by supports only one metric when the table has metrics. "
+                f"Keep one of: {available}."
+            )
+        entry = self.sort_by[0]
+        sort = entry if isinstance(entry, SortByConfig) else SortByConfig(column=entry)
+        if sort.saved_metric:
+            # The name is the metric's own, never a label: a label may repeat the
+            # name of another saved metric, which this model cannot look up.
+            if any(
+                _metric_display_label(col) == sort.column
+                for col in metrics
+                if not col.saved_metric
+            ):
+                raise _table_sort_error(
+                    f"sort_by saved metric '{sort.column}' has the same name as the "
+                    "label of a different metric in this table. Change that label."
+                )
+            return ColumnRef(name=sort.column, saved_metric=True), sort.ascending
+        dimensions = [col for col in self.columns if not col.is_metric]
+        metric = _match_table_sort_metric(sort.column, metrics, dimensions)
+        if metric is None:
+            raise _table_sort_error(
+                f"sort_by '{sort.column}' is not a metric of this table. "
+                f"Sort by one of: {available}, or set saved_metric=true on the "
+                "sort entry to rank by a saved metric that is not displayed."
+            )
+        return metric, sort.ascending
+
+
+def _table_sort_error(detail: str) -> PydanticCustomError:
+    """Build a sort error whose type has client-safe text in ``_REASONS``."""
+    return PydanticCustomError("table_sort_metric", "{detail}", {"detail": detail})
+
+
+def _match_table_sort_metric(
+    target: str, metrics: list[ColumnRef], dimensions: list[ColumnRef]
+) -> ColumnRef | None:
+    """Find the metric a table sort names, preferring its displayed label."""
+    folded = target.casefold()
+    for matches in (
+        [col for col in metrics if _metric_display_label(col) == target],
+        [col for col in metrics if _metric_display_label(col).casefold() == folded],
+    ):
+        if len(matches) == 1:
+            return matches[0]
+    if any(
+        folded == (name or "").casefold()
+        for d in dimensions
+        for name in (d.name, d.label)
+    ):
+        raise _table_sort_error(
+            f"sort_by '{target}' is a dimension, but a table with metrics can only "
+            "be sorted by a metric. Sort by a metric, or use query_mode='raw' to "
+            "sort individual rows by any column."
+        )
+    matches = [
+        col
+        for col in metrics
+        if folded
+        in {
+            name.casefold()
+            for name in (
+                col.label,
+                col.name,
+                col.sql_expression,
+                *(
+                    (
+                        f"{col.aggregate}({col.name})",
+                        f"{normalize_metric_aggregate(col.aggregate)}({col.name})",
+                    )
+                    if col.aggregate
+                    else ()
+                ),
+            )
+            if name
+        }
+    ]
+    if len(matches) > 1:
+        labels = ", ".join(repr(_metric_display_label(col)) for col in matches)
+        raise _table_sort_error(
+            f"sort_by '{target}' matches several metrics. Use one label: {labels}."
+        )
+    return matches[0] if matches else None
 
 
 def _require_metric_role(col: ColumnRef, position: str) -> None:

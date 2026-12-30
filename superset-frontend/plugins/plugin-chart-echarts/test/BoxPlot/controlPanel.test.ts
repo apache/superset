@@ -43,7 +43,7 @@ type NamedControl = {
     renderTrigger?: boolean;
     validators?: ((
       value: unknown,
-      state?: { isViolin: boolean },
+      state?: { hasDensity: boolean },
     ) => string | false)[];
     visibility?: (props: ControlPanelsContainerProps) => boolean;
   };
@@ -79,7 +79,7 @@ const withStyle = (value?: string) =>
 
 const validate = (value: unknown) =>
   getControl('density_bandwidth')
-    .config.validators!.map(validator => validator(value, { isViolin: true }))
+    .config.validators!.map(validator => validator(value, { hasDensity: true }))
     .find(Boolean) ?? false;
 
 const getColumnsInitialValue = (datasource: Dataset) => {
@@ -182,7 +182,11 @@ test('the shared series limit metric stays restricted for other charts', () => {
 test('distribution style offers Box and Violin and defaults to Box', () => {
   const { config } = getControl('distribution_style');
   expect(config.default).toBe('box');
-  expect(config.options?.map(([value]) => value)).toEqual(['box', 'violin']);
+  expect(config.options?.map(([value]) => value)).toEqual([
+    'box',
+    'violin',
+    'ridgeline',
+  ]);
 });
 
 test('distribution style sits directly above the whisker options', () => {
@@ -204,6 +208,16 @@ test('violin-only controls appear when violin is selected', () => {
   ['density_bandwidth', 'show_inner_box'].forEach(name => {
     expect(getControl(name).config.visibility!(withStyle('violin'))).toBe(true);
   });
+});
+
+test('ridgeline shows curve smoothness and overlap but not the inner box', () => {
+  const visible = (name: string, style?: string) =>
+    getControl(name).config.visibility!(withStyle(style));
+  expect(visible('density_bandwidth', 'ridgeline')).toBe(true);
+  expect(visible('ridgeline_overlap', 'ridgeline')).toBe(true);
+  expect(visible('show_inner_box', 'ridgeline')).toBe(false);
+  expect(visible('ridgeline_overlap', 'violin')).toBe(false);
+  expect(visible('ridgeline_overlap')).toBe(false);
 });
 
 test('curve smoothness accepts its presets and typed decimals', () => {
@@ -251,6 +265,7 @@ test('violin settings sit directly below the whisker options', () => {
     'density_bandwidth',
     'show_inner_box',
   ]);
+  expect(names[whiskers + 3]).toBe('ridgeline_overlap');
 });
 
 test('distribution style and curve smoothness trigger a new query', () => {

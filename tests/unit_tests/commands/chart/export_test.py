@@ -19,6 +19,8 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 import yaml
@@ -574,3 +576,30 @@ def test_nested_dataset_export_keeps_access_filter_for_deleted_dataset(
 
     with pytest.raises(DatasetNotFoundError):
         list(ExportDatasetsCommand([dataset_id], include_deleted=True).run())
+
+
+def test_export_charts_run_loads_requested_charts_once(
+    mocker: MockerFixture,
+) -> None:
+    """Reuse the charts loaded for the files when writing related export data."""
+    charts = []
+    for chart_id in (1, 2, 3):
+        chart = MagicMock()
+        chart.id = chart_id
+        chart.uuid = uuid4()
+        chart.params = "{}"
+        chart.query_context = None
+        charts.append(chart)
+
+    find_by_ids = mocker.patch.object(
+        ExportChartsCommand.dao, "find_by_ids", return_value=charts
+    )
+    mocker.patch.object(ExportChartsCommand, "_export", return_value=iter(()))
+    mocker.patch(
+        "superset.commands.chart.export.feature_flag_manager.is_feature_enabled",
+        return_value=False,
+    )
+
+    list(ExportChartsCommand([1, 2, 3]).run())
+
+    find_by_ids.assert_called_once_with([1, 2, 3])

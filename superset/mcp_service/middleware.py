@@ -1765,7 +1765,7 @@ class ResponseSizeGuardMiddleware(Middleware):
             )
 
         # Re-wrap into ToolResult if we unwrapped one
-        if extracted is not None and isinstance(truncated, dict):
+        if extracted is not None:
             return self._rewrap_as_tool_result(truncated, response)
 
         return truncated
@@ -1823,6 +1823,11 @@ class ResponseSizeGuardMiddleware(Middleware):
                 self._report_truncated_lists(
                     tool_name, truncation_target, truncated, params
                 )
+            truncated_bytes = get_response_size_bytes(truncated)
+            if truncated_bytes <= self.max_bytes:
+                return truncated, notes
+            # Keep detailed notes in the audit log before cutting more data.
+            truncated["_truncation_notes"] = ["Partial result. Narrow the request."]
             truncated_bytes = get_response_size_bytes(truncated)
             if truncated_bytes <= self.max_bytes:
                 return truncated, notes
