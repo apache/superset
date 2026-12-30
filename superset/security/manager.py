@@ -4469,13 +4469,24 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         from superset import is_feature_enabled
 
-        if (
-            (
+        if self.is_guest_user():
+            # An embedded guest reaches a dashboard member datasource through
+            # its guest token, so honour the token's dataset scope here the
+            # same way the chart-data path does. Restrict to table members
+            # whose id the token's ``datasets`` allowlist permits; the
+            # allowlist lives in dataset-id space, so non-table members fail
+            # closed. Guests are kept to this branch rather than falling
+            # through to the broader dashboard-viewer path below.
+            return bool(
                 is_feature_enabled("EMBEDDED_SUPERSET")
-                and self.is_guest_user()
                 and self.has_guest_access(dashboard)
+                and dashboard.has_member_datasource(datasource)
+                and getattr(datasource, "type", None) == DatasourceType.TABLE
+                and self._guest_token_allows_dataset(getattr(datasource, "id", None))
             )
-            or self.has_promiscuous_dashboard_access(dashboard)
+
+        if self.has_promiscuous_dashboard_access(
+            dashboard
         ) and dashboard.has_member_datasource(datasource):
             return True
 
