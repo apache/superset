@@ -23,7 +23,7 @@ even when the query failed. Row truncation and filter enforcement are reported,
 if at all, in tool-specific fields.
 
 With ``MCP_RESULT_CONTRACT_ENABLED = True``, ``ResultContractMiddleware`` adds
-one envelope, ``result_status``, to every JSON tool result and to the result
+one envelope, ``result_status``, to classified JSON tool results and to the result
 ``_meta`` (key ``org.apache.superset/result_status``)::
 
     {
@@ -865,7 +865,7 @@ class ResultContractExceptionMiddleware(Middleware):
 
 
 class ResultContractMiddleware(Middleware):
-    """Add ``result_status`` to every tool result; flag failures as errors.
+    """Add ``result_status`` to classified tool results; flag failures as errors.
 
     Register it outermost so every output transform and error conversion
     reaches the same result boundary (see ``build_middleware_list``).
@@ -993,7 +993,7 @@ CLIENT_RULES: dict[str, Any] = {
 }
 
 RESULT_CONTRACT_INSTRUCTIONS = (
-    "Every JSON tool result carries result_status (contract version "
+    "Successfully classified JSON tool results carry result_status (contract version "
     f"{RESULT_CONTRACT_VERSION}; also in the result _meta key "
     f"{RESULT_STATUS_META_KEY}, and advertised as the experimental capability "
     f"{RESULT_CONTRACT_CAPABILITY}). Before using numbers from a result: status "
@@ -1001,7 +1001,9 @@ RESULT_CONTRACT_INSTRUCTIONS = (
     "reasons; completeness truncated or unknown, or filters unverified, means "
     "warn (do not use "
     "the numbers in strict reporting); empty means the query matched no rows, "
-    "so report no rows, never zero."
+    "so report no rows, never zero. If classification fails, the original result "
+    "is preserved without an envelope. For a missing or unknown-version envelope, "
+    "warn in reporting mode and block use of the numbers in strict reporting mode."
 )
 
 

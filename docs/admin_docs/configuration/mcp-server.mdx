@@ -1292,7 +1292,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_CANVAS_AGENT_PUBLISH` | `True` | Whether agents may publish canvases. `False` removes `commit_canvas_draft`, `convert_dashboard_to_canvas` and `restore_canvas_version`, so drafts are published from the canvas page. |
 | `MCP_DISABLED_TOOLS` | `set()`       | Set of tool names to remove from the MCP server at startup. Disabled tools are never advertised to AI clients during tool discovery. Useful when a custom extension tool should replace a built-in Superset tool. See [Disabling built-in tools](#disabling-built-in-tools). |
 | `MCP_STRUCTURED_OUTPUT_ENABLED` | `False` | Advertise native tool `outputSchema` metadata and return matching `structuredContent`. The text-only default supports clients and transport bridges that cannot encode structured results. Enable only after validating every MCP client and bridge used by the deployment. |
-| `MCP_RESULT_CONTRACT_ENABLED` | `False` | Add a `result_status` envelope (status, stable error code, completeness, filter enforcement) to every JSON tool result, flag failures with `isError`, and advertise the contract at initialize. See [Result status contract](#result-status-contract). |
+| `MCP_RESULT_CONTRACT_ENABLED` | `False` | Add a `result_status` envelope (status, stable error code, completeness, filter enforcement) to classified JSON tool results, flag failures with `isError`, and advertise the contract at initialize. See [Result status contract](#result-status-contract). |
 | `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `generate_chart` and `get_chart_type_schema`, which returns a `DISABLED_CHART_TYPE` error for them. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_CHART_PLUGIN_ENABLED_FUNC` | `None`        | Callable `(chart_type: str) -> bool` evaluated per registry lookup for dynamic enable/disable decisions. Takes precedence over `MCP_DISABLED_CHART_PLUGINS` when set. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_HELLO_PAGE` | `None` | Dict of overrides for the page the MCP endpoint shows to browsers that open it directly. Keys are merged over the defaults (`title`, `server_key`, `app_name` and, when `APP_ICON` resolves to a URL, `logo_url`, all derived from `APP_NAME`/`APP_ICON`); other keys such as `show_transport` and `clients` are passed through to the page. A non-dict value is ignored with a warning. Example: `MCP_HELLO_PAGE = {"title": "Acme MCP Server"}`. |
@@ -1679,7 +1679,7 @@ Every MCP request passes through a middleware stack before reaching the tool fun
 
 | Middleware                          | Purpose                                                                                | Default                                               |
 | ----------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `ResultContractMiddleware`          | Adds `result_status` to every result and flags failures (outermost)                    | Disabled (enable via `MCP_RESULT_CONTRACT_ENABLED`)   |
+| `ResultContractMiddleware`          | Adds `result_status` to classified results and flags failures (outermost)                    | Disabled (enable via `MCP_RESULT_CONTRACT_ENABLED`)   |
 | `ToolResultCompatibilityMiddleware` | Gates structured results and sanitizes errors that escape the inner error handler      | Enabled                                               |
 | `LoggingMiddleware`                 | Logs each tool call with user, parameters, and duration                                | Enabled                                               |
 | `GlobalErrorHandlerMiddleware`      | Catches unhandled exceptions and sanitizes sensitive data before it reaches the client | Enabled                                               |
@@ -1741,8 +1741,8 @@ version, fields, and client rules may change before stabilization.
 A reporting client cannot tell from a tool result alone whether it may use the
 numbers: tools return expected failures as error schemas with `isError: false`,
 and row truncation or filter enforcement, when reported, uses tool-specific
-fields. With `MCP_RESULT_CONTRACT_ENABLED = True`, every JSON tool result
-carries one envelope, `result_status`, also in the result `_meta` key
+fields. With `MCP_RESULT_CONTRACT_ENABLED = True`, successfully classified JSON
+tool results carry one envelope, `result_status`, also in the result `_meta` key
 `org.apache.superset/result_status`:
 
 ```json
@@ -1756,6 +1756,12 @@ carries one envelope, `result_status`, also in the result `_meta` key
               "applied": [], "rejected": [], "unresolved": []}
 }
 ```
+
+If classification fails, the middleware logs the error and preserves the original
+result without an envelope. Clients must treat a missing or unknown-version
+envelope as unclassified: warn in reporting mode and block use of the numbers
+in strict reporting mode. Enabling the setting is not proof that a particular
+result was classified.
 
 Filters supplied by an active dashboard scope also require engine evidence.
 A chart's `filtered: true` flag without that evidence yields `unverified`,

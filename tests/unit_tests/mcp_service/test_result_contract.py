@@ -1262,3 +1262,50 @@ def test_dashboard_scope_filters_require_evidence(
     assert client_action(envelope, strict=True)[0] == (
         "block" if filtered else "continue"
     )
+
+
+@pytest.mark.parametrize("structured", [False, True])
+async def test_documented_classification_fallback_matches_client_rules(
+    structured: bool,
+) -> None:
+    """Preserved unclassified results require an explicit client warning or block."""
+    from pathlib import Path
+    from unittest.mock import patch
+
+    server = FastMCP("classification-fallback")
+    payload = {"data": ROWS}
+    original = _tool_result(payload)
+    if structured:
+        original.structured_content = payload
+
+    @server.tool(output_schema=None)
+    def query_dataset() -> ToolResult:
+        """Return data even when envelope classification is unavailable."""
+        return original
+
+    server.add_middleware(ResultContractMiddleware())
+    with patch(
+        "superset.mcp_service.result_contract.apply_result_contract",
+        side_effect=RuntimeError("classification unavailable"),
+    ):
+        async with Client(server) as client:
+            result = await client.call_tool("query_dataset", {}, raise_on_error=False)
+
+    assert json.loads(result.content[0].text) == payload
+    assert result.structured_content == (payload if structured else None)
+    assert RESULT_STATUS_META_KEY not in (result.meta or {})
+    assert client_action(None) == ("warn", ["no_result_status"])
+    assert client_action(None, strict=True) == ("block", ["no_result_status"])
+
+    docs = (
+        Path(__file__).parents[3] / "docs/admin_docs/configuration/mcp-server.mdx"
+    ).read_text()
+    section = docs.split("### Result status contract", 1)[1].split(
+        "### Error Sanitization", 1
+    )[0]
+    for description in (section, RESULT_CONTRACT_INSTRUCTIONS):
+        assert "classification fails" in description
+        assert "without an envelope" in description
+        assert "warn" in description
+        assert "block" in description
+        assert "every json tool result" not in description.lower()

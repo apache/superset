@@ -210,7 +210,7 @@ MCP_CANVAS_AGENT_PUBLISH = True
 MCP_STRUCTURED_OUTPUT_ENABLED = False
 
 # Add one ``result_status`` envelope (status, stable error code, completeness,
-# filter enforcement) to every JSON tool result, flag failures with
+# filter enforcement) to classified JSON tool results, flag failures with
 # ``isError``, and advertise the contract and its client rules at initialize.
 # Opt-in: it adds a key to tool results. See superset/mcp_service/result_contract.py.
 MCP_RESULT_CONTRACT_ENABLED = False
