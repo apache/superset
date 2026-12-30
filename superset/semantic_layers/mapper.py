@@ -216,29 +216,38 @@ class IncompleteCalendarDefinitionError(Exception):
     """Execution is valid but there is no stable result identity."""
 
 
-def calendar_operands(query: SemanticQuery) -> list[DimensionSelection]:
-    """Collect effective operands, including implicit and filter-only calendars."""
-    members: list[DimensionSelection] = list(query.dimensions)
+def calendar_operands(query: SemanticQuery) -> list[tuple[str, DimensionSelection]]:
+    """Keep roles distinct when a grouping and a filter use the same field."""
+    members: list[tuple[str, DimensionSelection]] = [
+        ("group", member) for member in query.dimensions
+    ]
     members.extend(
-        member
+        ("order", member)
         for member, _ in query.order or []
         if isinstance(member, DimensionSelection)
     )
-    filters: list[FilterExpression] = list(query.filters or ())
+    filters: list[tuple[str, FilterExpression]] = [
+        ("filter", item) for item in query.filters or ()
+    ]
     if query.group_limit:
-        members.extend(query.group_limit.dimensions)
-        filters.extend(query.group_limit.filters or ())
+        members.extend(("limit", member) for member in query.group_limit.dimensions)
+        filters.extend(
+            ("limit_filter", item) for item in query.group_limit.filters or ()
+        )
+    role: str
     predicate: FilterExpression
-    for predicate in filters:
+    for role, predicate in filters:
         members.extend(
-            leaf.column
+            (role, leaf.column)
             for leaf in (
                 predicate.filters if isinstance(predicate, OrFilter) else [predicate]
             )
             if isinstance(leaf.column, DimensionSelection)
         )
     return [
-        member for member in members if member.grain and member.grain.kind == "calendar"
+        (role, member)
+        for role, member in members
+        if member.grain and member.grain.kind == "calendar"
     ]
 
 

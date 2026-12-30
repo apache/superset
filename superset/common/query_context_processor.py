@@ -1151,7 +1151,7 @@ class QueryContextProcessor:
         source_embedded_identity: dict[str, dict[str, Any]] = {}
         source_versions: dict[str, tuple[str, str]] = {}
         metadata_versions: dict[str, str] = {}
-        calendars: dict[str, list[tuple[str, str, str]]] = {}
+        calendars: dict[str, list[tuple[str, str, str, str]]] = {}
         for layer in query_obj.annotation_layers:
             if (
                 layer.get("sourceType")
@@ -1192,13 +1192,11 @@ class QueryContextProcessor:
                 if discriminator is not None:
                     source_versions[str(layer_value)] = discriminator
                 chart: Slice = self._annotation_chart(layer)
-                if isinstance(chart.query_context, str) and json.loads(
-                    chart.query_context
-                ).get("queries"):
+                if isinstance(chart.query_context, str) and chart.query_context:
                     context_for_layer: QueryContext = self._annotation_query_context(
                         chart, layer, force=False, host_query=query_obj
                     )
-                    dependencies: list[tuple[str, str, str]] = [
+                    dependencies: list[tuple[str, str, str, str]] = [
                         key
                         for source in context_for_layer.queries
                         for key in annotation_datasource._calendar_keys(

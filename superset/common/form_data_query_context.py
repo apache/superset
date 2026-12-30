@@ -1201,9 +1201,13 @@ def _finalize_query_objects(
     result: list[dict[str, Any]] = [
         normalize_time_column(form_data, query) for query in queries
     ]
+    datasource: object = form_data.get("datasource")
+    if isinstance(datasource, str) and not datasource.endswith("__semantic_view"):
+        return result
     if "dimension_grains_b" in form_data:
         raise QueryObjectValidationError("Mixed charts share one dimension_grains map.")
-    overrides: Mapping[str, Any] = form_data.get("extra_form_data") or {}
+    extra: object = form_data.get("extra_form_data")
+    overrides: Mapping[str, Any] = extra if isinstance(extra, Mapping) else {}
     if "dimension_grains" not in form_data and "dimension_grains" not in overrides:
         return result
     # Mixed has two primary queries. Totals and rollups are projections, not
@@ -1223,7 +1227,10 @@ def _finalize_query_objects(
         grains.update(candidate)
     query: dict[str, Any]
     for query in result:
-        extras: dict[str, Any] = query.get("extras") or {}
+        extras: dict[str, Any] = dict(query.get("extras") or {})
+        version: object = form_data.get("semantic_selection_version")
+        if isinstance(version, str):
+            extras["semantic_selection_version"] = version
         if "dimension_grains" in extras:
             raise QueryObjectValidationError("Supply only one dimension_grains map.")
         projected: dict[str, Any] = project_grains(

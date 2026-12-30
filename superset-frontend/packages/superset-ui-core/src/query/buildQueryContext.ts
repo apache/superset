@@ -29,6 +29,33 @@ import { isXAxisSet } from './getXAxis';
 
 const WRAP_IN_ARRAY = (baseQueryObject: QueryObject) => [baseQueryObject];
 
+/** Leave stale keys on the main request for the server to reject. */
+export function projectDimensionGrains(queries: QueryObject[], mixed = false) {
+  const grains = queries[0]?.extras?.dimension_grains;
+  if (!grains || queries.length < 2) return queries;
+  const fields = queries.map(
+    query =>
+      new Set(
+        (query.columns ?? []).map(column =>
+          typeof column === 'string' ? column : column.sqlExpression,
+        ),
+      ),
+  );
+  const primary = mixed ? fields : fields.slice(0, 1);
+  if (Object.keys(grains).some(key => !primary.some(names => names.has(key)))) {
+    return queries;
+  }
+  return queries.map((query, index) => {
+    const extras = { ...query.extras };
+    const entries = Object.entries(grains).filter(([name]) =>
+      fields[index].has(name),
+    );
+    if (entries.length) extras.dimension_grains = Object.fromEntries(entries);
+    else delete extras.dimension_grains;
+    return { ...query, extras };
+  });
+}
+
 export type BuildFinalQueryObjects = (
   baseQueryObject: QueryObject,
 ) => QueryObject[];
@@ -62,6 +89,7 @@ export default function buildQueryContext(
   }
   const datasource = new DatasourceKey(formData.datasource).toObject();
   if (datasource.type === DatasourceType.SemanticView) {
+    queries = projectDimensionGrains(queries);
     queries = queries.map(query => {
       const hasInferredSeriesColumns =
         query.is_timeseries && query.metrics?.length && query.columns?.length;

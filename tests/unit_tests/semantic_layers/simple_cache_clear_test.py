@@ -416,10 +416,13 @@ def test_annotation_result_key_uses_saved_source_generation(
 ) -> None:
     """Annotation versions follow the datasource in the saved query context."""
     from superset.common.query_context_processor import QueryContextProcessor
+    from superset.common.query_object import QueryObject
 
     view: SemanticView = SemanticView(name="view", semantic_layer=layer)
     chart: Mock = Mock(query_context='{"datasource":{"id":17,"type":"semantic_view"}}')
-    query: Mock = Mock(annotation_layers=[{"sourceType": "line", "value": 7}])
+    chart.get_query_context.return_value.queries = []
+    query: QueryObject = QueryObject()
+    query.annotation_layers = [{"sourceType": "line", "value": 7}]
     processor: QueryContextProcessor = QueryContextProcessor(Mock())
     get_datasource: Mock
     with (

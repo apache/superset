@@ -271,7 +271,7 @@ def test_calendar_cache_key_tracks_bound_definition_before_lookup() -> None:
         query.metrics = []
         assert (
             "semantic-calendars",
-            ("event_time", "calendar:fiscal", "april"),
+            ("group", "event_time", "calendar:fiscal", "april"),
         ) in original
         query.post_processing = [{"operation": "prophet"}]
         with pytest.raises(QueryObjectValidationError, match="standard time grain"):
@@ -303,12 +303,22 @@ def test_calendar_cache_key_tracks_bound_definition_before_lookup() -> None:
         query.columns = []
         query.filter = [{"col": "event_time", "op": "==", "val": "2026-04-01"}]
         view.catalog = view.contextual = {replace(dimension, ungrained_filter=april)}
-        assert host.get_extra_cache_keys(query.to_dict()) == original
+        filtered: list[Any] = host.get_extra_cache_keys(query.to_dict())
+        assert filtered[:-1] == original[:-1]
         query.columns = ["event_time"]
+        filter_only: list[Any] = host.get_extra_cache_keys(query.to_dict())
+        view.catalog = view.contextual = {replace(dimension, omitted_grain=april)}
+        assert host.get_extra_cache_keys(query.to_dict()) != filter_only
+        view.catalog = view.contextual = {replace(dimension, ungrained_filter=april)}
         query.extras = {"dimension_grains": {"event_time": april.representation}}
         both: list[Any] = host.get_extra_cache_keys(query.to_dict())
         view.catalog = view.contextual = {dimension}
         assert host.get_extra_cache_keys(query.to_dict()) != both
+        # Reduced levels may have a different implicit filter calendar. The
+        # full grouping alone cannot certify the aggregate result.
+        query.grouping_sets = [["event_time"], []]
+        with pytest.raises(IncompleteCalendarDefinitionError):
+            host.get_extra_cache_keys(query.to_dict())
 
 
 def test_group_order_limit_and_raw_bounds_are_independent() -> None:

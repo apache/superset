@@ -4786,6 +4786,8 @@ def test_incomplete_calendar_executes_without_cache(app_context: Any) -> None:
     context: MagicMock = MagicMock(datasource=source, force=False, client_id=None)
     processor: QueryContextProcessor = QueryContextProcessor(context)
     query: QueryObject = QueryObject(datasource=source, columns=["day"])
+    run: MagicMock
+    write: MagicMock
     with (
         patch.object(query, "validate"),
         patch("superset.common.query_context_processor.security_manager"),

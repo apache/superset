@@ -62,6 +62,10 @@ def test_mixed_grains_share_one_axis_and_validate_the_union() -> None:
         build_query_objects_from_form_data({**form, "groupby_b": []})
     with pytest.raises(QueryObjectValidationError):
         build_query_objects_from_form_data({**form, "dimension_grains_b": grains})
+    sql: list[dict[str, Any]] = build_query_objects_from_form_data(
+        {**form, "datasource": "1__table"}
+    )
+    assert all("dimension_grains" not in (q.get("extras") or {}) for q in sql)
     override: dict[str, Any] = {"dimension_grains": {"day": "calendar:fiscal"}}
     rebuilt: list[dict[str, Any]] = build_query_objects_from_form_data(
         {**form, "extra_form_data": override}
@@ -88,6 +92,7 @@ def test_table_projects_grains_only_on_grouped_queries(calculation: str) -> None
         "groupby": ["day"],
         "dimension_grains": grains,
         "metrics": ["sales"],
+        "semantic_selection_version": "fixture-v1",
         "percent_metrics": ["sales"],
         "show_totals": True,
         "server_pagination": True,
@@ -96,6 +101,9 @@ def test_table_projects_grains_only_on_grouped_queries(calculation: str) -> None
     }
     queries: list[dict[str, Any]] = build_query_objects_from_form_data(form)
     assert len(queries) == 4
+    assert all(
+        q["extras"]["semantic_selection_version"] == "fixture-v1" for q in queries
+    )
     assert queries[1]["is_rowcount"]
     assert queries[2].get("is_window_totals", False) == (calculation == "row_limit")
     query: dict[str, Any]

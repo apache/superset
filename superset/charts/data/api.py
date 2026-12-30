@@ -84,6 +84,7 @@ from superset.exceptions import (
     LockAlreadyHeldException,
     QueryObjectValidationError,
     SemanticViewGuestRLSUnsupportedError,
+    SupersetException,
     SupersetSecurityException,
 )
 from superset.extensions import cache_manager, db, event_logger
@@ -723,7 +724,7 @@ class ChartDataRestApi(ChartRestApi):
                 return all(
                     query_context.query_cache_key(q) for q in query_context.queries
                 )
-            except QueryObjectValidationError:
+            except SupersetException:
                 return False
         return eligible
 

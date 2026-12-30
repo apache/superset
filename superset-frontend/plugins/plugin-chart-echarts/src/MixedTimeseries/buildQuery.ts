@@ -18,6 +18,7 @@
  */
 import {
   buildQueryContext,
+  projectDimensionGrains,
   ensureIsArray,
   normalizeOrderBy,
   PostProcessingPivot,
@@ -99,6 +100,9 @@ export default function buildQuery(formData: QueryFormData) {
 
   return {
     ...queryContexts[0],
-    queries: [...queryContexts[0].queries, ...queryContexts[1].queries],
+    queries: projectDimensionGrains(
+      [...queryContexts[0].queries, ...queryContexts[1].queries],
+      true,
+    ),
   };
 }

@@ -25,6 +25,32 @@ import {
 } from '@superset-ui/core';
 import buildQuery from '../../src/MixedTimeseries/buildQuery';
 
+test('Mixed projects a single calendar map across the union of both groupings', () => {
+  const form = {
+    datasource: '1__semantic_view',
+    viz_type: 'mixed_timeseries',
+    x_axis: 'day',
+    metrics: ['sales'],
+    metrics_b: ['cost'],
+    groupby: ['placed'],
+    groupby_b: ['shipped'],
+    dimension_grains: {
+      day: 'calendar:sunday',
+      placed: null,
+      shipped: 'calendar:fiscal',
+    },
+  };
+  expect(buildQuery(form).queries.map(q => q.extras?.dimension_grains)).toEqual(
+    [
+      { day: 'calendar:sunday', placed: null },
+      { day: 'calendar:sunday', shipped: 'calendar:fiscal' },
+    ],
+  );
+  expect(
+    buildQuery({ ...form, groupby_b: [] }).queries[0].extras?.dimension_grains,
+  ).toHaveProperty('shipped');
+});
+
 const formDataMixedChart = {
   datasource: 'dummy',
   viz_type: 'my_chart',

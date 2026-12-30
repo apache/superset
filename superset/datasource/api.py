@@ -26,7 +26,7 @@ from flask_appbuilder.api.schemas import get_list_schema
 from marshmallow import ValidationError
 from sqlalchemy.exc import OperationalError
 from superset_core.semantic_layers.errors import SemanticViewConfigurationError
-from superset_core.semantic_layers.types import Dimension
+from superset_core.semantic_layers.types import Dimension, Grain
 from superset_core.semantic_layers.view import CompatibilityEvidence
 
 from superset import event_logger, is_feature_enabled, security_manager
@@ -71,6 +71,7 @@ from superset.semantic_layers.dimension_resolution import (
     DimensionSupport,
     GrainSelectionError,
     has_grain_options,
+    select_dimension,
 )
 from superset.semantic_layers.exceptions import (
     configuration_recovery_message,
@@ -258,9 +259,25 @@ def get_cached_column_values(
     the entry. ``time_window`` (column, start, end) bounds the values by time,
     see ``column_values_window``; it is part of the key only when set.
     """
+    calendar: dict[str, tuple[str, str]] = {}
+    cacheable: bool = True
+    if isinstance(datasource, SemanticView):
+        member: Dimension | None = dimensions_by_name(
+            datasource._unique_dimensions
+        ).get(column_name)
+        if member and isinstance(member.ungrained_filter, Grain):
+            grain: Grain | None = select_dimension(
+                member, member.ungrained_filter
+            ).grain
+            if grain and grain.kind == "calendar":
+                if grain.definition:
+                    calendar["calendar"] = (grain.representation, grain.definition)
+                else:
+                    cacheable = False
     cache_key: str = _column_values_cache_key(
         datasource,
         {
+            **calendar,
             **(
                 {"semantic_selection_version": selection_version}
                 if selection_version is not None
@@ -287,6 +304,8 @@ def get_cached_column_values(
     timeout: int = datasource.cache_timeout or app.config.get(
         "CACHE_DEFAULT_TIMEOUT", 300
     )
+    if not cacheable:
+        timeout = CACHE_DISABLED_TIMEOUT
     cached: list[Any] | None
     if (
         timeout != CACHE_DISABLED_TIMEOUT

@@ -50,6 +50,7 @@ from superset_core.semantic_layers.types import (
     Metric,
     Operator,
     PredicateType,
+    SemanticQuery,
     SemanticResult,
 )
 from superset_core.semantic_layers.view import (
@@ -948,7 +949,9 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         version: str | None = self.result_cache_version
         return (self.semantic_layer.type, version) if version is not None else None
 
-    def _calendar_keys(self, query_obj: QueryObjectDict) -> list[tuple[str, str, str]]:
+    def _calendar_keys(
+        self, query_obj: QueryObjectDict
+    ) -> list[tuple[str, str, str, str]]:
         """Resolve against the bound provider, never against caller definitions."""
         if not (query_obj.get("extras") or {}).get("dimension_grains"):
             if "extras" not in query_obj or not any(
@@ -974,13 +977,23 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         )
         # Repeated operands matter: a filter may switch to native while the
         # grouping still uses the same calendar on that field.
-        fields: list[tuple[str, str, str]] = []
+        fields: list[tuple[str, str, str, str]] = []
         operand: DimensionSelection
-        for operand in calendar_operands(validate_mapped_grains(query)[0]):
+        role: str
+        bound: list[SemanticQuery] = validate_mapped_grains(query)
+        # A reduced pivot level can have a different compatible filter default.
+        # The combined frame cannot be certified by the full grouping alone.
+        if query.grouping_sets and any(
+            grain.kind == "calendar"
+            for field in self._unique_dimensions
+            for grain in field.grains
+        ):
+            raise IncompleteCalendarDefinitionError
+        for role, operand in calendar_operands(bound[0]):
             grain: Grain | None = operand.grain
             if not grain or not grain.definition:
                 raise IncompleteCalendarDefinitionError
-            fields.append((operand.name, grain.representation, grain.definition))
+            fields.append((role, operand.name, grain.representation, grain.definition))
         return sorted(fields)
 
     def get_extra_cache_keys(self, query_obj: QueryObjectDict) -> list[Hashable]:
@@ -1005,7 +1018,7 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             keys.append("semantic-series-rank-first-metric-v1")
         if (partition := user_cache_partition()) is not None:
             keys.append(partition)
-        calendars: list[tuple[str, str, str]] = self._calendar_keys(query_obj)
+        calendars: list[tuple[str, str, str, str]] = self._calendar_keys(query_obj)
         if calendars:
             keys.append(("semantic-calendars", *calendars))
         return keys
