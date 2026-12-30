@@ -2551,6 +2551,13 @@
             "description": "Is the result cached",
             "type": "boolean"
           },
+          "long_bucket_columns": {
+            "description": "Columns of `column_timezones` that hold time buckets longer than an hour. When clocks repeat the start of such a bucket, it starts at the first of the two times.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "queried_dttm": {
             "description": "UTC timestamp when the query was executed (ISO 8601 format)",
             "nullable": true,
