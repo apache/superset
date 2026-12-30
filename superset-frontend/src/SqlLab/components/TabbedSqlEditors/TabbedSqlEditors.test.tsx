@@ -388,7 +388,17 @@ test('new tab button opens the dropdown on keyboard activation', async () => {
   // Keyboard activation must reach the menu itself: ArrowDown highlights
   // the first item (SQL Editor) and Enter runs it, adding exactly one
   // tab. A focusable popup wrapper would swallow this instead.
-  await userEvent.keyboard('{arrowdown}{enter}');
+  const menu = screen.getByRole('menu');
+  await waitFor(() => expect(menu).toHaveFocus());
+  const item = screen.getByRole('menuitem', { name: /SQL Editor/ });
+  // rc-menu skips items without layout in JSDOM.
+  const rect = jest
+    .spyOn(item, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(0, 0, 80, 24));
+  fireEvent.keyDown(menu, { key: 'ArrowDown', keyCode: 40, which: 40 });
+  await waitFor(() => expect(item).toHaveFocus());
+  fireEvent.keyDown(item, { key: 'Enter', keyCode: 13, which: 13 });
+  rect.mockRestore();
   await waitFor(() => expect(tabCount()).toEqual(countBefore + 1));
 });
 
