@@ -16,8 +16,9 @@
 # under the License.
 # pylint: disable=unused-argument, import-outside-toplevel, protected-access
 import re
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 from unittest.mock import MagicMock
 
 import pytest

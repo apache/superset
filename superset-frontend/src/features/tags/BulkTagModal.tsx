@@ -16,9 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, useEffect, FC } from 'react';
+import { useState, useEffect, useRef, FC } from 'react';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
-import { t } from '@apache-superset/core/translation';
+import { t, tn } from '@apache-superset/core/translation';
 import { SupersetClient } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import {
@@ -46,6 +46,20 @@ interface BulkTagModalProps {
   resourceName: string;
 }
 
+/** A count with the type of the selected objects, such as "2 saved queries". */
+const objectCount = (resourceName: string, count: number) => {
+  switch (resourceName) {
+    case 'chart':
+      return tn('%s chart', '%s charts', count, count);
+    case 'dashboard':
+      return tn('%s dashboard', '%s dashboards', count, count);
+    case 'query':
+      return tn('%s saved query', '%s saved queries', count, count);
+    default:
+      return tn('%s item', '%s items', count, count);
+  }
+};
+
 const BulkTagModal: FC<BulkTagModalProps> = ({
   show,
   selected = [],
@@ -57,8 +71,13 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
 }) => {
   useEffect(() => {}, []);
   const [tags, setTags] = useState<TaggableResourceOption[]>([]);
+  // The server commits each tag separately, so a failed save may still have
+  // applied some. Refresh on close: doing it earlier drops the row selection.
+  const saveFailed = useRef(false);
+  const [saving, setSaving] = useState(false);
 
   const onSave = async () => {
+    setSaving(true);
     await SupersetClient.post({
       endpoint: `/api/v1/tag/bulk_create`,
       jsonPayload: {
@@ -75,45 +94,61 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
         const skipped = json.result.objects_skipped;
         const tagged = json.result.objects_tagged;
         if (skipped.length > 0) {
-          addSuccessToast(
+          addDangerToast(
             t(
-              '%s items could not be tagged because you don’t have edit permissions to all selected objects.',
-              skipped.length,
-              resourceName,
+              '%s could not be tagged because you don’t have edit permissions to all selected objects.',
+              objectCount(resourceName, skipped.length),
             ),
           );
         }
-        addSuccessToast(t('Tagged %s %ss', tagged.length, resourceName));
+        if (tagged.length > 0) {
+          addSuccessToast(
+            // i18n: %s is a count with a type, such as "2 charts"
+            t('Tagged %s', objectCount(resourceName, tagged.length)),
+          );
+        }
+        saveFailed.current = false;
+        refreshData();
+        onHide();
+        setTags([]);
       })
       .catch(() => {
+        saveFailed.current = true;
         addDangerToast(t('Failed to tag items'));
-      });
+      })
+      .finally(() => setSaving(false));
+  };
 
-    refreshData();
-    onHide();
+  const handleHide = () => {
+    // Closing during a save that then fails would leave the list stale.
+    if (saving) return;
+    if (saveFailed.current) {
+      saveFailed.current = false;
+      refreshData();
+    }
     setTags([]);
+    onHide();
   };
 
   return (
     <Modal
       title={<ModalTitleWithIcon title={t('Bulk tag')} />}
       show={show}
-      onHide={() => {
-        setTags([]);
-        onHide();
-      }}
+      onHide={handleHide}
       footer={
         <div>
           <Button
             data-test="modal-save-dashboard-button"
             buttonStyle="secondary"
-            onClick={onHide}
+            disabled={saving}
+            onClick={handleHide}
           >
             {t('Cancel')}
           </Button>
           <Button
             data-test="modal-save-dashboard-button"
             buttonStyle="primary"
+            loading={saving}
             onClick={onSave}
           >
             {t('Save')}
@@ -123,7 +158,10 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
     >
       <BulkTagModalContainer>
         <div className="bulk-tag-text">
-          {t('You are adding tags to %s %ss', selected.length, resourceName)}
+          {t(
+            'You are adding tags to %s',
+            objectCount(resourceName, selected.length),
+          )}
         </div>
         <FormLabel>{t('Tags')}</FormLabel>
         <AsyncSelect

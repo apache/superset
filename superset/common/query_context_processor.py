@@ -20,9 +20,10 @@ import copy
 import logging
 import re
 import time
+from collections.abc import Sequence
 from contextlib import nullcontext
 from datetime import timedelta
-from typing import Any, cast, ClassVar, Sequence, TYPE_CHECKING
+from typing import Any, cast, ClassVar, TYPE_CHECKING
 
 import pandas as pd
 import pyarrow as pa
@@ -40,9 +41,13 @@ from superset.common.chart_data_timing import (
 )
 from superset.common.db_query_status import QueryStatus
 from superset.common.grouping_sets import grouping_marker_label
-from superset.common.query_actions import get_query_results_with_timing
+from superset.common.query_actions import (
+    get_query_results_with_timing,
+    validate_raw_row_support,
+)
 from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.common.utils.time_range_utils import (
+    get_dataset_now,
     get_since_until_from_time_range,
     get_time_range_from_filters,
 )
@@ -68,8 +73,10 @@ from superset.exceptions import (
     QueryObjectValidationMessage,
     SemanticResultCompletenessError,
     SupersetException,
+    SupersetGenericDBErrorException,
     SupersetSecurityException,
     SupersetTemplateException,
+    TimeOffsetQueryFailedException,
 )
 from superset.explorables.base import Explorable
 from superset.extensions import cache_manager, feature_flag_manager, security_manager
@@ -184,7 +191,11 @@ def _wire_window_totals(
     (processed) ``row_limit`` on both the ``QueryObject`` and its
     ``cache_values`` entry, so each page's cache key names the window its
     shares were computed over -- also when a caller overrode the limits or the
-    server capped them.
+    server capped them. The window's metrics are set the same way, as
+    ``window_metrics``: the page's shares divide by their sums, so pages over
+    windows with other metrics get other keys. They are stored by definition,
+    in the window's own order, since a series limit without a metric of its own
+    ranks the window's groups by its first metric.
 
     With ``select_page_metrics``, the window also selects its pages' metrics,
     on the ``QueryObject`` and in its ``cache_values`` entry: where the groups
@@ -246,6 +257,18 @@ def _wire_window_totals(
             ]
             if isinstance(raw_window, dict):
                 raw_window["metrics"] = list(window.metrics)
+    # Stamped after the loop: with ``select_page_metrics`` the window's final
+    # metrics are known only once every page has widened it.
+    window_metrics = list(window.metrics or [])
+    for index in pages:
+        raw = raw_queries[index] if index < len(raw_queries) else None
+        for rule in [
+            *_window_rules(queries[index].post_processing),
+            *_window_rules(
+                raw.get("post_processing") if isinstance(raw, dict) else None
+            ),
+        ]:
+            rule["options"]["window_metrics"] = window_metrics
     return pages
 
 
@@ -482,7 +505,10 @@ def _apply_time_range(
                 time_column,
             )
         query_object.from_dttm, query_object.to_dttm = get_since_until_from_time_range(
-            time_range, query_object.time_shift, query_object.extras
+            time_range,
+            query_object.time_shift,
+            query_object.extras,
+            now=get_dataset_now(query_object.datasource),
         )
 
 
@@ -500,7 +526,9 @@ def _apply_interval_overlap(
     on the start column does not drop the intervals again.
     """
     since, until = get_since_until_from_time_range(
-        query_object.time_range, extras=query_object.extras
+        query_object.time_range,
+        extras=query_object.extras,
+        now=get_dataset_now(query_object.datasource),
     )
     query_object.filter = [
         flt
@@ -1300,7 +1328,13 @@ class QueryContextProcessor:
         if self._stop_requested():
             return self._stopped_query_result()
         with fetch_memory_cap_disabled() if self._is_download() else nullcontext():
-            result = self._qc_datasource.get_query_result(query_object)
+            try:
+                result = self._qc_datasource.get_query_result(query_object)
+            except TimeOffsetQueryFailedException:
+                self._honor_recorded_stop()
+                if self._stop_requested():
+                    return self._stopped_query_result()
+                raise
         # A Stop that kills a statement the datasource ran internally (e.g. a
         # time-offset subquery) leaves a partial frame behind with a SUCCESS
         # status; recheck so that result is never served or cached. Dashboard
@@ -1610,6 +1644,10 @@ class QueryContextProcessor:
             ):
                 result = self._query_context.get_query_result(totals_query)
             self._honor_recorded_stop()
+            if result.status == QueryStatus.FAILED and not self._stop_requested():
+                raise SupersetGenericDBErrorException(
+                    result.error_message or _("Totals query failed")
+                )
             df = result.df
 
         totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
@@ -2079,6 +2117,11 @@ class QueryContextProcessor:
                 raise SupersetTemplateException(str(ex)) from ex
         else:
             security_manager.raise_for_access(query_context=self._query_context)
+
+        # Refuse raw-row requests the source does not support before validating
+        # the queries, so the caller gets that refusal instead of guidance on
+        # the query's filters or time shift, and after the access decision.
+        validate_raw_row_support(self._query_context)
 
         for query in self._query_context.queries:
             query.validate()

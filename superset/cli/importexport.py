@@ -16,9 +16,10 @@
 # under the License.
 import logging
 import sys
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Optional
 from zipfile import is_zipfile, ZipFile
 
 import click
@@ -30,6 +31,19 @@ from superset import security_manager
 from superset.utils.core import override_user, write_zip_entry
 
 logger = logging.getLogger(__name__)
+
+
+OVERWRITE_ALL_PROMPT = (
+    "--overwrite-all overwrites the charts, datasets, databases and annotation "
+    "layers in the file, and deletes dataset columns, metrics and annotations "
+    "missing from the file. Continue?"
+)
+
+
+def _stdin_is_interactive() -> bool:
+    """Whether a person can answer a prompt: stdin is a terminal."""
+    # sys.stdin is None when the process starts with stdin closed.
+    return sys.stdin is not None and sys.stdin.isatty()
 
 
 def _plural(count: int, noun: str) -> str:
@@ -343,21 +357,36 @@ def export_datasources(
     "--overwrite-all",
     is_flag=True,
     default=False,
-    help="Also overwrite the charts, datasets and databases the dashboards use, "
-    "not only the dashboards themselves",
+    help="Also overwrite the charts, datasets, databases and annotation layers "
+    "in the file, not only the dashboards. Dataset columns, metrics and "
+    "annotations missing from the file are deleted. Asks to confirm when run in "
+    "a terminal; pass --yes to skip the question",
+)
+@click.option(
+    "--yes",
+    "-y",
+    is_flag=True,
+    default=False,
+    help="Don't ask to confirm --overwrite-all",
 )
 @ignore_unknown_fields_option
-def import_dashboards(
+def import_dashboards(  # pylint: disable=too-many-arguments
     path: str,
     username: Optional[str],
     ignore_unknown_fields: bool,
     adjust_time_ranges: bool = False,
     overwrite_all: bool = False,
+    yes: bool = False,
 ) -> None:
     """Import dashboards from ZIP file"""
     # pylint: disable=import-outside-toplevel
     from superset.commands.dashboard.importers.dispatcher import ImportDashboardsCommand
     from superset.commands.importers.v1.utils import get_contents_from_bundle
+
+    # Only ask when someone can answer: a script without a terminal keeps
+    # working as before.
+    if overwrite_all and not yes and _stdin_is_interactive():
+        click.confirm(OVERWRITE_ALL_PROMPT, abort=True)
 
     if username is not None:
         g.user = security_manager.find_user(username=username)
@@ -446,14 +475,33 @@ def import_datasources(
     default=False,
     help="Print JSON to stdout",
 )
+@click.option(
+    "--strict",
+    is_flag=True,
+    default=False,
+    help="Exit with an error, writing nothing, if part of a dashboard is left out",
+)
 def legacy_export_dashboards(
-    dashboard_file: Optional[str], print_stdout: bool = False
+    dashboard_file: Optional[str], print_stdout: bool = False, strict: bool = False
 ) -> None:
     """Export dashboards to JSON"""
     # pylint: disable=import-outside-toplevel
     from superset.utils import dashboard_import_export
 
-    data = dashboard_import_export.export_dashboards()
+    skipped: list[str] = []
+    data = dashboard_import_export.export_dashboards(skipped)
+    if skipped:
+        # stderr, as stdout may carry the export itself
+        parts = "1 part was" if len(skipped) == 1 else f"{len(skipped)} parts were"
+        click.secho(
+            f"The export is incomplete: {parts} left out",
+            fg="red" if strict else "yellow",
+            err=True,
+        )
+        for line in skipped:
+            click.echo(f"  {line}", err=True)
+        if strict:
+            sys.exit(1)
     if print_stdout or not dashboard_file:
         print(data)
     if dashboard_file:
