@@ -287,6 +287,36 @@ test('appends customTimePresets to the default options', () => {
   });
 });
 
+test('hides "Include today" for a custom preset', () => {
+  render(
+    <CommonFrame
+      onChange={jest.fn()}
+      value="Last 5 minutes"
+      customTimePresets={CUSTOM_PRESETS}
+    />,
+  );
+
+  expect(
+    screen.queryByRole('checkbox', { name: 'Include today' }),
+  ).not.toBeInTheDocument();
+});
+
+test('drops the marker when a custom preset is selected', async () => {
+  const onChange = jest.fn();
+  render(
+    <CommonFrame
+      onChange={onChange}
+      value="Last week (include today)"
+      customTimePresets={CUSTOM_PRESETS}
+    />,
+  );
+
+  await userEvent.click(screen.getByLabelText('Last 5 minutes'));
+
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onChange).toHaveBeenCalledWith('Last 5 minutes');
+});
+
 test('preserves a configured custom preset value on render', () => {
   const onChange = jest.fn();
   render(

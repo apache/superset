@@ -26,6 +26,7 @@ import {
   COMMON_RANGE_SET,
   DateFilterTestKey,
   INCLUDE_TODAY_EXTENSION,
+  splitIncludeToday,
 } from 'src/explore/components/controls/DateFilterControl/utils';
 import {
   CommonRangeType,
@@ -40,8 +41,7 @@ const IncludeTodayWrapper = styled.div`
 export function CommonFrame(props: FrameComponentProps) {
   const presets = props.limits?.presets;
   const customPresets = props.customTimePresets ?? [];
-  const includeToday = props.value.includes(INCLUDE_TODAY_EXTENSION);
-  const strippedValue = props.value.replace(INCLUDE_TODAY_EXTENSION, '');
+  const { range: strippedValue, includeToday } = splitIncludeToday(props.value);
 
   const existingPresets = new Set(
     COMMON_RANGE_OPTIONS.map(option => option.value),
@@ -73,8 +73,18 @@ export function CommonFrame(props: FrameComponentProps) {
   );
   const group = presetGroup(props.limits, options);
 
+  // The marker applies to the built-in "Last ..." ranges only: a custom preset
+  // can be sub-day (e.g. "Last 5 minutes"), where an end at tomorrow is wrong.
+  const supportsIncludeToday = COMMON_RANGE_SET.has(
+    commonRange as CommonRangeType,
+  );
   const emitChange = (range: string, withToday: boolean) =>
-    props.onChange(range + (withToday ? INCLUDE_TODAY_EXTENSION : ''));
+    props.onChange(
+      range +
+        (withToday && COMMON_RANGE_SET.has(range as CommonRangeType)
+          ? INCLUDE_TODAY_EXTENSION
+          : ''),
+    );
 
   return (
     <>
@@ -101,16 +111,18 @@ export function CommonFrame(props: FrameComponentProps) {
         {...group.groupProps}
       />
       {group.note}
-      <IncludeTodayWrapper>
-        <Checkbox
-          checked={includeToday}
-          onChange={(e: CheckboxChangeEvent) =>
-            emitChange(commonRange, e.target.checked)
-          }
-        >
-          {t('Include today')}
-        </Checkbox>
-      </IncludeTodayWrapper>
+      {supportsIncludeToday && (
+        <IncludeTodayWrapper>
+          <Checkbox
+            checked={includeToday}
+            onChange={(e: CheckboxChangeEvent) =>
+              emitChange(commonRange, e.target.checked)
+            }
+          >
+            {t('Include today')}
+          </Checkbox>
+        </IncludeTodayWrapper>
+      )}
     </>
   );
 }
