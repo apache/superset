@@ -309,10 +309,12 @@ def _check_extra(extra: str | None, encrypted_extra: str | None) -> None:
     if not isinstance(engine_params, dict):
         raise UnconvertibleError("extra.engine_params is not a JSON object")
     if connect_args := engine_params.get("connect_args"):
+        # Only key names are logged: a malformed value could hold a credential.
         keys = sorted(connect_args) if isinstance(connect_args, dict) else []
+        detail = ", ".join(map(str, keys)) or "not a JSON object"
         raise UnconvertibleError(
             "extra.engine_params.connect_args would be passed to "
-            f"clickhouse-connect unchanged ({', '.join(keys) or connect_args!r})"
+            f"clickhouse-connect unchanged ({detail})"
         )
 
 

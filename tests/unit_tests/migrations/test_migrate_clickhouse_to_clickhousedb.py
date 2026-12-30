@@ -531,3 +531,33 @@ def test_upgrade_skips_a_row_edited_after_it_was_read(
 
     assert _uris(engine) == {1: uri}
     assert _methods(engine) == {1: "sqlalchemy_form"}
+
+
+def test_upgrade_does_not_log_malformed_connect_args_values(
+    engine: Engine, caplog
+) -> None:
+    """A non-object ``connect_args`` may hold a credential; it stays out of logs."""
+    _seed(
+        engine,
+        {1: f"clickhouse://user:{MASK}@host:8123/db"},
+        extras={1: '{"engine_params": {"connect_args": "password=hunter2"}}'},
+    )
+
+    _run(engine, upgrading=True)
+
+    assert "id=1" in caplog.text
+    assert "hunter2" not in caplog.text
+
+
+def test_downgrade_restores_a_row_with_null_changed_on(engine: Engine) -> None:
+    """A NULL ``changed_on`` still matches its fingerprint and the guarded UPDATE."""
+    uri = f"clickhouse://user:{MASK}@host:8123/db"
+    _seed(engine, {1: uri})
+    with engine.begin() as conn:
+        conn.execute(migration.databases.update().values(changed_on=None))
+    _run(engine, upgrading=True)
+    assert _uris(engine) == {1: f"clickhousedb+connect://user:{MASK}@host:8123/db"}
+
+    _run(engine, upgrading=False)
+
+    assert _uris(engine) == {1: uri}

@@ -1008,8 +1008,9 @@ def test_execute_default_denylist_applies_to_clickhouse_connect(
 
     Connections migrated from the legacy ``clickhouse`` spec resolve to
     ``ClickHouseConnectEngineSpec``, and the denylist is looked up by its
-    ``clickhousedb`` engine name. Config is deliberately not patched here, so
-    dropping that default entry fails this test.
+    ``clickhousedb`` engine name, which resolves the defaults configured for
+    both ``clickhousedb`` and ``clickhouse``. Config is deliberately not patched
+    here, so this fails if neither default entry denies ``version()``.
     """
     from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
 

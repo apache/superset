@@ -1597,10 +1597,9 @@ assists people when migrating to a new version.
   connection that has not been edited since. Custom grains configured in
   `TIME_GRAIN_ADDON_EXPRESSIONS` under `clickhouse` keep applying to converted
   connections; entries under `clickhousedb` take precedence.
-  `DISALLOWED_SQL_FUNCTIONS` gains a `clickhousedb` entry matching `clickhouse`;
-  deployments that override `DISALLOWED_SQL_FUNCTIONS` must add a `clickhousedb`
-  entry too, or converted connections run without a function denylist. Other
-  settings keyed by engine name (`DISALLOWED_SQL_TABLES`,
+  A `clickhouse` entry in `DISALLOWED_SQL_FUNCTIONS` keeps covering converted
+  connections, since the denylist merges the entries of every engine in the
+  spec's class hierarchy. Other settings keyed by engine name (`DISALLOWED_SQL_TABLES`,
   `SQL_VALIDATORS_BY_ENGINE`, `CUSTOM_TEMPLATE_PROCESSORS`) are looked up by
   `clickhousedb` once a connection is converted, so copy any `clickhouse` entries
   there too.
