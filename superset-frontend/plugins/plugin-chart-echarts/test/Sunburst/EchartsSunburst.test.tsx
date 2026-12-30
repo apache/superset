@@ -158,6 +158,7 @@ test('cross-filters a raw temporal segment with the timestamp rather than its la
     expect.objectContaining({
       extraFormData: {
         filters: [
+          { col: 'category', op: '==', val: 'A' },
           { col: 'order_date', op: '==', val: Date.UTC(2024, 9, 14, 12, 30) },
         ],
       },
@@ -180,7 +181,10 @@ test.each([
     expect(setDataMask).toHaveBeenCalledWith(
       expect.objectContaining({
         extraFormData: {
-          filters: [{ col: 'order_date', op: 'TEMPORAL_RANGE', val: range }],
+          filters: [
+            { col: 'category', op: '==', val: 'A' },
+            { col: 'order_date', op: 'TEMPORAL_RANGE', val: range },
+          ],
           time_range: range,
         },
       }),
@@ -245,7 +249,7 @@ test('drill by preserves a grained bucket independently of time-range overrides'
       formattedVal: path[1].name,
     },
   ]);
-  expect(context.crossFilter.dataMask.extraFormData.filters[0].op).toBe(
+  expect(context.crossFilter.dataMask.extraFormData.filters[1].op).toBe(
     'TEMPORAL_RANGE',
   );
 });
@@ -278,7 +282,7 @@ test('temporal segments with identical custom labels do not toggle each other of
   second.eventHandlers.click(second.event());
   expect(
     second.setDataMask.mock.lastCall[0].extraFormData.filters,
-  ).toHaveLength(1);
+  ).toHaveLength(2);
 });
 
 test('cross-filters a temporal level before a categorical level', () => {
@@ -300,7 +304,7 @@ test('uses the temporal hierarchy lookup without a legacy granularity subject', 
     temporalColumnsLookup: { order_date: true },
   });
   eventHandlers.click(event());
-  expect(setDataMask.mock.lastCall[0].extraFormData.filters[0].op).toBe(
+  expect(setDataMask.mock.lastCall[0].extraFormData.filters[1].op).toBe(
     'TEMPORAL_RANGE',
   );
 });
@@ -312,7 +316,10 @@ test("does not apply another temporal column's grain to a raw level", () => {
   });
   eventHandlers.click(event());
   expect(setDataMask.mock.lastCall[0].extraFormData).toEqual({
-    filters: [{ col: 'order_date', op: '==', val: Date.UTC(2024, 9, 1) }],
+    filters: [
+      { col: 'category', op: '==', val: 'A' },
+      { col: 'order_date', op: '==', val: Date.UTC(2024, 9, 1) },
+    ],
   });
 });
 
@@ -338,7 +345,10 @@ test('keeps a null temporal value rather than filtering the null display label',
   });
   eventHandlers.click(event());
   expect(setDataMask.mock.lastCall[0].extraFormData).toEqual({
-    filters: [{ col: 'order_date', op: '==', val: null }],
+    filters: [
+      { col: 'category', op: '==', val: 'A' },
+      { col: 'order_date', op: '==', val: null },
+    ],
   });
 });
 
@@ -349,7 +359,15 @@ test('keeps categorical child filters unchanged beneath a temporal ancestor', ()
   });
   eventHandlers.click(event());
   expect(setDataMask.mock.lastCall[0].extraFormData).toEqual({
-    filters: [{ col: 'category', op: '==', val: 'A' }],
+    filters: [
+      {
+        col: 'order_date',
+        op: '==',
+        val: Date.UTC(2024, 9, 1),
+        grain: TimeGranularity.MONTH,
+      },
+      { col: 'category', op: '==', val: 'A' },
+    ],
   });
 });
 
@@ -363,6 +381,7 @@ test('grains the level chosen by a dashboard Time Column filter', () => {
   eventHandlers.click(event());
   expect(setDataMask.mock.lastCall[0].extraFormData).toEqual({
     filters: [
+      { col: 'category', op: '==', val: 'A' },
       {
         col: 'order_date',
         op: 'TEMPORAL_RANGE',
@@ -381,7 +400,10 @@ test('uses only the effective dashboard time column, not the saved one', () => {
   expect(path[1].name).toBe('October');
   eventHandlers.click(event());
   expect(setDataMask.mock.lastCall[0].extraFormData).toEqual({
-    filters: [{ col: 'order_date', op: '==', val: Date.UTC(2024, 9, 1) }],
+    filters: [
+      { col: 'category', op: '==', val: 'A' },
+      { col: 'order_date', op: '==', val: Date.UTC(2024, 9, 1) },
+    ],
   });
 });
 
@@ -398,6 +420,7 @@ test.each(['PT6H', 'PT5S', 'PT30S', 'PT0.5H', 'P0.25Y', 'custom_grain'])(
     eventHandlers.click(event());
     expect(setDataMask.mock.lastCall[0].extraFormData).toEqual({
       filters: [
+        { col: 'category', op: '==', val: 'A' },
         { col: 'order_date', op: '==', val: Date.UTC(2024, 9, 7, 6), grain },
       ],
     });
@@ -466,7 +489,10 @@ test('adhoc temporal levels compare a naive ISO datetime, not an epoch integer',
   };
   eventHandlers.click(event());
   expect(setDataMask.mock.lastCall[0].extraFormData).toEqual({
-    filters: [{ col, op: '==', val: '2024-10-01T00:00:00' }],
+    filters: [
+      { col: 'category', op: '==', val: 'A' },
+      { col, op: '==', val: '2024-10-01T00:00:00' },
+    ],
   });
   eventHandlers.contextmenu(event());
   const [, , context] = onContextMenu.mock.lastCall;
@@ -810,6 +836,12 @@ test.each([undefined, 'created_at'])(
     expect(context.crossFilter.dataMask.extraFormData).toEqual({
       filters: [
         {
+          col: 'order_date',
+          op: '==',
+          val: OCTOBER_2003,
+          grain: TimeGranularity.MONTH,
+        },
+        {
           col: 'ship_date',
           op: 'TEMPORAL_RANGE',
           val: '2003-10-01T00:00:00 : 2003-11-01T00:00:00',
@@ -945,4 +977,31 @@ test('drill-by keeps empty ancestor and selected breadcrumb labels aligned', () 
       (filter: { formattedVal: string }) => filter.formattedVal,
     ),
   ).toEqual(['Classic Cars', '']);
+});
+
+test('cross-filtering a child segment carries every ancestor in path order', () => {
+  const context = rightClickContext(
+    { columns: ['category', 'product_line', 'deal_size'] },
+    ['Vintage', 'Classic Cars', null],
+    ['Vintage', 'Classic Cars', '<NULL>'],
+  );
+  expect(context.crossFilter.dataMask.extraFormData.filters).toEqual([
+    { col: 'category', op: '==', val: 'Vintage' },
+    { col: 'product_line', op: '==', val: 'Classic Cars' },
+    { col: 'deal_size', op: '==', val: null },
+  ]);
+  expect(context.crossFilter.dataMask.filterState.selectedValues).toEqual([
+    'Vintage,Classic Cars,<NULL>',
+  ]);
+});
+
+test('cross-filtering a root segment sends a single filter', () => {
+  const context = rightClickContext(
+    { columns: ['category', 'product_line'] },
+    ['Vintage'],
+    ['Vintage'],
+  );
+  expect(context.crossFilter.dataMask.extraFormData.filters).toEqual([
+    { col: 'category', op: '==', val: 'Vintage' },
+  ]);
 });
