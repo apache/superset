@@ -105,6 +105,17 @@ def test_reject_conflicting_calendar_definitions() -> None:
         types.catalog_selection(request, [second, first])
 
 
+def test_repeated_standard_catalog_entry() -> None:
+    """Repeated identical ISO declarations still bind as one member."""
+    field: types.Dimension = types.Dimension(
+        "d", "d", pa.date32(), grains=frozenset({types.Grains.DAY})
+    )
+    selection: types.DimensionSelection = types.DimensionSelection(
+        field, types.Grains.DAY
+    )
+    assert types.catalog_selection(selection, [field, field]) == selection
+
+
 def test_calendar_labels_preserve_unambiguous_titles() -> None:
     """Disambiguation must not collide with an existing model title."""
     field: types.Dimension = types.Dimension(
@@ -185,6 +196,8 @@ def test_calendar_declaration() -> None:
     """Validate provider declarations before collapsing them to a set."""
     with pytest.raises(ValueError, match="255"):
         types.Grain.calendar("é" * 128)
+    with pytest.raises(ValueError, match="definition"):
+        types.Grain.calendar("retail", definition="")
     with pytest.raises(ValueError, match="duration"):
         types.Grain.calendar("retail", nominal_duration="month")
     with pytest.raises(ValueError, match="Only calendar"):
@@ -261,18 +274,6 @@ def test_calendar_bucket_contract() -> None:
     suite.test_query_outputs("grain", view, {"grain": (query, starts)})
     view.get_compatible_dimensions.return_value = {member}
     suite.test_declared_grains_decode(view, {"grain": (query, starts)})
-    # Native probe, native range reference, then the same range on the calendar.
-    raw: pa.Table = pa.table({"d": [date(2026, 1, 5), date(2026, 1, 31)]})
-    view.get_table.side_effect = [
-        types.SemanticResult([], table) for table in (raw, starts, starts)
-    ]
-    suite.test_grained_filter_semantics("range_raw", view, {"grain": (query, starts)})
-    view.get_table.side_effect = None
-    view.get_compatible_dimensions.return_value = set()
-    with pytest.raises(pytest.skip.Exception, match="native reference"):
-        suite.test_grained_filter_semantics(
-            "range_raw", view, {"grain": (query, starts)}
-        )
     view.get_table.return_value = types.SemanticResult(
         [], pa.table({"d": [date(2026, 1, 31), date(2026, 3, 7), date(2026, 4, 4)]})
     )
@@ -283,6 +284,53 @@ def test_calendar_bucket_contract() -> None:
         view.get_table.return_value = types.SemanticResult([], invalid)
         with pytest.raises(AssertionError, match="bucket type"):
             suite.test_query_outputs("grain", view, {"grain": (query, invalid)})
+        with pytest.raises(AssertionError, match="bucket type"):
+            suite.test_declared_grains_decode(view, {"grain": (query, invalid)})
+
+
+def test_calendar_range_uses_native_reference() -> None:
+    """A January 31 cutoff keeps only one of two rows in the irregular period."""
+    period: types.Grain = types.Grain.calendar("retail", nominal_duration="P1M")
+    member: types.Dimension = types.Dimension(
+        "d", "d", pa.date32(), grains=frozenset({period})
+    )
+    selected: types.DimensionSelection = types.DimensionSelection(member, period)
+    count: types.Metric = types.Metric("n", "n", pa.int64(), "COUNT(*)")
+    query: types.SemanticQuery = types.SemanticQuery([count], [selected])
+    starts: list[date] = [date(2026, 1, 4), date(2026, 2, 1), date(2026, 3, 8)]
+    full: pa.Table = pa.table({"d": starts, "n": [2, 2, 1]})
+    trimmed: pa.Table = pa.table({"d": starts, "n": [1, 2, 1]})
+    raw: pa.Table = pa.table({"d": [date(2026, 1, 5), date(2026, 1, 31)]})
+    view: MagicMock = MagicMock()
+    view.get_dimensions.return_value = {member}
+    view.get_compatible_dimensions.return_value = {member}
+    cases: dict[str, tuple[types.SemanticQuery, pa.Table]] = {"grain": (query, full)}
+    suite: testing.SemanticProviderConformance = testing.SemanticProviderConformance()
+    view.get_table.side_effect = [
+        types.SemanticResult([], table) for table in (raw, trimmed, trimmed)
+    ]
+    suite.test_grained_filter_semantics("range_raw", view, cases)
+    index: int
+    operand: types.DimensionSelection
+    for index, operand in enumerate((types.DimensionSelection(member), selected), 1):
+        assert view.get_table.call_args_list[index].args[0].filters == {
+            types.Filter(
+                types.PredicateType.WHERE,
+                operand,
+                types.Operator.GREATER_THAN_OR_EQUAL,
+                date(2026, 1, 31),
+            )
+        }
+    view.get_table.side_effect = [
+        types.SemanticResult([], table) for table in (raw, trimmed, full)
+    ]
+    with pytest.raises(AssertionError, match="n: expected"):
+        suite.test_grained_filter_semantics("range_raw", view, cases)
+    view.get_compatible_dimensions.return_value = set()
+    view.get_table.side_effect = None
+    view.get_table.return_value = types.SemanticResult([], full)
+    with pytest.raises(pytest.skip.Exception, match="native reference"):
+        suite.test_grained_filter_semantics("range_raw", view, cases)
 
 
 def test_catalog_support_is_separate_from_selected_grain() -> None:

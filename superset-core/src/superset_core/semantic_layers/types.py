@@ -421,12 +421,15 @@ def catalog_selection(
     ``SemanticQueryRejectedError`` with ``INVALID_QUERY``, so providers report
     forged operands consistently.
     """
-    # Check ambiguity before equality can collapse different calendar revisions.
+    # Equal calendar IDs can carry conflicting revisions. Preserve multiplicity
+    # for those requests, while repeated identical ISO entries bind as before.
+    grain: Grain | None = selection.grain
+    named: bool = grain is not None and grain.kind == "calendar"
     matches: list[Dimension] = [
         dimension for dimension in dimensions if dimension.name == selection.name
     ]
     # Unknown or ambiguous names, and an id the provider did not issue, refuse.
-    if len(matches) != 1:
+    if len(matches if named else set(matches)) != 1:
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
     dimension: Dimension = matches[0]
     if dimension.id != selection.dimension.id:
@@ -436,8 +439,7 @@ def catalog_selection(
     ):
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
     # An ID survives a definition change. Only the catalog owns its revision.
-    grain: Grain | None = selection.grain
-    if grain is not None and grain.kind == "calendar":
+    if named:
         grain = next(candidate for candidate in dimension.grains if candidate == grain)
     return DimensionSelection(dimension, grain)
 
