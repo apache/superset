@@ -69,7 +69,7 @@ from superset.security.manager import (
 )
 from superset.sql.parse import Table
 from superset.superset_typing import AdhocColumn, AdhocMetric
-from superset.utils.core import DatasourceName, override_user
+from superset.utils.core import DatasourceName, DatasourceType, override_user
 from tests.integration_tests.conftest import with_feature_flags
 
 
@@ -7161,6 +7161,152 @@ def test_get_catalogs_accessible_by_user_hierarchical_cached_list(
     assert isinstance(result, set)
 
 
+@pytest.mark.parametrize(
+    "database_name, catalog, schema_perm, expected",
+    [
+        pytest.param(
+            "example.mycompany.local",
+            None,
+            "[example.mycompany.local].[main]",
+            {"main"},
+            id="database",
+        ),
+        pytest.param(
+            "prod",
+            None,
+            "[prod].[sales.main]",
+            {"sales.main"},
+            id="schema",
+        ),
+        pytest.param(
+            "prod.eu",
+            "my.sales",
+            "[prod.eu].[my.sales].[sales.main]",
+            {"sales.main"},
+            id="database, catalog and schema",
+        ),
+        pytest.param(
+            "warehouse [prod].eu",
+            None,
+            "[warehouse [prod].eu].[main]",
+            {"main"},
+            id="dot after a bracket",
+        ),
+        pytest.param(
+            "prod",
+            None,
+            "[prod.eu].[main]",
+            set(),
+            id="access to another database",
+        ),
+    ],
+)
+def test_get_schemas_accessible_by_user_names_with_dots(
+    mocker: MockerFixture,
+    app_context: None,
+    database_name: str,
+    catalog: str | None,
+    schema_perm: str,
+    expected: set[str],
+) -> None:
+    """
+    Test that `get_schemas_accessible_by_user` finds the schema when the names in the
+    permission contain dots. DuckDB, for example, lists its schemas as `sales.main`.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "can_access_catalog", return_value=False)
+    mocker.patch.object(
+        sm,
+        "user_view_menu_names",
+        side_effect=[
+            {schema_perm},  # schema_access
+            set(),  # datasource_access
+        ],
+    )
+
+    database = mocker.MagicMock()
+    database.database_name = database_name
+    database.get_default_catalog.return_value = catalog
+
+    schemas = {"main", "sales.main", "other"}
+
+    assert sm.get_schemas_accessible_by_user(database, catalog, schemas) == expected
+
+
+@pytest.mark.parametrize(
+    "database_name, catalog_perms, schema_perms, expected",
+    [
+        pytest.param(
+            "prod.eu",
+            {"[prod.eu].[sales]"},
+            set(),
+            {"sales"},
+            id="catalog access, database",
+        ),
+        pytest.param(
+            "prod",
+            {"[prod].[my.sales]"},
+            set(),
+            {"my.sales"},
+            id="catalog access, catalog",
+        ),
+        pytest.param(
+            "prod.eu",
+            set(),
+            {"[prod.eu].[my.sales].[main]"},
+            {"my.sales"},
+            id="schema access, database and catalog",
+        ),
+        pytest.param(
+            "prod.eu",
+            set(),
+            {"[prod.eu].[main]"},
+            {"default"},
+            id="schema access, default catalog",
+        ),
+        pytest.param(
+            "prod",
+            {"[prod.eu].[sales]"},
+            {"[prod.eu].[sales].[main]"},
+            set(),
+            id="access to another database",
+        ),
+    ],
+)
+def test_get_catalogs_accessible_by_user_names_with_dots(
+    mocker: MockerFixture,
+    app_context: None,
+    database_name: str,
+    catalog_perms: set[str],
+    schema_perms: set[str],
+    expected: set[str],
+) -> None:
+    """
+    Test that `get_catalogs_accessible_by_user` finds the catalog when the names in
+    the permissions contain dots.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(
+        sm,
+        "user_view_menu_names",
+        side_effect=[
+            catalog_perms,  # catalog_access
+            schema_perms,  # schema_access
+            set(),  # datasource_access
+        ],
+    )
+
+    database = mocker.MagicMock()
+    database.database_name = database_name
+    database.get_default_catalog.return_value = "default"
+
+    catalogs = {"default", "sales", "my.sales"}
+
+    assert sm.get_catalogs_accessible_by_user(database, catalogs) == expected
+
+
 def test_get_rls_filters_uses_table_id_directly(
     mocker: MockerFixture,
     app_context: None,
@@ -9146,3 +9292,61 @@ def test_add_user_preserves_caller_supplied_password(
     # Password stays empty; the pre-hashed value is honored by FAB.
     assert base_add_user.call_args.args[5] == ""
     assert base_add_user.call_args.args[6] == "pre-hashed"
+
+
+def _drill_datasource(mocker: MockerFixture, datasource_id: int) -> Any:
+    """Build a table-typed datasource stub for drill access checks."""
+    datasource = mocker.MagicMock()
+    datasource.id = datasource_id
+    datasource.type = DatasourceType.TABLE
+    return datasource
+
+
+def test_drill_via_dashboard_access_guest_respects_token_dataset_scope(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    A guest whose token lists ``datasets`` may drill a dashboard member only
+    when that dataset id is on the list. A member outside the list is refused,
+    matching the scope enforced on the chart-data path.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch("superset.is_feature_enabled", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=True)
+    mocker.patch.object(sm, "has_guest_access", return_value=True)
+
+    guest_user = mocker.MagicMock(guest_token={"datasets": [10]})
+    mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=guest_user)
+
+    dashboard = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+
+    allowed = _drill_datasource(mocker, 10)
+    denied = _drill_datasource(mocker, 11)
+
+    assert sm.can_drill_dataset_via_dashboard_access(allowed, dashboard) is True
+    assert sm.can_drill_dataset_via_dashboard_access(denied, dashboard) is False
+
+
+def test_drill_via_dashboard_access_non_guest_unchanged(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    A non-guest dashboard viewer with promiscuous access keeps drill access to
+    any member datasource; the token scope only applies to guests.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch("superset.is_feature_enabled", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    mocker.patch.object(sm, "has_promiscuous_dashboard_access", return_value=True)
+    allowlist = mocker.patch.object(sm, "_guest_token_allows_dataset")
+
+    dashboard = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+
+    datasource = _drill_datasource(mocker, 99)
+
+    assert sm.can_drill_dataset_via_dashboard_access(datasource, dashboard) is True
+    allowlist.assert_not_called()
