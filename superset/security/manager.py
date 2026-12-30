@@ -7585,7 +7585,10 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 if allowed_datasets is not None and (
                     datasource.type != DatasourceType.TABLE
                     or not isinstance(allowed_datasets, list)
-                    or not all(isinstance(d, int) for d in allowed_datasets)
+                    or not all(
+                        isinstance(d, int) and not isinstance(d, bool)
+                        for d in allowed_datasets
+                    )
                     or datasource.id not in allowed_datasets
                 ):
                     raise SupersetSecurityException(
@@ -7659,10 +7662,34 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             )
 
         if chart:
+            if self.is_guest_user():
+                # An embedded guest may access only member charts of a
+                # dashboard their guest token grants, bounded by any dataset
+                # allowlist on the token. Ignore non-guest role, viewer, and
+                # datasource grants (mirrors the dashboard branch above and
+                # ChartFilter.apply).
+                if (
+                    is_feature_enabled("EMBEDDED_SUPERSET")
+                    and any(
+                        self.has_guest_access(dashboard_)
+                        for dashboard_ in chart.dashboards
+                    )
+                    # Deliberately table-pinned: the guest token ``datasets``
+                    # allowlist is dataset-id space, so resolving other
+                    # datasource types here would reintroduce id-collision
+                    # ambiguity — a semantic-view member chart under an
+                    # allowlist therefore fails closed.
+                    and self._guest_token_allows_dataset(
+                        chart.datasource.id if chart.datasource else None
+                    )
+                ):
+                    return
+                raise SupersetSecurityException(self.get_chart_access_error_object(chart))
+
             if self.is_admin() or self.is_editor(chart):
                 return
 
-            if self.can_view_all_charts() and not self.is_guest_user():
+            if self.can_view_all_charts():
                 return
 
             if chart.viewers:
@@ -7674,30 +7701,6 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # semantic-view charts here.
                 chart_datasource := chart.resolved_datasource
             ) is not None and self.can_access_datasource(chart_datasource):
-                return
-
-            # An embedded guest may access a member chart of a dashboard their
-            # guest token grants. Embedded dashboards render their member charts
-            # client-side, so the chart definitions must be served even though a
-            # guest holds no standalone datasource grant. The chart's dataset
-            # must still satisfy any allowlist the token carries, and data
-            # queries are re-checked through the datasource branch above (which
-            # receives the dashboard context in the chart-data form_data).
-            if (
-                is_feature_enabled("EMBEDDED_SUPERSET")
-                and self.is_guest_user()
-                and any(
-                    self.has_guest_access(dashboard_) for dashboard_ in chart.dashboards
-                )
-                # Deliberately table-pinned: the guest token ``datasets``
-                # allowlist is dataset-id space, so resolving other
-                # datasource types here would reintroduce id-collision
-                # ambiguity — a semantic-view member chart under an
-                # allowlist therefore fails closed.
-                and self._guest_token_allows_dataset(
-                    chart.datasource.id if chart.datasource else None
-                )
-            ):
                 return
 
             raise SupersetSecurityException(self.get_chart_access_error_object(chart))
@@ -8646,7 +8649,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             return True
         return (
             isinstance(allowed_datasets, list)
-            and all(isinstance(d, int) for d in allowed_datasets)
+            and all(
+                isinstance(d, int) and not isinstance(d, bool) for d in allowed_datasets
+            )
             and datasource_id in allowed_datasets
         )
 

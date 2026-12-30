@@ -197,6 +197,19 @@ def test_raise_for_access_malformed_datasets_claim_blocks_access() -> None:
         SupersetSecurityManager.raise_for_access(sm, datasource=datasource)
 
 
+def test_raise_for_access_bool_datasets_claim_blocks_access() -> None:
+    """Booleans are int subclasses in Python and must be rejected as dataset IDs."""
+    from superset.security.manager import SupersetSecurityManager
+
+    guest_user = _make_guest_user(datasets=None)
+    guest_user.guest_token["datasets"] = [True]  # type: ignore[list-item]
+    sm = _sm_for_access_test(guest_user)
+    datasource = _make_datasource(dataset_id=1)
+
+    with pytest.raises(SupersetSecurityException):
+        SupersetSecurityManager.raise_for_access(sm, datasource=datasource)
+
+
 # ---------------------------------------------------------------------------
 # GuestTokenCreateSchema — datasets field
 # ---------------------------------------------------------------------------
@@ -224,6 +237,26 @@ def test_guest_token_create_schema_datasets_accepted() -> None:
         }
     )
     assert result["datasets"] == [7, 8]
+
+
+@pytest.mark.parametrize("bad_datasets", [[True], [False], [0], [-1], ["7"]])
+def test_guest_token_create_schema_datasets_rejects_invalid_elements(
+    bad_datasets: list[object],
+) -> None:
+    """datasets must only accept strict positive integers."""
+    from marshmallow import ValidationError
+
+    from superset.security.api import GuestTokenCreateSchema
+
+    schema = GuestTokenCreateSchema()
+    with pytest.raises(ValidationError):
+        schema.load(
+            {
+                "resources": [{"type": "dashboard", "id": "abc"}],
+                "rls": [],
+                "datasets": bad_datasets,
+            }
+        )
 
 
 # ---------------------------------------------------------------------------
