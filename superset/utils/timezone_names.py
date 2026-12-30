@@ -22,12 +22,20 @@ one with the same rules, which can be the wrong place: ``Iceland`` is a link to
 ``Africa/Abidjan``. So this is a list, and a test checks that each pair has the same
 clock.
 
+Python looks for each name in the files of the system and then in the ``tzdata``
+package. When only one of them has the older name, the two names can come from
+versions of the tz database with different rules. See :func:`_have_the_same_clock`.
+
 Not listed, because the name is safer as it is:
 
 - ``EST``, ``CET``, ``EST5EDT`` and the like, which are not places
 - ``Europe/Kiev``, ``America/Godthab`` and ``Pacific/Enderbury``. They were renamed
   in 2020 or later, so that a database can know only the older name.
 """
+
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 CURRENT_NAMES: dict[str, str] = {
     "Africa/Asmera": "Africa/Asmara",
@@ -152,6 +160,38 @@ CURRENT_NAMES: dict[str, str] = {
 }
 
 
+#: The years in which the two names of a zone must agree. Rules after 2037 repeat.
+_COMPARED_YEARS = (1970, 2038)
+
+
+@lru_cache(maxsize=None)
+def _have_the_same_clock(older: str, current: str) -> bool:
+    """
+    Whether the time zone data of this server has the same rules for both names.
+
+    An older name that it does not have cannot disagree.
+    """
+    try:
+        after = ZoneInfo(current)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return False
+    try:
+        before = ZoneInfo(older)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return True
+    start, end = (datetime(year, 1, 1, tzinfo=timezone.utc) for year in _COMPARED_YEARS)
+    return all(
+        (day := start + timedelta(days=count)).astimezone(before).utcoffset()
+        == day.astimezone(after).utcoffset()
+        for count in range((end - start).days)
+    )
+
+
 def current_zone_name(name: str | None) -> str | None:
-    """``America/New_York`` for ``US/Eastern``. Any other value is returned as is."""
-    return CURRENT_NAMES.get(name, name) if name else name
+    """
+    ``America/New_York`` for ``US/Eastern``. Any other value is returned as is, and
+    so is a name whose clock would change.
+    """
+    if name and (current := CURRENT_NAMES.get(name)):
+        return current if _have_the_same_clock(name, current) else name
+    return name

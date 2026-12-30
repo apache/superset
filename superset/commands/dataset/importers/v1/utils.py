@@ -1190,6 +1190,8 @@ def _import_dataset(  # noqa: C901
 
     # TODO (betodealmeida): move this logic to import_from_dict
     config = config.copy()
+    # Exports omit an unset zone, so an overwrite must clear the stored one.
+    config.setdefault("timezone", None)
     _clear_timezone_on_unsupported_engine(config)
     for key in JSON_KEYS:
         if config.get(key) is not None:

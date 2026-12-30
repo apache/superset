@@ -47,7 +47,11 @@ def upgrade() -> None:
 
 
 def _move_zones_to_extra() -> None:
-    """Keep each zone in ``extra["timezone"]``, which wins over the older value."""
+    """
+    Keep each zone in ``extra["timezone"]``, which wins over the older value.
+
+    An empty zone is kept too: it is a choice of no zone.
+    """
     datasets = sa.table(
         "tables",
         sa.column("id", sa.Integer),
@@ -57,7 +61,7 @@ def _move_zones_to_extra() -> None:
     bind = op.get_bind()
     rows = bind.execute(
         sa.select(datasets.c.id, datasets.c.timezone, datasets.c.extra).where(
-            datasets.c.timezone.is_not(None), datasets.c.timezone != ""
+            datasets.c.timezone.is_not(None)
         )
     ).all()
     for dataset_id, zone, raw_extra in rows:
@@ -68,7 +72,7 @@ def _move_zones_to_extra() -> None:
             extra = None
         if not isinstance(extra, dict):
             logger.warning(
-                "Dataset %s: the time zone %s is lost, because its extra settings "
+                "Dataset %s: the time zone %r is lost, because its extra settings "
                 "are not a JSON object",
                 dataset_id,
                 zone,

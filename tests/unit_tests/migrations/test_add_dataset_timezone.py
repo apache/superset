@@ -86,6 +86,10 @@ def test_upgrade_and_downgrade(engine: Engine) -> None:
         ("Asia/Tokyo", '{"a": 1}', {"a": 1, "timezone": "Asia/Tokyo"}),
         ("Asia/Tokyo", '{"timezone": "UTC"}', {"timezone": "Asia/Tokyo"}),
         (None, '{"timezone": "UTC"}', {"timezone": "UTC"}),
+        # An empty zone is a choice of no zone, also over an older one.
+        ("", None, {"timezone": ""}),
+        ("", '{"a": 1}', {"a": 1, "timezone": ""}),
+        ("", '{"timezone": "UTC"}', {"timezone": ""}),
         # Nowhere to keep the zone: the downgrade still finishes.
         ("Asia/Tokyo", "[1]", [1]),
         ("Asia/Tokyo", "not json", "not json"),
