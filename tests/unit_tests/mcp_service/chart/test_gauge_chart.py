@@ -36,6 +36,8 @@ from superset.mcp_service.chart.chart_utils import (
     merge_chart_form_data,
     merge_form_data_for_update,
 )
+from superset.mcp_service.chart.metric_patch import replace_native_metrics
+from superset.mcp_service.chart.plugins.gauge import GaugeChartPlugin
 from superset.mcp_service.chart.preview_utils import (
     _GAUGE_COLORS,
     _prepare_gauge_preview,
@@ -49,10 +51,61 @@ from superset.mcp_service.chart.query_result import (
 from superset.mcp_service.chart.schemas import (
     ChartConfig,
     ChartError,
+    ColumnRef,
     GaugeChartConfig,
     GenerateChartRequest,
+    MetricReplacement,
 )
 from superset.mcp_service.common.error_schemas import DatasetContext
+
+
+def test_gauge_bound_metric_swap_checks_labels() -> None:
+    """A native patch cannot silently substitute a bound for the dial."""
+    saved: dict[str, Any] = {
+        "viz_type": "gauge_chart",
+        "max_metric": "quota",
+        "metric": "sales",
+    }
+    swap: MetricReplacement = MetricReplacement(
+        old="sales", new=ColumnRef(sql_expression="SUM(amount)", label="quota")
+    )
+    with pytest.raises(ValueError, match="duplicate metric label"):
+        replace_native_metrics(saved, [swap])
+
+    rename: MetricReplacement = MetricReplacement(
+        old="quota", new=ColumnRef(name="target", saved_metric=True)
+    )
+    updated: dict[str, Any] = replace_native_metrics(saved, [rename])[0]
+    assert updated == {**saved, "max_metric": "target"}
+
+
+def test_gauge_bound_metric_survives_only_compatible_updates() -> None:
+    """An inherited expression must not shadow the requested saved metric."""
+    saved: dict[str, Any] = {
+        "viz_type": "gauge_chart",
+        "metric": "old",
+        "min_metric": {
+            "expressionType": "SQL",
+            "sqlExpression": "MIN(amount)",
+            "label": "sales",
+        },
+    }
+    config: GaugeChartConfig = GaugeChartConfig(
+        chart_type="gauge",
+        metric=ColumnRef(name="sales", saved_metric=True),
+        sort_by_metric=False,
+    )
+    merged: dict[str, Any] = merge_form_data_for_update(
+        saved, map_gauge_config(config), config
+    )
+    plugin: GaugeChartPlugin = GaugeChartPlugin()
+    with pytest.raises(ValueError, match="min_metric"):
+        plugin.validate_merged_form_data(merged, 1, update_config=config)
+
+    for bound in ("floor", "sales"):
+        merged["min_metric"] = bound
+        plugin.validate_merged_form_data(merged, 1, update_config=config)
+        assert merged["min_metric"] == bound
 
 
 class TestGaugeChartConfigSchema:
@@ -708,7 +761,6 @@ class TestGaugeDatasetValidation:
     def test_non_numeric_simple_metric_rejected_but_count_allowed(
         self, monkeypatch
     ) -> None:
-        from superset.mcp_service.chart.plugins.gauge import GaugeChartPlugin
         from superset.mcp_service.chart.validation.dataset_validator import (
             DatasetValidator,
         )
