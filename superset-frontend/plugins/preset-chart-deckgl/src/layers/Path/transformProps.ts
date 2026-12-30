@@ -122,7 +122,13 @@ function processPathData(
     let feature: PathFeature = {
       path,
       timestamp: record[DTTM_ALIAS],
-      extraProps: {},
+      // Tooltips look metrics up by their label, which excludeKeys leaves out
+      extraProps: {
+        ...(metricLabel && { [metricLabel]: record[metricLabel] }),
+        ...(widthMetricLabel && {
+          [widthMetricLabel]: record[widthMetricLabel],
+        }),
+      },
     };
 
     if (metricLabel && record[metricLabel] != null) {

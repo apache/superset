@@ -28,7 +28,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm import Session
 
 from superset.commands.dataset.columns.delete import DeleteDatasetColumnCommand
-from superset.commands.dataset.update import UpdateDatasetCommand
+from superset.commands.dataset.update import _DatasetUpdate, UpdateDatasetCommand
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.daos.dataset import DatasetDAO
 from superset.extensions import db
@@ -133,7 +133,10 @@ def test_a_description_only_put_survives_the_column_delete(
     command = UpdateDatasetCommand(dataset.id, {"description": "just a note"})
     command._model = dataset  # noqa: SLF001
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)  # noqa: SLF001
+    command._validate_partition_mapping(  # noqa: SLF001
+        _DatasetUpdate(model=dataset, properties=command._properties),  # noqa: SLF001
+        exceptions,
+    )
 
     assert exceptions == []
 

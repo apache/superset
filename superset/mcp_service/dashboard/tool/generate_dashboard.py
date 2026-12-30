@@ -22,7 +22,7 @@ This tool creates a new dashboard with specified charts and layout configuration
 """
 
 import logging
-from typing import Annotated, Any, Dict, List
+from typing import Annotated, Any
 
 from fastmcp import Context
 from flask import g
@@ -59,7 +59,7 @@ from superset.utils import json
 logger = logging.getLogger(__name__)
 
 
-def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
+def _create_dashboard_layout(chart_objects: list[Any]) -> dict[str, Any]:
     """
     Create a simple dashboard layout with charts arranged in a grid.
 
@@ -69,7 +69,7 @@ def _create_dashboard_layout(chart_objects: List[Any]) -> Dict[str, Any]:
     Args:
         chart_objects: List of Chart ORM objects (not IDs)
     """
-    layout: Dict[str, Any] = {}
+    layout: dict[str, Any] = {}
 
     # Grid configuration based on real Superset dashboard patterns
     # Use 2-chart rows with medium-sized charts (like existing dashboards)
@@ -152,7 +152,7 @@ _DEFAULT_DASHBOARD_TITLE = "Dashboard"
 _MAX_TITLE_LENGTH = 150
 
 
-def _generate_title_from_charts(chart_objects: List[Any]) -> str:
+def _generate_title_from_charts(chart_objects: list[Any]) -> str:
     """
     Build a descriptive dashboard title from the included chart names.
 
@@ -221,7 +221,9 @@ def generate_dashboard(  # noqa: C901
     - To add a chart to an EXISTING dashboard, use add_chart_to_existing_dashboard.
       Never use this tool as a fallback when add_chart_to_existing_dashboard fails.
     - All charts must exist and be accessible to current user
-    - Omitted, empty, or whitespace-only titles are generated from chart names.
+    - Omitted or blank titles default to chart names.
+    - For cross-filtering, pass ``{"request": {"chart_ids": [1],
+      "json_metadata_overrides": {"cross_filters_enabled": true}}}``.
     - Layout: by default, charts are arranged in an auto-generated 2-column
       grid. When ``position_json`` is supplied, that explicit layout is used
       instead and the auto-generated grid is skipped — use this to compose
@@ -339,7 +341,7 @@ def generate_dashboard(  # noqa: C901
             # When the caller supplied json_metadata_overrides, merge those
             # in shallowly so the LLM can override label_colors / color_scheme
             # / cross_filters_enabled without re-specifying the whole shape.
-            json_metadata_dict: Dict[str, Any] = {
+            json_metadata_dict: dict[str, Any] = {
                 "filter_scopes": {},
                 "expanded_slices": {},
                 "refresh_frequency": 0,
@@ -359,15 +361,14 @@ def generate_dashboard(  # noqa: C901
                 "chart_configuration": {},
             }
             if request.json_metadata_overrides:
-                if limits_error := time_range_limits_error(
-                    request.json_metadata_overrides, None
-                ):
+                overrides = dict(request.json_metadata_overrides)
+                if limits_error := time_range_limits_error(overrides, None):
                     return GenerateDashboardResponse(
                         dashboard=None,
                         dashboard_url=None,
                         error=limits_error[1],
                     )
-                json_metadata_dict.update(request.json_metadata_overrides)
+                json_metadata_dict.update(overrides)
             json_metadata = json.dumps(json_metadata_dict)
 
             try:

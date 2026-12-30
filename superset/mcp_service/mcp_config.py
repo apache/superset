@@ -18,8 +18,8 @@
 
 import logging
 import secrets
-from collections.abc import Callable
-from typing import Any, Dict, Optional, Sequence, TYPE_CHECKING
+from collections.abc import Callable, Sequence
+from typing import Any, Optional, TYPE_CHECKING
 
 from fastmcp.server.auth.providers.jwt import JWTVerifier
 from flask import Flask
@@ -70,6 +70,11 @@ WEBDRIVER_BASEURL_USER_FRIENDLY = WEBDRIVER_BASEURL
 # When unset, the tool falls back to a neutral default that points at the
 # user's Superset administrator and the Apache Superset issue tracker.
 MCP_BUG_REPORT_CONTACT: str | None = None
+
+# Instructions the MCP server sends to clients when they connect. When None, the
+# built-in instructions are used. A custom text replaces them completely, so it
+# must not mention tools removed with MCP_DISABLED_TOOLS.
+MCP_INSTRUCTIONS: str | None = None
 
 # Optional dataset routing mode, narrowing MCP tools to a set of registered
 # dataset UUIDs (see SCOPED_TOOLS in dataset_scope.py). None preserves the
@@ -190,9 +195,10 @@ MCP_RBAC_ENABLED = True
 #   MCP_DISABLED_TOOLS = {"extensions.myorg.myext.some_tool"}
 MCP_DISABLED_TOOLS: set[str] = set()
 
-# Whether agents may publish canvases: commit_canvas_draft, and
-# convert_dashboard_to_canvas, whose canvas is published as it is created.
-# With False both tools are removed and agents hand drafts to people to
+# Whether agents may publish canvases: commit_canvas_draft,
+# convert_dashboard_to_canvas, whose canvas is published as it is created,
+# and restore_canvas_version, which publishes an earlier definition. With
+# False those tools are removed and agents hand drafts to people to
 # publish from the canvas page.
 MCP_CANVAS_AGENT_PUBLISH = True
 
@@ -483,6 +489,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "delete_canvas_draft",
         # Changes with every draft write; a cached read would be stale.
         "get_canvas_draft",
+        "restore_canvas_version",
         "update_canvas",
         "apply_dashboard_filters",
         "create_dataset",
@@ -515,6 +522,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "restore_dataset",
         # Version history is edit-gated per object and changes on every save,
         # so a principal-blind cache must never serve it.
+        "list_canvas_versions",
         "list_chart_versions",
         "list_dashboard_versions",
         "save_sql_query",
@@ -947,7 +955,7 @@ def _build_jwt_verifier(
     """Construct the JWT verifier from configured keys/secret."""
     debug_errors = app.config.get("MCP_JWT_DEBUG_ERRORS", False)
 
-    common_kwargs: Dict[str, Any] = {
+    common_kwargs: dict[str, Any] = {
         "issuer": app.config.get("MCP_JWT_ISSUER"),
         "audience": app.config.get("MCP_JWT_AUDIENCE"),
         "required_scopes": app.config.get("MCP_REQUIRED_SCOPES", []),
@@ -1067,6 +1075,7 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
         "MCP_STATELESS_HTTP": MCP_STATELESS_HTTP,
         "MCP_RBAC_ENABLED": MCP_RBAC_ENABLED,
         "MCP_DISABLED_TOOLS": set(MCP_DISABLED_TOOLS),
+        "MCP_INSTRUCTIONS": MCP_INSTRUCTIONS,
         "MCP_PNG_PREVIEW_ENABLED": MCP_PNG_PREVIEW_ENABLED,
         "MCP_PNG_PREVIEW_TIMEOUT_SECONDS": MCP_PNG_PREVIEW_TIMEOUT_SECONDS,
         "MCP_PNG_PREVIEW_MAX_CONCURRENT": MCP_PNG_PREVIEW_MAX_CONCURRENT,

@@ -95,6 +95,21 @@ These are raw [D3 format specifiers](https://github.com/d3/d3-format#locale_form
 
 Use these when a metric's underlying values are stored in meters or centimeters but are easier to read at a coarser unit — for example, distances traveled, cable/pipe lengths, or elevation changes.
 
+## Showing times in the viewer's time zone
+
+Date and time format controls, such as a Table chart's **Timestamp format**, take
+[D3 time format](https://github.com/d3/d3-time-format) strings and show times in UTC, the way
+Superset treats the times it reads from the database. Start the format
+with `local!` to format them in the time zone of the viewer's browser instead:
+
+| Format | 15:30 UTC on 2024-03-01, seen by a viewer in New York |
+| --- | --- |
+| `%Y-%m-%d %H:%M` | `2024-03-01 15:30` |
+| `local!%Y-%m-%d %H:%M` | `2024-03-01 10:30` |
+
+Type the format into the control and select it from the dropdown. `local!` only changes how
+times are shown: queries, filters and time ranges still use the times stored in the database.
+
 ## Currency
 
 Some chart types also expose currency-specific formatting, including a dynamic mode that reads the currency from a column value. See [Dynamic Currency Formatting](./creating-your-first-dashboard.mdx#dynamic-currency-formatting) for details.

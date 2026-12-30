@@ -26,9 +26,10 @@ from __future__ import annotations
 
 import io
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any, Mapping
+from typing import Any
 
 import pandas as pd
 from flask import current_app
@@ -46,19 +47,19 @@ SMART_NUMBER_SIGNED = "SMART_NUMBER_SIGNED"
 ALLOWED_ALIGNMENTS = frozenset({"left", "center", "right"})
 
 # strftime tokens used by Table/Pivot time format controls → Excel format codes.
-_STRFTIME_TO_EXCEL: tuple[tuple[str, str], ...] = (
-    ("%Y", "yyyy"),
-    ("%y", "yy"),
-    ("%m", "mm"),
-    ("%d", "dd"),
-    ("%H", "hh"),
-    ("%I", "hh"),
-    ("%M", "mm"),
-    ("%S", "ss"),
-    ("%p", "AM/PM"),
-    ("%b", "mmm"),
-    ("%B", "mmmm"),
-)
+_STRFTIME_TO_EXCEL = {
+    "%Y": "yyyy",
+    "%y": "yy",
+    "%m": "mm",
+    "%d": "dd",
+    "%H": "hh",
+    "%I": "hh",
+    "%M": "mm",
+    "%S": "ss",
+    "%p": "AM/PM",
+    "%b": "mmm",
+    "%B": "mmmm",
+}
 
 _CURRENCY_EXCEL_SYMBOL = {
     "USD": "$",
@@ -137,16 +138,28 @@ def d3_number_to_excel(
     return _currency_excel_format(body, currency)
 
 
+def _quote_excel_literal(text: str) -> str:
+    """Quote the text of a date format, where Excel reads bare letters as codes."""
+    return re.sub(
+        r'[^ \-/:.,"]+|"',
+        lambda match: '\\"' if match.group() == '"' else f'"{match.group()}"',
+        text,
+    )
+
+
 def d3_time_to_excel(d3_time_format: str | None) -> str | None:
     """Translate a Python/d3 strftime string into an Excel date format."""
     if not d3_time_format or "%" not in d3_time_format:
         return None
-    excel = d3_time_format
-    for token, replacement in _STRFTIME_TO_EXCEL:
-        excel = excel.replace(token, replacement)
-    if "%" in excel:
-        return None
-    return excel or None
+    excel = ""
+    for part in re.findall(r"%.?|[^%]+", d3_time_format, re.DOTALL):
+        if not part.startswith("%"):
+            excel += _quote_excel_literal(part)
+        elif part in _STRFTIME_TO_EXCEL:
+            excel += _STRFTIME_TO_EXCEL[part]
+        else:
+            return None
+    return excel
 
 
 def detected_currency_from_frame(
@@ -197,6 +210,35 @@ def _currency_excel_format(number_body: str, currency: Mapping[str, Any] | None)
     return ";".join(f"{quoted}{section}" for section in sections)
 
 
+def metric_currency_formats(
+    datasource_data: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Map metric names to their saved currency; a metric's own currency wins."""
+    stored = datasource_data.get("currency_formats") or datasource_data.get(
+        "currencyFormats"
+    )
+    currency_formats: dict[str, dict[str, Any]] = (
+        {
+            metric: currency
+            for metric, currency in stored.items()
+            if isinstance(metric, str) and isinstance(currency, dict)
+        }
+        if isinstance(stored, dict)
+        else {}
+    )
+    currency_formats.update(
+        {
+            metric["metric_name"]: metric["currency"]
+            for metric in datasource_data.get("metrics") or []
+            if isinstance(metric, dict)
+            and isinstance(metric.get("metric_name"), str)
+            and isinstance(metric.get("currency"), dict)
+            and metric["currency"].get("symbol")
+        }
+    )
+    return currency_formats
+
+
 def attach_datasource_formats(
     form_data: Mapping[str, Any],
     datasource_data: Mapping[str, Any] | None,
@@ -212,9 +254,7 @@ def attach_datasource_formats(
         if column_formats:
             merged["columnFormats"] = column_formats
     if not merged.get("currencyFormats") and not merged.get("currency_formats"):
-        currency_formats = datasource_data.get(
-            "currency_formats"
-        ) or datasource_data.get("currencyFormats")
+        currency_formats = metric_currency_formats(datasource_data)
         if currency_formats:
             merged["currencyFormats"] = currency_formats
     if "currency_code_column" not in merged:

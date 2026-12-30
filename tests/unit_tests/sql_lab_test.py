@@ -17,6 +17,7 @@
 # pylint: disable=import-outside-toplevel, invalid-name, unused-argument, too-many-locals
 
 import json  # noqa: TID251
+import re
 import time
 from decimal import Decimal
 from typing import Any
@@ -2464,6 +2465,14 @@ def test_get_sql_results_builds_a_request_when_there_is_none(
     assert captured["user"] == "the-user"
 
 
+def _on_one_line(statement: SQLStatement) -> str:
+    """
+    Format a statement on one line, without the padding inside parentheses.
+    """
+    sql = " ".join(statement.format(comments=False).split())
+    return re.sub(r"\(\s+", "(", re.sub(r"\s+\)", ")", sql))
+
+
 def test_apply_rls(mocker: MockerFixture) -> None:
     """
     Test the ``apply_rls`` helper function.
@@ -2522,6 +2531,111 @@ FROM (
     c2 = 2
 ) AS "t2"
         """.strip()
+    )
+
+
+@pytest.mark.parametrize(
+    "sql, allows_subqueries, expected",
+    [
+        pytest.param(
+            "SELECT * FROM t0, LATERAL (VALUES ((SELECT x FROM t1))) AS l(x)",
+            True,
+            'SELECT * FROM (SELECT * FROM t0 WHERE c0 = 0) AS "t0", LATERAL (VALUES '
+            '((SELECT x FROM (SELECT * FROM t1 WHERE c1 = 1) AS "t1"))) AS l(x)',
+            id="lateral-as-subquery",
+        ),
+        pytest.param(
+            "SELECT * FROM t0, LATERAL (VALUES ((SELECT x FROM t1))) AS l(x)",
+            False,
+            "SELECT * FROM t0, LATERAL (VALUES ((SELECT x FROM t1 WHERE t1.c1 = 1))) "
+            "AS l(x) WHERE t0.c0 = 0",
+            id="lateral-as-predicate",
+        ),
+        pytest.param(
+            "INSERT INTO t VALUES ((SELECT x FROM t1))",
+            True,
+            "INSERT INTO t VALUES "
+            '((SELECT x FROM (SELECT * FROM t1 WHERE c1 = 1) AS "t1"))',
+            id="insert-as-subquery",
+        ),
+        pytest.param(
+            "INSERT INTO t VALUES ((SELECT x FROM t1))",
+            False,
+            "INSERT INTO t VALUES ((SELECT x FROM t1 WHERE t1.c1 = 1))",
+            id="insert-as-predicate",
+        ),
+        pytest.param(
+            "CREATE TABLE t AS VALUES ((SELECT x FROM t1))",
+            True,
+            "CREATE TABLE t AS VALUES "
+            '((SELECT x FROM (SELECT * FROM t1 WHERE c1 = 1) AS "t1"))',
+            id="ctas-as-subquery",
+        ),
+        pytest.param(
+            "CREATE TABLE t AS VALUES ((SELECT x FROM t1))",
+            False,
+            "CREATE TABLE t AS VALUES ((SELECT x FROM t1 WHERE t1.c1 = 1))",
+            id="ctas-as-predicate",
+        ),
+    ],
+)
+def test_apply_rls_values_rows(
+    mocker: MockerFixture,
+    sql: str,
+    allows_subqueries: bool,
+    expected: str,
+) -> None:
+    """
+    Test that ``apply_rls`` adds the rules of a table read by a sub-query in a
+    row of a ``VALUES`` list, with the method the engine spec asks for: a
+    sub-query when the engine allows them, a predicate otherwise.
+    """
+    mocker.patch.object(PostgresEngineSpec, "allows_subqueries", allows_subqueries)
+    database = mocker.MagicMock()
+    database.get_default_schema_for_query.return_value = "public"
+    database.get_default_catalog.return_value = "examples"
+    database.db_engine_spec = PostgresEngineSpec
+    rules = {"t0": ["c0 = 0"], "t1": ["c1 = 1"]}
+    mocker.patch(
+        "superset.utils.rls.get_predicates_for_table",
+        side_effect=lambda table, *args, **kwargs: rules.get(table.table, []),
+    )
+
+    parsed_statement = SQLStatement(sql, "postgresql")
+
+    assert apply_rls(database, "examples", "public", parsed_statement)
+    assert _on_one_line(parsed_statement) == expected
+
+
+def test_apply_rls_values_rows_excluded_dataset(mocker: MockerFixture) -> None:
+    """
+    Test that a table read by a sub-query in a ``VALUES`` row of a virtual
+    dataset's SQL is a sub-query read: it gets the rules of the dataset passed as
+    ``exclude_dataset_id``, which the tables in the dataset's own ``FROM`` don't.
+    """
+    database = mocker.MagicMock()
+    database.get_default_schema_for_query.return_value = "public"
+    database.get_default_catalog.return_value = "examples"
+    database.db_engine_spec = PostgresEngineSpec
+    mocker.patch("superset.utils.rls._dataset_has_rls", return_value=True)
+    mocker.patch(
+        "superset.utils.rls.get_predicates_for_table",
+        side_effect=lambda table, *args, **kwargs: (
+            [] if kwargs["exclude_dataset_id"] == 1 else ["c1 = 1"]
+        ),
+    )
+
+    parsed_statement = SQLStatement(
+        "SELECT * FROM t1, LATERAL (VALUES ((SELECT x FROM t1))) AS l(x)",
+        "postgresql",
+    )
+
+    assert apply_rls(
+        database, "examples", "public", parsed_statement, exclude_dataset_id=1
+    )
+    assert _on_one_line(parsed_statement) == (
+        "SELECT * FROM t1, LATERAL (VALUES "
+        '((SELECT x FROM (SELECT * FROM t1 WHERE c1 = 1) AS "t1"))) AS l(x)'
     )
 
 
@@ -3574,3 +3688,86 @@ def test_execute_sql_statements_rejects_search_path_set_by_template_param(
             log_params={},
         )
     connect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("mutated_sql", "committed"),
+    [("INSERT INTO users VALUES (1)", True), (None, False)],
+    ids=["mutator-write", "read"],
+)
+def test_get_sql_results_commits_write_from_per_statement_mutator(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    app_context: None,
+    tmp_path: Any,
+    mutated_sql: str | None,
+    committed: bool,
+) -> None:
+    """A read the per-statement mutator turned into a write is committed."""
+    from contextlib import contextmanager
+    from unittest.mock import PropertyMock
+
+    from sqlalchemy import create_engine
+
+    from superset import sql_lab
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.sql_lab import Query
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'mutator.db'}")
+    Query.__table__.create(engine)
+
+    database = MagicMock()
+    database.db_engine_spec = SqliteEngineSpec
+    database.allow_dml = True
+    database.allow_run_async = False
+    database.get_default_schema_for_query.return_value = "main"
+    database.mutate_sql_based_on_config.side_effect = lambda sql, is_split=False: (
+        mutated_sql if is_split and mutated_sql else sql
+    )
+    mocker.patch.object(Query, "database", PropertyMock(return_value=database))
+    mocker.patch.object(Query, "to_dict", return_value={"id": 123})
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": True})
+
+    conn = MagicMock()
+
+    @contextmanager
+    def raw_connection(*args: Any, **kwargs: Any) -> Any:
+        yield conn
+
+    database.get_raw_connection = raw_connection
+
+    mocker.patch.object(
+        sql_lab, "execute_query", return_value=MagicMock(size=1, columns=[])
+    )
+    mocker.patch.object(sql_lab, "results_backend", None)
+    mocker.patch.object(
+        sql_lab, "_serialize_and_expand_data", return_value=([], [], [], [])
+    )
+    mocker.patch.object(sql_lab.security_manager, "find_user", return_value=None)
+
+    with Session(engine) as session:
+        query = Query(
+            id=123,
+            client_id="mutator-write",
+            database_id=1,
+            sql="SELECT 1",
+            status=QueryStatus.PENDING,
+        )
+        session.add(query)
+        session.commit()
+        mocker.patch.object(sql_lab.db, "session", session)
+
+        payload = sql_lab.execute_sql_statements(
+            123,
+            "SELECT 1",
+            True,
+            False,
+            None,
+            False,
+            None,
+        )
+
+        assert payload is not None
+        assert payload["status"] == QueryStatus.SUCCESS
+        assert conn.commit.called is committed
+    engine.dispose()

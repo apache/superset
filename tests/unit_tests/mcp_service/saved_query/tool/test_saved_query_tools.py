@@ -76,6 +76,23 @@ class TestSavedQueryFilterSchema:
         f = SavedQueryFilter(col="created_by_fk", opr="eq", value=42)
         assert f.col == "created_by_fk"
 
+    @pytest.mark.parametrize("col", ["db_id", "created_by_fk"])
+    @pytest.mark.parametrize("value", ["abc", "", "1.5", 1.5, True, [1, "abc"]])
+    def test_id_filter_rejects_non_integer(self, col, value):
+        """Integer columns; PostgreSQL raises DataError/ProgrammingError on these."""
+        opr = "in" if isinstance(value, list) else "eq"
+        with pytest.raises(ValidationError, match="filter_value_not_integer_id"):
+            SavedQueryFilter(col=col, opr=opr, value=value)
+
+    @pytest.mark.parametrize("col", ["db_id", "created_by_fk"])
+    def test_id_filter_coerces_integer_strings(self, col):
+        assert SavedQueryFilter(col=col, opr="eq", value="7").value == 7
+        assert SavedQueryFilter(col=col, opr="in", value=["7", 8]).value == [7, 8]
+
+    def test_id_null_and_pattern_operators_keep_values(self):
+        assert SavedQueryFilter(col="db_id", opr="is_null", value="").value == ""
+        assert SavedQueryFilter(col="db_id", opr="sw", value="1").value == "1"
+
 
 def create_mock_saved_query(
     saved_query_id: int = 1,

@@ -18,9 +18,10 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
-from typing import Any, Callable, cast, Literal, TYPE_CHECKING, TypedDict
+from typing import Any, cast, Literal, TYPE_CHECKING, TypedDict
 
 import sqlalchemy as sa
 from apispec import APISpec
@@ -430,6 +431,24 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
     @classmethod
     def epoch_to_dttm(cls) -> str:
         return "(TIMESTAMP 'epoch' + to_seconds({col}))"
+
+    @classmethod
+    def year_to_dttm(cls) -> str:
+        # ``DATE_TRUNC`` has no overload taking a bare integer, float or
+        # text year, so a ``%Y`` column (e.g. ``year`` on the
+        # ``video_game_sales`` example dataset) failed every grained query.
+        # ``MAKE_TIMESTAMP`` propagates NULL, so a missing year stays NULL,
+        # and it keeps the value a timestamp for every grain: ``MAKE_DATE``
+        # returns a date, which the sub-day ``TIME_BUCKET`` grains preserve
+        # as a date instead of a timestamp. Only the first four
+        # characters are read, matching the Postgres conversion, so
+        # integer, float and text years (including ``2024.0`` and
+        # season-style ``2014-15``) and an untyped calculated column
+        # returning a date all read the same way.
+        return (
+            "MAKE_TIMESTAMP(CAST(LEFT(CAST({col} AS TEXT), 4) AS INTEGER), "
+            "1, 1, 0, 0, 0)"
+        )
 
     @classmethod
     def convert_dttm(
