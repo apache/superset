@@ -656,6 +656,9 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                         timeseries_limit_metric=None,
                         result_type="full",
                         extras={},
+                        series_columns=[],
+                        annotation_layers=[],
+                        filter=[],
                     )
                 ]
             )
@@ -697,6 +700,10 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                 series_limit_metric=None,
                 timeseries_limit_metric=None,
                 result_type="full",
+                extras={},
+                series_columns=[],
+                annotation_layers=[],
+                filter=[],
             )
             query.configure_mock(**fields)
             with self.subTest(name):

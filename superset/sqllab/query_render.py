@@ -26,6 +26,10 @@ from jinja2 import TemplateError
 from jinja2.meta import find_undeclared_variables
 
 from superset import is_feature_enabled
+from superset.commands.dataset.exceptions import (
+    DatasetInvalidError,
+    DatasetNotFoundError,
+)
 from superset.commands.sql_lab.execute import SqlQueryRender
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
@@ -81,6 +85,14 @@ class SqlQueryRenderImpl(SqlQueryRender):
             return rendered_query
         except TemplateError as ex:
             self._raise_template_exception(ex, execution_context)
+        except (DatasetNotFoundError, DatasetInvalidError) as ex:
+            # A ``dataset`` or ``metric`` macro given the id of a dataset that
+            # does not exist, or ``get_dataset_id`` given a name that no
+            # dataset or more than one dataset has: the query's problem, like
+            # the template errors below, and answered the same way.
+            self._raise_template_exception(
+                ex, execution_context, reason_message=ex.message
+            )
         except SupersetTemplateEngineException:
             # A failure inside the template engine is a server problem, so it
             # keeps its 500.
@@ -158,21 +170,7 @@ class SqlQueryRenderImpl(SqlQueryRender):
         execution_context: SqlJsonExecutionContext,
         reason_message: str | None = None,
     ) -> NoReturn:
-        # The double-brace hint only fits the generic malformed-parameter
-        # message; a template error's own message stands alone.
-        raise SqlQueryRenderException(
-            sql_json_execution_context=execution_context,
-            error_type=SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR,
-            reason_message=reason_message
-            or __("The query contains one or more malformed template parameters."),
-            suggestion_help_msg=None
-            if reason_message
-            else __(
-                "Please check your query and confirm that all template "
-                "parameters are surround by double braces, for example, "
-                '"{{ ds }}". Then, try running your query again.'
-            ),
-        ) from ex
+        raise template_exception(execution_context, reason_message) from ex
 
 
 class SqlQueryRenderException(SqlLabException):
@@ -207,3 +205,31 @@ class SqlQueryRenderException(SqlLabException):
         if self._extra:
             rv["extra"] = self._extra
         return rv
+
+
+def template_exception(
+    execution_context: SqlJsonExecutionContext,
+    reason_message: str | None = None,
+) -> SqlQueryRenderException:
+    """
+    The 400 that answers a template the query's author has to fix.
+
+    :param execution_context: The execution context of the query
+    :param reason_message: The template error's own message, when it has one;
+        without it the generic malformed-parameter message is used
+    """
+    # The double-brace hint only fits the generic malformed-parameter
+    # message; a template error's own message stands alone.
+    return SqlQueryRenderException(
+        sql_json_execution_context=execution_context,
+        error_type=SupersetErrorType.INVALID_TEMPLATE_PARAMS_ERROR,
+        reason_message=reason_message
+        or __("The query contains one or more malformed template parameters."),
+        suggestion_help_msg=None
+        if reason_message
+        else __(
+            "Please check your query and confirm that all template "
+            "parameters are surround by double braces, for example, "
+            '"{{ ds }}". Then, try running your query again.'
+        ),
+    )

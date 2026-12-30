@@ -55,6 +55,7 @@ from sqlalchemy.sql import Select
 
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.databases.error_provenance import mark_database_engine_error
+from superset.db_engine_specs.exceptions import SupersetDBAPIOperationalError
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
     LockAlreadyHeldException,
@@ -809,6 +810,51 @@ def test_get_sqla_engine_doris_enforces_local_infile(
     database = Database(
         database_name="my_db",
         sqlalchemy_uri="doris://u:p@h/db",
+        extra=extra,
+        encrypted_extra=encrypted_extra,
+    )
+    database._get_sqla_engine(nullpool=False)
+
+    _, kwargs = create_engine_mock.call_args
+    assert kwargs["connect_args"].get("local_infile") == 0
+
+
+@pytest.mark.parametrize(
+    "extra,encrypted_extra",
+    [
+        ("{}", None),
+        (json.dumps({"engine_params": {"connect_args": {"local_infile": 1}}}), None),
+        ("{}", json.dumps({"connect_args": {"local_infile": 1}})),
+    ],
+)
+def test_get_sqla_engine_starrocks_enforces_local_infile(
+    mocker: MockerFixture,
+    extra: str,
+    encrypted_extra: str | None,
+) -> None:
+    """
+    ``StarRocksEngineSpec.adjust_engine_params`` does not call ``super()``, so
+    the enforced ``connect_args`` it inherits from ``MySQLEngineSpec`` are
+    applied only by ``_get_sqla_engine``. The StarRocks dialect subclasses
+    ``MySQLDialect_pymysql`` (driver ``pymysql``).
+    """
+    from sqlalchemy.dialects import registry
+    from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
+
+    from superset.models.core import Database
+
+    class StarRocksDialect(MySQLDialect_pymysql):
+        name = "starrocks"
+
+    mocker.patch.dict(registry.impls, {"starrocks": lambda: StarRocksDialect})
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri="starrocks://u:p@h/catalog.db",
         extra=extra,
         encrypted_extra=encrypted_extra,
     )
@@ -3307,6 +3353,22 @@ def test_function_names_warns_when_database_unreachable(
     spec = mocker.MagicMock()
     spec.get_function_names.side_effect = sqlalchemy.exc.OperationalError(
         "SELECT 1", {}, Exception("HTTP status 503")
+    )
+    database.get_db_engine_spec = mocker.MagicMock(return_value=spec)
+    logger = mocker.patch("superset.models.core.logger")
+
+    assert database.function_names == []
+    assert logger.warning.called
+    assert not logger.error.called
+
+
+def test_function_names_warns_on_superset_dbapi_operational_error(
+    mocker: MockerFixture,
+) -> None:
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    spec = mocker.MagicMock()
+    spec.get_function_names.side_effect = SupersetDBAPIOperationalError(
+        "failed to execute: Read timed out"
     )
     database.get_db_engine_spec = mocker.MagicMock(return_value=spec)
     logger = mocker.patch("superset.models.core.logger")

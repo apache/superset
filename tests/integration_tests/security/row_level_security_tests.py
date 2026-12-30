@@ -1181,11 +1181,12 @@ def test_rls_filter_in_sqllab_adhoc_query_cache_key():
 
 @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
 def test_create_api_invalid_subject_failure(admin_client):
+    table = db.session.query(SqlaTable).first()
     payload = {
         "name": "rls 1",
         "clause": "1=1",
         "filter_type": "Base",
-        "tables": [1],
+        "tables": [table.id],
         "subjects": [999999],
     }
     rv = admin_client.post("/api/v1/rowlevelsecurity/", json=payload)

@@ -18,7 +18,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  \n"
 "Report-Msgid-Bugs-To: ted.korostiled@gmail.com\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: 2026-04-30 22:04+0300\n"
 "Last-Translator: Danylo Korostil\n"
 "Language: uk\n"
@@ -665,6 +665,10 @@ msgid "%s (copy from %s)"
 msgstr "%s (копія з %s)"
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -846,6 +850,12 @@ msgid "%s column(s)"
 msgstr "%s стовпців"
 
 #, python-format
+msgid ""
+"%s could not be tagged because you don’t have edit permissions to all "
+"selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -949,12 +959,6 @@ msgstr[3] ""
 #, python-format
 msgid "%s item(s)"
 msgstr "%s обʼєктів"
-
-#, python-format
-msgid ""
-"%s items could not be tagged because you don’t have edit permissions to "
-"all selected objects."
-msgstr "%s обʼєктів неможливо редагувати, бо не до всіх із них у вас є доступ."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -1080,6 +1084,14 @@ msgstr[3] "%s с тому"
 #, python-format
 msgid "%s saved metric(s)"
 msgstr "%s збережених показників"
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de, es, fr,
 # it, ja, pt, pt_BR, ru, sl, sr, sr_Latn, zh_TW]
@@ -1693,6 +1705,17 @@ msgstr ""
 "виберіть поля або збережені значення. Якщо він націлений на інше "
 "семантичне подання, вилучіть цю діаграму з його області дії."
 
+msgid ""
+"A dashboard filter this report refers to no longer exists. Update the "
+"report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid ""
+"A dashboard filter this report uses no longer exists: %(filters)s. The "
+"report will not be sent until you remove or replace it."
+msgstr ""
+
 msgid "A database error occurred. Please try again shortly."
 msgstr ""
 
@@ -1811,6 +1834,11 @@ msgid ""
 msgstr ""
 "Множник, що застосовується до радіуса точки. Використовуйте це для "
 "рівномірного масштабування всіх точок."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Створиться нова діаграма та звіт."
@@ -4106,6 +4134,12 @@ msgstr "Показує показники у вигляді стовпчиків
 msgid "Bar orientation"
 msgstr "Напрямок стовпчика"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Основа"
 
@@ -4688,6 +4722,13 @@ msgstr "Неможливо вилучити тему, яка вказана си
 msgid "Cannot find the table (%s) metadata."
 msgstr "Неможливо знайти метадані таблиці (%s)."
 
+#, python-format
+msgid ""
+"Cannot flatten the result: the column(s) %(names)s are present both as an"
+" index level and as a column. Rename or remove the duplicate column or "
+"dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr "Тунель SSH підтримує лише один набір реєстраційних даних"
 
@@ -4723,6 +4764,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -5886,11 +5930,11 @@ msgid ""
 "table."
 msgstr "Стовпець, що містить регіональні коди ISO 3166-2 у вашій таблиці."
 
-msgid "Column containing latitude data"
-msgstr "Стовпець з даними широти"
+msgid "Column containing latitude data, in decimal degrees"
+msgstr ""
 
-msgid "Column containing longitude data"
-msgstr "Стовпець з даними довготи"
+msgid "Column containing longitude data, in decimal degrees"
+msgstr ""
 
 msgid "Column data types"
 msgstr "Типи даних стовпця"
@@ -6345,6 +6389,9 @@ msgstr "Далі"
 msgid "Continuous"
 msgstr "Безперервний"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Контури"
 
@@ -6752,6 +6799,12 @@ msgstr ""
 msgid "Create and explore dataset"
 msgstr "Створити та дослідити набір даних"
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 msgid "Create chart"
 msgstr "Створити діаграму"
 
@@ -7059,6 +7112,9 @@ msgstr "Дата й час"
 #, python-format
 msgid "DB column %(col_name)s has unknown type: %(value_type)s"
 msgstr "Стовпець %(col_name)s у базі даних має невідомий тип: %(value_type)s"
+
+msgid "DB engine"
+msgstr ""
 
 msgid "DD/MM format dates, international and European format"
 msgstr "Формат дати ДД/ММ, міжнародний та європейський формат"
@@ -7581,6 +7637,9 @@ msgstr "Набір даних перейменовано"
 msgid "Dataset renamed to '%s'"
 msgstr "Набір даних перейменовано на «%s»"
 
+msgid "Dataset saved, columns not refreshed"
+msgstr ""
+
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "Схема набору даних некоректна, через помилку: %(error)s"
@@ -7649,9 +7708,6 @@ msgstr "Джерело даних"
 
 msgid "Date Time Format"
 msgstr "Формат дати та часу"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -8730,6 +8786,9 @@ msgstr ""
 "Перетягніть стовпці та показники сюди, щоб налаштувати вміст підказки. "
 "Порядок важить — елементи показуються в підказках у тому ж порядку. "
 "Натисніть кнопку, щоб вручну вибрати стовпці та показники."
+
+msgid "Drag to move"
+msgstr ""
 
 #, fuzzy
 msgid "Drag to reorder"
@@ -10122,6 +10181,12 @@ msgstr ""
 "Розширення '%(extension_id)s' перевищило квоту постійного сховища в "
 "%(quota)d байтів."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Розширення"
 
@@ -10285,6 +10350,10 @@ msgstr ""
 #, fuzzy
 msgid "Failed to fetch API keys"
 msgstr "Не вдалося додати мітку до елементів"
+
+#, python-format
+msgid "Failed to fetch user info: %s"
+msgstr ""
 
 msgid "Failed to generate chart edit URL"
 msgstr "Не вдалося створити посилання для редагування діаграми"
@@ -10853,8 +10922,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Розмір шрифту для найменшого значення у списку"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -12871,6 +12940,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Посилання скопійовано!"
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -13304,6 +13376,9 @@ msgstr ""
 "Позначає діаграми, створені через географічний контракт MCP, щоб Explore "
 "зберігав їхні перевірки валідації."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -13593,6 +13668,9 @@ msgstr "Показник з назвою [%s] повторюється"
 
 msgid "Metric percent change in value from `since` to `until`"
 msgstr "Відсоткова зміна значення від «до» до «після»"
+
+msgid "Metric separator"
+msgstr ""
 
 msgid "Metric that defines the size of the bubble"
 msgstr "Показник, що визначає розмір бульбашки"
@@ -14157,6 +14235,9 @@ msgstr "Пропускна здатність мережі в байтах/с у
 msgid "New"
 msgstr "Створити"
 
+msgid "New canvas"
+msgstr ""
+
 msgid "New chart"
 msgstr "Нова діаграма"
 
@@ -14415,6 +14496,9 @@ msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "Наразі до цього звіту не додано жодного фільтра."
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -15173,6 +15257,9 @@ msgstr "Відкрити як нову діаграму"
 msgid "Open as new dashboard"
 msgstr "Відкрити як нову панель"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Open chart in new tab"
@@ -15304,6 +15391,9 @@ msgstr ""
 msgid "Optional name of the data column."
 msgstr "Назва стовпця з даними."
 
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
+msgstr ""
+
 msgid "Optional warning about use of this metric"
 msgstr "Попередження щодо використання цього показника"
 
@@ -15336,9 +15426,6 @@ msgid "Options"
 msgstr "Варіанти"
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -15648,6 +15735,9 @@ msgid ""
 msgstr ""
 "Розподіл відсікаються, якщо відношення висоти до висоти батьківського "
 "елемента менше цього значення"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "Пароль"
@@ -16512,6 +16602,9 @@ msgstr "Ранжування"
 
 msgid "Ratio"
 msgstr "Відношення сторін"
+
+msgid "Ratio (%)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -17667,6 +17760,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Рядків на сторінку, 0 означає, що немає сторінок"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -20692,6 +20788,13 @@ msgstr ""
 msgid "Table cache timeout"
 msgstr "Тривалість кешу"
 
+#, python-brace-format
+msgid ""
+"Table chart only. Show cells as links that open in a new tab. {value} is "
+"replaced with the cell value, for example "
+"https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 msgid "Table columns"
 msgstr "Стовпці таблиці"
 
@@ -20766,9 +20869,10 @@ msgstr "Неправильні параметри мітки."
 msgid "Tag updated"
 msgstr "Мітку оновлено"
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
-msgstr "Вказано мітками %s %ss"
+msgid "Tagged %s"
+msgstr ""
 
 msgid "Tagged Object could not be deleted."
 msgstr "Неможливо вилучити елемент з міткою."
@@ -20943,6 +21047,9 @@ msgstr "Текст / розмітка"
 
 msgid "Text align"
 msgstr "Вирівнювання тексту"
+
+msgid "Text displayed between the primary and secondary metrics"
+msgstr ""
 
 msgid "Text embedded in email"
 msgstr "Текст, долучений до листа"
@@ -21212,10 +21319,31 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
+msgstr ""
+
 msgid ""
 "The canvas was replaced since this draft started, so all your changes "
 "were reapplied to it without checking what they overwrite. Review them, "
 "then save."
+msgstr ""
+
+msgid ""
+"The canvas was saved after its history loaded, so the restore was "
+"cancelled to keep that save. Reload the history and choose the version to"
+" restore again."
 msgstr ""
 
 #, python-format
@@ -21420,6 +21548,11 @@ msgstr "Звіт збережено"
 msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
+msgid ""
+"The dashboard tab this report was sending no longer exists. Select a tab "
+"before saving, or the report will send the whole dashboard."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -21586,6 +21719,15 @@ msgstr ""
 "Набір даних було змінено іншим користувачем або вкладкою браузера після "
 "того, як ви його відкрили. Відкрийте його знову, щоб отримати останню "
 "версію, а потім повторно застосуйте свої зміни."
+
+#, python-format
+msgid ""
+"The dataset was saved, but its columns could not be refreshed from its "
+"SQL: %(error)s"
+msgstr ""
+
+msgid "The dataset was saved, but its columns could not be refreshed."
+msgstr ""
 
 msgid "The datasource couldn't be loaded"
 msgstr "Джерело даних неможливо завантажити"
@@ -22833,6 +22975,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr "Значення перетинаються з іншими порогами"
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 msgid "The version of the service"
 msgstr "Версія служби"
 
@@ -23949,6 +24094,9 @@ msgstr[1] ""
 msgstr[2] ""
 msgstr[3] ""
 
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
+
 msgid "This folder is currently empty"
 msgstr "Ця тека наразі порожня"
 
@@ -24181,6 +24329,12 @@ msgstr ""
 msgid ""
 "This query asks for more rows than this semantic provider can return. "
 "Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+#, python-format
+msgid ""
+"This report refers to %(missing)s, which no longer exists on the "
+"dashboard. Update the report to refer to active filters."
 msgstr ""
 
 #, python-format
@@ -25588,6 +25742,9 @@ msgstr "Невідомий користувач"
 
 msgid "Unknown value"
 msgstr "Невідоме значення"
+
+msgid "Unnamed filter"
+msgstr ""
 
 msgid "Unpin"
 msgstr "Відкріпити"
@@ -27244,8 +27401,8 @@ msgid ""
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
-msgstr "Ви додаєте мітку до %s %ss"
+msgid "You are adding tags to %s"
+msgstr ""
 
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
@@ -27750,6 +27907,12 @@ msgstr ""
 "Ви змінили набір даних. Збережено всі елементи з даними (стовпці, "
 "показники), які підходять до нового набору даних."
 
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
+
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "Ваш обліковий запис увімкнено. Можете заходити."
 
@@ -27985,6 +28148,9 @@ msgstr ""
 "[Необов’язково] цей вторинний показник використовується для визначення "
 "кольору як відношення до основного показника. Якщо її не вказано, колір "
 "буде категоріальним і залежатиме від міток"
+
+msgid "[unknown error]"
+msgstr ""
 
 msgid "[untitled customization]"
 msgstr "[налаштування без назви]"
@@ -28273,6 +28439,9 @@ msgstr "css"
 
 msgid "css_template"
 msgstr "css_template"
+
+msgid "ctrl + click"
+msgstr ""
 
 msgid "cumsum"
 msgstr "накопичувальна сума"
@@ -28863,6 +29032,9 @@ msgstr ""
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr "nativeFilters[%(idx)s].nativeFilterId має бути непорожнім рядком"
 
+msgid "new label"
+msgstr ""
+
 msgid "no SQL validator is configured"
 msgstr "не налаштовано жодної перевірки SQL"
 
@@ -29366,3 +29538,6 @@ msgstr[3] "…і ще %s діаграм"
 #, fuzzy
 msgid "№"
 msgstr "№"
+
+msgid "⌘ + click"
+msgstr ""

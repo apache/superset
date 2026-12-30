@@ -120,6 +120,23 @@ class DashboardSlugConflictError(CommandException):
         "another active dashboard. Rename one of the dashboards and retry."
     )
 
+    def __init__(self, slug: str | None = None) -> None:
+        # Name the claimed slug when the caller knows it, so the response
+        # says exactly what to rename; without one (a missing slug cannot
+        # conflict, but other callers may not have it) keep the generic
+        # class message.
+        if slug is not None:
+            super().__init__(
+                _(
+                    "Dashboard cannot be restored because slug '%(slug)s' is "
+                    "already in use by another active dashboard. Rename one "
+                    "of the dashboards and retry.",
+                    slug=slug,
+                )
+            )
+            return
+        super().__init__()
+
 
 class DashboardDeleteFailedError(DeleteFailedError):
     message = _("Dashboard could not be deleted.")

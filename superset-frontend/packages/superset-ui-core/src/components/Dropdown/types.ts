@@ -16,23 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type { DropdownProps as AntdDropdownProps } from 'antd';
-import type { ReactElement, ReactNode, FocusEvent, KeyboardEvent } from 'react';
+import type { FocusEvent, KeyboardEvent, ReactNode } from 'react';
+import type { DropdownProps } from '@apache-superset/core/components';
 
-export enum IconOrientation {
-  Vertical = 'vertical',
-  Horizontal = 'horizontal',
-}
+export { IconOrientation } from '@apache-superset/core/components';
+export type {
+  DropdownProps,
+  MenuDotsDropdownProps,
+} from '@apache-superset/core/components';
 
-export interface MenuDotsDropdownProps extends AntdDropdownProps {
-  overlay?: ReactElement;
-  iconOrientation?: IconOrientation;
-}
-
-export interface NoAnimationDropdownProps extends AntdDropdownProps {
+export interface NoAnimationDropdownProps extends DropdownProps {
   children: ReactNode;
   onBlur?: (e: FocusEvent<HTMLDivElement>) => void;
   onKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
 }
-
-export type DropdownProps = AntdDropdownProps;
