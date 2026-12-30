@@ -63,7 +63,12 @@ from superset.models.helpers import skip_visibility_filter
 from superset.models.slice import Slice
 from superset.time_range_limits.policy import TIME_RANGE_LIMITS_KEY
 from superset.utils import json
-from superset.utils.core import DatasourceType, get_user_id
+from superset.utils.core import (
+    ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE,
+    DatasourceType,
+    get_annotation_layer_lists,
+    get_user_id,
+)
 from superset.utils.dashboard_filter_scopes_converter import copy_filter_scopes
 from superset.utils.filters import is_excluded_by_extra_access
 
@@ -676,6 +681,59 @@ def _rebind_cloned_chart_identity(new_slice: Slice) -> None:
         new_slice.query_context = bind_slice_id_to_stored_context(
             new_slice.query_context, new_slice.id
         )
+
+
+def _remap_cloned_annotation_sources(
+    new_slice: Slice, old_to_new_slice_ids: dict[int, int]
+) -> None:
+    """Point a cloned chart's annotation layers at the cloned sources.
+
+    ``table``/``line`` annotation layers name their source chart by id in
+    the host chart's stored JSON. When that source was cloned with the
+    dashboard, the layer has to read from the clone: left pointing at the
+    original, the copied dashboard's annotations change (or break) when
+    the original chart is edited or deleted, which is exactly what
+    duplicating the charts is meant to prevent. A source that was not
+    cloned stays a shared reference, and layers that do not reference a
+    chart are untouched. Malformed stored JSON is left as-is, matching
+    ``_rebind_cloned_chart_identity``.
+    """
+
+    def remap(container: dict[str, Any], *, is_query_context: bool) -> bool:
+        changed = False
+        layer_lists = (
+            get_annotation_layer_lists(None, container)
+            if is_query_context
+            else get_annotation_layer_lists(container, None)
+        )
+        for layers in layer_lists:
+            for layer in layers:
+                if not isinstance(layer, dict):
+                    continue
+                value = layer.get("value")
+                if (
+                    layer.get("sourceType")
+                    in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
+                    and isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and value in old_to_new_slice_ids
+                ):
+                    layer["value"] = old_to_new_slice_ids[value]
+                    changed = True
+        return changed
+
+    for field in ("params", "query_context"):
+        stored = getattr(new_slice, field)
+        if not stored:
+            continue
+        try:
+            parsed = json.loads(stored)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(parsed, dict) and remap(
+            parsed, is_query_context=field == "query_context"
+        ):
+            setattr(new_slice, field, json.dumps(parsed))
 
 
 class DashboardDAO(BaseDAO[Dashboard]):
@@ -1520,6 +1578,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
             ]
             _raise_for_unreadable_copy_charts(sources)
             # Duplicating slices as well, mapping old ids to new ones
+            clones: list[Slice] = []
             for slc in sources:
                 new_slice = slc.clone()
                 # ``Slice.clone()`` carries over no subjects, so both
@@ -1531,7 +1590,13 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 _rebind_cloned_chart_identity(new_slice)
                 new_slice.dashboards.append(dash)
                 old_to_new_slice_ids[slc.id] = new_slice.id
+                clones.append(new_slice)
 
+            # Annotation layers reference other charts by id, and a host
+            # chart can be cloned before its annotation source is, so the
+            # remap runs only once every clone id is known.
+            for clone in clones:
+                _remap_cloned_annotation_sources(clone, old_to_new_slice_ids)
             # update chartId of layout entities
             slot: str
             value: Any
