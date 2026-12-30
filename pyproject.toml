@@ -118,7 +118,7 @@ dependencies = [
     # superset/sql/parse.py also imports the private `_traverse_scope` and
     # `_traverse_ctes` from sqlglot.optimizer.scope, which any release may move:
     # run tests/unit_tests/sql/parse_tests.py when bumping
-    "sqlglot>=30.31.0, <31", # 30.16.0 adds Trino inline UDF IF/CASE routine statement parsing
+    "sqlglot>=30.38.0, <31", # 30.16.0 adds Trino inline UDF IF/CASE routine statement parsing
     # newer pandas needs 0.9+
     "tabulate>=0.10.0, <1.0",
     "typing-extensions>=4.16.0, <5",
@@ -218,8 +218,9 @@ fastmcp = [
     # authlib from its dependencies (#46566). authlib.jose is deprecated in
     # favour of joserfc, so stay below the next major in case it is removed.
     "authlib>=1.9.5,<2.0",
-    # JWT verification uses httpx directly; fastmcp 4.x depends on httpx2.
+    # JWT verification handles transport errors from both HTTP clients.
     "httpx>=0.28.1,<1.0",
+    "httpx2>=2.5.0,<3.0",
     # fastmcp 3.x requires mcp<2.0 and fastmcp 4.x (via fastmcp-slim[client])
     # requires mcp>=2.0,<3.0, so the mcp ceiling tracks the fastmcp ceiling
     # (#43876, #44200). The floors stay at fastmcp 3.4.7 / mcp 1.29.1 so
@@ -236,7 +237,7 @@ fastmcp = [
     # - python-multipart (pulled in transitively via fastmcp-slim and mcp).
     "python-multipart>=0.0.37",
     # The PNG chart preview kills a timed-out capture's browser process tree.
-    "psutil>=5.9.0,<8.0",
+    "psutil>=7.2.2,<8.0",
 ]
 # sqlalchemy-firebird >=2.0.0 unconditionally requires SQLAlchemy 2.0 on
 # Python >=3.8 (which covers Superset's >=3.11 floor), with no dual-compat

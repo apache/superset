@@ -33,7 +33,8 @@ from csv import QUOTE_NONE
 from decimal import Decimal
 from functools import partial
 from io import BytesIO, StringIO
-from typing import Any, Optional, TYPE_CHECKING, Union
+from types import SimpleNamespace
+from typing import Any, cast, Optional, TYPE_CHECKING, Union
 
 import numpy as np
 import pandas as pd
@@ -338,7 +339,16 @@ def _apply_rollup_totals(  # pylint: disable=too-many-arguments,too-many-locals
             if row not in row_prefix_depth and column not in column_prefix_depth:
                 continue  # a leaf cell, already carrying its own value
             found, value = lookup(row, column)
-            if found:
+            if not found:
+                continue
+            try:
+                df.iloc[row_position, column_position] = value
+            except (TypeError, ValueError):
+                # The leaf-derived totals are numbers, but this one is text, a date,
+                # the placeholder of an empty total or an integer too large for the
+                # column. pandas 3 no longer widens the column for it.
+                as_objects = df.iloc[:, column_position].astype(object)
+                df.isetitem(column_position, as_objects)
                 df.iloc[row_position, column_position] = value
     return df
 
@@ -2229,7 +2239,9 @@ def _read_excel_for_client_processing(
             verbose_map.get(column, column) for column in expected_columns
         }
 
-    if str(first_column) in expected_columns:
+    header = str(first_column)
+    # The writer puts a quote before a label that looks like a formula.
+    if header in expected_columns or header.removeprefix("'") in expected_columns:
         return df
 
     if _is_default_index_column(df.iloc[:, 0]):
@@ -2274,6 +2286,54 @@ def payload_coltypes(
         else coltype
         for index, coltype in enumerate(coltypes)
     ]
+
+
+def _pivot_by_query_name(
+    df: pd.DataFrame,
+    form_data: dict[str, Any],
+    datasource: Optional[Union["BaseDatasource", "Query"]] = None,
+    apply_number_format: bool = True,
+    detected_currency: Optional[str] = None,
+) -> pd.DataFrame:
+    """
+    Pivot a frame whose columns have the names of the query, then label the result.
+
+    ``pivot_table_v2`` finds each field by its display label. Two fields can share
+    a label, while the names in a query are unique.
+    """
+    data = _get_datasource_data(datasource) if datasource else {"verbose_map": {}}
+    labels = data["verbose_map"]
+    unlabelled = cast(
+        "BaseDatasource", SimpleNamespace(data={**data, "verbose_map": {}})
+    )
+    pivoted = pivot_table_v2(
+        df, form_data, unlabelled, apply_number_format, detected_currency
+    )
+
+    metric_axis = "index" if form_data.get("metricsLayout") == "ROWS" else "columns"
+    metric_level = -1 if form_data.get("combineMetric") else 0
+    pivoted = pivoted.rename(labels, axis=metric_axis, level=metric_level)
+    # The names of the row fields are the header of an exported index.
+    pivoted.index.names = [labels.get(name, name) for name in pivoted.index.names]
+    return pivoted
+
+
+def _unique_json_keys(labels: list[Any]) -> list[Any]:
+    """
+    Number the labels that repeat, since a JSON object keeps one value per key.
+
+    The labels as displayed are in the ``colnames`` and ``indexnames`` of the query.
+    """
+    keys: list[Any] = []
+    used: set[str] = set()
+    for label in labels:
+        key, count = label, 1
+        while str(key) in used:
+            count += 1
+            key = f"{label} ({count})"
+        used.add(str(key))
+        keys.append(key)
+    return keys
 
 
 @event_logger.log_this
@@ -2388,8 +2448,22 @@ def _apply_client_processing(  # noqa: C901
                 columns=_get_datasource_data(datasource)["verbose_map"], inplace=True
             )
 
+        process = post_processor
+        names = query.get("colnames") or []
+        if viz_type == "pivot_table_v2" and len(names) == len(df.columns):
+            # A file does not keep every label as it is: the writer escapes one that
+            # looks like a formula, and pandas numbers repeated ones when reading.
+            # The columns still are in the order of the query.
+            labels = (
+                _get_datasource_data(datasource)["verbose_map"] if datasource else {}
+            )
+            df.columns = pd.Index([labels.get(name, name) for name in names])
+            if not df.columns.is_unique:
+                df.columns = names
+                process = _pivot_by_query_name
+
         apply_number_format = query["result_format"] == ChartDataResultFormat.JSON
-        processed_df = post_processor(
+        processed_df = process(
             df,
             form_data,
             datasource,
@@ -2455,6 +2529,8 @@ def _apply_client_processing(  # noqa: C901
             )
 
         if query["result_format"] == ChartDataResultFormat.JSON:
+            processed_df.columns = _unique_json_keys(list(processed_df.columns))
+            processed_df.index = _unique_json_keys(list(processed_df.index))
             query["data"] = processed_df.to_dict()
         elif query["result_format"] == ChartDataResultFormat.CSV:
             # Route through the formula-escaping CSV writer, consistent with the

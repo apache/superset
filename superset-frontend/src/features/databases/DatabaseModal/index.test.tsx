@@ -19,7 +19,7 @@
 
 // TODO: These tests should be made atomic in separate files
 
-import { useState } from 'react';
+import { ComponentType, useState } from 'react';
 import fetchMock from 'fetch-mock';
 import {
   render,
@@ -36,7 +36,7 @@ import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import setupCodeOverrides from 'src/setup/setupCodeOverrides';
 import * as hooks from 'src/views/CRUD/hooks';
-import { DatabaseObject, ConfigurationMethod } from '../types';
+import { DatabaseObject, ConfigurationMethod, SwitchProps } from '../types';
 import DatabaseModal, {
   dbReducer,
   DBReducerActionType,
@@ -3602,23 +3602,70 @@ test('editing a field clears the connection error', async () => {
   }
 });
 
-function registerSshTunnelExtension() {
-  const extensionsRegistry = getExtensionsRegistry();
-
-  extensionsRegistry.set('ssh_tunnel.form.switch', () => (
+/** Register a custom SSH tunnel switch; the returned function removes it again. */
+function registerSshTunnelExtension(
+  component: ComponentType<any> = () => (
     <>ssh_tunnel.form.switch extension component</>
-  ));
+  ),
+) {
+  const extensionsRegistry = getExtensionsRegistry();
+  const previous = extensionsRegistry.get('ssh_tunnel.form.switch');
+
+  extensionsRegistry.set('ssh_tunnel.form.switch', component);
 
   setupCodeOverrides();
+
+  return () => extensionsRegistry.set('ssh_tunnel.form.switch', previous);
 }
 
 test('should render an extension component if one is supplied', async () => {
-  registerSshTunnelExtension();
-  setup({ dbEngine: 'SQLite' });
-  expect(
-    await screen.findByText('ssh_tunnel.form.switch extension component'),
-  ).toBeInTheDocument();
+  const unregister = registerSshTunnelExtension();
+  try {
+    setup({ dbEngine: 'SQLite' });
+    expect(
+      await screen.findByText('ssh_tunnel.form.switch extension component'),
+    ).toBeInTheDocument();
+  } finally {
+    unregister();
+  }
 });
+
+test('should render the extension component in the dynamic form too', async () => {
+  // The override is registered after the form's modules have loaded, as it
+  // is in the app, where setupCodeOverrides() runs after the imports.
+  const unregister = registerSshTunnelExtension();
+  try {
+    setup({ dbEngine: 'PostgreSQL' });
+    expect(
+      await screen.findByText('ssh_tunnel.form.switch extension component'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('ssh-tunnel-switch')).not.toBeInTheDocument();
+  } finally {
+    unregister();
+  }
+});
+
+// SQLite opens the SQLAlchemy URI form, PostgreSQL the dynamic form.
+test.each(['SQLite', 'PostgreSQL'])(
+  'should pass dbModel to the extension component for %s',
+  async dbEngine => {
+    const unregister = registerSshTunnelExtension(
+      ({ dbModel }: SwitchProps) => (
+        <>
+          {`${dbModel.name} disables SSH tunnels: ${dbModel.engine_information.disable_ssh_tunneling}`}
+        </>
+      ),
+    );
+    try {
+      setup({ dbEngine });
+      expect(
+        await screen.findByText(`${dbEngine} disables SSH tunnels: false`),
+      ).toBeInTheDocument();
+    } finally {
+      unregister();
+    }
+  },
+);
 
 // Tests migrated from the deprecated Cypress suite
 // (cypress-base/cypress/e2e/database/modal.test.ts). The two "error alert"

@@ -48,7 +48,7 @@ const useAdvancedDataTypes = (validHandler: (isValid: boolean) => void) => {
         return;
       }
       debounce(() => {
-        const queryParams = rison.encode({
+        const queryParams = rison.encode_uri({
           type: subjectAdvancedDataType,
           values,
         });

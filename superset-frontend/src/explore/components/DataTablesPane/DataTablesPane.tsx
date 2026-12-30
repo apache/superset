@@ -200,6 +200,7 @@ export const DataTablesPane = ({
     errorMessage,
     queryFormData,
     queryForce,
+    chartStatus,
     ownState,
     isRequest: isRequest.results,
     setForceQuery,
