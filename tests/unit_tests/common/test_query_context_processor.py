@@ -449,6 +449,20 @@ def test_get_data_xlsx(
     assert "number_format" not in mock_df_to_excel.call_args.kwargs
 
 
+@patch("superset.common.query_context_processor.csv.df_to_escaped_csv")
+def test_get_data_leaves_hidden_columns_out_of_a_download(
+    mock_df_to_escaped_csv, processor, mock_query_context
+):
+    df = pd.DataFrame({"col1": [1], "url": ["/x"]})
+    mock_query_context.result_format = ChartDataResultFormat.CSV
+    mock_query_context.form_data = {"export_hidden_columns": ["url"]}
+    mock_df_to_escaped_csv.return_value = "col1\n1\n"
+
+    processor.get_data(df, [GenericDataType.NUMERIC, GenericDataType.STRING])
+
+    assert list(mock_df_to_escaped_csv.call_args.args[0].columns) == ["Column 1"]
+
+
 def test_get_data_json(processor, mock_query_context):
     df = pd.DataFrame({"col1": [1, 2, 3], "col2": ["a", "b", "c"]})
     coltypes = [GenericDataType.NUMERIC, GenericDataType.STRING]

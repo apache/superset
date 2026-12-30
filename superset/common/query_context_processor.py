@@ -1512,6 +1512,16 @@ class QueryContextProcessor:
             return self._to_arrow_ipc(df)
 
         if self._query_context.result_format in ChartDataResultFormat.table_like():
+            # Columns a chart only needs to draw itself, e.g. link URLs.
+            form_data = self._query_context.form_data
+            hidden = (
+                form_data.get("export_hidden_columns")
+                if isinstance(form_data, dict)
+                else None
+            )
+            if hidden:
+                kept = [i for i, name in enumerate(df.columns) if name not in hidden]
+                df, coltypes = df.iloc[:, kept], [coltypes[i] for i in kept]
             include_index = not isinstance(df.index, pd.RangeIndex)
             columns = list(df.columns)
             datasource_data = self._qc_datasource.data
