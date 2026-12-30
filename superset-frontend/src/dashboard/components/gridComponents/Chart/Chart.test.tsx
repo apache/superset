@@ -1890,3 +1890,68 @@ test.each([
     jest.mocked(downloadReason.isDownloadReasonRequired).mockRestore();
   },
 );
+
+test('falls back to the on-screen export when the rows cannot be drawn', async () => {
+  jest.spyOn(redux, 'bindActionCreators').mockRestore();
+  const exportChart = jest
+    .spyOn(exploreUtils, 'exportChart')
+    .mockImplementation((async ({ onResponseBlob }: any) => {
+      const body = JSON.stringify({
+        result: [
+          {
+            colnames: ['state'],
+            coltypes: [1],
+            data: [{ state: 'CA' }, { state: '北京' }],
+          },
+        ],
+      });
+      await onResponseBlob({ text: async () => body });
+    }) as any);
+  const build = jest.spyOn(tableToPdf, 'buildTablePdfWithin');
+  const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
+  const formData = {
+    ...chartQueries[queryId].form_data,
+    viz_type: VizType.Table,
+    server_pagination: true,
+    row_limit: 5000,
+    adhoc_filters: [],
+  };
+  const { findByText, getByRole } = setup(
+    {},
+    {
+      charts: {
+        [queryId]: {
+          ...chartQueries[queryId],
+          form_data: formData,
+          queriesResponse: [{ data: [] }, { data: [{ rowcount: 2 }] }],
+        },
+      },
+      sliceEntities: {
+        ...sliceEntities,
+        slices: {
+          [queryId]: {
+            ...sliceEntities.slices[queryId],
+            viz_type: VizType.Table,
+            form_data: formData,
+          },
+        },
+      },
+      dashboardInfo: {
+        ...defaultState.dashboardInfo,
+        superset_can_download: true,
+      },
+    },
+  );
+  fireEvent.click(getByRole('button', { name: 'More Options' }));
+  fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+  fireEvent.click(await findByText('Export as PDF', {}, { timeout: 5000 }));
+  await waitFor(() => expect(exportChart).toHaveBeenCalled());
+  await exportChart.mock.results[0].value;
+  expect(build).not.toHaveBeenCalled();
+  expect(addWarningToast).toHaveBeenCalledWith(
+    expect.stringContaining('cannot be drawn as PDF text'),
+  );
+  exportChart.mockRestore();
+  build.mockRestore();
+  addWarningToast.mockRestore();
+});
