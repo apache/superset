@@ -419,7 +419,7 @@ test('Export Data to Excel reports progress while the export is running', async 
     expect(screen.getByText('Preparing export…')).toBeInTheDocument();
     expect(mockAddInfoToast).toHaveBeenCalledWith(
       'Preparing dashboard Excel export…',
-      { duration: -1 },
+      { duration: -1, loading: true },
     );
   });
   expect(screen.queryByText('Export Data to Excel')).not.toBeInTheDocument();
