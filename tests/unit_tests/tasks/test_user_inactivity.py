@@ -1,0 +1,451 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Tests for the ``users.inactivity`` task."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import pytest
+from sqlalchemy.orm.session import Session
+
+from superset.tasks import user_inactivity as module
+from superset.tasks.user_inactivity import (
+    NOTICE_ACTION,
+    notice_email,
+    plan,
+    REMOVAL_ACTION,
+    UserRecord,
+)
+
+NOW = datetime(2026, 6, 30)
+OPTIONS: dict[str, Any] = {
+    "days": 180,
+    "grace_days": 14,
+    "max_per_run": 10,
+    "excluded_roles": ["Admin"],
+    "kept_role": None,
+}
+
+
+def ago(days: int) -> datetime:
+    return NOW - timedelta(days=days)
+
+
+def record(
+    user_id: int,
+    last_activity: datetime | None,
+    noticed: datetime | None = None,
+    **overrides: Any,
+) -> UserRecord:
+    base: UserRecord = {
+        "id": user_id,
+        "email": f"u{user_id}@example.com",
+        "active": True,
+        "roles": ["Gamma"],
+        "last_activity": last_activity,
+        "noticed": noticed,
+    }
+    return {**base, **overrides}  # type: ignore[typeddict-item]
+
+
+def decide(users: list[UserRecord], **overrides: Any) -> module.InactivityPlan:
+    return plan(users, now=NOW, **(OPTIONS | overrides))
+
+
+def test_plan_warns_from_the_first_inactive_day() -> None:
+    result = decide([record(1, ago(10)), record(2, ago(179)), record(3, ago(180))])
+    assert (result.notify, result.remove, result.waiting) == ([3], [], [])
+    assert result.abort is None
+
+
+def test_plan_removes_only_after_the_grace_period() -> None:
+    result = decide(
+        [record(1, ago(200), noticed=ago(13)), record(2, ago(200), noticed=ago(14))]
+    )
+    assert (result.notify, result.remove, result.waiting) == ([], [2], [1])
+
+
+def test_plan_warns_again_when_the_notice_is_older_than_the_last_use() -> None:
+    """A notice the user answered by logging in does not count a second time."""
+    result = decide([record(1, ago(190), noticed=ago(380))])
+    assert (result.notify, result.remove) == ([1], [])
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"active": False},
+        {"last_activity": None},
+    ],
+)
+def test_plan_skips_users_it_cannot_judge(overrides: dict[str, Any]) -> None:
+    result = decide([record(1, **({"last_activity": ago(300)} | overrides))])
+    assert result == module.InactivityPlan()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"roles": ["Admin"]},
+        {"roles": ["Gamma", "admin"]},
+        {"email": " "},
+    ],
+)
+def test_plan_reports_users_it_must_not_touch(overrides: dict[str, Any]) -> None:
+    result = decide([record(1, ago(300), noticed=ago(30), **overrides)])
+    assert result.excluded == [1]
+    assert (result.notify, result.remove) == ([], [])
+
+
+def test_plan_skips_users_who_only_hold_the_kept_role() -> None:
+    result = decide(
+        [
+            record(1, ago(300), roles=["Public"]),
+            record(2, ago(300), roles=[]),
+            record(3, ago(300), roles=["Public", "Gamma"]),
+        ],
+        kept_role="Public",
+    )
+    assert result.notify == [3]
+
+
+def test_plan_aborts_above_the_cap() -> None:
+    result = decide(
+        [record(1, ago(300)), record(2, ago(300), noticed=ago(30))], max_per_run=1
+    )
+    assert result.abort is not None
+    assert "USER_INACTIVITY_MAX_PER_RUN" in result.abort
+
+
+@pytest.mark.parametrize("kept_role", [None, "Public"])
+def test_notice_email_names_the_window_and_the_link(kept_role: str | None) -> None:
+    subject, body = notice_email(180, 14, "https://superset.example.com/", kept_role)
+    assert subject
+    assert "180 days" in body
+    assert "14 days" in body
+    assert "https://superset.example.com/" in body
+    assert ("deactivated" in body) is (kept_role is None)
+
+
+@contextmanager
+def _no_lock(**_: Any) -> Iterator[None]:
+    yield
+
+
+@pytest.fixture
+def users(session: Session) -> Iterator[dict[str, Any]]:
+    """Two inactive users, an old Action Log row, and the roles they use."""
+    from flask import current_app
+
+    from superset import security_manager
+    from superset.models.core import Log
+    from superset.reports.models import ReportSchedule
+
+    ReportSchedule.metadata.create_all(session.get_bind())
+    gamma = security_manager.role_model(name="Gamma")
+    public = security_manager.role_model(name="Public")
+    admin = security_manager.role_model(name="Admin")
+    group = security_manager.group_model(name="staff")
+    alpha = security_manager.role_model(name="Alpha")
+    group.roles = [alpha]
+    people = [
+        security_manager.user_model(
+            id=uid,
+            username=f"user{uid}",
+            first_name="First",
+            last_name="Last",
+            email=f"u{uid}@example.com",
+            active=True,
+            created_on=ago(400),
+            last_login=ago(300),
+            roles=[gamma],
+        )
+        for uid in (1, 2)
+    ]
+    people[1].groups = [group]
+    # The Action Log goes back further than the window.
+    session.add_all(
+        [gamma, alpha, public, admin, group, *people, Log(action="log", dttm=ago(390))]
+    )
+    session.commit()
+
+    config = current_app.config
+    saved = {key: config.get(key) for key in config if key.startswith("USER_INACT")}
+    config["USER_INACTIVITY_DAYS"] = 180
+    config["USER_INACTIVITY_DRY_RUN"] = False
+    with (
+        patch.object(module, "naive_utcnow", return_value=NOW),
+        patch.object(module, "DistributedLock", _no_lock),
+    ):
+        yield {"session": session, "model": security_manager.user_model, "log": Log}
+    config.update(saved)
+
+
+def _actions(env: dict[str, Any], user_id: int) -> list[str]:
+    log = env["log"]
+    rows = env["session"].query(log.action).filter(log.user_id == user_id).all()
+    return sorted(action for (action,) in rows)
+
+
+def test_load_users_reads_every_activity_signal(users: dict[str, Any]) -> None:
+    session, log = users["session"], users["log"]
+    session.add_all(
+        [
+            log(action="dashboard", user_id=1, dttm=ago(5)),
+            # A notice is not use of Superset.
+            log(action=NOTICE_ACTION, user_id=2, dttm=ago(3)),
+            # Outside the window: neither activity nor a notice that counts.
+            log(action=NOTICE_ACTION, user_id=1, dttm=ago(200)),
+        ]
+    )
+    session.commit()
+
+    by_id = {r["id"]: r for r in module._load_users(NOW, 180)}
+
+    assert by_id[1]["last_activity"] == ago(5)
+    assert by_id[1]["noticed"] is None
+    assert by_id[2]["last_activity"] == ago(300)
+    assert by_id[2]["noticed"] == ago(3)
+    # Roles granted through a group are included.
+    assert sorted(by_id[2]["roles"]) == ["Alpha", "Gamma"]
+    assert [r["id"] for r in module._load_users(NOW, 180, [2])] == [2]
+
+
+def test_load_users_counts_api_key_use(users: dict[str, Any]) -> None:
+    """An account that only uses an API key never logs in."""
+    from flask import current_app
+
+    from superset import security_manager
+
+    session = users["session"]
+    session.add(
+        security_manager.api_key_model(
+            name="key",
+            key_hash="hash",
+            key_prefix="sst_",
+            user_id=1,
+            last_used_on=ago(2),
+        )
+    )
+    session.commit()
+
+    with patch.dict(current_app.config, {"FAB_API_KEY_ENABLED": True}):
+        by_id = {r["id"]: r for r in module._load_users(NOW, 180)}
+
+    assert by_id[1]["last_activity"] == ago(2)
+    assert by_id[2]["last_activity"] == ago(300)
+
+
+def test_first_run_only_warns(users: dict[str, Any]) -> None:
+    """Users already past the window still get an email and a grace period."""
+    with patch("superset.utils.core.send_email_smtp") as send:
+        result = module.review_inactive_users()
+
+    assert result["notified"] == 2
+    assert result["removed"] == 0
+    assert sorted(call.args[0] for call in send.call_args_list) == [
+        "u1@example.com",
+        "u2@example.com",
+    ]
+    assert _actions(users, 1) == [NOTICE_ACTION]
+    assert users["session"].get(users["model"], 1).active is True
+
+
+def test_failed_email_records_no_notice(users: dict[str, Any]) -> None:
+    def send(to: str, *args: Any, **kwargs: Any) -> None:
+        if to == "u1@example.com":
+            raise OSError("smtp down for u1@example.com")
+
+    with patch("superset.utils.core.send_email_smtp", side_effect=send):
+        result = module.review_inactive_users()
+
+    assert result["notified"] == 1
+    assert _actions(users, 1) == []
+    assert _actions(users, 2) == [NOTICE_ACTION]
+
+
+def _warn(env: dict[str, Any], days_ago: int) -> None:
+    log = env["log"]
+    env["session"].add_all(
+        [log(action=NOTICE_ACTION, user_id=uid, dttm=ago(days_ago)) for uid in (1, 2)]
+    )
+    env["session"].commit()
+
+
+def test_removal_deactivates_after_the_grace_period(users: dict[str, Any]) -> None:
+    _warn(users, 14)
+
+    with patch("superset.utils.core.send_email_smtp") as send:
+        result = module.review_inactive_users()
+
+    send.assert_not_called()
+    assert result["removed"] == 2
+    session = users["session"]
+    session.expire_all()
+    assert session.get(users["model"], 1).active is False
+    assert _actions(users, 1) == [NOTICE_ACTION, REMOVAL_ACTION]
+
+
+def test_removal_keeps_the_account_with_one_role(users: dict[str, Any]) -> None:
+    from flask import current_app
+
+    _warn(users, 14)
+
+    with (
+        patch.dict(current_app.config, {"USER_INACTIVITY_ROLE": "Public"}),
+        patch("superset.utils.core.send_email_smtp"),
+    ):
+        result = module.review_inactive_users()
+        again = module.review_inactive_users()
+
+    assert result["removed"] == 2
+    session = users["session"]
+    session.expire_all()
+    user = session.get(users["model"], 2)
+    assert user.active is True
+    assert [role.name for role in user.roles] == ["Public"]
+    assert user.groups == []
+    # Nothing is left to remove, so the next run leaves the user alone.
+    assert (again["to_notify"], again["to_remove"]) == (0, 0)
+
+
+def test_user_who_came_back_during_the_run_is_skipped(users: dict[str, Any]) -> None:
+    _warn(users, 14)
+    session, log = users["session"], users["log"]
+    decision = module.plan(module._load_users(NOW, 180), now=NOW, **OPTIONS)
+    assert decision.remove == [1, 2]
+    session.add(log(action="dashboard", user_id=2, dttm=ago(0)))
+    session.commit()
+
+    assert module._remove(decision.remove, NOW, OPTIONS) == 1
+
+    session.expire_all()
+    assert session.get(users["model"], 1).active is False
+    assert session.get(users["model"], 2).active is True
+
+
+def test_access_given_back_starts_a_new_window(users: dict[str, Any]) -> None:
+    """The old notice must not remove a re-enabled user without a new email."""
+    _warn(users, 14)
+    with patch("superset.utils.core.send_email_smtp"):
+        module.review_inactive_users()
+    session = users["session"]
+    session.expire_all()
+    session.get(users["model"], 1).active = True
+    session.commit()
+
+    with patch("superset.utils.core.send_email_smtp"):
+        result = module.review_inactive_users()
+
+    assert (result["to_notify"], result["to_remove"]) == (0, 0)
+    assert session.get(users["model"], 1).active is True
+
+
+def test_last_administrator_is_left_alone(users: dict[str, Any]) -> None:
+    from flask import current_app
+
+    from superset import security_manager
+
+    _warn(users, 14)
+    session = users["session"]
+    session.get(users["model"], 1).roles = [security_manager.find_role("Admin")]
+    session.commit()
+
+    with (
+        patch.dict(current_app.config, {"USER_INACTIVITY_EXCLUDED_ROLES": []}),
+        patch("superset.utils.core.send_email_smtp"),
+    ):
+        result = module.review_inactive_users()
+
+    assert result["removed"] == 1
+    session.expire_all()
+    assert session.get(users["model"], 1).active is True
+    assert session.get(users["model"], 2).active is False
+
+
+def test_dry_run_changes_nothing(users: dict[str, Any]) -> None:
+    from flask import current_app
+
+    _warn(users, 14)
+
+    with (
+        patch.dict(current_app.config, {"USER_INACTIVITY_DRY_RUN": True}),
+        patch("superset.utils.core.send_email_smtp") as send,
+    ):
+        result = module.review_inactive_users()
+
+    send.assert_not_called()
+    assert (result["dry_run"], result["to_remove"], result["removed"]) == (True, 2, 0)
+    assert users["session"].get(users["model"], 1).active is True
+
+
+def test_short_action_log_aborts(users: dict[str, Any]) -> None:
+    """Without logs for the whole window, recent use cannot be ruled out."""
+    session, log = users["session"], users["log"]
+    session.query(log).delete()
+    session.add(log(action="log", dttm=ago(30)))
+    session.commit()
+
+    with patch("superset.utils.core.send_email_smtp") as send:
+        result = module.review_inactive_users()
+
+    send.assert_not_called()
+    assert result["aborted"] == 1
+    assert "Action Log" in result["reason"]
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ({"USER_INACTIVITY_DAYS": None}, {"skipped": 1}),
+        ({"USER_INACTIVITY_GRACE_DAYS": 180}, "USER_INACTIVITY_GRACE_DAYS"),
+        ({"USER_INACTIVITY_ROLE": "Missing"}, "USER_INACTIVITY_ROLE"),
+        ({"USER_INACTIVITY_MAX_PER_RUN": 1}, "USER_INACTIVITY_MAX_PER_RUN"),
+    ],
+)
+def test_settings_that_stop_the_run(
+    users: dict[str, Any], settings: dict[str, Any], expected: Any
+) -> None:
+    from flask import current_app
+
+    with (
+        patch.dict(current_app.config, settings),
+        patch("superset.utils.core.send_email_smtp") as send,
+    ):
+        result = module.review_inactive_users()
+
+    send.assert_not_called()
+    if isinstance(expected, dict):
+        assert result == expected
+    else:
+        assert result["aborted"] == 1
+        assert expected in result["reason"]
+
+
+def test_task_never_raises(users: dict[str, Any]) -> None:
+    stats = MagicMock()
+    with (
+        patch.object(module, "_load_users", side_effect=RuntimeError("boom")),
+        patch.object(module, "stats_logger_manager", stats),
+    ):
+        assert module.review_inactive_users() == {"failed": 1}
+    stats.instance.incr.assert_called_once_with("user_inactivity.failed")

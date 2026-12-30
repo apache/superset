@@ -1,0 +1,137 @@
+---
+title: User Inactivity
+sidebar_position: 6
+---
+
+# User Inactivity
+
+Accounts that nobody uses keep their permissions forever. The `users.inactivity` Celery task warns a user who has stopped using Superset and, if they still do not come back, removes their access.
+
+The task is **not scheduled by default**, **does nothing until `USER_INACTIVITY_DAYS` is set** and **runs in dry-run mode by default**.
+
+## Example and flow
+
+### Example
+
+With `USER_INACTIVITY_DAYS = 180` and `USER_INACTIVITY_GRACE_DAYS = 14`:
+
+1. A user last used Superset 180 days ago. The next run emails them.
+2. They log in within 14 days: nothing else happens, and the 180 days start again.
+3. They do not: the run after day 14 removes their access.
+
+### Flow
+
+```mermaid
+flowchart TD
+    A[celery beat] --> B[users.inactivity]
+    B --> C{"plan()"}
+    C -->|used within the window| S1[skip]
+    C -->|excluded role or no email| S2[report only]
+    C -->|over cap, or Action Log too short| X[abort, change nothing, log error]
+    C -->|inactive, not warned yet| N{dry run?}
+    C -->|warned, grace period over| R{dry run?}
+    N -->|yes| L[log user ids]
+    R -->|yes| L
+    N -->|no| M[send email, record the notice]
+    R -->|no| D[deactivate, or keep USER_INACTIVITY_ROLE only]
+```
+
+## What counts as use
+
+A user is active if any of these is newer than `USER_INACTIVITY_DAYS`:
+
+| Signal | Source |
+| --- | --- |
+| Interactive login | `last_login` on the user |
+| Request with an API key | `last_used_on` on the key (when `FAB_API_KEY_ENABLED` is on) |
+| Any logged action | a row in the Action Log (`logs` table) |
+| Account creation | `created_on` on the user |
+
+A login alone is not enough: a session can stay open longer than the window, and an account that only uses an API key never logs in. That is why the Action Log is required. If it does not go back `USER_INACTIVITY_DAYS` days, the run aborts and changes nothing. This happens when:
+
+- `EVENT_LOGGER` is a custom logger that does not write to the `logs` table, or
+- `prune_logs` keeps fewer days than `USER_INACTIVITY_DAYS`. Keep a few days more than the window.
+
+## What is removed
+
+| `USER_INACTIVITY_ROLE` | Result |
+| --- | --- |
+| `None` (default) | The account is deactivated (`active = False`). Sessions, JWTs and API keys are rejected. Alerts and reports that would have nobody left to run as are deactivated first. |
+| A role name, e.g. `"Public"` | The account stays active with only that role, and is taken out of its groups. The user can still log in and ask for access again. |
+
+With a role name the account stays active, so alerts and reports that run as the user keep running with the remaining role and can fail. Review them when a removal is logged.
+
+Nothing is deleted. To undo, re-enable the user or give the roles back. The removal is recorded as activity, so that user gets a new email and a new grace period before anything is removed again.
+
+## Configuration
+
+```python
+from celery.schedules import crontab
+
+USER_INACTIVITY_DAYS = 180
+USER_INACTIVITY_GRACE_DAYS = 14
+USER_INACTIVITY_ROLE = None
+USER_INACTIVITY_DRY_RUN = True
+USER_INACTIVITY_MAX_PER_RUN = 10
+USER_INACTIVITY_EXCLUDED_ROLES = ["Admin"]
+
+
+class CeleryConfig:
+    # ... your existing settings ...
+    beat_schedule = {
+        # ... your existing schedule ...
+        "users.inactivity": {
+            "task": "users.inactivity",
+            "schedule": crontab(minute=0, hour=4),
+        },
+    }
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `USER_INACTIVITY_DAYS` | `None` | Days without use before the email. `None` disables the task. |
+| `USER_INACTIVITY_GRACE_DAYS` | `14` | Days between the email and the removal. Must be shorter than `USER_INACTIVITY_DAYS`. |
+| `USER_INACTIVITY_ROLE` | `None` | See [What is removed](#what-is-removed). |
+| `USER_INACTIVITY_DRY_RUN` | `True` | Only log the user ids the run would act on. |
+| `USER_INACTIVITY_MAX_PER_RUN` | `10` | The run changes nothing when more users than this would be emailed or changed. |
+| `USER_INACTIVITY_EXCLUDED_ROLES` | `["Admin"]` | Users holding one of these roles, directly or through a group, are reported and never emailed or changed. |
+
+The email is sent with the `SMTP_*` settings and links to `WEBDRIVER_BASEURL_USER_FRIENDLY`.
+
+## Rolling it out
+
+1. Set `USER_INACTIVITY_DAYS`, add the schedule and keep `USER_INACTIVITY_DRY_RUN = True`.
+2. Read the worker log for `user_inactivity: dry run, would notify user ids ...`.
+3. If the first run is over the cap, raise `USER_INACTIVITY_MAX_PER_RUN` once for the backlog.
+4. Set `USER_INACTIVITY_DRY_RUN = False`.
+
+Users who are already inactive on the first run are emailed first, like everyone else. Nobody loses access without an email and a full grace period.
+
+## Safety
+
+- **Email first.** A notice is recorded only after its email was sent. If the email fails, the user is not changed and the email is retried on the next run.
+- **Protected accounts.** The accounts Superset runs work as and the last active administrator are never changed, the same rule as deleting a user.
+- **Users without an email** cannot be warned, so they are reported and never changed.
+- **Fresh decision per user.** Each user is checked again, with the row locked, right before the email and right before the removal.
+- **One run at a time.** A distributed lock keeps overlapping runs from emailing the same user twice.
+- **Ids only.** Logs carry user ids, never names or email addresses.
+
+## Audit
+
+The task writes two Action Log actions, both with the affected user as the row's user:
+
+| Action | Written when |
+| --- | --- |
+| `user_inactivity_notice` | the email was sent |
+| `user_inactivity_removal` | the account was deactivated or its roles were removed |
+
+The notice row is also how the task knows when a user was warned, so do not prune it before the grace period is over.
+
+## Metrics
+
+| Metric | Type |
+| --- | --- |
+| `user_inactivity.notified` | gauge |
+| `user_inactivity.removed` | gauge |
+| `user_inactivity.aborted` | counter |
+| `user_inactivity.failed` | counter |
