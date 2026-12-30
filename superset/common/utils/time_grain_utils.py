@@ -20,12 +20,20 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from superset.constants import TimeGrain
+import isodate
+
 from superset.exceptions import QueryObjectValidationError
 
-_ISO_GRAINS: tuple[str, ...] = tuple(
-    grain.value for grain in TimeGrain if "/" not in grain.value
-)
+
+def _is_duration(value: object) -> bool:
+    """Include configured ISO durations, not just the built-in choices."""
+    if not isinstance(value, str) or not value.startswith("P"):
+        return False
+    try:
+        isodate.parse_duration(value)
+    except (ValueError, OverflowError):
+        return False
+    return True
 
 
 def normalize_saved_axes(payload: dict[str, Any], viz_type: object) -> None:
@@ -51,13 +59,15 @@ def keep_saved_axis_grain(
     explicit x-axis grain. Never infer either exception on a direct request.
     """
     extras: Any = query.get("extras")
-    if not isinstance(extras, dict) or extras.get("time_grain_sqla") not in _ISO_GRAINS:
-        return False
-    columns: object = query.get("columns")
-    if not isinstance(columns, list):
-        return False
     axis: Any = form.get("x_axis")
     if viz_type != "box_plot" and not isinstance(axis, dict):
+        return False
+    columns: object = query.get("columns")
+    if (
+        not isinstance(columns, list)
+        or not isinstance(extras, dict)
+        or not _is_duration(extras.get("time_grain_sqla"))
+    ):
         return False
     column: Any
     for column in columns:
@@ -65,7 +75,7 @@ def keep_saved_axis_grain(
             isinstance(column, dict)
             and column.get("columnType") == "BASE_AXIS"
             and column.get("isColumnReference") is True
-            and column.get("timeGrain") in _ISO_GRAINS
+            and _is_duration(column.get("timeGrain"))
             and (
                 not query.get("granularity")
                 or query["granularity"] == column.get("sqlExpression")

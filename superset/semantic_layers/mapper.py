@@ -1898,7 +1898,7 @@ def _get_grain_time_axis_column(
         )
 
     dimension_names = set(all_dimensions.keys())
-    temporal_columns: list[str] = []
+    temporal_columns: set[str] = set()
     for column in query_object.columns or []:
         try:
             name = _normalize_column(column, dimension_names)
@@ -1908,10 +1908,10 @@ def _get_grain_time_axis_column(
         if dim is None:
             continue
         if _is_temporal_dimension(dim):
-            temporal_columns.append(name)
+            temporal_columns.add(name)
 
     if len(temporal_columns) == 1:
-        return temporal_columns[0]
+        return next(iter(temporal_columns))
     return None
 
 

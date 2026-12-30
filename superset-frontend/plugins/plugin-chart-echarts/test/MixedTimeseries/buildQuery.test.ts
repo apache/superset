@@ -62,6 +62,27 @@ test('Mixed refuses a separate B-only calendar map before splitting controls', (
       dimension_grains_b: { day: 'calendar:sunday' },
     }),
   ).toThrow(/dimension_grains_b/);
+  expect(() =>
+    buildQuery({
+      datasource: '1__semantic_view',
+      viz_type: 'mixed_timeseries',
+      x_axis: 'day',
+      extra_form_data_b: { dimension_grains: { day: 'calendar:sunday' } },
+    }),
+  ).toThrow(/dimension_grains_b/);
+  expect(() =>
+    buildQuery({
+      datasource: '1__semantic_view',
+      viz_type: 'mixed_timeseries',
+      x_axis: 'day',
+      metrics: ['sales'],
+      metrics_b: ['cost'],
+      groupby_b: ['shipped'],
+      time_grain_sqla: TimeGranularity.DAY,
+      time_grain_sqla_b: TimeGranularity.YEAR,
+      dimension_grains: { shipped: 'calendar:fiscal' },
+    }),
+  ).toThrow(/shared axis/);
 });
 
 const formDataMixedChart = {

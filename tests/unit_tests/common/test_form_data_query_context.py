@@ -86,6 +86,19 @@ def test_mixed_grains_share_one_axis_and_validate_the_union() -> None:
         build_query_objects_from_form_data({**form, "groupby_b": []})
     with pytest.raises(QueryObjectValidationError):
         build_query_objects_from_form_data({**form, "dimension_grains_b": grains})
+    with pytest.raises(QueryObjectValidationError):
+        build_query_objects_from_form_data(
+            {**form, "extra_form_data_b": {"dimension_grains": grains}}
+        )
+    with pytest.raises(QueryObjectValidationError, match="shared axis"):
+        build_query_objects_from_form_data(
+            {
+                **form,
+                "dimension_grains": {"shipped": "calendar:fiscal"},
+                "time_grain_sqla": "P1D",
+                "time_grain_sqla_b": "P1Y",
+            }
+        )
     sql: list[dict[str, Any]] = build_query_objects_from_form_data(
         {**form, "datasource": "1__table"}
     )
@@ -1594,6 +1607,22 @@ def test_box_plot_marks_grained_time_column_only_on_semantic_views(
         },
         "region",
     ]
+
+
+def test_semantic_table_rebuild_uses_dashboard_grain_in_both_slots() -> None:
+    """A temporal Table already applies the dashboard grain to the column."""
+    form: dict[str, Any] = {
+        "datasource": "7__semantic_view",
+        "viz_type": "table",
+        "groupby": ["ds"],
+        "temporal_columns_lookup": {"ds": True},
+        "metrics": ["sales"],
+        "time_grain_sqla": "P1D",
+        "extra_form_data": {"time_grain_sqla": "P1M"},
+    }
+    result: dict[str, Any] = build_query_objects_from_form_data(form)[0]
+    assert result["columns"][0]["timeGrain"] == "P1M"
+    assert result["extras"]["time_grain_sqla"] == "P1M"
 
 
 def test_semantic_rebuild_preserves_explicit_axis_over_default() -> None:

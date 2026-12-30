@@ -1210,12 +1210,34 @@ def _finalize_query_objects(
     datasource: object = form_data.get("datasource")
     if isinstance(datasource, str) and not datasource.endswith("__semantic_view"):
         return result
-    if "dimension_grains_b" in form_data:
+    secondary: object = form_data.get("extra_form_data_b")
+    if "dimension_grains_b" in form_data or (
+        isinstance(secondary, Mapping) and "dimension_grains" in secondary
+    ):
         raise QueryObjectValidationError("Mixed charts share one dimension_grains map.")
     extra: object = form_data.get("extra_form_data")
     overrides: Mapping[str, Any] = extra if isinstance(extra, Mapping) else {}
     if "dimension_grains" not in form_data and "dimension_grains" not in overrides:
         return result
+    if (
+        mixed
+        and form_data.get("x_axis")
+        and result[0].get("extras", {}).get("time_grain_sqla")
+        != result[1].get("extras", {}).get("time_grain_sqla")
+    ):
+        raise QueryObjectValidationError(
+            "Mixed charts require one grain for the shared axis."
+        )
+    return _project_dimension_grains(form_data, overrides, result, mixed)
+
+
+def _project_dimension_grains(
+    form_data: Mapping[str, Any],
+    overrides: Mapping[str, Any],
+    result: list[dict[str, Any]],
+    mixed: bool,
+) -> list[dict[str, Any]]:
+    """Validate saved and override selections before projecting either one."""
     # Mixed has two primary queries. Totals and rollups are projections, not
     # additional selections that can legitimize a stale saved field.
     primary: list[dict[str, Any]] = result if mixed else result[:1]
@@ -1617,6 +1639,25 @@ def _big_number_queries(
     return queries
 
 
+def _align_table_grain(form: dict[str, Any], query: dict[str, Any]) -> None:
+    """Match the dashboard grain already placed on the first temporal field."""
+    override: object = form.get("extra_form_data")
+    axis: Any = next(iter(query["columns"]), None)
+    if (
+        isinstance(override, Mapping)
+        and isinstance(axis, dict)
+        and axis.get("isColumnReference")
+        and axis.get("timeGrain")
+        and axis["timeGrain"] == override.get("time_grain_sqla")
+        and (query.get("extras") or {}).get("time_grain_sqla")
+        and (
+            not query.get("granularity")
+            or query["granularity"] == axis.get("sqlExpression")
+        )
+    ):
+        query["extras"]["time_grain_sqla"] = axis["timeGrain"]
+
+
 def _table_queries(  # noqa: C901
     form_data: dict[str, Any], query: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -1636,6 +1677,8 @@ def _table_queries(  # noqa: C901
     query["columns"] = _table_temporalized_columns(
         form_data, list(query.get("columns") or [])
     )
+    if str(form_data.get("datasource")).endswith("__semantic_view"):
+        _align_table_grain(form_data, query)
     percent_metrics = _as_list(form_data.get("percent_metrics"))
     for metric in percent_metrics:
         if _label(metric, metric=True) not in {

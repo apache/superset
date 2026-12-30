@@ -30,16 +30,22 @@ import { isXAxisSet } from './getXAxis';
 
 const WRAP_IN_ARRAY = (baseQueryObject: QueryObject) => [baseQueryObject];
 
-const isoGrains = Object.values(TimeGranularity).filter(
-  value => value.startsWith('P') && !value.includes('/'),
-);
+// Operator-configured durations (for example P2W) can extend the built-ins.
+function isDuration(value: unknown): value is TimeGranularity {
+  return (
+    typeof value === 'string' &&
+    /^P(?=\d|T\d)(?:\d+(?:[.,]\d+)?[YMWD])*(?:T(?:\d+(?:[.,]\d+)?[HMS])+)?$/.test(
+      value,
+    )
+  );
+}
 
 // Box Plot and explicitly grained x-axes retain the saved grain even when
 // dashboard extras specify a different default. Align only generated pairs.
 function keepSavedAxisGrain(form: QueryFormData, query: QueryObject) {
   const grain = query.extras?.time_grain_sqla;
   const axis = form.x_axis;
-  if (!grain || !isoGrains.includes(grain)) return query;
+  if (!isDuration(grain)) return query;
   for (const column of query.columns ?? []) {
     if (
       typeof column !== 'string' &&
@@ -50,8 +56,8 @@ function keepSavedAxisGrain(form: QueryFormData, query: QueryObject) {
         (axis?.timeGrain === column.timeGrain &&
           axis?.sqlExpression === column.sqlExpression))
     ) {
-      const saved = isoGrains.find(value => value === column.timeGrain);
-      if (saved && saved !== grain) {
+      const saved = column.timeGrain;
+      if (isDuration(saved) && saved !== grain) {
         return {
           ...query,
           extras: { ...query.extras, time_grain_sqla: saved },

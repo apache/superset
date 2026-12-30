@@ -33,6 +33,20 @@ const basicFormData: TableChartFormData = {
   datasource: '11__table',
 };
 
+test('semantic Table uses the dashboard duration on both slots', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    datasource: '1__semantic_view',
+    groupby: ['day'],
+    temporal_columns_lookup: { day: true },
+    metrics: ['sales'],
+    time_grain_sqla: TimeGranularity.DAY,
+    extra_form_data: { time_grain_sqla: TimeGranularity.MONTH },
+  }).queries;
+  expect(query.columns?.[0]).toMatchObject({ timeGrain: 'P1M' });
+  expect(query.extras?.time_grain_sqla).toBe('P1M');
+});
+
 test('only grouped table queries carry field grain selections', () => {
   const dimension_grains = { day: 'calendar:sunday' };
   const { queries } = buildQueryUncached({

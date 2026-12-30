@@ -237,6 +237,10 @@ def test_conflicting_standard_grains_before_cache(duplicate: bool) -> None:
         query.columns.append({**column, "timeGrain": "P1M", "label": "other"})
     with pytest.raises(QueryObjectValidationError, match="Conflicting"):
         query.validate()
+    query.columns = [column, {**column, "label": "other"}]
+    query.extras = {"time_grain_sqla": "P1M"}
+    with pytest.raises(QueryObjectValidationError, match="Conflicting"):
+        query.validate()
     query.columns = [column]
     query.extras = {"time_grain_sqla": "P1D"}
     before: int = source.implementation.calls
@@ -327,6 +331,21 @@ def test_calendar_cache_key_tracks_bound_definition_before_lookup() -> None:
         query.extras = {"time_grain_sqla": "P1D"}
         query.filter = []
         assert host.get_extra_cache_keys(query.to_dict()) == original[:-1]
+        query.extras = {}
+        region: Dimension = Dimension("region", "region", pa.string())
+        query.columns = ["event_time", "region"]
+        query.grouping_sets = [["event_time", "region"], ["event_time"]]
+        view.catalog = {replace(dimension, omitted_grain=april), region}
+        view.contextual = {
+            replace(
+                dimension, grains=frozenset({Grains.DAY}), omitted_grain=Grains.DAY
+            ),
+            region,
+        }
+        with pytest.raises(IncompleteCalendarDefinitionError):
+            host.get_extra_cache_keys(query.to_dict())
+        query.columns = ["event_time"]
+        view.contextual = {dimension}
         query.grouping_sets = []
         query.extras = {}
         query.filter = [

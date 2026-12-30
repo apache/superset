@@ -43,6 +43,28 @@ from superset.utils.cache import generate_cache_key
 from superset.utils.core import QueryObjectFilterClause
 
 
+def test_semantic_filter_grain_validated_before_temporal_range_folding() -> None:
+    """A dashboard range can disappear during granularity normalization."""
+    from superset.exceptions import QueryObjectValidationError
+
+    view: Mock = Mock(type="semantic_view", main_dttm_col="day", columns=[])
+    query: QueryObject = QueryObject(
+        datasource=view,
+        granularity="day",
+        columns=["day"],
+        filters=[
+            {
+                "col": "day",
+                "op": "TEMPORAL_RANGE",
+                "val": "Last week",
+                "grain": "calendar:fiscal",
+            }
+        ],
+    )
+    with pytest.raises(QueryObjectValidationError, match="dimension_grains"):
+        QueryContextFactory()._process_query_object(view, {}, query)
+
+
 def test_ordinary_context_rewrites_reach_async_cache_values() -> None:
     """Granularity, time-range, and WHERE rendering preserve cached context behavior."""
     dataset = SqlaTable(

@@ -1174,6 +1174,17 @@ def test_saved_semantic_axis_wins_over_dashboard_grain(
     assert query["extras"] == {"time_grain_sqla": "P1D"}
 
 
+def test_dashboard_preserves_configured_iso_duration() -> None:
+    """A supported duration need not be one of the built-in choices."""
+    context: dict[str, Any] = {
+        "datasource": {"type": "semantic_view", "id": 1},
+        "form_data": {"viz_type": "box_plot"},
+        "queries": [{"columns": [{**_base_axis("P2W"), "isColumnReference": True}]}],
+    }
+    apply_dashboard_filter_context(context, {"time_grain_sqla": "P1M"})
+    assert context["queries"][0]["extras"] == {"time_grain_sqla": "P2W"}
+
+
 def test_warm_up_time_grain_keeps_saved_axis_grain_for_box_plot() -> None:
     """Box Plot places the saved Time Grain control on its axis columns, so only
     extras take the dashboard's default."""

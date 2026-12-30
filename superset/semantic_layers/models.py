@@ -60,6 +60,7 @@ from superset_core.semantic_layers.view import (
 
 from superset.common.query_object import QueryObject
 from superset.common.utils.dataframe_utils import df_columns_to_num
+from superset.common.utils.time_grain_utils import grouping_fields
 from superset.exceptions import (
     InvalidPostProcessingError,
     QueryObjectValidationError,
@@ -981,18 +982,30 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         operand: DimensionSelection
         role: str
         bound: list[SemanticQuery] = validate_mapped_grains(query)
-        # A reduced pivot level can have a different compatible filter default.
+        # A reduced pivot level can have different filter and grouping defaults.
         # The combined frame cannot be certified by the full grouping alone.
         operands: list[tuple[str, DimensionSelection]] = calendar_operands(bound[0])
-        filtered: set[str] = {
+        implicit: set[str] = {
             item["col"]
             for item in query.filter
             if "col" in item and isinstance(item["col"], str)
         }
         if query.grouping_sets and (
+            len(query.columns) > 1 or not query.extras.get("time_grain_sqla")
+        ):
+            implicit.update(
+                grouping_fields(
+                    [
+                        c
+                        for c in query.columns
+                        if isinstance(c, str) or not c.get("timeGrain")
+                    ]
+                ).difference(query.extras.get("dimension_grains") or {})
+            )
+        if query.grouping_sets and (
             operands
             or any(
-                field.name in filtered
+                field.name in implicit
                 and any(grain.kind == "calendar" for grain in field.grains)
                 for field in self._unique_dimensions
             )

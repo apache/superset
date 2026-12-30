@@ -234,6 +234,13 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         form_data: dict[str, Any] | None,
         query_object: QueryObject,
     ) -> QueryObject:
+        if datasource.type == "semantic_view" and any(
+            item.get("grain") for item in query_object.filter
+        ):
+            # Validate before a temporal range is folded into time bounds.
+            from superset.semantic_layers.mapper import validate_grain_slots
+
+            validate_grain_slots(query_object)
         self._apply_granularity(query_object, form_data, datasource)
         self._apply_filters(query_object, form_data)
         self._add_tooltip_columns(query_object, form_data)
