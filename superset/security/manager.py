@@ -8082,12 +8082,13 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         service role with ``grant_guest_token`` plus access to a single chart
         could otherwise mint a token exposing charts it cannot read itself.
         Callers whose dashboard entitlement already covers every member chart
-        (admin, editor, or a viewer of a published RBAC dashboard) need no
-        per-datasource check.
+        (admin, or a listed viewer of a published dashboard under
+        ``VIEWER_PROMISCUOUS_MODE``) need no per-datasource check. Non-admin
+        dashboard editors and non-promiscuous viewers hold no implicit data
+        grant on member datasources, so they still go through the per-datasource
+        loop below.
         """
-        if self.is_admin() or self.is_editor(dashboard):
-            return
-        if dashboard.viewers and dashboard.published and self.is_viewer(dashboard):
+        if self.is_admin() or self.has_promiscuous_dashboard_access(dashboard):
             return
         seen: set[tuple[str | None, int | None]] = set()
         for slc in dashboard.slices:

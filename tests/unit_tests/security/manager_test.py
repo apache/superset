@@ -7284,8 +7284,9 @@ def test_validate_guest_token_resources_rbac_viewer_skips_datasource_check(
     app_context: None, mocker: MockerFixture
 ) -> None:
     """
-    A viewer of a published RBAC dashboard is entitled to every member chart
-    through the dashboard itself, so no per-datasource check applies.
+    A listed viewer of a published dashboard under ``VIEWER_PROMISCUOUS_MODE``
+    is entitled to every member chart through the dashboard itself, so no
+    per-datasource check applies.
     """
     from superset.security.guest_token import GuestTokenResourceType
 
@@ -7294,14 +7295,68 @@ def test_validate_guest_token_resources_rbac_viewer_skips_datasource_check(
     dashboard.viewers = [MagicMock()]
     mocker.patch.object(sm, "raise_for_access", return_value=None)
     mocker.patch.object(sm, "is_admin", return_value=False)
-    mocker.patch.object(sm, "is_editor", return_value=False)
-    mocker.patch.object(sm, "is_viewer", return_value=True)
+    mocker.patch.object(sm, "has_promiscuous_dashboard_access", return_value=True)
     can_access = mocker.patch.object(sm, "can_access_datasource", return_value=False)
 
     sm.validate_guest_token_resources(
         [{"type": GuestTokenResourceType.DASHBOARD, "id": 5}]
     )
     can_access.assert_not_called()
+
+
+def test_validate_guest_token_resources_non_promiscuous_viewer_checks_datasources(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """
+    Without ``VIEWER_PROMISCUOUS_MODE``, a listed viewer of a published
+    dashboard has no implicit data grant on member datasources and must not
+    bypass datasource checks by minting a guest token.
+    """
+    from superset.commands.dashboard.embedded.exceptions import (
+        EmbeddedDashboardAccessDeniedError,
+    )
+    from superset.security.guest_token import GuestTokenResourceType
+
+    sm = SupersetSecurityManager(appbuilder)
+    dashboard = _guest_token_dashboard_with_datasources(mocker, [1, 2])
+    dashboard.viewers = [MagicMock()]
+    mocker.patch.object(sm, "raise_for_access", return_value=None)
+    mocker.patch.object(sm, "is_admin", return_value=False)
+    mocker.patch.object(sm, "is_viewer", return_value=True)
+    mocker.patch.object(sm, "has_promiscuous_dashboard_access", return_value=False)
+    mocker.patch.object(sm, "can_access_datasource", return_value=False)
+
+    with pytest.raises(EmbeddedDashboardAccessDeniedError):
+        sm.validate_guest_token_resources(
+            [{"type": GuestTokenResourceType.DASHBOARD, "id": 5}]
+        )
+
+
+def test_validate_guest_token_resources_editor_checks_datasources(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """
+    Non-admin dashboard editors do not receive implicit datasource access on
+    member charts and must hold datasource access to mint a guest token for
+    those datasets.
+    """
+    from superset.commands.dashboard.embedded.exceptions import (
+        EmbeddedDashboardAccessDeniedError,
+    )
+    from superset.security.guest_token import GuestTokenResourceType
+
+    sm = SupersetSecurityManager(appbuilder)
+    _guest_token_dashboard_with_datasources(mocker, [1, 2])
+    mocker.patch.object(sm, "raise_for_access", return_value=None)
+    mocker.patch.object(sm, "is_admin", return_value=False)
+    mocker.patch.object(sm, "is_editor", return_value=True)
+    mocker.patch.object(sm, "has_promiscuous_dashboard_access", return_value=False)
+    mocker.patch.object(sm, "can_access_datasource", side_effect=lambda ds: ds.id == 1)
+
+    with pytest.raises(EmbeddedDashboardAccessDeniedError):
+        sm.validate_guest_token_resources(
+            [{"type": GuestTokenResourceType.DASHBOARD, "id": 5}]
+        )
 
 
 def test_validate_guest_token_resources_checks_access_via_embedded_dao_fallback(
