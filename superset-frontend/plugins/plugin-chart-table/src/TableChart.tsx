@@ -29,9 +29,11 @@ import {
 } from 'react';
 
 import {
+  CellProps,
   ColumnInstance,
   ColumnWithLooseAccessor,
   DefaultSortTypes,
+  HeaderCellProps,
   Row,
 } from 'react-table';
 import { extent as d3Extent, max as d3Max } from 'd3-array';
@@ -309,6 +311,46 @@ const StyledCellBar = styled.div<{
       ? ''
       : `background-color: ${p.$backgroundColor};`}
 `;
+
+/**
+ * A cell of the table body.
+ *
+ * It is created once and gets what differs between cells as transient props.
+ * Creating it while a cell is drawn would make every cell a new component on
+ * every redraw.
+ */
+const StyledCell = styled.td<{
+  $textAlign: CSSProperties['textAlign'];
+  $noWrap: boolean;
+  $isBold: boolean;
+  $background?: string;
+  $isChildColumn?: boolean;
+}>`
+  text-align: ${p => p.$textAlign};
+  white-space: ${p => (p.$noWrap ? 'nowrap' : undefined)};
+  position: relative;
+  font-weight: ${p =>
+    p.$isBold ? p.theme.fontWeightBold : p.theme.fontWeightNormal};
+  background: ${p => p.$background || undefined};
+  padding-left: ${p => p.theme.sizeUnit * (p.$isChildColumn ? 5 : 1)}px;
+`;
+
+/**
+ * The `Cell` and `Header` of every column.
+ *
+ * react-table creates an element from each of them, so they have to be the
+ * same component on every redraw. Functions defined inside the chart would be
+ * new components each time, and React would replace all cells instead of
+ * updating them, which loses the keyboard focus. The column's own render
+ * functions do the drawing.
+ */
+function TableCell<D extends object>(props: CellProps<D>) {
+  return props.column.renderCell?.(props) ?? null;
+}
+
+function TableHeaderCell<D extends object>(props: HeaderCellProps<D>) {
+  return props.column.renderHeader?.(props) ?? null;
+}
 
 function SearchInput({
   count,
@@ -1369,7 +1411,9 @@ export default function TableChart<D extends DataRecord = DataRecord>(
         columnKey: key,
         columnLabel: label,
         accessor: ((datum: D) => datum[key]) as never,
-        Cell: ({ value, row }: { value: DataRecordValue; row: Row<D> }) => {
+        Cell: TableCell,
+        Header: TableHeaderCell,
+        renderCell: ({ value, row }: CellProps<D, DataRecordValue>) => {
           const [isHtml, text] = formatColumnValue(column, value, row.original);
           const html = isHtml && allowRenderHtml ? { __html: text } : undefined;
 
@@ -1479,20 +1523,6 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             { backgroundColor, color },
             rowSurfaceColor,
           );
-          const StyledCell = styled.td`
-            text-align: ${sharedStyle.textAlign};
-            white-space: ${value instanceof Date ? 'nowrap' : undefined};
-            position: relative;
-            font-weight: ${
-              color ? `${theme.fontWeightBold}` : `${theme.fontWeightNormal}`
-            };
-            background: ${backgroundColor || undefined};
-            padding-left: ${
-              column.isChildColumn
-                ? `${theme.sizeUnit * 5}px`
-                : `${theme.sizeUnit}px`
-            };
-          `;
 
           // Whether this particular cell draws a bar. A CELL_BAR rule can match
           // some cells of a column and not others, so the bar — and with it the
@@ -1584,6 +1614,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           }
 
           const cellProps = {
+            $textAlign: sharedStyle.textAlign,
+            $noWrap: value instanceof Date,
+            $isBold: !!color,
+            $background: backgroundColor,
+            $isChildColumn: column.isChildColumn,
             'aria-labelledby': `header-${headerId}`,
             role: 'cell',
             // show raw number in title in case of numeric values
@@ -1702,7 +1737,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             </StyledCell>
           );
         },
-        Header: ({ column: col, onClick, style, onDragStart, onDrop }) => (
+        renderHeader: ({
+          column: col,
+          onClick,
+          style,
+          onDragStart,
+          onDrop,
+        }) => (
           <th
             id={`header-${headerId}`}
             title={
@@ -1717,6 +1758,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
               ...style,
             }}
             onKeyDown={(e: ReactKeyboardEvent<HTMLElement>) => {
+              if (e.repeat) return;
               // programatically sort column on keypress
               if (col.canSort && Object.values(ACTION_KEYS).includes(e.key)) {
                 col.toggleSortBy();
