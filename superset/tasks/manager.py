@@ -19,7 +19,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, TYPE_CHECKING, TypeVar
+from collections.abc import Callable
+from typing import Any, TYPE_CHECKING, TypeVar
 from uuid import UUID
 
 import redis

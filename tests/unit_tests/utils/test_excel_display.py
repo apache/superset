@@ -17,8 +17,10 @@
 
 import io
 from datetime import datetime
+from typing import Any
 
 import pandas as pd
+import pytest
 from openpyxl import load_workbook, Workbook
 
 from superset.utils.excel_display import (
@@ -28,9 +30,11 @@ from superset.utils.excel_display import (
     d3_time_to_excel,
     detected_currency_from_frame,
     ExcelColumnDisplay,
+    metric_currency_formats,
     styles_from_pivot_form_data,
     styles_from_table_form_data,
 )
+from tests.conftest import with_config
 
 
 def test_d3_number_to_excel_common_specifiers() -> None:
@@ -67,12 +71,45 @@ def test_d3_number_to_excel_significant_digits_keep_full_value() -> None:
     assert d3_number_to_excel(",~g") == "#,##0.00"
 
 
+def test_d3_number_to_excel_keeps_currency_on_both_signs() -> None:
+    prefix = {"symbol": "EUR", "symbolPosition": "prefix"}
+    suffix = {"symbol": "EUR", "symbolPosition": "suffix"}
+    assert d3_number_to_excel("+,.2f", prefix) == '"€"+#,##0.00;"€"-#,##0.00'
+    assert d3_number_to_excel("+,.2f", suffix) == '+#,##0.00"€";-#,##0.00"€"'
+    assert d3_number_to_excel("(,.2f", prefix) == '"€"#,##0.00;"€"(#,##0.00)'
+
+
 def test_d3_time_to_excel_common_patterns() -> None:
     """Common strftime patterns map to Excel date formats; unsupported stay None."""
     assert d3_time_to_excel("%Y-%m-%d") == "yyyy-mm-dd"
     assert d3_time_to_excel("%Y-%m-%d %H:%M:%S") == "yyyy-mm-dd hh:mm:ss"
     assert d3_time_to_excel("%d/%m/%Y") == "dd/mm/yyyy"
     assert d3_time_to_excel("%Q") is None
+
+
+@pytest.mark.parametrize(
+    ("d3_format", "excel_format"),
+    [
+        ("%d de %B de %Y", 'dd "de" mmmm "de" yyyy'),
+        ("%B %d at %H:%M", 'mmmm dd "at" hh:mm'),
+        ("%Y-%m-%dT%H:%M:%S", 'yyyy-mm-dd"T"hh:mm:ss'),
+        ("%Hh%M", 'hh"h"mm'),
+        ("%Y年%m月%d日", 'yyyy"年"mm"月"dd"日"'),
+        ("%Y [%m]", 'yyyy "["mm"]"'),
+        ('%d "%b"', 'dd \\"mmm\\"'),
+        ("%d.%m.%Y, %I:%M %p", "dd.mm.yyyy, hh:mm AM/PM"),
+    ],
+)
+def test_d3_time_to_excel_quotes_text(d3_format: str, excel_format: str) -> None:
+    """Text in a date format is quoted, or Excel reads its letters as codes."""
+    assert d3_time_to_excel(d3_format) == excel_format
+
+
+def test_d3_time_to_excel_unsupported_directives() -> None:
+    """A directive without an Excel code leaves the cell format alone."""
+    assert d3_time_to_excel("%d %%") is None
+    assert d3_time_to_excel("%Y%") is None
+    assert d3_time_to_excel("week %W") is None
 
 
 def test_styles_from_table_form_data_generated_config() -> None:
@@ -168,6 +205,65 @@ def test_attach_datasource_formats_fills_omitted_chart_maps() -> None:
         {"column_formats": {"sales": ",.2f"}},
     )
     assert unchanged["columnFormats"] == {"sales": ".0f"}
+
+
+def test_attach_datasource_formats_reads_metric_currencies() -> None:
+    """A currency saved on a dataset metric reaches the Table styles."""
+    merged = attach_datasource_formats(
+        {"viz_type": "table"},
+        {
+            "column_formats": {"sales": ",.2f"},
+            "metrics": [
+                {"metric_name": "sales", "currency": {"symbol": "USD"}},
+                {"metric_name": "orders", "currency": None},
+                {"metric_name": "rate", "currency": {"symbolPosition": "prefix"}},
+            ],
+        },
+    )
+    assert merged["currencyFormats"] == {"sales": {"symbol": "USD"}}
+    styles = styles_from_table_form_data(["sales", "orders", "rate"], merged)
+    assert list(styles) == ["sales"]
+    assert styles["sales"].number_format == '"$"#,##0.00'
+
+
+def test_attach_datasource_formats_metric_currency_wins_over_map() -> None:
+    """Metric currencies are added to a currency map and replace its entries."""
+    merged = attach_datasource_formats(
+        {"viz_type": "table"},
+        {
+            "currency_formats": {
+                "sales": {"symbol": "EUR"},
+                "refunds": {"symbol": "GBP"},
+            },
+            "metrics": [
+                {"metric_name": "sales", "currency": {"symbol": "USD"}},
+                {"metric_name": "tax", "currency": {"symbol": "USD"}},
+            ],
+        },
+    )
+    assert merged["currencyFormats"] == {
+        "sales": {"symbol": "USD"},
+        "refunds": {"symbol": "GBP"},
+        "tax": {"symbol": "USD"},
+    }
+
+
+@pytest.mark.parametrize(
+    "datasource_data",
+    [
+        {"metrics": ["sales"]},
+        {"metrics": [{"currency": {"symbol": "USD"}}]},
+        {"metrics": [{"metric_name": "sales", "currency": "USD"}]},
+        {"currency_formats": ["sales"]},
+        {"currency_formats": {"sales": "USD"}},
+        {"currency_formats": {1: {"symbol": "USD"}}},
+    ],
+)
+def test_metric_currency_formats_skips_malformed_entries(
+    datasource_data: dict[str, Any],
+) -> None:
+    """A malformed metric or currency is left out instead of raising."""
+    assert metric_currency_formats(datasource_data) == {}
 
 
 def test_styles_from_pivot_form_data_matches_flattened_metric() -> None:
@@ -269,3 +365,17 @@ def test_apply_column_display_formats_datetimes() -> None:
     cell = load_workbook(io.BytesIO(styled)).active["A2"]
     assert cell.number_format == "yyyy-mm-dd hh:mm:ss"
     assert cell.value == datetime(2024, 1, 15, 8, 30)
+
+
+def test_d3_number_to_excel_keeps_dollar_without_currency() -> None:
+    assert d3_number_to_excel("$,.2f") == '"$"#,##0.00'
+    assert d3_number_to_excel("$,.2f", {"symbol": ""}) == '"$"#,##0.00'
+    assert d3_number_to_excel("+$,.2f") == '+"$"#,##0.00;-"$"#,##0.00'
+    assert d3_number_to_excel("($,.2f") == '"$"#,##0.00;("$"#,##0.00)'
+    euro = {"symbol": "EUR", "symbolPosition": "prefix"}
+    assert d3_number_to_excel("$,.2f", euro) == '"€"#,##0.00'
+
+
+@with_config({"D3_FORMAT": {"currency": ["", " €"]}})
+def test_d3_number_to_excel_dollar_follows_d3_format_config() -> None:
+    assert d3_number_to_excel("$,.2f") == '#,##0.00" €"'

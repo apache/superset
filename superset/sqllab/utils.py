@@ -194,8 +194,9 @@ def scan_partition_macros(sql: str, database: Database) -> tuple[set[Table], boo
     - ``tables`` holds the tables statically named in partition macros, which
       are the only tables partition macros may read while ``sql`` renders
       (see ``BaseTemplateProcessor.set_allowed_partition_tables``).
-    - ``unresolvable`` is True when the template could not be parsed or a
-      partition macro's table could not be determined statically, so callers
+    - ``unresolvable`` is True when the template could not be parsed (a
+      syntax error, or nesting too deep for the parser) or a partition macro's
+      table could not be determined statically, so callers
       still run the pre-render access check to decide how to treat it.
 
     With templating off nothing renders, so this returns ``(set(), False)``.
@@ -205,7 +206,10 @@ def scan_partition_macros(sql: str, database: Database) -> tuple[set[Table], boo
             process_jinja_sql(sql, database, partition_macros_only=True).tables,
             False,
         )
-    except (SupersetParseError, TemplateError):
+    except (SupersetParseError, TemplateError, RecursionError):
+        # ``RecursionError``: a template nested too deeply for the parser. As
+        # with a template that does not parse, its tables are unknown, so the
+        # callers' access check still runs.
         return set(), True
 
 
@@ -264,7 +268,7 @@ def render_and_authorize_sql(
 
     # Unqualified tables in partition macros resolve where the access check
     # resolved them, and partition macros only read the tables it covered.
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
     processor.set_default_location(catalog, schema)
     processor.set_allowed_partition_tables(allowed_partition_tables)
     rendered_sql = processor.process_template(sql, **template_params)

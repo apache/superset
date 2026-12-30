@@ -25,6 +25,7 @@ import pandas as pd
 import pytest
 from flask import current_app
 from flask_babel import lazy_gettext as _
+from openpyxl import load_workbook
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
@@ -45,7 +46,7 @@ from superset.charts.client_processing import (
 from superset.common.chart_data import ChartDataResultFormat
 from superset.exceptions import QueryObjectValidationError
 from superset.utils import excel, json
-from superset.utils.core import GenericDataType
+from superset.utils.core import extract_dataframe_dtypes, GenericDataType
 from superset.utils.csv import chart_data_to_dataframe, df_to_escaped_csv
 from tests.conftest import with_config
 
@@ -278,6 +279,43 @@ def test_apply_client_processing_pivot_unknown_metric_raises_validation_error() 
     }
     with pytest.raises(QueryObjectValidationError):
         apply_client_processing(result, form_data)
+
+
+@pytest.mark.parametrize(
+    "form_data_metrics",
+    [
+        pytest.param({}, id="missing"),
+        pytest.param({"metrics": []}, id="empty"),
+        pytest.param({"metrics": None}, id="null"),
+    ],
+)
+def test_apply_client_processing_pivot_without_metrics_is_a_bad_request(
+    form_data_metrics: dict[str, Any],
+) -> None:
+    """A pivot request with no metrics is a bad request, not a KeyError or
+    TypeError (which the chart data API answers with a 500)."""
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.JSON,
+                "data": [{"region": "east", "sales": 1}],
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": [],
+        **form_data_metrics,
+    }
+    with pytest.raises(QueryObjectValidationError, match="at least one metric"):
+        apply_client_processing(result, form_data)
+
+
+def test_pivot_table_v2_empty_metrics_without_rows_still_renders() -> None:
+    """An empty metrics list with no row grouping renders today; keep it."""
+    df = pd.DataFrame({"region": ["east", "west"], "sales": [1, 2]})
+    pivot_table_v2(df, {"metrics": []})
 
 
 def test_apply_client_processing_pivot_stale_column_label_is_a_bad_request() -> None:
@@ -7232,6 +7270,243 @@ def test_serialized_export_does_not_rename_display_label_twice(
     assert query["colnames"] == ["total_amount", "Total amount"]
 
 
+def _process_labelled(
+    result_format: ChartDataResultFormat,
+    source: pd.DataFrame,
+    form_data: dict[str, Any],
+    labels: dict[str, str],
+    **datasource_data: Any,
+) -> dict[str, Any]:
+    """Serialize ``source`` as a query result is, then apply client processing."""
+    # Avoid app-init regression: QueryContextProcessor imports SQL dataset models.
+    from superset.common.query_context_processor import QueryContextProcessor
+
+    datasource: MagicMock = MagicMock(
+        columns=[], data={"verbose_map": labels, **datasource_data}
+    )
+    processor: QueryContextProcessor = QueryContextProcessor(
+        MagicMock(datasource=datasource, result_format=result_format)
+    )
+    query: dict[str, Any] = {
+        "result_format": result_format,
+        "colnames": source.columns.tolist(),
+        "data": processor.get_data(
+            source.copy(), extract_dataframe_dtypes(source, datasource)
+        ),
+    }
+    return apply_client_processing({"queries": [query]}, form_data, datasource)[
+        "queries"
+    ][0]
+
+
+def _exported_rows(query: dict[str, Any]) -> list[list[str]]:
+    """The cells of a CSV or XLSX export as text, merged cells filled in."""
+    if query["result_format"] == ChartDataResultFormat.CSV:
+        return list(csv.reader(StringIO(query["data"])))
+    sheet = load_workbook(BytesIO(query["data"])).active
+    for area in list(sheet.merged_cells.ranges):
+        label = sheet.cell(area.min_row, area.min_col).value
+        sheet.unmerge_cells(area.coord)
+        for row, column in area.cells:
+            sheet.cell(row, column).value = label
+    return [
+        ["" if cell is None else str(cell) for cell in cells]
+        for cells in sheet.iter_rows(values_only=True)
+    ]
+
+
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.XLSX, ChartDataResultFormat.CSV]
+)
+@pytest.mark.parametrize("label", ["% Growth", "|x", "=x", "+x", "-x", "@x"])
+def test_pivot_export_finds_fields_whose_labels_are_escaped(
+    label: str, result_format: ChartDataResultFormat
+) -> None:
+    """
+    A label the writer escapes as a formula still belongs to its field.
+
+    See https://github.com/apache/superset/issues/32370.
+    """
+    source: pd.DataFrame = pd.DataFrame(
+        {"country": ["Italy"], "city": ["Bari"], "growth": [0.25]}
+    )
+
+    query: dict[str, Any] = _process_labelled(
+        result_format,
+        source,
+        {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": ["country", "city"],
+            "groupbyColumns": [],
+            "metrics": ["growth"],
+        },
+        {"country": f"{label} by", "growth": label},
+    )
+
+    header, *rows = _exported_rows(query)
+    assert [name.lstrip("'\\") for name in header] == [f"{label} by", "city", label]
+    assert rows == [["Italy", "Bari", "0.25"]]
+
+
+PARCELS: dict[str, list[Any]] = {
+    "origin": ["France", "France", "Italy", "Italy"],
+    "destination": ["France", "Italy", "France", "Italy"],
+    "parcels": [1, 2, 3, 4],
+}
+
+
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.XLSX, ChartDataResultFormat.CSV]
+)
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (
+            {"groupbyRows": ["origin", "destination"], "groupbyColumns": []},
+            [
+                ["Country", "Country", "Country"],
+                ["France", "France", "1"],
+                ["France", "Italy", "2"],
+                ["Italy", "France", "3"],
+                ["Italy", "Italy", "4"],
+            ],
+        ),
+        (
+            {"colTotals": True},
+            [
+                ["", "Country France", "Country Italy"],
+                ["France", "1", "2"],
+                ["Italy", "3", "4"],
+                ["Total (Sum)", "4", "6"],
+            ],
+        ),
+        (
+            {"combineMetric": True},
+            [
+                ["", "France Country", "Italy Country"],
+                ["France", "1", "2"],
+                ["Italy", "3", "4"],
+            ],
+        ),
+        (
+            {"metricsLayout": "ROWS"},
+            [
+                ["", "Country", "France", "Italy"],
+                ["Country", "France", "1", "2"],
+                ["Country", "Italy", "3", "4"],
+            ],
+        ),
+    ],
+)
+def test_pivot_export_keeps_fields_with_the_same_label_apart(
+    options: dict[str, Any],
+    expected: list[list[str]],
+    result_format: ChartDataResultFormat,
+) -> None:
+    """Every field keeps its own values when all of them share a display label."""
+    query: dict[str, Any] = _process_labelled(
+        result_format,
+        pd.DataFrame(PARCELS),
+        {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": ["origin"],
+            "groupbyColumns": ["destination"],
+            "metrics": ["parcels"],
+            **options,
+        },
+        dict.fromkeys(PARCELS, "Country"),
+    )
+
+    assert _exported_rows(query) == expected
+
+
+def test_pivot_report_keeps_fields_with_the_same_label_apart() -> None:
+    """The table in a report has both fields, and the metric in its own format."""
+    query: dict[str, Any] = _process_labelled(
+        ChartDataResultFormat.JSON,
+        pd.DataFrame(PARCELS),
+        {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": ["origin", "destination"],
+            "groupbyColumns": [],
+            "metrics": ["parcels"],
+        },
+        {"origin": "Country", "destination": "Country", "parcels": "Parcels"},
+        column_formats={"parcels": ".1f"},
+    )
+    report: pd.DataFrame | None = chart_data_to_dataframe(
+        json.dumps({"result": [query]}).encode()
+    )
+
+    assert report is not None
+    assert report.index.tolist() == [
+        ("France", "France"),
+        ("France", "Italy"),
+        ("Italy", "France"),
+        ("Italy", "Italy"),
+    ]
+    assert report.to_numpy().tolist() == [["1.0"], ["2.0"], ["3.0"], ["4.0"]]
+
+
+@pytest.mark.parametrize(
+    ("source", "options", "labels", "columns", "index", "values"),
+    [
+        (
+            {"region": ["West"], "gross": [11], "Amount": [22]},
+            {"groupbyRows": ["region"], "metrics": ["gross", "Amount"]},
+            {"gross": "Amount"},
+            [("Amount",), ("Amount",)],
+            [("West",)],
+            [["11", "22"]],
+        ),
+        (
+            {"region": ["West"], "gross": [11], "Amount": [22]},
+            {
+                "groupbyRows": ["region"],
+                "metrics": ["gross", "Amount"],
+                "metricsLayout": "ROWS",
+            },
+            {"gross": "Amount"},
+            [("Total (Sum)",)],
+            [("Amount", "West"), ("Amount", "West")],
+            [["11"], ["22"]],
+        ),
+        (
+            {"area": ["New York", "New"], "part": ["City", "York City"], "n": [1, 2]},
+            {"groupbyRows": ["area", "part"], "metrics": ["n"]},
+            {},
+            [("n",)],
+            [("New", "York City"), ("New York", "City")],
+            [["2"], ["1"]],
+        ),
+    ],
+    ids=["metrics_on_columns", "metrics_on_rows", "rows_that_read_the_same"],
+)
+def test_pivot_report_keeps_every_value_when_labels_repeat(
+    source: dict[str, list[Any]],
+    options: dict[str, Any],
+    labels: dict[str, str],
+    columns: list[tuple[str, ...]],
+    index: list[tuple[str, ...]],
+    values: list[list[str]],
+) -> None:
+    """Labels that end up the same don't overwrite each other in the JSON."""
+    query: dict[str, Any] = _process_labelled(
+        ChartDataResultFormat.JSON,
+        pd.DataFrame(source),
+        {"viz_type": "pivot_table_v2", "groupbyColumns": [], **options},
+        labels,
+    )
+    report: pd.DataFrame | None = chart_data_to_dataframe(
+        json.dumps({"result": [query]}).encode()
+    )
+
+    assert report is not None
+    assert report.columns.tolist() == columns
+    assert report.index.tolist() == index
+    assert report.to_numpy().tolist() == values
+
+
 @pytest.mark.parametrize(
     ("column", "values", "columns"),
     [("Category", ["Books", "Games"], []), (2024, [0, 1], ["2024"])],
@@ -7934,3 +8209,37 @@ def test_apply_client_processing_builds_datasource_data_once(viz_type: str) -> N
     # Outside apply_client_processing nothing is memoized.
     table(pd.DataFrame({"Sales": [1.0]}), form_data, datasource)
     assert data.call_count > 2
+
+
+@pytest.mark.parametrize(
+    "aggregate_function", ["Sum as Fraction of Total", "Count as Fraction of Total"]
+)
+def test_pivot_table_v2_fraction_of_total_without_show_values_as(
+    aggregate_function: str,
+) -> None:
+    """
+    A chart saved with a pre-SIP-216 "... as Fraction of Total" aggregate
+    function and no ``showValuesAs`` divides every cell by the grand total,
+    which is a single number rather than a Series.
+    """
+    df = pd.DataFrame(
+        {
+            "nation": ["US", "US", "UK"],
+            "gender": ["boy", "girl", "boy"],
+            "SUM(num)": [1, 3, 4],
+        }
+    )
+
+    result = pivot_table_v2(
+        df,
+        {
+            "groupbyRows": ["nation"],
+            "groupbyColumns": ["gender"],
+            "metrics": ["SUM(num)"],
+            "aggregateFunction": aggregate_function,
+        },
+    )
+
+    assert result.loc[("US",), ("SUM(num)", "boy")] == (
+        "0.125" if aggregate_function.startswith("Sum") else "0.3333"
+    )

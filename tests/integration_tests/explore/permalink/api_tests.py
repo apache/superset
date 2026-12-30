@@ -127,6 +127,12 @@ def test_post_invalid_schema(test_client, login_as_admin) -> None:
     assert resp.status_code == 400
 
 
+def test_get_invalid_key(test_client, login_as_admin) -> None:
+    resp = test_client.get("api/v1/explore/permalink/undefined")
+    assert resp.status_code == 404
+    assert json.loads(resp.data.decode("utf-8"))["message"] == "Invalid permalink key"
+
+
 def test_get(
     form_data: dict[str, Any], permalink_salt: str, test_client, login_as_admin
 ) -> None:

@@ -22,9 +22,20 @@ saved ones until they are saved with the canvas.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
 from superset_core.canvas import StoredWidget, WidgetResolver
+
+
+def holds(saved: StoredWidget, copy: StoredWidget) -> bool:
+    """Whether ``saved`` already holds what writing ``copy`` would write."""
+    return (
+        saved.widget_type == copy.widget_type
+        and saved.schema_version == copy.schema_version
+        and saved.name == copy.name
+        and saved.props == copy.props
+    )
 
 
 class PendingWidgetResolver:
@@ -60,7 +71,23 @@ class PendingWidgetResolver:
         ids = set(widget_ids)
         return {
             **self.base.widgets(self._rest(ids)),
-            **{i: self.pending[i] for i in self._mine(ids)},
+            **self._caught_up(self._mine(ids)),
+        }
+
+    def _caught_up(self, widget_ids: set[str]) -> dict[str, StoredWidget]:
+        """
+        The pending copies of ``widget_ids``. A copy its saved widget already
+        holds, because somebody saved the same content since, reads at the
+        saved revision: an edit on top of it is then based on that save.
+        """
+        copies = {i: self.pending[i] for i in widget_ids}
+        taken = {i for i, copy in copies.items() if copy.revision is not None}
+        saved = self.base.widgets(taken) if taken else {}
+        return {
+            i: replace(copy, revision=row.revision)
+            if (row := saved.get(i)) is not None and holds(row, copy)
+            else copy
+            for i, copy in copies.items()
         }
 
     def editable(self, widget_ids: Iterable[str]) -> set[str]:

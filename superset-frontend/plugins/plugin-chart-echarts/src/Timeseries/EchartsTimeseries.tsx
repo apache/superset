@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   DTTM_ALIAS,
   BinaryQueryObjectFilterClause,
@@ -28,17 +35,20 @@ import {
   LegendState,
   WithLegend,
   ensureIsArray,
-  createTimeRangeFromGranularity,
   VizType,
 } from '@superset-ui/core';
 import { styled, useTheme } from '@apache-superset/core/theme';
 import { GenericDataType } from '@apache-superset/core/common';
-import { logging } from '@apache-superset/core/utils';
 import type {
   ECElementEvent,
   ViewRootGroup,
 } from 'echarts/types/src/util/types';
-import type { YAxisComponentOption } from 'echarts';
+import type {
+  EChartsType,
+  XAxisComponentOption,
+  YAxisComponentOption,
+} from 'echarts';
+import type GridModel from 'echarts/types/src/coord/cartesian/GridModel';
 import type GlobalModel from 'echarts/types/src/model/Global';
 import type ComponentModel from 'echarts/types/src/model/Component';
 import {
@@ -73,26 +83,58 @@ import {
   TimeseriesChartTransformedProps,
   TimeseriesCustomLegend,
 } from './types';
-import { applyHighlightOpacity, formatSeriesName } from '../utils/series';
+import {
+  applyHighlightOpacity,
+  formatSeriesName,
+  measureTextWidth,
+} from '../utils/series';
 import {
   getCategoryAxisValues,
   getTemporalBucketDrillByFilter,
   getTimeAxisDrillByValue,
   parseTemporalValue,
 } from '../utils/xAxisDrillByFilter';
+import {
+  getTimeAxisCrossFilter,
+  getTimestampFromTimeAxisValue,
+  getXAxisCrossFilter,
+} from '../utils/xAxisCrossFilter';
 import { useLegendEventHandlers } from '../utils/legendEventHandlers';
 import { ExtraControls } from '../components/ExtraControls';
 import TimeseriesLegend from './TimeseriesLegend';
 import {
   DEFAULT_HIGHLIGHT_FORM_DATA,
   TIMESERIES_CONSTANTS,
-  X_AXIS_CROSS_FILTER_SOURCE,
 } from '../constants';
 
 const TIMER_DURATION = 300;
 const MAX_CUSTOM_LEGEND_HEIGHT = 160;
 const MAX_CUSTOM_LEGEND_HEIGHT_RATIO = 0.3;
 const MIN_TIMESERIES_PLOT_HEIGHT = 80;
+
+function getGridRect(chart: EChartsType) {
+  try {
+    const model = (
+      chart as unknown as { getModel: () => GlobalModel }
+    ).getModel();
+    const grid = model.getComponent('grid', 0) as GridModel | undefined;
+    return grid?.coordinateSystem?.getRect();
+  } catch {
+    // The grid may not be available during initialization or disposal.
+    return undefined;
+  }
+}
+
+function fitAxisTitle(
+  axis: XAxisComponentOption | YAxisComponentOption,
+  maxWidth: number,
+) {
+  return {
+    ...axis,
+    nameTruncate: { ...axis.nameTruncate, maxWidth },
+    tooltip: { ...axis.tooltip, show: true },
+  };
+}
 
 const ScrollLegendControlsOverlay = styled.div<{
   controlBottomOffset: number;
@@ -160,30 +202,6 @@ export const getTimeseriesLegendMaxHeight = (
       0,
     ),
   );
-
-const getTimestampFromTimeAxisValue = (value: string | number) => {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : undefined;
-  }
-  const timestamp = Date.parse(value);
-  if (Number.isNaN(timestamp)) {
-    logging.warn('Unable to parse time axis value for cross-filtering', value);
-  }
-  return Number.isNaN(timestamp) ? undefined : timestamp;
-};
-
-// Day, month, and year ranges end at 23:59:59.999, so adding 1ms lands on a
-// whole-second next bucket boundary. The formatter intentionally emits seconds.
-const formatDateTime = (date: Date) =>
-  `${[
-    date.getUTCFullYear(),
-    String(date.getUTCMonth() + 1).padStart(2, '0'),
-    String(date.getUTCDate()).padStart(2, '0'),
-  ].join('-')}T${[
-    String(date.getUTCHours()).padStart(2, '0'),
-    String(date.getUTCMinutes()).padStart(2, '0'),
-    String(date.getUTCSeconds()).padStart(2, '0'),
-  ].join(':')}`;
 
 // Percent-change draggable baseline handle geometry, in pixels.
 const BASELINE_HANDLE_WIDTH = 8;
@@ -259,20 +277,15 @@ export default function EchartsTimeseries({
   const rebaseEnabled = Boolean(
     (formData as { rebasePercentChange?: boolean }).rebasePercentChange,
   );
-  // Persists the dragged baseline across effect reruns (e.g. resizes or
-  // other option changes) so those don't silently snap it back to the
-  // first point.
+  // Preserve the dragged point across resizes and legend changes.
   const baselineXRef = useRef<number | string | null>(null);
-  useEffect(() => {
-    if (!rebaseEnabled) return undefined;
+  // A full setOption clears both the graphic and the rebased series, even
+  // when only the fitted title widths changed or the legend remounted Echart.
+  const restoreBaseline = useCallback(() => {
     const chart = echartRef.current?.getEchartInstance?.();
     if (!chart) return undefined;
 
-    // Read series data from the echartOptions prop (the source of truth
-    // this effect already depends on) rather than chart.getOption(), which
-    // reflects the live instance's internal state and can still be empty
-    // for a tick after mount or a warm navigation -- reading the prop
-    // removes that race entirely instead of retrying past it.
+    // Always rebase from the original series in the props.
     const { series } = echartOptions as { series?: { data?: unknown[] }[] };
     const baseSeries = (series ?? []).map(s =>
       Array.isArray(s.data)
@@ -312,29 +325,11 @@ export default function EchartsTimeseries({
     const drawHandle = () => {
       // Cap the handle to the plot area so it doesn't run through the
       // legend above or the axis labels below.
-      let gridRect = { top: 0, height: chart.getHeight() };
-      try {
-        const rect = (
-          chart as unknown as {
-            getModel: () => {
-              getComponent: (
-                type: string,
-                index: number,
-              ) => {
-                coordinateSystem: {
-                  getRect: () => { y: number; height: number };
-                };
-              };
-            };
-          }
-        )
-          .getModel()
-          .getComponent('grid', 0)
-          .coordinateSystem.getRect();
-        gridRect = { top: rect.y, height: rect.height };
-      } catch {
-        // fall back to the full chart height
-      }
+      const rect = getGridRect(chart);
+      const gridRect = {
+        top: rect?.y ?? 0,
+        height: rect?.height ?? chart.getHeight(),
+      };
       let px: number;
       try {
         [px] = [chart.convertToPixel({ xAxisIndex: 0 }, baselineX) as number];
@@ -404,7 +399,7 @@ export default function EchartsTimeseries({
         cancelAnimationFrame(dragFrame);
       }
     };
-  }, [rebaseEnabled, echartOptions, width, height, theme, highlightActive]);
+  }, [echartOptions, theme]);
   const extraControlRef = useRef<HTMLDivElement>(null);
   const [extraControlHeight, setExtraControlHeight] = useState(0);
   useEffect(() => {
@@ -500,108 +495,33 @@ export default function EchartsTimeseries({
 
   // Cross-filter using X-axis value when no dimensions are set (issue #25334)
   const getXAxisCrossFilterDataMask = useCallback(
-    (xAxisValue: string | number) => {
-      const stringValue = String(xAxisValue);
-      const selected: string[] = Object.values(selectedValues);
-      let values: string[];
-      if (selected.includes(stringValue)) {
-        values = selected.filter(v => v !== stringValue);
-      } else {
-        values = [stringValue];
-      }
-      return {
-        dataMask: {
-          extraFormData: {
-            filters:
-              values.length === 0
-                ? []
-                : [
-                    {
-                      col: xAxisColumn,
-                      op: 'IN' as const,
-                      val: values,
-                    },
-                  ],
-          },
-          filterState: {
-            label: values.length ? values : undefined,
-            value: values.length ? values : null,
-            selectedValues: values.length ? values : null,
-            ...(values.length && {
-              crossFilterSource: X_AXIS_CROSS_FILTER_SOURCE,
-            }),
-          },
-        },
-        isCurrentValueSelected: selected.includes(stringValue),
-      };
-    },
+    (xAxisValue: string | number) =>
+      getXAxisCrossFilter(
+        xAxisValue,
+        xAxisColumn,
+        Object.values(selectedValues),
+      ),
     [selectedValues, xAxisColumn],
   );
 
   const getTimeAxisCrossFilterDataMask = useCallback(
-    (clickedTimestamp: number) => {
-      const filterColumn =
-        xAxisColumn === DTTM_ALIAS ? formData.granularitySqla : xAxisColumn;
-      const grain = resolvedTimeGrain as TimeGranularity | undefined;
-
-      if (!filterColumn || !grain) {
-        return {
-          dataMask: {
-            extraFormData: {
-              filters: [],
-            },
-            filterState: {
-              label: undefined,
-              value: null,
-              selectedValues: null,
-            },
-          },
-          isCurrentValueSelected: false,
-        };
-      }
-
-      const [start, inclusiveEnd] = createTimeRangeFromGranularity(
-        new Date(clickedTimestamp),
-        grain,
-        false,
-      );
-      const exclusiveEnd = new Date(inclusiveEnd.getTime() + 1);
-      const timeRange = `${formatDateTime(start)} : ${formatDateTime(exclusiveEnd)}`;
-      const selected: string[] = Object.values(selectedValues);
-      const isCurrentValueSelected = selected.includes(timeRange);
-      const values = isCurrentValueSelected ? [] : [timeRange];
-
-      return {
-        dataMask: {
-          extraFormData: {
-            filters:
-              values.length === 0
-                ? []
-                : [
-                    {
-                      col: filterColumn,
-                      op: 'TEMPORAL_RANGE' as const,
-                      val: timeRange,
-                    },
-                  ],
-            // The backend rewrites every TEMPORAL_RANGE filter's value with the
-            // query's time_range, so without this override target charts would
-            // keep their own saved range and ignore the clicked bucket.
-            ...(values.length ? { time_range: timeRange } : {}),
-          },
-          filterState: {
-            label: values.length ? values : undefined,
-            value: values.length ? values : null,
-            selectedValues: values.length ? values : null,
-            ...(values.length && {
-              crossFilterSource: X_AXIS_CROSS_FILTER_SOURCE,
-            }),
-          },
-        },
-        isCurrentValueSelected,
-      };
-    },
-    [formData.granularitySqla, resolvedTimeGrain, selectedValues, xAxisColumn],
+    (clickedTimestamp: number) =>
+      getTimeAxisCrossFilter(
+        clickedTimestamp,
+        xAxisColumn === DTTM_ALIAS
+          ? (formData.extraFormData?.granularity_sqla ??
+              formData.granularitySqla)
+          : xAxisColumn,
+        resolvedTimeGrain as TimeGranularity | undefined,
+        Object.values(selectedValues),
+      ),
+    [
+      formData.extraFormData?.granularity_sqla,
+      formData.granularitySqla,
+      resolvedTimeGrain,
+      selectedValues,
+      xAxisColumn,
+    ],
   );
 
   const handleChange = useCallback(
@@ -1010,6 +930,66 @@ export default function EchartsTimeseries({
   const yAxis = Array.isArray(echartOptions.yAxis)
     ? undefined
     : (echartOptions.yAxis as YAxisComponentOption | undefined);
+  const bottomAxis = Array.isArray(echartOptions.xAxis)
+    ? undefined
+    : (echartOptions.xAxis as XAxisComponentOption | undefined);
+  const topAxis = yAxis?.nameLocation === 'end' ? yAxis : undefined;
+  const [titleWidths, setTitleWidths] = useState<{ x?: number; y?: number }>(
+    {},
+  );
+  const titleFrame = useRef<number>();
+  useLayoutEffect(() => () => {
+    if (titleFrame.current !== undefined) {
+      cancelAnimationFrame(titleFrame.current);
+      titleFrame.current = undefined;
+    }
+  });
+  const fitSideTitles = isVerticalLegend && renderedXAxis === 'xAxis';
+  if (customLegend) {
+    // WithLegend takes space from the canvas and containLabel shifts the
+    // axes for tick labels. Only redraw if a title's available width changes.
+    const labelWidth = (axis?: XAxisComponentOption | YAxisComponentOption) =>
+      axis?.name
+        ? Math.min(
+            measureTextWidth(axis.name, theme),
+            axis.nameTruncate?.maxWidth ?? Infinity,
+          )
+        : 0;
+    const xWidth = labelWidth(bottomAxis);
+    const yWidth = labelWidth(topAxis);
+    const fitTitles = () => {
+      const chart = echartRef.current?.getEchartInstance();
+      if (!chart) return;
+      const rect = getGridRect(chart);
+      if (!rect) return;
+      // X is centered over the plot. Long top Y titles start at the Y axis.
+      const center = rect.x + rect.width / 2;
+      const width = chart.getWidth();
+      const xRoom = Math.max(
+        1,
+        Math.floor(2 * Math.min(center, width - center)),
+      );
+      const yRoom = Math.max(1, Math.floor(width - rect.x));
+      const x = xWidth > xRoom ? xRoom : undefined;
+      const y = yWidth > yRoom ? yRoom : undefined;
+      if (x !== titleWidths.x || y !== titleWidths.y) setTitleWidths({ x, y });
+    };
+    eventHandlers.rendered = () => {
+      if (!fitSideTitles || (!xWidth && !yWidth)) return;
+      if (!rebaseEnabled && !formData.zoomable) {
+        fitTitles();
+        return;
+      }
+      // Rebased series and a restored zoom range can both change tick widths.
+      // Only measure the final grid once those updates have settled.
+      if (titleFrame.current === undefined) {
+        titleFrame.current = requestAnimationFrame(() => {
+          titleFrame.current = undefined;
+          fitTitles();
+        });
+      }
+    };
+  }
   const rightHeaderHeight = formData.zoomable
     ? TIMESERIES_CONSTANTS.legendRightTopOffset
     : yAxis?.name && yAxis.nameLocation === 'end' && yAxis.axisLabel?.width
@@ -1161,7 +1141,22 @@ export default function EchartsTimeseries({
       refs={refs}
       height={chartHeight}
       width={chartWidth}
-      echartOptions={chartEchartOptions}
+      echartOptions={
+        fitSideTitles && (titleWidths.x || titleWidths.y)
+          ? {
+              ...chartEchartOptions,
+              ...(bottomAxis &&
+                titleWidths.x && {
+                  xAxis: fitAxisTitle(bottomAxis, titleWidths.x),
+                }),
+              ...(topAxis &&
+                titleWidths.y && {
+                  yAxis: fitAxisTitle(topAxis, titleWidths.y),
+                }),
+            }
+          : chartEchartOptions
+      }
+      onOptionsApplied={rebaseEnabled ? restoreBaseline : undefined}
       eventHandlers={eventHandlers}
       queryEventHandlers={queryEventHandlers}
       zrEventHandlers={zrEventHandlers}

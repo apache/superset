@@ -150,11 +150,11 @@ The policy is Superset's default `FAB_PASSWORD_COMPLEXITY_VALIDATOR`, with
 
 ### **Content Security Policy (CSP) and Other Headers**
 
-Superset can use Flask-Talisman to set security headers. However, it must be explicitly enabled.
+Superset uses Flask-Talisman to set security headers, and it is enabled by default.
 
-> #### ⚠️ Important: Talisman is Disabled by Default
+> #### ⚠️ Important: Check That Talisman Is Still Enabled
 >
-> In Superset 4.0 and later, Talisman is disabled by default (`TALISMAN_ENABLED = False`). You **must** explicitly enable it in your `superset_config.py` for the security headers defined in `TALISMAN_CONFIG` to take effect.
+> `TALISMAN_ENABLED` defaults to `True`, so the security headers defined in `TALISMAN_CONFIG` are sent unless your deployment turns it off. Check that neither your `superset_config.py` nor a `TALISMAN_ENABLED` environment variable sets it to `False`, and review `TALISMAN_CONFIG` against the needs of your deployment.
 
 Here's the documentation section how how to set up Talisman: https://superset.apache.org/admin-docs/security/#content-security-policy-csp
 

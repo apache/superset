@@ -359,6 +359,95 @@ def test_save_non_editor_with_editors_field_is_rejected(
     mock_security_manager.raise_for_editorship.assert_called_once_with(mock_orm)
 
 
+@patch("superset.commands.utils.security_manager", new_callable=MagicMock)
+@patch("superset.commands.utils.get_subject")
+@patch("superset.views.datasource.views.db")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_resolves_editors_echoed_from_get(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_get_subject: MagicMock,
+    mock_commands_security_manager: MagicMock,
+) -> None:
+    editor = MagicMock(id=5)
+    mock_orm = _save_orm_dataset(editors=[editor])
+    mock_get_datasource.return_value = mock_orm
+    mock_get_subject.return_value = editor
+    mock_commands_security_manager.is_admin.return_value = True
+
+    _run_save(
+        database={"id": 1},
+        editors=[{"id": 5, "label": "Alice", "type": 1}],
+    )
+
+    mock_get_subject.assert_called_once_with(5)
+    assert mock_orm.update_from_object.call_args.args[0]["editors"] == [editor]
+    mock_db.session.commit.assert_called_once()
+
+
+@patch("superset.commands.utils.security_manager", new_callable=MagicMock)
+@patch("superset.commands.utils.get_subject")
+@patch("superset.views.datasource.views.db")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_rejects_unknown_editors_before_writing(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_get_subject: MagicMock,
+    mock_commands_security_manager: MagicMock,
+) -> None:
+    mock_orm = _save_orm_dataset(editors=[])
+    mock_get_datasource.return_value = mock_orm
+    mock_get_subject.return_value = None
+    mock_commands_security_manager.is_admin.return_value = True
+
+    view = _view_self()
+    with _SAVE_APP.test_request_context(
+        "/datasource/save/",
+        method="POST",
+        data={
+            "data": superset_json.dumps(
+                {
+                    "id": 1,
+                    "type": "table",
+                    "columns": [],
+                    "database": {"id": 1},
+                    "editors": [{"id": 404, "type": 1}],
+                }
+            )
+        },
+    ):
+        _get_view_func("save")(view)
+
+    view.json_response.assert_called_once_with(
+        {"message": {"editors": ["Subjects are invalid"]}}, status=422
+    )
+    mock_orm.update_from_object.assert_not_called()
+    mock_db.session.commit.assert_not_called()
+
+
+@patch("superset.views.datasource.views.db")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_rolls_back_when_the_update_fails(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_db: MagicMock,
+) -> None:
+    mock_orm = _save_orm_dataset()
+    mock_orm.update_from_object.side_effect = AttributeError("boom")
+    mock_get_datasource.return_value = mock_orm
+
+    with pytest.raises(AttributeError):
+        _run_save(database={"id": 1}, description="changed")
+
+    mock_db.session.rollback.assert_called_once()
+    mock_db.session.commit.assert_not_called()
+
+
 @patch("superset.views.datasource.views.db")
 @patch("superset.views.datasource.views.DatasetDAO.get_database_by_id")
 @patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
@@ -873,7 +962,9 @@ def test_save_auth_check_drops_reserved_params(
 ) -> None:
     """
     The repoint check renders with the submitted params minus the names the
-    template processor consumes structurally, matching execution.
+    template processor takes as its own keyword arguments, matching execution.
+    A param named ``database`` is an ordinary template variable there, so it
+    is kept.
     """
     mock_orm = _save_orm_dataset(
         sql="SELECT * FROM {{ t }}", is_virtual=True, template_params='{"t": "a"}'
@@ -890,7 +981,7 @@ def test_save_auth_check_drops_reserved_params(
 
     assert mock_security_manager.raise_for_access.call_args.kwargs[
         "template_params"
-    ] == {"t": "b"}
+    ] == {"t": "b", "database": "z"}
 
 
 @patch("superset.views.datasource.views._", _identity_gettext)
