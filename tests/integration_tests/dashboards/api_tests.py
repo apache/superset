@@ -17,6 +17,7 @@
 # isort:skip_file
 """Unit tests for Superset"""
 
+import logging
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
@@ -4933,6 +4934,78 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
 
         assert rv.status_code == 200
         assert response == {"message": "OK", "warnings": []}
+
+        # cleanup
+        dashboard = (
+            db.session.query(Dashboard).filter_by(uuid=dashboard_config["uuid"]).one()
+        )
+        chart = dashboard.slices[0]
+        dataset = chart.table
+        database = dataset.database
+
+        db.session.delete(dashboard)
+        db.session.delete(chart)
+        db.session.delete(dataset)
+        db.session.delete(database)
+        db.session.commit()
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_dashboard_overwrite_rejection_logs_at_debug(
+        self, mock_add_permissions, caplog
+    ):
+        """
+        Dashboard API: re-importing an existing dashboard without
+        ``overwrite=true`` is an expected, user-recoverable outcome (the API
+        correctly returns a 422), so it must be logged at DEBUG, not at
+        WARNING or above -- a Sentry alert fired in production because this
+        log line was emitted above DEBUG before it was fixed upstream.
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/dashboard/import/"
+
+        buf = self.create_import_v1_zip_file("dashboard")
+        form_data = {
+            "formData": (buf, "dashboard_export.zip"),
+        }
+        rv = self.client.post(uri, data=form_data, content_type="multipart/form-data")
+        response = json.loads(rv.data.decode("utf-8"))
+        assert rv.status_code == 200
+        assert response == {"message": "OK", "warnings": []}
+
+        # import again without overwrite flag: this must raise
+        # CommandInvalidError / return a 422, and any log record about the
+        # rejection must be at DEBUG, never WARNING or above.
+        buf = self.create_import_v1_zip_file("dashboard")
+        form_data = {
+            "formData": (buf, "dashboard_export.zip"),
+        }
+        with caplog.at_level(logging.DEBUG):
+            rv = self.client.post(
+                uri, data=form_data, content_type="multipart/form-data"
+            )
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 422
+        error = response["errors"][0]
+        assert "Dashboard already exists and `overwrite=true` was not passed" in str(
+            error["extra"]
+        )
+
+        overwrite_rejection_records = [
+            record
+            for record in caplog.records
+            if "already exists" in record.getMessage()
+            and "overwrite=true" in record.getMessage()
+        ]
+        assert overwrite_rejection_records, (
+            "expected at least one log record about the overwrite rejection"
+        )
+        assert all(
+            record.levelno == logging.DEBUG for record in overwrite_rejection_records
+        ), (
+            "overwrite-rejection log records must be at DEBUG, got levels: "
+            f"{[record.levelname for record in overwrite_rejection_records]}"
+        )
 
         # cleanup
         dashboard = (
