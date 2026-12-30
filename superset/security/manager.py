@@ -24,7 +24,7 @@ import re
 import secrets
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Set as AbstractSet
+from collections.abc import Callable, Iterable, Iterator, Set as AbstractSet
 from contextlib import contextmanager
 from math import ceil
 from types import SimpleNamespace
@@ -84,6 +84,7 @@ from flask_jwt_extended.exceptions import NoAuthorizationError
 from flask_login import AnonymousUserMixin, LoginManager
 from jinja2.exceptions import TemplateError
 from jwt.api_jwt import _jwt_global_obj
+from marshmallow import ValidationError
 from sqlalchemy import (
     and_,
     func as sa_func,
@@ -422,12 +423,46 @@ _RLSCacheKey = tuple[str, int | str]
 _RLSCache = dict[_RLSCacheKey, list[SqlaQuery]]
 
 
+# How many permission view ids one lookup query carries, to stay under the
+# bound-parameter limits of the supported metadata databases.
+_PVM_LOOKUP_BATCH = 500
+
+
 def _summarize_permissions(names: list[str], limit: int = 10) -> str:
     """Join permission names for a log line, capping how many are spelled out."""
     shown = ", ".join(names[:limit])
     if len(names) > limit:
         return f"{shown} and {len(names) - limit} more"
     return shown
+
+
+def _capture_user_role_names(user: Any) -> None:
+    """Keep a user's role names, as a save is about to store them.
+
+    The user ``post_add`` / ``post_update`` hooks run after the save has
+    committed, when reading ``user.roles`` loads them again and may return
+    what a later save stored. The ``pre_*`` hooks call this instead, and the
+    ``post_*`` hooks put what it kept on the audit record.
+
+    Never raises, and never flushes: it runs ahead of the save. A failure is
+    logged and leaves the audit record without role names.
+
+    :param user: The user about to be saved
+    """
+    try:
+        session = object_session(user)
+        if session is None:
+            names = sorted(role.name for role in user.roles)
+        else:
+            with session.no_autoflush:
+                names = sorted(role.name for role in user.roles)
+        user._audit_role_names = names  # pylint: disable=protected-access
+    except Exception:  # pylint: disable=broad-except
+        logger.warning(
+            "Could not read the roles of user %s for the audit record",
+            getattr(user, "id", None),
+            exc_info=True,
+        )
 
 
 def _log_audit_event(action: str, payload: dict[str, Any]) -> None:
@@ -533,40 +568,126 @@ class SupersetRoleApi(RoleApi):
             500:
               $ref: '#/components/responses/500'
         """
+        record = self._prepare_role_permissions_record(role_id)
         response = super().add_role_permissions(role_id)
         if response.status_code == 200:
-            self._record_role_permissions(role_id)
+            self._record_role_permissions(role_id, record)
         return response
 
-    def _record_role_permissions(self, role_id: int) -> None:
+    def _prepare_role_permissions_record(self, role_id: int) -> dict[str, Any] | None:
+        """Build the audit record for the permission list a request sends.
+
+        Runs before the parent saves. The parent commits, so anything read
+        after it returns may already include a later save; the record is
+        built from the ids in this request instead, resolved in the same
+        session the parent resolves them in.
+
+        Never raises and never answers for the parent: a body the parent
+        will refuse, or a role it will not find, gives ``None`` and the
+        parent's own response. Any other failure is logged and the session
+        rolled back, so the save starts from a clean transaction.
+
+        :param role_id: The role the request replaces the permissions of
+        :returns: The ``RolePermissionsUpdated`` payload, or ``None``
+        """
+        try:
+            item = self.add_role_permission_schema.load(request.get_json(silent=True))
+        except ValidationError:
+            return None
+        try:
+            session = self.datamodel.session
+            with session.no_autoflush:
+                role = self.datamodel.get(role_id)
+                if not role:
+                    return None
+                # The parent skips ids that resolve to nothing and the
+                # association stores a repeated id once.
+                ids = sorted(set(item["permission_view_menu_ids"]))
+                pvms: list[PermissionView] = []
+                for start in range(0, len(ids), _PVM_LOOKUP_BATCH):
+                    pvms.extend(
+                        session.query(PermissionView)
+                        .options(
+                            joinedload(PermissionView.permission),
+                            joinedload(PermissionView.view_menu),
+                        )
+                        .filter(
+                            PermissionView.id.in_(
+                                ids[start : start + _PVM_LOOKUP_BATCH]
+                            )
+                        )
+                    )
+                sm = self.appbuilder.sm
+                return {
+                    "role_name": role.name,
+                    "role_id": role.id,
+                    "permission_count": len(pvms),
+                    "admin_only_permissions": (
+                        sm._name_admin_only_permissions(role.name, pvms)
+                    ),
+                }
+        except Exception:  # pylint: disable=broad-except
+            # Nothing raised here may reach the save: it has not run yet.
+            # ``KeyboardInterrupt`` and ``SystemExit`` (a worker being
+            # stopped) are not ``Exception`` and still propagate.
+            logger.warning(
+                "Could not prepare the audit record for role %s",
+                role_id,
+                exc_info=True,
+            )
+            try:
+                self.datamodel.session.rollback()  # pylint: disable=consider-using-transaction
+            except Exception:  # pylint: disable=broad-except
+                logger.warning(
+                    "Could not reset the session after preparing the audit "
+                    "record for role %s",
+                    role_id,
+                    exc_info=True,
+                )
+            return None
+
+    def _record_role_permissions(
+        self, role_id: int, record: dict[str, Any] | None
+    ) -> None:
         """Add a role's replaced permission list to the audit log.
 
         ``RoleApi.add_role_permissions`` saves the role directly, without the
         ``post_update`` hook the other role writes go through, so this is the
         only record of the change. Permissions that role sync keeps for Admin
         alone are named in the record, and logged, when the role is not Admin.
+
+        Runs after the save has committed, so it never raises: a failure is
+        logged and the response for the save is returned as it is. When the
+        record could not be prepared, the change is still recorded, with the
+        role id alone.
+
+        :param role_id: The role whose permissions were replaced
+        :param record: What ``_prepare_role_permissions_record`` returned
         """
-        role = self.datamodel.get(role_id)
-        if not role:
-            return
-        admin_only = self.appbuilder.sm.get_admin_only_permissions(role)
-        _log_audit_event(
-            "RolePermissionsUpdated",
-            {
-                "role_name": role.name,
-                "role_id": role.id,
-                "permission_count": len(role.permissions),
-                "admin_only_permissions": admin_only,
-            },
-        )
-        if admin_only:
+        try:
+            record = record or {
+                "role_name": None,
+                "role_id": role_id,
+                "permission_count": None,
+                "admin_only_permissions": None,
+            }
+            try:
+                _log_audit_event("RolePermissionsUpdated", record)
+            finally:
+                if admin_only := record["admin_only_permissions"]:
+                    logger.warning(
+                        "Role %s holds %d permission(s) that role sync keeps "
+                        "for %s alone: %s",
+                        record["role_name"],
+                        len(admin_only),
+                        self.appbuilder.sm.auth_role_admin,
+                        _summarize_permissions(admin_only),
+                    )
+        except Exception:  # pylint: disable=broad-except
             logger.warning(
-                "Role %s was given %d permission(s) that role sync keeps for "
-                "%s alone: %s",
-                role.name,
-                len(admin_only),
-                self.appbuilder.sm.auth_role_admin,
-                _summarize_permissions(admin_only),
+                "Could not write the audit record for role %s",
+                role_id,
+                exc_info=True,
             )
 
 
@@ -750,6 +871,7 @@ class SupersetUserApi(UserApi):
         the fact. The forced-password-change flag is raised the same way: the
         new account starts on a password the administrator chose.
         """
+        _capture_user_role_names(item)
         super().pre_add(item)
         from superset.daos.user import UserDAO
 
@@ -763,6 +885,7 @@ class SupersetUserApi(UserApi):
         before ``self.datamodel.edit`` commits, so the subject sync lands in
         that same transaction.
         """
+        _capture_user_role_names(item)
         super().pre_update(item, data)
         from superset.daos.user import UserDAO
 
@@ -909,7 +1032,7 @@ class SupersetUserApi(UserApi):
                 "target_username": item.username,
                 "target_user_id": item.id,
                 "email": item.email,
-                "roles": sorted(role.name for role in item.roles),
+                "roles": getattr(item, "_audit_role_names", None),
             },
         )
 
@@ -921,7 +1044,7 @@ class SupersetUserApi(UserApi):
                 "target_user_id": item.id,
                 "email": item.email,
                 "active": item.active,
-                "roles": sorted(role.name for role in item.roles),
+                "roles": getattr(item, "_audit_role_names", None),
             },
         )
 
@@ -5598,20 +5721,38 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
 
         These are the permissions ``_is_admin_only`` classifies, minus the
         ones role sync hands out regardless: ``_is_accessible_to_all`` (to
-        Alpha and Gamma) and ``_is_sql_lab_pvm`` (to ``sql_lab``). The Admin
+        Alpha and Gamma) and ``_is_sql_lab_pvm`` (to ``sql_lab``). The rows
+        role sync drops before it classifies any role
+        (``_is_legacy_password_pvm``) are left out as well. The Admin
         role itself has none by this measure: holding them is what makes it
         Admin.
 
         :param role: The role to inspect
         :returns: Sorted "<permission> on <view menu>" names, empty for Admin
         """
-        if role.name == self.auth_role_admin:
+        return self._name_admin_only_permissions(role.name, role.permissions)
+
+    def _name_admin_only_permissions(
+        self, role_name: str, pvms: Iterable[PermissionView]
+    ) -> list[str]:
+        """
+        Classify a permission list as ``get_admin_only_permissions`` does.
+
+        Takes the role name and the list apart from a ``Role`` so that a list
+        which is about to be saved can be classified before it is.
+
+        :param role_name: The name of the role the list belongs to
+        :param pvms: The permission views to classify
+        :returns: Sorted "<permission> on <view menu>" names, empty for Admin
+        """
+        if role_name == self.auth_role_admin:
             return []
         return sorted(
             f"{pvm.permission.name} on {pvm.view_menu.name}"
-            for pvm in role.permissions
+            for pvm in pvms
             if pvm.permission
             and pvm.view_menu
+            and not self._is_legacy_password_pvm(pvm)
             and self._is_admin_only(pvm)
             and not self._is_accessible_to_all(pvm)
             and not self._is_sql_lab_pvm(pvm)
