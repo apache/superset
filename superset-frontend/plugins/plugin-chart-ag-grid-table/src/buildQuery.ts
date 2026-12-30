@@ -32,13 +32,16 @@ import {
   QueryObject,
   QueryObjectExtras,
   removeDuplicates,
+  PostProcessingContribution,
   PostProcessingRule,
   BuildQuery,
+  stringifyWithBigInt,
 } from '@superset-ui/core';
 import {
   getTotalsMetrics,
   omitDormantTimeGrain,
-  isTimeComparison,
+  isTimeComparisonWithPercentMetrics,
+  semanticViewRawOrderby,
   timeCompareOperator,
   toTotalsAggregate,
 } from '@superset-ui/chart-controls';
@@ -67,20 +70,41 @@ export function getQueryMode(formData: TableChartFormData) {
   return hasRawColumns ? QueryMode.Raw : QueryMode.Aggregate;
 }
 
+/**
+ * The chart row limit when a paged request shows "Row limit"
+ * percentages: they are shares of the first `row_limit` rows, so the request
+ * carries a window-totals query for them (download requests, built
+ * separately, do not). 0 (no row limit) asks for the effective limit, which
+ * the server resolves. `undefined` when there is no window. `transformProps`
+ * uses it to know that query occupies the slot before the totals query.
+ */
+export function getPercentWindowRowLimit(
+  formData: TableChartFormData,
+): number | undefined {
+  return getQueryMode(formData) === QueryMode.Aggregate &&
+    ensureIsArray(formData.percent_metrics).length > 0 &&
+    (formData.percent_metric_calculation || 'row_limit') === 'row_limit' &&
+    formData.server_pagination
+    ? Number(formData.row_limit) || 0
+    : undefined;
+}
+
 export const buildQueryUncached: BuildQuery<TableChartFormData> = (
   formData: TableChartFormData,
   options,
 ) => {
   const {
     percent_metrics: percentMetrics,
-    order_desc: orderDesc = false,
+    // A missing direction takes the control's default, descending, as the
+    // server does. A saved null stays falsy and sorts ascending.
+    order_desc: orderDesc = true,
     extra_form_data,
   } = formData;
   const queryMode = getQueryMode(formData);
   const isSemanticView = formData.datasource?.endsWith(
     `__${DatasourceType.SemanticView}`,
   );
-  const sortByMetric = ensureIsArray(formData.timeseries_limit_metric)[0];
+  const [sortByMetric] = ensureIsArray(formData.timeseries_limit_metric);
   const time_grain_sqla =
     extra_form_data?.time_grain_sqla || formData.time_grain_sqla;
   let formDataCopy = formData;
@@ -108,7 +132,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
     // up; without it the totals row renders 0.000%. We deliberately reuse only
     // this rule and not the full `postProcessing` array, which may also contain
     // a time-comparison operator that must not run on the single totals row.
-    let contributionPostProcessing: PostProcessingRule | undefined;
+    let contributionPostProcessing: PostProcessingContribution | undefined;
     const nonCustomNorInheritShifts = ensureIsArray(
       formData.time_compare,
     ).filter((shift: string) => shift !== 'custom' && shift !== 'inherit');
@@ -116,21 +140,24 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       (shift: string) => shift === 'custom' || shift === 'inherit',
     );
 
+    // Percent metrics are compared too, so a chart with only percent metrics
+    // still requests the time offsets. They join `metrics` only further down,
+    // in aggregate mode, so they're added here for the check.
+    const isComparing = isTimeComparisonWithPercentMetrics(
+      formData,
+      baseQueryObject,
+      queryMode === QueryMode.Aggregate ? percentMetrics : undefined,
+    );
+
     let timeOffsets: string[] = [];
 
     // Shifts for non-custom or non inherit time comparison
-    if (
-      isTimeComparison(formData, baseQueryObject) &&
-      !isEmpty(nonCustomNorInheritShifts)
-    ) {
+    if (isComparing && !isEmpty(nonCustomNorInheritShifts)) {
       timeOffsets = nonCustomNorInheritShifts;
     }
 
     // Shifts for custom or inherit time comparison
-    if (
-      isTimeComparison(formData, baseQueryObject) &&
-      !isEmpty(customOrInheritShifts)
-    ) {
+    if (isComparing && !isEmpty(customOrInheritShifts)) {
       if (customOrInheritShifts.includes('custom')) {
         timeOffsets = timeOffsets.concat([formData.start_date_offset]);
       }
@@ -145,9 +172,6 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       timeOffsets = [extra_form_data.time_compare];
     }
 
-    let temporalColumnAdded = false;
-    let temporalColumn = null;
-
     if (queryMode === QueryMode.Aggregate) {
       metrics = metrics || [];
       // override orderby with timeseries metric when in aggregation mode
@@ -160,10 +184,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       }
       // add postprocessing for percent metrics only when in aggregation mode
       if (percentMetrics && percentMetrics.length > 0) {
-        const percentMetricsLabelsWithTimeComparison = isTimeComparison(
-          formData,
-          baseQueryObject,
-        )
+        const percentMetricsLabelsWithTimeComparison = isComparing
           ? addComparisonPercentMetrics(
               percentMetrics.map(getMetricLabel),
               timeOffsets,
@@ -185,38 +206,40 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
         };
         postProcessing = [contributionPostProcessing];
       }
-      // Add the operator for the time comparison if some is selected
+      // Add the operator for the time comparison if some is selected. It
+      // compares the regular metrics only; the table compares percent metrics
+      // itself, from the `%metric__offset` columns built above.
       if (!isEmpty(timeOffsets)) {
         postProcessing.push(timeCompareOperator(formData, baseQueryObject));
       }
 
       const temporalColumnsLookup = formData?.temporal_columns_lookup;
-      // Filter out the column if needed and prepare the temporal column object
-
-      columns = columns.filter(col => {
-        const shouldBeAdded =
+      let firstTemporalColumn: AdhocColumn | undefined;
+      columns = columns.map(col => {
+        if (
           isPhysicalColumn(col) &&
           time_grain_sqla &&
-          temporalColumnsLookup?.[col];
-
-        if (shouldBeAdded && !temporalColumnAdded) {
-          temporalColumn = {
+          temporalColumnsLookup?.[col]
+        ) {
+          const temporalColumn: AdhocColumn = {
             timeGrain: time_grain_sqla,
             columnType: 'BASE_AXIS',
             sqlExpression: col,
             label: col,
             expressionType: 'SQL',
-            ...(isSemanticView ? { isColumnReference: true } : {}),
-          } as AdhocColumn;
-          temporalColumnAdded = true;
-          return false; // Do not include this in the output; it's added separately
+            isColumnReference: true,
+          };
+          firstTemporalColumn ??= temporalColumn;
+          return temporalColumn;
         }
-        return true;
+        return col;
       });
 
-      // So we ensure the temporal column is added first
-      if (temporalColumn) {
-        columns = [temporalColumn, ...columns];
+      if (firstTemporalColumn) {
+        columns = [
+          firstTemporalColumn,
+          ...columns.filter(column => column !== firstTemporalColumn),
+        ];
       }
     }
 
@@ -345,7 +368,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
 
       // Add secondary sort for stable ordering (matches AG Grid's stable sort behavior)
       if (sortByFromOwnState.length === 1 && isDownloadQuery && orderby) {
-        const primarySort = sortByFromOwnState[0][0];
+        const [[primarySort]] = sortByFromOwnState;
         orderby.forEach(orderItem => {
           if (orderItem[0] !== primarySort) {
             sortByFromOwnState!.push(orderItem);
@@ -409,6 +432,28 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
         : metrics;
     }
 
+    const gridOrderby =
+      formData.server_pagination || isDownloadQuery
+        ? sortByFromOwnState
+        : undefined;
+    let effectiveOrderby = gridOrderby ?? orderby;
+    // Without an explicit mode the query keeps its metrics, and may order by
+    // them.
+    const hasMetrics = ensureIsArray(baseQueryObject.metrics).length > 0;
+    if (isSemanticView && queryMode === QueryMode.Raw && !hasMetrics) {
+      // A raw semantic-view query orders only by its columns, as in Table. A
+      // grid sort with none of them left falls back to the chart's Ordering.
+      // Dynamic group by columns join the query below, so count them too.
+      const rawColumns = [
+        ...ensureIsArray(baseQueryObject.columns),
+        ...ensureIsArray(formData.extra_form_data?.interactive_groupby),
+      ];
+      effectiveOrderby = semanticViewRawOrderby(gridOrderby, rawColumns);
+      if (effectiveOrderby.length === 0) {
+        effectiveOrderby = semanticViewRawOrderby(orderby, rawColumns);
+      }
+    }
+
     let queryObject = {
       ...baseQueryObject,
       columns: orderedColumns,
@@ -421,10 +466,7 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
           ? { column_order: ownState.columnOrder }
           : {}),
       },
-      orderby:
-        (formData.server_pagination || isDownloadQuery) && sortByFromOwnState
-          ? sortByFromOwnState
-          : orderby,
+      orderby: effectiveOrderby,
       metrics: orderedMetrics,
       post_processing: postProcessing,
       time_offsets: timeOffsets,
@@ -435,8 +477,9 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       !isDownloadQuery &&
       formData.server_pagination &&
       options?.extras?.cachedChanges?.[formData.slice_id] &&
-      JSON.stringify(options?.extras?.cachedChanges?.[formData.slice_id]) !==
-        JSON.stringify(queryObject.filters)
+      stringifyWithBigInt(
+        options?.extras?.cachedChanges?.[formData.slice_id],
+      ) !== stringifyWithBigInt(queryObject.filters)
     ) {
       // Reset to the first page: restore the full first-page row_limit rather
       // than carrying over the last page's capped value. Skipped for download
@@ -585,8 +628,6 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       // Resolve and apply AG Grid WHERE clause
       if (ownState.agGridComplexWhere && ownState.agGridComplexWhere.trim()) {
         const resolvedWhere = resolveLabelsToSQL(ownState.agGridComplexWhere);
-        (ownState as Record<string, unknown>).agGridComplexWhere =
-          resolvedWhere;
         const existingWhere = queryObject.extras?.where;
         const combinedWhere = existingWhere
           ? `${existingWhere} AND ${resolvedWhere}`
@@ -604,8 +645,6 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
       // Resolve and apply AG Grid HAVING clause
       if (ownState.agGridHavingClause && ownState.agGridHavingClause.trim()) {
         const resolvedHaving = resolveLabelsToSQL(ownState.agGridHavingClause);
-        (ownState as Record<string, unknown>).agGridHavingClause =
-          resolvedHaving;
         const existingHaving = queryObject.extras?.having;
         const combinedHaving = existingHaving
           ? `${existingHaving} AND ${resolvedHaving}`
@@ -806,16 +845,71 @@ export const buildQueryUncached: BuildQuery<TableChartFormData> = (
     // in case of server pagination
     // we must use row limit from form data
     if (formData.server_pagination && !isDownloadQuery) {
+      // "Row limit" percentages are shares of the first `row_limit` rows, and
+      // this request holds one page of them. Declare that window on the page's
+      // contribution rule and ask for its totals, in the slot the all-records
+      // query uses in the other mode. The summary row keeps the plain rule.
+      const windowRowLimit = getPercentWindowRowLimit(formData);
+      const windowContribution: PostProcessingContribution | undefined =
+        windowRowLimit !== undefined && contributionPostProcessing
+          ? {
+              ...contributionPostProcessing,
+              options: {
+                ...contributionPostProcessing.options,
+                window_row_limit: windowRowLimit,
+              },
+            }
+          : undefined;
       return [
-        { ...queryObject },
+        windowContribution
+          ? {
+              ...queryObject,
+              post_processing: queryObject.post_processing.map(rule =>
+                rule === contributionPostProcessing ? windowContribution : rule,
+              ),
+            }
+          : { ...queryObject },
         {
           ...queryObject,
           time_offsets: [],
-          row_limit: Number(formData?.row_limit ?? 0),
+          row_limit: Number(formData?.row_limit) || 0,
           row_offset: 0,
           post_processing: [],
           is_rowcount: true,
         },
+        ...(windowContribution
+          ? [
+              {
+                ...queryObject,
+                // The percent metrics are summed; the grouping, filters and
+                // ordering stay the page's. On a semantic view the server also
+                // selects the page's metrics, which decide its groups.
+                metrics: ensureIsArray(percentMetrics),
+                // An interactive sort names a metric by its label. The window
+                // does not select the display metrics, so an ad hoc metric is
+                // ordered by its definition instead.
+                orderby: (queryObject.orderby ?? []).map(
+                  (orderBy): QueryFormOrderBy => {
+                    if (orderBy.length === 0) return orderBy;
+                    const [column, ascending] = orderBy;
+                    const metric =
+                      typeof column === 'string'
+                        ? ensureIsArray(queryObject.metrics).find(
+                            candidate =>
+                              typeof candidate !== 'string' &&
+                              getMetricLabel(candidate) === column,
+                          )
+                        : undefined;
+                    return [metric ?? column, ascending];
+                  },
+                ),
+                row_limit: windowRowLimit,
+                row_offset: 0,
+                post_processing: [],
+                is_window_totals: true,
+              },
+            ]
+          : []),
         ...extraQueries,
       ];
     }
@@ -841,19 +935,21 @@ export const cachedBuildQuery = (): BuildQuery<TableChartFormData> => {
     cachedChanges = { ...cachedChanges, ...newChanges };
   };
 
-  return (formData, options) =>
-    buildQueryUncached(
+  return (formData, options) => {
+    const callerCachedChanges = options?.extras?.cachedChanges;
+    return buildQueryUncached(
       { ...formData },
       {
-        extras: { cachedChanges },
+        extras: { cachedChanges: callerCachedChanges ?? cachedChanges },
         ownState: options?.ownState ?? {},
         hooks: {
           ...options?.hooks,
           setDataMask: () => {},
-          setCachedChanges,
+          setCachedChanges: callerCachedChanges ? () => {} : setCachedChanges,
         },
       },
     );
+  };
 };
 
 export default cachedBuildQuery();

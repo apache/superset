@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render } from 'spec/helpers/testing-library';
+import { render, waitFor } from 'spec/helpers/testing-library';
 import withAsyncVerification, {
   ControlPropsWithExtras,
   WithAsyncVerificationOptions,
@@ -82,46 +82,67 @@ async function setup({
   return { props, ...utils, verifier, VerifiedControl };
 }
 
-// eslint-disable-next-line no-restricted-globals -- TODO: Migrate from describe blocks
-describe('VerifiedMetricsControl', () => {
-  test('should call verify correctly', async () => {
-    expect.assertions(3);
-    const { verifier, props, rerender, VerifiedControl } = await setup();
+test('should call verify correctly', async () => {
+  expect.assertions(3);
+  const { verifier, props, rerender, VerifiedControl } = await setup();
 
-    expect(verifier).toHaveBeenCalledTimes(1);
-    expect(verifier).toHaveBeenCalledWith(
-      expect.objectContaining({ savedMetrics: props.savedMetrics }),
-    );
+  expect(verifier).toHaveBeenCalledTimes(1);
+  expect(verifier).toHaveBeenCalledWith(
+    expect.objectContaining({ savedMetrics: props.savedMetrics }),
+  );
 
-    // should call verifier with new props when props are updated
-    rerender(<VerifiedControl {...props} validMetric={['abc']} />);
+  // should call verifier with new props when props are updated
+  rerender(<VerifiedControl {...props} validMetric={['abc']} />);
 
-    expect(verifier).toHaveBeenCalledWith(
-      expect.objectContaining({ validMetric: ['abc'] }),
-    );
-  });
+  expect(verifier).toHaveBeenCalledWith(
+    expect.objectContaining({ validMetric: ['abc'] }),
+  );
+});
 
-  test('should trigger onChange event', async () => {
-    expect.assertions(2);
-    const mockOnChange = jest.fn();
-    const { verifier, props } = await setup({
-      baseControl: 'MetricsControl',
-      onChange: mockOnChange,
-      extraProps: {
-        onChange: (value: any) => {
-          // Simulate the MetricsControl onChange
-          mockOnChange(value, props);
-        },
+test('should trigger onChange event', async () => {
+  expect.assertions(2);
+  const mockOnChange = jest.fn();
+  const { verifier, props } = await setup({
+    baseControl: 'MetricsControl',
+    onChange: mockOnChange,
+    extraProps: {
+      onChange: (value: any) => {
+        // Simulate the MetricsControl onChange
+        mockOnChange(value, props);
       },
-    });
-
-    // Wait for the initial verification to complete
-    await verifier;
-
-    // Call the onChange from props
-    props.onChange(['sum__value']);
-
-    expect(mockOnChange).toHaveBeenCalledTimes(1);
-    expect(mockOnChange).toHaveBeenCalledWith(['sum__value'], props);
+    },
   });
+
+  // Wait for the initial verification to complete
+  await verifier;
+
+  // Call the onChange from props
+  props.onChange(['sum__value']);
+
+  expect(mockOnChange).toHaveBeenCalledTimes(1);
+  expect(mockOnChange).toHaveBeenCalledWith(['sum__value'], props);
+});
+
+test.each([
+  ['the error message', new Error('Bad metric'), 'Bad metric'],
+  ['a fallback when there is no message', new Error(''), '[unknown error]'],
+])('should warn with %s when verification fails', async (_, error, reason) => {
+  const addWarningToast = jest.fn();
+  const VerifiedControl = withAsyncVerification({
+    baseControl: MetricsControl as WithAsyncVerificationOptions['baseControl'],
+    verify: jest.fn().mockRejectedValue(error),
+  });
+  render(
+    <VerifiedControl
+      {...defaultProps}
+      actions={{ ...defaultProps.actions, addWarningToast }}
+    />,
+  );
+
+  await waitFor(() =>
+    expect(addWarningToast).toHaveBeenCalledWith(
+      `Failed to verify select options: ${reason}`,
+      { noDuplicate: true },
+    ),
+  );
 });

@@ -20,7 +20,7 @@ import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import { Checkbox } from '@superset-ui/core/components';
 import { CheckboxChangeEvent } from '@superset-ui/core/components/Checkbox/types';
-import { Radio } from '@superset-ui/core/components/Radio';
+import { Radio, RadioChangeEvent } from '@superset-ui/core/components/Radio';
 import {
   COMMON_RANGE_OPTIONS,
   COMMON_RANGE_SET,
@@ -31,28 +31,58 @@ import {
   CommonRangeType,
   FrameComponentProps,
 } from 'src/explore/components/controls/DateFilterControl/types';
+import { defaultPreset, presetGroup, presetOptions } from './limitFields';
 
 const IncludeTodayWrapper = styled.div`
   margin-top: ${({ theme }) => theme.sizeUnit * 3}px;
 `;
 
 export function CommonFrame(props: FrameComponentProps) {
+  const presets = props.limits?.presets;
+  const customPresets = props.customTimePresets ?? [];
   const includeToday = props.value.includes(INCLUDE_TODAY_EXTENSION);
   const strippedValue = props.value.replace(INCLUDE_TODAY_EXTENSION, '');
 
-  let commonRange = 'Last week';
-  if (COMMON_RANGE_SET.has(strippedValue as CommonRangeType)) {
+  const existingPresets = new Set(
+    COMMON_RANGE_OPTIONS.map(option => option.value),
+  );
+
+  const customOptions = Array.from(new Set(customPresets))
+    .filter(preset => !existingPresets.has(preset))
+    .map(preset => ({
+      value: preset,
+      label: preset,
+    }));
+
+  const activeOptions = [...COMMON_RANGE_OPTIONS, ...customOptions];
+
+  let commonRange = defaultPreset(COMMON_RANGE_OPTIONS, 'Last week', presets);
+  if (
+    COMMON_RANGE_SET.has(strippedValue as CommonRangeType) ||
+    customPresets.includes(props.value)
+  ) {
     commonRange = strippedValue;
   } else {
     props.onChange(commonRange);
   }
+  const options = presetOptions(
+    activeOptions,
+    commonRange,
+    presets,
+    props.limits,
+  );
+  const group = presetGroup(props.limits, options);
 
   const emitChange = (range: string, withToday: boolean) =>
     props.onChange(range + (withToday ? INCLUDE_TODAY_EXTENSION : ''));
 
   return (
     <>
-      <div className="section-title" data-test={DateFilterTestKey.CommonFrame}>
+      <div
+        className="section-title"
+        data-test={DateFilterTestKey.CommonFrame}
+        id={group.titleId}
+      >
         {t('Configure Time Range: Last...')}
       </div>
       <Radio.GroupWrapper
@@ -64,9 +94,13 @@ export function CommonFrame(props: FrameComponentProps) {
         }}
         size="large"
         value={commonRange}
-        onChange={(e: any) => emitChange(e.target.value, includeToday)}
-        options={COMMON_RANGE_OPTIONS}
+        onChange={(e: RadioChangeEvent) =>
+          emitChange(e.target.value, includeToday)
+        }
+        options={options}
+        {...group.groupProps}
       />
+      {group.note}
       <IncludeTodayWrapper>
         <Checkbox
           checked={includeToday}

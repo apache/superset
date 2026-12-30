@@ -21,6 +21,10 @@ import {
   JsonObject,
   customTimeRangeDecode,
 } from '@superset-ui/core';
+import {
+  Dataset,
+  getDatasetDefaultTimeFilter,
+} from '@superset-ui/chart-controls';
 import { useSelector } from 'react-redux';
 import {
   COMMON_RANGE_VALUES_SET,
@@ -30,11 +34,15 @@ import {
 } from '.';
 import { FrameType } from '../types';
 
-export const guessFrame = (timeRange: string): FrameType => {
+export const guessFrame = (
+  timeRange: string,
+  customPresets: string[] = [],
+): FrameType => {
   // A common range can carry the "(include today)" marker, e.g.
   // "Last week (include today)"; strip it before matching the base range.
   if (
-    COMMON_RANGE_VALUES_SET.has(timeRange.replace(INCLUDE_TODAY_EXTENSION, ''))
+    COMMON_RANGE_VALUES_SET.has(timeRange.replace(INCLUDE_TODAY_EXTENSION, '')) ||
+    customPresets?.includes(timeRange)
   ) {
     return 'Common';
   }
@@ -53,10 +61,11 @@ export const guessFrame = (timeRange: string): FrameType => {
   return 'Advanced';
 };
 
-export function useDefaultTimeFilter() {
+export function useDefaultTimeFilter(dataset?: Pick<Dataset, 'extra'>) {
+  const instanceDefault = useSelector(
+    (state: JsonObject) => state?.common?.conf?.DEFAULT_TIME_FILTER,
+  );
   return (
-    useSelector(
-      (state: JsonObject) => state?.common?.conf?.DEFAULT_TIME_FILTER,
-    ) ?? NO_TIME_RANGE
+    getDatasetDefaultTimeFilter(dataset) || instanceDefault || NO_TIME_RANGE
   );
 }

@@ -117,8 +117,7 @@ ACTION_KINDS: frozenset[str] = frozenset(
 # is why it is not a member of ``ACTION_KINDS`` above. Consumers use it
 # to tell a pre-tracking baseline ("Original version") from a
 # tracking-on creation INSERT ("Created"): both are operation_type=0
-# shadow rows, and only the transaction's provenance distinguishes them
-# (sc-120488).
+# shadow rows, and only the transaction's provenance distinguishes them.
 ACTION_KIND_BASELINE: str = "baseline"
 
 # Internal provenance for a tracked INSERT, not a public activity action.
@@ -620,13 +619,14 @@ def register_change_record_listener() -> None:
     # pylint: disable=import-outside-toplevel
     from superset.connectors.sqla.models import SqlaTable
     from superset.extensions import db
+    from superset.models.canvas import Canvas
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
 
     if getattr(db.session, _REGISTERED_SENTINEL, False):
         return
 
-    versioned_classes: tuple[type, ...] = (Dashboard, Slice, SqlaTable)
+    versioned_classes: tuple[type, ...] = (Dashboard, Slice, SqlaTable, Canvas)
 
     def capture_initial_states(
         session: Session, _flush_context: Any, _instances: Any

@@ -153,3 +153,107 @@ test('handlebars data leaves a non-sentinel cat_color value untouched', () => {
 
   expect(data.cat_color).toEqual(['A', 'B']);
 });
+
+test('field-based tooltip shows 0 and false values', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_vector_tile',
+    tooltip_contents: ['visitors', 'open'],
+  } as QueryFormData;
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(
+    content({ object: { visitors: 0, open: false } }),
+  );
+
+  expect(container.textContent).toContain('visitors: 0');
+  expect(container.textContent).toContain('open: false');
+});
+
+test('screengrid tooltip lists the values of every point in the cell', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_screengrid',
+    tooltip_contents: ['name'],
+  } as QueryFormData;
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(
+    content({
+      object: {
+        points: [{ name: 'Cafe' }, { name: 'Deli' }, { name: 'Bakery' }],
+      },
+    }),
+  );
+
+  expect(container.textContent).toContain('name: Cafe, Deli, Bakery');
+});
+
+test('screengrid tooltip lists every point value when the first is 0', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_screengrid',
+    tooltip_contents: ['visitors'],
+  } as QueryFormData;
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(
+    content({ object: { points: [{ visitors: 0 }, { visitors: 5 }] } }),
+  );
+
+  expect(container.textContent).toContain('visitors: 0, 5');
+});
+
+test('tooltips show the value of a selected metric, including 0', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_scatter',
+    tooltip_contents: [{ item_type: 'metric', metric_name: 'sum__sales' }],
+  } as QueryFormData;
+  const hoverData = { object: { metric: 0, extraProps: { sum__sales: 0 } } };
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(content(hoverData));
+
+  expect(container.textContent).toBe('sum__sales: 0');
+  expect(createHandlebarsTooltipData(hoverData, formData)).toHaveProperty(
+    'sum__sales',
+    0,
+  );
+});
+
+test('tooltips do not show the size metric under the name of another metric', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_scatter',
+    tooltip_contents: [{ item_type: 'metric', metric_name: 'avg__price' }],
+  } as QueryFormData;
+  const hoverData = {
+    object: { metric: 300, extraProps: { sum__sales: 300 } },
+  };
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(content(hoverData));
+
+  expect(container.textContent).toBe('');
+  expect(createHandlebarsTooltipData(hoverData, formData)).not.toHaveProperty(
+    'avg__price',
+  );
+});
+
+test('the configured metric row shows the metric, not a layer prop of the same name', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_path',
+    tooltip_contents: ['name'],
+    metric: 'width',
+  } as QueryFormData;
+  const hoverData = {
+    object: { name: 'North', width: 20, extraProps: { width: 200 } },
+  };
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(content(hoverData));
+
+  expect(container.textContent).toBe('name: Northwidth: 200');
+});

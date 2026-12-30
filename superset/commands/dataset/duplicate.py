@@ -57,12 +57,11 @@ logger = logging.getLogger(__name__)
 
 class DuplicateDatasetCommand(CreateMixin, BaseCommand):
     def __init__(self, data: dict[str, Any]) -> None:
-        self._base_model: SqlaTable = SqlaTable()
         self._properties = data.copy()
 
     @transaction(on_error=partial(on_error, reraise=DatasetDuplicateFailedError))
     def run(self) -> Model:
-        self.validate()
+        base_model, properties = self._validated_duplicate()
         # Declare the high-level avenue before the duplicate touches
         # the session. The change-record listener stamps
         # ``version_transaction.action_kind = 'clone'`` so the new
@@ -73,9 +72,9 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
         from superset.versioning.changes import ACTION_KIND_CLONE, ACTION_KIND_KEY
 
         db.session.info[ACTION_KIND_KEY] = ACTION_KIND_CLONE
-        database_id = self._base_model.database_id
-        table_name = self._properties["table_name"]
-        editors = self._properties["editors"]
+        database_id = base_model.database_id
+        table_name = properties["table_name"]
+        editors = properties["editors"]
         database = db.session.get(Database, database_id)
         if not database:
             raise SupersetErrorException(
@@ -87,7 +86,7 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
                 status=404,
             )
         table = SqlaTable()
-        table.override(self._base_model)
+        table.override(base_model)
         table.table_name = table_name
         table.editors = editors
         table.database = database
@@ -96,44 +95,38 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
             table.sql = table.sql.strip().strip(";")
         db.session.add(table)
 
+        # Copy the full portable definition of each column and metric (the
+        # same field sets import/export round-trips, minus the parent link),
+        # rather than a hand-maintained subset. A hand-listed copy silently
+        # dropped `is_active`, `advanced_data_type`, `python_date_format`,
+        # `datetime_format` and `extra`: deactivated columns became visible
+        # in the clone and custom date formats were lost. The field sets
+        # also carry the partition mapping pair (`partition_value_transform`
+        # with `partition_transform_is_monotonic`) that `override` above
+        # needs: it copies the table-level `partition_column` and
+        # `partition_mapped_column`, so the clone's columns must carry the
+        # transform and its monotonicity declaration together or the mapping
+        # looks configured in the editor and never mirrors.
         columns = [
             TableColumn(
-                column_name=c.column_name,
-                verbose_name=c.verbose_name,
-                expression=c.expression,
-                filterable=c.filterable,
-                groupby=c.groupby,
-                is_dttm=c.is_dttm,
-                type=c.type,
-                description=c.description,
-                # `override` above copies the table-level `partition_column`
-                # and `partition_mapped_column`, so without these two the clone
-                # keeps references pointing at real columns that carry no
-                # transform -- a mapping that looks configured in the editor and
-                # never mirrors. Copied together: the transform without the
-                # declaration downgrades range mirrors to equality-only, and
-                # the declaration without the transform is inert.
-                partition_value_transform=c.partition_value_transform,
-                partition_transform_is_monotonic=c.partition_transform_is_monotonic,
+                **{
+                    field: getattr(c, field)
+                    for field in TableColumn.update_from_object_fields
+                }
             )
-            for c in self._base_model.columns
+            for c in base_model.columns
         ]
         db.session.add_all(columns)
         table.columns = columns
 
         metrics = [
             SqlMetric(
-                metric_name=m.metric_name,
-                verbose_name=m.verbose_name,
-                expression=m.expression,
-                metric_type=m.metric_type,
-                description=m.description,
-                d3format=m.d3format,
-                currency=m.currency,
-                warning_text=m.warning_text,
-                extra=m.extra,
+                **{
+                    field: getattr(m, field)
+                    for field in SqlMetric.update_from_object_fields
+                }
             )
-            for m in self._base_model.metrics
+            for m in base_model.metrics
         ]
         db.session.add_all(metrics)
         table.metrics = metrics
@@ -141,28 +134,42 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
         return table
 
     def validate(self) -> None:
-        exceptions: list[ValidationError] = []
-        base_model_id = self._properties["base_model_id"]
-        duplicate_name = self._properties["table_name"]
+        self._validated_duplicate()
 
-        base_model = DatasetDAO.find_by_id(base_model_id)
-        if not base_model:
+    def _validated_duplicate(self) -> tuple[SqlaTable, dict[str, Any]]:
+        """
+        Return the dataset to copy and the normalized duplicate payload.
+
+        The returned payload carries resolved editors. Neither it nor the loaded
+        dataset is stored on the command.
+        """
+        properties = dict(self._properties)
+        exceptions: list[ValidationError] = []
+        base_model_id = properties["base_model_id"]
+        duplicate_name = properties["table_name"]
+
+        # A missing id still answers the virtual-dataset check. With no row to
+        # copy, the stand-in table is physical, so the request is rejected for
+        # kind as well as for the missing dataset.
+        base_model: SqlaTable = SqlaTable()
+        loaded = DatasetDAO.find_by_id(base_model_id)
+        if not loaded:
             exceptions.append(DatasetNotFoundError())
         else:
             try:
-                security_manager.raise_for_access(datasource=base_model)
+                security_manager.raise_for_access(datasource=loaded)
             except SupersetSecurityException as ex:
                 raise DatasetAccessDeniedError() from ex
-            self._base_model = base_model
+            base_model = loaded
             # The copy is a new dataset the caller owns that reads the base's
             # SQL, so authorize it as the create path would: real data access
             # to the tables that SQL reads, not editorship of the base (which
             # the check above accepts). Otherwise the copy would outlive the
             # caller's access to the base.
-            if base_model.sql:
-                self._validate_copy_sql_access(base_model, exceptions)
+            if loaded.sql:
+                self._validate_copy_sql_access(loaded, exceptions)
 
-        if self._base_model and self._base_model.kind != "virtual":
+        if base_model.kind != "virtual":
             exceptions.append(DatasourceTypeInvalidError())
 
         # Use the shared uniqueness check (same as create/update) rather than a
@@ -174,26 +181,26 @@ class DuplicateDatasetCommand(CreateMixin, BaseCommand):
         # model-level UniqueConstraint is metadata-only and the legacy
         # _customer_location_uc is NULL-leaky) — create an active twin that
         # permanently blocks restore of the soft-deleted dataset.
-        if base_model and not DatasetDAO.validate_uniqueness(
-            base_model.database,
-            Table(duplicate_name, base_model.schema, base_model.catalog),
+        if loaded and not DatasetDAO.validate_uniqueness(
+            loaded.database,
+            Table(duplicate_name, loaded.schema, loaded.catalog),
         ):
             exceptions.append(DatasetExistsValidationError(table=Table(duplicate_name)))
 
         try:
             from superset.commands.utils import populate_subject_list
 
-            editors = populate_subject_list(
-                self._properties.get("editors"),
+            properties["editors"] = populate_subject_list(
+                properties.get("editors"),
                 default_to_user=True,
                 field_name="editors",
             )
-            self._properties["editors"] = editors
         except ValidationError as ex:
             exceptions.append(ex)
 
         if exceptions:
             raise DatasetInvalidError(exceptions=exceptions)
+        return base_model, properties
 
     @staticmethod
     def _validate_copy_sql_access(

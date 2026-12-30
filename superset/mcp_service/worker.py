@@ -30,10 +30,12 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Callable, Coroutine, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
-from typing import Any, Callable, Coroutine, Iterator, ParamSpec, TYPE_CHECKING, TypeVar
+from inspect import iscoroutinefunction
+from typing import Any, ParamSpec, TYPE_CHECKING, TypeVar
 from weakref import WeakKeyDictionary
 
 from fastmcp.exceptions import ToolError
@@ -79,6 +81,7 @@ METADATA_ONLY_TOOLS = frozenset(
         "find_users",
         "get_annotation_layer_info",
         "get_chart_info",
+        "get_chart_performance",
         "get_chart_type_schema",
         "get_dashboard_info",
         "get_database_info",
@@ -95,6 +98,7 @@ METADATA_ONLY_TOOLS = frozenset(
         "get_task_info",
         "get_theme_info",
         "get_user_info",
+        "get_widget_info",
         "health_check",
         "list_annotation_layers",
         "list_charts",
@@ -112,6 +116,7 @@ METADATA_ONLY_TOOLS = frozenset(
         "list_tasks",
         "list_themes",
         "list_users",
+        "list_widgets",
     }
 )
 
@@ -373,7 +378,39 @@ class WorkerCall:
         self.cancel_query: Callable[[], None] | None = None
         self.cancel_dispatched = False
         self.user_id: int | None = None
+        self.is_guest: bool | None = None
         self.query_id: int | None = None
+        self._abandon_callbacks: list[Callable[[], None]] = []
+
+    def remaining(self) -> float:
+        """Seconds left before this call's deadline (negative once past)."""
+        return self.deadline - time.monotonic()
+
+    def on_abandon(self, callback: Callable[[], None]) -> Callable[[], None]:
+        """Run ``callback`` when this call is abandoned, or at once if it was.
+
+        For work the worker cannot interrupt by itself, such as a subprocess:
+        the tool's own task is never cancelled when its caller stops waiting.
+        Callbacks run on the transport loop and must not block. Returns a
+        function that unregisters the callback once the work has ended.
+        """
+        with self.lock:
+            if not self.expired.is_set():
+                self._abandon_callbacks.append(callback)
+                return functools.partial(self._forget_abandon_callback, callback)
+        self._run_abandon_callback(callback)
+        return lambda: None
+
+    def _forget_abandon_callback(self, callback: Callable[[], None]) -> None:
+        with self.lock:
+            if callback in self._abandon_callbacks:
+                self._abandon_callbacks.remove(callback)
+
+    def _run_abandon_callback(self, callback: Callable[[], None]) -> None:
+        try:
+            callback()
+        except Exception:  # noqa: BLE001
+            logger.exception("MCP call %s: abandonment callback failed", self.call_id)
 
     def record_query(self, query_id: int) -> None:
         """Remember the query history row of this call's run for a deadline reply."""
@@ -424,7 +461,11 @@ class WorkerCall:
 
     def abandon(self) -> None:
         """Signal abandonment and dispatch cancellation without blocking asyncio."""
-        self.expired.set()
+        with self.lock:
+            self.expired.set()
+            callbacks, self._abandon_callbacks = self._abandon_callbacks, []
+        for callback in callbacks:
+            self._run_abandon_callback(callback)
         dispatched = self.dispatch_cancel()
         logger.warning(
             "MCP call %s exceeded its deadline or disconnected; "
@@ -446,7 +487,7 @@ class TransportContext:
 
     def __getattr__(self, name: str) -> Any:
         value = getattr(self.context, name)
-        if not asyncio.iscoroutinefunction(value):
+        if not iscoroutinefunction(value):
             return value
 
         @functools.wraps(value)
@@ -472,6 +513,11 @@ class TransportContext:
             return result
 
         return forward
+
+
+def active_call() -> WorkerCall | None:
+    """The tool call the current code runs in, or None outside a worker."""
+    return _active_call.get()
 
 
 @contextmanager
@@ -753,9 +799,10 @@ async def run_in_worker(
         except (TimeoutError, WorkerDeadlineExceeded, asyncio.CancelledError) as exc:
             _handle_worker_timeout_or_cancel(exc, wrapped, call, seconds)
     finally:
-        from superset.mcp_service.auth import _mcp_user_id_var
+        from superset.mcp_service.auth import _mcp_guest_var, _mcp_user_id_var
 
         _mcp_user_id_var.set(call.user_id)
+        _mcp_guest_var.set(call.is_guest)
 
 
 class QueryCancellation:

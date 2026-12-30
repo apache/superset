@@ -46,13 +46,16 @@ not perform remote discovery when no validated configuration was supplied.
 import time
 
 from superset_core.semantic_layers.transport import (
-    ProviderResponse, ProviderTransport, RequestBudget,
+    ProviderResponse,
+    ProviderTransport,
+    RequestBudget,
 )
 
 
 def fetch_catalog(transport: ProviderTransport, endpoint: str) -> ProviderResponse:
     budget: RequestBudget = RequestBudget(
-        deadline=time.monotonic() + 10.0, max_bytes=4 * 1024 * 1024,
+        deadline=time.monotonic() + 10.0,
+        max_bytes=4 * 1024 * 1024,
     )
     return transport.request("Example", "GET", endpoint, budget=budget)
 ```
@@ -66,9 +69,16 @@ exhausted.
 
 DNS, connect, TLS, headers and body reads all share the deadline. A timed-out or
 truncated response is never returned as success. Resolution uses at most eight
-shared workers and at most eight outstanding submissions. At capacity, new
-lookups fail immediately with `TIMEOUT`. A caller stops waiting at its deadline,
-but its submission retains capacity until the worker completes it. An OS resolver
+shared workers and at most eight outstanding submissions. At capacity, a new
+lookup waits for a free slot within its deadline; waiting and resolution share
+that one deadline, and a lookup that runs out of time fails with `TIMEOUT`. While
+the OS resolver is stalled, callers therefore wait out their budget rather than
+failing at once. A caller stops waiting at its deadline,
+but its submission retains capacity until the worker completes it. Handing a
+lookup to the worker pool is not itself deadline-bounded, so thread scheduling
+can delay a caller's return. Every later stage rechecks the deadline, an
+expired request never returns success, and its sockets are scheduled for
+interruption at the deadline. An OS resolver
 already running cannot be cancelled; this bound does not recover stalled workers. Connected sockets are interrupted by one shared,
 lazily started scheduler. Neither component starts at module import.
 
@@ -128,8 +138,11 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from superset_core.semantic_layers.transport import (
-    ProviderRequestError, ProviderRequestFailure, ProviderResponse,
-    ProviderTransport, RequestBudget,
+    ProviderRequestError,
+    ProviderRequestFailure,
+    ProviderResponse,
+    ProviderTransport,
+    RequestBudget,
 )
 
 
@@ -138,9 +151,15 @@ class FakeTransport(ProviderTransport):
         self.calls: list[tuple[str, str]] = []
 
     def request(
-        self, provider: str, method: str, url: str, *, budget: RequestBudget,
+        self,
+        provider: str,
+        method: str,
+        url: str,
+        *,
+        budget: RequestBudget,
         headers: Mapping[str, str] | None = None,
-        params: Mapping[str, Any] | None = None, json: Any = None,
+        params: Mapping[str, Any] | None = None,
+        json: Any = None,
         consume: Callable[[int], None] | None = None,
     ) -> ProviderResponse:
         if time.monotonic() >= budget.deadline:

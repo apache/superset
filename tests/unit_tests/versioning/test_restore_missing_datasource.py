@@ -88,7 +88,7 @@ def _rebind(session: Session, chart: Slice, dataset: SqlaTable) -> None:
 def test_restore_refuses_snapshot_of_deleted_semantic_view(
     capture_session: Session,
 ) -> None:
-    """sc-123446: restoring a version whose semantic view was deleted is refused
+    """Restoring a version whose semantic view was deleted is refused
     with a clear message, and the chart keeps its working datasource."""
     layer: SemanticLayer = SemanticLayer(
         uuid=uuid4(), name="layer", type="test", configuration="{}"

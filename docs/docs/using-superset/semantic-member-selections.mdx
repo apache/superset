@@ -82,6 +82,14 @@ a usability aid for compatible selections, not a guarantee about each filter's
 provenance. The marker is not an authorization check; access to the datasource is
 verified separately.
 
+## Samples and drill to detail
+
+Semantic views do not expose raw rows. Explore hides the Samples tab and disables
+drill-to-detail actions for these sources. Chart-data API requests with
+`result_type=samples` are refused with "Samples are not available for this
+datasource type." before retrieving data, rather than reporting a provider
+dimension or filter error. Use a dataset when you need raw row samples.
+
 ## Time comparison
 
 Time comparison is not yet supported on semantic views. Remove the time shift
@@ -189,3 +197,16 @@ remove the constraint unless **Filter value is required** is enabled.
 The minimum cannot exceed the maximum. Negative values and decimals are
 supported, and existing minimum, maximum, and exact single-value modes remain
 available. SQL dataset filters retain their discovered bounds and slider options.
+
+## Compatibility freshness
+
+Semantic providers can supply time-limited evidence for the metric and dimension
+picker suggestions. Complete profiles can narrow choices; missing profiles do not
+prove a choice is invalid. When evidence expires, Explore restores member choices
+without polling or removing your selections. A later selection change requests
+fresh guidance. Run remains the final validation of the query.
+
+Member compatibility does not grant additional time grains. If member evidence
+expires, the dimension's reported grain choices and clearability remain unchanged.
+Saved selections keep their existing validation rules. Providers that do not
+supply freshness evidence retain their existing compatibility behavior.

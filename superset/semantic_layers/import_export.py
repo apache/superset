@@ -26,6 +26,7 @@ from superset import db
 from superset.commands.exceptions import CommandInvalidError
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import feature_flag_manager
+from superset.models.helpers import skip_visibility_filter
 from superset.semantic_layers.bundle_schemas import reference_uuid
 from superset.semantic_layers.models import SemanticLayer, SemanticView
 from superset.semantic_layers.registry import registry
@@ -72,13 +73,13 @@ def _check_view(view: SemanticView | None) -> SemanticView:
     """Authorize before disclosing metadata, without instantiating a provider."""
     if view is None:
         raise SemanticReferenceError(
-            "Semantic view reference is missing or inaccessible."
+            "Semantic view reference is missing, archived or inaccessible."
         )
     try:
         view.raise_for_access()
     except SupersetSecurityException as ex:
         raise SemanticReferenceError(
-            "Semantic view reference is missing or inaccessible."
+            "Semantic view reference is missing, archived or inaccessible."
         ) from ex
     if not view.semantic_layer or view.semantic_layer.type not in registry:
         raise SemanticReferenceError("Semantic view provider is not registered.")
@@ -115,7 +116,25 @@ def export_dashboard_references(metadata: dict[str, Any]) -> None:
         targets.append(target)
     if not targets:
         return
-    views: dict[int, SemanticView] = {
+    # Archived views keep their identity, so their targets keep a reference.
+    with skip_visibility_filter(db.session, SemanticView):
+        views: dict[int, SemanticView] = _views_by_id(ids)
+    references: dict[int, dict[str, str]] = {
+        id_: export_view_reference(view) for id_, view in views.items()
+    }
+    for target in targets:
+        reference: dict[str, str] | None = references.get(int(target["datasetId"]))
+        if reference is not None:
+            target["datasourceRef"] = reference.copy()
+        else:
+            target.pop("datasourceRef", None)
+        target.pop("datasetId", None)
+        target.pop("datasetUuid", None)
+
+
+def _views_by_id(ids: set[int]) -> dict[int, SemanticView]:
+    """Load the views a dashboard targets, without provider configuration."""
+    return {
         view.id: view
         for view in db.session.query(SemanticView)
         .options(
@@ -133,17 +152,6 @@ def export_dashboard_references(metadata: dict[str, Any]) -> None:
         .filter(SemanticView.id.in_(ids))
         .all()
     }
-    references: dict[int, dict[str, str]] = {
-        id_: export_view_reference(view) for id_, view in views.items()
-    }
-    for target in targets:
-        reference: dict[str, str] | None = references.get(int(target["datasetId"]))
-        if reference is not None:
-            target["datasourceRef"] = reference.copy()
-        else:
-            target.pop("datasourceRef", None)
-        target.pop("datasetId", None)
-        target.pop("datasetUuid", None)
 
 
 def _target_uuid(target: dict[str, Any]) -> str | None:

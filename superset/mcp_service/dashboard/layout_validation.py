@@ -373,3 +373,17 @@ def rebuild_parent_chains(layout: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(child_id, str):
                     stack.append((child_id, child_ancestors))
     return rebuilt
+
+
+def layout_chart_ids(layout: dict[str, Any]) -> set[int]:
+    """Return the chart IDs referenced by CHART nodes in ``layout``."""
+    chart_ids: set[int] = set()
+    for component in layout.values():
+        if isinstance(component, dict) and component.get("type") == "CHART":
+            meta = component.get("meta")
+            if (
+                isinstance(meta, dict)
+                and (chart_id := normalize_chart_id(meta.get("chartId"))) is not None
+            ):
+                chart_ids.add(chart_id)
+    return chart_ids

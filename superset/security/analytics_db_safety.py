@@ -16,6 +16,7 @@
 # under the License.
 import re
 
+from flask import current_app
 from flask_babel import lazy_gettext as _
 from sqlalchemy.engine.url import URL
 from sqlalchemy.exc import NoSuchModuleError
@@ -25,24 +26,48 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 
 # list of unsafe SQLAlchemy dialects
-BLOCKLIST = {
-    # sqlite creates a local DB, which allows mapping server's filesystem
-    re.compile(r"sqlite(?:\+[^\s]*)?$"),
-    # shillelagh allows opening local files (eg, 'SELECT * FROM "csv:///etc/passwd"')
-    re.compile(r"shillelagh(?:\+[^\s]*)?$"),
-    # duckdb exposes filesystem table-valued functions (read_csv_auto, read_text,
-    # read_parquet, glob, etc.) that grant arbitrary local file access. The
-    # motherduck cloud variant rides on the same dialect and is covered too.
-    re.compile(r"duckdb(?:\+[^\s]*)?$"),
-}
+BLOCKLIST = frozenset(
+    {
+        # sqlite creates a local DB, which allows mapping server's filesystem
+        re.compile(r"sqlite(?:\+[^\s]*)?$", re.IGNORECASE),
+        # shillelagh allows opening local files (eg, 'SELECT * FROM "csv:///etc/passwd"')
+        re.compile(r"shillelagh(?:\+[^\s]*)?$", re.IGNORECASE),
+        # duckdb exposes filesystem table-valued functions (read_csv_auto, read_text,
+        # read_parquet, glob, etc.) that grant arbitrary local file access. The
+        # motherduck cloud variant rides on the same dialect and is covered too.
+        re.compile(r"duckdb(?:\+[^\s]*)?$", re.IGNORECASE),
+    }
+)
+
+# Gated by ENABLE_SUPERSET_META_DB; checked dynamically rather than mutating
+# BLOCKLIST so toggling the feature flag does not permanently block the dialect.
+_SUPERSET_META_DB_PATTERN = re.compile(r"superset(?:\+[^\s]*)?$", re.IGNORECASE)
+
+# Base dialects an operator may re-enable via ALLOWED_UNSAFE_DB_DIALECTS. These
+# are the filesystem-access dialects above; the setting exists to relax exactly
+# these. The ``superset`` meta-database block is deliberately NOT allowlistable:
+# it is governed by the ENABLE_SUPERSET_META_DB feature flag, and must stay
+# independent of this setting. A new entry added to BLOCKLIST is not
+# allowlistable unless it is also added here on purpose.
+ALLOWLISTABLE_DIALECTS = frozenset({"sqlite", "shillelagh", "duckdb"})
 
 
 def check_sqlalchemy_uri(uri: URL) -> None:
+    patterns = list(BLOCKLIST)
     if not feature_flag_manager.is_feature_enabled("ENABLE_SUPERSET_META_DB"):
-        BLOCKLIST.add(re.compile(r"superset$"))
+        patterns.append(_SUPERSET_META_DB_PATTERN)
 
-    for blocklist_regex in BLOCKLIST:
-        if not re.match(blocklist_regex, uri.drivername):
+    # Match on the lowercased base dialect, ignoring any "+driver" suffix.
+    allowed_dialects = {
+        dialect.split("+", 1)[0].strip().lower()
+        for dialect in (current_app.config.get("ALLOWED_UNSAFE_DB_DIALECTS") or set())
+    } & ALLOWLISTABLE_DIALECTS
+    if uri.get_backend_name().lower() in allowed_dialects:
+        return
+
+    drivername = uri.drivername.strip()
+    for blocklist_regex in patterns:
+        if not re.match(blocklist_regex, drivername):
             continue
         try:
             dialect = uri.get_dialect().__name__

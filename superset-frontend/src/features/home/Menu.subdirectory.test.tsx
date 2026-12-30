@@ -64,6 +64,12 @@ jest.mock('antd', () => ({
 // eslint-disable-next-line import/first
 import { Menu } from './Menu';
 
+// react-redux 8 exports are not reconfigurable; re-export them as plain
+// properties so individual tests can jest.spyOn them.
+jest.mock('react-redux', () => ({
+  ...jest.requireActual('react-redux'),
+}));
+
 const APP_ROOT = '/superset';
 
 const user = {

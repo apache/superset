@@ -1,7 +1,6 @@
 const path = require("path");
 const { ModuleFederationPlugin } = require("webpack").container;
 const packageConfig = require("./package");
-const extensionConfig = require("../extension.json");
 
 module.exports = (env, argv) => {
   const isProd = argv.mode === "production";
@@ -20,7 +19,9 @@ module.exports = (env, argv) => {
       filename: isProd ? undefined : "[name].[contenthash].js",
       chunkFilename: "[name].[contenthash].js",
       path: path.resolve(__dirname, "dist"),
-      publicPath: `/api/v1/extensions/${extensionConfig.publisher}/${extensionConfig.name}/`,
+      // Chunks load from wherever the host loaded remoteEntry from, so the
+      // extension also works when Superset is served under a subpath.
+      publicPath: "auto",
     },
     resolve: {
       extensions: [".ts", ".tsx", ".js", ".jsx"],
@@ -58,6 +59,16 @@ module.exports = (env, argv) => {
             import: false,
           },
           "@apache-superset/core": {
+            singleton: true,
+            import: false,
+          },
+          // A subpath does not match the key above -- Module Federation
+          // treats each one as a share key of its own. Without this the
+          // components are bundled into the extension, along with the
+          // `@emotion/react` the themed ones among them read the theme
+          // through, and a component such as Button finds no ThemeContext
+          // and throws on first render.
+          "@apache-superset/core/components": {
             singleton: true,
             import: false,
           },

@@ -16,10 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useCallback, useMemo } from 'react';
 import { shallowEqual, useSelector } from 'react-redux';
 import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
-import { usePrevious } from '@superset-ui/core';
 import { css, useTheme } from '@apache-superset/core/theme';
 import { Global } from '@emotion/react';
 import type { editors } from '@apache-superset/core';
@@ -52,6 +51,7 @@ type EditorWrapperProps = {
   queryEditorId: string;
   onCursorPositionChange: (position: CursorPosition) => void;
   height: string;
+  fontSize?: number;
   hotkeys: HotKey[];
 };
 
@@ -135,6 +135,7 @@ const EditorWrapper = ({
   queryEditorId,
   onCursorPositionChange,
   height,
+  fontSize,
   hotkeys,
 }: EditorWrapperProps) => {
   const dispatch = useAppDispatch();
@@ -158,7 +159,6 @@ const EditorWrapper = ({
   );
 
   const currentSql = queryEditor.sql ?? '';
-  const [sql, setSql] = useState(currentSql);
   const theme = useTheme();
   const editorHandleRef = useRef<EditorHandle | null>(null);
 
@@ -173,14 +173,6 @@ const EditorWrapper = ({
     dispatch(queryEditorSetSelectedText(queryEditor, null));
   }, []);
 
-  const prevSql = usePrevious(currentSql);
-
-  useEffect(() => {
-    if (currentSql !== prevSql) {
-      setSql(currentSql);
-    }
-  }, [currentSql]);
-
   const onBlurSql = useCallback(
     (value: string) => {
       onBlur(value);
@@ -189,17 +181,14 @@ const EditorWrapper = ({
   );
 
   const onAltEnter = useCallback(() => {
-    onBlur(sql);
-  }, [onBlur, sql]);
+    onBlur(editorHandleRef.current?.getValue() ?? currentSql);
+  }, [onBlur, currentSql]);
 
   const onChangeText = useCallback(
     (text: string) => {
-      if (text !== sql) {
-        setSql(text);
-        onChange(text);
-      }
+      onChange(text);
     },
-    [sql, onChange],
+    [onChange],
   );
 
   // Handle cursor position changes
@@ -365,7 +354,7 @@ const EditorWrapper = ({
       {globalStyles}
       <EditorHost
         id={queryEditorId}
-        value={sql}
+        value={currentSql}
         onChange={onChangeText}
         onBlur={onBlurSql}
         onCursorPositionChange={handleCursorPositionChange}
@@ -378,6 +367,7 @@ const EditorWrapper = ({
         hotkeys={editorHotkeys}
         height={height}
         width="100%"
+        fontSize={fontSize}
         metadata={metadata}
         keywords={keywords}
       />

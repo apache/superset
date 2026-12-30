@@ -334,6 +334,22 @@ class ReportScheduleTargetDashboardDeletedError(CommandException):
     )
 
 
+class ReportScheduleDashboardReferenceMissingError(CommandException):
+    message = _(
+        "A dashboard filter this report refers to no longer exists. "
+        "Update the report to refer to active filters."
+    )
+
+    def __init__(self, missing: list[str]) -> None:
+        super().__init__(
+            _(
+                "This report refers to %(missing)s, which no longer exists on "
+                "the dashboard. Update the report to refer to active filters.",
+                missing=", ".join(missing),
+            )
+        )
+
+
 class ReportSchedulePreviousWorkingError(CommandException):
     status = 429
     message = _("Report Schedule is still working, refusing to re-compute.")
@@ -445,6 +461,30 @@ class ReportScheduleClientErrorsException(CommandException, SupersetErrorsExcept
     status = 400
     errors: list[SupersetError] = []
     message = _("Report schedule client error")
+
+
+class _ReadableErrorsMixin:
+    """``message`` and ``str()`` are the errors' messages, not their repr."""
+
+    errors: list[SupersetError]
+    message: str
+
+    def __init__(self, errors: list[SupersetError]) -> None:
+        super().__init__(errors)  # type: ignore[call-arg]
+        self.message = ";".join(error.message for error in errors)
+        self.args = (self.message,)
+
+
+class ReportScheduleTimeRangeLimitError(
+    _ReadableErrorsMixin, ReportScheduleClientErrorsException
+):
+    """The report's time ranges break the time range limits."""
+
+
+class ReportScheduleTimeRangeLimitsUnavailableError(
+    _ReadableErrorsMixin, ReportScheduleSystemErrorsException
+):
+    """The time range limits that apply to the report can't be loaded."""
 
 
 class ReportScheduleUnexpectedError(CommandException):

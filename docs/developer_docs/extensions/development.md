@@ -169,7 +169,7 @@ The following code demonstrates more examples of the existing frontend APIs:
 
 ```typescript
 import React from 'react';
-import { views, commands, sqlLab, authentication, Button } from '@apache-superset/core';
+import { views, commands, sqlLab, authentication, theme, Button } from '@apache-superset/core';
 import MyPanel from './MyPanel';
 
 // Register a new panel (view) in SQL Lab and use shared UI components in your extension's React code
@@ -200,7 +200,19 @@ sqlLab.onDidQueryRun(queryContext => {
 authentication.getCSRFToken().then(token => {
   // Use token as needed
 });
+
+// Read the categorical color schemes registered in Superset
+const schemes = theme.getCategoricalSchemes(); // [{ id, label, colors, isDefault, ... }]
+const colors = theme.getSchemeColors('supersetColors'); // string[] | null
 ```
+
+The `theme` namespace gives read-only access to Superset's registered categorical color schemes:
+
+- `getCategoricalSchemeNames()` returns the scheme names, sorted alphabetically.
+- `getCategoricalSchemes()` returns each scheme's `id`, `label`, `colors`, `description`, `group` and `isDefault`, where `isDefault` marks the scheme Superset applies when a chart selects none.
+- `getSchemeColors(name)` returns the colors of one scheme, or `null` if no scheme has that name.
+
+These calls return copies, so changing the results does not change Superset's palettes. Extensions cannot register their own schemes through this API, and sequential schemes are not exposed yet.
 
 ### Backend APIs
 
@@ -215,10 +227,11 @@ from superset_core.rest_api.api import RestApi
 from superset_core.rest_api.decorators import api
 from flask_appbuilder.api import expose, protect
 
+
 @api(
     id="dataset_references_api",
     name="Dataset References API",
-    description="API for managing dataset references"
+    description="API for managing dataset references",
 )
 class DatasetReferencesAPI(RestApi):
     @expose("/datasets", methods=("GET",))
@@ -324,13 +337,13 @@ superset-extensions dev
 
 ## Contributing Extension-Compatible Components
 
-Components in `@apache-superset/core` are automatically documented in the Developer Docs. Simply add a component to the package and it will appear in the extension documentation.
+A component is available to extensions when `@apache-superset/core/components` exports it. The [Extension Components](./components/index.mdx) page lists them and describes how to publish one.
 
 ### Requirements
 
-1. **Location**: The component must be in `superset-frontend/packages/superset-core/src/ui/components/`
-2. **Exported**: The component must be exported from the package's `index.ts`
-3. **Story**: The component must have a Storybook story
+1. **Location**: The component must be in `superset-frontend/packages/superset-core/src/components/`
+2. **Exported**: The component must be exported by name from `superset-frontend/packages/superset-core/src/components/index.ts`. Everything that file exports is extension API.
+3. **Story**: The component must have a Storybook story. A component that moved from `@superset-ui/core` keeps its story there, where Storybook loads stories from; a new one keeps its story beside it, titled under `Extension Components/`.
 
 ### Creating a Story for Your Component
 
@@ -375,7 +388,7 @@ InteractiveMyComponent.argTypes = {
 
 When the docs site is built (`yarn start` or `yarn build` in the `docs/` directory):
 
-1. The `generate-superset-components` script scans all stories (including `superset-core`)
+1. The `generate-superset-components` script scans the stories in `superset-ui-core` and `superset-core`
 2. For each story, it generates an MDX page with:
    - Component description
    - **Live interactive example** with controls extracted from `argTypes`
@@ -383,7 +396,7 @@ When the docs site is built (`yarn start` or `yarn build` in the `docs/` directo
    - Props table from story `args`
    - Usage code snippet
    - Links to source files
-3. Pages appear automatically in **Developer Docs → Extensions → Components**
+3. Pages appear under **UI Components**. A component that `@apache-superset/core/components` exports is tagged **Extension Compatible**, and its page shows that import
 
 ### Best Practices
 

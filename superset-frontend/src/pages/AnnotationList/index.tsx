@@ -18,7 +18,7 @@
  */
 
 import { useMemo, useState, useEffect, useCallback } from 'react';
-import { useParams, Link, useHistory } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient, getClientErrorObject } from '@superset-ui/core';
 import { css, styled } from '@apache-superset/core/theme';
@@ -41,8 +41,6 @@ import { createErrorHandler } from 'src/views/CRUD/utils';
 import { AnnotationObject } from 'src/features/annotations/types';
 import AnnotationModal from 'src/features/annotations/AnnotationModal';
 import { Icons } from '@superset-ui/core/components/Icons';
-import { Typography } from '@superset-ui/core/components/Typography';
-import { ensureAppRoot } from 'src/utils/navigationUtils';
 
 const PAGE_SIZE = 25;
 
@@ -65,6 +63,37 @@ const StyledHeader = styled.div`
     }
   `}
 `;
+
+// Defined at module scope so the actions cell keeps a stable component type
+// across renders; a nested definition would remount the cell on every render
+// (see #45312).
+function AnnotationActionsCell({
+  annotation,
+  onEdit,
+  onDelete,
+}: {
+  annotation: AnnotationObject;
+  onEdit: (annotation: AnnotationObject) => void;
+  onDelete: (annotation: AnnotationObject) => void;
+}) {
+  const actions = [
+    {
+      label: 'edit-action',
+      tooltip: t('Edit annotation'),
+      placement: 'bottom',
+      icon: 'EditOutlined',
+      onClick: () => onEdit(annotation),
+    },
+    {
+      label: 'delete-action',
+      tooltip: t('Delete annotation'),
+      placement: 'bottom',
+      icon: 'DeleteOutlined',
+      onClick: () => onDelete(annotation),
+    },
+  ];
+  return <ListViewActionsBar actions={actions as ListViewActionProps[]} />;
+}
 
 function AnnotationList({
   addDangerToast,
@@ -94,10 +123,13 @@ function AnnotationList({
     useState<AnnotationObject | null>(null);
   const [annotationCurrentlyDeleting, setAnnotationCurrentlyDeleting] =
     useState<AnnotationObject | null>(null);
-  const handleAnnotationEdit = (annotation: AnnotationObject | null) => {
-    setCurrentAnnotation(annotation);
-    setAnnotationModalOpen(true);
-  };
+  const handleAnnotationEdit = useCallback(
+    (annotation: AnnotationObject | null) => {
+      setCurrentAnnotation(annotation);
+      setAnnotationModalOpen(true);
+    },
+    [],
+  );
 
   const fetchAnnotationLayer = useCallback(
     async function fetchAnnotationLayer() {
@@ -158,6 +190,19 @@ function AnnotationList({
   }, [fetchAnnotationLayer]);
 
   const initialSort = [{ id: 'short_descr', desc: true }];
+
+  // Stable across renders so the actions cell is not recreated (see #45312).
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: { row: { original: AnnotationObject } }) => (
+      <AnnotationActionsCell
+        annotation={original}
+        onEdit={handleAnnotationEdit}
+        onDelete={setAnnotationCurrentlyDeleting}
+      />
+    ),
+    [handleAnnotationEdit],
+  );
+
   const columns = useMemo<ListViewColumn<AnnotationObject>[]>(
     () => [
       {
@@ -199,33 +244,7 @@ function AnnotationList({
         layout: 'dateRelative',
       },
       {
-        Cell: ({
-          row: { original },
-        }: {
-          row: { original: AnnotationObject };
-        }) => {
-          const handleEdit = () => handleAnnotationEdit(original);
-          const handleDelete = () => setAnnotationCurrentlyDeleting(original);
-          const actions = [
-            {
-              label: 'edit-action',
-              tooltip: t('Edit annotation'),
-              placement: 'bottom',
-              icon: 'EditOutlined',
-              onClick: handleEdit,
-            },
-            {
-              label: 'delete-action',
-              tooltip: t('Delete annotation'),
-              placement: 'bottom',
-              icon: 'DeleteOutlined',
-              onClick: handleDelete,
-            },
-          ];
-          return (
-            <ListViewActionsBar actions={actions as ListViewActionProps[]} />
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         layout: 'actions',
@@ -253,15 +272,6 @@ function AnnotationList({
     },
   });
 
-  let hasHistory = true;
-
-  try {
-    useHistory();
-  } catch (err) {
-    // If error is thrown, we know not to use <Link> in render
-    hasHistory = false;
-  }
-
   const emptyState = {
     title: t('No annotation yet'),
     image: 'filter-results.svg',
@@ -283,13 +293,7 @@ function AnnotationList({
           <StyledHeader>
             <span>{t('Annotation Layer %s', annotationLayerName)}</span>
             <span>
-              {hasHistory ? (
-                <Link to="/annotationlayer/list/">{t('Back to all')}</Link>
-              ) : (
-                <Typography.Link href={ensureAppRoot('/annotationlayer/list/')}>
-                  {t('Back to all')}
-                </Typography.Link>
-              )}
+              <Link to="/annotationlayer/list/">{t('Back to all')}</Link>
             </span>
           </StyledHeader>
         }

@@ -54,6 +54,18 @@ def _get_filter_target(filter_config: dict[str, Any]) -> tuple[int | str, str] |
     for target in filter_config.get("targets") or []:
         if not isinstance(target, dict):
             continue
+        # The warm-up only builds dataset (``table``) queries. A typed target of
+        # another kind, such as a semantic view, is skipped rather than queried
+        # as the dataset that happens to share its numeric id. Untyped targets
+        # predate the field and are datasets.
+        datasource_type: Any = target.get("datasourceType") or DatasourceType.TABLE
+        if datasource_type != DatasourceType.TABLE:
+            logger.debug(
+                "Skipping native filter %s target of type %s for warm-up",
+                filter_config.get("id"),
+                datasource_type,
+            )
+            continue
 
         dataset_id: Any = target.get("datasetId")
         column: Any = target.get("column") or {}

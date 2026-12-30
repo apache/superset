@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import logging
 from typing import Any, cast
 from unittest.mock import MagicMock
 
@@ -33,18 +34,30 @@ from superset.commands.dataset.exceptions import (
     TemplateParamsInvalidValidationError,
 )
 from superset.commands.dataset.update import (
+    _DatasetUpdate,
     DEFAULT_COLUMNS_FOLDER_UUID,
     DEFAULT_METRICS_FOLDER_UUID,
     UpdateDatasetCommand,
     validate_folders,
 )
-from superset.datasets.schemas import FolderSchema
+from superset.connectors.sqla.models import MAIN_DTTM_COL_CLEARED_KEY, SqlaTable
+from superset.datasets.schemas import DatasetPutSchema, FolderSchema
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.models.core import Database
 from superset.sql.parse import Table
 from superset.subjects.exceptions import SubjectsNotFoundValidationError
+from superset.utils import json
+from tests.fixtures.time_range_policy import policy
 from tests.unit_tests.conftest import with_feature_flags
+
+
+def _dataset_update(command: UpdateDatasetCommand) -> _DatasetUpdate:
+    """Model and payload a direct helper test attached to the command."""
+    return _DatasetUpdate(
+        model=cast(SqlaTable, command._model),  # noqa: SLF001
+        properties=command._properties,  # noqa: SLF001
+    )
 
 
 def test_update_dataset_not_found(mocker: MockerFixture) -> None:
@@ -436,6 +449,7 @@ def _mock_virtual_dataset_update(
         database = mocker.MagicMock()
         database.id = database_id
         database.get_default_catalog.return_value = "catalog"
+        database.normalize_catalog.side_effect = lambda catalog: catalog
         database.allow_multi_catalog = allow_multi_catalog
         databases.append(database)
     current_database, other_database = databases
@@ -522,13 +536,32 @@ def test_update_dataset_metadata_edit_keeps_legacy_template_params(
     mock_dataset_dao.update.assert_called_once()
 
 
+def test_update_dataset_folds_default_catalog_spelling(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A catalog that the connection knows as its default under another spelling
+    is normalized to the stored name instead of being refused as non-default.
+    """
+    mock_dataset_dao, database, _, _ = _mock_virtual_dataset_update(mocker)
+    database.normalize_catalog.side_effect = lambda catalog: catalog.lower()
+    mocker.patch("superset.commands.dataset.update.security_manager.raise_for_access")
+
+    UpdateDatasetCommand(1, {"catalog": "CATALOG"}).run()
+
+    attributes = mock_dataset_dao.update.call_args.kwargs["attributes"]
+    assert attributes["catalog"] == "catalog"
+
+
 def test_update_dataset_auth_check_drops_reserved_params(
     mocker: MockerFixture,
 ) -> None:
     """
     The SQL access check renders with the submitted params minus the names the
-    template processor consumes structurally, so the authorized render matches
-    execution (which never exposes them as Jinja variables).
+    template processor takes as its own keyword arguments, so the authorized
+    render matches execution (which never exposes them as Jinja variables). A
+    param named ``database`` is an ordinary template variable there, so it is
+    kept.
     """
     mock_dataset_dao, _, _, dataset = _mock_virtual_dataset_update(
         mocker, template_params='{"x": 1}'
@@ -542,7 +575,7 @@ def test_update_dataset_auth_check_drops_reserved_params(
     ).run()
 
     sql_call = next(c for c in raise_for_access.call_args_list if c.kwargs.get("sql"))
-    assert sql_call.kwargs["template_params"] == {"x": 2}
+    assert sql_call.kwargs["template_params"] == {"x": 2, "database": "z"}
 
 
 @pytest.mark.parametrize(
@@ -588,6 +621,367 @@ def test_update_virtual_dataset_location_change_rechecks_sql(
         "allow_editorship": False,
     }
     mock_dataset_dao.update.assert_not_called()
+
+
+def _mock_postgres_virtual_dataset_update(
+    mocker: MockerFixture, allow_multi_catalog: bool = False
+) -> tuple[MagicMock, MagicMock, MagicMock]:
+    """
+    ``_mock_virtual_dataset_update`` on a Postgres connection, so the SQL
+    parses for schema derivation, with data access allowed. Returns the DAO,
+    the dataset and the ``raise_for_access`` mock.
+    """
+    mock_dataset_dao, database, _, dataset = _mock_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+    database.backend = "postgresql"
+    database.db_engine_spec.engine = "postgresql"
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_access",
+    )
+    return mock_dataset_dao, dataset, raise_for_access
+
+
+def _updated_attributes(mock_dataset_dao: MagicMock) -> dict[str, Any]:
+    return mock_dataset_dao.update.call_args.kwargs["attributes"]
+
+
+def test_update_virtual_dataset_schema_derived_from_edited_sql(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Editing the SQL to read a single explicit schema rebinds the dataset to
+    it, as create does, and the SQL is authorized against that schema.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM sales.orders"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+@pytest.mark.parametrize(
+    ("payload", "allow_multi_catalog"),
+    [({"database_id": 2}, False), ({"catalog": "warehouse"}, True)],
+)
+def test_update_virtual_dataset_repoint_rederives_stale_schema(
+    mocker: MockerFixture, payload: dict[str, Any], allow_multi_catalog: bool
+) -> None:
+    """
+    Repointing a legacy virtual dataset whose stored schema doesn't match its
+    SQL, to another connection or catalog, rebinds it to the SQL's schema and
+    authorizes the SQL there rather than against the stale one.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+    other_database = mock_dataset_dao.get_database_by_id.return_value
+    other_database.backend = "postgresql"
+    other_database.db_engine_spec.engine = "postgresql"
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "public"
+
+    UpdateDatasetCommand(1, payload).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    sql_checks = [
+        call.kwargs
+        for call in raise_for_access.call_args_list
+        if call.kwargs.get("sql")
+    ]
+    assert sql_checks
+    assert all(check["schema"] == "sales" for check in sql_checks)
+
+
+def test_update_virtual_dataset_derived_schema_beats_conflicting_submitted_schema(
+    mocker: MockerFixture,
+) -> None:
+    """A submitted schema that contradicts the SQL gives way to the SQL's."""
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    UpdateDatasetCommand(
+        1, {"sql": "SELECT * FROM sales.orders", "schema": "analytics"}
+    ).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_schema_only_change_is_reconciled_with_sql(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A schema-only edit on a dataset whose stored SQL names its schema is
+    reconciled against that SQL too, so it can't unbind the two.
+    """
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(mocker)
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "sales"
+
+    UpdateDatasetCommand(1, {"schema": "analytics"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+
+
+@pytest.mark.parametrize(
+    ("payload", "schema"),
+    [
+        ({"sql": "SELECT * FROM orders", "schema": "analytics"}, "analytics"),
+        ({"sql": "SELECT * FROM orders"}, None),
+        ({"sql": "SELECT * FROM sales.orders JOIN hr.people ON true"}, None),
+    ],
+)
+def test_update_virtual_dataset_keeps_schema_when_sql_names_none(
+    mocker: MockerFixture, payload: dict[str, Any], schema: str | None
+) -> None:
+    """
+    SQL with no single explicit schema keeps the submitted schema, or the
+    stored one when none is submitted.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    UpdateDatasetCommand(1, payload).run()
+
+    assert _updated_attributes(mock_dataset_dao).get("schema") == schema
+    assert raise_for_access.call_args.kwargs["schema"] == (schema or "public")
+
+
+def test_update_virtual_dataset_keeps_schema_when_derived_one_is_too_long(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A derived schema longer than the column holds isn't written in: the
+    stored location stands and the SQL is still authorized.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+
+    long_schema = "a" * 256
+    sql = "SELECT * FROM " + long_schema + ".orders"  # noqa: S608
+
+    UpdateDatasetCommand(1, {"sql": sql}).run()
+
+    assert "schema" not in _updated_attributes(mock_dataset_dao)
+    assert raise_for_access.call_args.kwargs["schema"] == "public"
+
+
+def test_update_virtual_dataset_keeps_catalog_the_put_api_cannot_echo(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A derived catalog that fits the column but not the PUT API's limit isn't
+    written in, so the editor's next save, which echoes the stored location
+    back, still passes ``DatasetPutSchema``.
+    """
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=True
+    )
+
+    long_catalog = "a" * 251
+    sql = "SELECT * FROM " + long_catalog + ".sales.orders"  # noqa: S608
+
+    UpdateDatasetCommand(1, {"sql": sql}).run()
+
+    attributes = _updated_attributes(mock_dataset_dao)
+    assert attributes.get("catalog", dataset.catalog) == "catalog"
+    echoed = {
+        "catalog": attributes.get("catalog", dataset.catalog),
+        "schema": attributes.get("schema", dataset.schema),
+        "description": "edited",
+    }
+    assert DatasetPutSchema().load(echoed)["catalog"] == "catalog"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"sql": "SELECT * FROM SALES.ORDERS"},
+        {"sql": "SELECT * FROM SALES.ORDERS", "schema": "sales"},
+    ],
+)
+def test_update_virtual_dataset_keeps_schema_differing_from_derived_only_by_case(
+    mocker: MockerFixture, payload: dict[str, Any]
+) -> None:
+    """
+    A derived schema that matches the stored or submitted one except for case
+    keeps that spelling, so an edit doesn't rebind the dataset (and its
+    ``schema_perm``) to an upper-case copy of the same schema.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "sales"
+
+    UpdateDatasetCommand(1, payload).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_keeps_catalog_differing_from_derived_only_by_case(
+    mocker: MockerFixture,
+) -> None:
+    """The catalog gets the same case-only guard as the schema."""
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=True
+    )
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM CATALOG.PUBLIC.ORDERS"}).run()
+
+    attributes = _updated_attributes(mock_dataset_dao)
+    assert attributes["catalog"] == "catalog"
+    assert attributes["schema"] == "public"
+    assert raise_for_access.call_args.kwargs["schema"] == "public"
+
+
+@pytest.mark.parametrize("submitted", ["other", None, ""])
+def test_update_virtual_dataset_case_guard_falls_back_to_stored_schema(
+    mocker: MockerFixture, submitted: str | None
+) -> None:
+    """
+    A submitted schema the SQL overrides doesn't stop the case guard from
+    keeping the stored spelling, so an API client sending another value (or
+    none) doesn't rebind the dataset to an upper-case copy of its schema.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM sales.orders"
+    dataset.schema = "sales"
+
+    UpdateDatasetCommand(
+        1, {"sql": "SELECT * FROM SALES.ORDERS", "schema": submitted}
+    ).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_case_guard_prefers_default_catalog(
+    mocker: MockerFixture,
+) -> None:
+    """
+    On a single-catalog connection, a derived catalog that is the default one
+    in another case is matched to the default before the stored spelling, so
+    the SQL's schema is still derived rather than kept as a non-default
+    catalog's.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.catalog = "CATALOG"
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM catalog.sales.orders"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "sales"
+    assert raise_for_access.call_args.kwargs["schema"] == "sales"
+
+
+def test_update_virtual_dataset_metadata_edit_does_not_derive_schema(
+    mocker: MockerFixture,
+) -> None:
+    """An edit that leaves the SQL and schema alone doesn't rebind the dataset."""
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM sales.orders"
+
+    UpdateDatasetCommand(1, {"description": "notes"}).run()
+
+    assert "schema" not in _updated_attributes(mock_dataset_dao)
+    raise_for_access.assert_not_called()
+
+
+def test_update_physical_dataset_schema_is_not_derived(
+    mocker: MockerFixture,
+) -> None:
+    """A physical dataset's schema is taken as submitted."""
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(mocker)
+    dataset.sql = None
+
+    UpdateDatasetCommand(1, {"schema": "analytics"}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "analytics"
+
+
+@pytest.mark.parametrize(
+    ("allow_multi_catalog", "catalog", "schema"),
+    [(True, "warehouse", "sales"), (False, "catalog", "public")],
+)
+def test_update_virtual_dataset_derived_catalog(
+    mocker: MockerFixture,
+    allow_multi_catalog: bool,
+    catalog: str,
+    schema: str,
+) -> None:
+    """
+    A three-part reference rebinds the catalog as well, unless the connection
+    is single-catalog: then the location is kept as it was.
+    """
+    mock_dataset_dao, _, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+
+    UpdateDatasetCommand(1, {"sql": "SELECT * FROM warehouse.sales.orders"}).run()
+
+    assert raise_for_access.call_args.kwargs["catalog"] == catalog
+    assert raise_for_access.call_args.kwargs["schema"] == schema
+    mock_dataset_dao.update.assert_called_once()
+
+
+def test_update_virtual_dataset_params_only_change_rederives_schema(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A params-only edit that repoints a templated table reference rebinds the
+    dataset to the schema the SQL renders to.
+    """
+    mock_dataset_dao, dataset, raise_for_access = _mock_postgres_virtual_dataset_update(
+        mocker
+    )
+    dataset.sql = "SELECT * FROM {{ src }}.orders"
+    dataset.schema = "sales"
+    dataset.template_params = '{"src": "sales"}'
+
+    UpdateDatasetCommand(1, {"template_params": '{"src": "hr"}'}).run()
+
+    assert _updated_attributes(mock_dataset_dao)["schema"] == "hr"
+    assert raise_for_access.call_args.kwargs["schema"] == "hr"
+
+
+@pytest.mark.parametrize("allow_multi_catalog", [True, False])
+@pytest.mark.parametrize(
+    "sql",
+    ["SELECT * FROM catalog.public.orders", "SELECT * FROM CATALOG.PUBLIC.ORDERS"],
+)
+def test_update_virtual_dataset_default_catalog_is_not_a_move_for_legacy_row(
+    mocker: MockerFixture, allow_multi_catalog: bool, sql: str
+) -> None:
+    """
+    SQL naming the default catalog on a row stored without one stays where it
+    was: the derived catalog isn't written in, so it doesn't read as a move.
+    """
+    mock_dataset_dao, dataset, _ = _mock_postgres_virtual_dataset_update(
+        mocker, allow_multi_catalog=allow_multi_catalog
+    )
+    dataset.catalog = None
+
+    command = UpdateDatasetCommand(1, {"sql": sql})
+    moves_location = mocker.spy(command, "_moves_location")
+    command.run()
+
+    assert moves_location.spy_return is False
+    if allow_multi_catalog:
+        assert "catalog" not in _updated_attributes(mock_dataset_dao)
 
 
 def test_update_dataset_reserialized_template_params_is_not_a_change(
@@ -880,7 +1274,7 @@ def test_update_dataset_validation_errors(
 def test_update_dataset_soft_deleted_twin_gets_guidance(
     mocker: MockerFixture,
 ) -> None:
-    """sc-107581: the update path mirrors create's hidden-twin 422.
+    """The update path mirrors create's hidden-twin 422.
 
     When the uniqueness blocker is a SOFT-DELETED dataset (invisible in the
     caller's list), the targeted error names the twin's uuid and the restore
@@ -1083,6 +1477,133 @@ def test_update_dataset_accepts_jinja_expression(mocker: MockerFixture) -> None:
         ]
     }
     UpdateDatasetCommand(1, payload).validate()
+
+
+def mock_update_dependencies(mocker: MockerFixture) -> Any:
+    mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_editorship",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+    mock_database = mocker.MagicMock()
+    mock_database.id = 1
+    mock_database.get_default_catalog.return_value = "catalog"
+    mock_database.allow_multi_catalog = False
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
+    mock_dataset.database = mock_database
+    mock_dataset.catalog = "catalog"
+    mock_dataset_dao.find_by_id.return_value = mock_dataset
+    mock_dataset_dao.validate_update_uniqueness.return_value = True
+    mock_dataset_dao.update.return_value = mock_dataset
+    return mock_dataset_dao
+
+
+BAD_EXTRA_FIELDS = [
+    (
+        json.dumps({"time_range_limits": policy(max_span=(0, "P1D"))}),
+        "max_span.quantity",
+    ),
+    (
+        json.dumps({"time_range_limits": policy(max_span=("90", "P1D"))}),
+        "max_span.quantity",
+    ),
+    (
+        json.dumps({"time_range_limits": {**policy(), "max_range_day": 90}}),
+        "max_range_day",
+    ),
+    (
+        json.dumps(
+            {
+                "time_range_limits": {
+                    **policy(),
+                    "max_look_back": {"quantity": 13},
+                }
+            }
+        ),
+        "max_look_back.time_grain",
+    ),
+    (
+        json.dumps({"time_range_limits": policy(max_look_forward=(1, "tomorrow"))}),
+        "max_look_forward.time_grain",
+    ),
+    (
+        json.dumps({"time_range_limits": {**policy(), "schema_version": 2}}),
+        "schema_version",
+    ),
+    ('{"time_range_limits": {"max_range": "90 days"}}', "max_look_back"),
+    ('{"time_range_limits": {}}', "max_look_back"),
+    ('{"time_range_limits": []}', None),
+    ('{"certification": {}, "time_range_limits": "90"}', None),
+    ('{"time_range_limits": {"typo": 1}', None),
+    ('{"time_range_limits": ', None),
+]
+
+
+@pytest.mark.parametrize(("extra", "field"), BAD_EXTRA_FIELDS)
+@with_feature_flags(TIME_RANGE_LIMITS=True)
+def test_update_dataset_rejects_bad_time_range_limits(
+    extra: str, field: str | None, mocker: MockerFixture
+) -> None:
+    """
+    Test a bad `time_range_limits` policy in `extra` is a validation error keyed
+    by the bad field.
+    """
+    mock_dataset_dao = mock_update_dependencies(mocker)
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        UpdateDatasetCommand(1, {"extra": extra}).run()
+
+    key = "extra.time_range_limits" + (f".{field}" if field else "")
+    assert list(excinfo.value.normalized_messages()) == [key]
+    mock_dataset_dao.update.assert_not_called()
+
+
+@pytest.mark.parametrize("extra", [extra for extra, _field in BAD_EXTRA_FIELDS])
+def test_update_dataset_stores_a_bad_policy_with_the_flag_off(
+    extra: str, mocker: MockerFixture
+) -> None:
+    mock_dataset_dao = mock_update_dependencies(mocker)
+
+    UpdateDatasetCommand(1, {"extra": extra}).run()
+
+    assert mock_dataset_dao.update.call_args.kwargs["attributes"]["extra"] == extra
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        json.dumps({"time_range_limits": policy((90, "P1D"), (13, "P1M"), (0, "P1D"))}),
+        '{"time_range_limits": null}',
+        json.dumps({"time_range_limits": policy()}),
+        '{"certification": {"certified_by": "me"}}',
+        "{}",
+        "",
+        None,
+        "not json",
+        "[1, 2]",
+        '{"other": {"typo": 1}',
+    ],
+)
+def test_update_dataset_keeps_accepting_other_extra(
+    extra: str | None, mocker: MockerFixture
+) -> None:
+    """
+    Test a valid policy is saved unchanged, and `extra` without the key, or that is
+    not JSON, behaves as before.
+    """
+    mock_dataset_dao = mock_update_dependencies(mocker)
+
+    UpdateDatasetCommand(1, {"extra": extra}).run()
+
+    assert mock_dataset_dao.update.call_args.kwargs["attributes"]["extra"] == extra
+
+
+def test_update_dataset_without_extra_is_unchanged(mocker: MockerFixture) -> None:
+    mock_dataset_dao = mock_update_dependencies(mocker)
+
+    UpdateDatasetCommand(1, {"description": "new"}).run()
+
+    assert "extra" not in mock_dataset_dao.update.call_args.kwargs["attributes"]
 
 
 @with_feature_flags(DATASET_FOLDERS=True)
@@ -1373,6 +1894,153 @@ def test_validate_folders_duplicate_name_siblings(mocker: MockerFixture) -> None
 
 
 @with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_duplicate_name_nested_siblings() -> None:
+    """
+    Duplicate sibling folder names under a common parent are rejected even when
+    an earlier sibling has children.
+    """
+    from uuid import UUID
+
+    root_uuid = UUID("11111111-1111-1111-1111-111111111111")
+    sales_uuid1 = UUID("22222222-2222-2222-2222-222222222222")
+    sub_uuid = UUID("33333333-3333-3333-3333-333333333333")
+    sales_uuid2 = UUID("44444444-4444-4444-4444-444444444444")
+
+    folders = cast(
+        list[FolderSchema],
+        [
+            {
+                "uuid": str(root_uuid),
+                "type": "folder",
+                "name": "Root",
+                "children": [
+                    {
+                        "uuid": str(sales_uuid1),
+                        "type": "folder",
+                        "name": "Sales",
+                        "children": [
+                            {
+                                "uuid": str(sub_uuid),
+                                "type": "folder",
+                                "name": "Sub",
+                                "children": [],
+                            },
+                        ],
+                    },
+                    {
+                        "uuid": str(sales_uuid2),
+                        "type": "folder",
+                        "name": "Sales",
+                        "children": [],
+                    },
+                ],
+            },
+        ],
+    )
+
+    with pytest.raises(ValidationError) as excinfo:
+        validate_folders(folders=folders, valid_uuids=set())
+    assert str(excinfo.value) == "Duplicate folder name: Sales"
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_duplicate_name_nested_non_siblings() -> None:
+    """
+    Non-sibling folders at different depths under the same ancestor may share a
+    folder name.
+    """
+    from uuid import UUID
+
+    root_uuid = UUID("11111111-1111-1111-1111-111111111111")
+    group_a_uuid = UUID("22222222-2222-2222-2222-222222222222")
+    nested_overview_uuid = UUID("33333333-3333-3333-3333-333333333333")
+    sibling_overview_uuid = UUID("44444444-4444-4444-4444-444444444444")
+
+    folders = cast(
+        list[FolderSchema],
+        [
+            {
+                "uuid": str(root_uuid),
+                "type": "folder",
+                "name": "Root",
+                "children": [
+                    {
+                        "uuid": str(group_a_uuid),
+                        "type": "folder",
+                        "name": "GroupA",
+                        "children": [
+                            {
+                                "uuid": str(nested_overview_uuid),
+                                "type": "folder",
+                                "name": "Overview",
+                                "children": [],
+                            },
+                        ],
+                    },
+                    {
+                        "uuid": str(sibling_overview_uuid),
+                        "type": "folder",
+                        "name": "Overview",
+                        "children": [],
+                    },
+                ],
+            },
+        ],
+    )
+
+    validate_folders(folders=folders, valid_uuids=set())
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_duplicate_uuid_nested_siblings() -> None:
+    """
+    A sibling reusing an earlier sibling's UUID is reported as a duplicate UUID,
+    not a cycle in its ancestry.
+    """
+    from uuid import UUID
+
+    root_uuid = UUID("11111111-1111-1111-1111-111111111111")
+    dup_uuid = UUID("22222222-2222-2222-2222-222222222222")
+    child_uuid = UUID("33333333-3333-3333-3333-333333333333")
+
+    folders = cast(
+        list[FolderSchema],
+        [
+            {
+                "uuid": str(root_uuid),
+                "type": "folder",
+                "name": "Root",
+                "children": [
+                    {
+                        "uuid": str(dup_uuid),
+                        "type": "folder",
+                        "name": "First",
+                        "children": [
+                            {
+                                "uuid": str(child_uuid),
+                                "type": "folder",
+                                "name": "Child",
+                                "children": [],
+                            },
+                        ],
+                    },
+                    {
+                        "uuid": str(dup_uuid),
+                        "type": "folder",
+                        "name": "Second",
+                        "children": [],
+                    },
+                ],
+            },
+        ],
+    )
+
+    with pytest.raises(ValidationError) as excinfo:
+        validate_folders(folders=folders, valid_uuids=set())
+    assert str(excinfo.value) == f"Duplicate UUID in folder structure: {dup_uuid}"
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
 def test_validate_folders_invalid_names(mocker: MockerFixture) -> None:
     """
     Test that we can detect reserved folder names.
@@ -1516,7 +2184,7 @@ def test_validate_folders_with_new_metrics_only_uses_new_uuids(
 
     # This should not raise an error
     try:
-        command._validate_semantics([])
+        command._validate_semantics(_dataset_update(command), [])
     except Exception as e:
         pytest.fail(f"Should not have raised an error: {e}")
 
@@ -1560,7 +2228,7 @@ def test_validate_folders_no_new_metrics_uses_existing(mocker: MockerFixture) ->
 
     # This should not raise an error since existing metrics are used
     try:
-        command._validate_semantics([])
+        command._validate_semantics(_dataset_update(command), [])
     except Exception as e:
         pytest.fail(f"Should not have raised an error: {e}")
 
@@ -1619,7 +2287,7 @@ def test_validate_folders_mixed_metrics_and_columns(mocker: MockerFixture) -> No
 
     # Should work since folders reference the new UUIDs
     try:
-        command._validate_semantics([])
+        command._validate_semantics(_dataset_update(command), [])
     except Exception as e:
         pytest.fail(f"Should not have raised an error: {e}")
 
@@ -1682,7 +2350,7 @@ def test_validate_folders_partial_override(mocker: MockerFixture) -> None:
 
     # Should work: new metric + existing column
     try:
-        command._validate_semantics([])
+        command._validate_semantics(_dataset_update(command), [])
     except Exception as e:
         pytest.fail(f"Should not have raised an error: {e}")
 
@@ -1723,7 +2391,7 @@ def test_validate_folders_uuid_types_enforced(mocker: MockerFixture) -> None:
 
     # Should work with proper UUIDs
     try:
-        command._validate_semantics([])
+        command._validate_semantics(_dataset_update(command), [])
     except Exception as e:
         pytest.fail(f"Should not have raised an error with proper UUIDs: {e}")
 
@@ -1771,7 +2439,7 @@ def test_validate_folders_metrics_vs_columns_behavior(mocker: MockerFixture) -> 
     command1._model = mock_model
 
     try:
-        command1._validate_semantics([])
+        command1._validate_semantics(_dataset_update(command1), [])
     except Exception as e:
         pytest.fail(f"Should work with existing UUIDs when no new metrics/columns: {e}")
 
@@ -1796,7 +2464,7 @@ def test_validate_folders_metrics_vs_columns_behavior(mocker: MockerFixture) -> 
     command2._model = mock_model
 
     try:
-        command2._validate_semantics([])
+        command2._validate_semantics(_dataset_update(command2), [])
     except Exception as e:
         pytest.fail(f"Should work with new metric UUIDs when new metrics provided: {e}")
 
@@ -1907,7 +2575,7 @@ def test_an_unparseable_transform_does_not_block_the_save(
     command = _mapping_command(mocker, "unix_timestamp(:value")
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
     gate.assert_not_called()
@@ -1928,7 +2596,7 @@ def test_a_parseable_transform_still_goes_through_the_stored_expression_gate(
     command = _mapping_command(mocker, "unix_timestamp(:value)")
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
     gate.assert_called_once()
@@ -1958,7 +2626,7 @@ def test_a_transform_that_is_the_wrong_sql_still_reaches_the_gate(
     command = _mapping_command(mocker, transform)
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     # Reported rather than silently accepted the way an unfinished transform is.
     assert exceptions
@@ -1982,7 +2650,7 @@ def test_a_transform_calling_a_denied_function_is_refused_on_save(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
     assert "schema_to_xml" in str(exceptions[0].messages)
@@ -2005,7 +2673,7 @@ def test_a_jinja_transform_is_still_rejected(mocker: MockerFixture) -> None:
     ]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
 
@@ -2032,7 +2700,7 @@ def test_a_description_only_put_survives_an_implicit_self_mapping(
     command._properties["description"] = "a new description"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2047,7 +2715,7 @@ def test_a_self_mapping_is_rejected_while_the_feature_is_on(
     command._properties["partition_mapped_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2066,7 +2734,7 @@ def test_a_mapping_the_request_breaks_is_rejected_while_the_feature_is_off(
     command._properties["partition_mapped_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2088,7 +2756,7 @@ def test_a_sync_that_drops_the_mapped_column_is_not_blocked(
     command._properties["columns"] = [{"column_name": "dt_epoch"}]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2105,7 +2773,7 @@ def test_a_sync_that_drops_the_partition_column_is_not_blocked(
     command._properties["columns"] = [{"column_name": "event_time"}]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2125,7 +2793,7 @@ def test_mapping_onto_a_column_the_same_request_omits_is_still_rejected(
     command._properties["partition_mapped_column"] = "event_time"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_mapped_column"]
 
@@ -2144,7 +2812,7 @@ def test_a_self_mapping_is_still_rejected_alongside_a_column_payload(
     command._properties["partition_mapped_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2186,7 +2854,7 @@ def test_an_unrelated_save_survives_a_mapping_broken_in_storage(
     command._properties.update(request_properties)
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2203,7 +2871,7 @@ def test_a_new_problem_is_still_refused_alongside_a_stored_one(
     command._properties["partition_column"] = "also_missing"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2245,7 +2913,7 @@ def test_the_unchanged_stored_transform_skips_the_expression_gate(
     command._properties["description"] = "x"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
     gate.assert_not_called()
@@ -2275,7 +2943,7 @@ def test_moving_the_source_re_asks_the_gate_for_an_unchanged_transform(
         command._properties.update(moved)
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
     gate.assert_called_once()
@@ -2310,7 +2978,7 @@ def test_the_stored_text_on_a_newly_mapped_column_goes_through_the_gate(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert "partition_value_transform" in [exc.field_name for exc in exceptions]
     gate.assert_called_once()
@@ -2342,7 +3010,7 @@ def test_a_followed_rename_keeps_the_stored_transform_exempt(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
     gate.assert_not_called()
@@ -2379,10 +3047,11 @@ def test_the_editor_echo_after_a_rename_validates_against_the_new_name(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    update = _dataset_update(command)
+    command._validate_partition_mapping(update, exceptions)
 
     assert exceptions == []
-    assert command._properties["partition_mapped_column"] == "event_ts"
+    assert update.properties["partition_mapped_column"] == "event_ts"
 
 
 @with_feature_flags(PARTITION_FILTER_MAPPING=True)
@@ -2406,11 +3075,12 @@ def test_a_stored_issue_naming_a_renamed_column_is_still_forgiven(
     ]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    update = _dataset_update(command)
+    command._validate_partition_mapping(update, exceptions)
 
     assert exceptions == []
-    assert command._properties["partition_column"] == "dt_epoch_v2"
-    assert command._properties["partition_mapped_column"] == "dt_epoch_v2"
+    assert update.properties["partition_column"] == "dt_epoch_v2"
+    assert update.properties["partition_mapped_column"] == "dt_epoch_v2"
 
 
 @with_feature_flags(PARTITION_FILTER_MAPPING=True)
@@ -2437,7 +3107,7 @@ def test_a_different_invalid_transform_is_not_the_stored_one(
     ]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
 
@@ -2465,7 +3135,7 @@ def test_an_empty_catalog_or_schema_is_not_a_move(
     command._properties.update(sent)
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
     gate.assert_not_called()
@@ -2486,11 +3156,12 @@ def test_a_normalized_default_catalog_is_not_a_move(
     )
     command = _stored_source_command(mocker)
     command._properties["description"] = "x"
-    command._location_changed = command._moves_location(False)
+    update = _dataset_update(command)
+    update.location_changed = command._moves_location(update, False)
     command._properties["catalog"] = "default_catalog"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(update, exceptions)
 
     assert exceptions == []
     gate.assert_not_called()
@@ -2534,7 +3205,7 @@ def test_a_stored_transform_moved_to_another_column_is_not_forgiven(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert "partition_value_transform" in [exc.field_name for exc in exceptions]
 
@@ -2561,8 +3232,10 @@ def test_the_partition_column_key_includes_its_expression(
     command = _mapping_command(mocker, None, partition_mapped_column="event_time")
     mapped, partition = cast(Any, command._model).columns
     mapped.id, partition.id = 10, 11
+    update = _dataset_update(command)
 
     inputs = command._mapping_inputs(
+        update,
         [{"id": 10, "column_name": "event_time"}, sent],
         "dt_epoch",
         "event_time",
@@ -2571,7 +3244,13 @@ def test_the_partition_column_key_includes_its_expression(
         "sqlite",
     )
     stored = command._mapping_inputs(
-        None, "dt_epoch", "event_time", "event_time", None, "sqlite"
+        update,
+        None,
+        "dt_epoch",
+        "event_time",
+        "event_time",
+        None,
+        "sqlite",
     )
 
     assert inputs["partition_column"] == expected["partition_column"]
@@ -2600,7 +3279,7 @@ def test_a_templated_partition_column_blocks_the_save(
     command._properties["partition_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
     assert "Jinja" in str(exceptions[0])
@@ -2622,7 +3301,7 @@ def test_an_unrelated_save_survives_a_templated_key_already_stored(
     command._properties["description"] = "x"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2644,7 +3323,7 @@ def test_a_templated_partition_column_in_the_payload_blocks_the_save(
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2677,7 +3356,7 @@ def test_a_partial_entry_keeps_the_stored_templated_expression(
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
     assert "Jinja" in str(exceptions[0])
@@ -2711,7 +3390,7 @@ def test_a_renamed_partial_entry_keeps_the_stored_template_of_its_id(
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
     assert "Jinja" in str(exceptions[0])
@@ -2742,7 +3421,7 @@ def test_an_override_entry_keeps_the_stored_template_of_its_name(
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2773,7 +3452,7 @@ def test_an_override_entry_ignores_a_stale_id(mocker: MockerFixture) -> None:
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2799,7 +3478,7 @@ def test_an_explicit_null_expression_clears_the_stored_template(
     }
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2813,7 +3492,7 @@ def test_an_untemplated_calculated_partition_column_still_saves(
     )
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2837,7 +3516,7 @@ def test_a_dangling_mapping_on_an_unsupported_engine_does_not_block_the_save(
     command._properties["partition_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert exceptions == []
 
@@ -2855,7 +3534,7 @@ def test_the_same_dangling_mapping_is_rejected_on_a_supported_engine(
     command._properties["partition_column"] = "dt_epoch"
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_column"]
 
@@ -2882,6 +3561,716 @@ def test_a_jinja_transform_is_rejected_on_an_unsupported_engine_too(
     ]
 
     exceptions: list[ValidationError] = []
-    command._validate_partition_mapping(exceptions)
+    command._validate_partition_mapping(_dataset_update(command), exceptions)
 
     assert [exc.field_name for exc in exceptions] == ["partition_value_transform"]
+
+
+@pytest.mark.parametrize(
+    "stored, requested, field_names",
+    [
+        (None, "Last week", []),
+        (None, "Last dya", ["extra"]),
+        ("Last week", "Last dya", ["extra"]),
+        # An unchanged value is not checked again.
+        ("Last dya", "Last dya", []),
+    ],
+)
+def test_update_dataset_validates_a_new_default_time_filter(
+    stored: str | None, requested: str, field_names: list[str]
+) -> None:
+    """Only a new or changed default time filter is validated."""
+    command = UpdateDatasetCommand(
+        1, {"extra": json.dumps({"default_time_filter": requested})}
+    )
+    command._model = MagicMock(extra=json.dumps({"default_time_filter": stored}))
+
+    exceptions: list[ValidationError] = []
+    command._validate_default_time_filter(_dataset_update(command), exceptions)
+
+    assert [exc.field_name for exc in exceptions] == field_names
+
+
+def _dttm_marker_command(
+    mocker: MockerFixture,
+    properties: dict[str, Any],
+    *,
+    stored_main_dttm_col: str | None = "event_time",
+    stored_extra: dict[str, Any] | None = None,
+) -> UpdateDatasetCommand:
+    mock_dataset = mocker.MagicMock(is_managed_externally=False)
+    mock_dataset.main_dttm_col = stored_main_dttm_col
+    mock_dataset.extra_dict = stored_extra or {}
+    command = UpdateDatasetCommand(1, properties)
+    command._model = mock_dataset
+    return command
+
+
+def test_clearing_the_default_datetime_column_marks_the_stored_extra(
+    mocker: MockerFixture,
+) -> None:
+    """A clear with no `extra` in the request merges into the stored one."""
+    stored_extra = {"warning_markdown": "careful"}
+    command = _dttm_marker_command(
+        mocker, {"main_dttm_col": None}, stored_extra=stored_extra
+    )
+
+    update = _dataset_update(command)
+    command._mark_cleared_main_dttm_col(update)
+
+    assert json.loads(update.properties["extra"]) == {
+        "warning_markdown": "careful",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+    assert stored_extra == {"warning_markdown": "careful"}
+
+
+def test_clearing_the_default_datetime_column_keeps_the_requested_extra(
+    mocker: MockerFixture,
+) -> None:
+    """The `extra` the request sends wins over the stored one, keys and all."""
+    command = _dttm_marker_command(
+        mocker,
+        {"main_dttm_col": None, "extra": json.dumps({"certified_by": "Ana"})},
+        stored_extra={"warning_markdown": "stale"},
+    )
+
+    update = _dataset_update(command)
+    command._mark_cleared_main_dttm_col(update)
+
+    assert json.loads(update.properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+@pytest.mark.parametrize("echo_extra", [False, True])
+def test_setting_the_default_datetime_column_again_removes_the_marker(
+    mocker: MockerFixture,
+    echo_extra: bool,
+) -> None:
+    """Whether the request echoes the stored `extra` back or leaves it out."""
+    stored_extra = {"certified_by": "Ana", MAIN_DTTM_COL_CLEARED_KEY: True}
+    properties: dict[str, Any] = {"main_dttm_col": "event_time"}
+    if echo_extra:
+        properties["extra"] = json.dumps(stored_extra)
+    command = _dttm_marker_command(
+        mocker,
+        properties,
+        stored_main_dttm_col=None,
+        stored_extra=stored_extra,
+    )
+
+    update = _dataset_update(command)
+    command._mark_cleared_main_dttm_col(update)
+
+    assert json.loads(update.properties["extra"]) == {"certified_by": "Ana"}
+
+
+@pytest.mark.parametrize(
+    ("properties", "stored_main_dttm_col"),
+    [
+        # The editor echoes a default that was never set: nothing was cleared.
+        ({"main_dttm_col": None}, None),
+        # A column set while no marker exists: nothing to remove.
+        ({"main_dttm_col": "event_time"}, None),
+        # The request doesn't touch the default at all.
+        ({"description": "new"}, "event_time"),
+    ],
+)
+def test_the_marker_is_left_alone_without_an_explicit_clear(
+    mocker: MockerFixture,
+    properties: dict[str, Any],
+    stored_main_dttm_col: str | None,
+) -> None:
+    command = _dttm_marker_command(
+        mocker, properties, stored_main_dttm_col=stored_main_dttm_col
+    )
+
+    update = _dataset_update(command)
+    command._mark_cleared_main_dttm_col(update)
+
+    assert "extra" not in update.properties
+
+
+def test_an_unparseable_requested_extra_is_not_overwritten(
+    mocker: MockerFixture,
+) -> None:
+    command = _dttm_marker_command(mocker, {"main_dttm_col": None, "extra": "not json"})
+
+    update = _dataset_update(command)
+    command._mark_cleared_main_dttm_col(update)
+
+    assert update.properties["extra"] == "not json"
+
+
+def test_clearing_over_null_keeps_the_marker_when_the_request_replaces_extra(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An API client that re-sends `main_dttm_col: null` on an already cleared
+    dataset, with its own `extra`, keeps the clear: otherwise the next sync
+    would pick a date column again.
+    """
+    command = _dttm_marker_command(
+        mocker,
+        {"main_dttm_col": None, "extra": json.dumps({"certified_by": "Ana"})},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    update = _dataset_update(command)
+    command._mark_cleared_main_dttm_col(update)
+
+    assert json.loads(update.properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+@pytest.mark.parametrize("stored_extra", ["null", "42", "[]"])
+def test_clearing_with_a_non_object_stored_extra_does_not_raise(
+    stored_extra: str,
+) -> None:
+    command = UpdateDatasetCommand(1, {"main_dttm_col": None})
+    command._model = SqlaTable(
+        table_name="web_events", main_dttm_col="event_time", extra=stored_extra
+    )
+
+    update = _dataset_update(command)
+    command._mark_cleared_main_dttm_col(update)
+
+    assert json.loads(update.properties["extra"]) == {MAIN_DTTM_COL_CLEARED_KEY: True}
+
+
+def test_an_extra_only_request_keeps_the_marker(mocker: MockerFixture) -> None:
+    command = _dttm_marker_command(
+        mocker,
+        {"extra": json.dumps({"certified_by": "Ana"})},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    update = _dataset_update(command)
+    command._mark_cleared_main_dttm_col(update)
+
+    assert json.loads(update.properties["extra"]) == {
+        "certified_by": "Ana",
+        MAIN_DTTM_COL_CLEARED_KEY: True,
+    }
+
+
+def test_an_extra_only_request_does_not_mark_a_never_set_column(
+    mocker: MockerFixture,
+) -> None:
+    extra = json.dumps({"certified_by": "Ana"})
+    command = _dttm_marker_command(mocker, {"extra": extra}, stored_main_dttm_col=None)
+
+    update = _dataset_update(command)
+    command._mark_cleared_main_dttm_col(update)
+
+    assert update.properties["extra"] == extra
+
+
+def test_an_extra_only_request_leaves_a_set_column_unmarked(
+    mocker: MockerFixture,
+) -> None:
+    """The common case: the dataset has a datetime column and keeps it."""
+    extra = json.dumps({"certified_by": "Ana"})
+    command = _dttm_marker_command(mocker, {"extra": extra})
+
+    update = _dataset_update(command)
+    command._mark_cleared_main_dttm_col(update)
+
+    assert update.properties["extra"] == extra
+
+
+@pytest.mark.parametrize("extra", ["{oops", "null", "[]"])
+def test_losing_the_marker_to_an_unusable_extra_is_logged(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+    extra: str,
+) -> None:
+    """An `extra` that isn't a JSON object can't hold the marker."""
+    command = _dttm_marker_command(
+        mocker,
+        {"extra": extra},
+        stored_main_dttm_col=None,
+        stored_extra={MAIN_DTTM_COL_CLEARED_KEY: True},
+    )
+
+    update = _dataset_update(command)
+    with caplog.at_level(logging.WARNING, logger="superset.commands.dataset.update"):
+        command._mark_cleared_main_dttm_col(update)
+
+    assert update.properties["extra"] == extra
+    assert "is not a JSON object" in caplog.text
+
+
+def test_an_unusable_extra_is_not_logged_when_the_column_is_set(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """There is no clear to lose, so nothing to warn about."""
+    command = _dttm_marker_command(mocker, {"extra": "{oops"})
+
+    update = _dataset_update(command)
+    with caplog.at_level(logging.WARNING, logger="superset.commands.dataset.update"):
+        command._mark_cleared_main_dttm_col(update)
+
+    assert update.properties["extra"] == "{oops"
+    assert not caplog.records
+
+
+_TEST_FOLDER_UUIDS = {
+    "col1_uuid": "11111111-1111-1111-1111-111111111111",
+    "col2_uuid": "22222222-2222-2222-2222-222222222222",
+    "metric1_uuid": "33333333-3333-3333-3333-333333333333",
+    "folder_uuid": "44444444-4444-4444-4444-444444444444",
+}
+
+
+def _folders_command(
+    mocker: MockerFixture,
+    data: dict[str, Any],
+    *,
+    override_columns: bool = False,
+    preserve_existing_columns: bool = False,
+    preserve_existing_metrics: bool = False,
+    delete_metric_ids: set[int] | None = None,
+) -> UpdateDatasetCommand:
+    from uuid import UUID
+
+    col1_uuid = UUID(_TEST_FOLDER_UUIDS["col1_uuid"])
+    col2_uuid = UUID(_TEST_FOLDER_UUIDS["col2_uuid"])
+    metric1_uuid = UUID(_TEST_FOLDER_UUIDS["metric1_uuid"])
+
+    mock_database = mocker.MagicMock(id=1, backend="sqlite", allow_multi_catalog=False)
+    mock_database.get_default_catalog.return_value = None
+
+    col1 = mocker.MagicMock(
+        id=1,
+        column_name="ds",
+        uuid=col1_uuid,
+        expression=None,
+        python_date_format=None,
+        partition_value_transform=None,
+    )
+    col2 = mocker.MagicMock(
+        id=2,
+        column_name="amount",
+        uuid=col2_uuid,
+        expression=None,
+        python_date_format=None,
+        partition_value_transform=None,
+    )
+    metric1 = mocker.MagicMock(
+        id=10,
+        metric_name="count",
+        uuid=metric1_uuid,
+        expression="COUNT(*)",
+    )
+    mock_model = mocker.MagicMock(
+        id=1,
+        is_managed_externally=False,
+        database=mock_database,
+        catalog=None,
+        schema=None,
+        table_name="events",
+        sql=None,
+        template_params=None,
+        editors=[],
+        partition_column=None,
+        main_dttm_col=None,
+        columns=[col1, col2],
+        metrics=[metric1],
+    )
+
+    mock_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+    mock_dao.find_by_id.return_value = mock_model
+    mock_dao.get_database_by_id.return_value = mock_database
+    mock_dao.validate_update_uniqueness.return_value = True
+    mock_dao.validate_metrics_exist.return_value = True
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_editorship"
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+
+    return UpdateDatasetCommand(
+        1,
+        data,
+        override_columns=override_columns,
+        preserve_existing_columns=preserve_existing_columns,
+        preserve_existing_metrics=preserve_existing_metrics,
+        delete_metric_ids=delete_metric_ids,
+    )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_preserve_existing_columns_keeps_stored_uuids(
+    mocker: MockerFixture,
+) -> None:
+    """Preserved columns omitted from payload retain their UUIDs in folders."""
+    from uuid import UUID
+
+    command = _folders_command(
+        mocker,
+        {
+            "columns": [
+                {
+                    "id": 1,
+                    "column_name": "ds",
+                    "uuid": UUID(_TEST_FOLDER_UUIDS["col1_uuid"]),
+                },
+            ],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "Metrics & Columns",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col2_uuid"]},
+                    ],
+                }
+            ],
+        },
+        preserve_existing_columns=True,
+    )
+    command.validate()
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+@pytest.mark.parametrize("uuid_payload", [{}])
+def test_validate_folders_existing_items_without_uuid_resolve_from_model(
+    mocker: MockerFixture,
+    uuid_payload: dict[str, Any],
+) -> None:
+    """Columns/metrics updated by id without uuid keep stored UUIDs in folders."""
+    command = _folders_command(
+        mocker,
+        {
+            "columns": [
+                {"id": 1, "column_name": "ds", **uuid_payload},
+                {"id": 2, "column_name": "amount", "verbose_name": "Amount"},
+            ],
+            "metrics": [
+                {
+                    "id": 10,
+                    "metric_name": "count",
+                    "expression": "COUNT(*)",
+                    **uuid_payload,
+                }
+            ],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col2_uuid"]},
+                        {"type": "metric", "uuid": _TEST_FOLDER_UUIDS["metric1_uuid"]},
+                    ],
+                }
+            ],
+        },
+    )
+    command.validate()
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_preserve_existing_metrics_keeps_stored_uuids(
+    mocker: MockerFixture,
+) -> None:
+    """Additive metric updates retain existing metric UUIDs during folder validation."""
+    from uuid import UUID
+
+    new_metric_uuid = UUID("55555555-5555-5555-5555-555555555555")
+    command = _folders_command(
+        mocker,
+        {
+            "metrics": [
+                {
+                    "metric_name": "total_amount",
+                    "expression": "SUM(amount)",
+                    "uuid": new_metric_uuid,
+                }
+            ],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "metric", "uuid": _TEST_FOLDER_UUIDS["metric1_uuid"]},
+                        {"type": "metric", "uuid": str(new_metric_uuid)},
+                    ],
+                }
+            ],
+        },
+        preserve_existing_metrics=True,
+    )
+    command.validate()
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_override_columns_resolves_by_column_name(
+    mocker: MockerFixture,
+) -> None:
+    """override_columns=True resolves column_name matches and rejects deletions."""
+    command = _folders_command(
+        mocker,
+        {
+            "columns": [{"column_name": "ds"}],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col1_uuid"]},
+                    ],
+                }
+            ],
+        },
+        override_columns=True,
+    )
+    command.validate()
+
+    bad_command = _folders_command(
+        mocker,
+        {
+            "columns": [{"column_name": "ds"}],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col2_uuid"]},
+                    ],
+                }
+            ],
+        },
+        override_columns=True,
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        bad_command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['col2_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_rejects_omitted_deleted_column_or_metric_uuid(
+    mocker: MockerFixture,
+) -> None:
+    """Replacing columns/metrics without preserve_existing rejects deleted UUIDs."""
+    from uuid import UUID
+
+    command = _folders_command(
+        mocker,
+        {
+            "columns": [
+                {
+                    "id": 1,
+                    "column_name": "ds",
+                    "uuid": UUID(_TEST_FOLDER_UUIDS["col1_uuid"]),
+                }
+            ],
+            "metrics": [
+                {
+                    "id": 10,
+                    "metric_name": "count",
+                    "expression": "COUNT(*)",
+                    "uuid": UUID(_TEST_FOLDER_UUIDS["metric1_uuid"]),
+                }
+            ],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col2_uuid"]},
+                    ],
+                }
+            ],
+        },
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['col2_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_rejects_deleted_metric_ids(
+    mocker: MockerFixture,
+) -> None:
+    """Explicitly deleted metrics cannot remain referenced by folders."""
+    command = _folders_command(
+        mocker,
+        {
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "metric", "uuid": _TEST_FOLDER_UUIDS["metric1_uuid"]},
+                    ],
+                }
+            ],
+        },
+        delete_metric_ids={10},
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['metric1_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_preserve_existing_metrics_replaces_uuid(
+    mocker: MockerFixture,
+) -> None:
+    """Replaced metric UUIDs make the new UUID valid and invalidate the old UUID."""
+    from uuid import UUID
+
+    new_uuid = UUID("66666666-6666-6666-6666-666666666666")
+    metrics_payload = [
+        {
+            "id": 10,
+            "metric_name": "count",
+            "expression": "COUNT(*)",
+            "uuid": new_uuid,
+        }
+    ]
+    valid_command = _folders_command(
+        mocker,
+        {
+            "metrics": metrics_payload,
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [{"type": "metric", "uuid": str(new_uuid)}],
+                }
+            ],
+        },
+        preserve_existing_metrics=True,
+    )
+    valid_command.validate()
+
+    stale_command = _folders_command(
+        mocker,
+        {
+            "metrics": metrics_payload,
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {
+                            "type": "metric",
+                            "uuid": _TEST_FOLDER_UUIDS["metric1_uuid"],
+                        }
+                    ],
+                }
+            ],
+        },
+        preserve_existing_metrics=True,
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        stale_command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['metric1_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_preserve_existing_columns_replaces_uuid(
+    mocker: MockerFixture,
+) -> None:
+    """Replaced column UUIDs keep untouched column UUIDs but reject the old UUID."""
+    from uuid import UUID
+
+    new_uuid = UUID("77777777-7777-7777-7777-777777777777")
+    columns_payload = [{"id": 1, "column_name": "ds", "uuid": new_uuid}]
+    valid_command = _folders_command(
+        mocker,
+        {
+            "columns": columns_payload,
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": str(new_uuid)},
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col2_uuid"]},
+                    ],
+                }
+            ],
+        },
+        preserve_existing_columns=True,
+    )
+    valid_command.validate()
+
+    stale_command = _folders_command(
+        mocker,
+        {
+            "columns": columns_payload,
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col1_uuid"]}
+                    ],
+                }
+            ],
+        },
+        preserve_existing_columns=True,
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        stale_command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['col1_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )
+
+
+@with_feature_flags(DATASET_FOLDERS=True)
+def test_validate_folders_rejects_uuid_cleared_to_none(
+    mocker: MockerFixture,
+) -> None:
+    """An explicit uuid=None clears the stored UUID, so folders can't keep it."""
+    command = _folders_command(
+        mocker,
+        {
+            "columns": [
+                {"id": 1, "column_name": "ds", "uuid": None},
+                {"id": 2, "column_name": "amount"},
+            ],
+            "folders": [
+                {
+                    "uuid": _TEST_FOLDER_UUIDS["folder_uuid"],
+                    "type": "folder",
+                    "name": "F",
+                    "children": [
+                        {"type": "column", "uuid": _TEST_FOLDER_UUIDS["col1_uuid"]},
+                    ],
+                }
+            ],
+        },
+    )
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        command.validate()
+    assert f"Invalid UUID: {_TEST_FOLDER_UUIDS['col1_uuid']}" in str(
+        excinfo.value._exceptions[0]
+    )

@@ -136,6 +136,29 @@ class SqliteEngineSpec(BaseEngineSpec):
         return "datetime({col}, 'unixepoch')"
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # Floor-divide to whole seconds. Plain ``{col}/1000`` truncates
+        # toward zero, rounding pre-1970 timestamps up into the next
+        # bucket (ts=-1, i.e. 1969-12-31 23:59:59.999, became
+        # 1970-01-01). Truncate with CAST, then subtract one when the
+        # truncated quotient overshoots the value. ``%`` is avoided
+        # because SQLite casts its operands to INTEGER, which mis-floors
+        # REAL values such as -999.9. Whole-second integer arithmetic
+        # also keeps epoch_us exact near the epoch, where a fractional
+        # 'unixepoch' value is rounded to the nearest millisecond.
+        return (
+            "datetime(CAST(({col}) / 1000 AS INTEGER) - (({col}) "
+            "- CAST(({col}) / 1000 AS INTEGER) * 1000 < 0), 'unixepoch')"
+        )
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return (
+            "datetime(CAST(({col}) / 1000000 AS INTEGER) - (({col}) "
+            "- CAST(({col}) / 1000000 AS INTEGER) * 1000000 < 0), 'unixepoch')"
+        )
+
+    @classmethod
     def year_to_dttm(cls) -> str:
         # SQLite's date functions parse a 'YYYY-01-01' string just fine, but won't
         # accept a bare integer/real year (it's read as a Julian day number instead).
@@ -153,10 +176,13 @@ class SqliteEngineSpec(BaseEngineSpec):
     def get_temporal_column_shift_expr(
         cls,
         col: ColumnClause,
-        offset_hours: int,
+        offset_hours: float,
     ) -> TimestampExpression:
         """Shift a temporal expression with SQLite's datetime modifier syntax."""
-        modifier = f"{offset_hours:+d} hours"
+        if float(offset_hours).is_integer():
+            modifier = f"{int(offset_hours):+d} hours"
+        else:
+            modifier = f"{round(offset_hours * 3600):+d} seconds"
         return TimestampExpression(
             f"DATETIME({{col}}, '{modifier}')",
             col,

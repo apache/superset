@@ -25,6 +25,7 @@ import {
   getStandardizedControls,
   sections,
   sharedControls,
+  sortBySelectedMetrics,
 } from '@superset-ui/chart-controls';
 import {
   legendSection,
@@ -68,7 +69,12 @@ const config: ControlPanelConfig = {
         ],
         ['adhoc_filters'],
         ['row_limit'],
-        ['orderby'],
+        [
+          {
+            name: 'orderby',
+            override: sortBySelectedMetrics(['left_metric', 'right_metric']),
+          },
+        ],
         [
           {
             name: 'order_desc',

@@ -30,6 +30,8 @@ from unittest.mock import Mock, patch
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.client.client import CallToolResult
+from jsonschema import Draft202012Validator
+from pydantic import ValidationError
 
 from superset import security_manager
 from superset.mcp_service.app import mcp
@@ -41,6 +43,7 @@ from superset.mcp_service.dashboard.layout_placement import (
     find_next_row_position,
     find_tab_insert_target,
 )
+from superset.mcp_service.dashboard.schemas import GenerateDashboardRequest
 from superset.mcp_service.dashboard.tool.add_chart_to_existing_dashboard import (
     _add_chart_to_layout,
 )
@@ -50,6 +53,7 @@ from superset.mcp_service.dashboard.tool.generate_dashboard import (
 from superset.models.dashboard import Dashboard as _RealDashboard
 from superset.security.manager import SupersetSecurityManager
 from superset.utils import json
+from tests.fixtures.time_range_policy import patch_limits_flag
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
@@ -138,6 +142,14 @@ def mock_chart_access() -> Iterator[None]:
         yield
 
 
+@pytest.fixture(autouse=True)
+def stop_started_patches() -> Iterator[None]:
+    """Stop the patches the setup helper starts, so they don't leak into other
+    test files on the same worker."""
+    yield
+    patch.stopall()
+
+
 def _mock_chart(id: int = 1, slice_name: str = "Test Chart") -> Mock:
     """Create a mock chart object."""
     chart = Mock()
@@ -222,27 +234,16 @@ def _setup_generate_dashboard_mocks(
     mock_dashboard_cls.return_value = dashboard
     mock_find_by_id.return_value = dashboard
 
-    # `generate_dashboard` builds its re-fetch eager-load options with
-    # `subqueryload(Dashboard.slices).subqueryload(Slice.editors)` etc.
-    # against this same patched `Dashboard` class. SQLAlchemy 2.0 validates
-    # loader-path arguments eagerly and raises `ArgumentError` ("Wildcard
-    # token cannot be followed by another entity") when given a plain
-    # MagicMock attribute instead of a real `InstrumentedAttribute` --
-    # SQLAlchemy 1.4 didn't validate this eagerly, so the same mock chain
-    # silently worked before. Copy over the real class-level relationship
-    # attributes (captured at module import time, before `Dashboard` gets
-    # patched, since `from ... import Dashboard` done here would just
-    # return the mock itself) so `subqueryload`/`joinedload` construction
-    # sees genuine mapped attributes while `Dashboard(...)` instantiation
-    # (used to create new dashboards) still returns the mocked `dashboard`
-    # object.
+    # SQLAlchemy validates chained eager loads (Dashboard.slices → Slice.editors)
+    # against mapped attributes. Use the relationships captured before patching
+    # Dashboard so construction still returns the mock and loader options see the
+    # real mappings.
     mock_dashboard_cls.slices = _RealDashboard.slices
     mock_dashboard_cls.editors = _RealDashboard.editors
     mock_dashboard_cls.tags = _RealDashboard.tags
 
     # Prevent Subject DB queries during dashboard creation.
-    # The mock is started here and will be cleaned up by patch.stopall()
-    # or when the test process ends.
+    # Stopped after each test by ``stop_started_patches``.
     patch("superset.subjects.utils.get_user_subject", return_value=None).start()
 
 
@@ -668,6 +669,8 @@ class TestGenerateDashboard:
             assert "my-slug" in err
             assert "already in use" in err
             assert "different slug" in err or "Choose a different" in err
+            assert "dashboards_slug_key" not in err
+            assert "DETAIL" not in err
             assert result.structured_content["dashboard"] is None
             assert mock_db_session.rollback.call_count >= 1
 
@@ -721,6 +724,8 @@ class TestGenerateDashboard:
             assert err is not None
             assert "constraint" in err
             assert "slug" not in err.lower()
+            assert "dashboard_slices_slice_id_fkey" not in err
+            assert "INSERT INTO" not in err
 
     @patch("superset.models.dashboard.Dashboard")
     @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
@@ -753,6 +758,7 @@ class TestGenerateDashboard:
             # Verify dashboard was created with default published=False
             created = mock_dashboard_cls.return_value
             assert created.published is False
+            assert json.loads(created.json_metadata)["cross_filters_enabled"] is False
 
     @patch("superset.models.dashboard.Dashboard")
     @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
@@ -1139,6 +1145,36 @@ class TestGenerateDashboard:
             assert stored["GRID_ID"]["parents"] == ["ROOT_ID"]
             assert stored["CHART-1436"]["parents"] == ["GRID_ID"]
 
+    @pytest.mark.asyncio
+    async def test_generate_dashboard_cross_filter_schema(
+        self, mcp_server: FastMCP
+    ) -> None:
+        async with Client(mcp_server) as client:
+            tools = (await client.list_tools_mcp()).tools
+        schema = next(t.inputSchema for t in tools if t.name == "generate_dashboard")
+        fields = schema["properties"]["request"]["properties"]
+        assert "cross_filters_enabled" not in fields
+        variants = fields["json_metadata_overrides"]["anyOf"]
+        metadata = next(item for item in variants if item["type"] == "object")
+        assert metadata["properties"]["cross_filters_enabled"]["type"] == "boolean"
+        validator = Draft202012Validator(schema)
+        for overrides in (None, {}, {"other": [1]}, {"cross_filters_enabled": False}):
+            request = {"chart_ids": [1], "json_metadata_overrides": overrides}
+            validator.validate({"request": request})
+            assert (
+                GenerateDashboardRequest.model_validate(request).json_metadata_overrides
+                == overrides
+            )
+        for invalid in ("false", 1, None):
+            invalid_request = {
+                "chart_ids": [1],
+                "json_metadata_overrides": {"cross_filters_enabled": invalid},
+            }
+            assert not validator.is_valid({"request": invalid_request})
+            with pytest.raises(ValidationError, match="cross_filters_enabled"):
+                GenerateDashboardRequest.model_validate(invalid_request)
+
+    @pytest.mark.parametrize("enabled", [True, False])
     @patch("superset.models.dashboard.Dashboard")
     @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
     @patch("superset.db.session")
@@ -1149,6 +1185,7 @@ class TestGenerateDashboard:
         mock_find_by_id,
         mock_dashboard_cls,
         mcp_server,
+        enabled: bool,
     ) -> None:
         """``json_metadata_overrides`` is shallow-merged on top of the
         defaults: caller-supplied keys win, defaults for keys the caller
@@ -1167,7 +1204,7 @@ class TestGenerateDashboard:
 
         overrides = {
             "label_colors": {"Electronics": "#4C78A8"},
-            "cross_filters_enabled": True,
+            "cross_filters_enabled": enabled,
         }
         request = {
             "chart_ids": [1],
@@ -1183,12 +1220,71 @@ class TestGenerateDashboard:
             merged = json.loads(created.json_metadata)
             # Caller overrides land verbatim
             assert merged["label_colors"] == {"Electronics": "#4C78A8"}
-            assert merged["cross_filters_enabled"] is True
+            assert merged["cross_filters_enabled"] is enabled
             # Defaults for keys the caller did NOT supply must still be
             # present — this is what makes it a *shallow merge* rather
             # than a full replace.
             assert "timed_refresh_immune_slices" in merged
             assert "refresh_frequency" in merged
+
+    @patch("superset.models.dashboard.Dashboard")
+    @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
+    @patch("superset.db.session")
+    @pytest.mark.asyncio
+    async def test_generate_dashboard_refuses_looser_time_range_limits(
+        self,
+        mock_db_session,
+        mock_find_by_id,
+        mock_dashboard_cls,
+        mcp_server,
+        app_context,
+    ) -> None:
+        """Time range limits in ``json_metadata_overrides`` get the dashboard
+        create check: looser than the global ones, nothing is written."""
+        from flask import current_app
+
+        charts = [_mock_chart(id=1, slice_name="Sales")]
+        mock_dashboard = _mock_dashboard(id=71, title="Limited Dashboard")
+        _setup_generate_dashboard_mocks(
+            mock_db_session,
+            mock_find_by_id,
+            mock_dashboard_cls,
+            charts,
+            mock_dashboard,
+        )
+        rule = {"quantity": 12, "time_grain": "P1W"}
+        policy = {
+            "schema_version": 1,
+            "max_span": rule,
+            "max_look_back": None,
+            "max_look_forward": None,
+        }
+        request = {
+            "chart_ids": [1],
+            "dashboard_title": "Limited Dashboard",
+            "json_metadata_overrides": {
+                "time_range_limits": {
+                    **policy,
+                    "max_span": {"quantity": 13, "time_grain": "P1W"},
+                }
+            },
+        }
+        with (
+            patch_limits_flag(),
+            patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": policy}),
+        ):
+            async with Client(mcp_server) as client:
+                result = await client.call_tool(
+                    "generate_dashboard", {"request": request}
+                )
+
+        assert (
+            "Dashboard maximum span must be 12 weeks or less."
+            in (result.structured_content["error"])
+        )
+        assert result.structured_content["dashboard"] is None
+        mock_dashboard_cls.assert_not_called()
+        mock_db_session.add.assert_not_called()
 
     @patch("superset.models.dashboard.Dashboard")
     @patch("superset.daos.dashboard.DashboardDAO.find_by_id")

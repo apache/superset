@@ -17,10 +17,8 @@
  * under the License.
  */
 import { renderHook } from '@testing-library/react';
-import { Provider } from 'react-redux';
+import { createWrapper } from 'spec/helpers/testing-library';
 import createMockStore from 'redux-mock-store';
-import { createElement } from 'react';
-import type { ReactNode } from 'react';
 import type {
   DataMaskStateWithId,
   QueryObjectFilterClause,
@@ -33,11 +31,11 @@ import { useFilterDependencies, useTransitiveParentIds } from './state';
 
 const mockStore = createMockStore([]);
 
-const buildWrapper = (filters: FilterConfigMap) => {
-  const store = mockStore({ nativeFilters: { filters } });
-  return ({ children }: { children: ReactNode }) =>
-    createElement(Provider, { store }, children);
-};
+const buildWrapper = (filters: FilterConfigMap) =>
+  createWrapper({
+    useRedux: true,
+    store: mockStore({ nativeFilters: { filters } }),
+  });
 
 test('resolveTransitiveParentIds returns empty for a filter with no parents', () => {
   expect(
@@ -108,7 +106,7 @@ test('useTransitiveParentIds reads filter config from redux', () => {
 });
 
 test('useFilterDependencies merges extraFormData across the full chain', () => {
-  // Regression test for sc-102912: a chain A -> B -> C -> D where each level
+  // Regression test: a chain A -> B -> C -> D where each level
   // only lists its direct parent must still produce extra_form_data that
   // includes clauses from every ancestor, not just the closest parent.
   const wrapper = buildWrapper({

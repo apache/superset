@@ -31,7 +31,33 @@ export type BoxPlotQueryFormData = QueryFormData & {
   whiskerOptions?: BoxPlotFormDataWhiskerOptions;
   xTickLayout?: BoxPlotFormXTickLayout;
   yAxisSlider?: boolean;
+  distributionStyle?: BoxPlotDistributionStyle;
+  densityBandwidth?: number | string;
+  showInnerBox?: boolean;
+  ridgelineOverlap?: number;
 } & TitleFormData;
+
+export type BoxPlotDistributionStyle = 'box' | 'violin' | 'ridgeline';
+
+export type Stats = {
+  min: number | null;
+  q1: number | null;
+  median: number;
+  q3: number | null;
+  max: number | null;
+  mean: number | null;
+  count: number | null;
+  outliers: number[] | null;
+};
+
+export type ViolinItem = {
+  name: string;
+  color: string;
+  isFiltered: boolean;
+  density: DensityCurve;
+  peak: number;
+  stats: Stats;
+};
 
 export type BoxPlotFormDataWhiskerOptions =
   | 'Tukey'
@@ -51,7 +77,13 @@ export type BoxPlotFormXTickLayout =
 // @ts-expect-error
 export const DEFAULT_FORM_DATA: BoxPlotQueryFormData = {
   ...DEFAULT_TITLE_FORM_DATA,
+  distributionStyle: 'box',
+  densityBandwidth: 1,
+  showInnerBox: true,
+  ridgelineOverlap: 0.5,
 };
+
+export type DensityCurve = [number, number][];
 
 export interface EchartsBoxPlotChartProps extends BaseChartProps<BoxPlotQueryFormData> {
   formData: BoxPlotQueryFormData;

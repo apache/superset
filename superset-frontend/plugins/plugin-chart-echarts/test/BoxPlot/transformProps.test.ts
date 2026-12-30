@@ -18,157 +18,559 @@
  */
 import { ChartProps, SqlaFormData } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
-import { EchartsBoxPlotChartProps } from '../../src/BoxPlot/types';
+import type { CustomSeriesOption } from 'echarts';
+import {
+  DensityCurve,
+  EchartsBoxPlotChartProps,
+} from '../../src/BoxPlot/types';
 import transformProps from '../../src/BoxPlot/transformProps';
+import { allEventHandlers } from '../../src/utils/eventHandlers';
 
-describe('BoxPlot transformProps', () => {
-  const formData: SqlaFormData = {
-    datasource: '5__table',
-    granularity_sqla: 'ds',
-    time_grain_sqla: 'P1Y',
-    columns: [],
-    metrics: ['AVG(averageprice)'],
-    groupby: ['type', 'region'],
-    whiskerOptions: 'Tukey',
-    yAxisFormat: 'SMART_NUMBER',
-    viz_type: 'my_chart',
-    zoomable: true,
-  };
-  const chartProps = new ChartProps({
-    formData,
+interface QueryData {
+  type: string;
+  region: string;
+  'AVG(averageprice)__mean': number;
+  'AVG(averageprice)__median': number;
+  'AVG(averageprice)__max': number;
+  'AVG(averageprice)__min': number;
+  'AVG(averageprice)__q1': number;
+  'AVG(averageprice)__q3': number;
+  'AVG(averageprice)__count': number;
+  'AVG(averageprice)__outliers': number[];
+  'AVG(averageprice)__density': DensityCurve;
+}
+
+interface QuerySeriesData {
+  data: QueryData[];
+}
+
+const charlotteDensity: [number, number][] = [
+  [1.4775, 0],
+  [1.7, 0.45],
+  [1.9025, 1],
+  [2.2, 0.55],
+  [2.735, 0.1],
+];
+
+const hartfordDensity: [number, number][] = [
+  [1.862, 0],
+  [2.1285, 0.4],
+  [2.265, 0.35],
+  [2.595, 0.1],
+];
+
+const formData: SqlaFormData = {
+  datasource: '5__table',
+  granularity_sqla: 'ds',
+  time_grain_sqla: 'P1Y',
+  columns: [],
+  metrics: ['AVG(averageprice)'],
+  groupby: ['type', 'region'],
+  whiskerOptions: 'Tukey',
+  yAxisFormat: 'SMART_NUMBER',
+  viz_type: 'my_chart',
+  zoomable: true,
+};
+
+const buildChartPropsExt = (
+  formDataOverrides: Partial<SqlaFormData> = {},
+  queriesData?: QuerySeriesData[],
+  filterState?: { selectedValues: string[] },
+) =>
+  new ChartProps({
+    formData: { ...formData, ...formDataOverrides },
     width: 800,
     height: 600,
-    queriesData: [
-      {
-        data: [
-          {
-            type: 'organic',
-            region: 'Charlotte',
-            'AVG(averageprice)__mean': 1.9405512820512825,
-            'AVG(averageprice)__median': 1.9025,
-            'AVG(averageprice)__max': 2.505,
-            'AVG(averageprice)__min': 1.4775,
-            'AVG(averageprice)__q1': 1.73875,
-            'AVG(averageprice)__q3': 2.105,
-            'AVG(averageprice)__count': 39,
-            'AVG(averageprice)__outliers': [2.735],
-          },
-          {
-            type: 'organic',
-            region: 'Hartford Springfield',
-            'AVG(averageprice)__mean': 2.231141025641026,
-            'AVG(averageprice)__median': 2.265,
-            'AVG(averageprice)__max': 2.595,
-            'AVG(averageprice)__min': 1.862,
-            'AVG(averageprice)__q1': 2.1285,
-            'AVG(averageprice)__q3': 2.32625,
-            'AVG(averageprice)__count': 39,
-            'AVG(averageprice)__outliers': [],
-          },
-        ],
-      },
-    ],
+    queriesData,
+    filterState,
     theme: supersetTheme,
-  });
+  }) as unknown as EchartsBoxPlotChartProps;
 
-  const buildChartProps = (formDataOverrides: Partial<SqlaFormData> = {}) =>
-    new ChartProps({
-      formData: { ...formData, ...formDataOverrides },
+const seriesWithDensity = (chartProps: ChartProps) =>
+  (chartProps.queriesData[0].data as QueryData[]).map((row, i) => ({
+    ...row,
+    'AVG(averageprice)__density': i === 0 ? charlotteDensity : hartfordDensity,
+  }));
+
+const chartProps = new ChartProps({
+  formData,
+  width: 800,
+  height: 600,
+  queriesData: [
+    {
+      data: [
+        {
+          type: 'organic',
+          region: 'Charlotte',
+          'AVG(averageprice)__mean': 1.9405512820512825,
+          'AVG(averageprice)__median': 1.9025,
+          'AVG(averageprice)__max': 2.505,
+          'AVG(averageprice)__min': 1.4775,
+          'AVG(averageprice)__q1': 1.73875,
+          'AVG(averageprice)__q3': 2.105,
+          'AVG(averageprice)__count': 39,
+          'AVG(averageprice)__outliers': [2.735],
+        },
+        {
+          type: 'organic',
+          region: 'Hartford Springfield',
+          'AVG(averageprice)__mean': 2.231141025641026,
+          'AVG(averageprice)__median': 2.265,
+          'AVG(averageprice)__max': 2.595,
+          'AVG(averageprice)__min': 1.862,
+          'AVG(averageprice)__q1': 2.1285,
+          'AVG(averageprice)__q3': 2.32625,
+          'AVG(averageprice)__count': 39,
+          'AVG(averageprice)__outliers': [],
+        },
+      ],
+    },
+  ] as QuerySeriesData[],
+  theme: supersetTheme,
+});
+
+const buildChartProps = (formDataOverrides: Partial<SqlaFormData> = {}) =>
+  new ChartProps({
+    formData: { ...formData, ...formDataOverrides },
+    width: 800,
+    height: 600,
+    queriesData: chartProps.queriesData,
+    theme: supersetTheme,
+  }) as EchartsBoxPlotChartProps;
+
+test('BoxPlot transformProps should transform chart props for viz', () => {
+  expect(transformProps(chartProps as EchartsBoxPlotChartProps)).toEqual(
+    expect.objectContaining({
       width: 800,
       height: 600,
-      queriesData: chartProps.queriesData,
-      theme: supersetTheme,
-    }) as EchartsBoxPlotChartProps;
+      echartOptions: expect.objectContaining({
+        dataZoom: expect.arrayContaining([
+          {
+            moveOnMouseWheel: true,
+            type: 'inside',
+            zoomOnMouseWheel: false,
+          },
+        ]),
+        series: expect.arrayContaining([
+          expect.objectContaining({
+            name: 'boxplot',
+            data: expect.arrayContaining([
+              expect.objectContaining({
+                name: 'organic, Charlotte',
+                value: [
+                  1.4775,
+                  1.73875,
+                  1.9025,
+                  2.105,
+                  2.505,
+                  1.9405512820512825,
+                  39,
+                  [2.735],
+                ],
+              }),
+              expect.objectContaining({
+                name: 'organic, Hartford Springfield',
+                value: [
+                  1.862,
+                  2.1285,
+                  2.265,
+                  2.32625,
+                  2.595,
+                  2.231141025641026,
+                  39,
+                  [],
+                ],
+              }),
+            ]),
+          }),
+          expect.objectContaining({
+            name: 'outlier',
+            data: [['organic, Charlotte', 2.735]],
+          }),
+        ]),
+      }),
+    }),
+  );
+});
 
-  test('should transform chart props for viz', () => {
-    expect(transformProps(chartProps as EchartsBoxPlotChartProps)).toEqual(
+test('BoxPlot transformProps should add a vertical Y-axis slider to dataZoom when yAxisSlider is enabled', () => {
+  const { echartOptions } = transformProps(
+    buildChartProps({ yAxisSlider: true }),
+  );
+  expect((echartOptions as any).dataZoom).toEqual(
+    expect.arrayContaining([
       expect.objectContaining({
+        type: 'slider',
+        show: true,
+        yAxisIndex: [0],
+        filterMode: 'none',
+      }),
+    ]),
+  );
+});
+
+test('BoxPlot transformProps should not add a Y-axis slider when yAxisSlider is disabled', () => {
+  const { echartOptions } = transformProps(
+    buildChartProps({ yAxisSlider: false }),
+  );
+  expect((echartOptions as any).dataZoom).not.toContainEqual(
+    expect.objectContaining({ type: 'slider' }),
+  );
+});
+
+test('BoxPlot transformProps should combine zoomable and yAxisSlider dataZoom entries', () => {
+  const { echartOptions } = transformProps(
+    buildChartProps({ zoomable: true, yAxisSlider: true }),
+  );
+  expect((echartOptions as any).dataZoom).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ type: 'inside' }),
+      expect.objectContaining({ type: 'slider', yAxisIndex: [0] }),
+    ]),
+  );
+});
+
+test('BoxPlot transformProps box mode ignores __density', () => {
+  const withoutDensity = transformProps(
+    buildChartPropsExt(
+      { distributionStyle: 'box' },
+      chartProps.queriesData as QuerySeriesData[],
+    ),
+  );
+  const withUnusedDensity = transformProps(
+    buildChartPropsExt({ distributionStyle: 'box' }, [
+      { data: seriesWithDensity(chartProps) },
+    ]),
+  );
+  const withDensityEchartOptions = withUnusedDensity.echartOptions as any;
+  const withoutDensityEchartOptions = withoutDensity.echartOptions as any;
+  //assert that the relevant props will be the same
+  expect(withDensityEchartOptions.series.map((s: any) => s.data)).toEqual(
+    withoutDensityEchartOptions.series.map((s: any) => s.data),
+  );
+  expect(withDensityEchartOptions.series.map((s: any) => s.type)).toEqual(
+    withoutDensityEchartOptions.series.map((s: any) => s.type),
+  );
+  expect(withDensityEchartOptions.xAxis.data).toEqual(
+    withoutDensityEchartOptions.xAxis.data,
+  );
+  expect(withUnusedDensity.labelMap).toEqual(withoutDensity.labelMap);
+});
+
+test('BoxPlot transformProps missing distribution style defaults to box', () => {
+  const plotProps = transformProps(
+    buildChartPropsExt({}, [{ data: seriesWithDensity(chartProps) }]),
+  );
+
+  const { series } = plotProps.echartOptions as any;
+
+  expect(series[0].name).toBe('boxplot');
+  expect(series[0].type).toBe('boxplot');
+});
+
+test('violins use separate category slots when formatted labels repeat', () => {
+  const data = seriesWithDensity(chartProps).map(row => ({
+    ...row,
+    region: 'Charlotte',
+  }));
+  const { echartOptions } = transformProps(
+    buildChartPropsExt({ distributionStyle: 'violin' }, [{ data }]),
+  );
+  const [violin] = echartOptions.series as CustomSeriesOption[];
+
+  expect(echartOptions).toMatchObject({
+    xAxis: { data: ['organic, Charlotte', 'organic, Charlotte'] },
+  });
+  expect(violin.data).toEqual([
+    { name: 'organic, Charlotte', value: [0, 1.4775, 2.735] },
+    { name: 'organic, Charlotte', value: [1, 1.862, 2.595] },
+  ]);
+});
+
+const mockApi = {
+  value: jest.fn(() => 0),
+  size: jest.fn(() => [10, 10]),
+  coord: jest.fn(([, y]: [number, number]) => [100, y * 10]),
+};
+
+test('ViolinPlot transformProps should return a violin plot when distribution style is specified as violin', () => {
+  //create plot props with density metric in the query series and specifying the distribution style as violin
+  const plotProps = transformProps(
+    buildChartPropsExt({ distributionStyle: 'violin' }, [
+      { data: seriesWithDensity(chartProps) },
+    ]),
+  );
+
+  const { series } = plotProps.echartOptions as any;
+  expect(series[0].name).toBe('violin');
+  expect(series[0].type).toBe('custom');
+});
+
+test('ViolinPlot transformProps violin mode shows inner box only when showInnerBox is true', () => {
+  const distributionStyle = { distributionStyle: 'violin' } as const;
+  const withInnerBox = transformProps(
+    buildChartPropsExt({ ...distributionStyle, showInnerBox: true }, [
+      { data: seriesWithDensity(chartProps) },
+    ]),
+  );
+  const typesWithInnerBox = (withInnerBox.echartOptions as any).series.map(
+    (s: any) => s.type,
+  );
+  expect(typesWithInnerBox).toContain('boxplot');
+
+  const withoutInnerBox = transformProps(
+    buildChartPropsExt({ ...distributionStyle, showInnerBox: false }, [
+      { data: seriesWithDensity(chartProps) },
+    ]),
+  );
+  const typesWithoutInnerBox = (
+    withoutInnerBox.echartOptions as any
+  ).series.map((s: any) => s.type);
+  expect(typesWithoutInnerBox).not.toContain('boxplot');
+});
+
+test('ViolinPlot transformProps violin with empty density curve renders nothing', () => {
+  const plotProps = transformProps(
+    buildChartPropsExt({ distributionStyle: 'violin' }, [
+      {
+        data: seriesWithDensity(chartProps).map((row, i) =>
+          i === 0 ? { ...row, 'AVG(averageprice)__density': [] } : row,
+        ),
+      },
+    ]),
+  );
+  const { series } = plotProps.echartOptions as any;
+  const [seriesFirstIndex] = series;
+  const { renderItem } = seriesFirstIndex;
+
+  expect(renderItem({ dataIndex: 0 }, mockApi)).toBeNull();
+  expect(renderItem({ dataIndex: 1 }, mockApi)).not.toBeNull();
+});
+
+test('ViolinPlot transformProps single-point density renders a circle', () => {
+  const plotProps = transformProps(
+    buildChartPropsExt({ distributionStyle: 'violin' }, [
+      {
+        data: seriesWithDensity(chartProps).map((row, i) =>
+          i === 0
+            ? { ...row, 'AVG(averageprice)__density': [[1.4775, 0.2]] }
+            : row,
+        ),
+      },
+    ]),
+  );
+
+  const { series } = plotProps.echartOptions as any;
+  const [seriesFirstIndex] = series;
+  const { renderItem } = seriesFirstIndex;
+  expect(renderItem({ dataIndex: 0 }, mockApi)).toEqual(
+    expect.objectContaining({
+      type: 'circle',
+      shape: expect.objectContaining({
+        cx: 100,
+        cy: 14.775,
+        r: 4,
+      }),
+    }),
+  );
+});
+
+test('ViolinPlot transformProps violin series enables clipping for y-axis zoom', () => {
+  const plotProps = transformProps(
+    buildChartPropsExt(
+      { distributionStyle: 'violin', yAxisSlider: true, zoomable: true },
+      [{ data: seriesWithDensity(chartProps) }],
+    ),
+  );
+  const clipSettings = (plotProps.echartOptions as any).series.map(
+    (s: any) => s.clip,
+  );
+  expect(clipSettings).toContain(true);
+});
+
+test('ViolinPlot transformProps violin width stays bounded for different density magnitudes', () => {
+  const scales = [0.5, 1, 1.5, 2, 3, 4, 5];
+
+  scales.forEach(scale => {
+    const plotProps = transformProps(
+      buildChartPropsExt({ distributionStyle: 'violin' }, [
+        {
+          data: seriesWithDensity(chartProps).map(row => ({
+            ...row,
+            'AVG(averageprice)__density': charlotteDensity.map(
+              ([value, density]) =>
+                [value, density * scale] as [number, number],
+            ),
+          })),
+        },
+      ]),
+    );
+
+    const { series } = plotProps.echartOptions as any;
+    const [seriesFirstIndex] = series;
+    const { renderItem } = seriesFirstIndex;
+    const result = renderItem({ dataIndex: 0 }, mockApi);
+
+    expect(result.type).toBe('polygon');
+
+    const [bandwidth] = mockApi.size();
+    const maxWidthOfTheBand = 0.4;
+    const widthLimit = maxWidthOfTheBand * bandwidth;
+    const cx = 100;
+
+    const xValues = result.shape.points.map(([x]: number[]) => x);
+    expect(Math.min(...xValues)).toBeGreaterThanOrEqual(cx - widthLimit);
+    expect(Math.max(...xValues)).toBeLessThanOrEqual(cx + widthLimit);
+  });
+});
+
+const ridgelineOptions = (
+  overrides: Partial<SqlaFormData> = {},
+  density?: DensityCurve,
+) =>
+  transformProps(
+    buildChartPropsExt({ distributionStyle: 'ridgeline', ...overrides }, [
+      {
+        data: seriesWithDensity(chartProps).map((row, i) =>
+          i === 0 && density
+            ? { ...row, 'AVG(averageprice)__density': density }
+            : row,
+        ),
+      },
+    ]),
+  ).echartOptions as any;
+
+// value axis: 100px per unit; category axis: 50px rows centred on 25, 75, ...
+const ridgelineApi = (category: number) => ({
+  value: () => category,
+  coord: ([value, row]: number[]) => [value * 100, row * 50 + 25],
+  size: () => [100, 50],
+});
+
+test('ridgeline puts values on the x-axis and groups on the y-axis', () => {
+  const { legend, series, xAxis, yAxis } = ridgelineOptions({
+    ridgelineOverlap: 0,
+  });
+  expect(series.map((s: any) => s.name)).toEqual(['ridgeline']);
+  expect(legend.show).toBe(false);
+  expect(series[0].encode).toEqual({ x: [1, 2], y: 0 });
+  expect(xAxis.type).toBe('value');
+  expect(yAxis.type).toBe('category');
+  expect(yAxis.inverse).toBe(true);
+  expect(yAxis.data).toEqual([
+    'organic, Charlotte',
+    'organic, Hartford Springfield',
+  ]);
+});
+
+test('ridgeline curves sit on the row baseline and rise by the overlap', () => {
+  const peakY = (overlap: number) => {
+    const { series } = ridgelineOptions({ ridgelineOverlap: overlap });
+    const { points } = series[0].renderItem(
+      { dataIndex: 0 },
+      ridgelineApi(2),
+    ).shape;
+    // row 2 spans 100..150, so the baseline is at 150
+    expect(points[0][1]).toBe(150);
+    expect(points[points.length - 1][1]).toBe(150);
+    return Math.min(...points.map((point: number[]) => point[1]));
+  };
+  expect(peakY(0)).toBe(100);
+  expect(peakY(1)).toBe(50);
+});
+
+test('ridgeline adds blank rows so the first curve is not clipped', () => {
+  const { series, yAxis } = ridgelineOptions({ ridgelineOverlap: 1.5 });
+  expect(yAxis.data.slice(0, 2)).toEqual(['', '']);
+  expect(series[0].data[0].value[0]).toBe(2);
+});
+
+test('ridgeline handles empty and single-point densities', () => {
+  const draw = (density: DensityCurve) =>
+    ridgelineOptions({}, density).series[0].renderItem(
+      { dataIndex: 0 },
+      ridgelineApi(0),
+    );
+  expect(draw([])).toBeNull();
+  expect(draw([[1.5, 0]])).toEqual(expect.objectContaining({ type: 'circle' }));
+});
+
+test('ridgeline keeps partly visible curves when zooming and ignores the y-axis slider', () => {
+  const { dataZoom } = ridgelineOptions({ yAxisSlider: true });
+  expect(dataZoom).toEqual([
+    expect.objectContaining({ type: 'inside', filterMode: 'none' }),
+  ]);
+});
+
+test.each(['box', 'violin', 'ridgeline'])(
+  '%s with two metrics cross-filters and drills by the group',
+  distributionStyle => {
+    const setDataMask = jest.fn();
+    const onContextMenu = jest.fn();
+    const transformed = transformProps(
+      new ChartProps({
+        formData: {
+          ...formData,
+          distributionStyle,
+          groupby: ['region'],
+          metrics: ['sales', 'profit'],
+        },
         width: 800,
         height: 600,
-        echartOptions: expect.objectContaining({
-          dataZoom: expect.arrayContaining([
-            {
-              moveOnMouseWheel: true,
-              type: 'inside',
-              zoomOnMouseWheel: false,
-            },
-          ]),
-          series: expect.arrayContaining([
-            expect.objectContaining({
-              name: 'boxplot',
-              data: expect.arrayContaining([
-                expect.objectContaining({
-                  name: 'organic, Charlotte',
-                  value: [
-                    1.4775,
-                    1.73875,
-                    1.9025,
-                    2.105,
-                    2.505,
-                    1.9405512820512825,
-                    39,
-                    [2.735],
-                  ],
-                }),
-                expect.objectContaining({
-                  name: 'organic, Hartford Springfield',
-                  value: [
-                    1.862,
-                    2.1285,
-                    2.265,
-                    2.32625,
-                    2.595,
-                    2.231141025641026,
-                    39,
-                    [],
-                  ],
-                }),
-              ]),
-            }),
-            expect.objectContaining({
-              name: 'outlier',
-              data: [['organic, Charlotte', 2.735]],
-            }),
-          ]),
-        }),
+        queriesData: [{ data: [{ region: 'North' }, { region: 'South' }] }],
+        hooks: { setDataMask, onContextMenu },
+        emitCrossFilters: true,
+        theme: supersetTheme,
+      }) as unknown as EchartsBoxPlotChartProps,
+    );
+    const { click, contextmenu } = allEventHandlers(transformed) as any;
+    const [{ name }] = (transformed.echartOptions as any).series[0].data;
+    expect(name).toBe('North, sales');
+
+    click({ name });
+    expect(setDataMask).toHaveBeenCalledWith({
+      extraFormData: { filters: [{ col: 'region', op: 'IN', val: ['North'] }] },
+      filterState: { value: [['North']], selectedValues: ['North, sales'] },
+    });
+
+    contextmenu({
+      name,
+      event: { stop: jest.fn(), event: { clientX: 1, clientY: 2 } },
+    });
+    expect(onContextMenu).toHaveBeenCalledWith(
+      1,
+      2,
+      expect.objectContaining({
+        drillToDetail: [
+          expect.objectContaining({ col: 'region', op: '==', val: 'North' }),
+        ],
+        crossFilter: expect.objectContaining({ isCurrentValueSelected: false }),
       }),
     );
-  });
+  },
+);
 
-  test('should add a vertical Y-axis slider to dataZoom when yAxisSlider is enabled', () => {
-    const { echartOptions } = transformProps(
-      buildChartProps({ yAxisSlider: true }),
-    );
-    expect((echartOptions as any).dataZoom).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'slider',
-          show: true,
-          yAxisIndex: [0],
-          filterMode: 'none',
-        }),
-      ]),
-    );
+test('ridgeline draws every baseline and keeps a top y-axis title at the top', () => {
+  const { yAxis } = ridgelineOptions({
+    yAxisTitle: 'Region',
+    yAxisTitlePosition: 'Top',
   });
+  expect(yAxis.splitLine).toEqual({ show: true, interval: 0 });
+  expect(yAxis.nameLocation).toBe('start');
+});
 
-  test('should not add a Y-axis slider when yAxisSlider is disabled', () => {
-    const { echartOptions } = transformProps(
-      buildChartProps({ yAxisSlider: false }),
-    );
-    expect((echartOptions as any).dataZoom).not.toContainEqual(
-      expect.objectContaining({ type: 'slider' }),
-    );
-  });
+test('axis titles stay with their axes when switching to ridgeline', () => {
+  const titles = { xAxisTitle: 'Region', yAxisTitle: 'Price' };
+  const box = ridgelineOptions({ ...titles, distributionStyle: 'box' });
+  expect([box.xAxis.name, box.yAxis.name]).toEqual(['Region', 'Price']);
+  const ridgeline = ridgelineOptions(titles);
+  expect([ridgeline.xAxis.name, ridgeline.yAxis.name]).toEqual([
+    'Price',
+    'Region',
+  ]);
+});
 
-  test('should combine zoomable and yAxisSlider dataZoom entries', () => {
-    const { echartOptions } = transformProps(
-      buildChartProps({ zoomable: true, yAxisSlider: true }),
-    );
-    expect((echartOptions as any).dataZoom).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ type: 'inside' }),
-        expect.objectContaining({ type: 'slider', yAxisIndex: [0] }),
-      ]),
-    );
-  });
+test('ridgeline truncates long group names to a quarter of the chart', () => {
+  const { yAxis } = ridgelineOptions();
+  expect(yAxis.axisLabel).toEqual({ width: 200, overflow: 'truncate' });
 });

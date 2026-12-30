@@ -29,10 +29,15 @@ import {
   memo,
   RefObject,
 } from 'react';
-import type { ChartCustomization, JsonObject } from '@superset-ui/core';
+import type {
+  ChartCustomization,
+  JsonObject,
+  QueryFormData,
+} from '@superset-ui/core';
 import { DatasourceType, VizType } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
+import { Loading } from '@superset-ui/core/components';
 import { debounce } from 'lodash-es';
 import { bindActionCreators } from 'redux';
 import { shallowEqual, useDispatch, useSelector } from 'react-redux';
@@ -69,9 +74,12 @@ import MissingChart from '../../MissingChart';
 
 import {
   addDangerToast,
+  addInfoToast,
   addSuccessToast,
   addWarningToast,
+  removeToast,
 } from '../../../../components/MessageToasts/actions';
+import { isTreeQueryMode } from '@superset-ui/plugin-chart-ag-grid-table';
 import {
   setFocusedFilterField,
   toggleExpandSlice,
@@ -89,6 +97,8 @@ import getFormDataWithExtraFilters from '../../../util/charts/getFormDataWithExt
 import { useChartCustomizationFromRedux } from '../../nativeFilters/state';
 import { PLACEHOLDER_DATASOURCE } from '../../../constants';
 import { DashboardDatasetsContext } from '../../../contexts/DashboardDatasetsContext';
+import useChartTimeRangeHold from './useChartTimeRangeHold';
+import HeldChartPlaceholder from './HeldChartPlaceholder';
 
 interface ChartProps {
   id: number;
@@ -188,6 +198,8 @@ const Chart = (props: ChartProps) => {
           addSuccessToast,
           addDangerToast,
           addWarningToast,
+          addInfoToast,
+          removeToast,
           toggleExpandSlice,
           changeFilter,
           setFocusedFilterField,
@@ -300,9 +312,21 @@ const Chart = (props: ChartProps) => {
       },
     });
 
+  // a streamed export warns about the row limit only once its file is saved
+  const streamingLimitWarning = useRef<string>();
+  const addLimitWarning = useCallback(
+    (warning?: string) => {
+      if (warning) {
+        boundActionCreators.addWarningToast(warning, { duration: 15000 });
+      }
+    },
+    [boundActionCreators.addWarningToast],
+  );
+
   const handleDownloadComplete = useCallback(() => {
     boundActionCreators.addSuccessToast(t('CSV file downloaded successfully'));
-  }, [boundActionCreators]);
+    addLimitWarning(streamingLimitWarning.current);
+  }, [boundActionCreators, addLimitWarning]);
   // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/use-memo
   const resize = useCallback(
     debounce(() => {
@@ -601,9 +625,20 @@ const Chart = (props: ChartProps) => {
       ),
     [dataMaskOwnState, chartState, formData, sliceVizType],
   );
+  const hold = useChartTimeRangeHold({
+    chartId: props.id,
+    chart,
+    formData: formData as unknown as QueryFormData,
+    ownState,
+  });
 
   const exportTable = useCallback(
-    async (format: string, isFullCSV: boolean, isPivot = false) => {
+    async (
+      format: string,
+      isFullCSV: boolean,
+      isPivot: boolean,
+      customFilename?: string,
+    ) => {
       const logAction =
         format === 'csv'
           ? LOG_ACTIONS_EXPORT_CSV_DASHBOARD_CHART
@@ -643,14 +678,54 @@ const Chart = (props: ChartProps) => {
           | undefined;
       }
 
+      const isSemanticView =
+        datasource?.type === DatasourceType.SemanticView ||
+        (typeof (formData as JsonObject)?.datasource === 'string' &&
+          ((formData as JsonObject).datasource as string).endsWith(
+            `__${DatasourceType.SemanticView}`,
+          ));
+      // a CSV or Excel file stops at the chart's row limit without saying so
+      const fileKind =
+        (format === 'csv' && 'CSV') || (format === 'xlsx' && 'Excel');
+      let limitWarning: string | undefined;
+      const rowLimit = Number((exportFormData as JsonObject)?.row_limit);
+      // a Tree export has a row per child, so its parent count says nothing here
+      const isFlatTable =
+        isTableViz && !isTreeQueryMode(formData as JsonObject);
+      if (fileKind && isFlatTable && !isPivot && rowLimit) {
+        const counted = (queriesResponse?.[1] as JsonObject)?.data?.[0];
+        // only charts showing total rows know how many there are past the limit
+        const total: number | undefined = counted?.total_rowcount;
+        const loaded: number =
+          counted?.rowcount ??
+          (queriesResponse?.[0] as JsonObject)?.rowcount ??
+          0;
+        if (total === undefined ? loaded >= rowLimit : total > rowLimit) {
+          limitWarning =
+            total === undefined
+              ? t(
+                  '%s limit reached: it has the first %s rows, and there may be more. Narrow the filters to get the rest.',
+                  fileKind,
+                  rowLimit.toLocaleString(),
+                )
+              : t(
+                  '%s limit reached: it has the first %s of %s rows. Narrow the filters to get the rest.',
+                  fileKind,
+                  rowLimit.toLocaleString(),
+                  total.toLocaleString(),
+                );
+        }
+      }
+
       // Handle streaming CSV exports based on row threshold
       const shouldUseStreaming =
+        !isSemanticView &&
         format === 'csv' &&
         !isPivot &&
         actualRowCount !== undefined &&
         actualRowCount >= streamingThreshold;
-      let filename: string | undefined;
-      if (shouldUseStreaming) {
+      let filename = customFilename ? `${customFilename}.${format}` : undefined;
+      if (shouldUseStreaming && !filename) {
         const now = new Date();
         const date = now.toISOString().slice(0, 10);
         const time = now.toISOString().slice(11, 19).replace(/:/g, '');
@@ -680,6 +755,41 @@ const Chart = (props: ChartProps) => {
           }
         : baseOwnState;
 
+      // header filters narrow the file, but only a paginated count includes them
+      const { agGridFilterModel } = exportOwnState as JsonObject;
+      if (
+        !(formData as JsonObject).server_pagination &&
+        Object.keys(agGridFilterModel ?? {}).length
+      ) {
+        limitWarning = undefined;
+      }
+
+      // one spinner message at a time: fetching, then downloading
+      let progressId: string | undefined;
+      // stays false when the download reason dialog is canceled
+      let exportStarted = false;
+      const showProgress = (message: string) => {
+        if (progressId) boundActionCreators.removeToast(progressId);
+        progressId = boundActionCreators.addInfoToast(message, {
+          duration: 0,
+          loading: true,
+        }).payload.id;
+      };
+      if (fileKind && !shouldUseStreaming) {
+        showProgress(
+          actualRowCount && !isFullCSV
+            ? t(
+                'Fetching %s rows for the %s file…',
+                Math.min(
+                  actualRowCount,
+                  rowLimit || actualRowCount,
+                ).toLocaleString(),
+                fileKind,
+              )
+            : t('Fetching rows for the %s file…', fileKind),
+        );
+      }
+
       try {
         await exportChart({
           formData:
@@ -687,8 +797,16 @@ const Chart = (props: ChartProps) => {
           resultType,
           resultFormat: format,
           ownState: exportOwnState,
+          filename,
+          onDownloadStart: fileKind
+            ? () => {
+                exportStarted = true;
+                showProgress(t('Downloading the %s file…', fileKind));
+              }
+            : undefined,
           onStartStreamingExport: shouldUseStreaming
             ? (exportParams: JsonObject) => {
+                streamingLimitWarning.current = limitWarning;
                 setIsStreamingModalVisible(true);
                 startExport({
                   ...(exportParams as Record<string, unknown>),
@@ -698,6 +816,7 @@ const Chart = (props: ChartProps) => {
               }
             : null,
         });
+        if (exportStarted) addLimitWarning(limitWarning);
       } catch (error) {
         const exportError = error as Error & {
           status?: number;
@@ -720,12 +839,15 @@ const Chart = (props: ChartProps) => {
             );
           boundActionCreators.addDangerToast(errorMessage);
         }
+      } finally {
+        if (progressId) boundActionCreators.removeToast(progressId);
       }
     },
     [
       sliceSliceId,
       sliceVizType,
       isCached,
+      datasource?.type,
       formData,
       maxRows,
       dataMaskOwnState,
@@ -733,6 +855,9 @@ const Chart = (props: ChartProps) => {
       props.id,
       boundActionCreators.logEvent,
       boundActionCreators.addDangerToast,
+      addLimitWarning,
+      boundActionCreators.addInfoToast,
+      boundActionCreators.removeToast,
       queriesResponse,
       startExport,
       resetExport,
@@ -740,25 +865,40 @@ const Chart = (props: ChartProps) => {
     ],
   );
 
-  const exportCSV = useCallback(() => {
-    exportTable('csv', false);
-  }, [exportTable]);
+  const exportCSV = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('csv', false, false, filename);
+    },
+    [exportTable],
+  );
 
-  const exportFullCSV = useCallback(() => {
-    exportTable('csv', true);
-  }, [exportTable]);
+  const exportFullCSV = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('csv', true, false, filename);
+    },
+    [exportTable],
+  );
 
-  const exportPivotCSV = useCallback(() => {
-    exportTable('csv', false, true);
-  }, [exportTable]);
+  const exportPivotCSV = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('csv', false, true, filename);
+    },
+    [exportTable],
+  );
 
-  const exportXLSX = useCallback(() => {
-    exportTable('xlsx', false);
-  }, [exportTable]);
+  const exportXLSX = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('xlsx', false, false, filename);
+    },
+    [exportTable],
+  );
 
-  const exportFullXLSX = useCallback(() => {
-    exportTable('xlsx', true);
-  }, [exportTable]);
+  const exportFullXLSX = useCallback(
+    (_sliceId?: number, filename?: string) => {
+      exportTable('xlsx', true, false, filename);
+    },
+    [exportTable],
+  );
 
   const forceRefresh = useCallback(() => {
     boundActionCreators.logEvent(LOG_ACTIONS_FORCE_REFRESH_CHART, {
@@ -788,6 +928,11 @@ const Chart = (props: ChartProps) => {
     queriesResponse?.map(
       // eslint-disable-next-line camelcase
       (q: JsonObject) => q.cached_dttm as string,
+    ) || [];
+  const cacheTimeout: (number | null)[] =
+    queriesResponse?.map(
+      // eslint-disable-next-line camelcase
+      (q: JsonObject) => (q.cache_timeout as number | null | undefined) ?? null,
     ) || [];
 
   // Build slice header shape matching SliceHeaderControlsProps
@@ -823,6 +968,7 @@ const Chart = (props: ChartProps) => {
         isExpanded={isExpanded}
         isCached={isCached as boolean[]}
         cachedDttm={cachedDttm as string[]}
+        cacheTimeout={cacheTimeout}
         queriedDttm={queriedDttm as string | null | undefined}
         updatedDttm={chartUpdateEndTime ?? null}
         toggleExpandSlice={boundActionCreators.toggleExpandSlice}
@@ -895,7 +1041,11 @@ const Chart = (props: ChartProps) => {
 
       <ChartWrapper
         className={cx('dashboard-chart')}
-        aria-label={slice.description}
+        // `aria-label` is not allowed on a generic div, so name the wrapper
+        // only when there is a description, and give it a role that can be named.
+        {...(slice.description
+          ? { role: 'figure', 'aria-label': slice.description }
+          : {})}
       >
         {isLoading && !suppressLoadingSpinner && (
           <ChartOverlay
@@ -906,40 +1056,62 @@ const Chart = (props: ChartProps) => {
           />
         )}
 
-        <ChartContainer
-          width={width}
-          height={getChartHeight()}
-          addFilter={addFilter}
-          onFilterMenuOpen={handleFilterMenuOpen}
-          onFilterMenuClose={handleFilterMenuClose}
-          annotationData={chart.annotationData ?? undefined}
-          chartAlert={chart.chartAlert ?? undefined}
-          chartId={props.id}
-          chartStatus={chartStatus ?? undefined}
-          chartStackTrace={chart.chartStackTrace ?? undefined}
-          datasource={chartDatasource}
-          dashboardId={props.dashboardId}
-          initialValues={EMPTY_OBJECT}
-          formData={
-            formData as unknown as import('@superset-ui/core').QueryFormData
-          }
-          ownState={ownState}
-          queriesResponse={chart.queriesResponse ?? null}
-          latestQueryFormData={chart.latestQueryFormData}
-          timeout={timeout}
-          triggerQuery={chart.triggerQuery && !waitingForTemporalMetadata}
-          vizType={slice.viz_type}
-          setControlValue={props.setControlValue ?? NOOP}
-          datasetsStatus={
-            datasetsStatus as 'loading' | 'error' | 'complete' | undefined
-          }
-          isInView={props.isInView}
-          emitCrossFilters={emitCrossFilters}
-          hasCrossFilterTargets={hasCrossFilterTargets}
-          onChartStateChange={handleChartStateChange}
-          suppressLoadingSpinner={suppressLoadingSpinner}
-          filterState={dataMask[props.id]?.filterState}
-        />
+        {hold.heldView === 'loading' && hold.hasChartOnScreen && (
+          <ChartOverlay
+            data-test="chart-held"
+            style={{
+              width,
+              height: getChartHeight(),
+            }}
+          >
+            <Loading size="s" muted />
+          </ChartOverlay>
+        )}
+        {hold.showHeldPlaceholder ? (
+          <HeldChartPlaceholder
+            view={hold.heldView}
+            width={width}
+            height={getChartHeight()}
+          />
+        ) : (
+          <ChartContainer
+            width={width}
+            height={getChartHeight()}
+            addFilter={addFilter}
+            onFilterMenuOpen={handleFilterMenuOpen}
+            onFilterMenuClose={handleFilterMenuClose}
+            annotationData={chart.annotationData ?? undefined}
+            chartAlert={chart.chartAlert ?? undefined}
+            chartId={props.id}
+            chartStatus={chartStatus ?? undefined}
+            chartStackTrace={chart.chartStackTrace ?? undefined}
+            datasource={chartDatasource}
+            dashboardId={props.dashboardId}
+            initialValues={EMPTY_OBJECT}
+            formData={
+              formData as unknown as import('@superset-ui/core').QueryFormData
+            }
+            ownState={ownState}
+            queriesResponse={chart.queriesResponse ?? null}
+            latestQueryFormData={chart.latestQueryFormData}
+            timeout={timeout}
+            triggerQuery={
+              hold.releasedTriggerQuery && !waitingForTemporalMetadata
+            }
+            vizType={slice.viz_type}
+            sliceName={displayName || undefined}
+            setControlValue={props.setControlValue ?? NOOP}
+            datasetsStatus={
+              datasetsStatus as 'loading' | 'error' | 'complete' | undefined
+            }
+            isInView={props.isInView}
+            emitCrossFilters={emitCrossFilters}
+            hasCrossFilterTargets={hasCrossFilterTargets}
+            onChartStateChange={handleChartStateChange}
+            suppressLoadingSpinner={suppressLoadingSpinner}
+            filterState={dataMask[props.id]?.filterState}
+          />
+        )}
       </ChartWrapper>
 
       {!isLoading && showChartTimestamps && queriedDttm != null && (
@@ -950,6 +1122,7 @@ const Chart = (props: ChartProps) => {
         visible={isStreamingModalVisible}
         onCancel={() => {
           cancelExport();
+          streamingLimitWarning.current = undefined;
           setIsStreamingModalVisible(false);
           resetExport();
         }}

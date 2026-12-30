@@ -18,6 +18,7 @@
 import builtins
 from datetime import datetime
 from decimal import Decimal
+from importlib import import_module
 from types import SimpleNamespace
 from typing import Any, Optional
 from unittest.mock import Mock, patch
@@ -74,7 +75,7 @@ from tests.unit_tests.fixtures.common import dttm  # noqa: F401
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("DATETIME", types.DateTime, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
-        ("TIME", types.Time, None, GenericDataType.TEMPORAL, True),
+        ("TIME", types.Time, None, GenericDataType.STRING, False),
         # Wire-protocol names
         ("VAR_STRING", types.VARCHAR, None, GenericDataType.STRING, False),
         ("NEWDECIMAL", DECIMAL, None, GenericDataType.NUMERIC, False),
@@ -169,10 +170,16 @@ def test_convert_dttm(
     [
         ("mysql://user:password@host/db1?local_infile=1", True),
         ("mysql+mysqlconnector://user:password@host/db1?allow_local_infile=1", True),
+        ("mysql+pymysql://user:password@host/db1?local_infile=1", True),
         ("mysql://user:password@host/db1?local_infile=0", True),
         ("mysql+mysqlconnector://user:password@host/db1?allow_local_infile=0", True),
+        ("mysql+pymysql://user:password@host/db1?local_infile=0", True),
         ("mysql://user:password@host/db1", False),
         ("mysql+mysqlconnector://user:password@host/db1", False),
+        ("mysql+pymysql://user:password@host/db1", False),
+        ("mysql+mariadbconnector://user:password@host/db1?local_infile=1", True),
+        ("mysql+mariadbconnector://user:password@host/db1?local_infile=0", True),
+        ("mysql+mariadbconnector://user:password@host/db1", False),
     ],
 )
 def test_validate_database_uri(sqlalchemy_uri: str, error: bool) -> None:
@@ -194,6 +201,16 @@ def test_validate_database_uri(sqlalchemy_uri: str, error: bool) -> None:
             "mysql+mysqlconnector://user:password@host/db1",
             {"allow_local_infile": 1},
             {"allow_local_infile": 0},
+        ),
+        (
+            "mysql+pymysql://user:password@host/db1",
+            {"local_infile": 1},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+pymysql://user:password@host/db1",
+            {"param1": "some_value"},
+            {"local_infile": 0, "param1": "some_value"},
         ),
         ("mysql://user:password@host/db1", {"local_infile": -1}, {"local_infile": 0}),
         (
@@ -227,6 +244,31 @@ def test_validate_database_uri(sqlalchemy_uri: str, error: bool) -> None:
             {"allow_local_infile": 1, "param1": "some_value"},
             {"allow_local_infile": 0, "param1": "some_value"},
         ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": 1},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": True},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": 0},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"param1": "some_value"},
+            {"local_infile": 0, "param1": "some_value"},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": 1, "param1": "some_value"},
+            {"local_infile": 0, "param1": "some_value"},
+        ),
     ],
 )
 def test_adjust_engine_params(
@@ -239,6 +281,30 @@ def test_adjust_engine_params(
         url, connect_args
     )
     assert returned_connect_args == returns
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_uri",
+    [
+        "mysql+mariadbconnector://user:password@host/db1",
+        "mariadb+mariadbconnector://user:password@host/db1",
+    ],
+)
+def test_mariadbconnector_enforced_connect_args(sqlalchemy_uri: str) -> None:
+    """
+    The MariaDB spec applies the same connect args for the mariadbconnector driver.
+    """
+    from superset.db_engine_specs.mariadb import MariaDBEngineSpec
+
+    url = make_url(sqlalchemy_uri)
+    with pytest.raises(ValueError):  # noqa: PT011
+        MariaDBEngineSpec.validate_database_uri(
+            url.update_query_dict({"local_infile": "1"})
+        )
+    MariaDBEngineSpec.validate_database_uri(url)
+
+    _, connect_args = MariaDBEngineSpec.adjust_engine_params(url, {"local_infile": 1})
+    assert connect_args == {"local_infile": 0}
 
 
 @patch("sqlalchemy.engine.Engine.connect")
@@ -1251,3 +1317,93 @@ def test_ssl_request_unsupported_driver_fails_closed(driver: str) -> None:
         MySQLEngineSpec.adjust_engine_params(
             make_url(f"{driver}://localhost/db?ssl=1"), {}
         )
+
+
+def test_epoch_ms_to_dttm_handles_values_before_the_epoch() -> None:
+    """
+    ``FROM_UNIXTIME`` returns NULL for negative values (and MariaDB for 0), so
+    millisecond epochs up to the epoch are added to ``FROM_UNIXTIME(1)`` (less
+    one second) as a microsecond interval, so both branches follow the session
+    time zone. The value is cast to DECIMAL first so a BIGINT UNSIGNED 0 can't
+    go negative and a very negative BIGINT can't overflow.
+    """
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    assert MySQLEngineSpec.epoch_ms_to_dttm() == (
+        "CASE WHEN ({col}) <= 0 "
+        "THEN TIMESTAMPADD(MICROSECOND, CAST(({col}) AS DECIMAL(65, 3)) * 1000, "
+        "FROM_UNIXTIME(1) - INTERVAL 1 SECOND) "
+        "ELSE FROM_UNIXTIME(({col}) / 1000) END"
+    )
+
+
+@pytest.mark.parametrize(
+    "pdf,expected",
+    [
+        ("epoch_s", "DATE(from_unixtime(ts))"),
+        (
+            "epoch_ms",
+            "DATE(CASE WHEN (ts) <= 0 "
+            "THEN TIMESTAMPADD(MICROSECOND, CAST((ts) AS DECIMAL(65, 3)) * 1000, "
+            "FROM_UNIXTIME(1) - INTERVAL 1 SECOND) "
+            "ELSE FROM_UNIXTIME((ts) / 1000) END)",
+        ),
+        # The default microsecond template routes through epoch_ms_to_dttm.
+        (
+            "epoch_us",
+            "DATE(CASE WHEN (((ts)/1000)) <= 0 "
+            "THEN TIMESTAMPADD(MICROSECOND, "
+            "CAST((((ts)/1000)) AS DECIMAL(65, 3)) * 1000, "
+            "FROM_UNIXTIME(1) - INTERVAL 1 SECOND) "
+            "ELSE FROM_UNIXTIME((((ts)/1000)) / 1000) END)",
+        ),
+    ],
+)
+def test_get_timestamp_expr_epoch(pdf: str, expected: str) -> None:
+    """Epoch columns go through the epoch template before the time grain."""
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    expr = MySQLEngineSpec.get_timestamp_expr(column("ts"), pdf, TimeGrain.DAY)
+    assert str(expr.compile()) == expected
+
+
+@pytest.mark.parametrize(
+    "spec_path",
+    [
+        "superset.db_engine_specs.doris.DorisEngineSpec",
+        "superset.db_engine_specs.starrocks.StarRocksEngineSpec",
+        "superset.db_engine_specs.oceanbase.OceanBaseEngineSpec",
+    ],
+)
+def test_mysql_compatible_engines_keep_the_generic_epoch_ms_template(
+    spec_path: str,
+) -> None:
+    """
+    The MySQL millisecond template is checked against MySQL and MariaDB only;
+    other MySQL-compatible engines keep the generic one.
+    """
+    from importlib import import_module
+
+    module_name, class_name = spec_path.rsplit(".", 1)
+    spec = getattr(import_module(module_name), class_name)
+    assert spec.epoch_ms_to_dttm() == "from_unixtime((({col})/1000))"
+    assert spec.epoch_us_to_dttm() == "from_unixtime((((({col})/1000))/1000))"
+
+
+@pytest.mark.parametrize(
+    "module,spec_name,expected",
+    [
+        ("mysql", "MySQLEngineSpec", 0),
+        ("mariadb", "MariaDBEngineSpec", 0),
+        ("oceanbase", "OceanBaseEngineSpec", 1),
+        ("starrocks", "StarRocksEngineSpec", 1),
+        ("doris", "DorisEngineSpec", 1),
+    ],
+)
+def test_get_column_description_limit_size(
+    module: str, spec_name: str, expected: int
+) -> None:
+    """Engines that only share the MySQL protocol don't inherit the zero-row probe."""
+    spec = getattr(import_module(f"superset.db_engine_specs.{module}"), spec_name)
+
+    assert spec.get_column_description_limit_size() == expected

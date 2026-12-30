@@ -262,6 +262,7 @@ class ElasticSearchEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-metho
         TimeGrain.DAY: "{func}('day', {col})",
         TimeGrain.WEEK: "{func}('week', {col})",
         TimeGrain.MONTH: "{func}('month', {col})",
+        TimeGrain.QUARTER: "{func}('quarter', {col})",
         TimeGrain.YEAR: "{func}('year', {col})",
     }
 

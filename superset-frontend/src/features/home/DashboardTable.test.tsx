@@ -34,7 +34,6 @@ import * as hooks from 'src/views/CRUD/hooks';
 import handleResourceExport from 'src/utils/export';
 import DashboardTable from './DashboardTable';
 
-// Mock the export module
 jest.mock('src/utils/export', () => ({
   __esModule: true,
   default: jest.fn(),
@@ -58,7 +57,6 @@ jest.mock('src/views/CRUD/utils', () => ({
     }),
 }));
 
-// Mock the CRUD hooks
 jest.mock('src/views/CRUD/hooks', () => ({
   ...jest.requireActual('src/views/CRUD/hooks'),
   useListViewResource: jest.fn().mockReturnValue({
@@ -102,6 +100,11 @@ const mockUser = {
   firstName: 'Test',
   lastName: 'User',
 };
+
+const userWithPermissions = (permissions: [string, string][]) => ({
+  ...mockUser,
+  roles: { TestRole: permissions },
+});
 
 const defaultProps = {
   user: mockUser,
@@ -245,7 +248,10 @@ test('handles create dashboard button click', async () => {
 
   render(
     <Router history={history}>
-      <DashboardTable {...defaultProps} />
+      <DashboardTable
+        {...defaultProps}
+        user={userWithPermissions([['can_write', 'Dashboard']])}
+      />
     </Router>,
     { store },
   );
@@ -322,9 +328,9 @@ test('handles bulk dashboard export with correct ID and shows spinner', async ()
     { store },
   );
 
-  const moreOptionsButton = screen.getAllByRole('img', {
+  const [moreOptionsButton] = screen.getAllByRole('img', {
     name: 'more',
-  })[0];
+  });
   await userEvent.click(moreOptionsButton);
 
   // Wait for dropdown menu to appear
@@ -357,9 +363,11 @@ test('handles bulk dashboard export with correct ID and shows spinner', async ()
 });
 
 test('handles dashboard deletion confirmation', async () => {
+  const onActivityRefresh = jest.fn();
   const props = {
     ...defaultProps,
     mine: mockDashboards,
+    onActivityRefresh,
   };
 
   const refreshDataMock = jest.fn();
@@ -378,6 +386,20 @@ test('handles dashboard deletion confirmation', async () => {
     toggleBulkSelect: jest.fn(),
   }));
 
+  // Defer the delete so the test can observe the state before it resolves.
+  let resolveDelete: () => void = () => {};
+  const mockHandleDashboardDelete =
+    require('src/views/CRUD/utils').handleDashboardDelete;
+  mockHandleDashboardDelete.mockImplementationOnce(
+    (_dashboard: unknown, refreshData: () => void) =>
+      new Promise<void>(resolve => {
+        resolveDelete = () => {
+          refreshData();
+          resolve();
+        };
+      }),
+  );
+
   render(
     <Router history={history}>
       <DashboardTable {...props} />
@@ -385,7 +407,7 @@ test('handles dashboard deletion confirmation', async () => {
     { store },
   );
 
-  const moreOptionsButton = screen.getAllByLabelText('more')[0];
+  const [moreOptionsButton] = screen.getAllByLabelText('more');
   await userEvent.click(moreOptionsButton);
 
   await waitFor(() => {
@@ -395,7 +417,6 @@ test('handles dashboard deletion confirmation', async () => {
   const deleteOption = screen.getByText('Delete');
   await userEvent.click(deleteOption);
 
-  // Verify Delete button is initially disabled
   const confirmDeleteButton = screen.getByTestId('modal-confirm-button');
   expect(confirmDeleteButton).toBeDisabled();
 
@@ -403,13 +424,21 @@ test('handles dashboard deletion confirmation', async () => {
   const deleteInput = screen.getByTestId('delete-modal-input');
   await userEvent.type(deleteInput, 'DELETE');
 
-  // Verify Delete button becomes enabled
   await waitFor(() => {
     expect(confirmDeleteButton).toBeEnabled();
   });
 
   // Click the now-enabled Delete button
   await userEvent.click(confirmDeleteButton);
+
+  await waitFor(() => {
+    expect(mockHandleDashboardDelete).toHaveBeenCalled();
+  });
+  // The delete has not succeeded yet, so nothing may refresh.
+  expect(refreshDataMock).not.toHaveBeenCalled();
+  expect(onActivityRefresh).not.toHaveBeenCalled();
+
+  resolveDelete();
 
   await waitFor(
     () => {
@@ -419,6 +448,7 @@ test('handles dashboard deletion confirmation', async () => {
   );
 
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(onActivityRefresh).toHaveBeenCalledTimes(1);
 });
 
 test('passes correct parameters to handleDashboardDelete for Other tab', async () => {
@@ -444,10 +474,12 @@ test('passes correct parameters to handleDashboardDelete for Other tab', async (
     toggleBulkSelect: jest.fn(),
   }));
 
+  const onActivityRefresh = jest.fn();
   const props = {
     ...defaultProps,
     otherTabData: mockDashboards,
     otherTabTitle: 'All',
+    onActivityRefresh,
   };
 
   render(
@@ -513,9 +545,11 @@ test('passes correct parameters to handleDashboardDelete for Other tab', async (
     expect.any(Function),
   );
 
-  const lastCall = mockHandleDashboardDelete.mock.calls[0];
-  const getDataParam = lastCall[6];
+  const [lastCall] = mockHandleDashboardDelete.mock.calls;
+  const [, , , , , , getDataParam] = lastCall;
 
+  // The default mock also invokes refreshData; isolate the getData path.
+  onActivityRefresh.mockClear();
   getDataParam('Other');
   expect(fetchDataMock).toHaveBeenCalledWith({
     filters: [],
@@ -523,6 +557,7 @@ test('passes correct parameters to handleDashboardDelete for Other tab', async (
     pageSize: 5,
     sortBy: [{ desc: true, id: 'changed_on_delta_humanized' }],
   });
+  expect(onActivityRefresh).toHaveBeenCalledTimes(1);
 });
 
 test('with soft delete on, the card delete flow shows the archive dialog', async () => {
@@ -633,7 +668,62 @@ test('notifies the Home activity feed through both delete refresh paths', async 
   });
 
   // The Other tab refreshes through the getData callback instead.
-  const getDataParam = mockHandleDashboardDelete.mock.calls[0][6];
+  const [[, , , , , , getDataParam]] = mockHandleDashboardDelete.mock.calls;
   getDataParam('Other');
   expect(onActivityRefresh).toHaveBeenCalledTimes(2);
+});
+
+const renderEmptyTableAs = (permissions: [string, string][]) => {
+  // Replaces the one-off loading state queued by beforeEach.
+  jest
+    .spyOn(hooks, 'useListViewResource')
+    .mockReset()
+    .mockReturnValue({
+      state: {
+        loading: false,
+        resourceCollection: [],
+        resourceCount: 0,
+        bulkSelectEnabled: false,
+        lastFetched: undefined,
+      },
+      setResourceCollection: jest.fn(),
+      hasPerm: jest.fn().mockReturnValue(true),
+      refreshData: jest.fn(),
+      fetchData: jest.fn(),
+      toggleBulkSelect: jest.fn(),
+    });
+  window.localStorage.clear();
+
+  render(
+    <Router history={history}>
+      <DashboardTable
+        {...defaultProps}
+        user={userWithPermissions(permissions)}
+      />
+    </Router>,
+    { store },
+  );
+};
+
+test('offers the create actions to a user who can write dashboards', () => {
+  renderEmptyTableAs([['can_write', 'Dashboard']]);
+
+  // One in the section header, one in the empty state.
+  expect(screen.getAllByRole('button', { name: /dashboard$/i })).toHaveLength(
+    2,
+  );
+  expect(screen.getByText('View All »')).toBeInTheDocument();
+});
+
+test('hides the create actions from a user who cannot write dashboards', () => {
+  renderEmptyTableAs([
+    ['can_read', 'Dashboard'],
+    ['can_write', 'Chart'],
+  ]);
+
+  expect(screen.getByText('Nothing here yet')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /dashboard$/i }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText('View All »')).toBeInTheDocument();
 });

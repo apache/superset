@@ -28,10 +28,9 @@ import threading
 import time
 import weakref
 from ast import literal_eval
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Iterator
 from contextlib import (
     AbstractContextManager,
-    closing,
     contextmanager,
     ExitStack,
     nullcontext,
@@ -45,9 +44,7 @@ from inspect import signature
 from time import monotonic
 from typing import (
     Any,
-    Callable,
     cast,
-    Iterator,
     NoReturn,
     Optional,
     TYPE_CHECKING,
@@ -81,7 +78,7 @@ from sqlalchemy import (
 from sqlalchemy.engine import Connection, Dialect, Engine, ExceptionContext
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
-from sqlalchemy.exc import NoSuchModuleError
+from sqlalchemy.exc import DBAPIError, NoSuchModuleError, SQLAlchemyError
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import (
     Mapper,
@@ -105,7 +102,8 @@ from superset.constants import (
 )
 from superset.databases.error_provenance import mark_database_engine_error
 from superset.databases.utils import make_url_safe
-from superset.db_engine_specs.base import MetricType, TimeGrain
+from superset.db_engine_specs.base import BaseEngineSpec, MetricType, TimeGrain
+from superset.db_engine_specs.exceptions import SupersetDBAPIError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetGenericDBErrorException
 from superset.extensions import (
@@ -117,7 +115,7 @@ from superset.extensions import (
 )
 from superset.models.helpers import AuditMixinNullable, ImportExportMixin, UUIDMixin
 from superset.result_set import SupersetResultSet
-from superset.sql.parse import SQLScript, Table
+from superset.sql.parse import process_jinja_sql, SQLScript, Table
 from superset.superset_typing import (
     DbapiDescription,
     OAuth2ClientConfig,
@@ -150,6 +148,10 @@ T = TypeVar("T")
 # different kwargs naturally falls through to a fresh engine.
 _ENGINE_CACHE: dict[tuple[int, str, str], Engine] = {}
 _ENGINE_CACHE_LOCK = threading.Lock()
+# Some connections rarely or never repeat a key: an SSH tunnel gets a new local
+# port each time, and some engine specs pass a new token or login object. The
+# limit is per database so that they only push out their own engines.
+_ENGINE_CACHE_MAX_PER_DATABASE = 100
 _DEFAULT_SCHEMA_CACHE_TIMEOUT = 3600
 # Wall-clock discovery times can be compared across workers. Renewals retain the
 # original time, including when discovery precedes the first cache-key lookup.
@@ -298,6 +300,16 @@ def _run_default_schema_cache_operation(
         try:
             with application.app_context():
                 flight.result = operation()
+        except Exception:  # pylint: disable=broad-except
+            # Backstop for unexpected worker failures (app context setup or
+            # teardown, bookkeeping bugs): cache I/O errors are caught and
+            # logged inside the operations themselves. A failure before the
+            # result is set leaves waiters with ``result is None``, so they
+            # fall back to the uncached path; logging here routes the
+            # traceback through the logger, not the thread excepthook.
+            logger.warning(
+                "Unexpected failure in the default schema cache worker", exc_info=True
+            )
         finally:
             finish()
 
@@ -543,24 +555,6 @@ class Theme(AuditMixinNullable, ImportExportMixin, Model):
     export_fields = ["theme_name", "json_data"]
 
 
-# Event listeners to clear the memoized bootstrap data cache when a theme is modified
-@sqla.event.listens_for(Theme, "after_insert")
-@sqla.event.listens_for(Theme, "after_update")
-@sqla.event.listens_for(Theme, "after_delete")
-def clear_bootstrap_cache(
-    _mapper: sqla.orm.Mapper,
-    _connection: sqla.engine.Connection,
-    _target: Theme,
-) -> None:
-    from superset.extensions import cache_manager
-    from superset.views.base import cached_common_bootstrap_data
-
-    try:
-        cache_manager.cache.delete_memoized(cached_common_bootstrap_data)
-    except Exception as ex:  # pylint: disable=broad-except
-        logger.warning("Failed to clear theme bootstrap cache: %s", ex)
-
-
 class ConfigurationMethod(StrEnum):
     SQLALCHEMY_FORM = "sqlalchemy_form"
     DYNAMIC_FORM = "dynamic_form"
@@ -620,6 +614,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         "allow_cvas",
         "allow_dml",
         "allow_file_upload",
+        "force_ctas_schema",
         "extra",
         "impersonate_user",
         "configuration_method",
@@ -649,6 +644,12 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     def function_names(self) -> list[str]:
         try:
             return self.db_engine_spec.get_function_names(self)
+        except (DBAPIError, SupersetDBAPIError) as ex:
+            # an unreachable database is an expected, transient condition
+            logger.warning(
+                "Unable to fetch database function names: %s",
+                str(ex),
+            )
         except Exception as ex:  # pylint: disable=broad-except
             # function_names property is used in bulk APIs and should not hard crash
             # more info in: https://github.com/apache/superset/issues/9678
@@ -1267,6 +1268,19 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
 
         self.update_params_from_encrypted_extra(engine_kwargs)
 
+        # Overrides of ``adjust_engine_params`` that skip ``super()`` (e.g. Doris)
+        # never apply the spec's enforced connection arguments, and
+        # ``encrypted_extra`` can replace ``connect_args`` wholesale, so re-apply
+        # them last. A non-dict ``connect_args`` (``null``, list of pairs) is
+        # coerced into a fresh dict.
+        if enforced_connect_args := self.db_engine_spec.get_enforced_connect_args(
+            sqlalchemy_url
+        ):
+            engine_kwargs["connect_args"] = {
+                **dict(engine_kwargs.get("connect_args") or {}),
+                **enforced_connect_args,
+            }
+
         if DB_CONNECTION_MUTATOR := app.config["DB_CONNECTION_MUTATOR"]:  # noqa: N806
             source = source or get_query_source_from_request()
 
@@ -1308,7 +1322,9 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                 repr(sorted(engine_kwargs.items())),
             )
             with _ENGINE_CACHE_LOCK:
-                if cached := _ENGINE_CACHE.get(cache_key):
+                if cached := _ENGINE_CACHE.pop(cache_key, None):
+                    # Reinsert at the end: the first keys are the least recently used.
+                    _ENGINE_CACHE[cache_key] = cached
                     return cached
         try:
             engine = create_engine(sqlalchemy_url, **engine_kwargs)
@@ -1345,6 +1361,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         if cache_key is not None:
             with _ENGINE_CACHE_LOCK:
                 _ENGINE_CACHE[cache_key] = engine
+                keys = [k for k in _ENGINE_CACHE if k[0] == cache_key[0]]
+                evicted = [
+                    _ENGINE_CACHE.pop(k) for k in keys[:-_ENGINE_CACHE_MAX_PER_DATABASE]
+                ]
+            _dispose_evicted_engines(evicted)
         return engine
 
     def _log_rejected_embedded_credential(self, engine: Engine) -> None:
@@ -1413,16 +1434,56 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         # SQLAlchemy 2 doesn't dispatch ``handle_error`` for a
                         # failed ``raw_connection()``, which is how chart data on
                         # a physical table connects, so log a rejected embedded
-                        # sign-in here too (sc-127710).
+                        # sign-in here too.
                         if engine in _EMBEDDED_FALLBACK_ENGINES:
                             _log_embedded_rejection(self.id, self.database_name, ex)
                         raise
-                    with closing(raw_connection) as conn:
-                        self.db_engine_spec.prepare_connection(conn.dbapi_connection)
-                        yield conn
+                    try:
+                        self.db_engine_spec.prepare_connection(
+                            raw_connection.dbapi_connection
+                        )
+                        yield raw_connection
+                    except BaseException:
+                        # The caller's error is the one worth reporting; a failure
+                        # while releasing the connection must not replace it.
+                        self._close_raw_connection(engine, raw_connection, False)
+                        raise
+                    else:
+                        self._close_raw_connection(engine, raw_connection, True)
 
         with self._open_with_oauth2_retry(open_connection) as conn:
             yield conn
+
+    @staticmethod
+    def _close_raw_connection(
+        engine: Engine, raw_connection: Connection, raise_on_error: bool
+    ) -> None:
+        """
+        Release a pooled connection, keeping driver errors typed.
+
+        Returning a connection to the pool rolls it back, which runs on the
+        database and can fail (for example, a database that has reached its
+        request limit rejects the rollback). The driver raises that error as is,
+        outside SQLAlchemy's error wrapping, so callers catching
+        ``SQLAlchemyError`` never see it. It is re-raised as a ``DBAPIError``, or
+        only logged when another error is already propagating.
+        """
+        try:
+            raw_connection.close()
+        except SQLAlchemyError:
+            if raise_on_error:
+                raise
+            logger.warning("Failed to release database connection", exc_info=True)
+        except Exception as ex:  # pylint: disable=broad-except
+            dbapi = getattr(engine.dialect, "dbapi", None)
+            base_error = getattr(dbapi, "Error", None)
+            if base_error is None or not isinstance(ex, base_error):
+                raise
+            logger.warning(
+                "Failed to release database connection: %s", ex, exc_info=True
+            )
+            if raise_on_error:
+                raise DBAPIError.instance(None, None, ex, base_error) from ex
 
     @contextmanager
     def _open_with_oauth2_retry(
@@ -1457,6 +1518,32 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         Return the default configured catalog for the database.
         """
         return self.db_engine_spec.get_default_catalog(self)
+
+    def folds_catalog_spellings(self) -> bool:
+        """
+        Whether this connection can know its default catalog under several
+        stored spellings: its engine folds them (see ``normalize_catalog``) and
+        it is limited to its default catalog. Checked before anything that would
+        resolve the default catalog, which can open a connection on some engines.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.db_engine_specs.base import BaseEngineSpec
+
+        return not self.allow_multi_catalog and (
+            self.db_engine_spec.normalize_catalog.__func__  # type: ignore[attr-defined]
+            is not BaseEngineSpec.normalize_catalog.__func__  # type: ignore[attr-defined]
+        )
+
+    def normalize_catalog(self, catalog: str | None) -> str | None:
+        """
+        Return the stored name of a catalog; see ``BaseEngineSpec.normalize_catalog``.
+
+        Only a connection limited to its default catalog folds: with multi-catalog
+        enabled another spelling may name a distinct, case-sensitive catalog.
+        """
+        if not catalog or self.allow_multi_catalog:
+            return catalog
+        return self.db_engine_spec.normalize_catalog(self, catalog)
 
     def get_default_schema(self, catalog: str | None) -> str | None:
         """
@@ -1534,7 +1621,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         return self.db_engine_spec.get_search_path(self, catalog, tables)
 
     def get_default_schema_for_query(
-        self, query: Query, template_params: Optional[dict[str, Any]] = None
+        self,
+        query: Query,
+        template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Return the default schema for a given query.
@@ -1548,10 +1639,35 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         can change the default schema on a per-query basis; in other DB engine specs the
         default schema is defined in the SQLAlchemy URI; and in others the default schema
         might be determined by the database itself (like `public` for Postgres).
+
+        Before resolving, the engine's ``raise_for_default_schema_change`` checks
+        the statements, so a query cannot rebind the schema the result describes.
+
+        Pass ``rendered=True`` when ``query.sql`` is already rendered: it is then
+        read as-is, never rendered again, so it describes the text that runs, and
+        ``template_params`` is not used.
         """  # noqa: E501
-        return self.db_engine_spec.get_default_schema_for_query(
-            self, query, template_params
-        )
+        engine_spec = self.db_engine_spec
+        if rendered:
+            template_params = None
+        if not self._allows_default_schema_change():
+            script = (
+                SQLScript(query.sql, engine=engine_spec.engine)
+                if rendered
+                else process_jinja_sql(query.sql, self, template_params).script
+            )
+            engine_spec.raise_for_default_schema_change(script)
+        return engine_spec.get_default_schema_for_query(self, query, template_params)
+
+    def _allows_default_schema_change(self) -> bool:
+        """
+        Whether the engine spec keeps the base ``raise_for_default_schema_change``,
+        which allows everything. Those engines skip the render and parse the
+        check would need.
+        """
+        return getattr(
+            self.db_engine_spec.raise_for_default_schema_change, "__func__", None
+        ) is getattr(BaseEngineSpec.raise_for_default_schema_change, "__func__", None)
 
     def resolve_query_default_schema(
         self,
@@ -1559,6 +1675,8 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         schema: str | None,
         catalog: str | None,
         template_params: Optional[dict[str, Any]] = None,
+        *,
+        rendered: bool = False,
     ) -> str | None:
         """
         Resolve the effective per-query default schema for a SQL string through
@@ -1574,10 +1692,13 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         so the schema-resolution behavior stays in sync across these
         security-sensitive paths.
 
-        :param sql: Original (pre-render) SQL the query will execute
+        :param sql: SQL the query will execute: its Jinja source, or the
+            rendered text when ``rendered`` is True
         :param schema: Explicit per-query schema, if any
         :param catalog: Resolved catalog
         :param template_params: Jinja template parameters, if any
+        :param rendered: Whether ``sql`` is already rendered, in which case it is
+            read as-is rather than rendered again
         :returns: The runtime-resolved default schema, or None
         """
         from superset.models.sql_lab import Query
@@ -1590,7 +1711,9 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             user_id=utils.get_user_id(),
         )
         set_committed_value(probe_query, "database", self)
-        return self.get_default_schema_for_query(probe_query, template_params)
+        return self.get_default_schema_for_query(
+            probe_query, template_params, rendered=rendered
+        )
 
     @staticmethod
     def post_process_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -1688,7 +1811,7 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         with self._timed_raw_connection(
             engine_suffix, catalog=catalog, schema=schema
         ) as conn:
-            cursor = conn.cursor()
+            cursor = self.db_engine_spec.get_chart_cursor(conn, self)
             rows = None
             description = None
 
@@ -1876,23 +1999,35 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
     ) -> str:
         """Cap SQL for callers that do not enforce a separate cursor row budget.
 
-        Preserve smaller fixed limits unless forced. For SQL Server, retain the
-        legacy replacement of non-fixed limits: safely wrapping arbitrary output
-        columns is impossible, and these callers cannot rely on SQLExecutor's
-        bounded cursor to enforce the cap.
+        Preserve smaller fixed limits unless forced. When a non-fixed limit
+        cannot be wrapped safely, replace it with the cap: these callers
+        cannot rely on SQLExecutor's bounded cursor to enforce it.
         """
         script = SQLScript(sql, self.db_engine_spec.engine)
         statement = script.statements[-1]
         limit_method = self.db_engine_spec.get_limit_method(self)
-        if force or (
-            self.db_engine_spec.engine == "mssql"
-            and statement.get_limit_value() is None
-        ):
+        if force:
             statement.set_limit_value(limit, limit_method)
         else:
             statement.cap_limit_value(limit, limit_method)
+            if statement.get_limit_value() is None:
+                statement.set_limit_value(limit, limit_method)
 
         return script.format()
+
+    def get_zero_row_probe_sql(self, sql: str) -> str:
+        """
+        Wrap SQL so that it describes its columns but returns no rows.
+
+        Databases name a column without an alias after its text. The query is
+        formatted before it is wrapped, so that a multi-line expression keeps the
+        indentation, and thus the name, that it has in `apply_limit_to_sql`.
+        """
+        script = SQLScript(sql, self.db_engine_spec.engine)
+        return (
+            f"SELECT * FROM (\n{script.format()}\n) "  # noqa: S608
+            "AS __superset_probe WHERE 1 = 0"
+        )
 
     def get_column_description_limit_size(self) -> int:
         return self.db_engine_spec.get_column_description_limit_size()
@@ -2164,6 +2299,11 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
             pk_constraint = inspector.get_pk_constraint(table.table, table.schema) or {}
 
             def _convert(value: Any) -> Any:
+                # base_json_conv only handles types json can't serialize natively
+                if value is None or isinstance(
+                    value, (str, int, float, bool, list, dict)
+                ):
+                    return value
                 try:
                     return json.base_json_conv(value)
                 except TypeError:
@@ -2561,27 +2701,32 @@ sqla.event.listen(Database, "after_delete", security_manager.database_after_dele
 _EVICTED_DATABASE_IDS_KEY = "superset_evicted_database_ids"
 
 
-def _retire_cached_engines(database_id: int) -> None:
-    """Drop the cached engines of a database and dispose those on a QueuePool.
+def _dispose_evicted_engines(engines: list[Engine]) -> None:
+    """Dispose the engines on a QueuePool after they were dropped from the cache.
 
     Engines on pools whose disposal also closes checked-out connections
     (``StaticPool``, ``SingletonThreadPool``) are not disposed, so that a query
     running at that moment is not broken: their connection is released when the
     engine is garbage collected. Connections of a ``QueuePool`` that are checked
     out stay on its previous pool and are not released deterministically.
-    Disposal runs after the cache lock is released, and a failure to dispose
-    never propagates.
+    Call this after releasing the cache lock. A failure to dispose never
+    propagates.
     """
-    with _ENGINE_CACHE_LOCK:
-        stale = [k for k in _ENGINE_CACHE if k[0] == database_id]
-        evicted = [_ENGINE_CACHE.pop(k) for k in stale]
-    for engine in evicted:
+    for engine in engines:
         if not isinstance(engine.pool, QueuePool):
             continue
         try:
             engine.dispose()
         except Exception:  # pylint: disable=broad-except
             logger.warning("Failed to dispose an evicted engine", exc_info=True)
+
+
+def _retire_cached_engines(database_id: int) -> None:
+    """Drop the cached engines of a database and dispose those on a QueuePool."""
+    with _ENGINE_CACHE_LOCK:
+        stale = [k for k in _ENGINE_CACHE if k[0] == database_id]
+        evicted = [_ENGINE_CACHE.pop(k) for k in stale]
+    _dispose_evicted_engines(evicted)
 
 
 def _evict_engine_cache(
@@ -2598,7 +2743,7 @@ def _evict_engine_cache(
     which closes the connections their pool holds idle. Some databases, such as
     DuckDB, allow only one configuration per database file per process, so an
     idle connection kept by an engine with the previous settings would block
-    opening the edited ones. See ``_retire_cached_engines`` for which engines
+    opening the edited ones. See ``_dispose_evicted_engines`` for which engines
     are disposed.
 
     This runs when the change is flushed, before it is known to commit. The id
@@ -2688,12 +2833,14 @@ class Log(Model):  # pylint: disable=too-few-public-methods
     """ORM object used to log Superset actions to the database"""
 
     __tablename__ = "logs"
+    __table_args__ = (sqla.Index("ix_logs_dttm_dashboard_id", "dttm", "dashboard_id"),)
 
     id = Column(Integer, primary_key=True)
     action = Column(String(512))
     user_id = Column(Integer, ForeignKey("ab_user.id"))
     dashboard_id = Column(Integer)
     slice_id = Column(Integer)
+    canvas_id = Column(Integer)
     json = Column(utils.MediumText())
     user = relationship(
         security_manager.user_model, backref="logs", foreign_keys=[user_id]
@@ -2710,6 +2857,14 @@ class FavStarClassName(StrEnum):
 
 class FavStar(UUIDMixin, Model):
     __tablename__ = "favstar"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "class_name",
+            "obj_id",
+            name="uq_favstar_user_id_class_name_obj_id",
+        ),
+    )
 
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("ab_user.id"))

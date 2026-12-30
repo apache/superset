@@ -18,13 +18,17 @@
 # pylint: disable=import-outside-toplevel
 import base64
 import gc
+import logging
 import sqlite3
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime
+from decimal import Decimal
+from itertools import count
 from pathlib import Path
 from threading import Barrier, Event, Thread
-from typing import Any, Callable, Iterator
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -51,6 +55,7 @@ from sqlalchemy.sql import Select
 
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.databases.error_provenance import mark_database_engine_error
+from superset.db_engine_specs.exceptions import SupersetDBAPIOperationalError
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
     LockAlreadyHeldException,
@@ -707,6 +712,158 @@ def test_get_sqla_engine_honors_adjusted_connect_args(mocker: MockerFixture) -> 
     assert kwargs["connect_args"].get("local_infile") == 0
 
 
+def test_get_sqla_engine_enforced_connect_args_outlast_encrypted_extra(
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``encrypted_extra`` is merged into ``engine_kwargs`` after
+    ``adjust_engine_params`` has applied the engine spec's enforced
+    ``connect_args``. The enforced values must stay authoritative, so an
+    ``encrypted_extra`` that also provides ``connect_args`` cannot replace them.
+    The merge is per-key, so an unrelated ``connect_args`` entry from
+    ``encrypted_extra`` is kept. Exercised via MySQL, which enforces
+    ``local_infile=0``.
+    """
+    from superset.models.core import Database
+
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri="mysql://u:p@h/db",
+        encrypted_extra=json.dumps(
+            {"connect_args": {"local_infile": 1, "ssl": {"ca": "/x"}}}
+        ),
+    )
+    database._get_sqla_engine(nullpool=False)
+
+    _, kwargs = create_engine_mock.call_args
+    assert kwargs["connect_args"].get("local_infile") == 0
+    assert kwargs["connect_args"].get("ssl") == {"ca": "/x"}
+
+
+def test_get_sqla_engine_enforced_connect_args_with_non_dict_encrypted_extra(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A non-dict ``connect_args`` in ``encrypted_extra`` (e.g. ``null``) must be
+    coerced to an empty mapping rather than raising a raw ``AttributeError``
+    while the enforced arguments are re-applied. Exercised via MySQL, which
+    enforces ``local_infile=0``.
+    """
+    from superset.models.core import Database
+
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri="mysql://u:p@h/db",
+        encrypted_extra=json.dumps({"connect_args": None}),
+    )
+    database._get_sqla_engine(nullpool=False)
+
+    _, kwargs = create_engine_mock.call_args
+    assert kwargs["connect_args"].get("local_infile") == 0
+
+
+@pytest.mark.parametrize(
+    "extra,encrypted_extra",
+    [
+        ("{}", None),
+        (json.dumps({"engine_params": {"connect_args": {"local_infile": 1}}}), None),
+        ("{}", json.dumps({"connect_args": {"local_infile": 1}})),
+    ],
+)
+def test_get_sqla_engine_doris_enforces_local_infile(
+    mocker: MockerFixture,
+    extra: str,
+    encrypted_extra: str | None,
+) -> None:
+    """
+    ``DorisEngineSpec.adjust_engine_params`` does not call ``super()``, so the
+    enforced ``connect_args`` it inherits from ``MySQLEngineSpec`` are applied
+    only by ``_get_sqla_engine``. pydoris' dialect subclasses
+    ``MySQLDialect_mysqldb`` (driver ``mysqldb``), so ``doris://`` connections
+    get ``local_infile=0`` whether ``connect_args`` are unset or set through
+    ``extra`` or ``encrypted_extra``.
+    """
+    from sqlalchemy.dialects import registry
+    from sqlalchemy.dialects.mysql.mysqldb import MySQLDialect_mysqldb
+
+    from superset.models.core import Database
+
+    class PyDorisDialect(MySQLDialect_mysqldb):
+        name = "pydoris"
+
+    mocker.patch.dict(registry.impls, {"doris": lambda: PyDorisDialect})
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri="doris://u:p@h/db",
+        extra=extra,
+        encrypted_extra=encrypted_extra,
+    )
+    database._get_sqla_engine(nullpool=False)
+
+    _, kwargs = create_engine_mock.call_args
+    assert kwargs["connect_args"].get("local_infile") == 0
+
+
+@pytest.mark.parametrize(
+    "extra,encrypted_extra",
+    [
+        ("{}", None),
+        (json.dumps({"engine_params": {"connect_args": {"local_infile": 1}}}), None),
+        ("{}", json.dumps({"connect_args": {"local_infile": 1}})),
+    ],
+)
+def test_get_sqla_engine_starrocks_enforces_local_infile(
+    mocker: MockerFixture,
+    extra: str,
+    encrypted_extra: str | None,
+) -> None:
+    """
+    ``StarRocksEngineSpec.adjust_engine_params`` does not call ``super()``, so
+    the enforced ``connect_args`` it inherits from ``MySQLEngineSpec`` are
+    applied only by ``_get_sqla_engine``. The StarRocks dialect subclasses
+    ``MySQLDialect_pymysql`` (driver ``pymysql``).
+    """
+    from sqlalchemy.dialects import registry
+    from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
+
+    from superset.models.core import Database
+
+    class StarRocksDialect(MySQLDialect_pymysql):
+        name = "starrocks"
+
+    mocker.patch.dict(registry.impls, {"starrocks": lambda: StarRocksDialect})
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri="starrocks://u:p@h/catalog.db",
+        extra=extra,
+        encrypted_extra=encrypted_extra,
+    )
+    database._get_sqla_engine(nullpool=False)
+
+    _, kwargs = create_engine_mock.call_args
+    assert kwargs["connect_args"].get("local_infile") == 0
+
+
 def test_get_sqla_engine_caches_engine_per_url(mocker: MockerFixture) -> None:
     """
     Regression for #27897: a single SQLAlchemy ``Engine`` should be created per
@@ -898,6 +1055,147 @@ def test_engine_cache_eviction_keeps_checked_out_connection_usable(
     finally:
         _ENGINE_CACHE.clear()
         engine.dispose()
+
+
+@pytest.fixture
+def small_engine_cache(mocker: MockerFixture) -> dict[tuple[int, str, str], Engine]:
+    """An empty engine cache that keeps at most three engines per database."""
+    mocker.patch("superset.models.core._ENGINE_CACHE_MAX_PER_DATABASE", 3)
+    return mocker.patch("superset.models.core._ENGINE_CACHE", {})
+
+
+def test_engine_cache_is_limited_with_ssh_tunnel(
+    mocker: MockerFixture,
+    small_engine_cache: dict[tuple[int, str, str], Engine],
+) -> None:
+    """
+    Every SSH tunnel listens on a new local port, which is part of the cache key,
+    so using the same connection again never finds the engine cached before.
+    """
+    from superset.databases.ssh_tunnel.models import SSHTunnel
+
+    ports = count(40000)
+
+    def open_tunnel(**_: Any) -> Any:
+        tunnel = mocker.MagicMock(
+            local_bind_address=("127.0.0.1",), local_bind_port=next(ports)
+        )
+        tunnel.__enter__.return_value = tunnel
+        return tunnel
+
+    mocker.patch("superset.extensions.ssh.sshtunnel.open_tunnel", open_tunnel)
+    database = Database(
+        id=1,
+        database_name="tunneled",
+        sqlalchemy_uri="postgresql://user:password@db.internal:5432/shop",
+        ssh_tunnel=SSHTunnel(
+            server_address="ssh.internal",
+            server_port=22,
+            username="user",
+            password="password",  # noqa: S106
+        ),
+    )
+
+    for _ in range(10):
+        with database.get_sqla_engine():
+            pass
+
+    assert [make_url(url).port for _, url, _ in small_engine_cache] == [
+        40007,
+        40008,
+        40009,
+    ]
+
+
+def test_engine_cache_is_limited_with_trino_login(
+    small_engine_cache: dict[tuple[int, str, str], Engine],
+) -> None:
+    """
+    The Trino login object is built on each call and its ``repr`` is its memory
+    address, so the cache key is new each time although the login is the same.
+    """
+    database = Database(
+        id=1,
+        database_name="trino",
+        sqlalchemy_uri="trino://trino.internal:443/hive",
+        encrypted_extra=json.dumps(
+            {"auth_method": "jwt", "auth_params": {"token": "same-token"}}
+        ),
+    )
+
+    for _ in range(10):
+        with database.get_sqla_engine():
+            pass
+
+    assert len(small_engine_cache) == 3
+
+
+def test_engine_cache_limit_keeps_engines_in_use(
+    small_engine_cache: dict[tuple[int, str, str], Engine],
+) -> None:
+    """
+    The limit drops the least recently used engines of the database that reached
+    it, and never an engine of another database.
+    """
+
+    def get_engine(database_id: int, name: str) -> Engine:
+        database = Database(
+            id=database_id,
+            database_name=f"db{database_id}",
+            sqlalchemy_uri=f"postgresql://user:password@db.internal/{name}",
+        )
+        with database.get_sqla_engine() as engine:
+            return engine
+
+    other = get_engine(2, "other")
+    used_often = get_engine(1, "used_often")
+    used_once = get_engine(1, "used_once")
+    for i in range(10):
+        get_engine(1, f"new_{i}")
+        assert get_engine(1, "used_often") is used_often
+
+    assert get_engine(2, "other") is other
+    assert get_engine(1, "used_once") is not used_once
+
+
+def test_engine_cache_limit_closes_idle_pooled_connections(
+    mocker: MockerFixture,
+    small_engine_cache: dict[tuple[int, str, str], Engine],
+    tmp_path: Path,
+) -> None:
+    """
+    An engine dropped by the limit closes the idle connections of its pool, and a
+    connection that is running a query at that moment stays usable.
+    """
+    mocker.patch.dict(
+        current_app.config,
+        {
+            "DB_CONNECTION_MUTATOR": lambda uri, params, *_: (
+                uri,
+                {**params, "poolclass": QueuePool},
+            )
+        },
+    )
+
+    def get_engine(name: str) -> Engine:
+        database = Database(
+            id=1, database_name="pooled", sqlalchemy_uri=f"sqlite:///{tmp_path}/{name}"
+        )
+        with database.get_sqla_engine() as engine:
+            return engine
+
+    idle = get_engine("idle.db")
+    with idle.connect():
+        pass
+    assert idle.pool.checkedin() == 1
+
+    with get_engine("busy.db").connect() as connection:
+        for i in range(3):
+            get_engine(f"new_{i}.db")
+
+        assert len(small_engine_cache) == 3
+        assert idle.pool.checkedin() == 0
+        assert connection.execute(select(1)).scalar() == 1
 
 
 @pytest.fixture
@@ -2529,6 +2827,59 @@ def test_apply_limit_to_sql_bounds_tsql_without_derived_tables(
     assert database.apply_limit_to_sql(sql, 2) == SQLScript(expected, "mssql").format()
 
 
+@pytest.mark.parametrize("force", [False, True])
+def test_apply_limit_to_sql_wrap_sql_hoists_cte(
+    force: bool, mocker: MockerFixture
+) -> None:
+    """Hoist CTEs out of WRAP_SQL derived tables so the wrapped SQL executes."""
+    db = Database(database_name="test_database", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(
+        db,
+        "get_db_engine_spec",
+        return_value=mocker.Mock(
+            engine="sqlite",
+            limit_method=LimitMethod.WRAP_SQL,
+            get_limit_method=mocker.Mock(return_value=LimitMethod.WRAP_SQL),
+        ),
+    )
+    sql = (
+        "WITH numbers AS (SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT 3) "
+        "SELECT n FROM numbers"
+    )
+    limited = db.apply_limit_to_sql(sql, 2, force=force)
+
+    assert limited.startswith("WITH numbers AS (")
+    with sqlite3.connect(":memory:") as connection:
+        assert connection.execute(limited).fetchall() == [(1,), (2,)]
+
+
+@pytest.mark.parametrize(
+    "fetch", ["FETCH FIRST 50 PERCENT ROWS ONLY", "FETCH FIRST 5 ROWS WITH TIES"]
+)
+@pytest.mark.parametrize("projection", ["a.*, b.*", "1 + 1, 1 + 1"])
+def test_apply_limit_to_sql_bounds_oracle_without_derived_tables(
+    fetch: str, projection: str, mocker: MockerFixture
+) -> None:
+    """Legacy SQL-only caps must work without relying on the executor cursor."""
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.sql.parse import SQLScript
+
+    database = Database(database_name="test_database", sqlalchemy_uri="sqlite://")
+    mocker.patch.object(database, "get_db_engine_spec", return_value=OracleEngineSpec)
+    # FETCH FIRST requires Oracle 12c+; older releases use the ROWNUM wrapper.
+    mocker.patch.object(OracleEngineSpec, "get_server_major_version", return_value=19)
+    sql = (
+        f"SELECT {projection} "  # noqa: S608
+        f"FROM a JOIN b ON a.id = b.id ORDER BY 1 {fetch}"
+    )
+    expected = (
+        f"SELECT {projection} "  # noqa: S608
+        "FROM a JOIN b ON a.id = b.id ORDER BY 1 FETCH FIRST 2 ROWS ONLY"
+    )
+
+    assert database.apply_limit_to_sql(sql, 2) == SQLScript(expected, "oracle").format()
+
+
 def test_database_execute_delegates_to_sql_executor(mocker: MockerFixture) -> None:
     """Test that Database.execute() delegates to SQLExecutor.execute()."""
     from unittest.mock import MagicMock
@@ -2650,47 +3001,6 @@ def test_resolve_query_default_schema_normalizes_blank_schema(
     probe = resolve_mock.call_args.args[0]
     assert probe.schema is None
     assert probe.catalog is None
-
-
-def test_clear_bootstrap_cache_logs_warning_on_failure(
-    mocker: MockerFixture,
-) -> None:
-    """
-    Test that clear_bootstrap_cache logs a warning when cache invalidation fails.
-
-    Exercises the ``except Exception`` branch in the event listener so that
-    Codecov registers it as covered.  The function must not re-raise the
-    exception — callers (SQLAlchemy event dispatch) should be unaffected.
-    """
-    from superset.models.core import clear_bootstrap_cache
-
-    # Patch cache_manager so delete_memoized raises
-    mock_cache = mocker.MagicMock()
-    mock_cache.delete_memoized.side_effect = RuntimeError("Redis unavailable")
-
-    mock_cache_manager = mocker.patch("superset.models.core.cache_manager")
-    mock_cache_manager.cache = mock_cache
-
-    # Patch cached_common_bootstrap_data so the local import inside
-    # clear_bootstrap_cache resolves to our mock.
-    mocker.patch(
-        "superset.views.base.cached_common_bootstrap_data",
-        new=mocker.MagicMock(__name__="cached_common_bootstrap_data"),
-    )
-
-    mock_logger = mocker.patch("superset.models.core.logger")
-
-    # Should not raise even though delete_memoized raises
-    clear_bootstrap_cache(
-        _mapper=mocker.MagicMock(),
-        _connection=mocker.MagicMock(),
-        _target=mocker.MagicMock(),
-    )
-
-    # Verify logger.warning was called with the correct message format
-    mock_logger.warning.assert_called_once()
-    call_args = mock_logger.warning.call_args
-    assert call_args[0][0] == "Failed to clear theme bootstrap cache: %s"
 
 
 def test_execute_sql_preserves_line_comments_single_statement(
@@ -3034,6 +3344,38 @@ def test_function_names_returns_empty_list_when_engine_spec_raises(
 
     assert database.function_names == []
     assert logger.error.called
+
+
+def test_function_names_warns_when_database_unreachable(
+    mocker: MockerFixture,
+) -> None:
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    spec = mocker.MagicMock()
+    spec.get_function_names.side_effect = sqlalchemy.exc.OperationalError(
+        "SELECT 1", {}, Exception("HTTP status 503")
+    )
+    database.get_db_engine_spec = mocker.MagicMock(return_value=spec)
+    logger = mocker.patch("superset.models.core.logger")
+
+    assert database.function_names == []
+    assert logger.warning.called
+    assert not logger.error.called
+
+
+def test_function_names_warns_on_superset_dbapi_operational_error(
+    mocker: MockerFixture,
+) -> None:
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    spec = mocker.MagicMock()
+    spec.get_function_names.side_effect = SupersetDBAPIOperationalError(
+        "failed to execute: Read timed out"
+    )
+    database.get_db_engine_spec = mocker.MagicMock(return_value=spec)
+    logger = mocker.patch("superset.models.core.logger")
+
+    assert database.function_names == []
+    assert logger.warning.called
+    assert not logger.error.called
 
 
 def _login_rejecting_database(mocker: MockerFixture, engine: Any) -> Database:
@@ -4625,8 +4967,8 @@ def test_a_rejected_fallback_credential_is_logged_on_the_raw_connection_path(
     mocker: MockerFixture, guest: bool
 ) -> None:
     """
-    Chart data on a physical table connects through ``get_raw_connection``
-    (sc-127710). SQLAlchemy 2 doesn't dispatch ``handle_error`` for a failed
+    Chart data on a physical table connects through ``get_raw_connection``.
+    SQLAlchemy 2 doesn't dispatch ``handle_error`` for a failed
     ``raw_connection()``, so that path must log the rejection itself, once.
     """
     mocker.patch("superset.models.core._ENGINE_CACHE", {})
@@ -4760,7 +5102,7 @@ def test_a_credential_kept_while_the_fallback_was_off_applies_when_it_returns(
     mocker: MockerFixture,
 ) -> None:
     """
-    sc-130270 / OEF-REG-07: turning the fallback off leaves a stored credential
+    Turning the fallback off leaves a stored credential
     inert, not deleted, so turning it back on restores it unchanged.
     """
     flags = {"EMBEDDED_CREDENTIAL_FALLBACK": False, "EMBEDDED_SUPERSET": True}
@@ -4794,7 +5136,7 @@ def test_a_blank_oauth2_client_does_not_open_the_embedded_gate(
     mocker: MockerFixture, blank: dict[str, str]
 ) -> None:
     """
-    sc-127897: an OAuth2 client block with a blank id or secret is no client. The
+    An OAuth2 client block with a blank id or secret is no client. The
     fallback credential must not apply, and the guest gets the "no OAuth2 client
     information" refusal rather than the one that points the administrator at a
     missing embedded credential.
@@ -4893,6 +5235,59 @@ def test_compile_sqla_query_offset_before_limit_for_trino(
     assert upper.rfind("OFFSET") < upper.rfind("LIMIT"), (
         f"OFFSET must precede LIMIT for Trino, got: {sql!r}"
     )
+
+
+class _DriverError(Exception):
+    """Stand-in for a DB-API driver's base ``Error``."""
+
+
+class OperationalError(_DriverError):
+    """Stand-in for a driver ``OperationalError``, such as pymssql's."""
+
+
+def _database_whose_connection_close_fails(mocker: MockerFixture) -> Database:
+    mock_engine = mocker.MagicMock()
+    mock_engine.dialect.dbapi.Error = _DriverError
+    mock_engine.raw_connection.return_value.close.side_effect = OperationalError(
+        "(10928, b'Resource ID : 1. The request limit for the database is 400 "
+        "and has been reached.')"
+    )
+    mocker.patch.object(Database, "_get_sqla_engine", return_value=mock_engine)
+    mocker.patch.object(Database, "db_engine_spec")
+    mocker.patch("superset.models.core.sqla.event.listen")
+    mocker.patch("superset.models.core.sqla.event.remove")
+    return Database(database_name="my_db", sqlalchemy_uri="mssql+pymssql://")
+
+
+def test_get_raw_connection_wraps_driver_error_on_release(
+    app_context: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A driver error raised while releasing the connection (the pool's rollback on
+    a database that has hit its request limit) is a ``SQLAlchemyError``, so
+    callers that handle database errors see it.
+    """
+    database = _database_whose_connection_close_fails(mocker)
+
+    with pytest.raises(sqlalchemy.exc.OperationalError, match="10928"):
+        with database.get_raw_connection():
+            pass
+
+
+def test_get_raw_connection_keeps_caller_error_when_release_fails(
+    app_context: None,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A failure to release the connection must not replace the error that made the
+    caller's block fail.
+    """
+    database = _database_whose_connection_close_fails(mocker)
+
+    with pytest.raises(ValueError, match="query failed"):
+        with database.get_raw_connection():
+            raise ValueError("query failed")
 
 
 @pytest.mark.parametrize("entry_point", ["schema", "access"])
@@ -5999,10 +6394,15 @@ def test_default_schema_cache_outage_does_not_flood_warning_log(
     messages = [
         record
         for record in caplog.records
-        if "the default schema cache" in record.message
+        if record.levelno == logging.DEBUG
+        and "the default schema cache" in record.message
     ]
     assert len(messages) == failed.call_count
-    assert all(record.levelname == "DEBUG" for record in messages)
+    assert not [
+        record
+        for record in caplog.records
+        if record.name == "superset.models.core" and record.levelno > logging.DEBUG
+    ]
 
 
 @pytest.mark.parametrize("key_count", [2, 3])
@@ -6155,6 +6555,38 @@ def test_default_schema_busy_publication_does_not_wait_or_start_io(
         finally:
             release.set()
         assert pending.result(timeout=1) is None
+
+
+def test_default_schema_worker_failure_is_logged_and_falls_back(
+    shared_default_schema_cache: Cache,
+    caplog: pytest.LogCaptureFixture,
+    wait_for_default_schema_cache_workers: Callable[[], None],
+) -> None:
+    """An unexpected worker failure is logged, and the caller falls back to None."""
+    from superset.models.core import (
+        _DEFAULT_SCHEMA_CACHE_FLIGHTS,
+        _run_default_schema_cache_operation,
+    )
+
+    def broken() -> str | None:
+        """Raise from the operation itself, which the backstop also catches."""
+        raise RuntimeError("worker exploded")
+
+    with caplog.at_level(logging.WARNING, logger="superset.models.core"):
+        assert _run_default_schema_cache_operation(broken, cache_key="boom") is None
+        wait_for_default_schema_cache_workers()
+
+    records = [
+        record
+        for record in caplog.records
+        if record.name == "superset.models.core"
+        and "default schema cache worker" in record.getMessage()
+    ]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    assert records[0].exc_info is not None
+    assert "worker exploded" in str(records[0].exc_info[1])
+    assert "boom" not in _DEFAULT_SCHEMA_CACHE_FLIGHTS
 
 
 def test_default_schema_joiner_uses_original_flight_deadline(
@@ -6396,3 +6828,74 @@ def test_default_schema_live_publication_replaces_retained_late_read(
     for _ in range(8):
         assert _read_default_schema(key) == "main"
     assert pending.expires_at == 60.25
+
+
+def test_get_pk_constraint_keeps_json_native_values(mocker: MockerFixture) -> None:
+    """
+    Reflected primary keys keep their column names, name and dialect options.
+    """
+    database = Database(
+        database_name="db",
+        sqlalchemy_uri="postgresql://user:password@host:5432/examples",
+    )
+    get_inspector = mocker.patch.object(database, "get_inspector")
+    with get_inspector() as inspector:
+        inspector.get_pk_constraint.return_value = {
+            "constrained_columns": ["id"],
+            "name": "users_pkey",
+            "comment": None,
+            "dialect_options": {"postgresql_include": []},
+            "odd": Decimal("1.5"),
+            "unserializable": object(),
+        }
+
+    assert database.get_pk_constraint(Table("users", "public")) == {
+        "constrained_columns": ["id"],
+        "name": "users_pkey",
+        "comment": None,
+        "dialect_options": {"postgresql_include": []},
+        "odd": 1.5,
+        "unserializable": None,
+    }
+
+
+def test_get_table_metadata_reports_reflected_primary_key(
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``get_table_metadata`` reports a reflected primary key under
+    ``column_names`` with ``type`` ``"pk"``, and lists it among the keys.
+    """
+    from superset.databases.utils import get_table_metadata
+
+    database = Database(
+        database_name="db",
+        sqlalchemy_uri="postgresql://user:password@host:5432/examples",
+    )
+    get_inspector = mocker.patch.object(database, "get_inspector")
+    with get_inspector() as inspector:
+        inspector.get_pk_constraint.return_value = {
+            "constrained_columns": ["id"],
+            "name": "users_pkey",
+        }
+    # The primary key is read for real, through the mocked inspector. The other
+    # lookups are mocked: they are not under test, and ``select_star`` would
+    # need a real engine to build its query.
+    mocker.patch.object(
+        database,
+        "get_columns",
+        return_value=[{"column_name": "id", "type": "INTEGER"}],
+    )
+    mocker.patch.object(database, "get_foreign_keys", return_value=[])
+    mocker.patch.object(database, "get_indexes", return_value=[])
+    mocker.patch.object(database, "get_table_comment", return_value=None)
+    mocker.patch.object(database, "select_star", return_value="SELECT 1")
+
+    metadata = get_table_metadata(database, Table("users", "public"))
+
+    # ``constrained_columns`` becomes ``column_names``, and the same key is
+    # listed in ``indexes`` and on the ``id`` column's ``keys``.
+    primary_key = {"column_names": ["id"], "name": "users_pkey", "type": "pk"}
+    assert metadata["primaryKey"] == primary_key
+    assert metadata["indexes"] == [primary_key]
+    assert metadata["columns"][0]["keys"] == [primary_key]

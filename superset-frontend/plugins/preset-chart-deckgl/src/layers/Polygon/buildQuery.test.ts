@@ -18,456 +18,440 @@
  */
 import buildQuery, { DeckPolygonFormData } from './buildQuery';
 
-describe('Polygon buildQuery', () => {
-  const baseFormData: DeckPolygonFormData = {
-    datasource: '1__table',
-    viz_type: 'deck_polygon',
-    line_column: 'polygon_geom',
+const baseFormData: DeckPolygonFormData = {
+  datasource: '1__table',
+  viz_type: 'deck_polygon',
+  line_column: 'polygon_geom',
+};
+
+test('Polygon buildQuery should require line_column', () => {
+  const formDataWithoutLineColumn = {
+    ...baseFormData,
+    line_column: undefined,
   };
 
-  test('should require line_column', () => {
-    const formDataWithoutLineColumn = {
-      ...baseFormData,
-      line_column: undefined,
-    };
+  expect(() => buildQuery(formDataWithoutLineColumn)).toThrow(
+    'Polygon column is required for Polygon charts',
+  );
+});
 
-    expect(() => buildQuery(formDataWithoutLineColumn)).toThrow(
-      'Polygon column is required for Polygon charts',
-    );
-  });
+test('Polygon buildQuery should build basic query with minimal data', () => {
+  const queryContext = buildQuery(baseFormData);
+  const [query] = queryContext.queries;
 
-  test('should build basic query with minimal data', () => {
-    const queryContext = buildQuery(baseFormData);
-    const [query] = queryContext.queries;
-
-    expect(query.columns).toEqual(['polygon_geom']);
-    expect(query.metrics).toEqual([]);
-    expect(query.is_timeseries).toBe(false);
-    expect(query.filters).toEqual([
-      {
-        col: 'polygon_geom',
-        op: 'IS NOT NULL',
-      },
-    ]);
-  });
-
-  test('should include metric in query when provided', () => {
-    const formDataWithMetric = {
-      ...baseFormData,
-      metric: 'population',
-    };
-
-    const queryContext = buildQuery(formDataWithMetric);
-    const [query] = queryContext.queries;
-
-    expect(query.metrics).toEqual(['population']);
-    expect(query.filters).toContainEqual({
-      col: 'population',
+  expect(query.columns).toEqual(['polygon_geom']);
+  expect(query.metrics).toEqual([]);
+  expect(query.is_timeseries).toBe(false);
+  expect(query.filters).toEqual([
+    {
+      col: 'polygon_geom',
       op: 'IS NOT NULL',
-    });
+    },
+  ]);
+});
+
+test('Polygon buildQuery should include metric in query when provided', () => {
+  const formDataWithMetric = {
+    ...baseFormData,
+    metric: 'population',
+  };
+
+  const queryContext = buildQuery(formDataWithMetric);
+  const [query] = queryContext.queries;
+
+  expect(query.metrics).toEqual(['population']);
+  expect(query.filters).toContainEqual({
+    col: 'population',
+    op: 'IS NOT NULL',
   });
+});
 
-  describe('point_radius_fixed legacy structure', () => {
-    test('should not add metrics to query when value is simple string', () => {
-      const formDataWithFixValue = {
-        ...baseFormData,
-        point_radius_fixed: {
-          value: '1000',
-        },
-      };
+test('Polygon buildQuery point_radius_fixed legacy structure should not add metrics to query when value is simple string', () => {
+  const formDataWithFixValue = {
+    ...baseFormData,
+    point_radius_fixed: {
+      value: '1000',
+    },
+  };
 
-      const queryContext = buildQuery(formDataWithFixValue);
-      const [query] = queryContext.queries;
+  const queryContext = buildQuery(formDataWithFixValue);
+  const [query] = queryContext.queries;
 
-      expect(query.metrics).toEqual([]);
-    });
+  expect(query.metrics).toEqual([]);
+});
 
-    test('should not add metrics to query when point_radius_fixed.value is undefined', () => {
-      const formDataWithEmptyValue = {
-        ...baseFormData,
-        point_radius_fixed: {
-          value: undefined,
-        },
-      };
+test('Polygon buildQuery point_radius_fixed legacy structure should not add metrics to query when point_radius_fixed.value is undefined', () => {
+  const formDataWithEmptyValue = {
+    ...baseFormData,
+    point_radius_fixed: {
+      value: undefined,
+    },
+  };
 
-      const queryContext = buildQuery(formDataWithEmptyValue);
-      const [query] = queryContext.queries;
+  const queryContext = buildQuery(formDataWithEmptyValue);
+  const [query] = queryContext.queries;
 
-      expect(query.metrics).toEqual([]);
-    });
+  expect(query.metrics).toEqual([]);
+});
 
-    test('should not add metrics to query when point_radius_fixed is undefined', () => {
-      const formDataWithoutFixedRadius = {
-        ...baseFormData,
-        point_radius_fixed: undefined,
-      };
+test('Polygon buildQuery point_radius_fixed legacy structure should not add metrics to query when point_radius_fixed is undefined', () => {
+  const formDataWithoutFixedRadius = {
+    ...baseFormData,
+    point_radius_fixed: undefined,
+  };
 
-      const queryContext = buildQuery(formDataWithoutFixedRadius);
-      const [query] = queryContext.queries;
+  const queryContext = buildQuery(formDataWithoutFixedRadius);
+  const [query] = queryContext.queries;
 
-      expect(query.metrics).toEqual([]);
-    });
-  });
+  expect(query.metrics).toEqual([]);
+});
 
-  describe('point_radius_fixed "fix" type', () => {
-    test('should not add metrics to query when point_radius_fixed type is "fix"', () => {
-      const formDataWithFixType = {
-        ...baseFormData,
-        point_radius_fixed: {
-          type: 'fix',
-          value: '1000',
-        },
-      } as any;
+test('Polygon buildQuery point_radius_fixed "fix" type should not add metrics to query when point_radius_fixed type is "fix"', () => {
+  const formDataWithFixType = {
+    ...baseFormData,
+    point_radius_fixed: {
+      type: 'fix',
+      value: '1000',
+    },
+  } as any;
 
-      const queryContext = buildQuery(formDataWithFixType);
-      const [query] = queryContext.queries;
+  const queryContext = buildQuery(formDataWithFixType);
+  const [query] = queryContext.queries;
 
-      expect(query.metrics).toEqual([]);
-    });
+  expect(query.metrics).toEqual([]);
+});
 
-    test('should not add metrics to query when point_radius_fixed type is "fix" with zero value', () => {
-      const formDataWithZeroFix = {
-        ...baseFormData,
-        point_radius_fixed: {
-          type: 'fix',
-          value: '0',
-        },
-      } as any;
+test('Polygon buildQuery point_radius_fixed "fix" type should not add metrics to query when point_radius_fixed type is "fix" with zero value', () => {
+  const formDataWithZeroFix = {
+    ...baseFormData,
+    point_radius_fixed: {
+      type: 'fix',
+      value: '0',
+    },
+  } as any;
 
-      const queryContext = buildQuery(formDataWithZeroFix);
-      const [query] = queryContext.queries;
+  const queryContext = buildQuery(formDataWithZeroFix);
+  const [query] = queryContext.queries;
 
-      expect(query.metrics).toEqual([]);
-    });
+  expect(query.metrics).toEqual([]);
+});
 
-    test('should not add metrics to query when point_radius_fixed type is "fix" with decimal value', () => {
-      const formDataWithDecimalFix = {
-        ...baseFormData,
-        point_radius_fixed: {
-          type: 'fix',
-          value: '500.5',
-        },
-      } as any;
+test('Polygon buildQuery point_radius_fixed "fix" type should not add metrics to query when point_radius_fixed type is "fix" with decimal value', () => {
+  const formDataWithDecimalFix = {
+    ...baseFormData,
+    point_radius_fixed: {
+      type: 'fix',
+      value: '500.5',
+    },
+  } as any;
 
-      const queryContext = buildQuery(formDataWithDecimalFix);
-      const [query] = queryContext.queries;
+  const queryContext = buildQuery(formDataWithDecimalFix);
+  const [query] = queryContext.queries;
 
-      expect(query.metrics).toEqual([]);
-    });
-  });
+  expect(query.metrics).toEqual([]);
+});
 
-  describe('point_radius_fixed "metric" type', () => {
-    test('should add metric object to query when point_radius_fixed type is "metric"', () => {
-      const metricObject = {
-        expressionType: 'SQL',
-        sqlExpression: 'SUM(population)/SUM(area)',
-        column: null,
-        aggregate: null,
-        datasourceWarning: false,
-        hasCustomLabel: false,
-        label: 'SUM(population)/SUM(area)',
-        optionName: 'metric_c5rvwrzoo86_293h6yrv2ic',
-      };
+test('Polygon buildQuery point_radius_fixed "metric" type should add metric object to query when point_radius_fixed type is "metric"', () => {
+  const metricObject = {
+    expressionType: 'SQL',
+    sqlExpression: 'SUM(population)/SUM(area)',
+    column: null,
+    aggregate: null,
+    datasourceWarning: false,
+    hasCustomLabel: false,
+    label: 'SUM(population)/SUM(area)',
+    optionName: 'metric_c5rvwrzoo86_293h6yrv2ic',
+  };
 
-      const formDataWithMetricType = {
-        ...baseFormData,
-        point_radius_fixed: {
-          type: 'metric',
-          value: metricObject,
-        },
-      } as any;
+  const formDataWithMetricType = {
+    ...baseFormData,
+    point_radius_fixed: {
+      type: 'metric',
+      value: metricObject,
+    },
+  } as any;
 
-      const queryContext = buildQuery(formDataWithMetricType);
-      const [query] = queryContext.queries;
+  const queryContext = buildQuery(formDataWithMetricType);
+  const [query] = queryContext.queries;
 
-      expect(query.metrics).toEqual([metricObject]);
-    });
+  expect(query.metrics).toEqual([metricObject]);
+});
 
-    test('should add simple column metric to query when point_radius_fixed type is "metric"', () => {
-      const simpleMetricObject = {
-        expressionType: 'simple',
-        column: {
-          column_name: 'avg_elevation',
-          type: 'NUMERIC',
-        },
-        aggregate: 'avg',
-        label: 'AVG(avg_elevation)',
-      };
+test('Polygon buildQuery point_radius_fixed "metric" type should add simple column metric to query when point_radius_fixed type is "metric"', () => {
+  const simpleMetricObject = {
+    expressionType: 'simple',
+    column: {
+      column_name: 'avg_elevation',
+      type: 'NUMERIC',
+    },
+    aggregate: 'avg',
+    label: 'AVG(avg_elevation)',
+  };
 
-      const formDataWithSimpleMetric = {
-        ...baseFormData,
-        point_radius_fixed: {
-          type: 'metric',
-          value: simpleMetricObject,
-        },
-      } as any;
+  const formDataWithSimpleMetric = {
+    ...baseFormData,
+    point_radius_fixed: {
+      type: 'metric',
+      value: simpleMetricObject,
+    },
+  } as any;
 
-      const queryContext = buildQuery(formDataWithSimpleMetric);
-      const [query] = queryContext.queries;
+  const queryContext = buildQuery(formDataWithSimpleMetric);
+  const [query] = queryContext.queries;
 
-      expect(query.metrics).toEqual([simpleMetricObject]);
-    });
+  expect(query.metrics).toEqual([simpleMetricObject]);
+});
 
-    test('should include both regular metric and point_radius_fixed metric in query when both are specified', () => {
-      const metricObject = {
+test('Polygon buildQuery point_radius_fixed "metric" type should include both regular metric and point_radius_fixed metric in query when both are specified', () => {
+  const metricObject = {
+    expressionType: 'simple',
+    column: { column_name: 'elevation' },
+    aggregate: 'sum',
+    label: 'SUM(elevation)',
+  };
+
+  const formDataWithBothMetrics = {
+    ...baseFormData,
+    metric: 'population',
+    point_radius_fixed: {
+      type: 'metric',
+      value: metricObject,
+    },
+  } as any;
+
+  const queryContext = buildQuery(formDataWithBothMetrics);
+  const [query] = queryContext.queries;
+
+  expect(query.metrics).toEqual(['population', metricObject]);
+});
+
+test('Polygon buildQuery Edge cases and error handling should not add metrics to query when point_radius_fixed is null', () => {
+  const formDataWithNull = {
+    ...baseFormData,
+    point_radius_fixed: null,
+  } as any;
+
+  const queryContext = buildQuery(formDataWithNull);
+  const [query] = queryContext.queries;
+
+  expect(query.metrics).toEqual([]);
+});
+
+test('Polygon buildQuery Edge cases and error handling should handle null metric values gracefully', () => {
+  const formDataWithNullMetric = {
+    ...baseFormData,
+    point_radius_fixed: {
+      type: 'metric',
+      value: null,
+    },
+  } as any;
+
+  const queryContext = buildQuery(formDataWithNullMetric);
+  const [query] = queryContext.queries;
+
+  expect(query.metrics).toEqual([]);
+});
+
+test('Polygon buildQuery Edge cases and error handling should handle undefined metric values gracefully', () => {
+  const formDataWithUndefinedMetric = {
+    ...baseFormData,
+    point_radius_fixed: {
+      type: 'metric',
+      value: undefined,
+    },
+  } as any;
+
+  const queryContext = buildQuery(formDataWithUndefinedMetric);
+  const [query] = queryContext.queries;
+
+  expect(query.metrics).toEqual([]);
+});
+
+test('Polygon buildQuery Edge cases and error handling should not add metrics to query when point_radius_fixed is empty object', () => {
+  const formDataWithEmptyObject = {
+    ...baseFormData,
+    point_radius_fixed: {},
+  };
+
+  const queryContext = buildQuery(formDataWithEmptyObject);
+  const [query] = queryContext.queries;
+
+  expect(query.metrics).toEqual([]);
+});
+
+test('Polygon buildQuery Edge cases and error handling should not add metrics to query when point_radius_fixed has unsupported type', () => {
+  const formDataWithUnsupportedType = {
+    ...baseFormData,
+    point_radius_fixed: {
+      type: 'unsupported_type',
+      value: 'some_value',
+    },
+  } as any;
+
+  const queryContext = buildQuery(formDataWithUnsupportedType);
+  const [query] = queryContext.queries;
+
+  expect(query.metrics).toEqual([]);
+});
+
+test('Polygon buildQuery Edge cases and error handling should not add metrics to query when point_radius_fixed has missing type field', () => {
+  const formDataWithMissingType = {
+    ...baseFormData,
+    point_radius_fixed: {
+      value: 'some_value',
+    },
+  };
+
+  const queryContext = buildQuery(formDataWithMissingType);
+  const [query] = queryContext.queries;
+
+  expect(query.metrics).toEqual([]);
+});
+
+test('Polygon buildQuery Integration with other form data fields should include tooltip_contents columns in query', () => {
+  const formDataWithTooltips = {
+    ...baseFormData,
+    tooltip_contents: [
+      { item_type: 'column', column_name: 'tooltip_col' },
+      'another_tooltip_col',
+    ],
+  };
+
+  const queryContext = buildQuery(formDataWithTooltips);
+  const [query] = queryContext.queries;
+
+  expect(query.columns).toContain('tooltip_col');
+  expect(query.columns).toContain('another_tooltip_col');
+});
+
+test('Polygon buildQuery Integration with other form data fields should not add null filters when filter_nulls is false', () => {
+  const formDataWithoutNullFilters = {
+    ...baseFormData,
+    filter_nulls: false,
+    metric: 'population',
+  };
+
+  const queryContext = buildQuery(formDataWithoutNullFilters);
+  const [query] = queryContext.queries;
+
+  expect(query.filters).toEqual([]);
+});
+
+test('Polygon buildQuery Integration with other form data fields should include cross_filter_column in query columns when set', () => {
+  const formDataWithCrossFilter = {
+    ...baseFormData,
+    cross_filter_column: 'sa3_name',
+  };
+
+  const queryContext = buildQuery(formDataWithCrossFilter);
+  const [query] = queryContext.queries;
+
+  expect(query.columns).toContain('sa3_name');
+});
+
+test('Polygon buildQuery Integration with other form data fields should not duplicate cross_filter_column when it overlaps with line_column', () => {
+  const formDataWithOverlap = {
+    ...baseFormData,
+    cross_filter_column: 'polygon_geom',
+  };
+
+  const queryContext = buildQuery(formDataWithOverlap);
+  const [query] = queryContext.queries;
+
+  const geomCount = query.columns?.filter(
+    (col: unknown) => col === 'polygon_geom',
+  ).length;
+  expect(geomCount).toBe(1);
+});
+
+test('Polygon buildQuery Integration with other form data fields should not add cross_filter_column to query columns when unset', () => {
+  const queryContext = buildQuery(baseFormData);
+  const [query] = queryContext.queries;
+
+  // Only the geometry column should be present; the control was not set.
+  expect(query.columns).toEqual(['polygon_geom']);
+});
+
+test('Polygon buildQuery Integration with other form data fields should build comprehensive query when multiple form data fields are specified', () => {
+  const complexFormData = {
+    ...baseFormData,
+    metric: 'population',
+    point_radius_fixed: {
+      type: 'metric',
+      value: {
         expressionType: 'simple',
         column: { column_name: 'elevation' },
-        aggregate: 'sum',
-        label: 'SUM(elevation)',
-      };
-
-      const formDataWithBothMetrics = {
-        ...baseFormData,
-        metric: 'population',
-        point_radius_fixed: {
-          type: 'metric',
-          value: metricObject,
-        },
-      } as any;
-
-      const queryContext = buildQuery(formDataWithBothMetrics);
-      const [query] = queryContext.queries;
-
-      expect(query.metrics).toEqual(['population', metricObject]);
-    });
-  });
-
-  describe('Edge cases and error handling', () => {
-    test('should not add metrics to query when point_radius_fixed is null', () => {
-      const formDataWithNull = {
-        ...baseFormData,
-        point_radius_fixed: null,
-      } as any;
-
-      const queryContext = buildQuery(formDataWithNull);
-      const [query] = queryContext.queries;
-
-      expect(query.metrics).toEqual([]);
-    });
-
-    test('should handle null metric values gracefully', () => {
-      const formDataWithNullMetric = {
-        ...baseFormData,
-        point_radius_fixed: {
-          type: 'metric',
-          value: null,
-        },
-      } as any;
-
-      const queryContext = buildQuery(formDataWithNullMetric);
-      const [query] = queryContext.queries;
-
-      expect(query.metrics).toEqual([]);
-    });
-
-    test('should handle undefined metric values gracefully', () => {
-      const formDataWithUndefinedMetric = {
-        ...baseFormData,
-        point_radius_fixed: {
-          type: 'metric',
-          value: undefined,
-        },
-      } as any;
-
-      const queryContext = buildQuery(formDataWithUndefinedMetric);
-      const [query] = queryContext.queries;
-
-      expect(query.metrics).toEqual([]);
-    });
-
-    test('should not add metrics to query when point_radius_fixed is empty object', () => {
-      const formDataWithEmptyObject = {
-        ...baseFormData,
-        point_radius_fixed: {},
-      };
-
-      const queryContext = buildQuery(formDataWithEmptyObject);
-      const [query] = queryContext.queries;
-
-      expect(query.metrics).toEqual([]);
-    });
-
-    test('should not add metrics to query when point_radius_fixed has unsupported type', () => {
-      const formDataWithUnsupportedType = {
-        ...baseFormData,
-        point_radius_fixed: {
-          type: 'unsupported_type',
-          value: 'some_value',
-        },
-      } as any;
-
-      const queryContext = buildQuery(formDataWithUnsupportedType);
-      const [query] = queryContext.queries;
-
-      expect(query.metrics).toEqual([]);
-    });
-
-    test('should not add metrics to query when point_radius_fixed has missing type field', () => {
-      const formDataWithMissingType = {
-        ...baseFormData,
-        point_radius_fixed: {
-          value: 'some_value',
-        },
-      };
-
-      const queryContext = buildQuery(formDataWithMissingType);
-      const [query] = queryContext.queries;
-
-      expect(query.metrics).toEqual([]);
-    });
-  });
-
-  describe('Integration with other form data fields', () => {
-    test('should include tooltip_contents columns in query', () => {
-      const formDataWithTooltips = {
-        ...baseFormData,
-        tooltip_contents: [
-          { item_type: 'column', column_name: 'tooltip_col' },
-          'another_tooltip_col',
-        ],
-      };
-
-      const queryContext = buildQuery(formDataWithTooltips);
-      const [query] = queryContext.queries;
-
-      expect(query.columns).toContain('tooltip_col');
-      expect(query.columns).toContain('another_tooltip_col');
-    });
-
-    test('should not add null filters when filter_nulls is false', () => {
-      const formDataWithoutNullFilters = {
-        ...baseFormData,
-        filter_nulls: false,
-        metric: 'population',
-      };
-
-      const queryContext = buildQuery(formDataWithoutNullFilters);
-      const [query] = queryContext.queries;
-
-      expect(query.filters).toEqual([]);
-    });
-
-    test('should include cross_filter_column in query columns when set', () => {
-      const formDataWithCrossFilter = {
-        ...baseFormData,
-        cross_filter_column: 'sa3_name',
-      };
-
-      const queryContext = buildQuery(formDataWithCrossFilter);
-      const [query] = queryContext.queries;
-
-      expect(query.columns).toContain('sa3_name');
-    });
-
-    test('should not duplicate cross_filter_column when it overlaps with line_column', () => {
-      const formDataWithOverlap = {
-        ...baseFormData,
-        cross_filter_column: 'polygon_geom',
-      };
-
-      const queryContext = buildQuery(formDataWithOverlap);
-      const [query] = queryContext.queries;
-
-      const geomCount = query.columns?.filter(
-        (col: unknown) => col === 'polygon_geom',
-      ).length;
-      expect(geomCount).toBe(1);
-    });
-
-    test('should not add cross_filter_column to query columns when unset', () => {
-      const queryContext = buildQuery(baseFormData);
-      const [query] = queryContext.queries;
-
-      // Only the geometry column should be present; the control was not set.
-      expect(query.columns).toEqual(['polygon_geom']);
-    });
-
-    test('should build comprehensive query when multiple form data fields are specified', () => {
-      const complexFormData = {
-        ...baseFormData,
-        metric: 'population',
-        point_radius_fixed: {
-          type: 'metric',
-          value: {
-            expressionType: 'simple',
-            column: { column_name: 'elevation' },
-            aggregate: 'avg',
-            label: 'AVG(elevation)',
-          },
-        },
-        tooltip_contents: [
-          { item_type: 'column', column_name: 'tooltip_info' },
-        ],
-        filter_nulls: true,
-      } as any;
-
-      const queryContext = buildQuery(complexFormData);
-      const [query] = queryContext.queries;
-
-      expect(query.columns).toContain('polygon_geom');
-      expect(query.columns).toContain('tooltip_info');
-      expect(query.metrics).toContain('population');
-      expect(query.metrics).toContain(complexFormData.point_radius_fixed.value);
-      expect(query.filters).toContainEqual({
-        col: 'polygon_geom',
-        op: 'IS NOT NULL',
-      });
-      expect(query.filters).toContainEqual({
-        col: 'population',
-        op: 'IS NOT NULL',
-      });
-    });
-  });
-
-  describe('Current implementation behavior', () => {
-    test('should not add fixed values to metrics for legacy point_radius_fixed structure', () => {
-      const formDataWithFix = {
-        ...baseFormData,
-        point_radius_fixed: {
-          value: '1000',
-        },
-      };
-
-      const queryContext = buildQuery(formDataWithFix);
-      const [query] = queryContext.queries;
-
-      expect(query.metrics).toEqual([]);
-    });
-
-    test('should add metric objects to query when point_radius_fixed type is "metric"', () => {
-      const metricObject = {
-        expressionType: 'SQL',
-        sqlExpression: 'AVG(elevation)',
+        aggregate: 'avg',
         label: 'AVG(elevation)',
-      };
+      },
+    },
+    tooltip_contents: [{ item_type: 'column', column_name: 'tooltip_info' }],
+    filter_nulls: true,
+  } as any;
 
-      const formDataWithMetricObject = {
-        ...baseFormData,
-        point_radius_fixed: {
-          type: 'metric',
-          value: metricObject,
-        },
-      } as any;
+  const queryContext = buildQuery(complexFormData);
+  const [query] = queryContext.queries;
 
-      const queryContext = buildQuery(formDataWithMetricObject);
-      const [query] = queryContext.queries;
-
-      expect(query.metrics).toContain(metricObject);
-    });
-
-    test('should respect type information when processing point_radius_fixed', () => {
-      const formDataWithTypeInfo = {
-        ...baseFormData,
-        point_radius_fixed: {
-          type: 'fix',
-          value: '500',
-        },
-      } as any;
-
-      const queryContext = buildQuery(formDataWithTypeInfo);
-      const [query] = queryContext.queries;
-
-      expect(query.metrics).toEqual([]);
-    });
+  expect(query.columns).toContain('polygon_geom');
+  expect(query.columns).toContain('tooltip_info');
+  expect(query.metrics).toContain('population');
+  expect(query.metrics).toContain(complexFormData.point_radius_fixed.value);
+  expect(query.filters).toContainEqual({
+    col: 'polygon_geom',
+    op: 'IS NOT NULL',
   });
+  expect(query.filters).toContainEqual({
+    col: 'population',
+    op: 'IS NOT NULL',
+  });
+});
+
+test('Polygon buildQuery Current implementation behavior should not add fixed values to metrics for legacy point_radius_fixed structure', () => {
+  const formDataWithFix = {
+    ...baseFormData,
+    point_radius_fixed: {
+      value: '1000',
+    },
+  };
+
+  const queryContext = buildQuery(formDataWithFix);
+  const [query] = queryContext.queries;
+
+  expect(query.metrics).toEqual([]);
+});
+
+test('Polygon buildQuery Current implementation behavior should add metric objects to query when point_radius_fixed type is "metric"', () => {
+  const metricObject = {
+    expressionType: 'SQL',
+    sqlExpression: 'AVG(elevation)',
+    label: 'AVG(elevation)',
+  };
+
+  const formDataWithMetricObject = {
+    ...baseFormData,
+    point_radius_fixed: {
+      type: 'metric',
+      value: metricObject,
+    },
+  } as any;
+
+  const queryContext = buildQuery(formDataWithMetricObject);
+  const [query] = queryContext.queries;
+
+  expect(query.metrics).toContain(metricObject);
+});
+
+test('Polygon buildQuery Current implementation behavior should respect type information when processing point_radius_fixed', () => {
+  const formDataWithTypeInfo = {
+    ...baseFormData,
+    point_radius_fixed: {
+      type: 'fix',
+      value: '500',
+    },
+  } as any;
+
+  const queryContext = buildQuery(formDataWithTypeInfo);
+  const [query] = queryContext.queries;
+
+  expect(query.metrics).toEqual([]);
 });

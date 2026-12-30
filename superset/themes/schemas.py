@@ -67,6 +67,7 @@ class ImportV1ThemeSchema(Schema):
 
     @validates("json_data")
     def validate_json_data(self, value: dict[str, Any], **kwargs: Any) -> None:
+        sanitized_json_context.set(None)
         # Convert dict to JSON string for validation
         if isinstance(value, dict):
             json_str = json.dumps(value)

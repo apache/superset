@@ -34,7 +34,7 @@ import {
 import { schemaEndpoints } from 'src/hooks/apiResources';
 import { api } from 'src/hooks/apiResources/queryApi';
 import { useDatabaseFunctionsQuery } from 'src/hooks/apiResources/databaseFunctions';
-import useEffectEvent from 'src/hooks/useEffectEvent';
+import useEventCallback from 'src/hooks/useEventCallback';
 import type { SqlLabRootState } from 'src/SqlLab/types';
 
 type Params = {
@@ -126,7 +126,10 @@ export function useKeywords(
     }
   }, [dispatch, isError]);
 
-  const store = useStore();
+  const store =
+    useStore<
+      Partial<Record<typeof api.reducerPath, ReturnType<typeof api.reducer>>>
+    >();
   const apiState = store.getState()[api.reducerPath];
 
   // Dialect-specific identifier quote characters, provided by the backend's
@@ -195,7 +198,7 @@ export function useKeywords(
     return [...columns];
   }, [dbId, normalizedCatalog, apiState, skipFetch]);
 
-  const insertMatch = useEffectEvent((editor: Editor, data: any) => {
+  const insertMatch = useEventCallback((editor: Editor, data: any) => {
     if (data.meta === 'table') {
       dispatch(
         addTable(

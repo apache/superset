@@ -69,7 +69,7 @@ test('constructs correct API query with custom tag filter', async () => {
     const calls = fetchMock.callHistory.calls();
     expect(calls).toHaveLength(1);
 
-    const { url } = calls[0];
+    const [{ url }] = calls;
     expect(url).toContain('/api/v1/tag/?q=');
 
     // Extract and decode the query parameter
@@ -126,7 +126,7 @@ test('handles search parameter correctly', async () => {
     await loadTags('financial-data', 0, 25);
 
     const calls = fetchMock.callHistory.calls();
-    const { url } = calls[0];
+    const [{ url }] = calls;
     const urlObj = new URL(url);
     const queryParam = urlObj.searchParams.get('q');
     expect(queryParam).not.toBeNull();
@@ -151,7 +151,7 @@ test('handles pagination parameters correctly', async () => {
     await loadTags('', 2, 10);
 
     const calls = fetchMock.callHistory.calls();
-    const { url } = calls[0];
+    const [{ url }] = calls;
     const urlObj = new URL(url);
     const queryParam = urlObj.searchParams.get('q');
     expect(queryParam).not.toBeNull();
@@ -204,7 +204,7 @@ test('maintains correct order specification', async () => {
     await loadTags('test', 0, 25);
 
     const calls = fetchMock.callHistory.calls();
-    const { url } = calls[0];
+    const [{ url }] = calls;
     const urlObj = new URL(url);
     const queryParam = urlObj.searchParams.get('q');
     expect(queryParam).not.toBeNull();
@@ -213,5 +213,19 @@ test('maintains correct order specification', async () => {
     // Should always order by name ascending
     expect(decodedQuery.order_column).toBe('name');
     expect(decodedQuery.order_direction).toBe('asc');
+  });
+});
+
+test('keeps special characters in the tag search', async () => {
+  await runLoadTagsTest(async () => {
+    fetchMock.get('glob:*/api/v1/tag/*', { result: [], count: 0 });
+
+    await loadTags('R&D #1 C++', 0, 25);
+
+    const [{ url }] = fetchMock.callHistory.calls();
+    const query = rison.decode(new URL(url).searchParams.get('q')!);
+    expect(query).toMatchObject({
+      filters: [{ col: 'name', opr: 'ct', value: 'R&D #1 C++' }, {}],
+    });
   });
 });
