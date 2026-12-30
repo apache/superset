@@ -45,7 +45,9 @@ const datasourceData = {
 const DATASOURCES_ENDPOINT =
   'glob:*/api/v1/dataset/?q=(order_column:changed_on_delta_humanized,order_direction:desc,page:0,page_size:25)';
 const DATASOURCE_ENDPOINT = `glob:*/api/v1/dataset/${datasourceData.id}`;
-const DATASOURCE_PAYLOAD = { new: 'data' };
+const DATASOURCE_PAYLOAD = {
+  result: { id: datasourceData.id, capabilities: { operations: [] } },
+};
 
 const INFO_ENDPOINT = 'glob:*/api/v1/dataset/_info?*';
 
@@ -89,7 +91,11 @@ test('changes the datasource', async () => {
   const proceedButton = getByRole('button', { name: 'Proceed' });
   fireEvent.click(proceedButton);
   await waitFor(() =>
-    expect(fetchMock.callHistory.calls(/api\/v1\/dataset\/7/)).toHaveLength(1),
+    expect(mockedProps.onDatasourceSave).toHaveBeenCalledWith({
+      id: datasourceData.id,
+      type: 'table',
+      capabilities: { operations: [] },
+    }),
   );
 });
 

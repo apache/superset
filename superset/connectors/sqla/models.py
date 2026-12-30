@@ -2391,6 +2391,12 @@ class SqlaTable(
         return self.db_engine_spec.partition_value_transform_default
 
     @property
+    def capabilities(self) -> dict[str, list[str]] | None:
+        """Include the selected table's operations when Explore reloads a dataset."""
+        declaration: ExplorableCapabilities | None = declared_capabilities(self)
+        return {"operations": declaration.names} if declaration is not None else None
+
+    @property
     def partition_filter_mapping(self) -> dict[str, Any] | None:
         """
         `partition_filter_mapping_summary` under the name its payload uses.

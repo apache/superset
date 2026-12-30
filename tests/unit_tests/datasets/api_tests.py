@@ -194,6 +194,29 @@ def test_get_dataset_serializes_the_partition_mapping_summary(
     assert "TEMPORAL_RANGE" in summary["mirrorable_operators"]
 
 
+def test_get_dataset_preserves_operations_when_switching_in_explore(
+    session: Session, client: FlaskClient, full_api_access: None
+) -> None:
+    """Explore replaces its datasource with the selected dataset response."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.explorables.capabilities import ExplorableCapabilities
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(db.session.get_bind())
+    dataset: SqlaTable = SqlaTable(
+        table_name="restricted_rows",
+        database=Database(database_name="restricted_db", sqlalchemy_uri="sqlite://"),
+    )
+    db.session.add(dataset)
+    db.session.flush()
+
+    with patch.object(SqlaTable, "explorable_capabilities", ExplorableCapabilities()):
+        response: TestResponse = client.get(f"/api/v1/dataset/{dataset.id}")
+
+    assert response.status_code == 200
+    assert response.get_json()["result"]["capabilities"]["operations"] == []
+
+
 def test_get_dataset_reports_no_partition_mapping_when_there_is_none(
     session: Session,
     client: Any,

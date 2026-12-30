@@ -7774,6 +7774,9 @@
           "cache_timeout": {
             "readOnly": true
           },
+          "capabilities": {
+            "readOnly": true
+          },
           "catalog": {
             "maxLength": 256,
             "nullable": true,

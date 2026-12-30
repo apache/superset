@@ -662,7 +662,14 @@ For sources that declare operations, chart-data requests for `samples` require
 uses the same filtered request as drill to detail, even with no filters selected.
 It therefore needs **both** operations when the list is present. A source
 offering only `ROW_SAMPLE` can still serve direct samples through chart data.
-The shared samples endpoint retains its existing source-level samples check.
+The shared samples endpoint rejects both controls when the source type
+disables samples. For accepted source types it checks `FILTERED_ROWS` on
+the filtered request, including an empty object. Only an internal call
+without a payload takes the `ROW_SAMPLE` path.
+
+When Explore switches datasets, the dataset detail response carries the
+selected table's `capabilities.operations`. The list describes the new table
+independently of the previously selected dataset.
 
 An empty list disables both controls. When the list is absent, each control
 keeps its legacy flag and default. Declaring an operation cannot override
@@ -700,8 +707,8 @@ of the operation list. A malformed declaration refuses only operations.
 
 This is metadata, not an access grant or a replacement for query validation.
 Source-owned authorization, RLS, saved charts, caches, the chart-type picker and SQL Lab
-actions do not read it. A consumer that adopts it must treat an old server's
-missing list as unknown, not as an explicit refusal.
+actions do not read it. Samples and drill to detail use the list when present
+and preserve legacy behavior when an old server omits it.
 
 ## Server pagination
 

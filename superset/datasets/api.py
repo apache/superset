@@ -591,6 +591,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "changed_by.last_name",
     ]
     show_columns = show_select_columns + [
+        "capabilities",
         "columns.type_generic",
         # Engine-supplied pre-fill for the editor's value transform input.
         "partition_value_transform_default",
