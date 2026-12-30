@@ -86,7 +86,9 @@ test('tells the two hours apart in the table of a chart', () => {
 
 test('starts a bucket longer than an hour at the first of two midnights', () => {
   // Clocks in Havana go back from 01:00 to 00:00 on November 1.
-  const rows = [{ day: Date.parse('2026-11-01'), ts: Date.parse('2026-11-01') }];
+  const rows = [
+    { day: Date.parse('2026-11-01'), ts: Date.parse('2026-11-01') },
+  ];
   const zone = 'America/Havana';
   expect(
     withUtcOffsets(rows, {

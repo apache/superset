@@ -404,7 +404,8 @@ export const useExploreAdditionalActionsMenu = (
     state.explore ? state.charts?.[getChartKey(state.explore)] : undefined,
   );
   const chartResult = chart?.queriesResponse?.[0] as
-    ChartDataResponseResult | undefined;
+    | ChartDataResponseResult
+    | undefined;
   const exploreChartState = useSelector<ExploreState, JsonObject | undefined>(
     state => {
       const chartKey = state.explore ? getChartKey(state.explore) : undefined;
