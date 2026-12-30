@@ -244,6 +244,7 @@ def _move_by_phrase(
     into a wall clock difference. Hours, minutes and seconds are elapsed time in
     ``zone``; days and longer move the wall clock, and do so first.
     """
+    phrase = _rewrite_quarters_as_months(phrase)
     delta, day = parse_delta(phrase, source), timedelta(days=1)
     words = set(re.findall("[a-z]+", phrase.lower()))
     # "2 hours before noon" names a time of day, so its difference depends on the

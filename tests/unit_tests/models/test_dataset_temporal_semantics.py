@@ -61,7 +61,22 @@ def test_the_default_applies_only_with_the_flag_on(
     assert _table(None).temporal_semantics.is_unchanged
 
 
-@pytest.mark.parametrize("extra", ["[]", "3", '"text"', '{"timezone": 5}', "{"])
-def test_an_extra_without_a_readable_zone_has_none(extra: str) -> None:
+@pytest.mark.parametrize("extra", ["[]", "3", '"text"', '{"timezone": null}', "{"])
+def test_an_extra_without_a_zone_has_none(extra: str) -> None:
     assert _table(extra).get_dataset_timezone() is None
     assert _table(extra).temporal_semantics.is_unchanged
+
+
+@pytest.mark.parametrize("zone", ['"Not/AZone"', "5", '["Asia/Tokyo"]', "false"])
+def test_an_unusable_zone_does_not_inherit_the_default(
+    app: Flask,
+    mocker: MockerFixture,
+    dataset_timezone_flag: Callable[[bool], None],
+    sqlite_supports_timezone_bucketing: None,
+    zone: str,
+) -> None:
+    mocker.patch.dict(app.config, {"DATASET_TIMEZONE_DEFAULT": "Europe/Berlin"})
+    table = _table(f'{{"timezone": {zone}}}')
+    assert table.temporal_semantics.is_unchanged
+    dataset_timezone_flag(False)
+    assert not table._has_valid_dataset_timezone()
