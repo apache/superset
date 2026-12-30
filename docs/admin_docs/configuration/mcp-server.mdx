@@ -3149,6 +3149,14 @@ metrics, the patch makes independent copies so changing one query cannot change
 the other. Known retained sort/ranking/formatting references produce warnings,
 not automatic rewrites. `label_colors` remains unchanged.
 
+For a Gauge, `replace_metrics` matches the dial and any metrics selected in
+**Min from metric** or **Max from metric**. For example, if both the dial
+and maximum use `sales`, replacing `sales` by name is ambiguous. To change
+only the dial, pass a full Gauge `config` with a distinct metric. To change
+only the maximum, edit it in Explore. A full Gauge update rejects a dial
+and a bound with the same label but different calculations. Give each
+calculation a distinct label.
+
 `replace_metrics` cannot be combined with `config`, `add_columns`, or an actual
 update datasource rebind. **Swaps plus style/date/structural edits still require a
 full config**, including Mixed's existing `x` and complete desired `y` and
