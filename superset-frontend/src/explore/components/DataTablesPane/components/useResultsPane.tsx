@@ -91,6 +91,8 @@ const isPageTurn = (previous: ChartQuery, current: ChartQuery) =>
     pick(current.ownState, PAGE_STATE),
   ) && isEqual(getRowsQuery(previous), getRowsQuery(current));
 
+const getRowLimit = (limit: unknown) => Number(limit) || 10000;
+
 // `queriesResponse` is the loose `QueryData`; only reuse it when every entry is
 // a full v1 result (colnames/coltypes/data arrays), else fall back to the API.
 const isV1QueryResult = (query: QueryData): query is ChartDataResponseResult =>
@@ -127,7 +129,7 @@ export const useResultsPane = ({
     queryFormData?.viz_type || queryFormData?.vizType,
   );
 
-  const chartRowLimit = Number(queryFormData?.row_limit) || 10000;
+  const chartRowLimit = getRowLimit(queryFormData?.row_limit);
   const [rowLimit, setRowLimit] = useState(1000);
   const [resultResp, setResultResp] = useState<QueryResultInterface[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -142,23 +144,13 @@ export const useResultsPane = ({
     id: number;
     formData: typeof queryFormData;
     rowsQuery: ReturnType<typeof getRowsQuery>;
+    isForced: boolean;
   } | null>(null);
 
   const noOpInputChange = useCallback(() => {}, []);
 
   // Never exceed the chart's own row_limit
   const effectiveRowLimit = Math.min(rowLimit, chartRowLimit);
-
-  // When this pane's own row-limit selector is stricter than the chart's
-  // row_limit, it - not the chart - is what caps the result, so
-  // RowCountLabel's default "chart" wording would be misleading (the chart's
-  // configured row_limit was never actually reached).
-  const limitReachedMessage =
-    rowLimit < chartRowLimit
-      ? t(
-          'The row limit selected for this pane was reached. There may be more matching rows.',
-        )
-      : undefined;
 
   // Explore can pass a new form data object with the same content, such as after
   // a control was changed and changed back. Keep the last one then, because the
@@ -256,6 +248,7 @@ export const useResultsPane = ({
           coltypes: result.coltypes,
           data: limitedData,
           rowcount: limitedData.length,
+          sql_rowcount: result.sql_rowcount,
         };
       }) as unknown as QueryResultInterface[];
       setResultResp(mapped);
@@ -282,12 +275,18 @@ export const useResultsPane = ({
 
     // Fallback: fetch from API (legacy charts without queriesResponse)
     const limits = limitsSinceFreshData.current;
+    const isForced = !!limits && !limits.has(effectiveRowLimit);
     const rowsQuery = getRowsQuery({ queryFormData: cappedFormData, ownState });
-    runningLoad.current = { id: loadId, formData: cappedFormData, rowsQuery };
+    runningLoad.current = {
+      id: loadId,
+      formData: cappedFormData,
+      rowsQuery,
+      isForced,
+    };
     setIsLoading(true);
     getChartDataRequest({
       formData: cappedFormData,
-      force: !!limits && !limits.has(effectiveRowLimit),
+      force: isForced,
       resultFormat: 'json',
       resultType: 'results',
       // The grid's own copy of the header filters. The chart's query leaves it
@@ -298,10 +297,13 @@ export const useResultsPane = ({
         if (isSuperseded()) {
           // Show these rows until a newer request for the same ones answers.
           // With an auto-refresh that is faster than the requests, there is
-          // always a newer one, and the pane would never stop loading.
+          // always a newer one, and the pane would never stop loading. But don't
+          // show rows that can come from the cache if the newer request skips it.
+          const running = runningLoad.current;
           if (
-            runningLoad.current?.id === latestLoadId.current &&
-            isEqual(runningLoad.current.rowsQuery, rowsQuery)
+            running?.id === latestLoadId.current &&
+            (isForced || !running.isForced) &&
+            isEqual(running.rowsQuery, rowsQuery)
           ) {
             setResultResp(ensureIsArray(json.result) as QueryResultInterface[]);
             setResponseError('');
@@ -387,24 +389,44 @@ export const useResultsPane = ({
     ? resultResp
     : resultResp.slice(0, queryCount);
 
-  return resultRespToDisplay.map((result, idx) => (
-    <StyledDiv key={idx}>
-      <SingleQueryResultPane
-        data={result.data}
-        colnames={result.colnames}
-        collabels={result.collabels}
-        coltypes={result.coltypes}
-        rowcount={result.rowcount}
-        datasourceId={queryFormData.datasource}
-        isVisible={isVisible ?? true}
-        canDownload={canDownload}
-        columnDisplayNames={columnDisplayNames}
-        rowLimit={rowLimit}
-        rowLimitOptions={ROW_LIMIT_OPTIONS}
-        effectiveRowLimit={effectiveRowLimit}
-        limitReachedMessage={limitReachedMessage}
-        onRowLimitChange={setRowLimit}
-      />
-    </StyledDiv>
-  ));
+  return resultRespToDisplay.map((result, idx) => {
+    // The second query of a mixed chart has a row limit of its own
+    const queryRowLimit =
+      idx === 1 && queryFormData.row_limit_b != null
+        ? getRowLimit(queryFormData.row_limit_b)
+        : chartRowLimit;
+    // Whether the chart's limit is what caps the rows, and not the stricter one
+    // of this pane. Resampling adds rows after the chart's limit, so compare it
+    // with the rows before that.
+    const isCappedByChart =
+      queryRowLimit <= rowLimit &&
+      (result.sql_rowcount ?? result.rowcount) >= queryRowLimit;
+    return (
+      <StyledDiv key={idx}>
+        <SingleQueryResultPane
+          data={result.data}
+          colnames={result.colnames}
+          collabels={result.collabels}
+          coltypes={result.coltypes}
+          rowcount={result.rowcount}
+          datasourceId={queryFormData.datasource}
+          isVisible={isVisible ?? true}
+          canDownload={canDownload}
+          columnDisplayNames={columnDisplayNames}
+          rowLimit={rowLimit}
+          rowLimitOptions={ROW_LIMIT_OPTIONS}
+          effectiveRowLimit={isCappedByChart ? queryRowLimit : rowLimit}
+          // RowCountLabel's default wording is about the chart's limit
+          limitReachedMessage={
+            isCappedByChart
+              ? undefined
+              : t(
+                  'The row limit selected for this pane was reached. There may be more matching rows.',
+                )
+          }
+          onRowLimitChange={setRowLimit}
+        />
+      </StyledDiv>
+    );
+  });
 };

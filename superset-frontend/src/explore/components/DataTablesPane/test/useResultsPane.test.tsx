@@ -25,7 +25,12 @@ import {
   waitFor,
   userEvent,
 } from 'spec/helpers/testing-library';
-import { JsonObject } from '@superset-ui/core';
+import {
+  ChartMetadata,
+  getChartMetadataRegistry,
+  JsonObject,
+  VizType,
+} from '@superset-ui/core';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
 import {
   getChartDataRequest,
@@ -33,6 +38,7 @@ import {
 } from 'src/components/Chart/chartAction';
 import { DataTablesPane } from '..';
 import { ResultsPaneOnDashboard } from '../components';
+import { useResultsPane } from '../components/useResultsPane';
 import { DataTablesPaneProps } from '../types';
 import {
   createDataTablesPaneProps,
@@ -261,6 +267,54 @@ test("warns about this pane's own row limit, not the chart's, when the pane's se
   );
   expect(tooltip).not.toHaveTextContent('for the chart');
 });
+
+test.each<[string, number, JsonObject, number, number, string | null]>([
+  // Second query of a mixed chart
+  ['below its own limit', 1, { row_limit: 2, row_limit_b: 9 }, 5, 5, null],
+  ['at its own limit', 1, { row_limit: 9, row_limit_b: 5 }, 5, 5, 'the chart'],
+  ['at the only limit', 1, { row_limit: 5 }, 5, 5, 'the chart'],
+  // First query
+  ['at its limit', 0, { row_limit: 5, row_limit_b: 9 }, 5, 5, 'the chart'],
+  ['below its limit, resampled', 0, { row_limit: 3 }, 2, 5, null],
+  ['at its limit, resampled', 0, { row_limit: 3 }, 3, 5, 'the chart'],
+  ['cut by the pane', 0, { row_limit: 1500 }, 1500, 1500, 'this pane'],
+  ['cut by the pane, resampled', 0, { row_limit: 3 }, 2, 1500, 'this pane'],
+])(
+  'the row count only warns about a limit that was reached: %s (query %i)',
+  async (_, index, limits, sqlRowcount, rowcount, limitReached) => {
+    getChartMetadataRegistry().registerValue(
+      VizType.MixedTimeseries,
+      new ChartMetadata({ name: 'Mixed', thumbnail: '', queryObjectCount: 2 }),
+    );
+    const props = createResultsPaneOnDashboardProps({
+      sliceId: 236,
+      vizType: VizType.MixedTimeseries,
+    });
+    const queryFormData = { ...props.queryFormData, ...limits };
+    const result = {
+      colnames: ['genre'],
+      coltypes: [1],
+      data: Array.from({ length: rowcount }, (__, i) => ({ genre: `${i}` })),
+      rowcount,
+      sql_rowcount: sqlRowcount,
+    };
+    const queriesResponse = [result, result];
+    // Only one of the two tabs, because jsdom can't show both grids at once
+    const Tab = () =>
+      useResultsPane({ ...props, queryFormData, queriesResponse })[index];
+    render(<Tab />, { useRedux: true });
+
+    await userEvent.hover(await screen.findByTestId('row-count-label'));
+    const tooltip = await screen
+      .findByRole('tooltip', undefined, { timeout: 500 })
+      .catch(() => null);
+    if (limitReached) {
+      expect(tooltip).toHaveTextContent(`for ${limitReached} was reached`);
+    } else {
+      expect(tooltip).toBeNull();
+    }
+  },
+);
 
 test('requests the rows of a server-paginated table, whose chart holds a single page', async () => {
   mockedGetChartDataRequest.mockReset();
@@ -719,12 +773,21 @@ test("leaves the grid's own copy of the header filters out of the request", asyn
   expect(ownState).not.toHaveProperty('agGridFilterModel');
 });
 
-test.each<[string, number, JsonObject | undefined, boolean]>([
-  ['shows', 229, undefined, true],
-  ['does not show', 230, { searchText: 'Hor', searchColumn: 'genre' }, false],
+test.each<[string, number, boolean[], JsonObject | undefined]>([
+  ['shows', 229, [true, true], undefined],
+  ['shows', 237, [true, false], undefined],
+  ['shows', 238, [false, false], undefined],
+  // The older answer can come from the cache that the newer request skips.
+  ['does not show', 239, [false, true], undefined],
+  [
+    'does not show',
+    230,
+    [true, true],
+    { searchText: 'Hor', searchColumn: 'genre' },
+  ],
 ])(
-  '%s the results of a request that a refresh overtook, until the newer one answers (chart %i, state: %s)',
-  async (_, sliceId, ownState, isShown) => {
+  '%s the results of a request that a newer one overtook, until that one answers (chart %i, forced: %s, state: %s)',
+  async (expected, sliceId, isForced, ownState) => {
     const { startForceRefresh, startQuery, finishQuery } =
       await setupServerPaginatedTable(sliceId);
     const requests: ((genre: string) => void)[] = [];
@@ -742,15 +805,23 @@ test.each<[string, number, JsonObject | undefined, boolean]>([
           );
         }),
     );
-    await startForceRefresh();
-    await finishQuery();
-    if (ownState) await startQuery(ownState);
-    else await startForceRefresh();
-    await finishQuery();
-    expect(requests).toHaveLength(2);
+    const updateChart = async (force: boolean, state?: JsonObject) => {
+      if (force && !state) await startForceRefresh();
+      else await startQuery(state);
+      await finishQuery(!force);
+    };
+    await updateChart(isForced[0]);
+    await updateChart(isForced[1], ownState);
+    expect(
+      mockedGetChartDataRequest.mock.calls.slice(1).map(([{ force }]) => force),
+    ).toEqual(isForced);
 
     await act(async () => requests[0]('First'));
+    const isShown = expected === 'shows';
     expect(screen.queryAllByText('First')).toHaveLength(isShown ? 1 : 0);
+    expect(screen.queryAllByRole('status', { name: 'Loading' })).toHaveLength(
+      isShown ? 0 : 1,
+    );
 
     await act(async () => requests[1]('Second'));
     expect(await screen.findByText('Second')).toBeInTheDocument();
