@@ -270,12 +270,14 @@ class UpdateDatabaseCommand(BaseCommand):
     def _original_allow_multi_catalog(self) -> bool:
         """
         Read the setting before the update: the DAO applies the update to this same
-        object. Unreadable settings (e.g. a removed password) must not block fixing
-        the connection.
+        object. The property needs the engine spec and so the password, which may be
+        what this update repairs, so read the stored value. An unreadable ``extra``
+        must not block fixing the connection either.
         """
         assert self._model
         try:
-            return self._model.allow_multi_catalog
+            extra = json.loads(self._model.extra or "{}")
+            return bool(extra.get("allow_multi_catalog", False))
         except Exception:
             return False
 
