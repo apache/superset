@@ -745,7 +745,7 @@ def test_review_native_timestamp_precedes_date_string_format(app: Flask) -> None
         # end bound would widen the range by a day, so it must not round.
         ("America/Los_Angeles", 0, "2024-05-01", "2024-06-01"),
         (None, -8, "2024-05-01", "2024-06-01"),
-      (None, 32, "2024-04-30", "2024-05-31"),
+        (None, 32, "2024-04-30", "2024-05-31"),
     ],
 )
 def test_review_naive_date_strings_keep_dataset_timezone(
@@ -830,15 +830,19 @@ def test_date_only_string_intraday_bounds_round_after_dataset_shift(
         extra, offset=offset, column_type="VARCHAR", uri="postgresql://"
     )
     col.python_date_format = "%Y-%m-%d"
-    east = timezone_setting == "Asia/Shanghai" or offset > 0
+    # Only a dataset timezone east of UTC moves a midnight bound to the
+    # previous day. A sub-day Hours offset cannot be represented by a
+    # date-only text column, so it is truncated to whole days (here, to
+    # zero) and the midnight bound renders on its own day, exactly as it
+    # did before rounding.
+    east = timezone_setting == "Asia/Shanghai"
     if expected_start is None:
         expected_start = "2024-06-13" if east else "2024-06-14"
     if expected_end is None:
         expected_end = "2024-06-14" if east else "2024-06-15"
     with app.app_context():
         sql = str(table.get_time_filter(col, start, end))
-    assert f"'{expected_start}'" in sql
-    assert f"'{expected_end}'" in sql
+        assert f"ts >= '{expected_start}' AND ts < '{expected_end}'" in sql
 
 
 @pytest.mark.parametrize(
