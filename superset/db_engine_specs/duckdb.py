@@ -21,7 +21,7 @@ import re
 from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
-from typing import Any, TYPE_CHECKING, TypedDict
+from typing import Any, cast, TYPE_CHECKING, TypedDict
 
 import sqlalchemy as sa
 from apispec import APISpec
@@ -42,6 +42,7 @@ from superset.databases.utils import (
 from superset.db_engine_specs.base import (
     BaseEngineSpec,
     BasicParametersMixin,
+    BasicPropertiesType,
     DatabaseCategory,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -514,7 +515,11 @@ class QuackParametersType(TypedDict, total=False):
     query: dict[str, Any]
 
 
-class QuackEngineSpec(BasicParametersMixin, DuckDBEngineSpec):  # type: ignore[misc]
+class QuackPropertiesType(TypedDict):
+    parameters: QuackParametersType
+
+
+class QuackEngineSpec(BasicParametersMixin, DuckDBEngineSpec):
     """
     Picks up `duckdb+quack://` URIs, which handle proxied Quack sessions to a
     remote DuckDB Quack server.
@@ -561,6 +566,20 @@ class QuackEngineSpec(BasicParametersMixin, DuckDBEngineSpec):  # type: ignore[m
             "database": url.database,
             "query": dict(url.query),
         }
+
+    @classmethod
+    def validate_parameters(  # type: ignore[override]
+        cls, properties: QuackPropertiesType
+    ) -> list[SupersetError]:
+        """
+        Validate the form's fields as they are filled in. `host`, `port` and
+        `password` are required, and the host and port are checked by
+        `BasicParametersMixin`.
+        """
+        # The cast is safe because the mixin's checks do nothing specific to the
+        # parameter type: they only read `host` and `port`, and look up the keys in
+        # `required_parameters`.
+        return super().validate_parameters(cast(BasicPropertiesType, properties))
 
     engine_name = "DuckDB (Quack)"
     drivers = {"quack": "DuckDB over the Quack protocol"}
