@@ -1257,6 +1257,8 @@ class ChartDataRestApi(ChartRestApi):
             # Sanitize the client-provided filename before placing it in the
             # Content-Disposition header to avoid header/path injection.
             filename = secure_filename(filename) or "export.csv"
+            if not filename.lower().endswith(".csv"):
+                filename = f"{filename}.csv"
 
         logger.info("Creating streaming CSV response: %s", filename)
         if expected_rows:
