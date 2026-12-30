@@ -608,6 +608,38 @@ def test_protection_is_checked_in_one_transaction_per_user(
     assert steps[:5] == ["end", 1, "end", 2, "end"]
 
 
+@pytest.mark.parametrize("reason", ["role", "email", "kept role"])
+def test_protection_is_not_checked_for_users_left_alone(
+    users: dict[str, Any], reason: str
+) -> None:
+    """The check takes locks, so it is skipped when it cannot change the result."""
+    from flask import current_app
+
+    from superset import security_manager
+
+    session = users["session"]
+    user = session.get(users["model"], 1)
+    if reason == "email":
+        user.email = ""
+    else:
+        role = "Admin" if reason == "role" else "Public"
+        user.roles = [security_manager.find_role(role)]
+    session.commit()
+
+    with (
+        patch.dict(
+            current_app.config,
+            {"USER_INACTIVITY_DRY_RUN": True, "USER_INACTIVITY_ROLE": "Public"},
+        ),
+        patch.object(module, "_is_protected", return_value=False) as check,
+    ):
+        result = module.review_inactive_users()
+
+    assert [call.args[0].id for call in check.call_args_list] == [2]
+    assert result["to_notify"] == 1
+    assert result["excluded"] == (0 if reason == "kept role" else 1)
+
+
 def test_dry_run_changes_nothing(users: dict[str, Any]) -> None:
     from flask import current_app
 

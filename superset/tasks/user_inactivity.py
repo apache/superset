@@ -94,11 +94,6 @@ class InactivityPlan:
     abort: str | None = None
 
 
-def _inactive(user: UserRecord, now: datetime, days: int) -> bool:
-    last = user["last_activity"]
-    return user["active"] and last is not None and now - last >= timedelta(days=days)
-
-
 def plan(
     users: Collection[UserRecord],
     *,
@@ -128,7 +123,7 @@ def plan(
 
     for user in users:
         last = user["last_activity"]
-        if last is None or not _inactive(user, now, days):
+        if not user["active"] or last is None or now - last < timedelta(days=days):
             continue
         held = {role.lower() for role in user["roles"]}
         if kept_role is not None and held <= {kept_role.lower()}:
@@ -296,27 +291,30 @@ def _load_users(
     return records
 
 
-def _check_protected(record: UserRecord, now: datetime, days: int) -> None:
-    """Fill in ``protected``, which only matters for an inactive user.
+def _check_protected(
+    record: UserRecord, now: datetime, options: dict[str, Any]
+) -> None:
+    """Fill in ``protected``, unless the plan leaves the user alone without it.
 
     For an administrator this locks the admin role row and the row of another
     active administrator, whose login then waits: end the transaction soon.
     """
     from superset import db
 
-    if _inactive(record, now, days):
+    draft = plan([record], now=now, **options)
+    if draft.notify or draft.remove or draft.waiting:
         user = db.session.get(security_manager.user_model, record["id"])
         record["protected"] = user is not None and _is_protected(user)
 
 
-def _read_users(now: datetime, days: int) -> list[UserRecord]:
+def _read_users(now: datetime, options: dict[str, Any]) -> list[UserRecord]:
     """Read all users for the plan, leaving no transaction open."""
     from superset import db
 
-    users = _load_users(now, days)
+    users = _load_users(now, options["days"])
     db.session.commit()  # pylint: disable=consider-using-transaction
     for user in users:
-        _check_protected(user, now, days)
+        _check_protected(user, now, options)
         # Release the locks of the check before the next user.
         db.session.rollback()  # pylint: disable=consider-using-transaction
     return users
@@ -368,7 +366,7 @@ def _still(
         return None
     records = _load_users(now, options["days"], [user_id])
     for record in records:
-        _check_protected(record, now, options["days"])
+        _check_protected(record, now, options)
     if user_id not in getattr(plan(records, now=now, **options), decision):
         logger.warning(
             "user_inactivity: user id=%s changed during the run, skipped", user_id
@@ -512,7 +510,7 @@ def review_inactive_users() -> dict[str, Any]:
 
         # Naive UTC, as the Action Log.
         now = naive_utcnow()
-        decision = plan(_read_users(now, options["days"]), now=now, **options)
+        decision = plan(_read_users(now, options), now=now, **options)
         if (decision.notify or decision.remove) and not _action_log_covers(
             now, options["days"]
         ):
