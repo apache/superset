@@ -4614,6 +4614,83 @@ def test_saved_metric_distinct_modifier_stays_outside_parentheses(
     assert "(DISTINCT" not in sql, sql
 
 
+@pytest.mark.parametrize(
+    "expression,expected_sql,expected_rows",
+    [
+        ("DISTINCT -a", "SELECT DISTINCT (-a) AS uniq", [(-1,), (None,)]),
+        (
+            "DISTINCT /* units */ a",
+            "SELECT DISTINCT /* units */ (a) AS uniq",
+            [(1,), (None,)],
+        ),
+        ("ALL -a", "SELECT ALL (-a) AS uniq", [(-1,), (-1,), (None,)]),
+        (
+            "DISTINCT /* units */ -a",
+            "SELECT DISTINCT /* units */ (-a) AS uniq",
+            [(-1,), (None,)],
+        ),
+        (
+            "/* units */ DISTINCT -a",
+            "/* units */ DISTINCT (-a) AS uniq",
+            [(-1,), (None,)],
+        ),
+    ],
+)
+def test_saved_metric_projection_modifier_with_unary_or_comment_executes(
+    database: Database,
+    expression: str,
+    expected_sql: str,
+    expected_rows: list[tuple[int | None]],
+) -> None:
+    """
+    A projection modifier before a unary expression or a comment is kept
+    outside the grouping parentheses, and the generated query executes.
+
+    ``DISTINCT -a`` and ``DISTINCT /* units */ a`` are valid as written, but
+    grouping the whole expression (``(DISTINCT -a) AS uniq``) is not, so the
+    modifier must be recognised in these positions too. The duplicate row
+    makes ``DISTINCT`` and ``ALL`` return observably different results.
+    """
+    import sqlalchemy as sa
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    with database.get_sqla_engine() as engine:
+        with engine.begin() as connection:
+            connection.execute(sa.text("INSERT INTO t VALUES (1, 'Alice2')"))
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+        metrics=[SqlMetric(metric_name="uniq", expression=expression)],
+    )
+
+    sqla_query = table.get_sqla_query(
+        columns=[],
+        metrics=["uniq"],
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert expected_sql in sql, sql
+    assert "(DISTINCT" not in sql, sql
+    assert "(ALL" not in sql, sql
+
+    with database.get_sqla_engine() as engine:
+        with engine.connect() as connection:
+            rows = [tuple(row) for row in connection.execute(sqla_query.sqla_query)]
+
+    assert sorted(rows, key=lambda row: (row[0] is None, row[0])) == sorted(
+        expected_rows, key=lambda row: (row[0] is None, row[0])
+    )
+
+
 def test_orderby_adhoc_metric_matches_saved_metric_by_expression(
     database: Database,
     mocker: MockerFixture,
