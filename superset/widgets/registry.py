@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 
+from flask import g, has_app_context
 from superset_core.widgets.base import Widget
 
 logger = logging.getLogger(__name__)
@@ -45,12 +46,27 @@ def is_available(widget: type[Widget]) -> bool:
     try:
         return bool(widget.is_available())
     except Exception:  # pylint: disable=broad-except
-        logger.warning(
-            "Availability check failed for widget_type=%r; treating it as unavailable",
-            widget.widget_type,
-            exc_info=True,
-        )
+        if _first_failure(widget.widget_type):
+            logger.warning(
+                "Availability check failed for widget_type=%r; treating it as "
+                "unavailable",
+                widget.widget_type,
+                exc_info=True,
+            )
         return False
+
+
+def _first_failure(widget_type: str) -> bool:
+    """
+    Whether ``widget_type``'s check fails for the first time in this app
+    context. The host asks it on every lookup, many times a request, so its
+    failure is logged once a request.
+    """
+    if not has_app_context():
+        return True
+    failed: set[str] = getattr(g, "_failed_widget_checks", set())
+    g._failed_widget_checks = failed | {widget_type}
+    return widget_type not in failed
 
 
 def available_widget(widget_type: str) -> type[Widget] | None:

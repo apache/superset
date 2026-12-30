@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -78,6 +79,33 @@ def test_a_widget_type_whose_check_raises_is_unavailable() -> None:
         assert "failing-check-test-widget" not in available_widgets()
     finally:
         registry.pop("failing-check-test-widget", None)
+
+
+def test_a_failing_check_is_logged_once_a_request(
+    app: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    @widget(widget_type="noisy-check-test-widget", name="Noisy")
+    class Noisy(Widget):
+        controls_class = SeriesControls
+
+        @classmethod
+        def is_available(cls) -> bool:
+            raise RuntimeError("flag service unavailable")
+
+    def logged() -> int:
+        return sum("noisy-check-test-widget" in r.getMessage() for r in caplog.records)
+
+    try:
+        with caplog.at_level(logging.WARNING, logger="superset.widgets.registry"):
+            # The host asks on every lookup, many times a request.
+            for _ in range(3):
+                assert "noisy-check-test-widget" not in available_widgets()
+            assert logged() == 1
+            with app.app_context():
+                assert is_available(Noisy) is False
+            assert logged() == 2
+    finally:
+        registry.pop("noisy-check-test-widget", None)
 
 
 def test_core_contract_is_importable() -> None:
