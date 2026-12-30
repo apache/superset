@@ -645,8 +645,11 @@ def _dimension_key(value: Any) -> str:
     """The string a dimension value is compared as.
 
     A whole float is written without its fraction, so a tag of ``2004`` matches
-    a filter value of ``2004.0`` from a float column.
+    a filter value of ``2004.0`` from a float column, and a boolean in lower
+    case, so a tag of ``"true"`` matches a boolean filter value.
     """
+    if isinstance(value, bool):
+        return str(value).lower()
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value)

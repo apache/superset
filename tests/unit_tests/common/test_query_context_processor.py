@@ -3298,6 +3298,10 @@ def test_get_native_annotation_data_requires_annotation_read_access():
         ({"year": [2004.0]}, [{"col": "year", "op": "==", "val": 2004}], True),
         ({"rate": [1.5]}, [{"col": "rate", "op": "IN", "val": [1.5]}], True),
         ({"rate": [1.5]}, [{"col": "rate", "op": "NOT IN", "val": [1.50]}], False),
+        # Booleans are compared in lower case, as JSON writes them.
+        ({"active": ["true"]}, [{"col": "active", "op": "IN", "val": [True]}], True),
+        ({"active": [True]}, [{"col": "active", "op": "==", "val": "true"}], True),
+        ({"active": [False]}, [{"col": "active", "op": "==", "val": True}], False),
         ({"Country": ["USA"]}, [{"col": "country", "op": "IN", "val": ["UK"]}], True),
         # Every filter has to pass.
         (
