@@ -39,8 +39,9 @@ connections automatically. No action is needed for the default setup.
   `global.redis.password` overrides `redis.auth.password`, as in the Redis
   subchart.
 - If `extraSecretEnv` sets a `REDIS_HOST` or `REDIS_PASSWORD` that differs from
-  the bundled Redis host or password (an empty value counts as different),
-  rendering fails: move them to `cache.host` and `cache.password`. The chart cannot detect overrides made through `extraEnv`,
+  the host or password Superset uses for the bundled Redis (an empty value
+  counts as different), rendering fails: move them to `cache.host` and
+  `cache.password`. The chart cannot detect overrides made through `extraEnv`,
   `extraEnvRaw` or `envFromSecrets`, so set `cache.host` / `cache.password` for
   those as well.
 - If your values set `redis.auth.existingSecret: ""` (the previous default), the

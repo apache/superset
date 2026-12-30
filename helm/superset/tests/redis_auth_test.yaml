@@ -159,6 +159,31 @@ tests:
       redis.auth.existingSecret: my-own-secret
       extraSecretEnv.REDIS_HOST: ext.example.com
     asserts: *conflictFails
+  - it: fails when extraSecretEnv.REDIS_PASSWORD differs from cache.password with an existingSecret
+    template: secret-env.yaml
+    set:
+      redis.auth.existingSecret: my-own-secret
+      cache.password: cache-pw
+      extraSecretEnv.REDIS_PASSWORD: other-pw
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv names a bundled Service other than the configured one
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_HOST: my-superset-redis-replicas.default.svc.cluster.local
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv names the same Service in another namespace
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_HOST: my-superset-redis-headless.other.svc.cluster.local
+    asserts: *conflictFails
+  - it: accepts the fully qualified bundled host in extraSecretEnv
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_HOST: my-superset-redis-headless.default.svc.cluster.local
+    asserts:
+      - equal:
+          path: stringData.REDIS_HOST
+          value: my-superset-redis-headless.default.svc.cluster.local
   - it: accepts the bundled host in extraSecretEnv
     template: secret-env.yaml
     set:
