@@ -100,9 +100,6 @@ KNOWN_DIVERGENCES: dict[str, str] = {
     "echarts_timeseries_line/tooltip_metrics": (
         "tooltip-only metrics are not queried (#47097, fix in #47106)"
     ),
-    "gauge_chart/min_max_metrics": (
-        "Gauge's `min_metric`/`max_metric` bounds are not queried"
-    ),
 }
 
 

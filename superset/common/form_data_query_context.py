@@ -520,9 +520,13 @@ def _base_query_object(  # noqa: C901
     row_limit: int | None,
     order_desc: bool | None,
     filters_prepared: bool,
+    aliases: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build the shared frontend-equivalent portion of a QueryObject."""
-    columns, metrics, orderby = query_fields_from_form_data(form_data)
+    columns: list[Any]
+    metrics: list[Any]
+    orderby: list[list[Any]]
+    columns, metrics, orderby = query_fields_from_form_data(form_data, aliases)
     query: dict[str, Any] = {"columns": columns}
     if form_data.get("query_mode") != "raw":
         # Like ``extractQueryFields``: raw mode leaves metrics undefined. An
@@ -1846,6 +1850,11 @@ def build_query_objects_from_form_data(  # noqa: C901
         row_limit=row_limit,
         order_desc=order_desc,
         filters_prepared=filters_prepared,
+        # Mirror Gauge/buildQuery.ts without treating stale bounds as metrics
+        # when the chart switches to another visualization.
+        aliases={"min_metric": "metrics", "max_metric": "metrics"}
+        if effective_viz == "gauge_chart"
+        else None,
     )
 
     if effective_viz in {"table", "ag-grid-table"}:
