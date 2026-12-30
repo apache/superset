@@ -822,9 +822,11 @@ def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
         ]
         query["columns"] = remove_duplicates(
             (column for column in columns if column),
-            key=lambda col: (_label(col), col.get("sqlExpression"))
-            if isinstance(col, Mapping)
-            else col,
+            key=lambda col: (
+                (_label(col), col.get("sqlExpression"))
+                if isinstance(col, Mapping)
+                else col
+            ),
         )
         # by label: an adhoc column object in ``orderby`` is read as a metric
         query["orderby"] = [
