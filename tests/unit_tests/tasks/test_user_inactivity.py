@@ -66,6 +66,7 @@ def record(
         "id": user_id,
         "email": f"u{user_id}@example.com",
         "active": True,
+        "protected": False,
         "roles": ["Gamma"],
         "last_activity": last_activity,
         "notices": list(notices),
@@ -168,6 +169,7 @@ def test_plan_skips_users_it_cannot_judge(overrides: dict[str, Any]) -> None:
         {"roles": ["Admin"]},
         {"roles": ["Gamma", "admin"]},
         {"email": " "},
+        {"protected": True},
     ],
 )
 def test_plan_reports_users_it_must_not_touch(overrides: dict[str, Any]) -> None:
@@ -332,6 +334,24 @@ def test_local_times_are_read_as_utc(monkeypatch: pytest.MonkeyPatch) -> None:
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="needs time.tzset")
+def test_load_users_converts_local_times(
+    users: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under UTC a missing conversion would go unnoticed."""
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    try:
+        users["session"].get(users["model"], 1).last_login = local(ago(2))
+        users["session"].commit()
+        by_id = {r["id"]: r for r in module._load_users(NOW, 180)}
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+    assert by_id[1]["last_activity"] == ago(2)
 
 
 def test_first_run_only_warns(users: dict[str, Any]) -> None:
@@ -507,6 +527,7 @@ def test_access_given_back_starts_a_new_window(users: dict[str, Any]) -> None:
 
 
 def test_last_administrator_is_left_alone(users: dict[str, Any]) -> None:
+    """It is reported and does not use up the cap."""
     from flask import current_app
 
     from superset import security_manager
@@ -517,12 +538,15 @@ def test_last_administrator_is_left_alone(users: dict[str, Any]) -> None:
     session.commit()
 
     with (
-        patch.dict(current_app.config, {"USER_INACTIVITY_EXCLUDED_ROLES": []}),
+        patch.dict(
+            current_app.config,
+            {"USER_INACTIVITY_EXCLUDED_ROLES": [], "USER_INACTIVITY_MAX_PER_RUN": 1},
+        ),
         patch("superset.utils.core.send_email_smtp"),
     ):
         result = module.review_inactive_users()
 
-    assert result["removed"] == 1
+    assert (result["excluded"], result["removed"]) == (1, 1)
     session.expire_all()
     assert session.get(users["model"], 1).active is True
     assert session.get(users["model"], 2).active is False

@@ -72,6 +72,8 @@ class UserRecord(TypedDict):
     id: int
     email: str
     active: bool
+    # A service account or the last active administrator.
+    protected: bool
     roles: Collection[str]
     # Latest known use; None when nothing is known, and the user is skipped.
     last_activity: datetime | None
@@ -86,8 +88,8 @@ class InactivityPlan:
     remove: list[int] = field(default_factory=list)
     # Warned, still inside the grace period.
     waiting: list[int] = field(default_factory=list)
-    # Inactive but protected (excluded role) or impossible to warn (no email):
-    # reported, never changed.
+    # Inactive but protected (service account, last active administrator, excluded
+    # role) or impossible to warn (no email): reported, never changed.
     excluded: list[int] = field(default_factory=list)
     abort: str | None = None
 
@@ -126,7 +128,7 @@ def plan(
         held = {role.lower() for role in user["roles"]}
         if kept_role is not None and held <= {kept_role.lower()}:
             continue
-        if not user["email"].strip() or held & excluded:
+        if user["protected"] or not user["email"].strip() or held & excluded:
             result.excluded.append(user["id"])
             continue
         # A notice older than the last activity belongs to an earlier window.
@@ -185,6 +187,18 @@ def notice_email(
 def _local_to_utc(when: datetime) -> datetime:
     """Convert a naive time in the server's time zone to naive UTC."""
     return when.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _is_protected(user: Any) -> bool:
+    """The same guard as deleting a user: never a service account, never the last
+    active administrator. Locks the admin role row for an administrator."""
+    from superset.daos.user import UserDAO, UserDeletionBlockedError
+
+    try:
+        UserDAO.check_can_delete(user)
+    except UserDeletionBlockedError:
+        return True
+    return False
 
 
 def _latest(column: Any, key: Any, *criteria: Any) -> dict[int, datetime]:
@@ -260,15 +274,21 @@ def _load_users(
         ]
         if user.id in used:
             seen.append(used[user.id])
+        last_activity = max(seen) if seen else None
         records.append(
             {
                 "id": user.id,
                 "email": user.email or "",
                 "active": bool(user.active),
+                # Only matters for, and is only checked for, inactive users.
+                "protected": bool(user.active)
+                and last_activity is not None
+                and last_activity <= cutoff
+                and _is_protected(user),
                 # Includes roles granted through groups, as
                 # UserDAO.check_can_delete.
                 "roles": [role.name for role in security_manager.get_user_roles(user)],
-                "last_activity": max(seen) if seen else None,
+                "last_activity": last_activity,
                 "notices": notices.get(user.id, []),
             }
         )
@@ -307,28 +327,17 @@ def _still(
 ) -> Any | None:
     """Return the locked user if a fresh plan still makes the same decision.
 
-    Earlier users took time, and the user may have logged in or been given an
-    excluded role since the plan was made. The row stays locked until the
-    caller commits or rolls back, which it must do in either case.
+    Earlier users took time, and the user may have logged in, been given an
+    excluded role or become the last active administrator since the plan was
+    made. The row stays locked until the caller commits or rolls back, which it
+    must do in either case.
     """
     from superset import db
-    from superset.daos.user import UserDAO, UserDeletionBlockedError
 
     # Rows loaded for earlier users would hide what changed since.
     db.session.expire_all()
     user = db.session.get(security_manager.user_model, user_id, with_for_update=True)
     if user is None:
-        return None
-    # The same guard as deleting a user: never a service account, never the
-    # last active administrator.
-    try:
-        UserDAO.check_can_delete(user)
-    except UserDeletionBlockedError:
-        logger.warning(
-            "user_inactivity: user id=%s is a service account or the last "
-            "active administrator, needs manual review",
-            user_id,
-        )
         return None
     records = _load_users(now, options["days"], [user_id])
     if user_id not in getattr(plan(records, now=now, **options), decision):
@@ -500,7 +509,8 @@ def review_inactive_users() -> dict[str, Any]:
             return _aborted(decision.abort)
         if decision.excluded:
             logger.warning(
-                "user_inactivity: inactive users with an excluded role or no "
+                "user_inactivity: inactive service accounts, the last active "
+                "administrator, and inactive users with an excluded role or no "
                 "email need manual review: %s",
                 decision.excluded,
             )
