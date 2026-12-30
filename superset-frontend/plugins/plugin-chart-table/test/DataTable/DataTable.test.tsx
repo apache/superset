@@ -294,3 +294,23 @@ test('emits filtered rows again when a value changes on a row with a stable id',
   await flushRaf();
   expect(onFilteredRowsChange).toHaveBeenCalledTimes(2);
 });
+
+// A re-render that arrives before the queued frame cancels it; the rows must
+// still be emitted once the signature settles.
+test('emits filtered rows when a re-render cancels the queued frame', async () => {
+  const onFilteredRowsChange = jest.fn();
+  const { rerender } = render(
+    renderDataTable(columns, { onFilteredRowsChange }),
+  );
+  rerender(
+    renderDataTable(columns, {
+      onFilteredRowsChange,
+      data: data.map(row => ({ ...row })),
+    }),
+  );
+
+  await flushRaf();
+
+  expect(onFilteredRowsChange).toHaveBeenCalledTimes(1);
+  expect(onFilteredRowsChange).toHaveBeenCalledWith(data);
+});

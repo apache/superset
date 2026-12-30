@@ -795,9 +795,31 @@ function buildDataMaskForFilter(
 }
 
 /**
+ * Combine a `>=` and a `<=` clause, in either order, into the BETWEEN that
+ * keeps the same rows. Returns null for any other pair: BETWEEN is inclusive,
+ * so a strict bound would widen.
+ */
+function combineInclusiveBounds(
+  first: RisonFilter,
+  second: RisonFilter,
+): RisonFilter | null {
+  const lower = [first, second].find(({ operator }) => operator === '>=');
+  const upper = [first, second].find(({ operator }) => operator === '<=');
+  if (!lower || !upper) {
+    return null;
+  }
+  return {
+    subject: first.subject,
+    operator: 'BETWEEN',
+    comparator: [lower.comparator, upper.comparator] as (string | number)[],
+  };
+}
+
+/**
  * Intelligently inject Rison filters into native filters where possible,
  * falling back to brute-force injection for unmatched filters. A native filter
  * holds one clause, so further clauses that match it are returned as unmatched.
+ * The exception is a range filter, which takes a `>=` and a `<=` as one range.
  */
 export function injectRisonFiltersIntelligently(
   risonFilters: RisonFilter[],
@@ -806,7 +828,11 @@ export function injectRisonFiltersIntelligently(
 ): IntelligentRisonInjectionResult {
   const updatedDataMask = { ...currentDataMask };
   const unmatchedFilters: RisonFilter[] = [];
-  const injectedFilterIds = new Set<string>();
+  // The clauses each native filter shows, in the order they were injected.
+  const shownClauses = new Map<
+    string,
+    { filter: RisonFilter; extraFormData: unknown }[]
+  >();
   let matchedNativeFilter = false;
 
   risonFilters.forEach(risonFilter => {
@@ -821,26 +847,45 @@ export function injectRisonFiltersIntelligently(
         // The filter controls only know the first target's column and rebuild
         // their clause from it, so a clause on any other target can't be
         // shown in the native filter without moving to the wrong column.
-        const dataMaskEntry = isFirstTarget
-          ? buildDataMaskForFilter(
-              risonFilter,
-              { ...matchedFilter, id: filterId } as MatchableNativeFilter,
-              columnName,
-            )
-          : null;
+        const buildEntry = (filter: RisonFilter) =>
+          buildDataMaskForFilter(
+            filter,
+            { ...matchedFilter, id: filterId } as MatchableNativeFilter,
+            columnName,
+          );
+        const dataMaskEntry = isFirstTarget ? buildEntry(risonFilter) : null;
+        const shown = shownClauses.get(filterId);
 
-        if (dataMaskEntry && injectedFilterIds.has(filterId)) {
-          // Overwriting would lose the first clause. One that repeats it is
-          // already applied. Known limit: the rewritten URL holds only the
-          // routed clause, so reloading it replaces or clears the first one.
+        if (dataMaskEntry && shown) {
+          const { extraFormData } = dataMaskEntry;
+          // A clause that repeats one the filter shows is already applied.
           if (
-            !isEqual(
-              updatedDataMask[filterId].extraFormData,
-              dataMaskEntry.extraFormData,
-            )
+            shown.some(clause => isEqual(clause.extraFormData, extraFormData))
           ) {
-            unmatchedFilters.push({ ...risonFilter, subject: columnName });
+            return;
           }
+
+          const combined =
+            matchedFilter.filterType === 'filter_range' && shown.length === 1
+              ? combineInclusiveBounds(shown[0].filter, risonFilter)
+              : null;
+          const combinedEntry = combined && buildEntry(combined);
+          if (combined && combinedEntry) {
+            updatedDataMask[filterId] = {
+              ...updatedDataMask[filterId],
+              ...combinedEntry,
+            };
+            shown.push(
+              { filter: risonFilter, extraFormData },
+              { filter: combined, extraFormData: combinedEntry.extraFormData },
+            );
+            return;
+          }
+
+          // Overwriting would lose the first clause. Known limit: the
+          // rewritten URL holds only the routed clause, so reloading it
+          // replaces or clears the first one.
+          unmatchedFilters.push({ ...risonFilter, subject: columnName });
           return;
         }
 
@@ -849,7 +894,9 @@ export function injectRisonFiltersIntelligently(
             ...updatedDataMask[filterId],
             ...dataMaskEntry,
           };
-          injectedFilterIds.add(filterId);
+          shownClauses.set(filterId, [
+            { filter: risonFilter, extraFormData: dataMaskEntry.extraFormData },
+          ]);
           return;
         }
 
@@ -871,7 +918,7 @@ export function injectRisonFiltersIntelligently(
             matchedFilter.filterType,
           );
         if (
-          !injectedFilterIds.has(filterId) &&
+          !shownClauses.has(filterId) &&
           !keepsRestoredValue &&
           !(matchedFilter as MatchableNativeFilter).controlValues
             ?.enableEmptyFilter
