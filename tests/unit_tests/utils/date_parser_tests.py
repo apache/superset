@@ -956,6 +956,19 @@ def test_parse_past_timedelta(mock_datetime: Mock) -> None:
         time_shift="59 days ago",
         time_shift_is_display_shift=True,
     ) == (datetime(2026, 3, 1), datetime(2026, 4, 1))
+    # A leading sign is ignored by the parser when a direction word is
+    # present, so signed phrases invert like their unsigned forms.
+    for phrase in ("-59 days ago", "+59 days ago"):
+        assert get_since_until(
+            "2026-01-01 : 2026-02-01",
+            time_shift=phrase,
+            time_shift_is_display_shift=True,
+        ) == (datetime(2026, 3, 1), datetime(2026, 4, 1))
+    assert get_since_until(
+        "2026-03-01 : 2026-04-01",
+        time_shift="-59 days later",
+        time_shift_is_display_shift=True,
+    ) == (datetime(2026, 1, 1), datetime(2026, 2, 1))
 
 
 def test_get_past_or_future() -> None:
