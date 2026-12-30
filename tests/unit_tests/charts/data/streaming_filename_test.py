@@ -67,6 +67,12 @@ def test_client_filename_without_extension_gets_csv_suffix() -> None:
     assert 'filename="quarterly_revenue.csv"' in disposition
 
 
+def test_non_ascii_filename_with_csv_extension_falls_back_to_export() -> None:
+    response = _build_response("売上.csv")
+    disposition = response.headers["Content-Disposition"]
+    assert 'filename="export.csv"' in disposition
+
+
 def test_streamed_body_uses_csv_export_encoding(app: Flask) -> None:
     """The streamed body honors CSV_EXPORT encoding, writing the BOM once."""
     chunks = ["name;city\r\n", "Müller;Köln\r\n"]
