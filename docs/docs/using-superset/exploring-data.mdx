@@ -469,6 +469,9 @@ chart the layer reads from:
 - Only filters in scope for the chart drawing the layer are applied.
 - A filter on a column the source chart's dataset does not have is skipped. The chart data API
   lists the skipped columns as `rejected_filter_columns` in the layer's `annotation_data` entry.
+- A source chart on a semantic view takes the filters only when the chart drawing the layer uses
+  the same view. Otherwise every filter is skipped, as a semantic view on a dashboard ignores
+  filters selected against a dataset or another view.
 - The dashboard time range is not part of this option. Use **Override time range** for it.
 
 ### Advanced Analytics
