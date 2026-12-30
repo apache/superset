@@ -118,7 +118,7 @@ dependencies = [
     # superset/sql/parse.py also imports the private `_traverse_scope` and
     # `_traverse_ctes` from sqlglot.optimizer.scope, which any release may move:
     # run tests/unit_tests/sql/parse_tests.py when bumping
-    "sqlglot>=30.31.0, <31", # 30.16.0 adds Trino inline UDF IF/CASE routine statement parsing
+    "sqlglot>=30.38.0, <31", # 30.16.0 adds Trino inline UDF IF/CASE routine statement parsing
     # newer pandas needs 0.9+
     "tabulate>=0.10.0, <1.0",
     "typing-extensions>=4.16.0, <5",
