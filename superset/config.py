@@ -900,6 +900,14 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # These features are finished but currently being tested.
     # They are usable, but may still contain some bugs.
     # -----------------------------------------------------------------
+    # Accessibility option: render ECharts visualizations with the SVG renderer
+    # instead of canvas, so chart text stays real text that scales cleanly,
+    # follows theme colors and can be inspected by assistive tech. Not
+    # required for WCAG conformance (browser zoom covers resize text, and text
+    # in charts is exempt from images of text). Default is off because SVG has
+    # higher overhead than canvas on dashboards with very large series.
+    # @lifecycle: testing
+    "ACCESSIBLE_CHART_RENDERING": False,
     # Enables filter functionality in Alerts and Reports
     # @lifecycle: testing
     "ALERT_REPORTS_FILTER": False,
@@ -1117,6 +1125,12 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @category: runtime_config
     # @docs: https://superset.apache.org/docs/configuration/cache
     "THUMBNAILS": False,
+    # Recompute chart and dashboard thumbnails when they are saved
+    # (requires THUMBNAILS)
+    # @lifecycle: stable
+    # @category: runtime_config
+    # @docs: https://superset.apache.org/docs/configuration/cache
+    "THUMBNAILS_SQLA_LISTENERS": False,
     # =================================================================
     # STABLE - INTERNAL/ADMIN
     # =================================================================

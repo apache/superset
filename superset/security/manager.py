@@ -104,7 +104,12 @@ from werkzeug.local import LocalProxy
 
 from superset.charts.query_mode import is_tree_query_mode
 from superset.common.chart_data import ChartDataResultType
-from superset.constants import EMPTY_FILTER_SQL_EXPRESSION, RouteMethod
+from superset.constants import (
+    EMPTY_FILTER_SQL_EXPRESSION,
+    QUERY_EXECUTED_SCRIPT_KEY,
+    QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY,
+    RouteMethod,
+)
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     DatasetInvalidPermissionEvaluationException,
@@ -404,6 +409,16 @@ DATABASE_PERM_REGEX = re.compile(r"^\[.+\]\.\(id\:(?P<id>\d+)\)$")
 # Permissions whose view menu names include a catalog: ``[database].[catalog]`` and
 # ``[database].[catalog].[schema]``.
 CATALOG_SCOPED_PERMISSIONS = frozenset({"catalog_access", "schema_access"})
+
+
+def _split_perm(view_menu_name: str) -> list[str]:
+    """
+    Split a catalog or schema permission into the names it is made of.
+
+    The split is at the brackets, not at the dots, because names can contain dots:
+    ``[prod].[sales.main]`` gives ``["prod", "sales.main"]``.
+    """
+    return view_menu_name[1:-1].split("].[")
 
 
 class DatabaseCatalogSchema(NamedTuple):
@@ -3700,6 +3715,8 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         "update_roles_users",
         "list_roles",
         "can_update_role",
+        "can_export_roles",
+        "can_import_roles",
         "all_query_access",
         "can_grant_guest_token",
         "can_set_embedded",
@@ -4236,7 +4253,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         if not (view_menu_name.startswith("[") and view_menu_name.endswith("]")):
             return None
-        parts = view_menu_name[1:-1].split("].[")
+        parts = _split_perm(view_menu_name)
         if permission_name == "catalog_access" and len(parts) == 2:
             return parts[0], parts[1], None
         if permission_name == "schema_access" and len(parts) == 3:
@@ -4477,13 +4494,24 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         from superset import is_feature_enabled
 
-        if (
-            (
+        if self.is_guest_user():
+            # An embedded guest reaches a dashboard member datasource through
+            # its guest token, so honour the token's dataset scope here the
+            # same way the chart-data path does. Restrict to table members
+            # whose id the token's ``datasets`` allowlist permits; the
+            # allowlist lives in dataset-id space, so non-table members fail
+            # closed. Guests are kept to this branch rather than falling
+            # through to the broader dashboard-viewer path below.
+            return bool(
                 is_feature_enabled("EMBEDDED_SUPERSET")
-                and self.is_guest_user()
                 and self.has_guest_access(dashboard)
+                and dashboard.has_member_datasource(datasource)
+                and getattr(datasource, "type", None) == DatasourceType.TABLE
+                and self._guest_token_allows_dataset(getattr(datasource, "id", None))
             )
-            or self.has_promiscuous_dashboard_access(dashboard)
+
+        if self.has_promiscuous_dashboard_access(
+            dashboard
         ) and dashboard.has_member_datasource(datasource):
             return True
 
@@ -5119,7 +5147,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         default_schema = database.get_default_schema(default_catalog)
 
         for perm in schema_access:
-            parts = [part[1:-1] for part in perm.split(".")]
+            parts = _split_perm(perm)
 
             if parts[0] != database.database_name:
                 continue
@@ -5188,14 +5216,14 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         default_catalog = database.get_default_catalog()
 
         for perm in catalog_access:
-            parts = [part[1:-1] for part in perm.split(".")]
+            parts = _split_perm(perm)
             if parts[0] == database.database_name:
                 accessible_catalogs.add(parts[1])
 
         # schema access
         schema_access = self.user_view_menu_names("schema_access")
         for perm in schema_access:
-            parts = [part[1:-1] for part in perm.split(".")]
+            parts = _split_perm(perm)
 
             if parts[0] != database.database_name:
                 continue
@@ -7835,7 +7863,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # If the DB engine spec doesn't implement the logic the schema is read
                 # from the SQLAlchemy URI if possible; if not, we use the SQLAlchemy
                 # inspector to read it.
-                from superset.models.sql_lab import Query
+                from superset.models.sql_lab import Query, SavedQuery
 
                 # Prefer the caller's ``rendered_sql`` (SQL Lab execution hands
                 # over the text it is about to run), then the rendered
@@ -7848,7 +7876,23 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # as-is, into engine-spec schema resolution (e.g. Postgres
                 # ``search_path`` detection).
                 typed_query = cast(Query, query)
+                # Only SQL Lab queries carry a stored script; a saved query's
+                # `extra_json` is user-set, so it is checked on its `sql`.
+                query_extra = {} if isinstance(query, SavedQuery) else typed_query.extra
                 executed_sql = getattr(typed_query, "executed_sql", None)
+                submitted_script = query_extra.get(QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY)
+                executed_script = query_extra.get(QUERY_EXECUTED_SCRIPT_KEY)
+                if isinstance(submitted_script, str):
+                    # The submitted statements plus the last executed block, which
+                    # is what the check read before scripts were stored; the
+                    # mutated blocks are kept only for the export replay.
+                    executed_sql = (
+                        f"{submitted_script}\n;\n{executed_sql}"
+                        if isinstance(executed_sql, str) and executed_sql
+                        else submitted_script
+                    )
+                elif isinstance(executed_script, str):
+                    executed_sql = executed_script
                 stored_executed_sql: str | None = (
                     executed_sql
                     if rendered_sql is None
