@@ -15,6 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 from base64 import b85encode
+from collections.abc import Callable
 from inspect import (
     getmembers,
     getsourcefile,
@@ -25,7 +26,7 @@ from inspect import (
     signature,
 )
 from textwrap import indent
-from typing import Any, Callable
+from typing import Any
 
 from superset.utils.hashing import md5_non_security
 

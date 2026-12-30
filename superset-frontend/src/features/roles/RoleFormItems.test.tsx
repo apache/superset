@@ -82,7 +82,7 @@ test.each([
 
     render(<PermissionsField addDangerToast={addDangerToast} />);
     const combobox = screen.getByRole('combobox');
-    await waitFor(() => userEvent.click(combobox));
+    await userEvent.click(combobox);
     await userEvent.clear(combobox);
     await userEvent.type(combobox, search, { delay: 10 });
 
@@ -136,7 +136,7 @@ test('UsersField shows a user matched by email even though the label is their na
 
   render(<UsersField addDangerToast={addDangerToast} loading={false} />);
   const combobox = screen.getByRole('combobox');
-  await waitFor(() => userEvent.click(combobox));
+  await userEvent.click(combobox);
   await userEvent.clear(combobox);
   await userEvent.type(combobox, 'jane@example.com', { delay: 10 });
 
@@ -178,7 +178,7 @@ test('UsersField shows a user matched by username even though neither line shows
 
   render(<UsersField addDangerToast={addDangerToast} loading={false} />);
   const combobox = screen.getByRole('combobox');
-  await waitFor(() => userEvent.click(combobox));
+  await userEvent.click(combobox);
   await userEvent.clear(combobox);
   await userEvent.type(combobox, '00f09b2e', { delay: 10 });
 
@@ -210,7 +210,7 @@ test('UsersField orders users by display name rather than by id', async () => {
   });
 
   render(<UsersField addDangerToast={addDangerToast} loading={false} />);
-  await waitFor(() => userEvent.click(screen.getByRole('combobox')));
+  await userEvent.click(screen.getByRole('combobox'));
 
   const optionTitles = () =>
     Array.from(
@@ -229,7 +229,7 @@ test('UsersField options are announced by name rather than by user id', async ()
   });
 
   render(<UsersField addDangerToast={addDangerToast} loading={false} />);
-  await waitFor(() => userEvent.click(screen.getByRole('combobox')));
+  await userEvent.click(screen.getByRole('combobox'));
 
   expect(
     await screen.findByRole('option', { name: 'Amy' }),
@@ -257,7 +257,7 @@ test('UsersField announces a preselected user outside the first page by name', a
       <UsersField addDangerToast={addDangerToast} loading={false} />
     </Form>,
   );
-  await waitFor(() => userEvent.click(screen.getByRole('combobox')));
+  await userEvent.click(screen.getByRole('combobox'));
 
   expect(
     await screen.findByRole('option', { name: 'Amy' }),

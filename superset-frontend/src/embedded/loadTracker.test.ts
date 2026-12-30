@@ -235,12 +235,17 @@ const withFilter = (
   state: LoadTrackerInput,
   value: unknown,
   extraFormData: Record<string, unknown> = {},
+  filterType = 'filter_select',
 ): LoadTrackerInput =>
   ({
     ...state,
     nativeFilters: {
       filters: {
-        'NATIVE_FILTER-1': { id: 'NATIVE_FILTER-1', type: 'NATIVE_FILTER' },
+        'NATIVE_FILTER-1': {
+          id: 'NATIVE_FILTER-1',
+          type: 'NATIVE_FILTER',
+          filterType,
+        },
       },
     },
     dataMask: {
@@ -275,9 +280,12 @@ test('summarizeLoadState does not wait for a filter without a value', () => {
   );
   expect(summarizeLoadState(withFilter(loaded, null)).status).toBe('ready');
   expect(summarizeLoadState(withFilter(loaded, [])).status).toBe('ready');
-  expect(summarizeLoadState(withFilter(loaded, [null, null])).status).toBe(
-    'ready',
-  );
+  // [null, null] is how a range spells cleared; a select would mean two
+  // <NULL> picks by it, so the type decides.
+  expect(
+    summarizeLoadState(withFilter(loaded, [null, null], {}, 'filter_range'))
+      .status,
+  ).toBe('ready');
 });
 
 test('summarizeLoadState waits for a selected NULL or an open range to be applied', () => {

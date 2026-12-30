@@ -374,7 +374,6 @@ test('handles slow network without race condition', async () => {
 
   await userEvent.click(nextButton);
 
-  // Should be loading
   await waitFor(() => {
     expect(screen.getByLabelText('Loading')).toBeInTheDocument();
   });
@@ -415,7 +414,6 @@ test('scrolls to top after data loads, not before', async () => {
 
   await userEvent.click(nextButton);
 
-  // Should be loading
   await waitFor(() => {
     expect(screen.getByLabelText('Loading')).toBeInTheDocument();
   });
@@ -486,7 +484,6 @@ test('cleans up animation frame on unmount during loading', async () => {
 
   await userEvent.click(nextButton);
 
-  // Should be loading
   await waitFor(() => {
     expect(screen.getByLabelText('Loading')).toBeInTheDocument();
   });
@@ -530,7 +527,6 @@ test('handles AbortError without setState after unmount', async () => {
   const nextButton = screen.getByRole('button', { name: 'Next Page' });
   await userEvent.click(nextButton);
 
-  // Should be loading
   await waitFor(() => {
     expect(screen.getByLabelText('Loading')).toBeInTheDocument();
   });

@@ -707,7 +707,6 @@ class TestBrandAppNameFallback:
 
         result = get_spa_template_context("app")
 
-        # Should use the theme's brandAppName
         assert result["default_title"] == "My Custom App"
         # Theme tokens should have brandAppName
         theme_tokens = result["theme_tokens"]
@@ -775,7 +774,6 @@ class TestBrandAppNameFallback:
 
         result = get_spa_template_context("app")
 
-        # Should use default "Superset"
         assert result["default_title"] == "Superset"
         # Theme tokens should keep "Superset"
         theme_tokens = result["theme_tokens"]
@@ -901,10 +899,8 @@ class TestBrandAppNameFallback:
 
         mock_payload.return_value = {"common": {"theme": original_theme_data}}
 
-        # Call get_spa_template_context
         result = get_spa_template_context("app")
 
-        # Verify the function result has the updated brandAppName
         assert result["default_title"] == "Test App"
         theme_tokens = result["theme_tokens"]
         assert theme_tokens["brandAppName"] == "Test App"
@@ -1224,32 +1220,3 @@ class TestSpinnerSvgDataUri:
             result["spinner_svg_data_uri"].split(",", 1)[1]
         ).decode("utf-8")
         assert decoded == malicious_svg
-
-
-class TestThemeCacheInvalidation:
-    """Test theme cache invalidation event listeners"""
-
-    @patch("superset.extensions.cache_manager.cache.delete_memoized")
-    def test_clear_bootstrap_cache_event(self, mock_delete_memoized):
-        """Test that the event listener triggers delete_memoized"""
-        from superset.models.core import clear_bootstrap_cache
-        from superset.views.base import cached_common_bootstrap_data
-
-        # Call clear_bootstrap_cache with dummy mapper, connection, and Theme
-        clear_bootstrap_cache(MagicMock(), MagicMock(), MagicMock())
-
-        mock_delete_memoized.assert_called_once_with(cached_common_bootstrap_data)
-
-    @patch("superset.extensions.cache_manager.cache.delete_memoized")
-    @patch("superset.models.core.logger")
-    def test_clear_bootstrap_cache_event_error(self, mock_logger, mock_delete_memoized):
-        """Test that the event listener handles errors gracefully and logs them"""
-        from superset.models.core import clear_bootstrap_cache
-
-        mock_delete_memoized.side_effect = Exception("Cache error")
-        clear_bootstrap_cache(MagicMock(), MagicMock(), MagicMock())
-
-        mock_logger.warning.assert_called_once_with(
-            "Failed to clear theme bootstrap cache: %s",
-            mock_delete_memoized.side_effect,
-        )

@@ -57,6 +57,16 @@ class TagDeleteForbiddenValidationError(ValidationError):
         super().__init__(message, field_name="tags")
 
 
+class TagUpdateForbiddenValidationError(ValidationError):
+    """A tag exists but may not be updated (a system-generated tag, or the
+    caller is neither an admin nor the tag's creator). Same rules as
+    ``TagDeleteForbiddenValidationError``.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, field_name="tags")
+
+
 class TagAccessValidationError(ValidationError):
     """The access check for a tagged object could not be completed -- e.g. a
     saved query whose Jinja-templated SQL is malformed (``TemplateError``) or

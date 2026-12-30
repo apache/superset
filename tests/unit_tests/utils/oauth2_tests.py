@@ -26,6 +26,7 @@ from datetime import datetime
 from typing import cast
 
 import pytest
+import requests
 from freezegun import freeze_time
 from pytest_mock import MockerFixture
 from sqlalchemy import Column, create_engine, DateTime, Integer, String
@@ -37,6 +38,7 @@ from superset.exceptions import (
     AcquireDistributedLockFailedException,
     LockAlreadyHeldException,
     OAuth2Error,
+    OAuth2ProviderUnreachableError,
     OAuth2RedirectError,
     OAuth2TokenRefreshError,
 )
@@ -117,6 +119,7 @@ def test_get_oauth2_access_token_base_no_refresh(mocker: MockerFixture) -> None:
     Test `get_oauth2_access_token` when token is expired and there's no refresh.
     """
     db = mocker.patch("superset.utils.oauth2.db")
+    retire = mocker.patch("superset.utils.oauth2._retire_token")
     db_engine_spec = mocker.MagicMock()
     token = mocker.MagicMock()
     token.access_token = "access-token"  # noqa: S105
@@ -128,7 +131,7 @@ def test_get_oauth2_access_token_base_no_refresh(mocker: MockerFixture) -> None:
         assert get_oauth2_access_token({}, 1, 1, db_engine_spec) is None
 
     # check that token was deleted
-    db.session.delete.assert_called_with(token)
+    retire.assert_called_once_with(db.session, token)
 
 
 def test_refresh_oauth2_token_force_refreshes_valid_token(
@@ -193,6 +196,7 @@ def test_force_refresh_commits_deletion_without_refresh_token(
 ) -> None:
     """The isolated forced-refresh session durably removes unusable rows."""
     db = mocker.patch("superset.utils.oauth2.db")
+    retire = mocker.patch("superset.utils.oauth2._retire_token")
     mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
     mocker.patch("superset.utils.oauth2.DistributedLock")
     token = mocker.MagicMock(
@@ -212,7 +216,7 @@ def test_force_refresh_commits_deletion_without_refresh_token(
     )
 
     assert result is None
-    db.session.delete.assert_called_once_with(token)
+    retire.assert_called_once_with(db.session, token)
     db.session.commit.assert_called_once_with()
 
 
@@ -449,6 +453,7 @@ def test_refresh_oauth2_token_deletes_token_on_oauth2_exception(
     was revoked), the invalid token should be deleted and the exception re-raised.
     """
     db = mocker.patch("superset.utils.oauth2.db")
+    retire = mocker.patch("superset.utils.oauth2._retire_token")
     mocker.patch("superset.utils.oauth2.DistributedLock")
 
     class OAuth2ExceptionError(Exception):
@@ -471,7 +476,7 @@ def test_refresh_oauth2_token_deletes_token_on_oauth2_exception(
     ):
         refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
 
-    db.session.delete.assert_called_with(token)
+    retire.assert_called_once_with(db.session, token)
     db.session.flush.assert_called_once()
     assert (
         "OAuth2 token refresh failed: database_id=1 engine=postgresql "
@@ -489,6 +494,7 @@ def test_refresh_oauth2_token_starts_dance_for_vendor_exception(
 ) -> None:
     """A sanitized vendor refresh failure must still start re-authentication."""
     db = mocker.patch("superset.utils.oauth2.db")
+    retire = mocker.patch("superset.utils.oauth2._retire_token")
     mocker.patch("superset.utils.oauth2.DistributedLock")
 
     class VendorOAuthError(Exception):
@@ -531,7 +537,7 @@ def test_refresh_oauth2_token_starts_dance_for_vendor_exception(
             refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, VendorEngineSpec)
 
     assert exc_info.value is redirect
-    db.session.delete.assert_called_once_with(token)
+    retire.assert_called_once_with(db.session, token)
     db.session.flush.assert_called_once()
     start_oauth2_dance.assert_called_once_with(database)
     needs_oauth2.assert_not_called()
@@ -581,6 +587,48 @@ def test_refresh_oauth2_token_keeps_token_on_other_exception(
     assert "provider-payload-sentinel" not in "".join(
         traceback.format_exception(exc_info.value)
     )
+
+
+def test_refresh_oauth2_token_network_error_raises_typed_error(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A network failure during token refresh is a typed 424, not a raw ConnectionError.
+
+    The refresh token is kept since it may still be valid.
+    """
+    db = mocker.patch("superset.utils.oauth2.db")
+    retire = mocker.patch("superset.utils.oauth2._retire_token")
+    mocker.patch("superset.utils.oauth2.DistributedLock")
+
+    class OAuth2ExceptionError(Exception):
+        pass
+
+    db_engine_spec = mocker.MagicMock()
+    db_engine_spec.engine = "gsheets"
+    db_engine_spec.oauth2_exception = OAuth2ExceptionError
+    db_engine_spec.get_oauth2_fresh_token.side_effect = (
+        requests.exceptions.ConnectionError(
+            "Connection aborted.", ConnectionResetError(104, "reset by peer")
+        )
+    )
+    token = mocker.MagicMock()
+    token.access_token = None
+    token.refresh_token = "refresh-token-sentinel"  # noqa: S105
+    db.session.query().filter_by().order_by().limit().first.return_value = token
+
+    with (
+        caplog.at_level(logging.WARNING, logger="superset.utils.oauth2"),
+        pytest.raises(OAuth2ProviderUnreachableError) as exc_info,
+    ):
+        refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
+
+    assert isinstance(exc_info.value, OAuth2Error)
+    assert exc_info.value.status == 424
+    retire.assert_not_called()
+    assert "error_type=ConnectionError" in caplog.text
+    assert "refresh-token-sentinel" not in caplog.text
 
 
 def test_refresh_oauth2_token_no_access_token_in_response(
@@ -739,6 +787,7 @@ def test_refresh_oauth2_token_deletes_when_no_refresh_token_under_lock(
     trigger the OAuth2 dance.
     """
     db = mocker.patch("superset.utils.oauth2.db")
+    retire = mocker.patch("superset.utils.oauth2._retire_token")
     mocker.patch("superset.utils.oauth2.DistributedLock")
     db_engine_spec = mocker.MagicMock()
     token = mocker.MagicMock()
@@ -751,7 +800,7 @@ def test_refresh_oauth2_token_deletes_when_no_refresh_token_under_lock(
         result = refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
 
     assert result is None
-    db.session.delete.assert_called_with(token)
+    retire.assert_called_once_with(db.session, token)
     db_engine_spec.get_oauth2_fresh_token.assert_not_called()
 
 

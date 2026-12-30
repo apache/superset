@@ -721,8 +721,8 @@ def test_model_view_rls_add_name_unique(admin_client):
 def test_model_view_rls_add_duplicate_name_error_is_descriptive(admin_client):
     """Creating a rule with an existing name returns a descriptive message.
 
-    The duplicate is rejected before the DB write so the client receives the
-    reason instead of an empty/opaque ``IntegrityError`` string.
+    The database's unique constraint rejects the duplicate and the command
+    translates the ``IntegrityError`` into a descriptive validation error.
     """
     test_dataset = _get_test_dataset()
     rv = admin_client.post(
@@ -1181,11 +1181,12 @@ def test_rls_filter_in_sqllab_adhoc_query_cache_key():
 
 @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
 def test_create_api_invalid_subject_failure(admin_client):
+    table = db.session.query(SqlaTable).first()
     payload = {
         "name": "rls 1",
         "clause": "1=1",
         "filter_type": "Base",
-        "tables": [1],
+        "tables": [table.id],
         "subjects": [999999],
     }
     rv = admin_client.post("/api/v1/rowlevelsecurity/", json=payload)

@@ -111,7 +111,7 @@ extraEnv: {}
   # SERVER_THREADS_AMOUNT: 20
   # GUNICORN_KEEPALIVE: 2
   # SERVER_LIMIT_REQUEST_LINE: 0
-  # SERVER_LIMIT_REQUEST_FIELD_SIZE: 0
+  # SERVER_LIMIT_REQUEST_FIELD_SIZE: 65536
   # See: https://superset.apache.org/docs/configuration/event-logging/#statsd-logging
   # SERVER_STATSD_HOST: localhost
   # SERVER_STATSD_PORT: 8125

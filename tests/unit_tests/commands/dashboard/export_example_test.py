@@ -22,8 +22,10 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import pandas as pd
 import pytest
 import yaml
+from pytest_mock import MockerFixture
 
 from superset.commands.dashboard.exceptions import DashboardNotFoundError
 from superset.commands.dashboard.export_example import (
@@ -33,6 +35,7 @@ from superset.commands.dashboard.export_example import (
     export_dataset_data,
     export_dataset_yaml,
     ExportExampleCommand,
+    prune_excluded_references,
     remap_position,
     sanitize_filename,
 )
@@ -40,6 +43,8 @@ from superset.common.db_query_status import QueryStatus
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.utils import json
+from tests.fixtures.time_range_enforcement import make_dataset, set_limits
+from tests.fixtures.time_range_policy import policy, set_limits_flag
 
 
 def test_sanitize_filename_basic():
@@ -377,6 +382,36 @@ def test_export_dataset_data_skips_when_access_denied(patched_db: MagicMock) -> 
     dataset.query.assert_not_called()
 
 
+@pytest.mark.parametrize(("enabled", "exported"), [(True, False), (False, True)])
+def test_export_leaves_out_data_the_dashboard_time_range_limits_apply_to(
+    mocker: MockerFixture, patched_db: MagicMock, enabled: bool, exported: bool
+) -> None:
+    """A limit set only on the exported dashboard leaves out its dataset's data."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.extensions import security_manager
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
+    set_limits_flag(mocker, enabled)
+    mocker.patch.object(security_manager, "raise_for_access")
+    set_limits(mocker, None)
+    result = MagicMock(status=QueryStatus.SUCCESS, df=pd.DataFrame({"name": ["a"]}))
+    mocker.patch.object(SqlaTable, "query", return_value=result)
+    dashboard = Dashboard(
+        id=3,
+        json_metadata=json.dumps({"time_range_limits": policy(max_span=(30, "P1D"))}),
+        slices=[Slice(id=11, slice_name="c", params="{}", table=make_dataset())],
+    )
+    mocker.patch(
+        "superset.commands.dashboard.export_example.DashboardDAO.find_by_id",
+        return_value=dashboard,
+    )
+
+    files = dict(ExportExampleCommand(dashboard_id=3, export_data=True).run())
+
+    assert ("data.parquet" in files) == exported
+
+
 def test_export_dataset_data_fetches_through_query_path(patched_db: MagicMock) -> None:
     """
     Rows are fetched through the dataset's own query builder (which applies the
@@ -637,3 +672,12 @@ def test_remap_position_tolerates_null_children() -> None:
 
     assert result["ROOT_ID"]["children"] is None
     assert result["CHART-a"]["meta"]["uuid"] == "uuid-a"
+
+
+def test_prune_excluded_references_accepts_null_native_filters() -> None:
+    """A null filter list is pruned to an empty list instead of failing."""
+    json_metadata: dict[str, Any] = {"native_filter_configuration": None}
+
+    prune_excluded_references(json_metadata, {1}, {7})
+
+    assert json_metadata["native_filter_configuration"] == []

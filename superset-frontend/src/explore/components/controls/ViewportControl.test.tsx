@@ -50,3 +50,75 @@ test('renders a Popover with 5 TextControl if clicked', async () => {
 test('renders a summary in the label', () => {
   expect(screen.getByText(renderedCoordinate)).toBeInTheDocument();
 });
+
+test.each([
+  ['latitude', '95', 90],
+  ['latitude', '-120.5', -90],
+  ['longitude', '200', 180],
+  ['longitude', '-181', -180],
+])(
+  'clamps %s input %s to %d',
+  async (ctrl: string, typed: string, expected: number) => {
+    const onChange = jest.fn();
+    render(
+      <ViewportControl {...defaultProps} name="bounded" onChange={onChange} />,
+    );
+    await userEvent.click(screen.getAllByText(renderedCoordinate)[1]);
+    const [input] = screen.getAllByRole('textbox', { name: ctrl });
+    await userEvent.clear(input);
+    await userEvent.type(input, typed);
+    await userEvent.tab();
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...defaultProps.value,
+      [ctrl]: expected,
+    });
+  },
+);
+
+test('passes in-range latitude and longitude through unchanged', async () => {
+  const onChange = jest.fn();
+  render(
+    <ViewportControl {...defaultProps} name="bounded" onChange={onChange} />,
+  );
+  await userEvent.click(screen.getAllByText(renderedCoordinate)[1]);
+  const [input] = screen.getAllByRole('textbox', { name: 'latitude' });
+  await userEvent.clear(input);
+  await userEvent.type(input, '-45.25');
+  await userEvent.tab();
+  expect(onChange).toHaveBeenLastCalledWith({
+    ...defaultProps.value,
+    latitude: -45.25,
+  });
+});
+
+test('does not clamp zoom, bearing or pitch', async () => {
+  const onChange = jest.fn();
+  render(
+    <ViewportControl {...defaultProps} name="bounded" onChange={onChange} />,
+  );
+  await userEvent.click(screen.getAllByText(renderedCoordinate)[1]);
+  const [input] = screen.getAllByRole('textbox', { name: 'bearing' });
+  await userEvent.clear(input);
+  await userEvent.type(input, '275');
+  await userEvent.tab();
+  expect(onChange).toHaveBeenLastCalledWith({
+    ...defaultProps.value,
+    bearing: 275,
+  });
+});
+
+test('notes that latitude and longitude take decimal degrees', async () => {
+  await userEvent.click(screen.getByText(renderedCoordinate));
+  expect(
+    screen.getByPlaceholderText('Decimal degrees, -90 to 90'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByPlaceholderText('Decimal degrees, -180 to 180'),
+  ).toBeInTheDocument();
+  await userEvent.hover(screen.getAllByLabelText('Show info tooltip')[0]);
+  expect(
+    await screen.findByText(
+      'Enter decimal degrees (for example 40.7128), not degrees, minutes and seconds. Longitude ranges from -180 to 180.',
+    ),
+  ).toBeInTheDocument();
+});

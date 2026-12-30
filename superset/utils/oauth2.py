@@ -21,13 +21,15 @@ import base64
 import hashlib
 import logging
 import secrets
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Iterator, TYPE_CHECKING, TypeGuard, TypeVar
+from typing import Any, TYPE_CHECKING, TypeGuard, TypeVar
 
 import backoff
 import jwt
+import requests
 from flask import current_app as app, g, url_for
 from marshmallow import EXCLUDE, fields, post_load, Schema, validate
 from sqlalchemy.orm import Session
@@ -38,13 +40,14 @@ from superset.distributed_lock import DistributedLock
 from superset.exceptions import (
     AcquireDistributedLockFailedException,
     OAuth2Error,
+    OAuth2ProviderUnreachableError,
     OAuth2TokenRefreshError,
 )
 from superset.superset_typing import OAuth2ClientConfig, OAuth2State
 
 if TYPE_CHECKING:
     from superset.db_engine_specs.base import BaseEngineSpec
-    from superset.models.core import Database
+    from superset.models.core import Database, DatabaseUserOAuth2Tokens
 
 JWT_EXPIRATION = timedelta(minutes=5)
 
@@ -68,7 +71,7 @@ def _find_latest_token(
     database_id: int,
     *,
     populate_existing: bool = False,
-) -> Any:
+) -> DatabaseUserOAuth2Tokens | None:
     """
     Return the most recently issued OAuth2 token for a (user_id, database_id) pair.
 
@@ -94,6 +97,25 @@ def _find_latest_token(
         .limit(1)
         .first()
     )
+
+
+def _retire_token(session: Session, token: DatabaseUserOAuth2Tokens) -> None:
+    """
+    Delete the observed token and any older duplicate rows for its pair.
+
+    Deleting only the newest row would let ``_find_latest_token`` fall back to an
+    older duplicate (stale credentials) on the next lookup. Rows with a higher id
+    than the observed one were issued after it was read, so they are preserved.
+    Runs in the caller's ``session`` so it commits/rolls back with the caller.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.models.core import DatabaseUserOAuth2Tokens
+
+    session.query(DatabaseUserOAuth2Tokens).filter(
+        DatabaseUserOAuth2Tokens.user_id == token.user_id,
+        DatabaseUserOAuth2Tokens.database_id == token.database_id,
+        DatabaseUserOAuth2Tokens.id <= token.id,
+    ).delete(synchronize_session="fetch")
 
 
 def generate_code_verifier() -> str:
@@ -160,7 +182,7 @@ def get_oauth2_access_token(
         return refresh_oauth2_token(config, database_id, user_id, db_engine_spec)
 
     # since the access token is expired and there's no refresh token, delete the entry
-    db.session.delete(token)
+    _retire_token(db.session, token)
 
     return None
 
@@ -235,7 +257,7 @@ def _refresh_oauth2_token_locked(  # noqa: C901
             return token.access_token
 
         if not token.refresh_token:
-            token_session.delete(token)
+            _retire_token(token_session, token)
             if force:
                 token_session.commit()  # pylint: disable=consider-using-transaction
             return None
@@ -254,11 +276,27 @@ def _refresh_oauth2_token_locked(  # noqa: C901
                 db_engine_spec.engine,
                 type(ex).__name__,
             )
-            token_session.delete(token)
+            _retire_token(token_session, token)
             token_session.flush()
             if force:
                 token_session.commit()  # pylint: disable=consider-using-transaction
             raise OAuth2TokenRefreshError() from None
+        except (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+        ) as ex:
+            # Transport failures talking to the provider (connection reset, timeout)
+            # are expected infrastructure noise; the refresh token may still be
+            # valid, so keep it and surface a typed 4xx. HTTP error responses (e.g. a
+            # bad client secret) are deliberately not caught here.
+            logger.warning(
+                "OAuth2 token refresh could not reach provider: database_id=%s "
+                "engine=%s error_type=%s",
+                database_id,
+                db_engine_spec.engine,
+                type(ex).__name__,
+            )
+            raise OAuth2ProviderUnreachableError() from None
         # Engine specs can delegate to arbitrary provider clients that do not share an
         # exception base class. Sanitize every other provider-boundary failure while
         # preserving the refresh token for a later retry.

@@ -173,7 +173,6 @@ test('renders an overwrite button when "Overwrite existing" is selected', async 
 test('renders the overwrite button as disabled until an existing dataset is selected', async () => {
   renderModal();
 
-  // Click the overwrite radio button
   const overwriteRadioBtn = screen.getByRole('radio', {
     name: /overwrite existing/i,
   });
@@ -185,7 +184,6 @@ test('renders the overwrite button as disabled until an existing dataset is sele
   });
   expect(overwriteConfirmationBtn).toBeDisabled();
 
-  // Click the overwrite select component
   const select = screen.getByRole('combobox', { name: /existing dataset/i })!;
   await userEvent.click(select);
 
@@ -210,13 +208,11 @@ test('renders the overwrite button as disabled until an existing dataset is sele
 test('renders a confirm overwrite screen when overwrite is clicked', async () => {
   renderModal();
 
-  // Click the overwrite radio button
   const overwriteRadioBtn = screen.getByRole('radio', {
     name: /overwrite existing/i,
   });
   await userEvent.click(overwriteRadioBtn);
 
-  // Click the overwrite select component
   const select = screen.getByRole('combobox', { name: /existing dataset/i });
   await userEvent.click(select);
 
@@ -234,7 +230,6 @@ test('renders a confirm overwrite screen when overwrite is clicked', async () =>
   const [option] = screen.getAllByText('schema 0.coolest table 0');
   await userEvent.click(option);
 
-  // Click the overwrite button to access the confirmation screen
   const overwriteConfirmationBtn = screen.getByRole('button', {
     name: /overwrite/i,
   });
@@ -461,6 +456,42 @@ test('requests the page the overwrite select asks for', async () => {
   getSpy.mockRestore();
 });
 
+test('keeps special characters in the overwrite search', async () => {
+  // More datasets than one page holds, so the search has to reach the API.
+  const getSpy = jest
+    .spyOn(SupersetClient, 'get')
+    .mockResolvedValue({ json: { result: [], count: 1000 } } as any);
+
+  renderModal();
+
+  await userEvent.click(
+    screen.getByRole('radio', { name: /overwrite existing/i }),
+  );
+  await userEvent.type(
+    screen.getByRole('combobox', { name: /existing dataset/i }),
+    'R&D #1 C++',
+  );
+  await act(async () => {
+    jest.runAllTimers();
+  });
+
+  await waitFor(() => {
+    const searches = getSpy.mock.calls
+      .map(([req]) => new URL(req.endpoint ?? '', 'http://localhost'))
+      .filter(({ pathname }) => pathname === '/api/v1/dataset/')
+      .map(({ searchParams }) => rison.decode(searchParams.get('q')!));
+    expect(searches).toContainEqual(
+      expect.objectContaining({
+        filters: expect.arrayContaining([
+          { col: 'table_name', opr: 'ct', value: 'R&D #1 C++' },
+        ]),
+      }),
+    );
+  });
+
+  getSpy.mockRestore();
+});
+
 test('sends the schema when creating the dataset', async () => {
   renderModal();
 
@@ -598,7 +629,6 @@ test('correctly excludes template parameters when template processing is enabled
 });
 
 const setupOverwriteFlow = async () => {
-  // Select the "Overwrite existing" radio
   await userEvent.click(
     screen.getByRole('radio', { name: /overwrite existing/i }),
   );

@@ -199,6 +199,10 @@ def test_renamed_alias_does_not_collide_with_series_limit_alias(
     query_obj["group_others_when_limit_reached"] = group_others
     sqlaq, sql = _compile(table, query_obj)
     assert "JOIN" in sql, sql
-    assert len(re.findall(r"\bAS\s+\"?label__\"?(?!\w)", sql)) == 1, sql
-    assert re.search(r"=\s*\"?label__\"?(?!\w)", sql), sql
+    # The ranking subquery is joined twice (plain equality, plus a join
+    # restricted to NULL-containing series), so its alias appears twice --
+    # but never collides with the renamed select alias.
+    assert len(re.findall(r"\bAS\s+\"?label__\"?(?!\w)", sql)) == 2, sql
+    assert re.search(r"=\s*\"?series_limit\"?\.\"?label__\"?(?!\w)", sql), sql
+    assert re.search(r"=\s*\"?series_limit_null\"?\.\"?label__\"?(?!\w)", sql), sql
     assert sqlaq.labels_expected == ["ts", "label", "n"]

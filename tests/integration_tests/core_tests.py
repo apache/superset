@@ -1169,17 +1169,14 @@ class TestCore(SupersetTestCase):
         assert database.disable_data_preview is False
 
     def test_disable_drill_to_detail(self):
-        # test that disable_drill_to_detail is False by default
         database = utils.get_example_database()
         assert database.disable_drill_to_detail is False
 
-        # test that disable_drill_to_detail can be set to True
         extra = database.get_extra()
         extra["disable_drill_to_detail"] = True
         database.extra = json.dumps(extra)
         assert database.disable_drill_to_detail is True
 
-        # test that disable_drill_to_detail can be set to False
         extra = database.get_extra()
         extra["disable_drill_to_detail"] = False
         database.extra = json.dumps(extra)
@@ -1199,7 +1196,6 @@ class TestCore(SupersetTestCase):
         # id if none is set in the extra
         assert database.explore_database_id == database.id
 
-        # test that explore_database_id is correct if the extra is set
         extra = database.get_extra()
         extra["explore_database_id"] = explore_database.id
         database.extra = json.dumps(extra)

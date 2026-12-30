@@ -34,9 +34,10 @@ export type BoxPlotQueryFormData = QueryFormData & {
   distributionStyle?: BoxPlotDistributionStyle;
   densityBandwidth?: number | string;
   showInnerBox?: boolean;
+  ridgelineOverlap?: number;
 } & TitleFormData;
 
-export type BoxPlotDistributionStyle = 'box' | 'violin';
+export type BoxPlotDistributionStyle = 'box' | 'violin' | 'ridgeline';
 
 export type Stats = {
   min: number | null;
@@ -79,6 +80,7 @@ export const DEFAULT_FORM_DATA: BoxPlotQueryFormData = {
   distributionStyle: 'box',
   densityBandwidth: 1,
   showInnerBox: true,
+  ridgelineOverlap: 0.5,
 };
 
 export type DensityCurve = [number, number][];

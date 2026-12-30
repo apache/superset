@@ -375,6 +375,13 @@ class Slice(  # pylint: disable=too-many-public-methods
         )
 
     def clone(self) -> Slice:
+        # Carry ``query_context`` (as export/import does via
+        # ``export_fields``): without it the clone is not queryable through
+        # the chart data API or reports until it is manually re-saved.
+        # Identity, access and certification do not carry over — the clone
+        # is a new chart with its own uuid and subjects, assigned by the
+        # caller, and a copy of a certified chart is not itself certified,
+        # so inheriting the badge would mislead.
         return Slice(
             slice_name=self.slice_name,
             datasource_id=self.datasource_id,
@@ -382,6 +389,7 @@ class Slice(  # pylint: disable=too-many-public-methods
             datasource_name=self.datasource_name,
             viz_type=self.viz_type,
             params=self.params,
+            query_context=self.query_context,
             description=self.description,
             cache_timeout=self.cache_timeout,
         )
@@ -683,9 +691,16 @@ def set_related_perm(_mapper: Mapper, _connection: Connection, target: Slice) ->
 def event_after_chart_changed(
     _mapper: Mapper, _connection: Connection, target: Slice
 ) -> None:
-    cache_chart_thumbnail.delay(
-        current_user=get_current_user(), chart_id=target.id, force=True
-    )
+    # Thumbnail warming is best-effort: an unreachable broker must not fail
+    # the request (or flush) that triggered this listener.
+    try:
+        cache_chart_thumbnail.delay(
+            current_user=get_current_user(), chart_id=target.id, force=True
+        )
+    except Exception:  # pylint: disable=broad-except
+        logger.warning(
+            "Could not enqueue thumbnail task for chart %s", target.id, exc_info=True
+        )
 
 
 sqla.event.listen(Slice, "before_insert", set_related_perm)

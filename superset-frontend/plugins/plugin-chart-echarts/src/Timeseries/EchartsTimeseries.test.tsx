@@ -322,6 +322,82 @@ test.each([
   },
 );
 
+test('keeps the top axis title clear of the right legend controls', () => {
+  const props = {
+    ...defaultProps,
+    width: 174,
+    echartOptions: {
+      legend: { data: ['Alpha', 'Beta'] },
+      yAxis: {
+        name: 'Number of observations per group',
+        nameLocation: 'end',
+        nameTruncate: { maxWidth: 85 },
+      },
+    },
+    formData: {
+      ...defaultFormData,
+      vizType: VizType.Line,
+      legendOrientation: LegendOrientation.Right,
+      legendType: LegendType.Scroll,
+      showLegend: true,
+    },
+  };
+  const { rerender } = render(<EchartsTimeseries {...props} />);
+  expect(getLatestEchartProps().echartOptions.yAxis).toMatchObject({
+    nameTruncate: { maxWidth: 74 },
+  });
+  rerender(
+    <EchartsTimeseries
+      {...props}
+      formData={{ ...props.formData, showHighlightLegend: true }}
+    />,
+  );
+  expect(getLatestEchartProps().echartOptions.yAxis).toMatchObject({
+    nameTruncate: { maxWidth: 42 },
+  });
+  expect(props.echartOptions.yAxis.nameTruncate.maxWidth).toBe(85);
+});
+
+test('reserves a row for a top title that moves with wide Y ticks', () => {
+  const yAxis = {
+    name: 'Number of observations per group',
+    nameLocation: 'end',
+    axisLabel: { width: 69, overflow: 'truncate' },
+    nameTruncate: { maxWidth: 85 },
+  };
+  const props = {
+    ...defaultProps,
+    width: 174,
+    echartOptions: { legend: { data: ['Alpha', 'Beta'] }, yAxis },
+    formData: {
+      ...defaultFormData,
+      legendOrientation: LegendOrientation.Right,
+      legendType: LegendType.Scroll,
+      showLegend: true,
+    },
+  };
+  const { rerender } = render(<EchartsTimeseries {...props} />);
+  expect(screen.getByTestId('scroll-legend-controls')).toHaveStyle({
+    top: '28px',
+  });
+  expect(getLatestEchartProps().echartOptions.legend).toMatchObject({
+    top: 64,
+  });
+
+  // Multi-axis options use their own layout and must remain an array.
+  const axes = [yAxis, { position: 'right' }];
+  rerender(
+    <EchartsTimeseries
+      {...props}
+      echartOptions={{ ...props.echartOptions, yAxis: axes }}
+    />,
+  );
+  expect(getLatestEchartProps().echartOptions.yAxis).toEqual(axes);
+  expect(screen.getByTestId('scroll-legend-controls')).toHaveStyle({
+    top: '0px',
+  });
+});
+
 test('observes extra control height changes when ResizeObserver is available', async () => {
   const disconnectSpy = jest.fn();
   const observeSpy = jest.fn();
@@ -1786,6 +1862,43 @@ test.each([undefined, 'ship_date'])(
         grain: TimeGranularity.MONTH,
         formattedVal: 'Feb 2024',
       },
+    ]);
+  },
+);
+
+test.each([undefined, 'ship_date'])(
+  'legacy time axis cross-filters by the Time Column in effect (%s)',
+  timeColumn => {
+    const setDataMask = jest.fn();
+    render(
+      <EchartsTimeseries
+        {...defaultProps}
+        emitCrossFilters
+        setDataMask={setDataMask}
+        groupby={[]}
+        resolvedTimeGrain={TimeGranularity.MONTH}
+        formData={{
+          ...defaultFormData,
+          granularitySqla: 'order_date',
+          extraFormData: timeColumn ? { granularity_sqla: timeColumn } : {},
+        }}
+        xAxis={{ label: DTTM_ALIAS, type: AxisType.Time }}
+      />,
+    );
+
+    getLatestEchartProps()
+      .queryEventHandlers?.find(({ query }) => query === 'xAxis')
+      ?.handler({
+        targetType: 'axisLabel',
+        value: '2024-02-01',
+      } as unknown as ECElementEvent);
+
+    expect(setDataMask).toHaveBeenCalledTimes(1);
+    expect(setDataMask.mock.calls[0][0].extraFormData.filters).toEqual([
+      expect.objectContaining({
+        col: timeColumn ?? 'order_date',
+        op: 'TEMPORAL_RANGE',
+      }),
     ]);
   },
 );

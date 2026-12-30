@@ -70,10 +70,19 @@ class SharedEphemeralStateAccessor:
         :param options: `EphemeralSetOptions`, e.g. `ttl=3600`. Required —
             `ttl` must not exceed MAX_TTL from config. `codec="pickle"`
             stores a value that isn't JSON-serializable.
+            `frontend_access` (default "none") sets how much of the entry
+            the frontend storage REST routes serve, to any user
+            holding the generic extension storage permissions.
         """
         extension_id = _get_extension_id()
         ExtensionEphemeralDAO.set(
-            extension_id, key, value, options.ttl, codec=options.codec, shared=True
+            extension_id,
+            key,
+            value,
+            options.ttl,
+            codec=options.codec,
+            shared=True,
+            frontend_access=options.frontend_access,
         )
 
     def remove(self, key: str) -> None:
@@ -122,7 +131,13 @@ class EphemeralState(CoreEphemeralState):
         """
         extension_id = _get_extension_id()
         ExtensionEphemeralDAO.set(
-            extension_id, key, value, options.ttl, codec=options.codec, shared=False
+            extension_id,
+            key,
+            value,
+            options.ttl,
+            codec=options.codec,
+            shared=False,
+            frontend_access=options.frontend_access,
         )
 
     @staticmethod

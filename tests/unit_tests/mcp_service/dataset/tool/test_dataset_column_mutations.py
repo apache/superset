@@ -190,6 +190,10 @@ def test_rejects_invalid_python_date_format() -> None:
         {**request_for(CREATE), "python_date_format": "epoch_ms"}
     )
     assert request.python_date_format == "epoch_ms"
+    request = CreateDatasetColumnRequest.model_validate(
+        {**request_for(CREATE), "python_date_format": "%d/%m/%Y"}
+    )
+    assert request.python_date_format == "%d/%m/%Y"
 
 
 def test_update_requires_a_property() -> None:
@@ -624,10 +628,12 @@ def test_column_references(config: dict[str, Any], expected: bool) -> None:
     assert _references_column(config, "order_size") is expected
 
 
-def _make_dataset(session: Session, name: str) -> tuple[SqlaTable, TableColumn]:
+def _make_dataset(
+    session: Session, name: str, sqlalchemy_uri: str = "sqlite://"
+) -> tuple[SqlaTable, TableColumn]:
     """Persist a dataset with one physical column."""
     Database.metadata.create_all(session.bind)
-    database = Database(database_name=name, sqlalchemy_uri="sqlite://")
+    database = Database(database_name=name, sqlalchemy_uri=sqlalchemy_uri)
     physical = TableColumn(column_name="amount", type="DOUBLE")
     dataset = SqlaTable(database=database, table_name=name, columns=[physical])
     session.add(dataset)
@@ -674,6 +680,50 @@ async def test_real_commands_create_update_delete(session: Session) -> None:
         session.expire_all()
         assert session.get(TableColumn, column_id) is None
         assert session.get(TableColumn, physical_id) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "sqlalchemy_uri,accepted",
+    [("postgresql://u:p@host/db", True), ("sqlite://", False)],
+)
+async def test_update_non_iso_python_date_format_depends_on_engine(
+    session: Session, sqlalchemy_uri: str, accepted: bool
+) -> None:
+    """
+    The request schema has no database to ask, so ``%d/%m/%Y`` passes it; the
+    dataset update command then accepts it only where the engine parses it.
+    """
+    from superset.daos.dataset import DatasetDAO
+
+    dataset, physical = _make_dataset(session, "date_format", sqlalchemy_uri)
+    # A string column, the kind a non-ISO format can be parsed on.
+    physical.type = "VARCHAR(10)"
+    session.commit()
+    dataset_id, physical_id = dataset.id, physical.id
+    with (
+        patch.object(DatasetDAO, "base_filter", None),
+        patch.object(Database, "get_default_catalog", return_value=None),
+        patch("superset.security.SupersetSecurityManager.is_admin", return_value=True),
+        patch(REFERENCES, return_value=[]),
+    ):
+        updated = await call(
+            UPDATE,
+            {
+                "dataset_id": dataset_id,
+                "column": physical_id,
+                "python_date_format": "%d/%m/%Y",
+            },
+        )
+    session.expire_all()
+    stored = session.get(TableColumn, physical_id).python_date_format
+    if accepted:
+        assert updated["error"] is None
+        assert stored == "%d/%m/%Y"
+    else:
+        assert updated["column"] is None
+        assert "python_date_format" in updated["error"]
+        assert stored is None
 
 
 @pytest.mark.asyncio

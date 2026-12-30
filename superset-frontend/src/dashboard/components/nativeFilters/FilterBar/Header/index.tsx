@@ -63,14 +63,15 @@ const Wrapper = styled.div`
 `;
 
 type HeaderProps = {
+  onRestoreDefaults?: () => void;
   toggleFiltersBar: (arg0: boolean) => void;
 };
 
-const Header: FC<HeaderProps> = ({ toggleFiltersBar }) => (
+const Header: FC<HeaderProps> = ({ toggleFiltersBar, onRestoreDefaults }) => (
   <Wrapper>
     <TitleArea>
       <span>{t('Filters and controls')}</span>
-      <FilterBarSettings />
+      <FilterBarSettings onRestoreDefaults={onRestoreDefaults} />
       <HeaderButton
         {...getFilterBarTestId('collapse-button')}
         buttonStyle="link"
