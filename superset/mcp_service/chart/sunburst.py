@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from superset.mcp_service.chart.query_result import metric_query_identity
 from superset.mcp_service.chart.schemas import ChartError
 from superset.mcp_service.common.error_schemas import (
     ChartGenerationError,
@@ -94,35 +95,6 @@ def _metric_result_label(metric: Any) -> str | None:
     return None
 
 
-def _metric_query_identity(metric: Any) -> tuple[str, ...] | None:
-    """Return a hook-free identity for one exact native metric value."""
-    if type(metric) is str and metric:
-        return ("saved", metric)
-    if type(metric) is not dict:
-        return None
-    expression_type = dict.get(metric, "expressionType")
-    if expression_type == "SQL":
-        expression = dict.get(metric, "sqlExpression")
-        return ("sql", expression) if type(expression) is str and expression else None
-    if expression_type == "SIMPLE":
-        aggregate = dict.get(metric, "aggregate")
-        column = dict.get(metric, "column")
-        if type(aggregate) is not str:
-            return None
-        column_name: Any
-        if type(column) is str:
-            column_name = column
-        elif type(column) is dict:
-            column_name = dict.get(column, "column_name")
-            if column_name is None:
-                column_name = dict.get(column, "columnName")
-        else:
-            return None
-        if type(column_name) is str and column_name:
-            return ("simple", aggregate, column_name)
-    return None
-
-
 def resolve_sunburst_result_roles(
     form_data: Mapping[str, Any],
 ) -> tuple[SunburstResultRoles | None, ChartError | None]:
@@ -158,10 +130,10 @@ def resolve_sunburst_result_roles(
                 error="Sunburst secondary metric is malformed.",
                 error_type="InvalidSunburstFormData",
             )
-        primary_identity = _metric_query_identity(primary_metric)
+        primary_identity: tuple[str, ...] | None = metric_query_identity(primary_metric)
         if (
             secondary.casefold() == primary.casefold()
-            and primary_identity == _metric_query_identity(secondary_metric)
+            and primary_identity == metric_query_identity(secondary_metric)
             and primary_identity is not None
         ):
             # The frontend interprets a repeated primary metric as categorical

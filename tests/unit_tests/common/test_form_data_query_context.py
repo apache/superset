@@ -168,6 +168,31 @@ def test_build_context_maps_groupby_metrics_and_filters() -> None:
     assert query["row_limit"] == 500
 
 
+def test_gauge_metric_bounds_follow_the_selected_viz() -> None:
+    """Only Gauge collects bounds, in form order and once per metric label."""
+    form_data: dict[str, Any] = {
+        "viz_type": "gauge_chart",
+        "max_metric": "quota",
+        "metric": "sales",
+        "min_metric": {
+            "expressionType": "SQL",
+            "sqlExpression": "SUM(sales)",
+            "label": "sales",
+        },
+        "sort_by_metric": True,
+    }
+    gauge: dict[str, Any] = build_query_objects_from_form_data(form_data)[0]
+    assert gauge["metrics"] == ["quota", "sales"]
+    assert gauge["orderby"] == [["sales", False]]
+
+    # A chart switched away from Gauge can retain the old controls.
+    form_data["min_metric"] = "floor"
+    pie: list[dict[str, Any]] = build_query_objects_from_form_data(
+        form_data, viz_type="pie"
+    )
+    assert pie[0]["metrics"] == ["sales"]
+
+
 def test_build_context_big_number_singular_metric_and_default_time_range() -> None:
     form_data = {"metric": "sum__sales"}
 

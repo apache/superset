@@ -75,6 +75,13 @@ FORM_DATA_QUERY_FIELD_ALIASES: dict[str, str] = {
     "order_by_cols": "orderby",
 }
 
+# Gauge/buildQuery.ts adds these aliases only for Gauge. Other charts can
+# retain stale bound settings after a visualization switch.
+GAUGE_METRIC_ALIASES: dict[str, str] = {
+    "min_metric": "metrics",
+    "max_metric": "metrics",
+}
+
 # ``query_mode`` changes which roles the shared extractor honors.  The two
 # series-limit names are consumed directly by buildQueryObject (the latter is
 # the legacy spelling), so they belong to the same authoritative vocabulary
@@ -520,9 +527,13 @@ def _base_query_object(  # noqa: C901
     row_limit: int | None,
     order_desc: bool | None,
     filters_prepared: bool,
+    aliases: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build the shared frontend-equivalent portion of a QueryObject."""
-    columns, metrics, orderby = query_fields_from_form_data(form_data)
+    columns: list[Any]
+    metrics: list[Any]
+    orderby: list[list[Any]]
+    columns, metrics, orderby = query_fields_from_form_data(form_data, aliases)
     query: dict[str, Any] = {"columns": columns}
     if form_data.get("query_mode") != "raw":
         # Like ``extractQueryFields``: raw mode leaves metrics undefined. An
@@ -1846,6 +1857,7 @@ def build_query_objects_from_form_data(  # noqa: C901
         row_limit=row_limit,
         order_desc=order_desc,
         filters_prepared=filters_prepared,
+        aliases=GAUGE_METRIC_ALIASES if effective_viz == "gauge_chart" else None,
     )
 
     if effective_viz in {"table", "ag-grid-table"}:

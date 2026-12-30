@@ -88,6 +88,14 @@ assists people when migrating to a new version.
   kept groups rather than the whole dataset, as in 6.1.0. This applies to engines
   with native `GROUPING SETS` support and no explicit series limit; the per-level
   fallback used by other engines is unchanged for now.
+- **Breaking:** Server-built Gauge queries include the metrics selected in
+  **Min from metric** and **Max from metric**. If you read the results by
+  position, use metric labels instead: a bound can precede the dial value.
+  Existing saved queries are unchanged. Re-save the chart in Explore to
+  regenerate one that lacks the bound columns.
+  MCP `replace_metrics` counts the bounds when matching names. If the same
+  metric drives both the dial and a bound, use a full Gauge `config` with a
+  distinct metric for the dial, or change the bound in Explore.
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
   the same rules as tag deletion for a tag's name and description. Only an
   admin or the user who created a custom tag can change them: anyone else

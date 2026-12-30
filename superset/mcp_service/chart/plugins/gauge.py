@@ -19,15 +19,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any, ClassVar
 
+from superset.common.form_data_query_context import GAUGE_METRIC_ALIASES
 from superset.mcp_service.chart.chart_utils import (
     _gauge_chart_what,
     _summarize_filters,
     map_gauge_config,
 )
 from superset.mcp_service.chart.plugin import BaseChartPlugin, capped_compile_row_limit
+from superset.mcp_service.chart.query_result import (
+    metric_query_identity,
+    metric_result_label,
+)
 from superset.mcp_service.chart.schemas import (
     ChartError,
     ColumnRef,
@@ -55,6 +60,35 @@ class GaugeChartPlugin(BaseChartPlugin):
     requires_config_for_dataset_rebind = True
     invalid_result_error_code = "INVALID_GAUGE_RESULT"
     invalid_result_message = "Gauge metric query returned invalid values"
+
+    def nested_metric_paths(
+        self, form_data: Mapping[str, Any]
+    ) -> list[tuple[str, ...]]:
+        """Include native bounds in metric swaps and their collision checks."""
+        return [(key,) for key in GAUGE_METRIC_ALIASES if form_data.get(key)]
+
+    def validate_merged_form_data(
+        self,
+        form_data: Mapping[str, Any],
+        dataset_id: int | str | None,
+        dataset_context: Callable[[], Any] | None = None,
+        update_config: Any = None,
+    ) -> None:
+        """Don't let a retained bound shadow a new dial metric during deduplication."""
+        metric: Any = form_data.get("metric")
+        label: str | None = metric_result_label(metric)
+        identity: tuple[str, ...] | None = metric_query_identity(metric)
+        for key in GAUGE_METRIC_ALIASES:
+            bound: Any = form_data.get(key)
+            if (
+                label
+                and label == metric_result_label(bound)
+                and (identity is None or identity != metric_query_identity(bound))
+            ):
+                raise ValueError(
+                    f"Gauge metric label conflicts with {key}. "
+                    "Use a distinct label or edit the bound in Explore."
+                )
 
     def pre_validate(
         self,
