@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { clamp, max, mean, min } from 'lodash-es';
 import {
   AnnotationData,
   AnnotationOpacity,
@@ -695,8 +696,16 @@ export function transformSeries(
         ) {
           return '';
         }
-        const { value, dataIndex, seriesIndex, seriesName } = params;
-        const numericValue = isHorizontal ? value[0] : value[1];
+        const { value, data, dataIndex, seriesIndex, seriesName } = params;
+        // A point drawn at a Y-axis bound keeps its source number on
+        // `originalValue` so the label reports the data, not the bound.
+        const originalValue = data?.originalValue;
+        const numericValue =
+          typeof originalValue === 'number' && Number.isFinite(originalValue)
+            ? originalValue
+            : isHorizontal
+              ? value[0]
+              : value[1];
         const isSelectedLegend = !legendState || legendState[seriesName];
         const isAreaExpand = stack === StackControlsValue.Expand;
         if (!formatter) {
@@ -970,6 +979,7 @@ export function transformEventAnnotation(
     animation: false,
     z: 10,
     markLine: {
+      z: 3,
       silent: false,
       symbol: 'none',
       lineStyle,
@@ -979,6 +989,71 @@ export function transformEventAnnotation(
   });
 
   return series;
+}
+
+/**
+ * Mean height of the bars. Series sharing a key are stacked on each other, so
+ * their values add up to a single bar per category.
+ */
+export function getBarsAverage(
+  bars: { key: string; data: SeriesOption['data'] }[],
+  isHorizontal: boolean,
+): number | undefined {
+  const heightsByKey = new Map<string, number[]>();
+  bars.forEach(({ key, data }) => {
+    const heights = heightsByKey.get(key) ?? [];
+    heightsByKey.set(key, heights);
+    (data as [unknown, unknown][]).forEach((datum, index) => {
+      const value = datum[isHorizontal ? 0 : 1];
+      // a bar with no category position is not drawn
+      const hasPosition = datum[isHorizontal ? 1 : 0] != null;
+      if (hasPosition && typeof value === 'number' && Number.isFinite(value)) {
+        heights[index] = (heights[index] ?? 0) + value;
+      }
+    });
+  });
+  // flat() skips the holes left by missing values
+  const heights = Array.from(heightsByKey.values()).flat();
+  // floating point can push the mean of equal bars just past their height
+  return heights.length
+    ? clamp(mean(heights), min(heights)!, max(heights)!)
+    : undefined;
+}
+
+/**
+ * Dashed line across the bars at their average: horizontal for vertical bars,
+ * vertical for horizontal bars.
+ */
+export function transformAverageLine(
+  average: number,
+  isHorizontal: boolean,
+  theme: SupersetTheme,
+  label: { text: string; show: boolean; isBesidePlot: boolean },
+): SeriesOption {
+  return {
+    id: 'average-line',
+    type: 'line',
+    animation: false,
+    markLine: {
+      silent: true,
+      symbol: 'none',
+      // the default rounds the position to 2 decimals
+      precision: -1,
+      lineStyle: { type: 'dashed', width: 2, color: theme.colorText },
+      label: {
+        show: label.show,
+        // inside a vertical line the text would be rotated and cover the bars
+        position: isHorizontal || label.isBesidePlot ? 'end' : 'insideEndTop',
+        color: theme.colorText,
+        fontSize: theme.fontSizeSM,
+        backgroundColor: theme.colorBgContainer,
+        padding: [2, 4],
+        fontWeight: 'bold',
+        formatter: label.text,
+      },
+      data: [isHorizontal ? { xAxis: average } : { yAxis: average }],
+    },
+  };
 }
 
 export function transformTimeseriesAnnotation(
@@ -1027,7 +1102,7 @@ export function transformTimeseriesAnnotation(
       type: 'line',
       id: name,
       name,
-      z: 10,
+      z: 2,
       data,
       symbolSize: showMarkers ? markerSize : 0,
       itemStyle: computedStyle,
@@ -1036,6 +1111,10 @@ export function transformTimeseriesAnnotation(
   }
   return series;
 }
+
+/** Keep at least 60% of the card for the axes and plot with either side legend. */
+export const getTimeseriesLegendMaxWidth = (chartWidth: number) =>
+  Math.floor(Math.max(chartWidth, 0) * 0.4);
 
 export function getPadding(
   showLegend: boolean,

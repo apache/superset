@@ -65,8 +65,7 @@ def test_query_returns_400_for_missing_query_context(
 ) -> None:
     """A request with no ``query_context`` form field at all (e.g. a client
     bug or malformed proxy request) must yield a clean 400, not an unhandled
-    ``werkzeug.exceptions.BadRequestKeyError`` from ``request.form["..."]``
-    (see SUPERSET-PYTHON-1CKW)."""
+    ``werkzeug.exceptions.BadRequestKeyError`` from ``request.form["..."]``."""
     create = mocker.patch(
         "superset.common.query_context_factory.QueryContextFactory.create"
     )

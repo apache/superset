@@ -76,7 +76,7 @@ const StyledModal = styled(Modal)`
 
 interface QueryPreviewModalProps extends ToastProps {
   onHide: () => void;
-  openInSqlLab: (id: number) => any;
+  openInSqlLab?: (id: number) => void;
   queries: QueryObject[];
   query: QueryObject;
   fetchData: (id: number) => any;
@@ -138,13 +138,15 @@ function QueryPreviewModal({
             >
               {t('Next')}
             </Button>
-            <Button
-              data-test="open-in-sql-lab"
-              key="open-in-sql-lab"
-              onClick={() => openInSqlLab(id)}
-            >
-              {t('Open in SQL Lab')}
-            </Button>
+            {openInSqlLab && (
+              <Button
+                data-test="open-in-sql-lab"
+                key="open-in-sql-lab"
+                onClick={() => openInSqlLab(id)}
+              >
+                {t('Open in SQL Lab')}
+              </Button>
+            )}
           </>
         }
       >

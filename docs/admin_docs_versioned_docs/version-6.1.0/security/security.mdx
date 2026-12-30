@@ -49,17 +49,12 @@ only see the objects that they have access to.
 
 ### sql_lab
 
-The **sql_lab** role grants access to SQL Lab. Note that while **Admin** users have access
-to all databases by default, both **Alpha** and **Gamma** users need to be given access on a per database basis.
+The **sql_lab** role grants access to SQL Lab. Note that while **Admin** and **Alpha** users have access
+to all databases by default, **Gamma** users need to be given access on a per database basis.
 
-Beyond the base `sql_lab` role, two additional SQL Lab permissions must be explicitly granted for users who need these capabilities:
-
-| Permission                            | Feature                                 |
-| ------------------------------------- | --------------------------------------- |
-| `can_estimate_query_cost` on `SQLLab` | Estimate query cost before running      |
-| `can_format_sql` on `SQLLab`          | Format SQL using the database's dialect |
-
-Grant these in **Security → List Roles** by adding the permissions to the relevant role.
+**Alpha** and **Gamma** don't include SQL Lab, so users with those roles also need the **sql_lab** role to use it.
+The **sql_lab** role covers estimating query cost and formatting SQL, so `can_estimate_query_cost` and
+`can_format_sql` on `SQLLab` don't need to be granted separately.
 
 ### Public
 

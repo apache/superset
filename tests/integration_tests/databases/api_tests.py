@@ -34,11 +34,12 @@ from unittest.mock import Mock
 
 from sqlalchemy.engine.url import make_url  # noqa: F401
 from shillelagh.exceptions import Error as ShillelaghError
-from sqlalchemy.exc import DBAPIError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, NoSuchTableError, SQLAlchemyError
 from sqlalchemy.sql import func, text
 
 from superset import db, security_manager
 from superset.commands.database.exceptions import MissingOAuth2TokenError
+from superset.commands.database.utils import add_permissions
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.database import DatabaseUserOAuth2TokensDAO
 from superset.databases.ssh_tunnel.models import SSHTunnel
@@ -1577,6 +1578,52 @@ class TestDatabaseApi(SupersetTestCase):
         db.session.delete(model)
         db.session.commit()
 
+    def test_rename_database_with_dataset(self):
+        """
+        Database API: Test renaming a database that has a dataset
+        """
+        example_db = get_example_database()
+        test_database = self.insert_database(
+            f"rename-{uuid4()}", example_db.sqlalchemy_uri_decrypted
+        )
+        old_name = test_database.database_name
+        new_name = f"{old_name}-updated"
+        catalog = test_database.get_default_catalog()
+        # The dataset's schema comes first, so versioning is already active in
+        # the transaction when the next schema's old view menu is deleted.
+        schemas = mock.patch.object(
+            Database, "get_all_schema_names", return_value=["first", "second"]
+        )
+        with schemas:
+            add_permissions(test_database)
+        dataset = SqlaTable(
+            table_name="rename_test",
+            database=test_database,
+            catalog=catalog,
+            schema="first",
+        )
+        db.session.add(dataset)
+        db.session.commit()
+
+        try:
+            self.login(ADMIN_USERNAME)
+            with schemas:
+                rv = self.client.put(
+                    f"api/v1/database/{test_database.id}",
+                    json={"database_name": new_name},
+                )
+            assert rv.status_code == 200
+            db.session.expire_all()
+            new_perm = security_manager.get_schema_perm(new_name, catalog, "first")
+            assert test_database.database_name == new_name
+            assert dataset.schema_perm == new_perm
+            assert security_manager.find_permission_view_menu("schema_access", new_perm)
+        finally:
+            db.session.rollback()
+            db.session.delete(dataset)
+            db.session.delete(test_database)
+            db.session.commit()
+
     def test_update_database_conn_fail(self):
         """
         Database API: Test update fails connection
@@ -2133,6 +2180,7 @@ class TestDatabaseApi(SupersetTestCase):
         ):
             rv = self.client.get(uri)
         assert rv.status_code == 422
+        assert rv.json == {"message": "Binder Error: Referenced table not found"}
 
     def test_get_table_metadata_shillelagh_error(self):
         """
@@ -2153,6 +2201,35 @@ class TestDatabaseApi(SupersetTestCase):
         ):
             rv = self.client.get(uri)
         assert rv.status_code == 422
+
+    def test_get_table_metadata_missing_table(self):
+        """
+        Database API: Test get table metadata returns 404, the same response as
+        a table the caller cannot access, when the table does not exist.
+        """
+        example_db = get_example_database()
+        self.login(ADMIN_USERNAME)
+        uri = (
+            f"api/v1/database/{example_db.id}/table_metadata/"
+            "?name=birth_names&schema=null"
+        )
+        with mock.patch.object(
+            example_db.db_engine_spec,
+            "get_table_metadata",
+            side_effect=NoSuchTableError("birth_names"),
+        ):
+            rv = self.client.get(uri)
+        assert rv.status_code == 404
+        assert rv.json == {
+            "errors": [
+                {
+                    "message": "No such table",
+                    "error_type": "TABLE_NOT_FOUND_ERROR",
+                    "level": "error",
+                    "extra": None,
+                }
+            ]
+        }
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_get_table_extra_metadata_deprecated(self):

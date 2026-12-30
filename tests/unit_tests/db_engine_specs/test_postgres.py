@@ -152,7 +152,19 @@ def test_convert_dttm(
         # Temporal
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
-        ("TIME", types.Time, None, GenericDataType.TEMPORAL, True),
+        (
+            "TIMESTAMP WITH TIME ZONE",
+            types.TIMESTAMP,
+            None,
+            GenericDataType.TEMPORAL,
+            True,
+        ),
+        ("TIMESTAMPTZ", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
+        # Time of day only: no date part, so not usable as a time column
+        ("TIME", types.Time, None, GenericDataType.STRING, False),
+        ("TIME WITHOUT TIME ZONE", types.Time, None, GenericDataType.STRING, False),
+        ("TIME WITH TIME ZONE", types.Time, None, GenericDataType.STRING, False),
+        ("TIMETZ", types.Time, None, GenericDataType.STRING, False),
         # Boolean
         ("BOOLEAN", types.Boolean, None, GenericDataType.BOOLEAN, False),
         # Interval (mapped to NUMERIC for chart rendering)
@@ -654,21 +666,58 @@ def test_get_timestamp_expr_string_column_without_grain_not_cast() -> None:
 
 
 @pytest.mark.parametrize(
-    "pdf,col_expr",
+    "pdf,expected",
     [
-        ("epoch_s", "event_timestamp"),
-        ("epoch_ms", "(event_timestamp/1000)"),
-        ("epoch_us", "((event_timestamp/1000)/1000)"),
+        (
+            "epoch_s",
+            "DATE_TRUNC('day', (timestamp 'epoch' + (event_timestamp) "
+            "* interval '1 second'))",
+        ),
+        # Millisecond/microsecond epochs scale by interval instead of
+        # integer-dividing by 1000: integer division truncates toward
+        # zero, rounding pre-1970 timestamps up into the wrong bucket.
+        (
+            "epoch_ms",
+            "DATE_TRUNC('day', (timestamp 'epoch' + (event_timestamp) "
+            "* interval '1 millisecond'))",
+        ),
+        (
+            "epoch_us",
+            "DATE_TRUNC('day', (timestamp 'epoch' + floor((event_timestamp) "
+            "/ 1000000.0) * interval '1 second' + ((event_timestamp) - "
+            "floor((event_timestamp) / 1000000.0) * 1000000) "
+            "* interval '1 microsecond'))",
+        ),
     ],
 )
 def test_get_timestamp_expr_epoch_string_column_not_cast(
-    pdf: str, col_expr: str
+    pdf: str, expected: str
 ) -> None:
     """DB Eng Specs (postgres): timestamp casts are not added to epoch expressions."""
     col = column("event_timestamp", type_=types.String())
     expr = spec.get_timestamp_expr(col, pdf, "P1D")
+    assert _compile(expr) == expected
+
+
+def test_epoch_subsecond_templates_scale_by_interval() -> None:
+    """DB Eng Specs (postgres): epoch_ms/epoch_us keep sub-second resolution.
+
+    Scaling by interval is exact for negative (pre-1970) values, unlike
+    ``{col}/1000`` integer division, which truncates toward zero.
+    """
+    assert spec.epoch_ms_to_dttm() == (
+        "(timestamp 'epoch' + ({col}) * interval '1 millisecond')"
+    )
+    assert spec.epoch_us_to_dttm() == (
+        "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"
+        " + (({col}) - floor(({col}) / 1000000.0) * 1000000)"
+        " * interval '1 microsecond')"
+    )
+    col = column("event_timestamp")
+    expr = spec.get_timestamp_expr(col, "epoch_ms", "PT1S")
     assert _compile(expr) == (
-        f"DATE_TRUNC('day', (timestamp 'epoch' + {col_expr} * interval '1 second'))"
+        "DATE_TRUNC('second', (timestamp 'epoch' + (event_timestamp) "
+        "* interval '1 millisecond'))"
     )
 
 
@@ -690,7 +739,6 @@ def test_get_timestamp_expr_string_column_casts_every_grain_reference() -> None:
         ("%m/%d/%Y %H:%M", "MM/DD/YYYY HH24:MI"),
         ("%d.%m.%y %I:%M:%S %p", "DD.MM.YY HH12:MI:SS AM"),
         ("%d %b %Y", "DD Mon YYYY"),
-        ("%Y", "YYYY"),
         ("%d-%m-%YT%H:%M:%S.%f", 'DD-MM-YYYY"T"HH24:MI:SS.US'),
     ],
 )
@@ -800,6 +848,102 @@ def test_get_timestamp_expr_string_column_python_date_format_unsupported_engine(
     ):
         expr = engine_spec.get_timestamp_expr(col, "%d/%m/%Y", "P1D")
         assert "TO_TIMESTAMP" not in _compile(expr)
+
+
+@pytest.mark.parametrize(
+    "pdf,mask",
+    [
+        ("%d/%m/%Y", "DD/MM/YYYY"),
+        # ``CAST`` reads it too, but the template still answers: the filter
+        # leaves ISO formats alone on its own.
+        ("%Y-%m-%d", "YYYY-MM-DD"),
+        ("epoch_s", None),
+        ("%d/%m/%Y %z", None),
+        ("%d/%m/%Y 'x'", None),
+        (None, None),
+    ],
+)
+def test_get_string_to_timestamp_template(pdf: str | None, mask: str | None) -> None:
+    """
+    DB Eng Specs (postgres): the ``TO_TIMESTAMP`` template for a string column
+    in ``pdf``, or ``None`` where there is none.
+    """
+    expected = (
+        f"(TO_TIMESTAMP('+00 ' || ({{col}}), 'TZH {mask}') AT TIME ZONE 'UTC')"
+        if mask
+        else None
+    )
+    assert spec.get_string_to_timestamp_template(pdf) == expected
+
+
+def test_get_string_to_timestamp_template_unsupported_engines() -> None:
+    """
+    DB Eng Specs: only engines with PostgreSQL's ``TO_TIMESTAMP`` template have
+    one; the base spec and Postgres-like engines without it answer ``None``.
+    """
+    from superset.db_engine_specs.base import BaseEngineSpec
+    from superset.db_engine_specs.cockroachdb import CockroachDbEngineSpec
+    from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
+
+    for engine_spec in (BaseEngineSpec, CockroachDbEngineSpec, SnowflakeEngineSpec):
+        assert engine_spec.get_string_to_timestamp_template("%d/%m/%Y") is None
+
+
+@pytest.mark.parametrize(
+    "col_type",
+    [types.BigInteger(), types.Float(), types.String()],
+)
+def test_get_timestamp_expr_year_pdf(col_type: Any) -> None:
+    """DB Eng Specs (postgres): a bare-year column (``python_date_format``
+    ``%Y``, e.g. the ``year`` column on the ``video_game_sales`` example
+    dataset) is converted to January 1st before the grain is applied.
+    ``DATE_TRUNC`` has no overload taking an integer, float or text year, so
+    passing the raw column through fails the query. The conversion goes
+    reads only the first four characters, so a float year stored as text
+    (``2024.0``), season-style text (``2014-15``) and an untyped calculated
+    column returning a date also work: Postgres rejects casting any of
+    those straight to INTEGER."""
+    col = column("year", type_=col_type)
+    expr = spec.get_timestamp_expr(col, "%Y", "P1Y")
+    assert _compile(expr) == (
+        "DATE_TRUNC('year', MAKE_TIMESTAMP("
+        "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0))"
+    )
+
+
+def test_get_timestamp_expr_year_pdf_compound_grain() -> None:
+    """DB Eng Specs (postgres): every reference in a compound grain converts
+    the bare year, not just the first."""
+    col = column("year", type_=types.BigInteger())
+    expr = spec.get_timestamp_expr(col, "%Y", "PT5M")
+    assert _compile(expr) == (
+        "DATE_TRUNC('hour', MAKE_TIMESTAMP("
+        "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0)) "
+        "+ INTERVAL '5 minutes' * "
+        "FLOOR(EXTRACT(MINUTE FROM "
+        "MAKE_TIMESTAMP(CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), "
+        "1, 1, 0, 0, 0)) / 5)"
+    )
+
+
+@pytest.mark.parametrize(
+    "col_type,expected",
+    [
+        (types.Date(), "CAST(DATE_TRUNC('year', event_date) AS DATE)"),
+        (types.DateTime(), "DATE_TRUNC('year', event_date)"),
+        (types.TIMESTAMP(timezone=True), "DATE_TRUNC('year', event_date)"),
+    ],
+)
+def test_get_timestamp_expr_year_pdf_native_temporal_column(
+    col_type: Any, expected: str
+) -> None:
+    """DB Eng Specs (postgres): a native DATE/TIMESTAMP column that happens
+    to have ``python_date_format`` set to ``%Y`` is already temporal, so the
+    grain runs on the value itself; converting it as a bare year would emit
+    ``CAST(<date> AS INTEGER)``, which Postgres rejects."""
+    col = column("event_date", type_=col_type)
+    expr = spec.get_timestamp_expr(col, "%Y", "P1Y")
+    assert _compile(expr) == expected
 
 
 def test_get_timestamp_expr_date_column_without_grain_not_cast() -> None:
@@ -1398,3 +1542,22 @@ def test_get_search_path_failure_raises(mocker: MockerFixture) -> None:
     with pytest.raises(Exception, match="permission denied"):
         spec.get_search_path(database, None, ["sales"])
     database.get_inspector.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "pdf,unit",
+    [("epoch_s", "second"), ("epoch_ms", "millisecond")],
+)
+def test_epoch_templates_keep_calculated_column_precedence(pdf: str, unit: str) -> None:
+    """DB Eng Specs (postgres): a calculated epoch column stays one operand.
+
+    Without parentheses around ``{col}``, ``start_ms + offset_ms`` would render
+    as ``timestamp 'epoch' + start_ms + offset_ms * interval ...``, scaling only
+    the last term.
+    """
+    from sqlalchemy import literal_column
+
+    expr = spec.get_timestamp_expr(literal_column("start_ms + offset_ms"), pdf, None)
+    assert _compile(expr) == (
+        f"(timestamp 'epoch' + (start_ms + offset_ms) * interval '1 {unit}')"
+    )

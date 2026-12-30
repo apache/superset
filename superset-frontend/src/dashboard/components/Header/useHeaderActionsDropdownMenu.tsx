@@ -74,6 +74,8 @@ export const useHeaderActionsMenu = ({
   showRefreshModal,
   showReportModal,
   manageEmbedded,
+  userCanConvertToCanvas,
+  showConvertToCanvasModal,
   dashboardTitle,
   logEvent,
   setCurrentReportDeleting,
@@ -128,6 +130,9 @@ export const useHeaderActionsMenu = ({
         case MenuKeys.ManageEmbedded:
           manageEmbedded();
           break;
+        case MenuKeys.ConvertToCanvas:
+          showConvertToCanvasModal?.();
+          break;
         case MenuKeys.VersionHistory:
           dispatch(
             openVersionHistoryPanel('dashboard', { focusCloseOnOpen: true }),
@@ -149,6 +154,7 @@ export const useHeaderActionsMenu = ({
       showPropertiesModal,
       showRefreshModal,
       manageEmbedded,
+      showConvertToCanvasModal,
       dispatch,
       saveFaveStar,
       dashboardId,
@@ -188,7 +194,8 @@ export const useHeaderActionsMenu = ({
     url,
     dashboardId,
     dashboardComponentId,
-    copyMenuItemTitle: t('Copy permalink to clipboard'),
+    tabLinkMenuItemTitle: t('Copy link to this tab'),
+    copyMenuItemTitle: t('Copy link with current filters'),
     emailMenuItemTitle: t('Share permalink by email'),
     emailSubject,
     emailBody: t('Check out this dashboard: '),
@@ -408,6 +415,12 @@ export const useHeaderActionsMenu = ({
         label: t('View version history'),
       });
     }
+    if (userCanConvertToCanvas && !editMode && !isMobile) {
+      menuItems.push({
+        key: MenuKeys.ConvertToCanvas,
+        label: t('Create canvas from dashboard'),
+      });
+    }
 
     // The contributed component is the item's label, so it owns its own
     // click handling without this menu knowing what it does.
@@ -455,6 +468,7 @@ export const useHeaderActionsMenu = ({
     saveFaveStar,
     shareMenuItems,
     shouldPersistRefreshFrequency,
+    userCanConvertToCanvas,
     userCanCurate,
     userCanEdit,
     userCanSave,

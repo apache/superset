@@ -108,3 +108,22 @@ test('should expose a display-only sort control without the shared order_desc', 
   expect(rows).not.toContainEqual(['order_desc']);
   expect(controlPanelConfig.controlOverrides?.order_desc).toBeUndefined();
 });
+
+test('should only show the sort control when a group by is set', () => {
+  const rows = controlPanelConfig.controlPanelSections[1]!.controlSetRows;
+  const sortRow = rows.find(
+    (row: any) =>
+      Array.isArray(row) && row.length === 1 && row[0].name === 'sort_desc',
+  );
+  const { visibility } = (sortRow as any)![0].config;
+  const withGroupby = (value: unknown) =>
+    visibility({ controls: { groupby: { value } } });
+
+  expect(visibility({ controls: {} })).toBe(false);
+  expect(withGroupby(undefined)).toBe(false);
+  expect(withGroupby(null)).toBe(false);
+  expect(withGroupby([])).toBe(false);
+  expect(withGroupby(['country'])).toBe(true);
+  // groupby is single-select here, so the value can be a bare string
+  expect(withGroupby('country')).toBe(true);
+});

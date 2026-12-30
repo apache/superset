@@ -23,10 +23,12 @@
 // grid. That leaves the actual "View as table" render path -- the thing
 // apache/superset#41268 reports as silently broken for an embedded/guest-ish
 // role -- with no coverage. This file renders the real ResultsPaneOnDashboard
-// (no DataTablesPane mock) so the permission check, the drill_info fetch,
-// the verbose_map, and the grid render are exercised end to end, the same
-// way a user clicking "View as table" would hit them.
+// (no DataTablesPane mock) so the permission check, the chart-data fetch,
+// and the grid render are exercised end to end, the same way a user
+// clicking "View as table" would hit them.
 import {
+  act,
+  createStore,
   render,
   screen,
   userEvent,
@@ -35,12 +37,23 @@ import {
 import { FeatureFlag, VizType } from '@superset-ui/core';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
 import mockState from 'spec/fixtures/mockState';
+import reducerIndex from 'spec/helpers/reducerIndex';
 import { cachedSupersetGet } from 'src/utils/cachedSupersetGet';
-import { getChartDataRequest } from 'src/components/Chart/chartAction';
+import {
+  chartRenderingFailed,
+  chartUpdateFailed,
+  chartUpdateStarted,
+  chartUpdateStopped,
+  chartUpdateSucceeded,
+  getChartDataRequest,
+  triggerQuery,
+} from 'src/components/Chart/chartAction';
+import { chart as initialChart } from 'src/components/Chart/chartReducer';
 import SliceHeaderControls, { SliceHeaderControlsProps } from '.';
 
 jest.mock('src/utils/cachedSupersetGet');
 jest.mock('src/components/Chart/chartAction', () => ({
+  ...jest.requireActual('src/components/Chart/chartAction'),
   getChartDataRequest: jest.fn(),
 }));
 jest.mock('src/utils/downloadAsImage', () =>
@@ -148,23 +161,53 @@ const EMBED_LIKE_ROLE = {
   ],
 };
 
-const renderWrapper = () =>
-  render(<SliceHeaderControls {...createProps()} />, {
-    useRedux: true,
-    useRouter: true,
-    initialState: {
+const createDashboardStore = () =>
+  createStore(
+    {
       ...mockState,
+      charts: { [SLICE_ID]: { ...initialChart, id: SLICE_ID } },
       user: {
         ...mockState.user,
         roles: EMBED_LIKE_ROLE,
       },
     },
+    reducerIndex,
+  );
+
+const renderWrapper = (
+  props: SliceHeaderControlsProps = createProps(),
+  store = createDashboardStore(),
+) =>
+  render(<SliceHeaderControls {...props} />, {
+    useRouter: true,
+    store,
   });
 
 const openViewAsTable = async () => {
   await userEvent.click(screen.getByRole('button', { name: 'More Options' }));
   await userEvent.click(screen.getByTestId('view-query-menu-item'));
 };
+
+const createResult = (counts: Record<string, number>, isCached = false) => ({
+  colnames: ['speciality', 'COUNT(id)'],
+  coltypes: [1, 0],
+  data: Object.entries(counts).map(([speciality, count]) => ({
+    speciality,
+    'COUNT(id)': count,
+  })),
+  rowcount: Object.keys(counts).length,
+  is_cached: isCached || null,
+});
+
+// What the server answers when the pane requests the rows itself
+const mockResultsRequest = (counts: Record<string, number>) =>
+  mockGetChartDataRequest.mockResolvedValue({
+    response: new Response(),
+    json: { result: [createResult(counts)] },
+  });
+
+const startQuery = () =>
+  chartUpdateStarted(new AbortController(), createProps().formData, SLICE_ID);
 
 beforeAll(() => {
   setupAGGridModules();
@@ -238,11 +281,10 @@ test('"View as table" renders the actual rows and headers for a view-as-table-on
   // ag-grid's row virtualization, so it is the most reliable signal that
   // `useResultsPane` actually resolved with 5 rows rather than getting
   // stuck in its loading state (#41268's reported symptom) or landing on
-  // the error/empty-results branches. Both the chart-data fetch and the
-  // drill_info fetch resolve independently and each triggers a re-render
-  // (verbose_map arriving can swap ag-grid's columnDefs), so this re-queries
-  // fresh on every attempt via `waitFor` rather than reusing a node handle
-  // from an earlier `findByText` that a later re-render could detach.
+  // the error/empty-results branches. Re-renders can swap ag-grid's
+  // columnDefs, so this re-queries fresh on every attempt via `waitFor`
+  // rather than reusing a node handle from an earlier `findByText` that a
+  // later re-render could detach.
   await waitFor(() => {
     expect(screen.getByText('5 rows')).toBeVisible();
     expect(screen.queryByTestId('loading-indicator')).not.toBeInTheDocument();
@@ -267,8 +309,8 @@ test('"View as table" renders the actual rows and headers for a view-as-table-on
     expect(screen.getByText('Tech')).toBeInTheDocument();
   });
 
-  // Headers come from the column names via the drill_info verbose_map
-  // (null verbose_name falls back to the raw name).
+  // With no `collabels` in the response, headers fall back to the raw
+  // column names.
   await waitFor(() => {
     expect(screen.getAllByText('speciality').length).toBeGreaterThan(0);
     expect(screen.getAllByText('COUNT(id)').length).toBeGreaterThan(0);
@@ -306,4 +348,304 @@ test('"View as table" does not get stuck loading when drill_info 403s for a view
     expect(screen.queryByTestId('loading-indicator')).not.toBeInTheDocument();
     expect(screen.getByText('Dental')).toBeInTheDocument();
   });
+});
+
+test('"View as table" shows the data the chart loaded and follows its refreshes', async () => {
+  mockResultsRequest({ Dental: 111 });
+  const store = createDashboardStore();
+  store.dispatch(startQuery());
+  store.dispatch(
+    chartUpdateSucceeded([createResult({ Dental: 111 })], SLICE_ID),
+  );
+  renderWrapper(createProps(), store);
+  await openViewAsTable();
+  await waitFor(() => expect(screen.getByText('111')).toBeInTheDocument());
+
+  // The open table keeps its rows until the chart has the new ones.
+  act(() => {
+    store.dispatch(startQuery());
+  });
+  expect(screen.getByText('111')).toBeInTheDocument();
+
+  act(() => {
+    store.dispatch(
+      chartUpdateSucceeded([createResult({ Dental: 555 })], SLICE_ID),
+    );
+  });
+  await waitFor(() => expect(screen.getByText('555')).toBeInTheDocument());
+  expect(screen.queryByText('111')).not.toBeInTheDocument();
+  expect(mockGetChartDataRequest).not.toHaveBeenCalled();
+});
+
+test('"View as table" waits for a running chart query instead of showing the previous data', async () => {
+  mockResultsRequest({ Dental: 111 });
+  const store = createDashboardStore();
+  store.dispatch(
+    chartUpdateSucceeded([createResult({ Dental: 111 })], SLICE_ID),
+  );
+  store.dispatch(startQuery());
+  renderWrapper(createProps(), store);
+  await openViewAsTable();
+  expect(await screen.findByTestId('loading-indicator')).toBeInTheDocument();
+
+  act(() => {
+    store.dispatch(
+      chartUpdateSucceeded([createResult({ Dental: 555 })], SLICE_ID),
+    );
+  });
+  await waitFor(() => expect(screen.getByText('555')).toBeInTheDocument());
+  expect(mockGetChartDataRequest).not.toHaveBeenCalled();
+});
+
+test('"View as table" shows the data of a chart that could not be drawn', async () => {
+  mockResultsRequest({ Dental: 111 });
+  const store = createDashboardStore();
+  store.dispatch(startQuery());
+  store.dispatch(
+    chartUpdateSucceeded([createResult({ Dental: 555 })], SLICE_ID),
+  );
+  store.dispatch(chartRenderingFailed('Unknown chart type', SLICE_ID, null));
+  renderWrapper(createProps(), store);
+  await openViewAsTable();
+
+  await waitFor(() => expect(screen.getByText('555')).toBeInTheDocument());
+  expect(mockGetChartDataRequest).not.toHaveBeenCalled();
+});
+
+// A stopped or waiting chart still holds the response of an earlier query,
+// which can belong to other filters; a failed one holds an error.
+test.each([
+  ['was stopped', chartUpdateStopped(SLICE_ID)],
+  ['waits for a valid time range', triggerQuery(true, SLICE_ID)],
+  [
+    'could not load its data',
+    chartUpdateFailed([{ error: 'Timeout' }], SLICE_ID),
+  ],
+])(
+  '"View as table" requests the rows itself when the chart %s',
+  async (_, action) => {
+    mockResultsRequest({ Dental: 555 });
+    const store = createDashboardStore();
+    store.dispatch(startQuery());
+    store.dispatch(
+      chartUpdateSucceeded([createResult({ Dental: 111 })], SLICE_ID),
+    );
+    store.dispatch(action);
+    renderWrapper(createProps(), store);
+    await openViewAsTable();
+
+    await waitFor(() => expect(screen.getByText('555')).toBeInTheDocument());
+    expect(screen.queryByText('111')).not.toBeInTheDocument();
+    expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1);
+    expect(mockGetChartDataRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ force: false }),
+    );
+  },
+);
+
+type ResultsResponse = Awaited<ReturnType<typeof getChartDataRequest>>;
+
+test.each([
+  [
+    'finishes',
+    (resolve: (response: ResultsResponse) => void) =>
+      resolve({
+        response: new Response(),
+        json: { result: [createResult({ Dental: 111 })] },
+      }),
+  ],
+  [
+    'fails',
+    (_: unknown, reject: (error: Error) => void) =>
+      reject(new Error('Too slow')),
+  ],
+])(
+  '"View as table" keeps the refreshed data when its own earlier request %s late',
+  async (_, settle) => {
+    let settleRequest = () => {};
+    mockGetChartDataRequest.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          settleRequest = () => settle(resolve, reject);
+        }),
+    );
+    const store = createDashboardStore();
+    store.dispatch(startQuery());
+    store.dispatch(chartUpdateStopped(SLICE_ID));
+    renderWrapper(createProps(), store);
+    await openViewAsTable();
+    await waitFor(() =>
+      expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1),
+    );
+
+    act(() => {
+      store.dispatch(startQuery());
+    });
+    act(() => {
+      store.dispatch(
+        chartUpdateSucceeded([createResult({ Dental: 555 })], SLICE_ID),
+      );
+    });
+    await waitFor(() => expect(screen.getByText('555')).toBeInTheDocument());
+
+    await act(async () => {
+      settleRequest();
+      // Reading the error of a failed request takes a few more ticks.
+      await new Promise(resolve => {
+        setTimeout(resolve, 0);
+      });
+    });
+    expect(screen.getByText('555')).toBeInTheDocument();
+    expect(screen.queryByText('111')).not.toBeInTheDocument();
+    expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('"View as table" does not return to rows it requested before the chart loaded newer data', async () => {
+  mockResultsRequest({ Dental: 111 });
+  const store = createDashboardStore();
+  store.dispatch(startQuery());
+  store.dispatch(chartUpdateStopped(SLICE_ID));
+  renderWrapper(createProps(), store);
+  await openViewAsTable();
+  await waitFor(() => expect(screen.getByText('111')).toBeInTheDocument());
+
+  act(() => {
+    store.dispatch(startQuery());
+  });
+  act(() => {
+    store.dispatch(
+      chartUpdateSucceeded([createResult({ Dental: 555 })], SLICE_ID),
+    );
+  });
+  await waitFor(() => expect(screen.getByText('555')).toBeInTheDocument());
+
+  // Without usable chart data the table requests its rows again.
+  mockResultsRequest({ Dental: 777 });
+  act(() => {
+    store.dispatch(startQuery());
+  });
+  act(() => {
+    store.dispatch(chartUpdateStopped(SLICE_ID));
+  });
+  await waitFor(() => expect(screen.getByText('777')).toBeInTheDocument());
+  expect(screen.queryByText('111')).not.toBeInTheDocument();
+});
+
+test.each([
+  ['skips the cache', 'fresh', false],
+  ['can use the cache', 'cached', true],
+])(
+  '"View as table" requests every row of a server-paginated table and %s when the chart has %s data',
+  async (_cacheUse, _dataAge, isCached) => {
+    mockResultsRequest({ Dental: 555, ENT: 444, Eye: 333 });
+    const store = createDashboardStore();
+    store.dispatch(startQuery());
+    store.dispatch(
+      chartUpdateSucceeded(
+        [
+          // The page on screen and the total number of rows
+          createResult({ Dental: 555 }, isCached),
+          { colnames: ['rowcount'], coltypes: [0], data: [{ rowcount: 3 }] },
+        ],
+        SLICE_ID,
+      ),
+    );
+    const props = createProps();
+    // The search, sort and filters of the viewer
+    const ownState = { searchColumn: 'speciality', searchText: 'E' };
+    renderWrapper(
+      {
+        ...props,
+        formData: { ...props.formData, server_pagination: true },
+        ownState,
+      },
+      store,
+    );
+    await openViewAsTable();
+
+    await waitFor(() => expect(screen.getByText('3 rows')).toBeVisible());
+    expect(mockGetChartDataRequest).toHaveBeenCalledTimes(1);
+    expect(mockGetChartDataRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        force: !isCached,
+        resultType: 'results',
+        ownState,
+      }),
+    );
+  },
+);
+
+test('"View as table" shows the current page of a Tree mode table that was saved with server pagination', async () => {
+  // The results query of Tree mode returns a single page too.
+  mockResultsRequest({ Dental: 111 });
+  const store = createDashboardStore();
+  store.dispatch(startQuery());
+  store.dispatch(
+    chartUpdateSucceeded(
+      [
+        createResult({ ENT: 444 }),
+        { colnames: ['rowcount'], coltypes: [0], data: [{ rowcount: 2 }] },
+      ],
+      SLICE_ID,
+    ),
+  );
+  const props = createProps();
+  renderWrapper(
+    {
+      ...props,
+      formData: {
+        ...props.formData,
+        viz_type: 'ag-grid-table',
+        query_mode: 'tree',
+        server_pagination: true,
+      },
+    },
+    store,
+  );
+  await openViewAsTable();
+
+  await waitFor(() => expect(screen.getByText('444')).toBeInTheDocument());
+  expect(screen.queryByText('111')).not.toBeInTheDocument();
+  expect(mockGetChartDataRequest).not.toHaveBeenCalled();
+});
+
+test('"View as table" renews the rows of a server-paginated table once per refresh', async () => {
+  mockResultsRequest({ Dental: 111 });
+  const store = createDashboardStore();
+  const loadChart = (count: number) => {
+    act(() => {
+      store.dispatch(startQuery());
+    });
+    act(() => {
+      store.dispatch(
+        chartUpdateSucceeded([createResult({ Dental: count })], SLICE_ID),
+      );
+    });
+  };
+  const getForced = () =>
+    mockGetChartDataRequest.mock.calls.map(([{ force }]) => force);
+  loadChart(111);
+  const props = createProps();
+  renderWrapper(
+    { ...props, formData: { ...props.formData, server_pagination: true } },
+    store,
+  );
+  await openViewAsTable();
+  await waitFor(() => expect(screen.getByText('111')).toBeInTheDocument());
+  expect(getForced()).toEqual([true]);
+
+  // The first request renewed the rows in the server's cache.
+  await userEvent.click(screen.getByText('Close'));
+  await waitFor(() =>
+    expect(screen.queryByText('111')).not.toBeInTheDocument(),
+  );
+  await openViewAsTable();
+  await waitFor(() => expect(screen.getByText('111')).toBeInTheDocument());
+  expect(getForced()).toEqual([true, false]);
+
+  mockResultsRequest({ Dental: 555 });
+  loadChart(555);
+  await waitFor(() => expect(screen.getByText('555')).toBeInTheDocument());
+  expect(getForced()).toEqual([true, false, true]);
 });

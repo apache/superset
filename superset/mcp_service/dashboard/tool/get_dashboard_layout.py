@@ -19,13 +19,14 @@
 Get dashboard layout FastMCP tool
 
 Companion to get_dashboard_info: returns the parsed dashboard layout
-(tabs and chart positions) extracted from position_json. Use this
+(tabs, charts and text components) extracted from position_json. Use this
 when get_dashboard_info's omitted_fields hint indicates position_json
 was stripped and structured layout data is needed for analysis.
 """
 
 import logging
 from datetime import datetime, timezone
+from functools import partial
 
 from fastmcp import Context
 from superset_core.mcp.decorators import tool, ToolAnnotations
@@ -54,9 +55,10 @@ logger = logging.getLogger(__name__)
 
 
 def _resolve_tab(
-    tabs: list[DashboardTab], selector: str
+    layout: DashboardLayout, selector: str
 ) -> DashboardTab | DashboardError:
-    """Match a tab by ID first, then by exact title."""
+    """Match an ID, or an unambiguous URL name path and exact title."""
+    tabs = layout.tabs
     if not selector.strip():
         return DashboardError.create(
             "tab must not be blank. Omit tab for the full layout or use "
@@ -68,17 +70,17 @@ def _resolve_tab(
             "This dashboard has no tabs. Omit tab to get the full layout.",
             "tab_not_found",
         )
-    matches = [tab for tab in tabs if tab.id == selector] or [
-        tab for tab in tabs if tab.name == selector
-    ]
+    match_ids = layout.find_tab_ids(selector)
+    matches = [tab for tab in tabs if tab.id in match_ids]
     if not matches:
         return DashboardError.create(
-            "Tab not found. Use tabs_only=true to discover tab IDs and titles.",
+            "Tab not found. Use tabs_only=true to discover tab IDs, URL names "
+            "and titles.",
             "tab_not_found",
         )
     if len(matches) > 1:
         return DashboardError.create(
-            "Multiple tabs have that title. Use tabs_only=true to discover "
+            "Multiple tabs match this selector. Use tabs_only=true to discover "
             "their IDs, then pass a unique tab ID.",
             "ambiguous_tab",
         )
@@ -116,6 +118,7 @@ def _tab_summaries(
             parent_tab_id=tab.parent_tab_id,
             depth=depths[tab.id],
             chart_count=len(tab.chart_ids),
+            url_name=tab.url_name,
         )
         for tab in tabs
     ]
@@ -126,7 +129,7 @@ def _scope_layout(
 ) -> DashboardLayout | DashboardError:
     """Project the parsed layout without changing permalink or ancestry context.
 
-    Scoping only ever removes tabs and chart placements from the parsed layout,
+    Scoping only ever removes tabs and component placements from the parsed layout,
     so a scoped response never contains a chart the full layout would not.
     """
     if request.untabbed_only and (request.tabs_only or request.tab is not None):
@@ -145,6 +148,11 @@ def _scope_layout(
             update={
                 "tabs": [],
                 "charts": [chart for chart in layout.charts if chart.tab_id is None],
+                "components": [
+                    component
+                    for component in layout.components
+                    if component.tab_id is None
+                ],
                 "scope": DashboardLayoutScope(untabbed_only=True),
             }
         )
@@ -163,7 +171,7 @@ def _scope_layout(
 
     selected_tab_id: str | None = None
     if request.tab is not None:
-        selected = _resolve_tab(tabs, request.tab)
+        selected = _resolve_tab(layout, request.tab)
         if isinstance(selected, DashboardError):
             return selected
         selected_tab_id = selected.id
@@ -177,6 +185,7 @@ def _scope_layout(
                 "tabs": [],
                 "tab_tree": _tab_summaries(tabs, children),
                 "charts": [],
+                "components": [],
                 "scope": scope,
             }
         )
@@ -187,6 +196,11 @@ def _scope_layout(
             "tabs": tabs,
             "charts": [
                 chart for chart in layout.charts if chart.tab_id in selected_ids
+            ],
+            "components": [
+                component
+                for component in layout.components
+                if component.tab_id in selected_ids
             ],
             "scope": scope,
         }
@@ -209,18 +223,32 @@ async def get_dashboard_layout(
     """
     Get parsed dashboard layout by ID, UUID, slug, or dashboard permalink.
 
-    Returns the tabs and chart positions extracted from the dashboard's
-    position_json. get_dashboard_info omits position_json to keep responses
-    small; call this tool when you need the structured layout (e.g. to
-    explain which charts live under which tab, or to locate a chart by
+    Returns tabs and chart positions extracted from position_json. Pass
+    include_components=true for a page of rendered CHART/MARKDOWN/HEADER/DIVIDER
+    components (200-character text previews, sizes and row/column coordinates).
+    components_limit (1-100, default 100) and components_offset (default 0)
+    page placements within the selected scope. components_total counts them;
+    pass components_next_offset to retrieve the next page until it is null.
+    Chart positions are not paginated by these controls.
+    text_truncated marks longer content. Chart positions always include layout
+    component_id. Absent optional placement fields are omitted. Components are
+    opt-in to preserve the default response size. get_dashboard_info omits
+    position_json to keep responses small; call this tool for structured layout
+    (e.g. to explain which charts live under which tab, or locate a chart by
     its parent tab).
 
     For large dashboards, pass ``tabs_only=true`` to discover the complete tab
     tree with nesting depths and descendant chart counts, without chart positions.
-    Then pass ``tab="<ID or exact title>"`` to retrieve only that tab's subtree
-    and chart positions. IDs take precedence; duplicate titles require an ID.
+    Then pass ``tab="<ID, URL name path or exact title>"`` to retrieve only that
+    tab's subtree and chart positions, in that precedence; duplicate titles
+    require an ID. Tabs give url_name and, except with tabs_only, a url
+    opening the dashboard on that tab.
     Combine both options to summarize a subtree. Pass ``untabbed_only=true``
     for charts outside every tab.
+    ``components`` uses layout component IDs (not chart database IDs). Pass
+    those IDs to move_dashboard_component; column_index is the zero-based
+    index in parent_id's children. Unsized bands have null width/height.
+    The reserved dashboard title HEADER_ID is metadata, not a layout tile.
     Parent IDs and tab paths remain relative to the full dashboard, and
     permalink state is preserved unchanged.
 
@@ -247,7 +275,11 @@ async def get_dashboard_layout(
                 dao_class=DashboardDAO,
                 output_schema=DashboardLayout,
                 error_schema=DashboardError,
-                serializer=dashboard_layout_serializer,
+                serializer=partial(
+                    dashboard_layout_serializer,
+                    include_components=request.include_components
+                    and not request.tabs_only,
+                ),
                 supports_slug=True,
                 logger=logger,
             )
@@ -279,13 +311,31 @@ async def get_dashboard_layout(
                         filter_state=permalink_state.state,
                         is_permalink_state=True,
                     )
-                    result = DashboardLayout.model_validate(payload)
+                    result = DashboardLayout.model_validate(payload).with_position_of(
+                        result
+                    )
                 else:
                     await ctx.warning(
                         "permalink_key belongs to a different dashboard; ignoring "
                         "its active-tab and filter state."
                     )
             result = _scope_layout(result, request)
+            if (
+                isinstance(result, DashboardLayout)
+                and request.include_components
+                and not request.tabs_only
+            ):
+                total = len(result.components)
+                end = request.components_offset + request.components_limit
+                result = result.model_copy(
+                    update={
+                        "components": result.components[
+                            request.components_offset : end
+                        ],
+                        "components_total": total,
+                        "components_next_offset": end if end < total else None,
+                    }
+                )
 
         if isinstance(result, DashboardLayout):
             await ctx.info(

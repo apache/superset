@@ -17,9 +17,16 @@
  * under the License.
  */
 import createMockStore from 'redux-mock-store';
-import { render, screen } from 'spec/helpers/testing-library';
+import {
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from 'spec/helpers/testing-library';
 import { INVALID_DATE } from '@superset-ui/chart-controls';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
+import { checkBound } from 'spec/helpers/timeRangeCheck';
+import type { DayBounds } from 'src/utils/timeRangeLimits';
 import TimeOffsetControls, {
   TimeOffsetControlsProps,
 } from './TimeOffsetControl';
@@ -66,4 +73,65 @@ test('TimeOffsetControl renders DatePicker when startDate is set', () => {
 test('Dayjs should return "Invalid date" when parsing an invalid date string', () => {
   const invalidDate = extendedDayjs('not-a-date');
   expect(invalidDate.format()).toBe(INVALID_DATE);
+});
+
+const EARLIEST_START: DayBounds = {
+  earliest_start: checkBound(
+    '2022-12-15T00:00:00',
+    'Dec 15, 2022 (2 years ago)',
+    'Before the earliest start allowed (Dec 15, 2022)',
+  ),
+  latest_end: null,
+};
+
+const renderOffset = (dayLimits?: DayBounds) => {
+  const store = mockStore({
+    explore: {
+      form_data: {
+        adhoc_filters: [
+          {
+            operator: 'TEMPORAL_RANGE',
+            subject: 'date',
+            comparator: '2023-01-01 : 2023-12-31',
+          },
+        ],
+        start_date_offset: '2023-01-01',
+      },
+    },
+  });
+  render(<TimeOffsetControls onChange={jest.fn()} dayLimits={dayLimits} />, {
+    store,
+  });
+};
+
+const cell = (day: string) =>
+  document.querySelector(`td[title="${day}"]`) as HTMLElement;
+
+test('the custom date greys the days before the earliest start, with the reason in a tooltip', async () => {
+  renderOffset(EARLIEST_START);
+  await userEvent.click(screen.getByRole('textbox'));
+
+  await waitFor(() =>
+    expect(cell('2022-12-14')).toHaveClass('ant-picker-cell-disabled'),
+  );
+  expect(cell('2022-12-15')).not.toHaveClass('ant-picker-cell-disabled');
+
+  await userEvent.hover(
+    cell('2022-12-14').querySelector('.ant-picker-cell-inner') as HTMLElement,
+  );
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(
+    'Before the earliest start allowed (Dec 15, 2022)',
+  );
+});
+
+test('without limits the custom date greys no early day', async () => {
+  renderOffset();
+  await userEvent.click(screen.getByRole('textbox'));
+
+  await waitFor(() => expect(cell('2022-12-14')).toBeInTheDocument());
+  expect(cell('2022-12-14')).not.toHaveClass('ant-picker-cell-disabled');
+  await userEvent.hover(
+    cell('2022-12-14').querySelector('.ant-picker-cell-inner') as HTMLElement,
+  );
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
 });

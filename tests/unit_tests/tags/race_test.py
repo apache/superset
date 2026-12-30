@@ -19,6 +19,7 @@
 from collections.abc import Iterator
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -82,3 +83,41 @@ def test_failed_pending_work_is_not_treated_as_a_tag_race(
     assert not tag_session.is_active
     tag_session.rollback()
     assert tag_session.query(Tag).count() == 1
+
+
+def test_get_or_create_tag_reports_whether_it_inserted(tag_session: Session) -> None:
+    """Callers can tell a tag they just created from one they are reusing."""
+    from superset.tags.models import get_or_create_tag
+
+    tag, created = get_or_create_tag("shared", tag_session, TagType.custom)
+    assert created
+    assert tag.id is not None
+
+    same_tag, created = get_or_create_tag("shared", tag_session, TagType.custom)
+    assert not created
+    assert same_tag is tag
+    tag_session.rollback()
+
+
+def test_get_or_create_tag_reports_reuse_after_losing_insert_race(
+    tag_session: Session, mocker: MockerFixture
+) -> None:
+    """The winner of a concurrent insert is an existing tag, not a new one."""
+    from superset.tags import models
+    from superset.tags.models import get_or_create_tag
+
+    insert_in_savepoint = models._insert_in_savepoint
+
+    def lose_the_race(session: Session, record: Tag) -> None:
+        # Another request inserts the same name between this request's
+        # lookup and its insert, so this insert hits the unique constraint.
+        insert_in_savepoint(session, Tag(name=record.name, type=record.type))
+        insert_in_savepoint(session, record)
+
+    mocker.patch.object(models, "_insert_in_savepoint", side_effect=lose_the_race)
+
+    tag, created = get_or_create_tag("shared", tag_session, TagType.custom)
+
+    assert not created
+    assert tag_session.query(Tag).filter_by(name="shared").one() is tag
+    tag_session.rollback()

@@ -26,6 +26,7 @@ from superset.daos.key_value import KeyValueDAO
 from superset.exceptions import SupersetTemplateException
 from superset.explore.permalink.exceptions import (
     ExplorePermalinkGetFailedError,
+    ExplorePermalinkInvalidKeyError,
     ExplorePermalinkNotFoundError,
 )
 from superset.explore.permalink.types import ExplorePermalinkValue
@@ -65,12 +66,13 @@ class GetExplorePermalinkCommand(BaseExplorePermalinkCommand):
                     raise SupersetTemplateException(str(ex)) from ex
                 return value
             return None
+        except KeyValueParseKeyError as ex:
+            raise ExplorePermalinkInvalidKeyError() from ex
         except DatasetNotFoundError as ex:
             raise ExplorePermalinkNotFoundError(message=ex.message) from ex
         except (
             KeyValueCodecDecodeException,
             KeyValueGetFailedError,
-            KeyValueParseKeyError,
         ) as ex:
             raise ExplorePermalinkGetFailedError(message=ex.message) from ex
         except SQLAlchemyError as ex:

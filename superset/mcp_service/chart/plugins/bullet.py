@@ -24,6 +24,7 @@ from copy import deepcopy
 from typing import Any, ClassVar
 
 from superset.mcp_service.chart.chart_utils import (
+    _bind_explicit_temporal_column,
     _summarize_filters,
     bullet_groupby_list,
     map_bullet_config,
@@ -48,26 +49,33 @@ from superset.mcp_service.common.error_schemas import (
     ChartGenerationError,
     DatasetContext,
 )
+from superset.mcp_service.utils.tool_errors import safe_error
 
 
 def _canonical_reference(
     name: str,
-    candidates: list[str],
+    context: DatasetContext,
     role: str,
 ) -> str:
-    """Resolve exact/casefold matches without silently choosing ambiguity."""
-    if name in candidates:
-        return name
-    matches = [
-        candidate for candidate in candidates if candidate.casefold() == name.casefold()
-    ]
-    if len(matches) > 1:
-        # AmbiguousDatasetReferenceError subclasses ValueError, so existing
-        # ValueError handlers keep working, while the validation pipeline
-        # re-raises it instead of downgrading it to a warning and proceeding
-        # with the unresolved reference.
-        raise AmbiguousDatasetReferenceError(name, matches, f"Bullet {role}")
-    return matches[0] if matches else name
+    """Resolve in the role's namespace and keep Bullet's ambiguity diagnostics."""
+    try:
+        if role == "saved metric":
+            return DatasetValidator.get_canonical_metric_name(name, context)
+        return (
+            DatasetValidator.get_canonical_physical_column_name(name, context) or name
+        )
+    except AmbiguousDatasetReferenceError as ex:
+        raise AmbiguousDatasetReferenceError(name, ex.matches, f"Bullet {role}") from ex
+
+
+def _ambiguous_reference_error(error: ValueError) -> ChartGenerationError:
+    return ChartGenerationError(
+        error_type="ambiguous_bullet_reference",
+        message="A Bullet field name is ambiguous in dataset metadata.",
+        details=safe_error(error).message,
+        suggestions=["Use get_dataset_info and copy the exact-case field name"],
+        error_code="AMBIGUOUS_BULLET_REFERENCE",
+    )
 
 
 def _render_model_error(rows: Any, form_data: Mapping[str, Any]) -> ChartError | None:
@@ -99,6 +107,31 @@ def _unsupported_table_preview() -> ChartError:
         ),
         error_type="UnsupportedFormat",
     )
+
+
+def _normalize_order_by(config: BulletChartConfig, config_dict: dict[str, Any]) -> None:
+    """Follow canonical role outputs while deferring unresolved inherited sorts."""
+    # Sort targets may use ergonomic role names or labels. Canonicalize
+    # physical-name targets and leave explicit display labels untouched.
+    # A merged validation copy omits native dimensions; its native sorts
+    # belong to query-contract validation, not physical-column resolution.
+    metric = config_dict["metric"]
+    for order in config_dict.get("order_by") or []:
+        try:
+            role, index = resolve_bullet_order_target(
+                order["column"], config.order_dimensions, config.metric
+            )
+        except ValueError:
+            if config.dimensions is None and config._inherited_groupby is None:
+                # Partial update dimension sorts need the saved hierarchy;
+                # metric targets can already follow the canonical output.
+                continue
+            raise
+        if role == "dimension" and index is not None:
+            if config.dimensions is not None:
+                order["column"] = config_dict["dimensions"][index]["name"]
+        elif not metric.get("sql_expression") and not metric.get("label"):
+            order["column"] = metric["name"]
 
 
 class BulletChartPlugin(BaseChartPlugin):
@@ -161,7 +194,7 @@ class BulletChartPlugin(BaseChartPlugin):
             raise TypeError("BulletChartPlugin requires BulletChartConfig")
         return map_bullet_config(config)
 
-    def post_map_validate(  # noqa: C901
+    def post_map_validate(
         self,
         config: Any,
         form_data: dict[str, Any],
@@ -174,53 +207,34 @@ class BulletChartPlugin(BaseChartPlugin):
         if dataset_context is None:
             return None
 
-        columns = [column["name"] for column in dataset_context.available_columns]
-        metrics = [metric["name"] for metric in dataset_context.available_metrics]
-        requested: list[tuple[str, list[str], str]] = []
-        if config.metric.name and not config.metric.sql_expression:
-            requested.append(
-                (
-                    config.metric.name,
-                    metrics if config.metric.saved_metric else columns,
-                    "saved metric" if config.metric.saved_metric else "metric column",
-                )
-            )
-        requested.extend(
-            (dimension.name or "", columns, "dimension")
-            for dimension in config.dimensions or []
-            if dimension.name
-        )
-        requested.extend(
-            (filter_.column, columns, "filter column")
-            for filter_ in config.filters or []
-        )
-        if config.temporal_column:
-            requested.append((config.temporal_column, columns, "temporal column"))
+        try:
+            normalized = self.normalize_column_refs(config, dataset_context)
+        except AmbiguousDatasetReferenceError as ex:
+            return _ambiguous_reference_error(ex)
 
-        for name, candidates, role in requested:
-            if (
-                name not in candidates
-                and sum(
-                    candidate.casefold() == name.casefold() for candidate in candidates
+        if error := self._validate_metric_type(normalized.metric, dataset_context):
+            return error
+        if normalized != config:
+            # Direct mapping can receive a config that never went through the
+            # validation pipeline. Bind its time filter to the resolved name too.
+            form_data.update(map_bullet_config(normalized))
+            if normalized.temporal_column != config.temporal_column:
+                _bind_explicit_temporal_column(
+                    form_data,
+                    normalized,
+                    dataset_id,
+                    temporal_columns={
+                        column["name"]
+                        for column in dataset_context.available_columns
+                        if column.get("is_temporal")
+                    },
                 )
-                > 1
-            ):
-                return ChartGenerationError(
-                    error_type="ambiguous_bullet_reference",
-                    message=(
-                        f"Bullet {role} {name!r} is ambiguous in dataset metadata"
-                    ),
-                    details=(
-                        "Multiple dataset fields differ only by case. The query and "
-                        "frontend require an exact canonical field name."
-                    ),
-                    suggestions=[
-                        "Use get_dataset_info and copy the exact-case field name"
-                    ],
-                    error_code="AMBIGUOUS_BULLET_REFERENCE",
-                )
+        return None
 
-        metric = config.metric
+    @staticmethod
+    def _validate_metric_type(
+        metric: ColumnRef, dataset_context: DatasetContext
+    ) -> ChartGenerationError | None:
         if metric.saved_metric or metric.sql_expression:
             # Saved/SQL metric result types are determined by their expressions;
             # Tier-2 compile validation remains authoritative.
@@ -230,16 +244,7 @@ class BulletChartPlugin(BaseChartPlugin):
         try:
             column = resolve_dataset_column(metric.name or "", dataset_context)
         except ValueError as ex:
-            return ChartGenerationError(
-                error_type="ambiguous_bullet_reference",
-                message=(
-                    f"Bullet metric column {metric.name!r} is ambiguous in "
-                    "dataset metadata"
-                ),
-                details=str(ex),
-                suggestions=["Use get_dataset_info and copy the exact-case field name"],
-                error_code="AMBIGUOUS_BULLET_REFERENCE",
-            )
+            return _ambiguous_reference_error(ex)
         if column is None or is_numeric_column(column):
             return None
         return ChartGenerationError(
@@ -267,47 +272,31 @@ class BulletChartPlugin(BaseChartPlugin):
             return config
         explicit_fields = set(config.model_fields_set)
         config_dict = config.model_dump(exclude_unset=True)
-        columns = [column["name"] for column in dataset_context.available_columns]
-        metrics = [metric["name"] for metric in dataset_context.available_metrics]
-
         metric = config_dict["metric"]
         if not metric.get("sql_expression"):
-            metric["name"] = _canonical_reference(
-                metric["name"],
-                metrics if metric.get("saved_metric") else columns,
-                "saved metric" if metric.get("saved_metric") else "metric column",
+            metric["name"] = (
+                DatasetValidator.get_canonical_metric_name(
+                    metric["name"], dataset_context
+                )
+                if metric.get("saved_metric")
+                else _canonical_reference(
+                    metric["name"], dataset_context, "metric column"
+                )
             )
         for dimension in config_dict.get("dimensions") or []:
             dimension["name"] = _canonical_reference(
-                dimension["name"], columns, "dimension"
+                dimension["name"], dataset_context, "dimension"
             )
         if temporal := config_dict.get("temporal_column"):
             config_dict["temporal_column"] = _canonical_reference(
-                temporal, columns, "temporal column"
+                temporal, dataset_context, "temporal column"
             )
         for filter_ in config_dict.get("filters") or []:
             filter_["column"] = _canonical_reference(
-                filter_["column"], columns, "filter column"
+                filter_["column"], dataset_context, "filter column"
             )
 
-        # Sort targets may use ergonomic role names or labels. Canonicalize
-        # physical-name targets and leave explicit display labels untouched.
-        # A merged validation copy omits native dimensions; its native sorts
-        # belong to query-contract validation, not physical-column resolution.
-        orders = (
-            config_dict.get("order_by") or []
-            if config.dimensions is not None or config._inherited_groupby is not None
-            else []
-        )
-        for order in orders:
-            role, index = resolve_bullet_order_target(
-                order["column"], config.order_dimensions, config.metric
-            )
-            if role == "dimension" and index is not None:
-                if config.dimensions is not None:
-                    order["column"] = config_dict["dimensions"][index]["name"]
-            elif not metric.get("sql_expression") and not metric.get("label"):
-                order["column"] = metric["name"]
+        _normalize_order_by(config, config_dict)
 
         normalized = BulletChartConfig.model_validate(config_dict)
         normalized._inherited_groupby = deepcopy(config._inherited_groupby)

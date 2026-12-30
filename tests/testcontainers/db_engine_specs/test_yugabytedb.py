@@ -29,14 +29,19 @@ startup message instead.
 
 import re
 from collections.abc import Iterator
+from datetime import datetime
 
 import pytest
 from sqlalchemy import (
+    BigInteger,
     Column,
     create_engine,
+    insert,
     inspect,
     Integer,
+    literal_column,
     MetaData,
+    select,
     Table as SATable,
 )
 from sqlalchemy.engine import Engine
@@ -117,3 +122,62 @@ def test_get_columns_maps_native_types(engine: Engine) -> None:
         assert spec is not None
         assert spec.generic_type == GenericDataType.NUMERIC
         assert isinstance(spec.sqla_type, Integer)
+
+
+def test_epoch_ms_and_us_keep_subseconds_and_floor_pre_1970(engine: Engine) -> None:
+    """
+    The expressions Superset wraps around an epoch_ms or epoch_us column have
+    to give the UTC timestamp for that many milliseconds or microseconds since
+    1970-01-01, keeping the sub-second part. Dividing a bigint column by 1000
+    is integer division in YSQL, which truncates toward zero, so the old
+    template dropped the sub-second part and moved -1 ms to 1970-01-01.
+    """
+    metadata = MetaData()
+    t = SATable(
+        "pilot_epoch",
+        metadata,
+        Column("id", Integer, primary_key=True, autoincrement=False),
+        Column("epoch_ms", BigInteger),
+        Column("epoch_us", BigInteger),
+    )
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t),
+            [
+                {"id": 1, "epoch_ms": 1700000000123, "epoch_us": 1700000000123456},
+                {"id": 2, "epoch_ms": -1, "epoch_us": -1},
+                {"id": 3, "epoch_ms": -1500, "epoch_us": -1500000},
+            ],
+        )
+
+    from_millis = YugabyteDBEngineSpec.epoch_ms_to_dttm().format(col="epoch_ms")
+    from_micros = YugabyteDBEngineSpec.epoch_us_to_dttm().format(col="epoch_us")
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                literal_column(from_millis),
+                literal_column(from_micros),
+                literal_column(f"DATE_TRUNC('day', {from_millis})"),
+            )
+            .select_from(t)
+            .order_by(t.c.id)
+        ).all()
+
+    assert [tuple(row) for row in rows] == [
+        (
+            datetime(2023, 11, 14, 22, 13, 20, 123000),
+            datetime(2023, 11, 14, 22, 13, 20, 123456),
+            datetime(2023, 11, 14),
+        ),
+        (
+            datetime(1969, 12, 31, 23, 59, 59, 999000),
+            datetime(1969, 12, 31, 23, 59, 59, 999999),
+            datetime(1969, 12, 31),
+        ),
+        (
+            datetime(1969, 12, 31, 23, 59, 58, 500000),
+            datetime(1969, 12, 31, 23, 59, 58, 500000),
+            datetime(1969, 12, 31),
+        ),
+    ]

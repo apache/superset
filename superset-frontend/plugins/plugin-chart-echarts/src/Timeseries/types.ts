@@ -32,6 +32,7 @@ import {
   BaseTransformedProps,
   ContextMenuTransformedProps,
   CrossFilterTransformedProps,
+  HighlightFormData,
   LabelPositionEnum,
   LegendFormData,
   LegendOrientation,
@@ -66,6 +67,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   annotationLayers: AnnotationLayer[];
   area: boolean;
   colorScheme?: string;
+  connectNulls?: boolean;
   timeShiftColor?: boolean;
   contributionMode?: ContributionType;
   forecastEnabled: boolean;
@@ -102,6 +104,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   truncateYAxis: boolean;
   yAxisFormat?: string;
   xAxisForceCategorical?: boolean;
+  xAxisContinuousNumeric?: boolean;
   xAxisTimeFormat?: string;
   xAxisNumberFormat?: string;
   timeGrainSqla?: TimeGranularity;
@@ -127,11 +130,14 @@ export type EchartsTimeseriesFormData = QueryFormData & {
    */
   labelPosition?: LabelPositionEnum | 'auto';
   onlyTotal: boolean;
+  /** Draw a dashed line at the mean height of the visible bars. */
+  showAverageLine?: boolean;
   showExtraControls: boolean;
   percentageThreshold: number;
   colorByPrimaryAxis?: boolean;
   orientation?: OrientationType;
 } & LegendFormData &
+  HighlightFormData &
   TitleFormData;
 
 export interface EchartsTimeseriesChartProps extends BaseChartProps<EchartsTimeseriesFormData> {

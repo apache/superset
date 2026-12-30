@@ -21,6 +21,7 @@ import {
   buildQueryContext,
   DatasourceType,
   ensureIsArray,
+  FeatureFlag,
   getChartControlPanelRegistry,
   isBinaryAdhocFilter,
   isFeatureEnabled,
@@ -29,7 +30,7 @@ import {
   QueryFormData,
   VizType,
 } from '@superset-ui/core';
-import { Dataset } from '@superset-ui/chart-controls';
+import { Dataset, sharedControls } from '@superset-ui/chart-controls';
 import { ExplorePageState } from '../types';
 import exploreReducer, { ExploreState } from '../reducers/exploreReducer';
 import { getFormDataFromControls } from '../controlUtils';
@@ -97,6 +98,10 @@ function hydrateNewSemanticChart(
       ...exploreInitialData.dataset,
       id: 4,
       type,
+      time_grain_sqla: [
+        ['P1D', 'Day'],
+        ['P1M', 'Month'],
+      ],
       semantic_selection_version: 'cube-member-id-v1',
     },
   })(dispatch, getState);
@@ -910,6 +915,130 @@ test('does not seed normalization metadata for dashboard overrides', () => {
     expect.objectContaining({ type: HYDRATE_CHART_NORMALIZATION }),
   );
 });
+
+const SPAN_30 = {
+  max_span: { quantity: 30, time_grain: 'P1D' },
+  max_look_back: null,
+  max_look_forward: null,
+};
+
+const hydrated = (
+  data: Partial<Parameters<typeof hydrateExplore>[0]> = {},
+  flagOn = true,
+) => {
+  window.history.pushState({}, '', '/explore/');
+  mockedIsFeatureEnabled.mockImplementation(
+    flag => flagOn && flag === FeatureFlag.TimeRangeLimits,
+  );
+  const dispatch = jest.fn();
+  const getState = jest.fn(() => ({
+    user: {},
+    charts: {},
+    datasources: {},
+    common: {},
+    explore: {},
+  }));
+  // Earlier tests leave a dashboard id on the shared fixture's form data.
+  const { dashboardId: _dashboardId, ...formData } =
+    exploreInitialData.form_data;
+  hydrateExplore({ ...exploreInitialData, form_data: formData, ...data })(
+    dispatch,
+    getState as never,
+  );
+  mockedIsFeatureEnabled.mockReturnValue(false);
+  return dispatch.mock.calls[0][0].data;
+};
+
+test('limits: the payload is stored as the global and dataset levels', () => {
+  const data = hydrated({
+    time_range_limits: {
+      global: SPAN_30,
+      dataset: null,
+      timezone: 'Europe/Warsaw',
+    },
+  });
+  expect(data.explore.timeRangeLimits).toEqual({
+    status: 'loaded',
+    levels: [
+      { source: 'global', policy: SPAN_30 },
+      { source: 'dataset', policy: null },
+    ],
+    timezone: 'Europe/Warsaw',
+    datasetId: 8,
+  });
+});
+
+test('limits: an error payload fails closed', () => {
+  const data = hydrated({
+    time_range_limits: { error: { error_type: 'X' } },
+  });
+  expect(data.explore.timeRangeLimits).toEqual({ status: 'failed' });
+});
+
+// Guard test: passes on the base too.
+test('limits: flag off or no payload stores nothing', () => {
+  expect(
+    hydrated({ time_range_limits: { global: SPAN_30 } }, false).explore,
+  ).not.toHaveProperty('timeRangeLimits');
+  expect(hydrated({}).explore).not.toHaveProperty('timeRangeLimits');
+});
+
+test('limits: after a save the chart waits for the check; flag off runs it as before', () => {
+  const payload = { time_range_limits: { global: SPAN_30 } };
+  expect(
+    hydrated({ ...payload, saveAction: 'overwrite' }).charts[371].triggerQuery,
+  ).toBe(false);
+  expect(
+    hydrated({ ...payload, saveAction: 'overwrite' }, false).charts[371]
+      .triggerQuery,
+  ).toBe(true);
+  expect(
+    hydrated({
+      time_range_limits: { global: null, dataset: null },
+      saveAction: 'overwrite',
+    }).charts[371].triggerQuery,
+  ).toBe(true);
+});
+
+test.each([
+  { x_axis: 'event_time' },
+  { groupby: ['event_time'] },
+  { groupbyColumns: ['event_time'], groupbyRows: ['region'] },
+])(
+  'hydration preserves a saved semantic grain before compatibility resolves: %j',
+  grouping => {
+    const vizType = 'semantic_grain_hydration';
+    getChartControlPanelRegistry().registerValue(vizType, {
+      controlPanelSections: [
+        {
+          controlSetRows: [
+            [
+              {
+                name: 'time_grain_sqla',
+                config: sharedControls.time_grain_sqla,
+              },
+            ],
+          ],
+        },
+      ],
+    });
+    try {
+      const action = hydrateNewSemanticChart({
+        viz_type: vizType,
+        time_grain_sqla: 'P1M',
+        slice_id: 9,
+        ...grouping,
+      });
+      expect(action.data.explore.controls.time_grain_sqla.value).toBe('P1M');
+      expect(
+        Object.values(action.data.charts)[0].latestQueryFormData
+          ?.time_grain_sqla,
+      ).toBe('P1M');
+    } finally {
+      getChartControlPanelRegistry().remove(vizType);
+    }
+  },
+);
 
 test('stamps a new semantic chart after an earlier Explore session stashed hidden controls', () => {
   // Earlier in the same SPA session a saved aggregate-mode table chart was open.

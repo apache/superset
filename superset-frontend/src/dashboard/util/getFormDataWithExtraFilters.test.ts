@@ -678,7 +678,7 @@ test('regression #39356: an all-conflicting selection keeps the base groupby and
   expectGroupBy(result, ['series_col', 'breakdown_col']);
 });
 
-test('SC-100237: selecting base dimension + new dimension keeps BOTH in groupby', () => {
+test('selecting base dimension + new dimension keeps BOTH in groupby', () => {
   const result = getFormDataWithExtraFilters(
     makeGroupByArgs(['product_line', 'deal_size'], ['product_line']),
   );

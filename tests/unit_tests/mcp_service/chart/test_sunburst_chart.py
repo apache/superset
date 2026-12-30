@@ -70,6 +70,7 @@ from superset.mcp_service.chart.schemas import (
     ColumnRef,
     CountryMapChartConfig,
     DeckScatterChartConfig,
+    FunnelChartConfig,
     GanttChartConfig,
     GanttSortByConfig,
     GaugeChartConfig,
@@ -86,6 +87,7 @@ from superset.mcp_service.chart.schemas import (
     PieChartConfig,
     PivotTableChartConfig,
     RadarChartConfig,
+    SankeyChartConfig,
     SunburstChartConfig,
     SunburstNativeMetricColumn,
     TableChartConfig,
@@ -399,12 +401,18 @@ def _registered_query_role_matrix() -> list[ChartConfig]:
         BubbleChartConfig(
             entity=ColumnRef(name="region"), x=metric, y=metric, size=metric
         ),
+        FunnelChartConfig(dimension=ColumnRef(name="stage"), metric=metric),
         HeatmapChartConfig(
             x_axis=ColumnRef(name="region"),
             y_axis=ColumnRef(name="segment"),
             metric=metric,
         ),
         RadarChartConfig(metrics=[metric], groupby=[ColumnRef(name="region")]),
+        SankeyChartConfig(
+            source=ColumnRef(name="region"),
+            target=ColumnRef(name="segment"),
+            metric=metric,
+        ),
         *[
             XYChartConfig(
                 kind=kind,
@@ -1179,6 +1187,8 @@ def test_registered_same_viz_role_registry_is_complete_across_update_products(
         # Percent metrics are valid unmodeled native roles, not replacement
         # aliases. Exercise their preservation in every update product.
         stale_roles["percent_metrics"] = deepcopy(mapped["metrics"][:1])
+        # An omitted sort_by keeps the saved ranking; see test_table_sort_by.
+        stale_roles.pop("timeseries_limit_metric")
     if isinstance(config, MixedTimeseriesChartConfig):
         # Native role families omitted from the typed request are retained and
         # validated at compile time, not removed by the merge. Their full-state

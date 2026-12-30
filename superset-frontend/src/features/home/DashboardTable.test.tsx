@@ -34,7 +34,6 @@ import * as hooks from 'src/views/CRUD/hooks';
 import handleResourceExport from 'src/utils/export';
 import DashboardTable from './DashboardTable';
 
-// Mock the export module
 jest.mock('src/utils/export', () => ({
   __esModule: true,
   default: jest.fn(),
@@ -58,7 +57,6 @@ jest.mock('src/views/CRUD/utils', () => ({
     }),
 }));
 
-// Mock the CRUD hooks
 jest.mock('src/views/CRUD/hooks', () => ({
   ...jest.requireActual('src/views/CRUD/hooks'),
   useListViewResource: jest.fn().mockReturnValue({
@@ -102,6 +100,11 @@ const mockUser = {
   firstName: 'Test',
   lastName: 'User',
 };
+
+const userWithPermissions = (permissions: [string, string][]) => ({
+  ...mockUser,
+  roles: { TestRole: permissions },
+});
 
 const defaultProps = {
   user: mockUser,
@@ -245,7 +248,10 @@ test('handles create dashboard button click', async () => {
 
   render(
     <Router history={history}>
-      <DashboardTable {...defaultProps} />
+      <DashboardTable
+        {...defaultProps}
+        user={userWithPermissions([['can_write', 'Dashboard']])}
+      />
     </Router>,
     { store },
   );
@@ -411,7 +417,6 @@ test('handles dashboard deletion confirmation', async () => {
   const deleteOption = screen.getByText('Delete');
   await userEvent.click(deleteOption);
 
-  // Verify Delete button is initially disabled
   const confirmDeleteButton = screen.getByTestId('modal-confirm-button');
   expect(confirmDeleteButton).toBeDisabled();
 
@@ -419,7 +424,6 @@ test('handles dashboard deletion confirmation', async () => {
   const deleteInput = screen.getByTestId('delete-modal-input');
   await userEvent.type(deleteInput, 'DELETE');
 
-  // Verify Delete button becomes enabled
   await waitFor(() => {
     expect(confirmDeleteButton).toBeEnabled();
   });
@@ -667,4 +671,59 @@ test('notifies the Home activity feed through both delete refresh paths', async 
   const [[, , , , , , getDataParam]] = mockHandleDashboardDelete.mock.calls;
   getDataParam('Other');
   expect(onActivityRefresh).toHaveBeenCalledTimes(2);
+});
+
+const renderEmptyTableAs = (permissions: [string, string][]) => {
+  // Replaces the one-off loading state queued by beforeEach.
+  jest
+    .spyOn(hooks, 'useListViewResource')
+    .mockReset()
+    .mockReturnValue({
+      state: {
+        loading: false,
+        resourceCollection: [],
+        resourceCount: 0,
+        bulkSelectEnabled: false,
+        lastFetched: undefined,
+      },
+      setResourceCollection: jest.fn(),
+      hasPerm: jest.fn().mockReturnValue(true),
+      refreshData: jest.fn(),
+      fetchData: jest.fn(),
+      toggleBulkSelect: jest.fn(),
+    });
+  window.localStorage.clear();
+
+  render(
+    <Router history={history}>
+      <DashboardTable
+        {...defaultProps}
+        user={userWithPermissions(permissions)}
+      />
+    </Router>,
+    { store },
+  );
+};
+
+test('offers the create actions to a user who can write dashboards', () => {
+  renderEmptyTableAs([['can_write', 'Dashboard']]);
+
+  // One in the section header, one in the empty state.
+  expect(screen.getAllByRole('button', { name: /dashboard$/i })).toHaveLength(
+    2,
+  );
+  expect(screen.getByText('View All »')).toBeInTheDocument();
+});
+
+test('hides the create actions from a user who cannot write dashboards', () => {
+  renderEmptyTableAs([
+    ['can_read', 'Dashboard'],
+    ['can_write', 'Chart'],
+  ]);
+
+  expect(screen.getByText('Nothing here yet')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /dashboard$/i }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText('View All »')).toBeInTheDocument();
 });

@@ -18,6 +18,8 @@
  */
 import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
+import { findPermission } from 'src/utils/findPermission';
+import type { UserRoles } from 'src/types/bootstrapTypes';
 
 const SEMANTIC_LAYERS_FLAG = 'SEMANTIC_LAYERS' as FeatureFlag;
 
@@ -30,6 +32,16 @@ const SEMANTIC_LAYERS_FLAG = 'SEMANTIC_LAYERS' as FeatureFlag;
 function sl<T>(legacy: T, semantic: T): T {
   return isFeatureEnabled(SEMANTIC_LAYERS_FLAG) ? semantic : legacy;
 }
+
+/**
+ * Whether the user may connect semantic layers: the flag is on and they can
+ * write semantic layers and read them (the provider list needs `can_read`).
+ * The menu and the lists share it, so they agree on who sees "Connect data".
+ */
+export const canConnectSemanticLayers = (roles?: UserRoles | null) =>
+  isFeatureEnabled(SEMANTIC_LAYERS_FLAG) &&
+  findPermission('can_write', 'SemanticLayer', roles) &&
+  findPermission('can_read', 'SemanticLayer', roles);
 
 // ---------------------------------------------------------------------------
 // "dataset" family
