@@ -895,18 +895,27 @@ def test_cache_and_contract_share_failure_semantics(
 @pytest.mark.parametrize(
     "tool, key", [("get_dashboard_data", "charts"), ("get_canvas_data", "widgets")]
 )
-def test_empty_and_failed_children_are_partial(tool: str, key: str) -> None:
+@pytest.mark.parametrize("no_rows_type", ["NoData", "NoDataError"])
+@pytest.mark.parametrize("transport", ["text", "structured", "union"])
+def test_empty_and_failed_children_are_partial(
+    tool: str, key: str, no_rows_type: str, transport: str
+) -> None:
     """An empty query is a usable outcome beside a failed query, not total failure."""
     from superset.mcp_service.caching import is_failed_tool_result
 
     payload = {
         key: [
-            {"error": "No rows", "error_type": "NoData"},
+            {"error": "No rows", "error_type": no_rows_type},
             {"error": "Query failed", "error_type": "QueryError"},
         ]
     }
+    result = _tool_result(payload)
+    if transport != "text":
+        result.structured_content = (
+            {"result": payload} if transport == "union" else payload
+        )
     # Partial for the client, but still retried rather than cached.
-    assert is_failed_tool_result(_tool_result(payload))
+    assert is_failed_tool_result(result)
     assert _status(payload, tool)["status"] == "partial"
 
 
