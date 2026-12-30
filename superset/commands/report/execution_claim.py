@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from superset.reports.models import ReportSchedule, ReportState
+from superset.reports.models import KEEP_LAST_EDIT, ReportSchedule, ReportState
 from superset.utils.dates import naive_utcnow
 
 logger = logging.getLogger(__name__)
@@ -71,6 +71,7 @@ def cancel_disabled_retry(
             ReportSchedule.last_eval_dttm: naive_utcnow(),
             ReportSchedule.retry_attempt: 0,
             ReportSchedule.retry_scheduled_dttm: None,
+            **KEEP_LAST_EDIT,
         },
         synchronize_session=False,
     )
@@ -188,6 +189,7 @@ def _claim_execution(
                 ReportSchedule.last_eval_dttm: naive_utcnow(),
                 ReportSchedule.execution_owner: execution_id,
                 ReportSchedule.execution_window: normalized,
+                **KEEP_LAST_EDIT,
             },
             synchronize_session=False,
         )
