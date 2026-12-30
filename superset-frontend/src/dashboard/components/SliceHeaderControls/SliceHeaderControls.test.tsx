@@ -1723,3 +1723,37 @@ test('Without granular export controls, can_export_image does not add a Download
   expect(screen.getByText('Force refresh')).toBeInTheDocument();
   expect(screen.queryByText('Download')).not.toBeInTheDocument();
 });
+
+test.each([
+  [true, 1],
+  [false, 0],
+])(
+  'a paginated table PDF fetches the rows only with data export permission: %s',
+  async (canExportData, fetches) => {
+    setGranularExportControls(true);
+    const exportTablePDF = jest.fn();
+    const base = createProps();
+    renderWrapper(
+      {
+        ...base,
+        supersetCanDownload: canExportData,
+        exportTablePDF,
+        formData: {
+          ...base.formData,
+          viz_type: 'table',
+          server_pagination: true,
+        },
+      },
+      { Gamma: [EXPORT_IMAGE_PERM] },
+    );
+    await openDownloadMenu();
+    await userEvent.click(screen.getByText('Export as PDF'));
+    expect(exportTablePDF).toHaveBeenCalledTimes(fetches);
+    expect(downloadAsPdf).toHaveBeenCalledTimes(1 - fetches);
+    if (fetches) {
+      // what the export runs for text the PDF fonts cannot draw
+      exportTablePDF.mock.calls[0][2]();
+      expect(downloadAsPdf).toHaveBeenCalledTimes(1);
+    }
+  },
+);

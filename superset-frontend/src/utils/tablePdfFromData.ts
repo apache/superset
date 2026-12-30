@@ -45,6 +45,9 @@ import {
 } from '@superset-ui/plugin-chart-table';
 import { drawable, PdfTable } from './tableToPdf';
 
+// a cell's line breaks and tabs, which the PDF fonts cannot draw
+const oneLine = (text: string) => text.replace(/\s+/g, ' ');
+
 export interface TableQueryResult {
   data: Record<string, unknown>[];
   colnames: string[];
@@ -64,6 +67,8 @@ interface DatasourceFormats {
   verbose_map?: Record<string, string>;
   column_formats?: Record<string, string>;
   currency_formats?: Record<string, ColumnSettings['currencyFormat']>;
+  // the name dashboard datasets give it
+  currencyFormats?: Record<string, ColumnSettings['currencyFormat']>;
   currency_code_column?: string;
   columns?: { column_name?: string }[];
   metrics?: { metric_name?: string }[];
@@ -93,9 +98,10 @@ export default function tablePdfFromData(
   const {
     verbose_map: verboseMap = {},
     column_formats: columnFormats = {},
-    currency_formats: currencyFormats = {},
     currency_code_column: currencyCodeColumn,
   } = datasource;
+  const currencyFormats =
+    datasource.currencyFormats ?? datasource.currency_formats ?? {};
   // as the table does, so settings saved under older keys still apply
   const settings = normalizeColumnConfigKeys(
     formData.column_config,
@@ -222,12 +228,12 @@ export default function tablePdfFromData(
           }) as DataRecordValue)
         : (value as DataRecordValue);
     const [, text] = formatColumnValue(column, input, row);
-    return drawable(isProbablyHTML(text) ? removeHTMLTags(text) : text);
+    return oneLine(isProbablyHTML(text) ? removeHTMLTags(text) : text);
   };
 
   return {
     title: drawable(title),
-    headers: columns.map(({ label }) => drawable(label)),
+    headers: columns.map(({ label }) => oneLine(label)),
     rows: tableRecords.map(row =>
       columns.map(column => cell(column, row[column.key], row)),
     ),
@@ -235,9 +241,7 @@ export default function tablePdfFromData(
     // under another column
     footerRows: tableTotals && [
       columns.map((column, index) =>
-        index === 0
-          ? drawable(t('Summary'))
-          : cell(column, tableTotals[column.key]),
+        index === 0 ? t('Summary') : cell(column, tableTotals[column.key]),
       ),
     ],
   };

@@ -21,9 +21,10 @@ import tablePdfFromData from './tablePdfFromData';
 import buildTablePdf, {
   PDF_MAX_PAGES,
   buildTablePdfWithin,
+  canDrawInPdf,
 } from './tableToPdf';
 
-test('formats, hides, strips links and replaces undrawable characters', () => {
+test('formats, hides and strips links', () => {
   const table = tablePdfFromData(
     'T',
     {
@@ -56,8 +57,10 @@ test('formats, hides, strips links and replaces undrawable characters', () => {
     { verbose_map: { id: 'Charge Id' } },
   );
   expect(table.headers).toEqual(['Charge Id', 'paid', 'amount', 'name']);
+  // the export falls back to the picture for this one
+  expect(canDrawInPdf(table)).toBe(false);
   expect(table.rows).toEqual([
-    ['7', '12/18/2026', '5.00', 'Zoë ?'],
+    ['7', '12/18/2026', '5.00', 'Zoë 王'],
     ['a<b', 'N/A', 'N/A', 'x'],
   ]);
 });
@@ -231,4 +234,20 @@ test('formats dates by the dashboard time grain over the saved one', () => {
     } as never,
   );
   expect(table.rows).toEqual([['2026']]);
+});
+
+test('uses the currency saved on a dashboard dataset metric', () => {
+  const table = tablePdfFromData(
+    'T',
+    {
+      colnames: ['state', 'sum'],
+      coltypes: [GenericDataType.String, GenericDataType.Numeric],
+      data: [{ state: 'CA', sum: 3 }],
+    },
+    { metrics: ['sum'] },
+    {
+      currencyFormats: { sum: { symbol: 'USD', symbolPosition: 'prefix' } },
+    } as never,
+  );
+  expect(table.rows).toEqual([['CA', '$ 3']]);
 });

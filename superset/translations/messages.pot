@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-28 11:31+0530\n"
+"POT-Creation-Date: 2026-12-30 10:39+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -15650,6 +15650,9 @@ msgid "Some groups could not be resolved and are shown as IDs."
 msgstr ""
 
 msgid "Some layers could not be loaded"
+msgstr ""
+
+msgid "Some of this text cannot be drawn as PDF text, so this PDF is a picture of the rows on screen."
 msgstr ""
 
 msgid "Some permissions could not be resolved and are shown as IDs."

@@ -66,7 +66,7 @@ import { DEFAULT_CSV_STREAMING_ROW_THRESHOLD } from 'src/constants';
 import { enforceSharedLabelsColorsArray } from 'src/utils/colorScheme';
 import exportPivotExcel from 'src/utils/downloadAsPivotExcel';
 import { truncationWarning } from 'src/utils/preparePdfCapture';
-import { buildTablePdfWithin } from 'src/utils/tableToPdf';
+import { buildTablePdfWithin, canDrawInPdf } from 'src/utils/tableToPdf';
 import tablePdfFromData, {
   type TableQueryResult,
 } from 'src/utils/tablePdfFromData';
@@ -644,6 +644,8 @@ const Chart = (props: ChartProps) => {
   });
 
   const pdfProgressId = useRef<string>();
+  // the on-screen export, for text the PDF fonts cannot draw
+  const pdfFallback = useRef<() => void>();
   // one message at a time, kept up until replaced or cleared
   const showPDFProgress = useCallback(
     (message?: string) => {
@@ -691,6 +693,15 @@ const Chart = (props: ChartProps) => {
         chartDatasource,
         totals,
       );
+      if (!canDrawInPdf(table)) {
+        boundActionCreators.addWarningToast(
+          t(
+            'Some of this text cannot be drawn as PDF text, so this PDF is a picture of the rows on screen.',
+          ),
+        );
+        pdfFallback.current?.();
+        return;
+      }
       // Only this export's own rows are counted: the dashboard's count can be
       // older. A query that filled a limit below the chart's may have more.
       const totalRows = result.data.length;
@@ -950,8 +961,9 @@ const Chart = (props: ChartProps) => {
   );
 
   const exportTablePDF = useCallback(
-    async (_sliceId?: number, filename?: string) => {
+    async (_sliceId?: number, filename?: string, onUndrawable?: () => void) => {
       if (pdfProgressId.current) return; // already exporting
+      pdfFallback.current = onUndrawable;
       // the rows leave as JSON, which the server does not gate, so ask here
       if (isDownloadReasonRequired()) {
         const reason = await requestDownloadReason();

@@ -193,7 +193,11 @@ export interface SliceHeaderControlsProps {
   exportFullCSV?: (sliceId: number, filename?: string) => void;
   exportXLSX?: (sliceId: number, filename?: string) => void;
   exportFullXLSX?: (sliceId: number, filename?: string) => void;
-  exportTablePDF?: (sliceId: number, filename?: string) => void;
+  exportTablePDF?: (
+    sliceId: number,
+    filename?: string,
+    onUndrawable?: () => void,
+  ) => void;
   handleToggleFullSize: () => void;
   exportPivotExcel?: (tableSelector: string, sliceName: string) => void;
 
@@ -451,14 +455,44 @@ const SliceHeaderControls = (
         break;
       }
       case MenuKeys.DownloadAsPdf: {
+        // a picture of the table as it is on screen
+        const downloadScreenPDF = () => {
+          const menu = document.querySelector(
+            '.ant-dropdown:not(.ant-dropdown-hidden)',
+          ) as HTMLElement | null;
+          if (menu) {
+            menu.style.visibility = 'hidden';
+          }
+
+          Promise.resolve(
+            downloadAsPdf(
+              getScreenshotNodeSelector(props.slice.slice_id),
+              props.slice.slice_name,
+              true,
+              props.addWarningToast,
+              undefined,
+              getDownloadFilename(),
+            )(domEvent),
+          ).finally(() => {
+            if (menu) {
+              menu.style.visibility = 'visible';
+            }
+          });
+        };
+
         // A server-paginated table has only one page on screen, so its PDF is
         // built from all the rows of the query instead.
         if (
           props.exportTablePDF &&
+          canExportData &&
           props.formData.viz_type === 'table' &&
           props.formData.server_pagination
         ) {
-          props.exportTablePDF(props.slice.slice_id, getDownloadFilename());
+          props.exportTablePDF(
+            props.slice.slice_id,
+            getDownloadFilename(),
+            downloadScreenPDF,
+          );
           // with a download reason, the export logs it once one is given
           if (!isDownloadReasonRequired()) {
             props.logEvent?.(LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF, {
@@ -467,27 +501,7 @@ const SliceHeaderControls = (
           }
           break;
         }
-        const menu = document.querySelector(
-          '.ant-dropdown:not(.ant-dropdown-hidden)',
-        ) as HTMLElement | null;
-        if (menu) {
-          menu.style.visibility = 'hidden';
-        }
-
-        Promise.resolve(
-          downloadAsPdf(
-            getScreenshotNodeSelector(props.slice.slice_id),
-            props.slice.slice_name,
-            true,
-            props.addWarningToast,
-            undefined,
-            getDownloadFilename(),
-          )(domEvent),
-        ).finally(() => {
-          if (menu) {
-            menu.style.visibility = 'visible';
-          }
-        });
+        downloadScreenPDF();
 
         // eslint-disable-next-line no-unused-expressions
         props.logEvent?.(LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF, {
