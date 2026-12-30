@@ -514,7 +514,11 @@ test('context menu renders <NULL> for null dimension values', async () => {
   await expectDrillToDetailByDimension(filterNull);
 });
 
-const buildStateWithUnsupportedDatasource = () => {
+const buildStateWithDatasource = (overrides: {
+  supports_drill_to_detail?: boolean;
+  capabilities?: { operations?: string[] };
+  database?: { disable_drill_to_detail: boolean };
+}) => {
   const baseState = getMockStoreWithNativeFilters().getState();
   const datasourceKey = defaultFormData.datasource as string;
   return {
@@ -523,18 +527,63 @@ const buildStateWithUnsupportedDatasource = () => {
       ...baseState.datasources,
       [datasourceKey]: {
         ...baseState.datasources[datasourceKey],
-        supports_drill_to_detail: false,
+        ...overrides,
       },
     },
   };
 };
+
+test.each([
+  { operations: [], enabled: false },
+  { operations: ['RAW_ROWS', 'ROW_SAMPLE'], enabled: false },
+  { operations: ['FILTERED_ROWS'], enabled: true },
+  {
+    operations: ['FILTERED_ROWS'],
+    supports_drill_to_detail: false,
+    enabled: false,
+  },
+])(
+  'detail menu with declared operations $operations',
+  async ({ operations, enabled, ...flags }) => {
+    render(<MockRenderChart formData={defaultFormData} isContextMenu />, {
+      useRouter: true,
+      useRedux: true,
+      initialState: buildStateWithDatasource({
+        ...flags,
+        capabilities: { operations },
+      }),
+    });
+    if (enabled) {
+      await expectDrillToDetailEnabled();
+    } else {
+      const message =
+        'Drill to detail is not available for this datasource type.';
+      await expectDrillToDetailDisabled(message);
+      await expectDrillToDetailByDisabled(message);
+    }
+  },
+);
+
+test('declared operations do not override the database drill restriction', async () => {
+  render(<MockRenderChart formData={defaultFormData} />, {
+    useRouter: true,
+    useRedux: true,
+    initialState: buildStateWithDatasource({
+      capabilities: { operations: ['FILTERED_ROWS'] },
+      database: { disable_drill_to_detail: true },
+    }),
+  });
+  await expectDrillToDetailDisabled(
+    'Drill to detail is disabled for this database. Change the database settings to enable it.',
+  );
+});
 
 test('dropdown menu when datasource opts out via supports_drill_to_detail=false', async () => {
   cleanup();
   render(<MockRenderChart formData={defaultFormData} />, {
     useRouter: true,
     useRedux: true,
-    initialState: buildStateWithUnsupportedDatasource(),
+    initialState: buildStateWithDatasource({ supports_drill_to_detail: false }),
   });
 
   await expectDrillToDetailDisabled(
@@ -548,7 +597,7 @@ test('context menu when datasource opts out via supports_drill_to_detail=false',
   render(<MockRenderChart formData={defaultFormData} isContextMenu />, {
     useRouter: true,
     useRedux: true,
-    initialState: buildStateWithUnsupportedDatasource(),
+    initialState: buildStateWithDatasource({ supports_drill_to_detail: false }),
   });
 
   const message = 'Drill to detail is not available for this datasource type.';

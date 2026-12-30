@@ -55,6 +55,7 @@ from superset.exceptions import (
     SupersetException,
     SupersetSecurityException,
 )
+from superset.explorables.capabilities import ExplorableCapabilities
 from superset.jinja_context import ExtraCache
 from superset.models.core import Database
 from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
@@ -1101,6 +1102,7 @@ def test_get_data_response_returns_400_for_query_object_validation_error(
 
 
 @pytest.mark.parametrize("forced_async", [False, True])
+@pytest.mark.parametrize("source_type", [SemanticView, SqlaTable])
 @pytest.mark.parametrize(
     ("result_type", "message"),
     [
@@ -1115,7 +1117,11 @@ def test_get_data_response_returns_400_for_query_object_validation_error(
     ],
 )
 def test_raw_rows_refused_before_totals_or_async_submission(
-    app: SupersetApp, forced_async: bool, result_type: ChartDataResultType, message: str
+    app: SupersetApp,
+    forced_async: bool,
+    source_type: type[SemanticView] | type[SqlaTable],
+    result_type: ChartDataResultType,
+    message: str,
 ) -> None:
     """Validate raw-row capabilities before either execution path starts."""
     queries: list[QueryObject] = [
@@ -1128,7 +1134,7 @@ def test_raw_rows_refused_before_totals_or_async_submission(
         QueryObject(columns=[], metrics=["count"]),
     ]
     context: QueryContext = QueryContext(
-        datasource=SemanticView(),
+        datasource=source_type(),
         queries=queries,
         slice_=None,
         form_data=None,
@@ -1146,6 +1152,8 @@ def test_raw_rows_refused_before_totals_or_async_submission(
             method="POST",
             json={"force": forced_async, "async_mode": forced_async},
         ),
+        # A SQL source with permissive legacy flags can explicitly opt out.
+        patch.object(SqlaTable, "explorable_capabilities", ExplorableCapabilities()),
         patch.object(api, "_create_query_context_from_form", return_value=context),
         patch(
             "superset.common.query_context_processor.security_manager.raise_for_access"

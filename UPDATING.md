@@ -311,6 +311,11 @@ assists people when migrating to a new version.
 
   Rebuild the extension afterwards. Without the edit it still works at the site
   root, but fails with a `ChunkLoadError` under a subpath.
+- Sources that declare operations must include `ROW_SAMPLE` for chart-data
+  samples and `FILTERED_ROWS` for drill to detail. The Explore Samples tab
+  also applies chart filters, so it requires both when a list is present.
+  An empty declaration disables both. Sources without a declaration keep
+  their existing behavior. Source restrictions and access checks still apply.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags

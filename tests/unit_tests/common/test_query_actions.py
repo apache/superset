@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch, PropertyMock
@@ -41,9 +42,14 @@ from superset.common.query_actions import (
     get_query_results,
     get_query_results_with_timing,
 )
+from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import BaseDatasource
 from superset.exceptions import QueryObjectValidationError
+from superset.explorables.capabilities import (
+    ExplorableCapabilities,
+    ExplorableOperation,
+)
 from superset.utils.core import QueryObjectFilterClause
 
 
@@ -88,7 +94,7 @@ def test_prepare_drill_detail_query_does_not_strip_filters() -> None:
         filters=[applied_filter],
     )
 
-    datasource = MagicMock()
+    datasource: MagicMock = MagicMock(explorable_capabilities=None)
     datasource.columns = [
         MagicMock(column_name="region"),
         MagicMock(column_name="sales"),
@@ -105,7 +111,7 @@ def test_prepare_samples_query_marks_query_as_system_sampling() -> None:
     """Sample preparation is isolated from the caller's query object."""
     query_obj = QueryObject(columns=["region"], metrics=["count"])
     original_extras = query_obj.extras
-    datasource = MagicMock()
+    datasource: MagicMock = MagicMock(explorable_capabilities=None)
     datasource.columns = [MagicMock(column_name="region")]
     query_context = MagicMock()
     query_context.datasource = datasource
@@ -166,6 +172,82 @@ def test_samples_keep_supported_and_legacy_datasources(explicit_support: bool) -
     assert prepared.extras["system_sampling"] is True
     assert query.columns == []
     assert query.metrics == ["count"]
+
+
+@pytest.mark.parametrize(
+    "result_type", [ChartDataResultType.SAMPLES, ChartDataResultType.DRILL_DETAIL]
+)
+@pytest.mark.parametrize(
+    ("declaration", "samples", "detail"),
+    [
+        (None, True, True),
+        (ExplorableCapabilities(), False, False),
+        (
+            ExplorableCapabilities(frozenset({ExplorableOperation.RAW_ROWS})),
+            False,
+            False,
+        ),
+        (
+            ExplorableCapabilities(frozenset({ExplorableOperation.ROW_SAMPLE})),
+            True,
+            False,
+        ),
+        (
+            ExplorableCapabilities(frozenset({ExplorableOperation.FILTERED_ROWS})),
+            False,
+            True,
+        ),
+        (ExplorableCapabilities(frozenset(ExplorableOperation)), True, True),
+        ({"supported": ["ROW_SAMPLE"]}, False, False),
+    ],
+)
+def test_declared_row_operations_are_independent(
+    result_type: ChartDataResultType, declaration: object, samples: bool, detail: bool
+) -> None:
+    """The query's own source controls both preflight and row preparation."""
+    source: SimpleNamespace = SimpleNamespace(
+        explorable_capabilities=declaration, columns=[{"column_name": "region"}]
+    )
+    query: QueryObject = QueryObject(
+        datasource=cast(BaseDatasource, source), result_type=result_type
+    )
+    context: MagicMock = MagicMock(
+        datasource=SimpleNamespace(explorable_capabilities=ExplorableCapabilities()),
+        queries=[query],
+        result_type=ChartDataResultType.FULL,
+    )
+    sample_request: bool = result_type == ChartDataResultType.SAMPLES
+    allowed: bool = samples if sample_request else detail
+    prepare: Callable[[QueryContext, QueryObject], QueryObject] = (
+        _prepare_samples_query if sample_request else _prepare_drill_detail_query
+    )
+    if allowed:
+        query_actions.validate_raw_row_support(context)
+        assert prepare(context, query).columns == ["region"]
+    else:
+        with pytest.raises(QueryObjectValidationError):
+            query_actions.validate_raw_row_support(context)
+        with pytest.raises(QueryObjectValidationError):
+            prepare(context, query)
+
+
+@pytest.mark.parametrize(
+    "result_type", [ChartDataResultType.SAMPLES, ChartDataResultType.DRILL_DETAIL]
+)
+def test_declared_operations_preserve_source_veto(
+    result_type: ChartDataResultType,
+) -> None:
+    """A declaration cannot override the source's explicit execution restriction."""
+    source: SimpleNamespace = SimpleNamespace(
+        supports_samples=False,
+        supports_drill_to_detail=False,
+        explorable_capabilities=ExplorableCapabilities(frozenset(ExplorableOperation)),
+    )
+    context: MagicMock = MagicMock(
+        datasource=source, queries=[QueryObject()], result_type=result_type
+    )
+    with pytest.raises(QueryObjectValidationError):
+        query_actions.validate_raw_row_support(context)
 
 
 def test_timed_dataframe_result_uses_sidecar_and_continuous_total() -> None:

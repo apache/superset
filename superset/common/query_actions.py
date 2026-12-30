@@ -33,6 +33,11 @@ from superset.common.chart_data_timing import (
 from superset.common.db_query_status import QueryStatus
 from superset.exceptions import QueryObjectValidationError, SupersetParseError
 from superset.explorables.base import Explorable
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    ExplorableOperation,
+)
 from superset.utils.core import (
     extract_column_dtype,
     extract_dataframe_dtypes,
@@ -307,12 +312,21 @@ def _materialize_full_payload(
     return payload
 
 
+def _allows_row_operation(source: Explorable, operation: ExplorableOperation) -> bool:
+    """Check the optional declaration after the source's existing veto."""
+    declaration: ExplorableCapabilities | None = declared_capabilities(source)
+    return declaration is None or operation in declaration.supported
+
+
 def validate_samples_query(
     query_context: QueryContext,
     query_obj: QueryObject,
 ) -> None:
     """Refuse samples for a source that does not support them."""
-    if not getattr(_get_datasource(query_context, query_obj), "supports_samples", True):
+    source: Explorable = _get_datasource(query_context, query_obj)
+    if not getattr(source, "supports_samples", True) or not _allows_row_operation(
+        source, ExplorableOperation.ROW_SAMPLE
+    ):
         raise QueryObjectValidationError(
             _("Samples are not available for this datasource type.")
         )
@@ -353,9 +367,10 @@ def validate_drill_detail_query(
     query_obj: QueryObject,
 ) -> None:
     """Refuse drill to detail for a source that does not support it."""
+    source: Explorable = _get_datasource(query_context, query_obj)
     if not getattr(
-        _get_datasource(query_context, query_obj), "supports_drill_to_detail", True
-    ):
+        source, "supports_drill_to_detail", True
+    ) or not _allows_row_operation(source, ExplorableOperation.FILTERED_ROWS):
         raise QueryObjectValidationError(
             _("Drill to detail is not available for this datasource type.")
         )

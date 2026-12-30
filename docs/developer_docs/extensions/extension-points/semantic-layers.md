@@ -657,6 +657,17 @@ screen that uses it. These host operations are distinct from SDK `features`:
 - `SQL_HANDOFF`: hand-off of executable SQL to another tool, not a promise of
   non-executing SQL preview.
 
+For sources that declare operations, chart-data requests for `samples` require
+`ROW_SAMPLE`. Drill to detail requires `FILTERED_ROWS`. Explore's Samples tab
+uses the same filtered request as drill to detail, even with no filters selected.
+It therefore needs **both** operations when the list is present. A source
+offering only `ROW_SAMPLE` can still serve direct samples through chart data.
+The shared samples endpoint retains its existing source-level samples check.
+
+An empty list disables both controls. When the list is absent, each control
+keeps its legacy flag and default. Declaring an operation cannot override
+a source restriction, a database drill restriction or an access check.
+
 Ad-hoc metrics do not imply saved metrics or metric/dimension compatibility
 discovery. Clients must ignore operation names they do not recognize rather
 than reject the response.
