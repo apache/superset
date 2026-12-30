@@ -5646,7 +5646,7 @@ msgid "Dashboard does not exist"
 msgstr ""
 
 #, python-format
-msgid "Dashboard earliest start must be %(limit)s or less."
+msgid "Dashboard earliest start can't be earlier than the admin limit (%(limit)s)."
 msgstr ""
 
 msgid "Dashboard editors"
@@ -5665,7 +5665,7 @@ msgid "Dashboard imported"
 msgstr ""
 
 #, python-format
-msgid "Dashboard latest end must be %(limit)s or less."
+msgid "Dashboard latest end can't be later than the admin limit (%(limit)s)."
 msgstr ""
 
 msgid "Dashboard limits will be removed when you save."
@@ -5925,14 +5925,14 @@ msgid "Dataset does not exist"
 msgstr ""
 
 #, python-format
-msgid "Dataset earliest start must be %(limit)s or less."
+msgid "Dataset earliest start can't be earlier than the admin limit (%(limit)s)."
 msgstr ""
 
 msgid "Dataset is required"
 msgstr ""
 
 #, python-format
-msgid "Dataset latest end must be %(limit)s or less."
+msgid "Dataset latest end can't be later than the admin limit (%(limit)s)."
 msgstr ""
 
 msgid "Dataset limits will be removed when you save."

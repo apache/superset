@@ -723,13 +723,26 @@ def _looser_message(rule: str, level: str, limit: str) -> str:
         if rule == "max_span":
             return _("Dashboard longest range must be %(limit)s or less.", limit=limit)
         if rule == "max_look_back":
-            return _("Dashboard earliest start must be %(limit)s or less.", limit=limit)
-        return _("Dashboard latest end must be %(limit)s or less.", limit=limit)
+            return _(
+                "Dashboard earliest start can't be earlier than the admin limit "
+                "(%(limit)s).",
+                limit=limit,
+            )
+        return _(
+            "Dashboard latest end can't be later than the admin limit (%(limit)s).",
+            limit=limit,
+        )
     if rule == "max_span":
         return _("Dataset longest range must be %(limit)s or less.", limit=limit)
     if rule == "max_look_back":
-        return _("Dataset earliest start must be %(limit)s or less.", limit=limit)
-    return _("Dataset latest end must be %(limit)s or less.", limit=limit)
+        return _(
+            "Dataset earliest start can't be earlier than the admin limit (%(limit)s).",
+            limit=limit,
+        )
+    return _(
+        "Dataset latest end can't be later than the admin limit (%(limit)s).",
+        limit=limit,
+    )
 
 
 def _is_zero(*rules: Rule | None) -> bool:
@@ -795,7 +808,7 @@ def check_stricter_than_global(
         message = _looser_message(
             rule,
             level,
-            _describe_limit(Constraint("global", limit.quantity, limit.time_grain)),
+            describe_rule_value(rule, limit),
         )
         if field == "time_grain":
             hint = _("Use a unit shorter than a day.")
@@ -1348,11 +1361,6 @@ def _describe_limit(limit: Constraint) -> str:
         return _UNIT_NAMES["quarter"](limit.quantity)
     count, unit = limit.length
     return _UNIT_NAMES[unit](count * limit.quantity)
-
-
-def describe_rule(raw: dict[str, Any]) -> str:
-    """A stored rule in words, e.g. ``"12 weeks"``."""
-    return _describe_limit(Constraint("dashboard", raw["quantity"], raw["time_grain"]))
 
 
 _RELATIVE_LAST = re.compile(

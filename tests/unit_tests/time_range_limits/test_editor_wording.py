@@ -477,22 +477,89 @@ def test_unit_repair_details_carry_global_labels_and_allowed_units(
 
 @pytest.mark.parametrize("level", ["dashboard", "dataset"])
 @pytest.mark.parametrize(
-    "field, label",
+    "field, quantity, grain, expected",
     [
-        ("max_span", "longest range"),
-        ("max_look_back", "earliest start"),
-        ("max_look_forward", "latest end"),
+        ("max_span", 2, "P1W", "longest range must be 2 weeks or less."),
+        (
+            "max_look_back",
+            2,
+            "P1W",
+            "earliest start can't be earlier than the admin limit (2 weeks ago).",
+        ),
+        (
+            "max_look_forward",
+            2,
+            "P1W",
+            "latest end can't be later than the admin limit (2 weeks from now).",
+        ),
+        (
+            "max_look_back",
+            0,
+            "P1D",
+            "earliest start can't be earlier than the admin limit (Today).",
+        ),
+        (
+            "max_look_forward",
+            0,
+            "P1D",
+            "latest end can't be later than the admin limit (Today).",
+        ),
+        (
+            "max_look_back",
+            0,
+            "PT1H",
+            "earliest start can't be earlier than the admin limit (Now).",
+        ),
+        (
+            "max_look_forward",
+            0,
+            "PT1H",
+            "latest end can't be later than the admin limit (Now).",
+        ),
     ],
 )
-def test_validation_messages_use_editor_limit_names(
-    level: str, field: str, label: str
+def test_validation_messages_use_relative_admin_bounds(
+    mocker: MockerFixture,
+    level: str,
+    field: str,
+    quantity: int,
+    grain: str,
+    expected: str,
 ) -> None:
-    """Validation errors use the same limit names as the editors."""
-    from superset.time_range_limits.policy import _looser_message
+    """Save validation describes endpoint bounds relative to the admin limit."""
+    from superset.time_range_limits.policy import check_stricter_than_global
 
-    assert _looser_message(field, level, "2 weeks") == (
-        f"{level.capitalize()} {label} must be 2 weeks or less."
+    mocker.patch(
+        "superset.time_range_limits.policy.feature_flag_manager.is_feature_enabled",
+        return_value=True,
     )
+    mocker.patch(
+        "superset.time_range_limits.policy.load_global",
+        return_value=TimeRangeLimits(**{field: Rule(quantity, grain)}),
+    )
+    errors = check_stricter_than_global(
+        TimeRangeLimits(**{field: Rule(quantity + 1, grain)}), stored=None, level=level
+    )
+    assert errors == {f"{field}.quantity": [f"{level.capitalize()} {expected}"]}
+
+
+def test_duration_only_rule_formatter_is_removed() -> None:
+    """The policy exposes the rule-aware formatter, not its unused predecessor."""
+    from superset.time_range_limits import policy
+
+    assert not hasattr(policy, "describe_rule")
+
+
+def test_adjustment_docs_heading_matches_dashboard_sections() -> None:
+    """Adjustment review is a subsection of the dashboard guide."""
+    from pathlib import Path
+
+    guide = (
+        Path(__file__).resolve().parents[3]
+        / "docs/docs/using-superset/creating-your-first-dashboard.mdx"
+    ).read_text()
+    assert "### Reviewing time range adjustments" in guide.splitlines()
+    assert "## Reviewing time range adjustments" not in guide.splitlines()
 
 
 @pytest.mark.parametrize(

@@ -2669,7 +2669,16 @@ def too_loose(level: str, rule: str, limit: str, field: str = "quantity") -> Any
         "max_look_back": "earliest start",
         "max_look_forward": "latest end",
     }[rule]
-    return {f"{rule}.{field}": [f"{level.title()} {name} must be {limit} or less."]}
+    if rule == "max_span":
+        message = f"{level.title()} {name} must be {limit} or less."
+    else:
+        direction = "earlier" if rule == "max_look_back" else "later"
+        suffix = "ago" if rule == "max_look_back" else "from now"
+        message = (
+            f"{level.title()} {name} can't be {direction} than the admin limit "
+            f"({limit} {suffix})."
+        )
+    return {f"{rule}.{field}": [message]}
 
 
 SPAN_12W = too_loose("dashboard", "max_span", "12 weeks")
@@ -2814,7 +2823,8 @@ GLOBAL_NO_FORWARD = policy(None, (12, "P1M"), (0, "P1D"))
                 policy(None, (0, "P1M"), (5, "P1D")),
                 {
                     "max_look_forward.quantity": [
-                        "Dashboard latest end must be 0 days or less.",
+                        "Dashboard latest end can't be later than the admin limit "
+                        "(Today).",
                         ZERO_WINDOW,
                     ]
                 },
@@ -3037,7 +3047,8 @@ def test_never_longer_month_bounds_are_safe() -> None:
             policy(None, (31, "P1D")),
             {
                 "max_look_back.quantity": [
-                    "Dashboard earliest start must be 1 month or less."
+                    "Dashboard earliest start can't be earlier than the admin limit "
+                    "(1 month ago)."
                 ]
             },
         ),
@@ -3047,7 +3058,8 @@ def test_never_longer_month_bounds_are_safe() -> None:
             policy(None, None, (1, "P1D")),
             {
                 "max_look_forward.time_grain": [
-                    "Dashboard latest end must be 6 hours or less. "
+                    "Dashboard latest end can't be later than the admin limit "
+                    "(6 hours from now). "
                     "Use a unit shorter than a day."
                 ]
             },
