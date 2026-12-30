@@ -142,7 +142,14 @@ async def _call(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool", ["query_dataset", "get_table"])
-@pytest.mark.parametrize("report", [TEMPLATE_DROPS_FILTER, TEMPLATE_NOT_REPORTED])
+@pytest.mark.parametrize(
+    "report",
+    [
+        TEMPLATE_DROPS_FILTER,
+        TEMPLATE_NOT_REPORTED,
+        {"rejected_filters": [{"column": "client", "reason": "not_in_datasource"}]},
+    ],
+)
 async def test_scope_filter_the_engine_did_not_apply_is_refused(
     mcp_server: FastMCP,
     mock_auth: MagicMock,  # noqa: F811
@@ -204,13 +211,17 @@ async def test_template_consumption_cannot_prove_filter_applied(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool", ["query_dataset", "get_table"])
+@pytest.mark.parametrize(
+    "report", [{"applied_template_filters": ["ds"], **TIME_BOUNDS}, {}]
+)
 async def test_scope_time_range_the_engine_did_not_apply_is_refused(
     mcp_server: FastMCP,
     mock_auth: MagicMock,  # noqa: F811
     tool: str,
+    report: dict[str, Any],
 ) -> None:
-    """Template consumption invalidates time bounds as scope evidence."""
-    with engine({"applied_template_filters": ["ds"], **TIME_BOUNDS}):
+    """Consumed or absent time bounds cannot prove dashboard scope application."""
+    with engine(report):
         result = await _call(mcp_server, tool, {}, scope=TIME_RANGE_ONLY_SCOPE)
 
     assert result.is_error
@@ -256,16 +267,18 @@ async def test_caller_filter_stays_opt_in_strict(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["query_dataset", "get_table"])
 async def test_request_without_scope_is_unchanged(
     mcp_server: FastMCP,
     mock_auth: MagicMock,  # noqa: F811
+    tool: str,
 ) -> None:
     """An unscoped caller retains the non-strict filter behavior."""
     caller_filter = {"col": "region", "op": "==", "val": "EU"}
     with engine(TEMPLATE_DROPS_FILTER):
         async with Client(mcp_server) as client:
             result = await client.call_tool(
-                "query_dataset",
+                tool,
                 {
                     "request": {
                         "dataset_id": 3,
