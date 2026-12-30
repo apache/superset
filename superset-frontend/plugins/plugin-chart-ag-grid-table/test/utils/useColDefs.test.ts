@@ -122,7 +122,6 @@ const defaultProps = {
   serverPageLength: 0,
   showNumberedColumn: false,
   isRawRecords: true,
-  defaultAlignPN: false,
   showCellBars: false,
   colorPositiveNegative: false,
   totals: undefined,
@@ -1438,3 +1437,88 @@ test('Cell bars rules leave the general cell bars on, other rules turn them off'
     false,
   ]);
 });
+
+// The chart-level value, the column's own value, and the one that should apply
+const COLUMN_OVERRIDES: [boolean, boolean | undefined, boolean][] = [
+  [true, undefined, true],
+  [true, true, true],
+  [true, false, false],
+  [false, undefined, false],
+  [false, true, true],
+  [false, false, false],
+];
+
+function getBarParams(
+  config: InputColumn['config'],
+  chartProps: Partial<Parameters<typeof useColDefs>[0]>,
+) {
+  const { result } = renderHook(
+    () =>
+      useColDefs({
+        ...defaultProps,
+        showCellBars: true,
+        columns: [
+          makeColumn({
+            key: 'profit',
+            label: 'Profit',
+            dataType: GenericDataType.Numeric,
+            isNumeric: true,
+            isMetric: true,
+            config,
+          }),
+        ],
+        data: [{ profit: -10 }, { profit: 30 }],
+        ...chartProps,
+      }),
+    { wrapper: defaultThemeWrapper },
+  );
+  return result.current[0].cellRendererParams;
+}
+
+test.each(COLUMN_OVERRIDES)(
+  'show cell bars: chart %s, column %s gives %s',
+  (chartValue, columnValue, expected) => {
+    const params = getBarParams(
+      { showCellBars: columnValue },
+      { showCellBars: chartValue },
+    );
+
+    expect(Boolean(params.valueRange)).toBe(expected);
+  },
+);
+
+test.each(COLUMN_OVERRIDES)(
+  'align +/-: chart %s, column %s gives %s',
+  (chartValue, columnValue, expected) => {
+    const params = getBarParams(
+      { alignPositiveNegative: columnValue },
+      {
+        alignPositiveNegative: chartValue,
+        columnColorFormatters: [
+          {
+            column: 'profit',
+            objectFormatting: ObjectFormattingEnum.CELL_BAR,
+            getColorFromValue: () => '#ACE1C4FF',
+          },
+        ],
+      },
+    );
+    const range = expected ? [0, 30] : [-10, 30];
+
+    expect(params.alignPositiveNegative).toBe(expected);
+    expect(params.valueRange).toEqual(range);
+    expect(params.cellBarValueRange).toEqual(range);
+  },
+);
+
+test.each(COLUMN_OVERRIDES)(
+  'color +/-: chart %s, column %s gives %s',
+  (chartValue, columnValue, expected) => {
+    const params = getBarParams(
+      { colorPositiveNegative: columnValue },
+      { colorPositiveNegative: chartValue },
+    );
+
+    expect(params.colorPositiveNegative).toBe(expected);
+  },
+);
