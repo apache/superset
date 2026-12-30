@@ -232,6 +232,9 @@ def preview(
     with (
         patch(f"{PREVIEW}.CanvasDAO") as dao,
         patch(f"{PREVIEW}.run_binding", return_value=data),
+        # These tests preview types they never register; test_canvas_tools.py
+        # covers the availability check.
+        patch(f"{PREVIEW}.widget_type_available", return_value=True),
     ):
         dao.find_by_id_or_uuid.return_value = Canvas(id=7, slug="sales")
         dao.load.return_value = {
