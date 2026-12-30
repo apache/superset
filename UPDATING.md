@@ -341,9 +341,11 @@ assists people when migrating to a new version.
   groups are now ranked and capped at `row_limit`, and every subtotal level is
   computed over only those kept groups, bounding the result to `row_limit` times
   the number of levels. Subtotals of non-additive metrics therefore reflect the
-  kept groups rather than the whole dataset, as in 6.1.0. This applies to engines
-  with native `GROUPING SETS` support and no explicit series limit; the per-level
-  fallback used by other engines is unchanged for now.
+  kept groups rather than the whole dataset, as in 6.1.0. This applies to charts
+  with no explicit series limit, both on engines with native `GROUPING SETS`
+  support and on engines using the per-level fallback. Druid and engines without
+  joins or subqueries (for example Pinot and Elasticsearch) still ignore the row
+  limit for these rollups.
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
   the same rules as tag deletion for a tag's name and description. Only an
   admin or the user who created a custom tag can change them: anyone else
@@ -573,6 +575,15 @@ assists people when migrating to a new version.
   custom role onto Public (keeping dataset grants already on Public) instead
   of resetting it; permissions added to the built-in Public defaults in later
   releases need to be added to the custom role by hand.
+- [47224](https://github.com/apache/superset/pull/47224): The Share submenu in
+  Explore's "..." menu (copy permalink, share by email, embed code) is offered
+  only to users with the `can share chart on Superset` permission, as the
+  dashboard chart menu already does. Admin, Alpha and Gamma hold the permission
+  by default, as does a Public role copied from Gamma through
+  `PUBLIC_ROLE_LIKE = "Gamma"`, so they see no change. Custom roles, and a
+  Public role assembled by hand with `PUBLIC_ROLE_LIKE` unset, that lack the
+  permission no longer see Share in Explore. To keep it for such a role, grant
+  it `can share chart on Superset`.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
