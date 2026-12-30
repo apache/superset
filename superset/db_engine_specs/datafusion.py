@@ -93,6 +93,16 @@ class DataFusionEngineSpec(BaseEngineSpec):
         return "from_unixtime({col})"
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # from_unixtime() only takes whole seconds, so the inherited template
+        # drops the sub-second part.
+        return "to_timestamp_millis({col})"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return "to_timestamp_micros({col})"
+
+    @classmethod
     def convert_dttm(
         cls, target_type: str, dttm: datetime, db_extra: dict[str, Any] | None = None
     ) -> str | None:

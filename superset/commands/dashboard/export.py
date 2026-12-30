@@ -449,7 +449,8 @@ class ExportDashboardsCommand(ExportModelsCommand):
     def run(
         self, seen: set[str] | None = None
     ) -> Iterator[tuple[str, Callable[[], str]]]:
-        yield from super().run(seen=seen)
+        models = self._models_from_validate()
+        yield from self._export_models(models, seen=seen)
 
         # Tags are exported once for all requested dashboards (rather than per
         # dashboard in `_export`) so a multi-dashboard export doesn't lose tags
@@ -459,9 +460,9 @@ class ExportDashboardsCommand(ExportModelsCommand):
         ):
             return
 
-        charts = [chart for model in self._models for chart in model.slices]
+        charts = [chart for model in models for chart in model.slices]
         yield from ExportTagsCommand(
-            dashboard_ids=[model.id for model in self._models],
+            dashboard_ids=[model.id for model in models],
             chart_ids=ExportChartsCommand.chart_ids_with_annotation_sources(charts),
         ).run()
 
