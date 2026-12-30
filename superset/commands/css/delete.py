@@ -16,7 +16,6 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Optional
 
 from superset.commands.base import BaseCommand
 from superset.commands.css.exceptions import (
@@ -33,16 +32,19 @@ logger = logging.getLogger(__name__)
 class DeleteCssTemplateCommand(BaseCommand):
     def __init__(self, model_ids: list[int]):
         self._model_ids = model_ids
-        self._models: Optional[list[CssTemplate]] = None
 
     @transaction(on_error=partial(on_error, reraise=CssTemplateDeleteFailedError))
     def run(self) -> None:
-        self.validate()
-        assert self._models
-        CssTemplateDAO.delete(self._models)
+        models = self._load_models()
+        self._validate_models(models)
+        CssTemplateDAO.delete(models)
 
     def validate(self) -> None:
-        # Validate/populate model exists
-        self._models = CssTemplateDAO.find_by_ids(self._model_ids)
-        if not self._models or len(self._models) != len(self._model_ids):
+        self._validate_models(self._load_models())
+
+    def _load_models(self) -> list[CssTemplate]:
+        return CssTemplateDAO.find_by_ids(self._model_ids)
+
+    def _validate_models(self, models: list[CssTemplate]) -> None:
+        if not models or len(models) != len(self._model_ids):
             raise CssTemplateNotFoundError()
