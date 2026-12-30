@@ -65,11 +65,18 @@ test('lists applied filters, printing a time filter as inclusive dates', () => {
       status: IndicatorStatus.Applied,
     },
     { name: 'Payer', value: null, status: IndicatorStatus.Unset },
+    {
+      name: 'Visits by State',
+      value: 'CA',
+      path: ['8'],
+      status: IndicatorStatus.CrossFilterApplied,
+    },
   ]);
 
   expect(getAppliedFilterSummary(state, 1)).toEqual([
     ['Date of Service', '12/01/2026 - 12/29/2026'],
     ['Provider', 'A, B'],
+    ['Visits by State', 'CA'],
     ['Downloaded', expect.any(String)],
   ]);
 });

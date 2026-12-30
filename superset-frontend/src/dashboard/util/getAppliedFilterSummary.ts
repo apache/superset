@@ -56,7 +56,12 @@ export default function getAppliedFilterSummary(
     state.dashboardInfo.metadata?.chart_configuration,
     selectChartDatasources(state),
   )
-    .filter(({ status }) => status === IndicatorStatus.Applied)
+    // a chart clicked to cross-filter this one narrows its rows too
+    .filter(
+      ({ status }) =>
+        status === IndicatorStatus.Applied ||
+        status === IndicatorStatus.CrossFilterApplied,
+    )
     .map(({ name, value, path }): [string, string] => {
       // A time filter is labelled with its expression ("Last month",
       // DATEADD(...)), so print the dates the query resolved it to. The end
