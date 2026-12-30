@@ -383,14 +383,12 @@ function CanvasList({
     });
   }
   if (canWrite) {
-    subMenuButtons.push(
-      {
-        name: t('Canvas'),
-        buttonStyle: 'primary',
-        icon: <Icons.PlusOutlined iconSize="m" />,
-        onClick: () => setNewTitle(''),
-      },
-    );
+    subMenuButtons.push({
+      name: t('Canvas'),
+      buttonStyle: 'primary',
+      icon: <Icons.PlusOutlined iconSize="m" />,
+      onClick: () => setNewTitle(''),
+    });
   }
   menuData.buttons = subMenuButtons;
 

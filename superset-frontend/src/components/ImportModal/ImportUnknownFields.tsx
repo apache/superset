@@ -70,7 +70,14 @@ export const ImportUnknownFields = ({
 );
 
 /**
- * Shows a warning toast listing the fields a successful import skipped.
+ * Shows warning toasts for a successful import.
+ *
+ * Warnings come in two kinds: fields skipped because this version of
+ * Superset does not recognize them, reported as `<file>: <field path>`
+ * (the only warnings in that format), and everything else as a full
+ * sentence -- for example a canvas reference that could not be
+ * resolved and was kept as a placeholder. Each kind gets its own
+ * toast so neither is described as the other.
  */
 export const useImportWarningsToast = (importWarnings: string[]) => {
   // Dispatch directly rather than via useToasts(): many list-page tests mock
@@ -78,13 +85,26 @@ export const useImportWarningsToast = (importWarnings: string[]) => {
   const dispatch = useDispatch();
   // Each import resets the warnings, so every non-empty list is a new result.
   useEffect(() => {
-    if (importWarnings.length > 0) {
+    const skippedFields = importWarnings.filter(warning =>
+      /^\S+\.ya?ml: \S+$/.test(warning),
+    );
+    const otherWarnings = importWarnings.filter(
+      warning => !skippedFields.includes(warning),
+    );
+    if (skippedFields.length > 0) {
       dispatch(
         addWarningToast(
           t(
             'Imported, but skipped fields not recognized by this version of Superset: %s',
-            importWarnings.join(', '),
+            skippedFields.join(', '),
           ),
+        ),
+      );
+    }
+    if (otherWarnings.length > 0) {
+      dispatch(
+        addWarningToast(
+          t('Imported with warnings: %s', otherWarnings.join(', ')),
         ),
       );
     }

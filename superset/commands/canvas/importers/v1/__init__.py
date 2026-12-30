@@ -28,6 +28,7 @@ from superset.charts.schemas import ImportV1ChartSchema
 from superset.commands.annotation_layer.importers.v1.utils import (
     import_annotation_layer,
 )
+from superset.commands.canvas.apply_ops import publish_canvas_changed
 from superset.commands.canvas.exceptions import CanvasImportError
 from superset.commands.canvas.importers.v1.utils import import_canvas, import_widget
 from superset.commands.chart.importers.v1.utils import import_charts
@@ -72,6 +73,8 @@ class ImportCanvasesCommand(ImportModelsCommand):
 
     def __init__(self, contents: dict[str, str], *args: Any, **kwargs: Any) -> None:
         self.overwrite_all = kwargs.pop("overwrite_all", False)
+        # Overwritten canvases, notified once the import has committed.
+        self.changed_canvas_ids: list[int] = []
         super().__init__(contents, *args, **kwargs)
         self.schemas = {
             **self.schemas,
@@ -83,15 +86,34 @@ class ImportCanvasesCommand(ImportModelsCommand):
     def _dataset_overwrite(self) -> bool:
         return self.overwrite and self.overwrite_all
 
+    def _import_kwargs(self) -> dict[str, Any]:
+        return {
+            "overwrite_all": self.overwrite_all,
+            "warnings": self.warnings,
+            "changed_canvas_ids": self.changed_canvas_ids,
+        }
+
+    def run(self) -> None:
+        self.changed_canvas_ids.clear()
+        # The inherited run is the import transaction; only once it has
+        # committed may open pages be told to refetch, as after a draft
+        # commit or a version restore. A failure rolls the import back
+        # and publishes nothing.
+        super().run()
+        for canvas_id in self.changed_canvas_ids:
+            publish_canvas_changed(canvas_id)
+
+    @staticmethod
     # ruff: noqa: C901
     def _import(
-        self,
         configs: dict[str, Any],
         overwrite: bool = False,
         contents: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
         overwrite_related = overwrite and kwargs.get("overwrite_all", False)
+        warnings: list[str] | None = kwargs.get("warnings")
+        changed_canvas_ids: list[int] | None = kwargs.get("changed_canvas_ids")
 
         database_ids, database_configs = import_databases(
             configs,
@@ -143,8 +165,13 @@ class ImportCanvasesCommand(ImportModelsCommand):
         # that exist and are readable by the importer.
         for file_name, config in configs.items():
             if file_name.startswith("widgets/"):
-                import_widget(config, overwrite=overwrite, warnings=self.warnings)
+                import_widget(config, overwrite=overwrite, warnings=warnings)
 
         for file_name, config in configs.items():
             if file_name.startswith("canvases/"):
-                import_canvas(config, overwrite=overwrite, warnings=self.warnings)
+                import_canvas(
+                    config,
+                    overwrite=overwrite,
+                    warnings=warnings,
+                    changed_canvas_ids=changed_canvas_ids,
+                )

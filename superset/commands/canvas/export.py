@@ -46,6 +46,7 @@ from superset.commands.chart.export import ExportChartsCommand
 from superset.commands.dataset.export import ExportDatasetsCommand
 from superset.commands.export.models import ExportModelsCommand
 from superset.commands.widget.export import ExportWidgetsCommand
+from superset.daos.base import BaseDAO
 from superset.daos.canvas import CanvasDAO
 from superset.daos.chart import ChartDAO
 from superset.daos.dataset import DatasetDAO
@@ -87,7 +88,7 @@ def _placed_widgets(definition: dict[str, Any]) -> list[Widget]:
 
 def _uuids_by_kind(refs: dict[str, set[int]]) -> dict[str, dict[int, str]]:
     """UUID of each referenced chart/dataset/semantic view the caller reads."""
-    daos = {
+    daos: dict[str, type[BaseDAO[Any]]] = {
         "chart": ChartDAO,
         "dataset": DatasetDAO,
         "semantic_view": SemanticViewDAO,

@@ -904,22 +904,37 @@ test.each([
       'Imported, but skipped fields not recognized by this version of Superset: databases/examples.yaml: cluster, databases/examples.yaml: python_date_format_by_column_name',
     ],
   },
-])(
-  'shows a warning toast only for skipped fields: $warnings',
-  async ({ warnings, toasts }) => {
-    const onModelImport = jest.fn();
-    fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK', warnings });
-    await importDashboard({ onModelImport });
-    await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
-
-    const added = store
-      .getActions()
-      .filter(action => action.type === ADD_TOAST)
-      .map(action => action.payload);
-    expect(added.map(toast => toast.text)).toEqual(toasts);
-    added.forEach(toast => expect(toast.toastType).toBe(ToastType.Warning));
+  {
+    warnings: [
+      "canvas 'Exec overview': widget 123 referenced by the canvas does not exist in this environment and is not in the bundle; kept as a placeholder",
+    ],
+    toasts: [
+      "Imported with warnings: canvas 'Exec overview': widget 123 referenced by the canvas does not exist in this environment and is not in the bundle; kept as a placeholder",
+    ],
   },
-);
+  {
+    warnings: [
+      'canvases/exec.yaml: future_field',
+      "canvas 'Exec overview': chart 456 referenced by the canvas does not exist in this environment and is not in the bundle; kept as a placeholder",
+    ],
+    toasts: [
+      'Imported, but skipped fields not recognized by this version of Superset: canvases/exec.yaml: future_field',
+      "Imported with warnings: canvas 'Exec overview': chart 456 referenced by the canvas does not exist in this environment and is not in the bundle; kept as a placeholder",
+    ],
+  },
+])('shows warning toasts by kind: $warnings', async ({ warnings, toasts }) => {
+  const onModelImport = jest.fn();
+  fetchMock.postOnce(DASHBOARD_IMPORT_URL, { message: 'OK', warnings });
+  await importDashboard({ onModelImport });
+  await waitFor(() => expect(onModelImport).toHaveBeenCalledTimes(1));
+
+  const added = store
+    .getActions()
+    .filter(action => action.type === ADD_TOAST)
+    .map(action => action.payload);
+  expect(added.map(toast => toast.text)).toEqual(toasts);
+  added.forEach(toast => expect(toast.toastType).toBe(ToastType.Warning));
+});
 
 test('treats unknown fields alongside a real error in a file as fatal', async () => {
   fetchMock.postOnce(DASHBOARD_IMPORT_URL, {

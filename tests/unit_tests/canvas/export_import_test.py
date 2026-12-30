@@ -41,7 +41,7 @@ pytestmark = pytest.mark.parametrize(
 
 
 def test_reference_rewrite_round_trip() -> None:
-    props = {
+    props: dict[str, Any] = {
         "chartId": 7,
         "dataBinding": {"datasetId": 9, "semanticViewId": 11},
         "nested": [{"chartId": 7}],
@@ -274,9 +274,14 @@ def test_bad_definition_version_is_refused(
         import_canvas(config, overwrite=True)
 
 
-def test_missing_widget_is_refused(
+def test_missing_widget_keeps_placeholder(
     bundle: dict[str, Any], session: Session, importer: MagicMock
 ) -> None:
+    """A deleted saved widget imports as a placeholder, with a warning.
+
+    Like a deleted chart: the placement stays, rendering as a
+    placeholder, instead of refusing the whole bundle.
+    """
     from superset.commands.canvas.importers.v1.utils import import_canvas
 
     config = yaml.safe_load(
@@ -284,8 +289,43 @@ def test_missing_widget_is_refused(
     )
     config["uuid"] = str(uuid.uuid4())
     config["slug"] = "other"
-    config["definition"]["nodes"]["intro"]["widgetId"] = str(uuid.uuid4())
-    with pytest.raises(CanvasImportError):
+    deleted_widget_id = str(uuid.uuid4())
+    config["definition"]["nodes"]["intro"]["widgetId"] = deleted_widget_id
+    warnings: list[str] = []
+    canvas = import_canvas(config, overwrite=True, warnings=warnings)
+    session.commit()
+    definition = json.loads(canvas.definition)
+    assert definition["nodes"]["intro"]["widgetId"] == deleted_widget_id
+    assert any(
+        deleted_widget_id in warning and "placeholder" in warning
+        for warning in warnings
+    )
+
+
+def test_unreadable_widget_is_refused(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """A widget that exists but the importer cannot read still refuses.
+
+    Keeping the placement would let the imported canvas render a
+    widget its importer had no access to, unlike a deleted widget,
+    which renders as a placeholder.
+    """
+    from superset.commands.canvas.importers.v1.utils import import_canvas
+
+    mocker.patch(
+        "superset.canvas.widgets.DatabaseWidgetResolver.placeable",
+        return_value=set(),
+    )
+    config = yaml.safe_load(
+        next(c for n, c in bundle["contents"].items() if n.startswith("canvases/"))
+    )
+    config["uuid"] = str(uuid.uuid4())
+    config["slug"] = "other"
+    with pytest.raises(CanvasImportError, match="unknown widget, or no access"):
         import_canvas(config, overwrite=True)
 
 
@@ -566,6 +606,75 @@ def test_import_widget_with_missing_chart_keeps_placeholder(
     assert chart_uuid in warnings[0]
 
 
+@pytest.mark.parametrize(
+    "invalid_props",
+    [
+        {"chartType": "not-a-chart"},
+        {
+            "echartsOptions": {
+                "series": [{"label": {"formatter": "function (v) { return v; }"}}]
+            }
+        },
+    ],
+)
+def test_import_widget_invalid_props_refused_despite_missing_dataset(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    invalid_props: dict[str, Any],
+) -> None:
+    """An unresolved reference excuses only the missing-reference error.
+
+    The rest of the props schema still applies: an invalid chart type
+    or a script formatter refuses the import even when the dataset
+    reference cannot be resolved and becomes a placeholder.
+    """
+    from superset.canvas.definition.registry import get_widget_types
+    from superset.commands.canvas.importers.v1.utils import import_widget
+
+    props = {
+        **invalid_props,
+        "dataBinding": {"datasetUuid": str(uuid.uuid4()), "metrics": []},
+    }
+    with pytest.raises(CanvasImportError, match="Cannot import widget"):
+        import_widget(
+            {
+                "uuid": str(uuid.uuid4()),
+                "widget_type": "echarts",
+                "schema_version": get_widget_types()["echarts"].schema_version,
+                "name": "Broken",
+                "description": None,
+                "props": props,
+                "version": "1.0.0",
+            },
+            warnings=[],
+        )
+
+
+def test_import_canvas_inline_invalid_props_refused_despite_missing_dataset(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """The same rule for an inline placement on an imported canvas."""
+    from superset.canvas.definition.registry import get_widget_types
+    from superset.canvas.definition.schemas import empty_definition
+    from superset.commands.canvas.importers.v1.utils import import_canvas
+
+    definition = empty_definition()
+    definition["nodes"] = {
+        "chart": {
+            "widgetType": "echarts",
+            "schemaVersion": get_widget_types()["echarts"].schema_version,
+            "props": {
+                "chartType": "not-a-chart",
+                "dataBinding": {"datasetUuid": str(uuid.uuid4()), "metrics": []},
+            },
+        }
+    }
+    definition["root"]["children"] = ["chart"]
+    with pytest.raises(CanvasImportError, match="Cannot import canvas"):
+        import_canvas(_canvas_config(definition), warnings=[])
+
+
 def test_overwrite_import_publishes_canvas_changed(
     bundle: dict[str, Any],
     session: Session,
@@ -576,10 +685,45 @@ def test_overwrite_import_publishes_canvas_changed(
     from superset.commands.canvas.importers.dispatcher import ImportCanvasesCommand
 
     publish = mocker.patch(
-        "superset.commands.canvas.importers.v1.utils.publish_canvas_changed"
+        "superset.commands.canvas.importers.v1.publish_canvas_changed"
     )
     ImportCanvasesCommand(bundle["contents"], overwrite=True).run()
     publish.assert_called_once_with(bundle["canvas"].id)
+
+
+def test_failed_import_publishes_no_canvas_changed(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """The change notification waits for the import transaction to commit.
+
+    A second canvas failing after the first was overwritten rolls the
+    whole import back; open pages must not be told to refetch a canvas
+    that never changed, as with a draft commit or a version restore.
+    """
+    from superset.commands.canvas.importers.dispatcher import ImportCanvasesCommand
+    from superset.commands.exceptions import CommandException
+    from superset.models.canvas import Canvas
+
+    publish = mocker.patch(
+        "superset.commands.canvas.importers.v1.publish_canvas_changed"
+    )
+    contents = dict(bundle["contents"])
+    canvas_file = next(n for n in contents if n.startswith("canvases/"))
+    payload = yaml.safe_load(contents[canvas_file])
+    payload["title"] = "Exec overview v2"
+    contents[canvas_file] = yaml.safe_dump(payload)
+    # A second canvas reusing the slug fails after the overwrite above.
+    clash = {**payload, "uuid": str(uuid.uuid4()), "title": "Clash"}
+    contents["canvases/clash.yaml"] = yaml.safe_dump(clash)
+
+    with pytest.raises(CommandException):
+        ImportCanvasesCommand(contents, overwrite=True).run()
+    publish.assert_not_called()
+    session.expire_all()
+    assert session.query(Canvas).one().title == "Exec overview"
 
 
 def _assets_configs(bundle: dict[str, Any], *, with_canvas: bool) -> dict[str, Any]:
@@ -653,3 +797,69 @@ def test_assets_import_with_deleted_chart_canvas_still_imports_dashboard(
 
     assert "chartId" not in session.query(Widget).one().props
     assert any("999999" in warning for warning in warnings)
+
+
+def test_assets_import_with_deleted_widget_canvas_still_imports_dashboard(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """One canvas placing a deleted widget does not block the bundle."""
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.canvas import Canvas
+    from superset.models.dashboard import Dashboard
+
+    mocker.patch(
+        "superset.commands.importers.v1.assets.security_manager.can_access",
+        return_value=True,
+    )
+    configs = _assets_configs(bundle, with_canvas=True)
+    canvas_file = next(n for n in configs if n.startswith("canvases/"))
+    deleted_widget_id = str(uuid.uuid4())
+    configs[canvas_file]["definition"]["nodes"]["intro"]["widgetId"] = deleted_widget_id
+    warnings: list[str] = []
+    ImportAssetsCommand._import(configs, warnings=warnings)  # noqa: SLF001
+    session.commit()
+    dashboard = session.query(Dashboard).one()
+    assert dashboard.theme_id == bundle["theme"].id
+    canvas = session.query(Canvas).one()
+    definition = json.loads(canvas.definition)
+    assert definition["nodes"]["intro"]["widgetId"] == deleted_widget_id
+    assert any(
+        deleted_widget_id in warning and "placeholder" in warning
+        for warning in warnings
+    )
+
+
+def test_assets_import_publishes_only_after_commit(
+    bundle: dict[str, Any], mocker: MockerFixture
+) -> None:
+    """Assets import notifies overwritten canvases after committing.
+
+    A failure inside the import transaction publishes nothing, even
+    if a canvas was already overwritten before the failure.
+    """
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+
+    publish = mocker.patch(
+        "superset.commands.importers.v1.assets.publish_canvas_changed"
+    )
+    command = ImportAssetsCommand({})
+    mocker.patch.object(command, "validate", return_value=None)
+
+    def overwrite_then_fail(*args: Any, **kwargs: Any) -> None:
+        kwargs["changed_canvas_ids"].append(7)
+        raise RuntimeError("later asset failed")
+
+    mocker.patch.object(ImportAssetsCommand, "_import", side_effect=overwrite_then_fail)
+    with pytest.raises(Exception, match="later asset failed|Import failed"):
+        command.run()
+    publish.assert_not_called()
+
+    def overwrite(*args: Any, **kwargs: Any) -> None:
+        kwargs["changed_canvas_ids"].append(7)
+
+    mocker.patch.object(ImportAssetsCommand, "_import", side_effect=overwrite)
+    command.run()
+    publish.assert_called_once_with(7)

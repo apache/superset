@@ -28,6 +28,7 @@ from superset.commands.annotation_layer.importers.v1.utils import (
     import_annotation_layer,
 )
 from superset.commands.base import BaseCommand
+from superset.commands.canvas.apply_ops import publish_canvas_changed
 from superset.commands.canvas.importers.v1.utils import import_canvas, import_widget
 from superset.commands.chart.importers.v1.utils import import_charts
 from superset.commands.dashboard.importers.v1.utils import (
@@ -178,6 +179,8 @@ class ImportAssetsCommand(BaseCommand):
         self.sparse = kwargs.get("sparse", False)
         self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
         self.warnings: list[str] = []
+        # Overwritten canvases, notified once the import has committed.
+        self.changed_canvas_ids: list[int] = []
         # Defaults to ``True`` for backwards compatibility: historically this
         # command always overwrote existing assets.
         self.overwrite: bool = kwargs.get("overwrite", True)
@@ -196,6 +199,7 @@ class ImportAssetsCommand(BaseCommand):
         adjust_time_ranges: bool = False,
         fingerprint: Optional[str] = None,
         warnings: Optional[list[str]] = None,
+        changed_canvas_ids: Optional[list[int]] = None,
     ) -> None:
         contents = {} if contents is None else contents
         semantic_info: dict[str, dict[str, Any]] = resolve_bundle_references(configs)
@@ -416,15 +420,30 @@ class ImportAssetsCommand(BaseCommand):
                     import_widget(config, overwrite=overwrite, warnings=warnings)
             for file_name, config in canvas_configs.items():
                 if file_name.startswith("canvases/"):
-                    import_canvas(config, overwrite=overwrite, warnings=warnings)
+                    import_canvas(
+                        config,
+                        overwrite=overwrite,
+                        warnings=warnings,
+                        changed_canvas_ids=changed_canvas_ids,
+                    )
 
         # Remove all obsolete filter-box charts.
         for chart in charts:
             if chart.viz_type == "filter_box":
                 db.session.delete(chart)
 
-    @transaction(on_error=_on_import_error)
     def run(self) -> None:
+        self.changed_canvas_ids.clear()
+        self._run_import()
+        # Only once the import transaction has committed may open pages
+        # be told an overwritten canvas changed, as after a draft commit
+        # or a version restore; a failure rolls everything back and
+        # publishes nothing.
+        for canvas_id in self.changed_canvas_ids:
+            publish_canvas_changed(canvas_id)
+
+    @transaction(on_error=_on_import_error)
+    def _run_import(self) -> None:
         self.validate()
         with deferred_data_loads():
             self._import(
@@ -435,6 +454,7 @@ class ImportAssetsCommand(BaseCommand):
                 self.adjust_time_ranges,
                 self.time_range_adjustments_fingerprint,
                 warnings=self.warnings,
+                changed_canvas_ids=self.changed_canvas_ids,
             )
 
     # Maps asset file prefixes to the model class used to look up UUIDs for

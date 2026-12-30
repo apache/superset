@@ -99,6 +99,16 @@ class ImportModelsCommand(BaseCommand):
         """The name a failure outside the per-file imports is reported under."""
         return f"{self.model_name.replace('_', ' ')} bundle"
 
+    def _import_kwargs(self) -> dict[str, Any]:
+        """Extra keyword arguments for ``_import``, from command state.
+
+        ``_import`` is a static method in every subclass, so a command
+        whose import needs instance state (its warnings list, say)
+        passes it through here instead of overriding ``_import`` as an
+        instance method.
+        """
+        return {}
+
     @staticmethod
     # ruff: noqa: C901
     def _import(
@@ -139,7 +149,12 @@ class ImportModelsCommand(BaseCommand):
         # reported as a refusal).
         with import_error_context(self._bundle_label()), deferred_data_loads():
             try:
-                self._import(self._configs, self.overwrite, self.contents)
+                self._import(
+                    self._configs,
+                    self.overwrite,
+                    self.contents,
+                    **self._import_kwargs(),
+                )
             except CommandException:
                 raise
             except Exception as ex:

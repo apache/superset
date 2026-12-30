@@ -9215,6 +9215,10 @@ msgstr[1] ""
 msgid "Imported, but skipped fields not recognized by this version of Superset: %s"
 msgstr ""
 
+#, python-format
+msgid "Imported with warnings: %s"
+msgstr ""
+
 msgid "In"
 msgstr ""
 
