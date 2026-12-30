@@ -58,6 +58,7 @@ from superset.db_engine_specs.base import (
     DatabaseCategory,
 )
 from superset.errors import SupersetErrorType
+from superset.exceptions import SupersetException
 from superset.models.sql_lab import Query
 from superset.sql.parse import Table
 from superset.utils import json
@@ -76,6 +77,9 @@ SWAP_UNAVAILABLE_ERROR_CODES = {
     1142,  # command on the table denied
     1235,  # not supported
 }
+
+# A foreign key in another table points at the table
+FOREIGN_KEY_ERROR_CODES = {1217, 1451, 3730}
 
 # Regular expressions to catch custom errors
 CONNECTION_ACCESS_DENIED_REGEX = re.compile(
@@ -900,13 +904,28 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
         try:
             with engine.connect() as conn:
                 cls._drop_table(conn, temporary_table)
-        except SQLAlchemyError:
+        except SQLAlchemyError as ex:
             logger.warning(
                 "Replacing table %s left %s behind",
                 table,
                 temporary_table,
                 exc_info=True,
             )
+            # The check before the swap can't find a foreign key that the user isn't
+            # allowed to see. The new data stays, but the user has to know about it.
+            if (
+                isinstance(ex, DBAPIError)
+                and cls._get_error_code(ex) in FOREIGN_KEY_ERROR_CODES
+            ):
+                raise SupersetException(
+                    __(
+                        "The table was replaced, but a foreign key in another table "
+                        "still points at the old one, which is now called "
+                        "%(old_table)s. %(error)s",
+                        old_table=temporary_table.table,
+                        error=cls._extract_error_message(ex.orig),
+                    )
+                ) from ex
 
     @classmethod
     def _replace_by_swap(

@@ -48,6 +48,7 @@ from sqlalchemy.pool import QueuePool
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import TimestampExpression
+from superset.exceptions import SupersetException
 from superset.sql.parse import Table
 from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import (
@@ -1028,6 +1029,23 @@ def test_df_to_sql_replace_keeps_table_with_foreign_key(sales_engine: Engine) ->
 
     rename_tables.assert_not_called()
     assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+@pytest.mark.parametrize("code", [1217, 1451, 3730])
+def test_df_to_sql_replace_reports_hidden_foreign_key(
+    sales_engine: Engine, code: int
+) -> None:
+    """The user has to know when a foreign key still points at the old table."""
+    _fail_on(sales_engine, "DROP TABLE IF EXISTS _superset_old_", code)
+
+    with pytest.raises(SupersetException, match="The table was replaced") as ex:
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    tables = _tables(sales_engine)
+    assert tables.pop("sales") == [(3,)]
+    [old_table] = tables
+    assert tables == {old_table: [(1,), (2,)]}
+    assert old_table in ex.value.message
 
 
 def test_df_to_sql_replace_table_with_foreign_key_to_itself(

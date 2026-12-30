@@ -17434,6 +17434,10 @@ msgstr ""
 msgid "The table was deleted or renamed in the database."
 msgstr ""
 
+#, python-format
+msgid "The table was replaced, but a foreign key in another table still points at the old one, which is now called %(old_table)s. %(error)s"
+msgstr ""
+
 msgid "The time column for the visualization. Note that you can define arbitrary expression that return a DATETIME column in the table. Also note that the filter below is applied against this column or expression"
 msgstr ""
 
