@@ -9563,6 +9563,10 @@ msgstr ""
 msgid "Invalid time range for %(column)s: %(message)s"
 msgstr ""
 
+#, python-format
+msgid "Invalid whisker_type: %(whisker_type)s. Valid values are: %(valid_values)s"
+msgstr ""
+
 msgid "Inverse"
 msgstr ""
 
@@ -22050,7 +22054,7 @@ msgstr ""
 msgid "pending"
 msgstr ""
 
-msgid "percentiles must be a list or tuple with two numeric values, of which the first is lower than the second value"
+msgid "percentiles must be a list or tuple with two numeric values between 0 and 100, of which the first is lower than the second value"
 msgstr ""
 
 msgid "permalink state not found"
