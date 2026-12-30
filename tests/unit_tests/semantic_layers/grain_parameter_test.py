@@ -119,7 +119,13 @@ def datasource(view: GrainView) -> MagicMock:
     return source
 
 
-def test_shared_mixed_axis_uses_the_same_effective_grain() -> None:
+@pytest.mark.parametrize(
+    "axis",
+    ["event_time", {"column_name": "event_time"}, {"sqlExpression": "event_time"}],
+)
+def test_shared_mixed_axis_uses_the_same_effective_grain(
+    axis: str | dict[str, str],
+) -> None:
     """A B-only calendar can narrow an otherwise implicit shared axis."""
     from superset.semantic_layers.chart_types import validate_query_context_chart_type
 
@@ -152,7 +158,7 @@ def test_shared_mixed_axis_uses_the_same_effective_grain() -> None:
     context: MagicMock = MagicMock()
     context.datasource = datasource(view)
     context.datasource.type = "semantic_view"
-    context.form_data = {"viz_type": "mixed_timeseries", "x_axis": "event_time"}
+    context.form_data = {"viz_type": "mixed_timeseries", "x_axis": axis}
     a: ValidatedQueryObject = ValidatedQueryObject(
         datasource=context.datasource, columns=["event_time"], metrics=[], extras={}
     )
@@ -170,7 +176,6 @@ def test_shared_mixed_axis_uses_the_same_effective_grain() -> None:
     context.queries = [b]
     validate_query_context_chart_type(context)
     context.queries = [a, b]
-    context.form_data["x_axis"] = {"sqlExpression": "event_time"}
     a.extras["dimension_grains"] = {"event_time": "P1D"}
     validate_query_context_chart_type(context)
 
