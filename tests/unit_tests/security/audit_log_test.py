@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 from flask_appbuilder.security.sqla.models import Group, Role, User
 
 from superset.security.manager import (
-    _capture_user_role_names,
+    _capture_user_audit_values,
     _log_audit_event,
     SupersetGroupApi,
     SupersetRoleApi,
@@ -127,7 +127,7 @@ def test_user_api_post_add_logs_event(mock_log: MagicMock) -> None:
         email="test@example.com",
         roles=[Role(name="Gamma"), Role(name="Alpha")],
     )
-    _capture_user_role_names(user)
+    _capture_user_audit_values(user)
     api.post_add(user)
     mock_log.assert_called_once_with(
         "UserCreated",
@@ -152,7 +152,7 @@ def test_user_api_post_update_logs_event(mock_log: MagicMock) -> None:
         active=True,
         roles=[Role(name="Gamma"), Role(name="Alpha")],
     )
-    _capture_user_role_names(user)
+    _capture_user_audit_values(user)
     api.post_update(user)
     mock_log.assert_called_once_with(
         "UserUpdated",

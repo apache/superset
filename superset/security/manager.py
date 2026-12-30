@@ -25,7 +25,7 @@ import secrets
 import time
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Set as AbstractSet
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from math import ceil
 from types import SimpleNamespace
 from typing import (
@@ -436,33 +436,75 @@ def _summarize_permissions(names: list[str], limit: int = 10) -> str:
     return shown
 
 
-def _capture_user_role_names(user: Any) -> None:
-    """Keep a user's role names, as a save is about to store them.
+def _capture_user_audit_values(user: Any) -> None:
+    """Keep the values a user's audit record carries, as a save stores them.
 
     The user ``post_add`` / ``post_update`` hooks run after the save has
-    committed, when reading ``user.roles`` loads them again and may return
-    what a later save stored. The ``pre_*`` hooks call this instead, and the
+    committed, when reading the user loads it again and may return what a
+    later save stored. The ``pre_*`` hooks call this instead, and the
     ``post_*`` hooks put what it kept on the audit record.
 
-    Never raises, and never flushes: it runs ahead of the save. A failure is
-    logged and leaves the audit record without role names.
+    Never raises, and never flushes: it runs ahead of the save, inside the
+    save's transaction. The reads run in a savepoint on the session's
+    connection (``Session.begin_nested`` would flush), so a read that fails
+    is rolled back on its own and the transaction stays usable for the save.
+    A failure is logged and leaves the audit record without the values not
+    yet read.
 
     :param user: The user about to be saved
     """
+    values: dict[str, Any] = {}
     try:
         session = object_session(user)
-        if session is None:
-            names = sorted(role.name for role in user.roles)
-        else:
-            with session.no_autoflush:
-                names = sorted(role.name for role in user.roles)
-        user._audit_role_names = names  # pylint: disable=protected-access
+        with ExitStack() as stack:
+            if session is not None:
+                stack.enter_context(session.no_autoflush)
+                stack.enter_context(session.connection().begin_nested())
+            values["target_username"] = user.username
+            values["target_user_id"] = user.id
+            values["email"] = user.email
+            values["active"] = user.active
+            values["roles"] = sorted(role.name for role in user.roles)
     except Exception:  # pylint: disable=broad-except
+        # Nothing raised here may reach the save. ``KeyboardInterrupt`` and
+        # ``SystemExit`` (a worker being stopped) are not ``Exception`` and
+        # still propagate.
         logger.warning(
-            "Could not read the roles of user %s for the audit record",
-            getattr(user, "id", None),
+            "Could not read user %s for the audit record",
+            values.get("target_user_id"),
             exc_info=True,
         )
+    user._audit_values = values  # pylint: disable=protected-access
+
+
+_USER_AUDIT_ATTRIBUTES = {
+    "target_username": "username",
+    "target_user_id": "id",
+    "email": "email",
+    "active": "active",
+}
+
+
+def _user_audit_payload(user: Any, keys: Iterable[str]) -> dict[str, Any]:
+    """Build a user audit payload from what ``_capture_user_audit_values`` kept.
+
+    A value that was not kept is read from the user instead, which after the
+    commit returns what is stored by then; ``roles`` are not read again and
+    are recorded as ``None``.
+
+    :param user: The user a save has just stored
+    :param keys: The payload keys the audit action carries
+    :returns: The payload for ``_log_audit_event``
+    """
+    kept = getattr(user, "_audit_values", {})
+    return {
+        key: kept[key]
+        if key in kept
+        else getattr(user, _USER_AUDIT_ATTRIBUTES[key])
+        if key in _USER_AUDIT_ATTRIBUTES
+        else None
+        for key in keys
+    }
 
 
 def _log_audit_event(action: str, payload: dict[str, Any]) -> None:
@@ -580,7 +622,9 @@ class SupersetRoleApi(RoleApi):
         Runs before the parent saves. The parent commits, so anything read
         after it returns may already include a later save; the record is
         built from the ids in this request instead, resolved in the same
-        session the parent resolves them in.
+        session the parent resolves them in. The parent resolves the ids
+        again, so a permission removed between the two reads is counted here
+        and is not saved.
 
         Never raises and never answers for the parent: a body the parent
         will refuse, or a role it will not find, gives ``None`` and the
@@ -871,12 +915,13 @@ class SupersetUserApi(UserApi):
         the fact. The forced-password-change flag is raised the same way: the
         new account starts on a password the administrator chose.
         """
-        _capture_user_role_names(item)
         super().pre_add(item)
         from superset.daos.user import UserDAO
 
         self.datamodel.session.add(item)
         self.datamodel.session.flush()
+        # After the flush, so that the record carries the new user's id.
+        _capture_user_audit_values(item)
         UserDAO._sync_subject(item)
         self._require_password_change(item.id)
 
@@ -885,7 +930,7 @@ class SupersetUserApi(UserApi):
         before ``self.datamodel.edit`` commits, so the subject sync lands in
         that same transaction.
         """
-        _capture_user_role_names(item)
+        _capture_user_audit_values(item)
         super().pre_update(item, data)
         from superset.daos.user import UserDAO
 
@@ -1028,24 +1073,18 @@ class SupersetUserApi(UserApi):
     def post_add(self, item: Model) -> None:
         _log_audit_event(
             "UserCreated",
-            {
-                "target_username": item.username,
-                "target_user_id": item.id,
-                "email": item.email,
-                "roles": getattr(item, "_audit_role_names", None),
-            },
+            _user_audit_payload(
+                item, ("target_username", "target_user_id", "email", "roles")
+            ),
         )
 
     def post_update(self, item: Model) -> None:
         _log_audit_event(
             "UserUpdated",
-            {
-                "target_username": item.username,
-                "target_user_id": item.id,
-                "email": item.email,
-                "active": item.active,
-                "roles": getattr(item, "_audit_role_names", None),
-            },
+            _user_audit_payload(
+                item,
+                ("target_username", "target_user_id", "email", "active", "roles"),
+            ),
         )
 
     def post_delete(self, item: Model) -> None:
