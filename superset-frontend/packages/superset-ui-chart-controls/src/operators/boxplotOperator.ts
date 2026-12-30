@@ -60,7 +60,8 @@ export const boxplotOperator: PostProcessingFactory<PostProcessingBoxplot> = (
         percentiles,
         groupby: ensureIsArray(groupby).map(getColumnLabel),
         metrics: ensureIsArray(queryObject.metrics).map(getMetricLabel),
-        ...(distribution_style === 'violin'
+        ...(distribution_style === 'violin' ||
+        distribution_style === 'ridgeline'
           ? {
               density_points: 100,
               density_bandwidth: Number(density_bandwidth ?? 1),

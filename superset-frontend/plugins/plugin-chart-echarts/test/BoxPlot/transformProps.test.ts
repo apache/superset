@@ -24,6 +24,7 @@ import {
   EchartsBoxPlotChartProps,
 } from '../../src/BoxPlot/types';
 import transformProps from '../../src/BoxPlot/transformProps';
+import { allEventHandlers } from '../../src/utils/eventHandlers';
 
 interface QueryData {
   type: string;
@@ -421,4 +422,155 @@ test('ViolinPlot transformProps violin width stays bounded for different density
     expect(Math.min(...xValues)).toBeGreaterThanOrEqual(cx - widthLimit);
     expect(Math.max(...xValues)).toBeLessThanOrEqual(cx + widthLimit);
   });
+});
+
+const ridgelineOptions = (
+  overrides: Partial<SqlaFormData> = {},
+  density?: DensityCurve,
+) =>
+  transformProps(
+    buildChartPropsExt({ distributionStyle: 'ridgeline', ...overrides }, [
+      {
+        data: seriesWithDensity(chartProps).map((row, i) =>
+          i === 0 && density
+            ? { ...row, 'AVG(averageprice)__density': density }
+            : row,
+        ),
+      },
+    ]),
+  ).echartOptions as any;
+
+// value axis: 100px per unit; category axis: 50px rows centred on 25, 75, ...
+const ridgelineApi = (category: number) => ({
+  value: () => category,
+  coord: ([value, row]: number[]) => [value * 100, row * 50 + 25],
+  size: () => [100, 50],
+});
+
+test('ridgeline puts values on the x-axis and groups on the y-axis', () => {
+  const { legend, series, xAxis, yAxis } = ridgelineOptions({
+    ridgelineOverlap: 0,
+  });
+  expect(series.map((s: any) => s.name)).toEqual(['ridgeline']);
+  expect(legend.show).toBe(false);
+  expect(series[0].encode).toEqual({ x: [1, 2], y: 0 });
+  expect(xAxis.type).toBe('value');
+  expect(yAxis.type).toBe('category');
+  expect(yAxis.inverse).toBe(true);
+  expect(yAxis.data).toEqual([
+    'organic, Charlotte',
+    'organic, Hartford Springfield',
+  ]);
+});
+
+test('ridgeline curves sit on the row baseline and rise by the overlap', () => {
+  const peakY = (overlap: number) => {
+    const { series } = ridgelineOptions({ ridgelineOverlap: overlap });
+    const { points } = series[0].renderItem(
+      { dataIndex: 0 },
+      ridgelineApi(2),
+    ).shape;
+    // row 2 spans 100..150, so the baseline is at 150
+    expect(points[0][1]).toBe(150);
+    expect(points[points.length - 1][1]).toBe(150);
+    return Math.min(...points.map((point: number[]) => point[1]));
+  };
+  expect(peakY(0)).toBe(100);
+  expect(peakY(1)).toBe(50);
+});
+
+test('ridgeline adds blank rows so the first curve is not clipped', () => {
+  const { series, yAxis } = ridgelineOptions({ ridgelineOverlap: 1.5 });
+  expect(yAxis.data.slice(0, 2)).toEqual(['', '']);
+  expect(series[0].data[0].value[0]).toBe(2);
+});
+
+test('ridgeline handles empty and single-point densities', () => {
+  const draw = (density: DensityCurve) =>
+    ridgelineOptions({}, density).series[0].renderItem(
+      { dataIndex: 0 },
+      ridgelineApi(0),
+    );
+  expect(draw([])).toBeNull();
+  expect(draw([[1.5, 0]])).toEqual(expect.objectContaining({ type: 'circle' }));
+});
+
+test('ridgeline keeps partly visible curves when zooming and ignores the y-axis slider', () => {
+  const { dataZoom } = ridgelineOptions({ yAxisSlider: true });
+  expect(dataZoom).toEqual([
+    expect.objectContaining({ type: 'inside', filterMode: 'none' }),
+  ]);
+});
+
+test.each(['box', 'violin', 'ridgeline'])(
+  '%s with two metrics cross-filters and drills by the group',
+  distributionStyle => {
+    const setDataMask = jest.fn();
+    const onContextMenu = jest.fn();
+    const transformed = transformProps(
+      new ChartProps({
+        formData: {
+          ...formData,
+          distributionStyle,
+          groupby: ['region'],
+          metrics: ['sales', 'profit'],
+        },
+        width: 800,
+        height: 600,
+        queriesData: [{ data: [{ region: 'North' }, { region: 'South' }] }],
+        hooks: { setDataMask, onContextMenu },
+        emitCrossFilters: true,
+        theme: supersetTheme,
+      }) as unknown as EchartsBoxPlotChartProps,
+    );
+    const { click, contextmenu } = allEventHandlers(transformed) as any;
+    const [{ name }] = (transformed.echartOptions as any).series[0].data;
+    expect(name).toBe('North, sales');
+
+    click({ name });
+    expect(setDataMask).toHaveBeenCalledWith({
+      extraFormData: { filters: [{ col: 'region', op: 'IN', val: ['North'] }] },
+      filterState: { value: [['North']], selectedValues: ['North, sales'] },
+    });
+
+    contextmenu({
+      name,
+      event: { stop: jest.fn(), event: { clientX: 1, clientY: 2 } },
+    });
+    expect(onContextMenu).toHaveBeenCalledWith(
+      1,
+      2,
+      expect.objectContaining({
+        drillToDetail: [
+          expect.objectContaining({ col: 'region', op: '==', val: 'North' }),
+        ],
+        crossFilter: expect.objectContaining({ isCurrentValueSelected: false }),
+      }),
+    );
+  },
+);
+
+test('ridgeline draws every baseline and keeps a top y-axis title at the top', () => {
+  const { yAxis } = ridgelineOptions({
+    yAxisTitle: 'Region',
+    yAxisTitlePosition: 'Top',
+  });
+  expect(yAxis.splitLine).toEqual({ show: true, interval: 0 });
+  expect(yAxis.nameLocation).toBe('start');
+});
+
+test('axis titles stay with their axes when switching to ridgeline', () => {
+  const titles = { xAxisTitle: 'Region', yAxisTitle: 'Price' };
+  const box = ridgelineOptions({ ...titles, distributionStyle: 'box' });
+  expect([box.xAxis.name, box.yAxis.name]).toEqual(['Region', 'Price']);
+  const ridgeline = ridgelineOptions(titles);
+  expect([ridgeline.xAxis.name, ridgeline.yAxis.name]).toEqual([
+    'Price',
+    'Region',
+  ]);
+});
+
+test('ridgeline truncates long group names to a quarter of the chart', () => {
+  const { yAxis } = ridgelineOptions();
+  expect(yAxis.axisLabel).toEqual({ width: 200, overflow: 'truncate' });
 });

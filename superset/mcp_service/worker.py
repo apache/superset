@@ -70,6 +70,8 @@ class WorkerDeadlineExceeded(BaseException):
 
 BUSY_MESSAGE = "MCP server busy: all tool workers are occupied. Retry later."
 
+ANALYTICS_READ_TOOLS = frozenset({"query_dataset", "get_chart_data"})
+
 # Tools that only read Superset's metadata database. They are admitted under a
 # separate, larger bound so they keep answering while slow warehouse queries
 # hold every warehouse slot. Anything that can reach a warehouse, a semantic

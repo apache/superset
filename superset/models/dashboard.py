@@ -1191,11 +1191,19 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
         # The thumbnail task cannot load a dashboard in the trash.
         if self.deleted_at is not None:
             return
-        cache_dashboard_thumbnail.delay(
-            current_user=get_current_user(),
-            dashboard_id=self.id,
-            force=True,
-        )
+        # Best-effort: an unreachable broker must not fail the triggering request.
+        try:
+            cache_dashboard_thumbnail.delay(
+                current_user=get_current_user(),
+                dashboard_id=self.id,
+                force=True,
+            )
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Could not enqueue thumbnail task for dashboard %s",
+                self.id,
+                exc_info=True,
+            )
 
     @staticmethod
     def _native_filter_datasource_ids(
