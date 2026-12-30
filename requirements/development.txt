@@ -482,6 +482,7 @@ httpx==0.28.1
     #   testcontainers
 httpx2==2.15.1
     # via
+    #   apache-superset
     #   fastmcp-slim
     #   mcp
 humanize==4.12.3

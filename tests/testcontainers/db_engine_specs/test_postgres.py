@@ -933,3 +933,41 @@ def test_stop_cancels_sync_executor_statement_on_postgres(
             sessions.query(Query).filter_by(id=126).delete()
             sessions.commit()
             sessions.remove()
+
+
+@pytest.mark.parametrize("argument_type", ["real", "double precision"])
+@pytest.mark.parametrize("aggregate", ["SUM", "MIN", "MAX"])
+def test_round_retry_preserves_floating_point_precision(
+    engine: Engine, argument_type: str, aggregate: str
+) -> None:
+    """The actual PostgreSQL error selects a cast without losing real digits."""
+    from decimal import Decimal
+    from unittest.mock import Mock
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import ProgrammingError
+    from superset_core.queries.types import QueryResult, QueryStatus
+
+    from superset.mcp_service.sql_lab.tool.execute_sql import _round_retry_sql
+
+    sql = (
+        f"SELECT ROUND({aggregate}(x), 2) FROM "  # noqa: S608
+        f"(VALUES (CAST(1234567.89 AS {argument_type}))) AS t(x)"
+    )
+    with engine.connect() as connection:
+        with pytest.raises(ProgrammingError) as error:
+            connection.execute(text(sql))
+        connection.rollback()
+        database = Mock(db_engine_spec=PostgresEngineSpec)
+        retry = _round_retry_sql(
+            database,
+            sql,
+            QueryResult(status=QueryStatus.FAILED, error_message=str(error.value.orig)),
+        )
+        assert retry is not None
+        result = connection.execute(text(retry)).scalar()
+        # REAL stores 1234567.875; double precision retains enough digits to
+        # round to 1234567.89. Direct REAL -> NUMERIC would yield 1234570.00.
+        assert result == Decimal(
+            "1234567.88" if argument_type == "real" else "1234567.89"
+        )

@@ -221,6 +221,14 @@ class ClickHouseBaseEngineSpec(BaseEngineSpec):
             GenericDataType.NUMERIC,
         ),
         (
+            # ClickHouse compares intervals with plain numbers, so keep
+            # them numeric instead of falling through to the default
+            # Interval/STRING mapping.
+            re.compile(r"^interval", re.IGNORECASE),
+            types.Integer(),
+            GenericDataType.NUMERIC,
+        ),
+        (
             re.compile(r".*Decimal.*", re.IGNORECASE),
             types.DECIMAL(),
             GenericDataType.NUMERIC,
