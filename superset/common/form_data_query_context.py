@@ -2079,9 +2079,18 @@ def build_query_context_from_form_data(
 
     # Export can supply the resolved source separately from the saved controls.
     controls: dict[str, Any] = form_data
-    if datasource.get("type") == "semantic_view" and not form_data.get("datasource"):
-        controls = {**form_data, "datasource": f"{datasource['id']}__semantic_view"}
-    queries = build_query_objects_from_form_data(controls, viz_type=viz_type)
+    if (
+        datasource.get("type")
+        and "id" in datasource
+        and not form_data.get("datasource")
+    ):
+        controls = {
+            **form_data,
+            "datasource": f"{datasource['id']}__{datasource['type']}",
+        }
+    queries: list[dict[str, Any]] = build_query_objects_from_form_data(
+        controls, viz_type=viz_type
+    )
     # The legacy export fallback has always sent an explicit no-filter range.
     # Keep that stable while MCP's direct QueryObject path may omit the field,
     # matching JSON.stringify's handling of frontend ``undefined``. A query whose

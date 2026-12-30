@@ -60,6 +60,18 @@ def test_saved_snowflake_iso_grain_slots_are_unchanged(viz: str) -> None:
             assert query["columns"][0]["timeGrain"] == "P1M"
 
 
+def test_table_export_ignores_semantic_overrides_for_resolved_sql_source() -> None:
+    """Dashboard masks can outlive their original target."""
+    form: dict[str, Any] = {
+        "viz_type": "table",
+        "groupby": ["day"],
+        "metrics": ["sales"],
+        "extra_form_data": {"dimension_grains": {"day": "calendar:sunday"}},
+    }
+    context: dict[str, Any] = build_query_context_from_form_data(form, DATASOURCE)
+    assert "dimension_grains" not in context["queries"][0].get("extras", {})
+
+
 def test_mixed_grains_share_one_axis_and_validate_the_union() -> None:
     """A B-only field is selected, but it must not leak into query A."""
     grains: dict[str, str | None] = {
