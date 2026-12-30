@@ -34,6 +34,7 @@ export function allowsDrillToDetail(source?: RowSource | null): boolean {
 
 /** The Samples tab requests filtered detail through the shared samples route. */
 export function allowsSamplesTab(source?: RowSource | null): boolean {
+  // The planned bounded-sample request will let sample-only sources use this tab.
   const operations = source?.capabilities?.operations;
   return (
     source?.supports_samples !== false &&
