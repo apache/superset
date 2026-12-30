@@ -59,6 +59,9 @@ revision = "b1c2d3e4f5a6"
 down_revision = "3a8e6f2c1b95"
 
 SUBJECTS_TABLE = "subjects"
+# Width of the String columns on ``subjects``; FAB's email (320) and group
+# description (512) are wider, so seeded values are clipped to fit.
+SUBJECT_TEXT_WIDTH = 255
 DASHBOARD_EDITORS = "dashboard_editors"
 DASHBOARD_VIEWERS = "dashboard_viewers"
 CHART_EDITORS = "chart_editors"
@@ -291,11 +294,12 @@ def _seed_subjects() -> None:
             ab_user.c.username,
         )
     )
+    user_email = func.substr(ab_user.c.email, 1, SUBJECT_TEXT_WIDTH)
     user_select = select(
         user_label,
-        ab_user.c.email,
+        user_email,
         ab_user.c.active,
-        ab_user.c.email,
+        user_email,
         literal(1),
         ab_user.c.id,
     ).where(
@@ -365,7 +369,7 @@ def _seed_subjects() -> None:
         )
         group_select = select(
             group_label,
-            group_secondary,
+            func.substr(group_secondary, 1, SUBJECT_TEXT_WIDTH),
             group_extra,
             literal(True),
             literal(3),

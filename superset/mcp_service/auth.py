@@ -45,6 +45,7 @@ Configuration:
 """
 
 import logging
+import time
 from collections.abc import Callable, Coroutine, Generator
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
@@ -68,6 +69,7 @@ from superset.mcp_service.composite_token_verifier import (
 from superset.mcp_service.guest_token_verifier import GUEST_TOKEN_CLAIM
 from superset.mcp_service.mcp_config import (
     default_user_resolver,
+    get_mcp_analytics_timeout,
     get_mcp_api_key_enabled,
     MCP_GUEST_ALLOWED_TOOLS,
     validate_multi_issuer_user_resolver,
@@ -83,6 +85,7 @@ from superset.security.api_key_scopes import (
     RESOURCE_SCOPE_NAME as RESOURCE_SCOPE_NAME,
 )
 from superset.security.guest_token import GuestUser
+from superset.security.session_invalidation import is_credential_invalidated
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -118,6 +121,10 @@ MCPUser: TypeAlias = User | GuestUser
 PERMISSION_PREFIX = "can_"
 CLASS_PERMISSION_ATTR = "_class_permission_name"
 METHOD_PERMISSION_ATTR = "_method_permission_name"
+
+# How far a JWT's ``iat`` may be ahead of this server's clock and still count
+# as its issue time for the sign-out check.
+_JWT_IAT_CLOCK_SKEW_SECONDS: int = 30
 
 # Tools already warned about for declaring no class_permission_name, so the
 # warning surfaces once per tool instead of on every protected-tool call.
@@ -786,7 +793,44 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
             "Ensure the user exists before granting MCP access."
         )
 
+    _refuse_jwt_issued_before_sign_out(user, claims)
     return user
+
+
+def _refuse_jwt_issued_before_sign_out(user: User, claims: Any) -> None:
+    """
+    Apply the sign-out rule of browser sessions and Superset's own JWTs: a
+    token issued before the user's invalidation epoch is not accepted.
+
+    An ``iat`` later than now (beyond a small clock skew), such as one in
+    milliseconds, is not a usable issue time, so it is handled like a missing
+    one. Superset's own JWTs never get this far with such an ``iat``: the REST
+    API decoder refuses them.
+    """
+    issued_at: Any = claims.get("iat") if isinstance(claims, dict) else None
+    iat_in_future: bool = (
+        isinstance(issued_at, (int, float))
+        and not isinstance(issued_at, bool)
+        and issued_at > time.time() + _JWT_IAT_CLOCK_SKEW_SECONDS
+    )
+    if not is_credential_invalidated(user, None if iat_in_future else issued_at):
+        return
+    if iat_in_future:
+        raise MCPValidationError(
+            "JWT iat claim is in the future, which is not accepted for users "
+            "with a recorded sign-out. Configure the issuer to send iat in "
+            "seconds since the epoch."
+        )
+    if issued_at is None:
+        # Without an ``iat`` claim the issue time is unknown, so the token is
+        # handled like a session with no recorded login time.
+        raise MCPValidationError(
+            "JWT has no iat claim, which is required for users with a "
+            "recorded sign-out. Configure the issuer to include iat."
+        )
+    raise MCPValidationError(
+        "JWT was issued before the user's most recent sign-out. Obtain a new token."
+    )
 
 
 def _redact_access_token(access_token: Any) -> None:
@@ -1454,9 +1498,11 @@ def mcp_auth_hook(  # noqa: C901
         result = inner_wrapper(*args, **kwargs)
         return await result if is_async else result
 
-    from superset.mcp_service.worker import METADATA_ONLY_TOOLS
+    from superset.mcp_service.worker import ANALYTICS_READ_TOOLS, METADATA_ONLY_TOOLS
 
     metadata_only = tool_name in METADATA_ONLY_TOOLS
+    # Match the full registered name so extension tools keep their own timeouts.
+    analytics_read = tool_name in ANALYTICS_READ_TOOLS
 
     @functools.wraps(tool_func)
     async def worker_wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -1464,14 +1510,18 @@ def mcp_auth_hook(  # noqa: C901
 
         bound = _tool_sig.bind_partial(*args, **kwargs)
         request = bound.arguments.get("request")
-        seconds = getattr(request, "timeout", None)
+        seconds = None if analytics_read else getattr(request, "timeout", None)
         if seconds is None:
             if has_app_context():
-                seconds = current_app.config.get("SQLLAB_TIMEOUT", 30)
+                config = current_app.config
             else:
                 from superset.mcp_service.flask_singleton import get_flask_app
 
-                seconds = get_flask_app().config.get("SQLLAB_TIMEOUT", 30)
+                config = get_flask_app().config
+            if analytics_read:
+                seconds = get_mcp_analytics_timeout(config)
+            if seconds is None:
+                seconds = config.get("SQLLAB_TIMEOUT", 30)
         # Bind ctx once on the transport loop, including positional callers.
         bound.arguments.update(_inject_ctx(dict(bound.arguments)))
         return await run_in_worker(

@@ -157,6 +157,37 @@ def test_post_different_key_for_no_tab_id(
     assert first_key != second_key
 
 
+def test_post_malformed_tab_id_is_ignored(
+    test_client, login_as_admin, dashboard_id: int
+):
+    # tab_id becomes part of a cache key; a malformed value is treated as no tab_id
+    payload = {
+        "value": INITIAL_VALUE,
+    }
+    url = f"api/v1/dashboard/{dashboard_id}/filter_state?tab_id=not%2Fvalid"
+    resp = test_client.post(url, json=payload)
+    assert resp.status_code == 201
+    first_key = json.loads(resp.data.decode("utf-8")).get("key")
+    resp = test_client.post(url, json=payload)
+    second_key = json.loads(resp.data.decode("utf-8")).get("key")
+    assert first_key != second_key
+
+
+def test_post_same_key_for_same_string_tab_id(
+    test_client, login_as_admin, dashboard_id: int
+):
+    # the frontend sends a nanoid/shortid tab_id when browser storage is unavailable
+    payload = {
+        "value": INITIAL_VALUE,
+    }
+    url = f"api/v1/dashboard/{dashboard_id}/filter_state?tab_id=V1StGXR8_Z5jdHi6B-myT"
+    resp = test_client.post(url, json=payload)
+    first_key = json.loads(resp.data.decode("utf-8")).get("key")
+    resp = test_client.post(url, json=payload)
+    second_key = json.loads(resp.data.decode("utf-8")).get("key")
+    assert first_key == second_key
+
+
 def test_put(test_client, login_as_admin, dashboard_id: int):
     resp = test_client.put(
         f"api/v1/dashboard/{dashboard_id}/filter_state/{KEY}",

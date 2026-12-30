@@ -33,6 +33,7 @@ from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.security.manager import (
     _collect_allowed_sql,
+    _dashboard_layer_charts,
     _MAX_METADATA_ID,
     _metadata_id,
     _native_filter_allowed_extras,
@@ -94,6 +95,16 @@ class _Metadata:
             )
             filtered = MagicMock()
             filtered.one_or_none.return_value = row
+            # ``Model.id.in_(ids)``: every stored row of that model among ``ids``.
+            filtered.all.return_value = (
+                [
+                    self.rows[(model, item)]
+                    for item in value
+                    if (model, item) in self.rows
+                ]
+                if isinstance(value, (list, tuple))
+                else []
+            )
             return filtered
 
         query = MagicMock()
@@ -186,6 +197,8 @@ def _ctx(
     qc.result_type = None
     qc.datasource.id = DATASOURCE_ID
     qc.datasource.type = "table"
+    # The dataset's own columns, which a chartless query may select by name.
+    qc.datasource.column_names = ["region"]
     # Drill By also checks the query's columns against the source chart.
     qc.datasource.has_drill_by_columns.return_value = False
     qc.queries = [_query(extras, filters)]
@@ -448,6 +461,16 @@ def test_dashboard_id_sent_as_a_numeric_string(
     assert set(metadata.lookups) == {(Dashboard, DASHBOARD_ID)}
 
 
+@pytest.mark.parametrize(("expression", "modified"), [("", False), (OTHER_WHERE, True)])
+def test_drill_by_blank_custom_sql_filter(
+    mocker: MockerFixture, metadata: _Metadata, expression: str, modified: bool
+) -> None:
+    """An empty saved filter carries no SQL, but an unsaved replacement does."""
+    metadata.add_dashboard([_chart(SOURCE_CHART_ID, adhoc_filters=[_sql_filter("")])])
+    form_data: dict[str, Any] = {**DRILL_BY, "adhoc_filters": [_sql_filter(expression)]}
+    assert query_context_modified(_ctx(mocker, form_data, {})) is modified
+
+
 def test_drill_by_extras_saved_on_source_chart(
     mocker: MockerFixture, metadata: _Metadata
 ) -> None:
@@ -612,6 +635,17 @@ def test_drill_by_dashboard_not_granted_to_the_guest(
         guest_access=False,
     )
     assert query_context_modified(_ctx(mocker, DRILL_BY, SAVED_EXTRAS))
+
+
+def test_dashboard_layer_lookup_only_uses_valid_ids(metadata: _Metadata) -> None:
+    """Invalid layer IDs must not reach the chart lookup alongside a valid ID."""
+    dashboard: Dashboard = metadata.add_dashboard(
+        [_container([LAYER_ID, True, 0, -1, _MAX_METADATA_ID + 1])]
+    )
+    layer: Slice = metadata.add_chart(_chart(LAYER_ID))
+
+    assert _dashboard_layer_charts(dashboard) == [layer]
+    assert metadata.lookups == [(Slice, [LAYER_ID])]
 
 
 def test_layer_chart_extras_saved_on_layer_and_container(

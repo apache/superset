@@ -29,6 +29,11 @@ class RLSRuleNotFoundError(CommandException):
     message = _("RLS Rule not found.")
 
 
+class RolesNotFoundError(CommandException):
+    status = 404
+    message = _("One or more roles were not found.")
+
+
 class RLSDatasourceForbiddenError(ForbiddenError):
     message = _("You don't have access to one or more of the referenced datasources.")
 

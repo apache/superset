@@ -26,7 +26,6 @@ import { useListViewResource } from 'src/views/CRUD/hooks';
 import { createFetchRelated, createErrorHandler } from 'src/views/CRUD/utils';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
-import { Typography } from '@superset-ui/core/components/Typography';
 
 import { DeleteModal, ConfirmStatusChange } from '@superset-ui/core/components';
 import {
@@ -43,7 +42,6 @@ import AnnotationLayerModal from 'src/features/annotationLayers/AnnotationLayerM
 import { AnnotationLayerObject } from 'src/features/annotationLayers/types';
 import { QueryObjectColumns } from 'src/views/CRUD/types';
 import { Icons } from '@superset-ui/core/components/Icons';
-import { ensureAppRoot } from 'src/utils/navigationUtils';
 import { WIDER_DROPDOWN_WIDTH } from 'src/components/ListView/utils';
 
 const PAGE_SIZE = 25;
@@ -58,24 +56,9 @@ function AnnotationLayerNameCell({
 }: {
   row: { original: AnnotationLayerObject };
 }) {
-  let hasHistory = true;
-
-  try {
-    useHistory();
-  } catch (err) {
-    // If error is thrown, we know not to use <Link> in render
-    hasHistory = false;
-  }
-
-  if (hasHistory) {
-    return <Link to={`/annotationlayer/${id}/annotation`}>{name}</Link>;
-  }
-
-  return (
-    <Typography.Link href={ensureAppRoot(`/annotationlayer/${id}/annotation`)}>
-      {name}
-    </Typography.Link>
-  );
+  // ListView calls a column's Cell as a plain function, so it can't use hooks.
+  // The page itself needs the router (see `history` below), so <Link> is safe.
+  return <Link to={`/annotationlayer/${id}/annotation`}>{name}</Link>;
 }
 
 function AnnotationLayerModifiedCell({

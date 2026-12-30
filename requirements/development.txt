@@ -482,6 +482,7 @@ httpx==0.28.1
     #   testcontainers
 httpx2==2.15.1
     # via
+    #   apache-superset
     #   fastmcp-slim
     #   mcp
 humanize==4.12.3
@@ -799,7 +800,7 @@ protobuf==5.29.6
     #   grpcio-status
     #   proto-plus
     #   ydb
-psutil==6.1.0
+psutil==7.2.2
     # via
     #   apache-superset
     #   pandas-gbq
@@ -907,7 +908,7 @@ pyopenssl==26.5.1
     #   google-auth
     #   shillelagh
     #   snowflake-connector-python
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -1139,7 +1140,7 @@ sqlalchemy-utils==0.43.0
     #   apache-superset
     #   apache-superset-core
     #   flask-appbuilder
-sqlglot==30.31.0
+sqlglot==30.38.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
