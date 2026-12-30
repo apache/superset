@@ -507,15 +507,16 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
                         implementation.validate_selection_version(version)
                 except ValueError as ex:
                     raise selection_version_error(version) from ex
-                column_grains: int = sum(
-                    1
+                column_grains: set[str] = {
+                    column["timeGrain"]
                     for column in self.columns
-                    if isinstance(column, dict) and column.get("timeGrain")
-                )
-                if "dimension_grains" in self.extras or (
-                    column_grains
-                    and (column_grains > 1 or self.extras.get("time_grain_sqla"))
-                ):
+                    if isinstance(column, dict)
+                    and "timeGrain" in column
+                    and column["timeGrain"]
+                }
+                if self.extras.get("time_grain_sqla"):
+                    column_grains.add(self.extras["time_grain_sqla"])
+                if "dimension_grains" in self.extras or len(column_grains) > 1:
                     validate_mapped_grains(self)
                 if self.filter:
                     # Validate before result-cache access, including old entries

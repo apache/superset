@@ -3684,9 +3684,11 @@ def test_calendar_annotation_keys_sql_parent(processor: QueryContextProcessor) -
         patch("superset.common.query_context_processor.security_manager"),
         patch("superset.common.query_context_processor.get_user_id", return_value=42),
     ):
-        view._calendar_keys.return_value = [("day", "calendar:fiscal", "april")]
+        view._calendar_keys.return_value = [
+            ("group", "day", "calendar:fiscal", "april")
+        ]
         original: dict[str, Any] = processor._annotation_cache_context(host)
-        view._calendar_keys.return_value = [("day", "calendar:fiscal", "july")]
+        view._calendar_keys.return_value = [("group", "day", "calendar:fiscal", "july")]
         assert processor._annotation_cache_context(host) != original
         view._calendar_keys.side_effect = IncompleteCalendarDefinitionError
         assert processor.query_cache_key(host) is None

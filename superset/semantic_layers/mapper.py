@@ -238,7 +238,7 @@ def calendar_operands(query: SemanticQuery) -> list[tuple[str, DimensionSelectio
     predicate: FilterExpression
     for role, predicate in filters:
         members.extend(
-            (role, leaf.column)
+            (f"{role}:{leaf.operator.value}", leaf.column)
             for leaf in (
                 predicate.filters if isinstance(predicate, OrFilter) else [predicate]
             )

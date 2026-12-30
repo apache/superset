@@ -237,6 +237,11 @@ def test_conflicting_standard_grains_before_cache(duplicate: bool) -> None:
         query.columns.append({**column, "timeGrain": "P1M", "label": "other"})
     with pytest.raises(QueryObjectValidationError, match="Conflicting"):
         query.validate()
+    query.columns = [column]
+    query.extras = {"time_grain_sqla": "P1D"}
+    before: int = source.implementation.calls
+    query.validate()
+    assert source.implementation.calls == before
 
 
 def test_calendar_cache_key_tracks_bound_definition_before_lookup() -> None:
@@ -319,6 +324,19 @@ def test_calendar_cache_key_tracks_bound_definition_before_lookup() -> None:
         query.grouping_sets = [["event_time"], []]
         with pytest.raises(IncompleteCalendarDefinitionError):
             host.get_extra_cache_keys(query.to_dict())
+        query.extras = {"time_grain_sqla": "P1D"}
+        query.filter = []
+        assert host.get_extra_cache_keys(query.to_dict()) == original[:-1]
+        query.grouping_sets = []
+        query.extras = {}
+        query.filter = [
+            {"col": "event_time", "op": ">=", "val": "2026-01-01"},
+            {"col": "event_time", "op": "==", "val": "2026-04-01"},
+        ]
+        view.catalog = {replace(dimension, ungrained_filter=april)}
+        range_only: list[Any] = host.get_extra_cache_keys(query.to_dict())
+        view.catalog, view.contextual = view.contextual, view.catalog
+        assert host.get_extra_cache_keys(query.to_dict()) != range_only
 
 
 def test_group_order_limit_and_raw_bounds_are_independent() -> None:

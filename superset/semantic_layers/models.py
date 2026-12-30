@@ -983,13 +983,22 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         bound: list[SemanticQuery] = validate_mapped_grains(query)
         # A reduced pivot level can have a different compatible filter default.
         # The combined frame cannot be certified by the full grouping alone.
-        if query.grouping_sets and any(
-            grain.kind == "calendar"
-            for field in self._unique_dimensions
-            for grain in field.grains
+        operands: list[tuple[str, DimensionSelection]] = calendar_operands(bound[0])
+        filtered: set[str] = {
+            item["col"]
+            for item in query.filter
+            if "col" in item and isinstance(item["col"], str)
+        }
+        if query.grouping_sets and (
+            operands
+            or any(
+                field.name in filtered
+                and any(grain.kind == "calendar" for grain in field.grains)
+                for field in self._unique_dimensions
+            )
         ):
             raise IncompleteCalendarDefinitionError
-        for role, operand in calendar_operands(bound[0]):
+        for role, operand in operands:
             grain: Grain | None = operand.grain
             if not grain or not grain.definition:
                 raise IncompleteCalendarDefinitionError
