@@ -23,7 +23,7 @@ anything asking which dashboards depend on a dataset has to read them here.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from superset.utils import json
@@ -148,6 +148,18 @@ def parse_dashboard_metadata(json_metadata: str | None) -> dict[str, Any]:
     return metadata if isinstance(metadata, dict) else {}
 
 
+def dashboard_table_targets(metadata: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Yield table targets from native filters and display controls."""
+    for key in DATASET_TARGETING_KEYS:
+        for control in _controls(metadata, key):
+            for target in _targets(control):
+                if (
+                    isinstance(target, dict)
+                    and target_datasource_type(target) == "table"
+                ):
+                    yield target
+
+
 def dashboard_dataset_ids(metadata: dict[str, Any]) -> set[int]:
     """Dataset ids a dashboard's native filters and display controls target.
 
@@ -156,21 +168,8 @@ def dashboard_dataset_ids(metadata: dict[str, Any]) -> set[int]:
     Malformed configuration (non-list entries, missing or non-dict targets) is
     ignored rather than raising.
     """
-    dataset_ids: set[int] = set()
-    for key in DATASET_TARGETING_KEYS:
-        entries = metadata.get(key)
-        if not isinstance(entries, list):
-            continue
-        for entry in entries:
-            targets = entry.get("targets") if isinstance(entry, dict) else None
-            if not isinstance(targets, list):
-                continue
-            for target in targets:
-                if (
-                    isinstance(target, dict)
-                    and target_datasource_type(target) == "table"
-                    and (dataset_id := coerce_dataset_id(target.get("datasetId")))
-                    is not None
-                ):
-                    dataset_ids.add(dataset_id)
-    return dataset_ids
+    return {
+        dataset_id
+        for target in dashboard_table_targets(metadata)
+        if (dataset_id := coerce_dataset_id(target.get("datasetId"))) is not None
+    }

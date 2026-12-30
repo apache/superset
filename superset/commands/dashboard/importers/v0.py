@@ -38,6 +38,8 @@ from superset.commands.dataset.importers.v0 import (
 from superset.commands.exceptions import CommandInvalidError, ImportFailedError
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.dashboards.dataset_references import (
+    coerce_dataset_id,
+    dashboard_table_targets,
     drop_legacy_targets,
     unsupported_legacy_targets,
 )
@@ -352,14 +354,11 @@ def import_dashboard(  # noqa: C901
         )
         if skipped:
             drop_legacy_targets(json_metadata, skipped)
-        for native_filter in json_metadata.get("native_filter_configuration") or []:
-            for target in native_filter.get("targets") or []:
-                old_dataset_id = target.get("datasetId")
-                if dataset_id_mapping and old_dataset_id is not None:
-                    target["datasetId"] = dataset_id_mapping.get(
-                        old_dataset_id,
-                        old_dataset_id,
-                    )
+        if dataset_id_mapping:
+            for target in dashboard_table_targets(json_metadata):
+                old_dataset_id: int | None = coerce_dataset_id(target.get("datasetId"))
+                if old_dataset_id is not None and old_dataset_id in dataset_id_mapping:
+                    target["datasetId"] = dataset_id_mapping[old_dataset_id]
         dashboard.json_metadata = json.dumps(json_metadata)
 
     logger.info("Started import of the dashboard: %s", dashboard_to_import.to_json())

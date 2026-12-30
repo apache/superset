@@ -486,7 +486,8 @@ def test_legacy_import_distinguishes_filter_sources(
                     {
                         "id": "display",
                         "targets": [
-                            {"datasetId": 7, "datasourceType": "semantic_view"}
+                            {"datasetId": 7, "datasourceType": "semantic_view"},
+                            {"datasetId": 7},
                         ],
                     }
                 ],
@@ -505,6 +506,8 @@ def test_legacy_import_distinguishes_filter_sources(
         },
         {"id": "global", "filterType": "filter_time", "targets": []},
     ]
-    assert imported.params_dict["chart_customization_config"] == []
+    assert imported.params_dict["chart_customization_config"] == [
+        {"id": "display", "targets": [{"datasetId": mapping.get(7, 7)}]}
+    ]
     assert "location" in caplog.text
     assert "semantic_view" in caplog.text
