@@ -30,6 +30,7 @@ import {
   registerTestView,
   cleanupExtensions,
 } from 'spec/helpers/extensionTestHelpers';
+import { addTranslation } from '@apache-superset/core/translation';
 import { ViewLocations } from 'src/core/viewLocations';
 import RowLevelSecurityModal, {
   RowLevelSecurityModalProps,
@@ -142,7 +143,7 @@ fetchMock.get(getRelatedTablesEndpoint, mockGetTablesResult, {
   name: 'getTables',
 });
 fetchMock.post(postRuleEndpoint, {}, { name: postRuleEndpoint });
-fetchMock.put(putRuleEndpoint, {});
+fetchMock.put(putRuleEndpoint, {}, { name: putRuleEndpoint });
 
 global.URL.createObjectURL = jest.fn();
 
@@ -335,6 +336,34 @@ test('Updates existing rule', async () => {
       expect(body.subjects).toEqual([1]);
     },
     { timeout: 10000 },
+  );
+});
+
+test('shows a translated toast after updating a rule', async () => {
+  addTranslation('Rule updated', ['Règle mise à jour']);
+  fetchMock.removeRoute(putRuleEndpoint);
+  fetchMock.put(
+    putRuleEndpoint,
+    { id: 1, result: { name: 'rls 1' } },
+    { name: putRuleEndpoint },
+  );
+  const addSuccessToast = jest.fn();
+  await renderAndWait({
+    ...addNewRuleDefaultProps,
+    addSuccessToast,
+    rule: {
+      id: 1,
+      name: 'rls 1',
+      filter_type: FilterType.Base,
+    },
+  });
+
+  const saveButton = screen.getByRole('button', { name: /save/i });
+  await waitFor(() => expect(saveButton).toBeEnabled());
+  await userEvent.click(saveButton);
+
+  await waitFor(() =>
+    expect(addSuccessToast).toHaveBeenCalledWith('Règle mise à jour'),
   );
 });
 

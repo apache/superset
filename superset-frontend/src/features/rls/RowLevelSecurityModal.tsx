@@ -304,7 +304,7 @@ function RowLevelSecurityModal(props: RowLevelSecurityModalProps) {
         if (!response) {
           return;
         }
-        addSuccessToast(`Rule updated`);
+        addSuccessToast(t('Rule updated'));
         hide();
       });
     } else if (currentRule) {

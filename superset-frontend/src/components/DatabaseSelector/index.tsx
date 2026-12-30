@@ -355,7 +355,7 @@ export function DatabaseSelector({
       }
 
       if (isFetched) {
-        addSuccessToast('List refreshed');
+        addSuccessToast(t('List updated'));
       }
     },
     onError: error => {
@@ -401,7 +401,7 @@ export function DatabaseSelector({
       }
 
       if (showCatalogSelector && isFetched) {
-        addSuccessToast('List refreshed');
+        addSuccessToast(t('List updated'));
       }
     },
     onError: error => {
