@@ -32,8 +32,7 @@ assists people when migrating to a new version.
   display. API clients that read these nested values as numbers should accept
   strings for out-of-range integers.
 
-  - [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
-- [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
+  - [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
   (embedded) data requests that resolve no saved chart -- a native
   filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
   Layers layer -- may send only `extras.where`/`extras.having` SQL that a chart
