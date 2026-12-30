@@ -71,6 +71,7 @@ class QueryCacheManager:
         sql_rowcount: int | None = None,
         queried_dttm: str | None = None,
         semantic_cache_status: str | None = None,
+        contribution_totals: dict[str, Any] | None = None,
     ) -> None:
         self.df = df
         self.query = query
@@ -89,6 +90,7 @@ class QueryCacheManager:
         self.sql_rowcount = sql_rowcount
         self.queried_dttm = queried_dttm
         self.semantic_cache_status: str | None = semantic_cache_status
+        self.contribution_totals: dict[str, Any] | None = contribution_totals
         # TTL the stored value was written with, so a cache hit can report when
         # it expires even if the timeout resolved for this request differs.
         self.cache_timeout: int | None = None
@@ -110,6 +112,7 @@ class QueryCacheManager:
         timeout: int | None = None,
         datasource_uid: str | None = None,
         region: CacheRegion = CacheRegion.DEFAULT,
+        contribution_totals: dict[str, Any] | None = None,
     ) -> None:
         """
         Set dataframe of query-result to specific cache region
@@ -124,6 +127,7 @@ class QueryCacheManager:
             self.df = query_result.df
             self.sql_rowcount = query_result.sql_rowcount
             self.semantic_cache_status = query_result.semantic_cache_status
+            self.contribution_totals = contribution_totals
             self.annotation_data = {} if annotation_data is None else annotation_data
             self.queried_dttm = (
                 datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
@@ -162,6 +166,8 @@ class QueryCacheManager:
                 "bq_memory_limited": self.bq_memory_limited,
                 "bq_memory_limited_row_count": self.bq_memory_limited_row_count,
             }
+            if self.contribution_totals is not None:
+                value["contribution_totals"] = self.contribution_totals
             if self.is_loaded and key and self.status != QueryStatus.FAILED:
                 self.result_persisted = self.set(
                     key=key,
@@ -254,6 +260,7 @@ class QueryCacheManager:
                 query_cache.bq_memory_limited_row_count = cache_value.get(
                     "bq_memory_limited_row_count", 0
                 )
+                query_cache.contribution_totals = cache_value.get("contribution_totals")
                 current_app.config["STATS_LOGGER"].incr("loaded_from_cache")
             except KeyError as ex:
                 logger.exception(ex)

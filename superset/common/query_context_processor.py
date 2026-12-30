@@ -808,6 +808,11 @@ class QueryContextProcessor:
         ):
             cache.is_loaded = False
 
+        expected_totals = (
+            self._query_contribution_totals(query_obj) if query_obj else None
+        )
+        self._invalidate_stale_contribution_cache(cache, expected_totals, force_cached)
+
         cache_resolution_ns = max(0, time.perf_counter_ns() - cache_resolution_start_ns)
         self._emit_cache_outcome(
             bypassed=cache_bypassed,
@@ -888,6 +893,7 @@ class QueryContextProcessor:
                     timeout=self.get_cache_timeout(),
                     datasource_uid=self._qc_datasource.uid,
                     region=CacheRegion.DATA,
+                    contribution_totals=expected_totals,
                 )
                 # Record — only if the fresh result was actually persisted — that
                 # this forced refresh ran, so a follow-up request carrying the same
@@ -1643,7 +1649,81 @@ class QueryContextProcessor:
             writer.write_table(table)
         return sink.getvalue().to_pybytes()
 
-    def _is_query_cached(self, query_obj: QueryObject) -> bool:
+    @classmethod
+    def _invalidate_stale_contribution_cache(
+        cls,
+        cache: QueryCacheManager,
+        expected_totals: dict[str, Any] | None,
+        force_cached: bool | None,
+    ) -> None:
+        """Drop a cached page entry computed against different contribution totals."""
+        if (
+            cache.is_loaded
+            and not force_cached
+            and expected_totals is not None
+            and not cls._contribution_totals_match(
+                cache.contribution_totals, expected_totals
+            )
+        ):
+            cache.is_loaded = False
+            cache.is_cached = None
+            cache.cache_dttm = None
+
+    @staticmethod
+    def _raise_for_failed_totals(
+        totals_query: QueryObject, payload: dict[str, Any]
+    ) -> None:
+        """Raise the matching error when a contribution totals payload failed."""
+        if payload["status"] != QueryStatus.FAILED:
+            return
+        if totals_query.is_window_totals:
+            error = payload["error"] or _("Unknown error")
+            raise QueryObjectValidationError(
+                _(
+                    "Could not compute percentages over the row limit: %(error)s",
+                    error=error,
+                )
+            )
+        raise SupersetGenericDBErrorException(
+            payload["error"] or _("Totals query failed")
+        )
+
+    @staticmethod
+    def _extract_contribution_totals(df: pd.DataFrame) -> dict[str, Any]:
+        """Sum all summable columns of a contribution totals frame."""
+        return {col: df[col].sum() for col in df.columns if is_summable(df[col])}
+
+    @staticmethod
+    def _query_contribution_totals(query_obj: QueryObject) -> dict[str, Any] | None:
+        """Return injected ``contribution_totals`` from ``query_obj``, if present."""
+        for pp in getattr(query_obj, "post_processing", None) or ():
+            if pp.get("operation") == "contribution":
+                options = pp.get("options")
+                if isinstance(options, dict) and "contribution_totals" in options:
+                    return dict(options["contribution_totals"])
+        return None
+
+    @staticmethod
+    def _contribution_totals_match(
+        cached: dict[str, Any] | None, expected: dict[str, Any]
+    ) -> bool:
+        """Whether cached contribution totals match the expected totals."""
+        if cached is None or cached.keys() != expected.keys():
+            return False
+        for key, expected_value in expected.items():
+            cached_value = cached[key]
+            if pd.isna(cached_value) and pd.isna(expected_value):
+                continue
+            if cached_value != expected_value:
+                return False
+        return True
+
+    def _is_query_cached(
+        self,
+        query_obj: QueryObject,
+        *,
+        expected_totals: dict[str, Any] | None = None,
+    ) -> bool:
         """Whether ``query_obj`` has a usable entry in the data result cache."""
         query_obj.validate()
         cache_key = self.query_cache_key(query_obj)
@@ -1663,6 +1743,14 @@ class QueryContextProcessor:
             and query_obj.filter
         ):
             return False
+        if (
+            cache.is_loaded
+            and expected_totals is not None
+            and not self._contribution_totals_match(
+                cache.contribution_totals, expected_totals
+            )
+        ):
+            return False
         return cache.is_loaded
 
     def _get_totals_payload(
@@ -1675,16 +1763,21 @@ class QueryContextProcessor:
         if (
             not totals_query.is_window_totals
             and payload.get("is_cached") is True
-            and not all(
-                self._is_query_cached(self._query_context.queries[idx])
-                for idx in queries_needing_totals
-            )
+            and payload.get("status") != QueryStatus.FAILED
         ):
-            prior_force = totals_query.force_query
-            try:
-                payload = self.get_df_payload(totals_query, force_query=True)
-            finally:
-                totals_query.force_query = prior_force
+            expected_totals = self._extract_contribution_totals(payload["df"])
+            if not all(
+                self._is_query_cached(
+                    self._query_context.queries[idx],
+                    expected_totals=expected_totals,
+                )
+                for idx in queries_needing_totals
+            ):
+                prior_force = totals_query.force_query
+                try:
+                    payload = self.get_df_payload(totals_query, force_query=True)
+                finally:
+                    totals_query.force_query = prior_force
         return payload
 
     def ensure_totals_available(
@@ -1718,21 +1811,10 @@ class QueryContextProcessor:
         self._honor_recorded_stop()
         if self._stop_requested():
             return
-        if payload["status"] == QueryStatus.FAILED:
-            if totals_query.is_window_totals:
-                error = payload["error"] or _("Unknown error")
-                raise QueryObjectValidationError(
-                    _(
-                        "Could not compute percentages over the row limit: %(error)s",
-                        error=error,
-                    )
-                )
-            raise SupersetGenericDBErrorException(
-                payload["error"] or _("Totals query failed")
-            )
+        self._raise_for_failed_totals(totals_query, payload)
         df = payload["df"]
 
-        totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
+        totals = self._extract_contribution_totals(df)
 
         for idx in queries_needing_totals:
             query = self._query_context.queries[idx]

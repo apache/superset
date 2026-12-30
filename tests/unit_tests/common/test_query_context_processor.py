@@ -5004,7 +5004,15 @@ def test_ensure_totals_available_raises_when_totals_query_fails(
     processor = QueryContextProcessor(query_context)
     processor._qc_datasource = mock_datasource
 
-    total_kind = "percentages over the row limit" if window else "contribution totals"
+    expected_exc = (
+        QueryObjectValidationError if window else SupersetGenericDBErrorException
+    )
+    expected_msg = (
+        f"Could not compute percentages over the row limit: "
+        f"{error_message or 'Unknown error'}"
+        if window
+        else (error_message or "Totals query failed")
+    )
     with (
         patch.object(
             processor,
@@ -5015,10 +5023,7 @@ def test_ensure_totals_available_raises_when_totals_query_fails(
                 "error": error_message,
             },
         ),
-        pytest.raises(
-            QueryObjectValidationError,
-            match=f"Could not compute {total_kind}: {error_message or 'Unknown error'}",
-        ),
+        pytest.raises(expected_exc, match=expected_msg),
     ):
         processor.ensure_totals_available(queries_needing_totals=[0], totals_idx=1)
 
@@ -5058,7 +5063,12 @@ def test_ensure_totals_available_skips_view_query(
         },
     ) as acquire:
         if needs_totals:
-            with pytest.raises(QueryObjectValidationError, match="Query timeout"):
+            expected_exc = (
+                QueryObjectValidationError
+                if window
+                else SupersetGenericDBErrorException
+            )
+            with pytest.raises(expected_exc, match="Query timeout"):
                 processor.ensure_totals_available([0], 1)
             acquire.assert_called_once_with(totals)
         else:
@@ -5121,6 +5131,7 @@ def test_ensure_totals_available_reads_cached_totals_without_querying(
         df=pd.DataFrame({"metric": [100.0]}),
         status=QueryStatus.SUCCESS,
         bq_memory_limited=False,
+        contribution_totals={"metric": 100.0},
     )
     with (
         patch.object(processor, "get_cache_timeout", return_value=300),
@@ -5190,8 +5201,8 @@ def test_ensure_totals_available_raises_when_refreshed_totals_fail_on_page_miss(
         ) as acquire,
         patch.object(processor, "_is_query_cached", return_value=False),
         pytest.raises(
-            QueryObjectValidationError,
-            match="Could not compute contribution totals: Query timeout",
+            SupersetGenericDBErrorException,
+            match="Query timeout",
         ),
     ):
         processor.ensure_totals_available([0], 1)
@@ -5374,6 +5385,15 @@ def test_failed_totals_stop_payload_before_caching(error: str | None) -> None:
     processor._qc_datasource = datasource
     context.get_payload.side_effect = processor.get_payload
     with (
+        patch.object(
+            processor,
+            "get_df_payload",
+            return_value={
+                "df": pd.DataFrame(),
+                "status": QueryStatus.FAILED,
+                "error": error,
+            },
+        ),
         patch.object(processor, "get_cache_timeout", return_value=300),
         patch.object(processor, "query_cache_key", return_value="totals-key"),
         patch.object(processor, "_resolve_forced_query", return_value=False),
@@ -5420,6 +5440,14 @@ def test_successful_totals_preserve_empty_and_populated_results(
     processor = QueryContextProcessor(context)
     processor._qc_datasource = datasource
     with (
+        patch.object(
+            processor,
+            "get_df_payload",
+            return_value={
+                "df": pd.DataFrame({"count": values}) if values else pd.DataFrame(),
+                "status": QueryStatus.SUCCESS,
+            },
+        ),
         patch.object(processor, "get_cache_timeout", return_value=300),
         patch.object(processor, "query_cache_key", return_value="totals-key"),
         patch.object(processor, "_resolve_forced_query", return_value=False),

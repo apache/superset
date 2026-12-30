@@ -292,6 +292,24 @@ def test_all_records_totals_refresh_on_page_miss(
     )
     spy.assert_not_called()
 
+    returned_log, returned_body = _request(table, paged_queries(0))
+    returned_page_one = returned_body["result"][0]["data"][0]
+    assert returned_page_one["region"] == "A"
+    assert returned_page_one["revenue_sum"] == 40
+    assert returned_body["result"][1]["data"][0]["revenue_sum"] == 265
+    assert returned_page_one["%revenue_sum"] == pytest.approx(40 / 265)
+    assert returned_log["is_cached"] == [None, True]
+
+    with patch.object(
+        SqlaTable, "get_query_result", autospec=True, side_effect=get_query_result
+    ) as spy:
+        returned_cached, returned_cached_body = _request(table, paged_queries(0))
+    assert returned_cached["is_cached"] == [True, True]
+    assert returned_cached_body["result"][0]["data"][0][
+        "%revenue_sum"
+    ] == pytest.approx(40 / 265)
+    spy.assert_not_called()
+
 
 def test_window_totals_query_is_logged_as_a_hit(
     table: SqlaTable, data_cache: Cache
