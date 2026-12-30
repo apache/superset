@@ -68,16 +68,37 @@ class DuplicateReportScheduleCommand(BaseCommand):
         original = self._load_model()
         for attempt in range(1, MAX_NAME_ATTEMPTS + 1):
             duplicate = self._build_duplicate(original, attempt)
+            # Capture before flushing: a rollback expires the pending row.
+            candidate_name = duplicate.name
+            candidate_type = ReportScheduleType(duplicate.type)
             db.session.add(duplicate)
             try:
                 db.session.flush()
             except IntegrityError:
-                # A concurrent duplicate took the name we just picked (the
-                # (name, type) unique constraint is the arbiter). Roll back
-                # and retry with the next suffix.
+                # Roll back before querying again: the failed flush leaves
+                # the session unusable until it is rolled back.
                 db.session.rollback()  # pylint: disable=consider-using-transaction
-                # The rollback expires ``original``; reload it before the
-                # next attempt reads its configuration again.
+                if ReportScheduleDAO.validate_update_uniqueness(
+                    candidate_name, candidate_type
+                ):
+                    # The picked name is still free, so this was not the
+                    # (name, type) unique constraint -- for example a
+                    # foreign key to a chart, dashboard, database or user
+                    # deleted concurrently. Picking another name cannot
+                    # fix it, so surface it instead of retrying every
+                    # suffix. The transaction wrapper chains it into
+                    # ReportScheduleDuplicateFailedError.
+                    logger.exception(
+                        "Duplicating report schedule %s failed with an "
+                        "integrity error unrelated to its name",
+                        self._model_id,
+                    )
+                    raise
+                # A concurrent duplicate took the name we just picked (the
+                # (name, type) unique constraint is the arbiter). Retry
+                # with the next suffix. The rollback expires ``original``;
+                # reload it before the next attempt reads its
+                # configuration again.
                 original = self._load_model()
                 continue
             return duplicate
