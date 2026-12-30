@@ -224,7 +224,14 @@ export const DataTablesPane = ({
     setActiveTabKey,
   );
 
-  const showSamplesTab = allowsSamplesTab(datasource);
+  // Explore can switch datasets before the next chart query runs. Never
+  // apply the previous query's filters to a different dataset.
+  const querySource = queryFormData?.datasource;
+  const showSamplesTab =
+    allowsSamplesTab(datasource) &&
+    (!querySource ||
+      !datasource ||
+      querySource === `${datasource.id}__${datasource.type}`);
 
   // If the datasource swaps to one that doesn't support samples while the
   // Samples tab is active (e.g. the user picks a semantic view), the tab

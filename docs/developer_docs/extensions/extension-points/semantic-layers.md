@@ -668,8 +668,9 @@ the filtered request, including an empty object. Only an internal call
 without a payload takes the `ROW_SAMPLE` path.
 
 When Explore switches datasets, the dataset detail response carries the
-selected table's `capabilities.operations`. The list describes the new table
-independently of the previously selected dataset.
+selected table's `capabilities.operations` and the database drill restriction.
+If the last chart query belongs to a different dataset, the Samples tab
+waits for a query on the selected table before applying filters.
 
 An empty list disables both controls. When the list is absent, each control
 keeps its legacy flag and default. Declaring an operation cannot override

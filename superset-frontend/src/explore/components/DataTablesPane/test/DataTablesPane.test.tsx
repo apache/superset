@@ -138,6 +138,29 @@ test.each([
   },
 );
 
+test('waits for the new dataset query before offering filtered samples after a switch', () => {
+  const props = createDataTablesPaneProps(0);
+  const datasource = {
+    ...props.datasource,
+    id: 91,
+    capabilities: { operations: ['ROW_SAMPLE', 'FILTERED_ROWS'] },
+  };
+  const { rerender } = render(<DataTablesPane {...props} />, {
+    useRedux: true,
+  });
+  expect(screen.getByText('Samples')).toBeVisible();
+  rerender(<DataTablesPane {...props} datasource={datasource} />);
+  expect(screen.queryByText('Samples')).not.toBeInTheDocument();
+  rerender(
+    <DataTablesPane
+      {...props}
+      datasource={datasource}
+      queryFormData={{ ...props.queryFormData, datasource: '91__table' }}
+    />,
+  );
+  expect(screen.getByText('Samples')).toBeVisible();
+});
+
 test('Falls back to Results when active Samples tab disappears mid-session', async () => {
   // Regression for codeant Major finding on PR #41509: a datasource swap
   // that hides the Samples tab while it was the active tab used to leave

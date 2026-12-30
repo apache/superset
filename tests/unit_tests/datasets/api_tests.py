@@ -205,7 +205,11 @@ def test_get_dataset_preserves_operations_when_switching_in_explore(
     SqlaTable.metadata.create_all(db.session.get_bind())
     dataset: SqlaTable = SqlaTable(
         table_name="restricted_rows",
-        database=Database(database_name="restricted_db", sqlalchemy_uri="sqlite://"),
+        database=Database(
+            database_name="restricted_db",
+            sqlalchemy_uri="sqlite://",
+            extra=json.dumps({"disable_drill_to_detail": True}),
+        ),
     )
     db.session.add(dataset)
     db.session.flush()
@@ -215,6 +219,7 @@ def test_get_dataset_preserves_operations_when_switching_in_explore(
 
     assert response.status_code == 200
     assert response.get_json()["result"]["capabilities"]["operations"] == []
+    assert response.get_json()["result"]["database"]["disable_drill_to_detail"] is True
 
 
 def test_get_dataset_reports_no_partition_mapping_when_there_is_none(

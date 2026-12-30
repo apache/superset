@@ -201,6 +201,23 @@ test('reloads rows when the Samples tab returns with the same chart query', asyn
   expect(await findByText('Action')).toBeVisible();
 });
 
+test('clearing the shared force flag keeps the pending forced sample request', async () => {
+  const props = createSamplesPaneProps({ datasourceId: 35, queryForce: true });
+  const samples = jest.spyOn(chartActions, 'getDatasourceSamples');
+  try {
+    const { findByText, rerender } = render(<SamplesPane {...props} />, {
+      useRedux: true,
+    });
+    rerender(
+      <SamplesPane {...props} queryForce={false} setForceQuery={jest.fn()} />,
+    );
+    expect(samples).toHaveBeenCalledTimes(1);
+    expect(await findByText('Action')).toBeVisible();
+  } finally {
+    samples.mockRestore();
+  }
+});
+
 test('a late response from the previous dataset cannot replace the selected rows', async () => {
   let finish: () => void;
   const pending = new Promise<void>(resolve => {

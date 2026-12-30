@@ -7974,6 +7974,9 @@
             "maxLength": 250,
             "type": "string"
           },
+          "disable_drill_to_detail": {
+            "readOnly": true
+          },
           "id": {
             "type": "integer"
           },

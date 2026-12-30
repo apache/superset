@@ -86,12 +86,31 @@ export const SamplesPane = ({
     () => ({ datasourceId, queryFormData, rowLimit, dashboardId }),
     [datasourceId, queryFormData, rowLimit, dashboardId],
   );
-  const loaded = useRef<typeof request>();
+  const loaded = useRef<typeof request | null>(null);
+  const pending = useRef<{ request: typeof request; force: boolean } | null>(
+    null,
+  );
+
+  useEffect(
+    () => () => {
+      pending.current = null;
+    },
+    [request],
+  );
 
   useEffect(() => {
     if (isRequest && (queryForce || loaded.current !== request)) {
-      let stale = false;
-      loaded.current = undefined;
+      // Results can clear the shared force flag while Samples is still loading.
+      // Only a forced refresh may supersede a matching, unforced request.
+      if (
+        pending.current?.request === request &&
+        (pending.current.force || !queryForce)
+      ) {
+        return;
+      }
+      const flight = { request, force: queryForce };
+      pending.current = flight;
+      loaded.current = null;
       setIsLoading(true);
       const payload =
         getDrillPayload(
@@ -107,7 +126,8 @@ export const SamplesPane = ({
         dashboardId,
       )
         .then(response => {
-          if (stale) return;
+          if (pending.current !== flight) return;
+          pending.current = null;
           // A 200 that carries no `result` payload resolves to undefined here.
           // Read through it so the pane falls back to its empty state instead
           // of throwing a TypeError that surfaces as an internal error message.
@@ -134,7 +154,8 @@ export const SamplesPane = ({
           }
         })
         .catch(error => {
-          if (stale) return;
+          if (pending.current !== flight) return;
+          pending.current = null;
           setData([]);
           setColnames([]);
           setCollabels([]);
@@ -143,11 +164,7 @@ export const SamplesPane = ({
           setResponseError(`${error.name}: ${error.message}`);
           setIsLoading(false);
         });
-      return () => {
-        stale = true;
-      };
     }
-    return undefined;
   }, [
     datasource.id,
     datasource.type,
