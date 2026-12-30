@@ -72,7 +72,7 @@ function formatTooltip(
     (typeof name === 'string' ? categoryByKey.get(name) : undefined) ??
     name;
   const rows = axisParams.map(param => [
-    param.seriesName!,
+    sanitizeHtml(param.seriesName!),
     formatter(Math.abs(param.value as number)),
   ]);
 
