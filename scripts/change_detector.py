@@ -99,6 +99,13 @@ PATTERNS = {
         # frontend tree; a change to one must run the Python side too.
         r"^superset-frontend/src/features/canvas/gridCases\.json$",
         r"^superset-frontend/src/dashboard/util/tabUrlNamesCases\.json$",
+        # Python tests read these docs inputs; docs-only edits must run them.
+        r"^docs/admin_docs/configuration/mcp-server\.mdx$",
+        r"^docs/admin_docs/security/security\.mdx$",
+        r"^docs/developer_docs/extensions/mcp\.md$",
+        r"^docs/docs/using-superset/using-ai-with-superset\.mdx$",
+        r"^docs/scripts/generate-database-docs\.mjs$",
+        r"^docs/static/resources/openapi\.json$",
         # See the note in "frontend": setup-backend/change-detector are this
         # group's own setup.
         r"^\.github/actions/",

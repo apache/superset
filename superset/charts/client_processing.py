@@ -982,7 +982,12 @@ def _sample_dispersion(
         # zero-observation case, which `getattr(data, method)` otherwise
         # leaves as NaN instead of 0, unlike the Series branch below.
         return result.mask(data.count(axis=axis) <= 1, 0)
-    return getattr(data, method)() if len(data) > 1 else 0
+    # Count non-null observations, not physical rows, as in the DataFrame
+    # branch above: a cell holding one value plus NULLs (for example an
+    # AVG over an empty group next to a real one) is a single observation,
+    # so its spread is 0. Counting rows instead lets pandas return NaN
+    # for that cell, and the pivot then drops the whole row as all-NaN.
+    return getattr(data, method)() if data.count() > 1 else 0
 
 
 def sample_variance(
