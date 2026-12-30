@@ -29,8 +29,7 @@ type Fn<ARGS extends any[], R> = (...args: ARGS) => R;
  *
  * useEffect(() => {
  *   onStateChanged(state);
- * }, [onStateChanged, state]);
- * // ^ onStateChanged is guaranteed to never change and always be up to date!
+ * }, [state]);
  *
  * Only call the returned function from Effects. For a handler that is passed
  * down or kept in a memoized value, use useEventCallback.
