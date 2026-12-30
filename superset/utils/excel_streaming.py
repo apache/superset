@@ -44,6 +44,8 @@ from superset.utils.excel import looks_like_formula, NEUTRAL_DOCUMENT_PROPERTIES
 # Excel limits a sheet name to 31 characters and forbids these characters.
 MAX_SHEET_NAME_LEN = 31
 _INVALID_SHEET_CHARS_RE = re.compile(r"[\[\]:*?/\\]")
+# XML 1.0 forbids C0 control characters other than tab, LF, and CR.
+_XML_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 # Excel reserves the sheet name "History" (case-insensitive).
 _RESERVED_SHEET_NAME = "history"
 _STRIP_SHEET_NAME_CHARS = string.whitespace + "'"
@@ -128,7 +130,8 @@ def sanitize_sheet_name(raw: str, used: set[str]) -> str:
     :param used: Lower-cased names already taken; mutated with the result
     :returns: A sanitized, unique sheet name no longer than 31 UTF-16 code units
     """
-    name = _INVALID_SHEET_CHARS_RE.sub("_", raw or "")
+    name = _XML_CONTROL_CHARS_RE.sub("", raw or "")
+    name = _INVALID_SHEET_CHARS_RE.sub("_", name)
     name = name.strip(_STRIP_SHEET_NAME_CHARS)
     if not name:
         name = "Sheet"
