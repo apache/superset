@@ -990,6 +990,18 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             for item in query.filter
             if "col" in item and isinstance(item["col"], str)
         }
+        if query.grouping_sets:
+            # Ranking and ordering survive a subtotal that drops their field
+            # and, with it, the explicit grain used at the detail level.
+            if bound[0].group_limit:
+                implicit.update(
+                    member.name for member in bound[0].group_limit.dimensions
+                )
+            implicit.update(
+                member.name
+                for member, _ in bound[0].order or []
+                if isinstance(member, DimensionSelection)
+            )
         if query.grouping_sets and (
             len(query.columns) > 1 or not query.extras.get("time_grain_sqla")
         ):

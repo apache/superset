@@ -69,6 +69,20 @@ test('Box Plot accepts a configured ISO duration beyond the built-in choices', (
   expect(query.extras?.time_grain_sqla).toBe('P2W');
 });
 
+test('Box Plot leaves malformed dashboard durations for validation', () => {
+  const [query] = buildQuery({
+    ...formData,
+    datasource: '5__semantic_view',
+    viz_type: 'box_plot',
+    time_grain_sqla: 'P1D',
+    temporal_columns_lookup: { ds: true },
+    extra_form_data: {
+      time_grain_sqla: 'P1D1D' as BoxPlotQueryFormData['time_grain_sqla'],
+    },
+  }).queries;
+  expect(query.extras?.time_grain_sqla).toBe('P1D1D');
+});
+
 test('BoxPlot buildQuery should build timeseries when series columns is empty', () => {
   const queryContext = buildQuery(formData);
   const [query] = queryContext.queries;

@@ -358,6 +358,44 @@ def test_calendar_cache_key_tracks_bound_definition_before_lookup() -> None:
         assert host.get_extra_cache_keys(query.to_dict()) != range_only
 
 
+@pytest.mark.parametrize("ranking", [False, True])
+def test_calendar_rollup_loses_the_group_pin_for_order_or_rank(ranking: bool) -> None:
+    """An omitted grouping can still rank or order by its default calendar."""
+    from unittest.mock import patch
+    from uuid import uuid4
+
+    from superset.semantic_layers.mapper import IncompleteCalendarDefinitionError
+    from superset.semantic_layers.models import SemanticView as HostView
+
+    fiscal: Grain = Grain.calendar("fiscal")
+    view: GrainView = GrainView(
+        replace(
+            time_dimension(),
+            grains=frozenset({Grains.DAY, fiscal}),
+            omitted_grain=fiscal,
+        )
+    )
+    view.catalog.add(Dimension("r", "region", pa.string()))
+    host: HostView = HostView(uuid=uuid4())
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=host,
+        columns=["event_time", "region"],
+        metrics=[],
+        extras={"dimension_grains": {"event_time": "P1D"}},
+        grouping_sets=[["event_time", "region"], ["region"]],
+        series_columns=["event_time"] if ranking else [],
+        series_limit=1 if ranking else 0,
+        orderby=[] if ranking else [("event_time", True)],
+    )
+    with (
+        patch.object(HostView, "implementation", view),
+        patch.object(HostView, "metadata_generation", "generation"),
+        patch.object(HostView, "result_cache_discriminator", None),
+        pytest.raises(IncompleteCalendarDefinitionError),
+    ):
+        host.get_extra_cache_keys(query.to_dict())
+
+
 def test_group_order_limit_and_raw_bounds_are_independent() -> None:
     dimension: Dimension = time_dimension()
     view: GrainView = GrainView(dimension)

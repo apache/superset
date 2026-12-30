@@ -1627,6 +1627,12 @@ def test_semantic_table_rebuild_uses_dashboard_grain_in_both_slots(
     result: dict[str, Any] = build_query_objects_from_form_data(form)[0]
     assert all(column["timeGrain"] == "P1M" for column in result["columns"])
     assert result["extras"]["time_grain_sqla"] == "P1M"
+    del form["datasource"]
+    saved: dict[str, Any] = build_query_context_from_form_data(
+        form, {"type": "semantic_view", "id": 7}
+    )
+    assert saved["queries"][0]["extras"]["time_grain_sqla"] == "P1M"
+    assert "datasource" not in form
 
 
 def test_semantic_rebuild_preserves_explicit_axis_over_default() -> None:

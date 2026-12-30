@@ -34,7 +34,7 @@ const WRAP_IN_ARRAY = (baseQueryObject: QueryObject) => [baseQueryObject];
 function isDuration(value: unknown): value is TimeGranularity {
   return (
     typeof value === 'string' &&
-    /^P(?=\d|T\d)(?:\d+(?:[.,]\d+)?[YMWD])*(?:T(?:\d+(?:[.,]\d+)?[HMS])+)?$/.test(
+    /^P(?=\d|T\d)(?:\d+(?:[.,]\d+)?Y)?(?:\d+(?:[.,]\d+)?M)?(?:\d+(?:[.,]\d+)?W)?(?:\d+(?:[.,]\d+)?D)?(?:T(?=\d)(?:\d+(?:[.,]\d+)?H)?(?:\d+(?:[.,]\d+)?M)?(?:\d+(?:[.,]\d+)?S)?)?$/.test(
       value,
     )
   );

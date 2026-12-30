@@ -72,6 +72,9 @@ export default function buildQueryObject<T extends QueryFormData>(
     custom_form_data = {},
     ...overrides
   } = extra_form_data || {};
+  if (!formData.datasource?.endsWith('__semantic_view')) {
+    delete overrides.dimension_grains;
+  }
 
   const numericRowLimit = Number(row_limit);
   const numericRowOffset = Number(row_offset);

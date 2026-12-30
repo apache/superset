@@ -47,6 +47,16 @@ test('semantic Table uses the dashboard duration on both slots', () => {
   expect(query.extras?.time_grain_sqla).toBe('P1M');
 });
 
+test('a semantic dashboard override does not add a calendar map to SQL', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    groupby: ['day'],
+    metrics: ['sales'],
+    extra_form_data: { dimension_grains: { day: 'calendar:sunday' } },
+  }).queries;
+  expect(query.extras).not.toHaveProperty('dimension_grains');
+});
+
 test('only grouped table queries carry field grain selections', () => {
   const dimension_grains = { day: 'calendar:sunday' };
   const { queries } = buildQueryUncached({
