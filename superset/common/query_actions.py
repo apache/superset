@@ -263,6 +263,21 @@ def _semantic_null_metric_warning(
     return None
 
 
+def selected_column_names(query_obj: QueryObject) -> set[str]:
+    """
+    The columns of the dataset that a query selects under their own name.
+
+    By what is selected and not by what is returned, because a metric or an
+    expression can have the name of a column.
+    """
+    names = set()
+    for column in query_obj.columns:
+        name = column.get("sqlExpression") if isinstance(column, dict) else column
+        if isinstance(name, str) and get_column_name(column) == name:
+            names.add(name)
+    return names - set(query_obj.metric_names)
+
+
 def _unconverted_temporal_labels(
     datasource: Explorable, query_obj: QueryObject, df: pd.DataFrame
 ) -> list[str]:
@@ -274,9 +289,10 @@ def _unconverted_temporal_labels(
         return []
     handled = {label for label, _fmt in collect(query_obj)}
     is_date_only = getattr(datasource, "_is_date_only_column", None)
+    selected = selected_column_names(query_obj)
     labels: list[str] = []
     for label in df.columns:
-        if label in handled or label == "__timestamp" or not (col := get_column(label)):
+        if label in handled or label not in selected or not (col := get_column(label)):
             continue
         is_dttm = (
             col.get("is_dttm") if isinstance(col, dict) else getattr(col, "is_dttm", 0)

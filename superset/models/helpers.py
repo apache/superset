@@ -27,7 +27,7 @@ import logging
 import math
 import re
 import uuid
-from collections.abc import Callable, Hashable, Iterable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
@@ -111,6 +111,7 @@ from superset.common.utils.time_range_utils import (
 from superset.connectors.sqla.partition_mapping import (
     build_mirrored_predicates,
     CLOCKS_GO_BACK_AT_MOST,
+    clocks_go_back_too_far,
     failure_names_mirror_identifier,
     grain_bucket_width,
     holds_days_only,
@@ -210,6 +211,7 @@ from superset.utils.date_parser import (
     is_constant_human_timedelta,
     move_elapsed,
     normalize_time_delta,
+    shift_range,
     TimeDeltaAmbiguousError,
     to_instant,
 )
@@ -766,8 +768,14 @@ def _shift_grainless_temporal_source(
     source: pd.Series,
     offset: str,
     delta: DateOffset | None,
+    zone: ZoneInfo | None = None,
 ) -> pd.Series:
-    """Shift a temporal join source after validating free-form anchors."""
+    """
+    Shift a temporal join source after validating free-form anchors.
+
+    In a ``zone``, a phrase such as "1 day 24 hours ago" moves each value as
+    ``shift_range`` moved the bounds of the compared query.
+    """
     if delta is None and not is_constant_human_timedelta(offset):
         raise QueryObjectValidationError(
             _("Time Grain must be specified when using Time Comparison.")
@@ -781,6 +789,9 @@ def _shift_grainless_temporal_source(
         if pd.isna(value):
             return value
         truncated = value.floor("s").to_pydatetime()
+        if zone is not None:
+            moved, _until = shift_range(truncated, None, offset, zone)
+            return value + (moved.replace(tzinfo=None) - truncated) if moved else value
         return value + (get_past_or_future(offset, truncated) - truncated)
 
     return source.map(shift)
@@ -1253,6 +1264,17 @@ _DISPLAYED_BUCKET_OPERATORS = {
 _WEEK_ENDING_GRAINS = {TimeGrain.WEEK_ENDING_SATURDAY, TimeGrain.WEEK_ENDING_SUNDAY}
 
 
+#: ``[start, end)`` in naive UTC. ``None`` is an open end.
+UtcRange = tuple[Optional[datetime], Optional[datetime]]
+
+
+def _bucket_start(label_wall: datetime, width: relativedelta) -> datetime:
+    """Where the bucket ``label_wall`` starts: at midnight, if it holds whole days."""
+    if width.years or width.months or width.days:
+        return label_wall.replace(hour=0, minute=0, second=0, microsecond=0)
+    return label_wall
+
+
 def bucket_label_wall_time(
     value: Any, zone: Optional[ZoneInfo] = None
 ) -> Optional[datetime]:
@@ -1290,6 +1312,43 @@ def bucket_label_wall_time(
     return parsed.replace(fold=0)
 
 
+def _wall_time_to_utc(wall: datetime, fold: int, zone: ZoneInfo) -> datetime:
+    """The naive UTC time of the first or second (``fold``) ``wall`` in ``zone``."""
+    aware = wall.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
+    return aware.replace(tzinfo=None)
+
+
+def utc_ranges_on_either_side(
+    wall: datetime, zone: ZoneInfo
+) -> tuple[list[UtcRange], list[UtcRange]]:
+    """
+    The ``[start, end)`` ranges, naive UTC, in which the clock in ``zone`` shows a
+    time before ``wall``, and those in which it shows ``wall`` or later.
+
+    ``None`` is an open end. Clocks that go back show an earlier time again, so when
+    ``wall`` is in the hour that repeats, each side is two ranges: 01:45 of the
+    first pass is after 01:30, and 01:15 of the second pass, which follows it, is
+    before.
+    """
+    first, second = (_wall_time_to_utc(wall, fold, zone) for fold in (0, 1))
+    if first == second:
+        return [(None, first)], [(first, None)]
+    # Clocks change between the two readings, forward if the second is earlier.
+    low, high = sorted((first, second))
+    offset = low.replace(tzinfo=timezone.utc).astimezone(zone).utcoffset()
+    before, change = low, high
+    while change - before > timedelta(seconds=1):
+        middle = before + timedelta(seconds=(change - before).total_seconds() // 2)
+        if middle.replace(tzinfo=timezone.utc).astimezone(zone).utcoffset() == offset:
+            before = middle
+        else:
+            change = middle
+    if second < first or change == second:
+        start = change if second < first else first
+        return [(None, start)], [(start, None)]
+    return [(None, first), (change, second)], [(first, change), (second, None)]
+
+
 def grain_bucket_utc_ranges(
     label_wall: datetime, width: relativedelta, zone: ZoneInfo
 ) -> list[tuple[datetime, datetime]]:
@@ -1302,16 +1361,8 @@ def grain_bucket_utc_ranges(
     passes under one label.
     """
     calendar = bool(width.years or width.months or width.days)
-    if calendar:
-        label_wall = label_wall.replace(hour=0, minute=0, second=0, microsecond=0)
-
-    def to_utc(wall: datetime, fold: int) -> datetime:
-        return (
-            wall.replace(tzinfo=zone, fold=fold)
-            .astimezone(timezone.utc)
-            .replace(tzinfo=None)
-        )
-
+    label_wall = _bucket_start(label_wall, width)
+    to_utc = partial(_wall_time_to_utc, zone=zone)
     span = timedelta(hours=width.hours, minutes=width.minutes, seconds=width.seconds)
     # Only a label that happens twice has a second pass to read, and that pass
     # ends at its own end. An unambiguous label ends at the first occurrence of
@@ -2672,8 +2723,8 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         The ``timezone`` column wins. ``extra["timezone"]`` is the older way to
         set a zone and applies while the column is ``NULL``. An empty string is a
         dataset that has opted out of a zone, also of the deployment default.
-        ``extra`` is arbitrary user-supplied JSON, so anything but a string there is
-        ignored.
+        ``extra`` is arbitrary user-supplied JSON. Anything but a string or ``null``
+        there is an unusable name, so it is read as no zone too.
         """
         column_value = getattr(self, "timezone", None)
         if isinstance(column_value, str):
@@ -2683,7 +2734,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if not isinstance(extra, dict):
             return None
         extra_value = extra.get("timezone")
-        return extra_value if isinstance(extra_value, str) else None
+        return (
+            extra_value if extra_value is None or isinstance(extra_value, str) else ""
+        )
 
     def _has_valid_dataset_timezone(self) -> bool:
         """
@@ -2789,11 +2842,38 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         with_null = multi and any(v is None or v == NULL_STRING for v in values)
         if with_null:
             values = [v for v in values if v is not None and v != NULL_STRING]
+        labels = [bucket_label_wall_time(value, zone) for value in values]
+        ordered = op in {
+            utils.FilterOperator.GREATER_THAN_OR_EQUALS,
+            utils.FilterOperator.GREATER_THAN,
+            utils.FilterOperator.LESS_THAN,
+            utils.FilterOperator.LESS_THAN_OR_EQUALS,
+        }
+        spans: list[Sequence[UtcRange]]
         try:
-            spans = [
-                grain_bucket_utc_ranges(label, width, zone) if label else []
-                for label in (bucket_label_wall_time(value, zone) for value in values)
-            ]
+            if ordered and labels[0]:
+                # Buckets are ordered by their label, which is where they start.
+                edge = _bucket_start(labels[0], width)
+                if op in {
+                    utils.FilterOperator.GREATER_THAN,
+                    utils.FilterOperator.LESS_THAN_OR_EQUALS,
+                }:
+                    edge += width
+                earlier, later = utc_ranges_on_either_side(edge, zone)
+                spans = [
+                    earlier
+                    if op
+                    in {
+                        utils.FilterOperator.LESS_THAN,
+                        utils.FilterOperator.LESS_THAN_OR_EQUALS,
+                    }
+                    else later
+                ]
+            else:
+                spans = [
+                    grain_bucket_utc_ranges(label, width, zone) if label else []
+                    for label in labels
+                ]
         except (OverflowError, ValueError):
             # A date at the edge of the calendar, such as 9999-12-31.
             return None
@@ -2806,22 +2886,6 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             ),
         )
         between = partial(self._utc_range_clause, col, time_col, literal)
-
-        if op in {
-            utils.FilterOperator.GREATER_THAN_OR_EQUALS,
-            utils.FilterOperator.GREATER_THAN,
-            utils.FilterOperator.LESS_THAN,
-            utils.FilterOperator.LESS_THAN_OR_EQUALS,
-        }:
-            # A bucket is ordered by where it starts and where it ends.
-            first_start, last_end = spans[0][0][0], spans[0][-1][1]
-            if op == utils.FilterOperator.GREATER_THAN_OR_EQUALS:
-                return between(first_start, None)
-            if op == utils.FilterOperator.GREATER_THAN:
-                return between(last_end, None)
-            if op == utils.FilterOperator.LESS_THAN:
-                return between(None, first_start)
-            return between(None, last_end)
 
         clauses = [
             clause
@@ -4788,7 +4852,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if elapsed := _elapsed_offset(self, offset, None):
             shifted = source.map(lambda value: elapsed(value, 1))
         else:
-            shifted = _shift_grainless_temporal_source(source, offset, delta)
+            shifted = _shift_grainless_temporal_source(
+                source, offset, delta, get_zone_from_datasource(self)
+            )
 
         # Join on string values so that mismatched key dtypes (e.g. an empty
         # offset series materializes its join keys as NaN floats) cannot break
@@ -9567,7 +9633,15 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                                 and self.temporal_semantics.sql_bucketing
                                 and not self.temporal_semantics.needs_no_conversion
                             ):
-                                widen_by += CLOCKS_GO_BACK_AT_MOST
+                                widen_by = (
+                                    None
+                                    if clocks_go_back_too_far(
+                                        (_since, _until),
+                                        widen_by,
+                                        self.temporal_semantics.zone,
+                                    )
+                                    else widen_by + CLOCKS_GO_BACK_AT_MOST
+                                )
                             if not flt_grain or widen_by is not None:
                                 # Both sinks, with the *same* bounds. These come
                                 # from the filter's own `_since`/`_until`, and

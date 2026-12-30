@@ -34,6 +34,7 @@ from superset.utils.temporal_semantics import (
     TemporalSemantics,
 )
 
+AXIS = {"sqlExpression": "ts", "label": "When", "timeGrain": "PT1H"}
 MODULE = "superset.common.query_context_processor"
 
 
@@ -68,8 +69,11 @@ def _key(
     *,
     flag: bool,
     default: str | None = None,
+    filters: list[dict[str, Any]] | None = None,
 ) -> str | None:
     query_obj = MagicMock()
+    query_obj.filter = filters or []
+    query_obj.columns = [AXIS]
     query_obj.annotation_layers = None
     query_obj.to_dict.return_value = {}
     query_obj.cache_key.side_effect = lambda **kw: repr(sorted(kw.items(), key=str))
@@ -109,6 +113,27 @@ def test_a_name_that_is_ignored_has_its_own_results(name: str, flag: bool) -> No
     before = _key(FakeDatasource(), flag=False)
     assert _key(FakeDatasource(name), flag=flag) != before
     assert _key(FakeDatasource(""), flag=flag) == before
+
+
+@pytest.mark.parametrize(
+    ("flt", "differs"),
+    [
+        ({"col": "ts", "op": "IN", "grain": "PT1H"}, True),
+        ({"col": "ts", "op": "NOT IN", "grain": "PT1H"}, True),
+        ({"col": {"sqlExpression": "ts", "timeGrain": "PT1H"}, "op": "IN"}, True),
+        # The label of the axis, as a chart sends it.
+        ({"col": "When", "op": "in"}, True),
+        ({"col": "ts", "op": "==", "grain": "PT1H"}, False),
+        ({"col": "country", "op": "IN"}, False),
+    ],
+)
+def test_a_list_of_buckets_has_its_own_results_with_the_flag_off(
+    flt: dict[str, Any], differs: bool
+) -> None:
+    """It selects both passes of a repeated hour, and one in earlier versions."""
+    before = _key(FakeDatasource(), flag=False, filters=[flt])
+    tokyo = _key(FakeDatasource("Asia/Tokyo"), flag=False, filters=[flt])
+    assert (tokyo != before) is differs
 
 
 def test_a_name_that_works_with_the_flag_off_keeps_its_results() -> None:

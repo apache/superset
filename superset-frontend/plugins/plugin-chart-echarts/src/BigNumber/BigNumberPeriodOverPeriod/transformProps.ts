@@ -86,6 +86,7 @@ export default function transformProps(chartProps: ChartProps) {
       currencyFormats = {},
       columnFormats = {},
       currencyCodeColumn,
+      effectiveTimezone,
     },
   } = chartProps;
   const {
@@ -237,10 +238,10 @@ export default function transformProps(chartProps: ChartProps) {
     decreaseColor,
     percentDifferenceNumber: percentDifferenceNum,
     currentTimeRangeFilter,
-    timezone: chartProps.datasource?.effectiveTimezone ?? undefined,
     startDateOffset,
     shift: timeComparison,
     dashboardTimeRange: formData?.extraFormData?.time_range,
     columnConfig,
+    timezone: effectiveTimezone,
   };
 }

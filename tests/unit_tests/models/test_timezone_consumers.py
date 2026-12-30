@@ -706,6 +706,42 @@ def test_a_compared_hour_is_joined_to_the_hour_it_was_shifted_from(
 
 
 @pytest.mark.parametrize(
+    ("offset", "compared"),
+    [
+        ("1 day 24 hours ago", "2026-03-07 11:00"),
+        ("1 week 24 hours ago", "2026-03-01 12:00"),
+        ("2 days ago", "2026-03-07 12:00"),
+        ("48 hours ago", "2026-03-07 11:00"),
+    ],
+)
+def test_raw_times_are_joined_as_the_compared_range_was_shifted(
+    mocker: MockerFixture, offset: str, compared: str
+) -> None:
+    table = _table()
+    time_range = "2026-03-09T12:00 : 2026-03-09T13:00"
+    query = QueryObject(
+        datasource=table,
+        columns=[cast(Any, TIME_AXIS)],
+        metrics=[COUNT],
+        filters=[{"col": "ts", "op": "TEMPORAL_RANGE", "val": time_range}],
+        time_offsets=[offset],
+    )
+    run = mocker.patch.object(
+        table,
+        "query",
+        return_value=SimpleNamespace(
+            df=pd.DataFrame({"When": [pd.Timestamp(compared)], "ct": [7]}),
+            query="",
+            sql_shifted_temporal_labels={"When"},
+        ),
+    )
+    main = pd.DataFrame({"When": [pd.Timestamp("2026-03-09T12:00")], "ct": [1]})
+    frame = table.processing_time_offsets(main, query)["df"]
+    assert run.call_args.args[0]["from_dttm"] == pd.Timestamp(compared)
+    assert frame[f"ct__{offset}"].tolist() == [7]
+
+
+@pytest.mark.parametrize(
     ("time_range", "grain", "bucket", "previous", "column_type"),
     [
         # A UTC midnight is between the two periods, or none is.

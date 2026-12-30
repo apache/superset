@@ -16,7 +16,9 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen } from 'spec/helpers/testing-library';
+import fetchMock from 'fetch-mock';
+import rison from 'rison';
+import { render, screen, waitFor } from 'spec/helpers/testing-library';
 import { supersetTheme } from '@apache-superset/core/theme';
 import PopKPI from './PopKPI';
 import { PopKPIProps } from './types';
@@ -147,4 +149,37 @@ test('no arrow renders when there is no difference', () => {
 
   expect(screen.queryByText('↑')).not.toBeInTheDocument();
   expect(screen.queryByText('↓')).not.toBeInTheDocument();
+});
+
+test('names the compared range in the time zone of the dataset', async () => {
+  fetchMock.get('glob:*/api/v1/time_range/?q=*', {
+    result: [
+      { since: '2026-05-14T00:00:00', until: '2026-05-15T00:00:00' },
+      { since: '2026-05-13T00:00:00', until: '2026-05-14T00:00:00' },
+    ],
+  });
+  render(
+    <PopKPI
+      {...baseProps}
+      shift="1 day ago"
+      timezone="Asia/Tokyo"
+      currentTimeRangeFilter={{
+        clause: 'WHERE',
+        comparator: 'Current day',
+        expressionType: 'SIMPLE',
+        operator: 'TEMPORAL_RANGE',
+        subject: 'ts',
+      }}
+    />,
+  );
+  const calls = () => fetchMock.callHistory.calls(/time_range/);
+  await waitFor(() => expect(calls()).toHaveLength(2));
+  calls().forEach(({ url }) => {
+    const ranges = rison.decode(
+      decodeURIComponent(url.split('?q=')[1].replace(/\+/g, ' ')),
+    ) as { timezone: string }[];
+    expect(ranges.map(({ timezone }) => timezone)).toEqual(
+      ranges.map(() => 'Asia/Tokyo'),
+    );
+  });
 });
