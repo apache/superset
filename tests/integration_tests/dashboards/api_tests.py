@@ -4951,7 +4951,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
 
     @patch("superset.commands.database.importers.v1.utils.add_permissions")
     def test_import_dashboard_overwrite_rejection_logs_at_debug(
-        self, mock_add_permissions, caplog
+        self, mock_add_permissions
     ):
         """
         Dashboard API: re-importing an existing dashboard without
@@ -4979,7 +4979,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         form_data = {
             "formData": (buf, "dashboard_export.zip"),
         }
-        with caplog.at_level(logging.DEBUG):
+        with self.assertLogs(level=logging.DEBUG) as log_capture:
             rv = self.client.post(
                 uri, data=form_data, content_type="multipart/form-data"
             )
@@ -4993,7 +4993,7 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
 
         overwrite_rejection_records = [
             record
-            for record in caplog.records
+            for record in log_capture.records
             if "already exists" in record.getMessage()
             and "overwrite=true" in record.getMessage()
         ]
