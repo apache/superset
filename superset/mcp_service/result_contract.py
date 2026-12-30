@@ -80,6 +80,9 @@ from superset.mcp_service.result_status import (
     is_failed_payload,
     NO_ROWS_ERROR_TYPES,
 )
+from superset.mcp_service.utils.response_size_utils import (
+    response_size_payload_transform,
+)
 from superset.utils import json
 
 logger = logging.getLogger(__name__)
@@ -244,17 +247,10 @@ def error_code_for(error_type: Any) -> str:  # noqa: C901
 
 
 def _exception_error_code(error: Exception) -> str:  # noqa: C901
-    """Unwrap generic ToolErrors, preserving semantic policy-error subclasses."""
-    seen: set[int] = set()
-    while (
-        type(error) is ToolError
-        and isinstance(error.__cause__, Exception)
-        and id(error) not in seen
-    ):
-        seen.add(id(error))
-        error = error.__cause__
-    # ToolError subclasses are deliberate policy failures (including denials
-    # chained from ValueError), not generic wrappers. Keep their own semantics.
+    """Classify FastMCP's cause without unwrapping deliberate tool errors."""
+    from superset.mcp_service.middleware import _unwrap_fastmcp_wrapped_error
+
+    error = _unwrap_fastmcp_wrapped_error(error)
     if type(error) is ToolError and str(error).startswith(
         ("Response too large:", "PNG preview is ")
     ):
@@ -876,7 +872,19 @@ class ResultContractMiddleware(Middleware):
     ) -> Any:
         if _IN_CALL.get():
             return await call_next(context)
+        tool_name, arguments = _target_tool(context)
         token = _IN_CALL.set(True)
+
+        def size_payload(payload: dict[str, Any]) -> dict[str, Any]:
+            """Budget the envelope before any inner guard or truncation accepts it."""
+            return {
+                **payload,
+                RESULT_STATUS_KEY: build_result_status(
+                    tool_name, arguments, ToolResult(content=[]), payload
+                ),
+            }
+
+        size_token = response_size_payload_transform.set(size_payload)
         call_exceptions: list[Exception] = []
         exception_token = _CALL_EXCEPTIONS.set(call_exceptions)
         failure_error_code = None
@@ -906,12 +914,12 @@ class ResultContractMiddleware(Middleware):
                     is_error=True,
                 )
         finally:
+            response_size_payload_transform.reset(size_token)
             _CALL_EXCEPTIONS.reset(exception_token)
             _IN_CALL.reset(token)
         try:
             if call_exceptions and failure_error_code is None:
                 failure_error_code = _safe_exception_error_code(call_exceptions[0])
-            tool_name, arguments = _target_tool(context)
             structured_status = not await _forbids_extra_structured_properties(
                 context, context.message.name, tool_name
             )

@@ -1728,6 +1728,10 @@ class ResponseSizeGuardMiddleware(Middleware):
         if not was_truncated:
             return None
 
+        if isinstance(truncated, dict):
+            truncated["_response_truncated"] = True
+            truncated["_truncation_notes"] = notes
+
         truncated_bytes = get_response_size_bytes(truncated)
         if truncated_bytes > self.max_bytes:
             return None
@@ -1762,10 +1766,6 @@ class ResponseSizeGuardMiddleware(Middleware):
             logger.warning(
                 "Failed to log truncation event: %s", type(log_error).__name__
             )
-
-        if isinstance(truncated, dict):
-            truncated["_response_truncated"] = True
-            truncated["_truncation_notes"] = notes
 
         # Re-wrap into ToolResult if we unwrapped one
         if extracted is not None and isinstance(truncated, dict):

@@ -977,3 +977,236 @@ def test_result_contract_is_documented_as_experimental() -> None:
     )[0]
     assert "This opt-in contract is experimental" in section
     assert "not a stable client API" in section
+
+
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+@pytest.mark.parametrize(
+    "message,code",
+    [
+        ("The tool declined this request", "tool_error"),
+        ("MCP tool timed out after 30 seconds", "timeout"),
+    ],
+)
+async def test_tool_authored_chained_error_keeps_its_contract_code(
+    search: bool, message: str, code: str
+) -> None:
+    """A deliberate ToolError must not inherit its implementation cause's code."""
+    server = FastMCP("chained-error-contract")
+
+    @server.tool(output_schema=None)
+    def get_instance_info() -> dict[str, Any]:
+        """Raise a client-facing error from an unrelated implementation error."""
+        raise ToolError(message) from ValueError("internal conversion failure")
+
+    for middleware in build_middleware_list(result_contract_enabled=True):
+        server.add_middleware(middleware)
+    if search:
+        from superset.mcp_service.server import _apply_tool_search_transform
+
+        _apply_tool_search_transform(server, {"strategy": "regex"})
+    result, _ = await _call(server, "get_instance_info", search)
+    assert result.is_error
+    assert message in result.content[0].text
+    assert result.meta[RESULT_STATUS_META_KEY]["error_code"] == code
+
+
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+@pytest.mark.parametrize("structured", [False, True])
+@pytest.mark.parametrize(
+    "tool,payload",
+    [
+        ("query_dataset", {"data": [{"value": ""}], "row_count": 1}),
+        ("get_dataset_info", {"id": 7, "description": ""}),
+        ("get_chart_sql", {"sql": ""}),
+        ("get_chart_preview", {"content": {"type": "png", "data": ""}}),
+        ("update_chart", {"chart": {"id": 7}, "success": True, "message": ""}),
+    ],
+)
+async def test_size_guard_budgets_the_result_contract(
+    search: bool, structured: bool, tool: str, payload: dict[str, Any]
+) -> None:
+    """A payload below the limit must still fit after contract decoration."""
+    from copy import deepcopy
+
+    from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
+
+    payload = deepcopy(payload)
+    padding = "x" * (4_950 - get_response_size_bytes(payload))
+    if tool == "query_dataset":
+        payload["data"][0]["value"] = padding
+    elif tool == "get_chart_preview":
+        payload["content"]["data"] = padding
+    else:
+        payload[
+            {
+                "get_dataset_info": "description",
+                "get_chart_sql": "sql",
+                "update_chart": "message",
+            }[tool]
+        ] = padding
+    assert get_response_size_bytes(payload) == 4_950
+    server = FastMCP("contract-size-budget")
+
+    @server.tool(name=tool, output_schema=None)
+    def near_limit_result() -> dict[str, Any]:
+        """Return a result that fits only before adding its contract."""
+        return payload
+
+    for middleware in build_middleware_list(
+        result_contract_enabled=True, structured_output_enabled=structured
+    ):
+        server.add_middleware(middleware)
+    server.add_middleware(
+        ResponseSizeGuardMiddleware(max_bytes=5_000, png_max_bytes=5_000)
+    )
+    if search:
+        from superset.mcp_service.server import _apply_tool_search_transform
+
+        _apply_tool_search_transform(server, {"strategy": "regex"})
+    result, returned = await _call(server, tool, search)
+    assert len(result.content[0].text.encode("utf-8")) <= 5_000
+    status = result.meta[RESULT_STATUS_META_KEY]
+    if result.is_error:
+        assert tool != "update_chart"
+        assert status["error_code"] == "response_size_limit"
+    else:
+        assert returned is not None
+        assert get_response_size_bytes(returned) <= 5_000
+        assert status["status"] == "partial"
+        assert returned["result_status"] == status
+        if tool == "update_chart":
+            assert returned["chart"]["id"] == 7
+            assert returned["success"] is True
+
+
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+async def test_discovery_size_budget_includes_result_contract(search: bool) -> None:
+    """The separate discovery serializer must budget the final envelope too."""
+    payload: dict[str, Any] = {
+        "native_filters": [
+            {
+                "id": "filter",
+                "available_values": {
+                    "status": "complete",
+                    "values": [""],
+                    "reason": None,
+                },
+            }
+        ],
+        "filter_value_discovery": {"scope": "filter_selection"},
+    }
+    values = payload["native_filters"][0]["available_values"]["values"]
+    values[0] = "x" * (4_950 - len(json.dumps(payload).encode("utf-8")))
+    server = FastMCP("discovery-contract-budget")
+
+    @server.tool(output_schema=None)
+    def get_dashboard_info() -> dict[str, Any]:
+        """Return one exact value that cannot be shortened to make it fit."""
+        return payload
+
+    for middleware in build_middleware_list(result_contract_enabled=True):
+        server.add_middleware(middleware)
+    server.add_middleware(ResponseSizeGuardMiddleware(max_bytes=5_000))
+    if search:
+        from superset.mcp_service.server import _apply_tool_search_transform
+
+        _apply_tool_search_transform(server, {"strategy": "regex"})
+    result, returned = await _call(server, "get_dashboard_info", search)
+    assert not result.is_error
+    assert len(result.content[0].text.encode("utf-8")) <= 5_000
+    assert returned is not None
+    choices = returned["native_filters"][0]["available_values"]
+    assert choices["values"] == []
+    assert choices["status"] == "truncated"
+    assert choices["reason"] == "response_limit"
+    assert values[0]  # The tool's original exact value was not mutated.
+
+
+@pytest.mark.parametrize("enabled,excluded", [(False, False), (True, True)])
+async def test_contract_size_budget_preserves_disabled_and_excluded_tools(
+    enabled: bool, excluded: bool
+) -> None:
+    """Decoration must not introduce a size guard where one is disabled."""
+    from superset.mcp_service.utils.response_size_utils import (
+        response_size_payload_transform,
+    )
+
+    payload = {"data": [{"value": "x" * 4_900}], "row_count": 1}
+    server = FastMCP("optional-contract-budget")
+
+    @server.tool(output_schema=None)
+    def query_dataset() -> dict[str, Any]:
+        """Return near-limit data without trimming in either opt-out mode."""
+        return payload
+
+    for middleware in build_middleware_list(result_contract_enabled=enabled):
+        server.add_middleware(middleware)
+    server.add_middleware(
+        ResponseSizeGuardMiddleware(
+            max_bytes=5_000, excluded_tools=["query_dataset"] if excluded else []
+        )
+    )
+    result, returned = await _call(server, "query_dataset")
+    assert not result.is_error
+    assert returned is not None
+    assert returned["data"] == payload["data"]
+    assert ("result_status" in returned) is enabled
+    assert "result_status" not in payload
+    assert response_size_payload_transform.get() is None
+
+
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+async def test_contract_still_classifies_fastmcp_wrapped_causes(search: bool) -> None:
+    """Only the framework's wrapper is transparent to the result contract."""
+    server = FastMCP("framework-error-contract")
+
+    @server.tool(output_schema=None)
+    def get_instance_info() -> dict[str, Any]:
+        """Raise an ordinary exception that FastMCP wraps before middleware."""
+        raise ValueError("invalid input")
+
+    for middleware in build_middleware_list(result_contract_enabled=True):
+        server.add_middleware(middleware)
+    if search:
+        from superset.mcp_service.server import _apply_tool_search_transform
+
+        _apply_tool_search_transform(server, {"strategy": "regex"})
+    result, _ = await _call(server, "get_instance_info", search)
+    assert result.is_error
+    assert result.meta[RESULT_STATUS_META_KEY]["error_code"] == "invalid_request"
+
+
+@pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
+async def test_size_guard_budgets_data_dependent_filter_evidence(search: bool) -> None:
+    """Filter names make envelope overhead variable, not a fixed reservation."""
+    from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
+
+    column = "filter_column_" * 100
+    payload: dict[str, Any] = {
+        "data": [{"value": ""}],
+        "row_count": 1,
+        "filter_status": [{"col": column, "status": "applied"}],
+    }
+    payload["data"][0]["value"] = "x" * (4_726 - get_response_size_bytes(payload))
+    assert get_response_size_bytes(payload) == 4_726
+    server = FastMCP("filter-evidence-budget")
+
+    @server.tool(output_schema=None)
+    def query_dataset() -> dict[str, Any]:
+        """Return a small payload with a large filter-evidence envelope."""
+        return payload
+
+    for middleware in build_middleware_list(result_contract_enabled=True):
+        server.add_middleware(middleware)
+    server.add_middleware(ResponseSizeGuardMiddleware(max_bytes=5_000))
+    if search:
+        from superset.mcp_service.server import _apply_tool_search_transform
+
+        _apply_tool_search_transform(server, {"strategy": "regex"})
+    result, returned = await _call(server, "query_dataset", search)
+    assert not result.is_error
+    assert len(result.content[0].text.encode("utf-8")) <= 5_000
+    assert returned is not None
+    assert returned["result_status"]["filters"]["applied"] == [column]
+    assert returned["result_status"]["status"] == "partial"
+    assert "result_status" not in payload

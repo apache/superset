@@ -34,6 +34,7 @@ from __future__ import annotations
 import logging
 import sys
 from collections.abc import Callable
+from contextvars import ContextVar
 from copy import deepcopy
 from typing import Any, NamedTuple, Union
 
@@ -61,6 +62,20 @@ UNMEASURABLE_RESPONSE_BYTES = sys.maxsize
 MAX_FILTER_VALUE_BYTES = 20 * 1024
 
 
+# The outer result contract is applied after the guard. Project it while sizing
+# every truncation candidate, without mutating tool results or cached payloads.
+# Context-local state also covers nested proxy calls and metadata worker threads.
+response_size_payload_transform: ContextVar[
+    Callable[[dict[str, Any]], dict[str, Any]] | None
+] = ContextVar("response_size_payload_transform", default=None)
+
+
+def _size_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Include any call-local output decoration in a payload's byte budget."""
+    transform = response_size_payload_transform.get()
+    return transform(payload) if transform is not None else payload
+
+
 def get_response_size_bytes(response: ToolResponse) -> int:
     """
     Get the size of a response in bytes.
@@ -78,8 +93,13 @@ def get_response_size_bytes(response: ToolResponse) -> int:
         from superset.utils import json
 
         if hasattr(response, "model_dump"):
-            response_str = json.dumps(response.model_dump())
-        elif isinstance(response, (dict, list)):
+            payload = response.model_dump()
+            response_str = json.dumps(
+                _size_payload(payload) if isinstance(payload, dict) else payload
+            )
+        elif isinstance(response, dict):
+            response_str = json.dumps(_size_payload(response))
+        elif isinstance(response, list):
             response_str = json.dumps(response)
         elif isinstance(response, bytes):
             return len(response)
@@ -1006,6 +1026,14 @@ def _discovery_json_size(value: Any) -> int:
     """Measure discovery's JSON bytes using the Unicode-preserving transport."""
     from superset.utils import json
 
+    # Option values and per-filter metadata are sized separately for linear-time
+    # trimming. Only the whole discovery envelope receives output decoration.
+    if (
+        isinstance(value, dict)
+        and "native_filters" in value
+        and "filter_value_discovery" in value
+    ):
+        value = _size_payload(value)
     return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
 
 

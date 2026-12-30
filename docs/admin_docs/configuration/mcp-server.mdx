@@ -1744,6 +1744,13 @@ carries one envelope, `result_status`, also in the result `_meta` key
 }
 ```
 
+The response-size guard includes `result_status` when measuring JSON payloads
+and truncation candidates, before the envelope is attached. This uses the
+existing payload byte budget, not the size of the whole MCP transport message
+(which also contains `_meta` and, when enabled, `structuredContent`). Excluded
+tools and the minimal-confirmation exception for completed writes retain their
+existing size-guard behavior.
+
 `completeness` and `filters` are present for data tools only. The three filter
 lists are present only when the tool reports filter outcomes (including ignored
 `extra_form_data` keys); otherwise `filters` has just a `status`, plus a
