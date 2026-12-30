@@ -7684,7 +7684,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     )
                 ):
                     return
-                raise SupersetSecurityException(self.get_chart_access_error_object(chart))
+                raise SupersetSecurityException(
+                    self.get_chart_access_error_object(chart)
+                )
 
             if self.is_admin() or self.is_editor(chart):
                 return
