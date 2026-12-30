@@ -675,7 +675,7 @@ def map_table_config(config: TableChartConfig) -> dict[str, Any]:
     add_color_scheme(form_data, config.color_scheme)
     if config.column_config is not None:
         form_data["column_config"] = {
-            label: column.model_dump(by_alias=True, exclude_unset=True)
+            label: column.to_form_data()
             for label, column in config.column_config.items()
         }
 

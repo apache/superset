@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 18:53-0800\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1791,9 +1791,6 @@ msgid "Add new formatter"
 msgstr ""
 
 msgid "Add numbered column"
-msgstr ""
-
-msgid "Add or edit display controls"
 msgstr ""
 
 msgid "Add or edit filters and controls"
@@ -6825,6 +6822,9 @@ msgstr ""
 msgid "Drag to reorder"
 msgstr ""
 
+msgid "Draw a dashed line at the average of all bars not hidden from the legend. Stacked bars count as their total. Not available with a forecast."
+msgstr ""
+
 msgid "Draw a marker on data points. Only applicable for line types."
 msgstr ""
 
@@ -7195,6 +7195,9 @@ msgstr ""
 
 #, python-format
 msgid "Either the username \"%(username)s\" or the password is incorrect."
+msgstr ""
+
+msgid "Either the username or the password is incorrect."
 msgstr ""
 
 msgid "Either the username or the password is wrong."
@@ -9563,6 +9566,10 @@ msgstr ""
 msgid "Invalid time range for %(column)s: %(message)s"
 msgstr ""
 
+#, python-format
+msgid "Invalid whisker_type: %(whisker_type)s. Valid values are: %(valid_values)s"
+msgstr ""
+
 msgid "Inverse"
 msgstr ""
 
@@ -10244,6 +10251,9 @@ msgstr ""
 
 #, python-format
 msgid "Loading %s"
+msgstr ""
+
+msgid "Loading charts…"
 msgstr ""
 
 msgid "Loading dependent semantic views"
@@ -11423,6 +11433,9 @@ msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr ""
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "No partition column is set."
@@ -15317,6 +15330,9 @@ msgstr ""
 msgid "Show all columns"
 msgstr ""
 
+msgid "Show average line"
+msgstr ""
+
 msgid "Show axis labels"
 msgstr ""
 
@@ -16629,6 +16645,10 @@ msgstr ""
 msgid "The canvas could not be created."
 msgstr ""
 
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
 msgid "The canvas is ready. Everything on the dashboard was carried over."
 msgstr ""
 
@@ -16639,10 +16659,6 @@ msgid "The canvas was replaced since this draft started, so all your changes wer
 msgstr ""
 
 msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
-msgstr ""
-
-#, python-format
-msgid "The canvas could not be renamed: %s"
 msgstr ""
 
 #, python-format
@@ -18753,6 +18769,9 @@ msgstr ""
 msgid "Time comparison is not yet supported on semantic views. Remove the time shift and try again."
 msgstr ""
 
+msgid "Time comparison query failed"
+msgstr ""
+
 msgid ""
 "Time delta in natural language\n"
 "                  (example:  24 hours, 7 days, 56 weeks, 365 days)"
@@ -19063,6 +19082,9 @@ msgstr ""
 
 #, python-format
 msgid "Total: %s"
+msgstr ""
+
+msgid "Totals query failed"
 msgstr ""
 
 msgid "Track job"
@@ -22041,7 +22063,7 @@ msgstr ""
 msgid "pending"
 msgstr ""
 
-msgid "percentiles must be a list or tuple with two numeric values, of which the first is lower than the second value"
+msgid "percentiles must be a list or tuple with two numeric values between 0 and 100, of which the first is lower than the second value"
 msgstr ""
 
 msgid "permalink state not found"
@@ -22400,10 +22422,6 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
-msgstr ""
-
-#: superset/common/query_actions.py
-msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "⌘ + click"
