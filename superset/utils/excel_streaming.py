@@ -189,7 +189,10 @@ def _sanitize_cell(value: Any) -> Any:
         # non-finite values stay blank, as they are for floats.
         if not value.is_finite():
             return ""
-        return _large_number_as_text(value)
+        # This writer stores negative Decimal text as-is, without the
+        # formula-quoting apostrophe the chart export adds, so it does
+        # not reserve a character of the cell limit for one.
+        return _large_number_as_text(value, reserve_quote=False)
     if isinstance(value, numbers.Integral):
         number = int(value)
         return str(number) if abs(number) > _MAX_EXCEL_INT else number
