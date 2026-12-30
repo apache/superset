@@ -20,8 +20,10 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import requests
 from fastmcp.tools import ToolResult
@@ -40,8 +42,13 @@ from superset.commands.canvas.exceptions import (
     CanvasNotFoundError,
 )
 from superset.daos.canvas import CanvasDAO
+from superset.mcp_service.canvas.preview_layers import checks_of, Layer, outline_of
 from superset.mcp_service.canvas.schemas import PreviewWidgetResponse
-from superset.mcp_service.canvas.tool.canvas_draft_common import draft_url, NOT_FOUND
+from superset.mcp_service.canvas.tool.canvas_draft_common import (
+    canvas_mismatch,
+    draft_refusal,
+    draft_url,
+)
 from superset.mcp_service.canvas.tool.canvas_ops_common import (
     absolute_url,
     can_view_query,
@@ -51,8 +58,9 @@ from superset.mcp_service.canvas.tool.canvas_ops_common import (
 )
 from superset.models.canvas import Canvas
 from superset.utils import json
+from superset.utils.urls import sanitize_url_for_logging
 from superset.widgets.controls import FUNCTION_ALTERNATIVES, javascript_functions
-from superset.widgets.data import run_binding, RuntimeFilter, source_of
+from superset.widgets.data import PlacementData, run_binding, RuntimeFilter, source_of
 from superset.widgets.field_metadata import FieldMetadata
 from superset.widgets.format_validation import format_warnings
 from superset.widgets.validation import current_props
@@ -64,12 +72,57 @@ RENDER_TIMEOUT_SECONDS = 15
 MAX_RENDER_WARNINGS = 10
 MAX_RENDER_WARNING_LENGTH = 500
 RENDERER_FAILURE_MESSAGE = (
-    "No image: the renderer could not verify the chart. The chart was not checked "
+    "The renderer could not check the widget, so it was not checked visually; "
+    "don't report it as verified."
+)
+SAVED_CHART_MESSAGE = (
+    "A saved chart's rows come from the chart's own query, which this preview "
+    "doesn't run, so it was not checked visually; don't report it as verified. "
+    "Preview the chart itself by its chartId."
+)
+# How a renderer says it doesn't draw a widget type.
+UNSUPPORTED_STATUSES = frozenset({404, 501})
+UNSUPPORTED_MESSAGE = (
+    "The renderer doesn't draw {widget_type} widgets, so this one was not checked "
     "visually; don't report it as verified."
 )
+NO_RENDERER_MESSAGE = (
+    "No outline: this server has no widget renderer, so the widget was not seen. "
+    "The answer comes from its query and props."
+)
+# What a caller that names no layers asks for, and all a renderer that
+# doesn't read ``layers`` draws.
+LEGACY_LAYERS: tuple[Layer, ...] = ("image",)
 # The canvas page's content width and grid, for sizing a placement in pixels.
 PAGE_WIDTH = 1360
 GAP = 16
+
+
+class UnsupportedWidgetTypeError(Exception):
+    """The renderer doesn't draw this widget type."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(status)
+        self.status = status
+
+
+def _loggable_url(url: str) -> str:
+    """``url`` without credentials, query string or fragment."""
+    try:
+        return sanitize_url_for_logging(url)
+    except ValueError:
+        return "(unparsable URL)"
+
+
+def _render_url(url: str, widget_type: str) -> str:
+    """``<url>/render/<widget type>``, keeping the URL's query string."""
+    parts = urlsplit(url)
+    path = f"{parts.path.rstrip('/')}/render/{quote(widget_type, safe='')}"
+    return urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
+
+
+def _is_pixels(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _pixel_size(definition: dict[str, Any], placement_id: str) -> tuple[int, int]:
@@ -93,28 +146,39 @@ def _render(
     definition: dict[str, Any],
     size: tuple[int, int],
     dark: bool,
-    fields: dict[str, FieldMetadata],
-    coltypes: dict[str, int],
+    *,
+    widget_type: str,
+    layers: Sequence[Layer] = LEGACY_LAYERS,
+    fields: dict[str, FieldMetadata] | None = None,
+    coltypes: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     theme = current_app.config["THEME_DARK"] if dark else None
     theme = theme or current_app.config["THEME_DEFAULT"]
     colors = definition.get("settings", {}).get("colors", {})
+    body = {
+        "props": props,
+        "rows": rows,
+        "fields": fields or {},
+        "coltypes": coltypes or {},
+        "theme": theme,
+        "scheme": colors.get("scheme"),
+        "labelColors": colors.get("labelColors", {}),
+        "width": size[0],
+        "height": size[1],
+        "widgetType": widget_type,
+        "layers": list(layers),
+    }
     response = requests.post(
-        f"{url.rstrip('/')}/render/echarts",
-        json={
-            "props": props,
-            "rows": rows,
-            "fields": fields,
-            "coltypes": coltypes,
-            "theme": theme,
-            "scheme": colors.get("scheme"),
-            "labelColors": colors.get("labelColors", {}),
-            "width": size[0],
-            "height": size[1],
-        },
+        _render_url(url, widget_type),
+        # As the canvas page gets the rows: dates as epoch milliseconds.
+        data=json.dumps(body, default=json.json_int_dttm_ser, ignore_nan=True),
+        headers={"Content-Type": "application/json"},
         timeout=RENDER_TIMEOUT_SECONDS,
     )
-    response.raise_for_status()
+    if response.status_code in UNSUPPORTED_STATUSES:
+        raise UnsupportedWidgetTypeError(response.status_code)
+    if not 200 <= response.status_code < 300:
+        raise requests.HTTPError(response=response)
     return response.json()
 
 
@@ -122,13 +186,13 @@ def _with_rows(
     result: dict[str, Any],
     props: dict[str, Any],
     runtime_filters: list[RuntimeFilter] | None = None,
-) -> list[dict[str, Any]]:
+) -> PlacementData:
     """Run the widget's query, if it has one, and record what came back."""
     binding = props.get("dataBinding")
     if not isinstance(binding, dict) or source_of(binding) is None:
         if keeps_own_data(result.get("widget_type")):
             result.setdefault("warnings", []).append(UNREAD_REASON)
-        return []
+        return PlacementData([], None, None)
     data = run_binding(binding, runtime_filters)
     rows = data.rows
     result["fields"] = data.fields
@@ -141,7 +205,7 @@ def _with_rows(
         result["query_language"] = data.language
     if not rows:
         result.setdefault("warnings", []).append("The widget's query returned no rows")
-    return rows
+    return data
 
 
 def _with_render(
@@ -152,8 +216,14 @@ def _with_render(
     definition: dict[str, Any],
     size: tuple[int, int],
     dark: bool,
+    *,
+    widget_type: str,
+    layers: Sequence[Layer] = LEGACY_LAYERS,
+    fields: dict[str, FieldMetadata] | None = None,
+    coltypes: dict[str, int] | None = None,
 ) -> str | None:
-    """Render the widget, record the option and warnings, return the PNG."""
+    """Render the widget, record what the renderer read and warned, return the
+    PNG when the image was asked for."""
     warnings = result.setdefault("warnings", [])
     try:
         rendered = _render(
@@ -163,11 +233,29 @@ def _with_render(
             definition,
             size,
             dark,
-            fields=result.get("fields", {}),
-            coltypes=result.get("coltypes", {}),
+            widget_type=widget_type,
+            layers=layers,
+            fields=fields,
+            coltypes=coltypes,
         )
-    except (requests.RequestException, ValueError) as ex:
-        # Renderer URLs, response bodies and exception strings are not public.
+    except UnsupportedWidgetTypeError as ex:
+        # A wrong base URL also answers 404, for every type, and the caller's
+        # warning can't tell it apart from a type the renderer doesn't draw.
+        logger.warning(
+            "Canvas widget renderer %s answered %s for widget type %r, so the "
+            "widget was not drawn. If every widget type gets a 404, check "
+            "CANVAS_WIDGET_RENDERER_URL.",
+            _loggable_url(url),
+            ex.status,
+            widget_type,
+        )
+        result["rendered"] = False
+        warnings.append(UNSUPPORTED_MESSAGE.format(widget_type=widget_type))
+        return None
+    except (requests.RequestException, ValueError, TypeError, RecursionError) as ex:
+        # TypeError: rows the JSON encoder can't write. RecursionError: an
+        # answer nested too deep to decode. Renderer URLs, response bodies and
+        # exception strings are not public.
         logger.warning("Canvas widget renderer failed (%s)", type(ex).__name__)
         result["rendered"] = False
         warnings.append(RENDERER_FAILURE_MESSAGE)
@@ -205,11 +293,50 @@ def _with_render(
                 if isinstance(warning, str) and warning
             ][:MAX_RENDER_WARNINGS]
         )
+    return _with_layers(result, rendered, layers)
+
+
+def _with_layers(
+    result: dict[str, Any], rendered: dict[str, Any], layers: Sequence[Layer]
+) -> str | None:
+    """Record what the renderer read of the widget; return the PNG when the
+    image was asked for. An image nobody asked for is dropped."""
+    if "outline" in layers and (outline := outline_of(rendered.get("outline"))):
+        result["outline"] = outline
+    if (checks := checks_of(rendered.get("checks"))) is not None:
+        result["checks"] = checks
     image = rendered.get("png")
-    if image:
+    if isinstance(image, str) and image and "image" in layers:
         width, height = rendered.get("width"), rendered.get("height")
-        result["image"] = f"attached, {width}x{height} PNG"
-    return image
+        size = f"{width}x{height} " if _is_pixels(width) and _is_pixels(height) else ""
+        result["image"] = f"attached, {size}PNG"
+        return image
+    if not {"outline", "checks", "option"} & result.keys():
+        # An answer with nothing the caller can check the widget by.
+        logger.warning("Canvas widget renderer answered with no layer asked for")
+        result["rendered"] = False
+        # First, so the cap on warnings can't drop it after the renderer's.
+        result["warnings"].insert(0, RENDERER_FAILURE_MESSAGE)
+    return None
+
+
+def _not_drawn(result: dict[str, Any], renderer: bool, outline: bool) -> None:
+    """Say why the widget wasn't sent to the renderer."""
+    if renderer and result.get("widget_type") == "chart":
+        # Sent without its rows, it would be drawn empty and pass as checked.
+        result["rendered"] = False
+        result.setdefault("warnings", []).insert(0, SAVED_CHART_MESSAGE)
+    elif outline:
+        result.setdefault("warnings", []).append(NO_RENDERER_MESSAGE)
+
+
+def _layers(outline: bool, image: bool) -> list[Layer]:
+    """What to ask a renderer for: checks always, being text."""
+    asked: list[Layer] = ["outline"] if outline else []
+    asked.append("checks")
+    if image:
+        asked.append("image")
+    return asked
 
 
 def _draws_series(props: dict[str, Any]) -> bool:
@@ -257,13 +384,14 @@ def _definition(
     if draft_token:
         try:
             draft = load_draft(draft_token)
-        except (CanvasDraftNotFoundError, CanvasNotFoundError, CanvasForbiddenError):
-            return {"error": NOT_FOUND, "error_type": "DraftUnavailable"}
-        # The draft's canvas and the one named have to agree, as the REST
-        # route insists: a token must not read another canvas. Compared on
-        # the draft's own canvas, so the lookup stays a single one.
-        if str(canvas_id) not in {str(draft.canvas.id), str(draft.canvas.uuid)}:
-            return {"error": NOT_FOUND, "error_type": "DraftUnavailable"}
+        except (
+            CanvasDraftNotFoundError,
+            CanvasNotFoundError,
+            CanvasForbiddenError,
+        ) as ex:
+            return draft_refusal(ex)
+        if mismatch := canvas_mismatch(draft, canvas_id):
+            return {"error": mismatch, "error_type": "ValidationError"}
         return _PreviewSource(draft.definition, draft.canvas, draft.resolver(), draft)
     canvas = CanvasDAO.find_by_id_or_uuid(str(canvas_id))
     if canvas is None:
@@ -284,6 +412,8 @@ def _preview_widget_unbounded(
     dark: bool,
     draft_token: str | None = None,
     runtime_filters: list[RuntimeFilter] | None = None,
+    include_outline: bool = False,
+    include_image: bool = True,
 ) -> tuple[dict[str, Any], str | None, list[str]]:
     """The preview, its image, and the widget's advisory format warnings."""
     source = _definition(canvas_id, draft_token)
@@ -343,7 +473,7 @@ def _preview_widget_unbounded(
             advisory,
         )
     try:
-        rows = _with_rows(result, props, runtime_filters)
+        data = _with_rows(result, props, runtime_filters)
     except Exception as ex:  # pylint: disable=broad-except
         result.update(query_error(ex))
         return result, None, advisory
@@ -353,10 +483,23 @@ def _preview_widget_unbounded(
             "axes. Add series to echartsOptions, or set chartType."
         )
     url = current_app.config.get("CANVAS_WIDGET_RENDERER_URL")
-    if widget_type != "echarts" or not url:
+    if not url or not widget_type or widget_type == "chart":
+        _not_drawn(result, bool(url), include_outline)
         return result, None, advisory
     size = _pixel_size(definition, placement_id)
-    image = _with_render(result, url, props, rows, definition, size, dark)
+    image = _with_render(
+        result,
+        url,
+        props,
+        data.rows,
+        definition,
+        size,
+        dark,
+        widget_type=widget_type,
+        layers=_layers(include_outline, include_image),
+        fields=data.fields,
+        coltypes=data.coltypes,
+    )
     return result, image, advisory
 
 
@@ -366,10 +509,18 @@ def _preview_widget_impl(
     dark: bool,
     draft_token: str | None = None,
     runtime_filters: list[RuntimeFilter] | None = None,
+    include_outline: bool = False,
+    include_image: bool = True,
 ) -> tuple[dict[str, Any], str | None]:
     """Bound the combined query, renderer and format warning payload."""
     result, image, advisory = _preview_widget_unbounded(
-        canvas_id, placement_id, dark, draft_token, runtime_filters
+        canvas_id,
+        placement_id,
+        dark,
+        draft_token,
+        runtime_filters,
+        include_outline=include_outline,
+        include_image=include_image,
     )
     # The format warnings are advisory, so they come last: what the query and
     # the renderer report (no rows, no series, a chart that was not verified)
@@ -398,18 +549,24 @@ def preview_widget(
     dark: bool = False,
     draft_token: str | None = None,
     filters: list[RuntimeFilter] | None = None,
+    include_outline: bool = False,
+    include_image: bool = True,
 ) -> PreviewWidgetResponse:
     """Check a widget the way a viewer will see it, after adding or changing it.
 
     Runs the placement's query as you and returns the row count and sample
-    rows. For ``echarts`` widgets, when the deployment has a renderer, also
-    returns the option as rendered, warnings (unbound fields, empty data,
-    tooltips or labels that would print raw objects) and a PNG at the
-    placement's size; ``dark`` renders it with the dark theme. Fix what it
-    reports with ``apply_canvas_draft_ops`` and preview again. ECharts and
-    bound Markdown widgets also get advisory warnings for a literal dollar
-    before a currency format, which add/set_props don't return. With
-    ``draft_token``, previews the placement as it is in that draft.
+    rows. When the deployment has a widget renderer, it also draws the widget:
+    a PNG at the placement's size (skip it with ``include_image=False``),
+    ``checks`` of what it shows and, with ``include_outline``, the widget as
+    text. A ``chart`` widget, which places a saved chart, isn't drawn: its rows
+    come from the chart, so preview the chart itself. For ``echarts`` widgets
+    it also returns the option as rendered and warnings (unbound fields,
+    empty data, raw objects in tooltips or labels).
+    ``dark`` renders with the dark theme. Fix what it reports with
+    ``apply_canvas_draft_ops`` and preview again. ECharts and bound Markdown
+    widgets also get advisory warnings for a literal dollar before a currency
+    format, which add/set_props don't return. With ``draft_token``, previews
+    the placement as it is in that draft.
 
     Also returns ``query``, the query that ran, when the user can view
     queries: use it when asked what a chart computes. ``filters`` narrows the
@@ -419,7 +576,13 @@ def preview_widget(
     for a semantic view); filters on other sources don't apply.
     """
     result, image = _preview_widget_impl(
-        canvas_id, placement_id, dark, draft_token, filters
+        canvas_id,
+        placement_id,
+        dark,
+        draft_token,
+        filters,
+        include_outline=include_outline,
+        include_image=include_image,
     )
     response = PreviewWidgetResponse.model_validate(result)
     if image is None:

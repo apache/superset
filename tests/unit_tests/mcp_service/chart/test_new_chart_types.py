@@ -49,6 +49,7 @@ from superset.mcp_service.chart.schemas import (
     TreemapChartConfig,
 )
 from superset.mcp_service.chart.validation.schema_validator import SchemaValidator
+from superset.utils.currency import has_auto_currency_in_column_config
 
 # ============================================================
 # Pie Chart Schema Tests
@@ -1285,6 +1286,59 @@ class TestTableFormattingOptions:
             "order_date": {"columnWidth": 120, "d3TimeFormat": "%Y-%m-%d"},
             "Revenue": {"d3NumberFormat": "$,.2f"},
         }
+
+    @pytest.mark.parametrize(
+        ("currency_format", "expected"),
+        [
+            ({"symbol": "AUTO"}, {"symbol": "AUTO", "symbolPosition": "prefix"}),
+            (
+                {"symbol": "EUR", "symbolPosition": "suffix"},
+                {"symbol": "EUR", "symbolPosition": "suffix"},
+            ),
+            (
+                {"symbol": "EUR", "symbol_position": "suffix"},
+                {"symbol": "EUR", "symbolPosition": "suffix"},
+            ),
+            (None, None),
+        ],
+    )
+    @pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+    def test_column_config_currency_format(
+        self,
+        viz_type: str,
+        currency_format: dict[str, str] | None,
+        expected: dict[str, str] | None,
+    ) -> None:
+        config = TableChartConfig.model_validate(
+            {
+                "chart_type": "table",
+                "viz_type": viz_type,
+                "columns": [{"name": "revenue", "aggregate": "SUM", "label": "Total"}],
+                "column_config": {
+                    "Total": {
+                        "d3NumberFormat": ",.2f",
+                        "currencyFormat": currency_format,
+                    }
+                },
+            }
+        )
+
+        result = map_table_config(config)
+
+        assert result["column_config"] == {
+            "Total": {"d3NumberFormat": ",.2f", "currencyFormat": expected}
+        }
+
+    def test_column_config_auto_currency_is_detected_by_the_query(self) -> None:
+        config = TableChartConfig.model_validate(
+            {
+                "chart_type": "table",
+                "columns": [{"name": "revenue"}],
+                "column_config": {"revenue": {"currencyFormat": {"symbol": "AUTO"}}},
+            }
+        )
+
+        assert has_auto_currency_in_column_config(map_table_config(config))
 
     def test_column_config_rejects_unknown_setting(self) -> None:
         with pytest.raises(ValidationError, match="Unknown field 'width'"):

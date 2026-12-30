@@ -135,7 +135,8 @@ export const getParsedExploreURLParams = (
     Object.entries({
       ...getParsedExploreURLSearchParams(location.search),
       ...getParsedExploreURLPathParams(location.pathname),
-    })
-      .map(entry => entry.join('='))
-      .join('&'),
+    }).map(([key, value]): [string, string] => [
+      key,
+      value == null ? '' : String(value),
+    ]),
   );

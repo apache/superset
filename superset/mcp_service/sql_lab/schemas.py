@@ -227,6 +227,16 @@ class ExecuteSqlResponse(BaseModel):
             "statement's data is null to avoid duplicating the top-level result."
         ),
     )
+    rewritten_sql: str | None = Field(
+        None,
+        description=(
+            "Rendered ROUND retry SQL before RLS/limits. Saving freezes template "
+            "values; apply the cast to the original template to keep it dynamic."
+        ),
+    )
+    sql_rewrite_warning: str | None = Field(
+        None, description="Explanation when a failed query was retried with a cast"
+    )
     template_warning: str | None = Field(
         None,
         description=(
