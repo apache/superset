@@ -259,6 +259,40 @@ def test_init_fastmcp_server_with_custom_app_name():
             assert "Apache Superset" not in mock_mcp._mcp_server.instructions
 
 
+@pytest.mark.parametrize(
+    ("configured", "argument", "expected"),
+    [
+        ("From config", None, "From config"),
+        ("From config", "From argument", "From argument"),
+        ("", None, ""),
+    ],
+)
+def test_init_fastmcp_server_uses_configured_instructions(
+    configured: str, argument: str | None, expected: str
+) -> None:
+    """MCP_INSTRUCTIONS replaces the built-in text unless a caller passes its own."""
+    mock_flask_app = MagicMock()
+    mock_flask_app.config = {"MCP_INSTRUCTIONS": configured}
+
+    with patch.dict(
+        "sys.modules",
+        {"superset.mcp_service.flask_singleton": MagicMock(app=mock_flask_app)},
+    ):
+        with patch("superset.mcp_service.app.mcp") as mock_mcp:
+            init_fastmcp_server(instructions=argument)
+
+            assert mock_mcp._mcp_server.instructions == expected
+
+
+def test_get_mcp_config_instructions_default_and_override() -> None:
+    """MCP_INSTRUCTIONS is unset by default and can be set by the operator."""
+    from superset.mcp_service.mcp_config import get_mcp_config
+
+    assert get_mcp_config()["MCP_INSTRUCTIONS"] is None
+    config = get_mcp_config({"MCP_INSTRUCTIONS": "Custom"})
+    assert config["MCP_INSTRUCTIONS"] == "Custom"
+
+
 def test_init_fastmcp_server_derives_server_name_from_app_name():
     """Test that server name is derived from APP_NAME."""
     custom_app_name = "DataViz Platform"

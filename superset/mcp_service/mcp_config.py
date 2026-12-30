@@ -71,6 +71,11 @@ WEBDRIVER_BASEURL_USER_FRIENDLY = WEBDRIVER_BASEURL
 # user's Superset administrator and the Apache Superset issue tracker.
 MCP_BUG_REPORT_CONTACT: str | None = None
 
+# Instructions the MCP server sends to clients when they connect. When None, the
+# built-in instructions are used. A custom text replaces them completely, so it
+# must not mention tools removed with MCP_DISABLED_TOOLS.
+MCP_INSTRUCTIONS: str | None = None
+
 # Optional dataset routing mode, narrowing MCP tools to a set of registered
 # dataset UUIDs (see SCOPED_TOOLS in dataset_scope.py). None preserves the
 # complete MCP tool surface. This only narrows access and is not a substitute
@@ -1070,6 +1075,7 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
         "MCP_STATELESS_HTTP": MCP_STATELESS_HTTP,
         "MCP_RBAC_ENABLED": MCP_RBAC_ENABLED,
         "MCP_DISABLED_TOOLS": set(MCP_DISABLED_TOOLS),
+        "MCP_INSTRUCTIONS": MCP_INSTRUCTIONS,
         "MCP_PNG_PREVIEW_ENABLED": MCP_PNG_PREVIEW_ENABLED,
         "MCP_PNG_PREVIEW_TIMEOUT_SECONDS": MCP_PNG_PREVIEW_TIMEOUT_SECONDS,
         "MCP_PNG_PREVIEW_MAX_CONCURRENT": MCP_PNG_PREVIEW_MAX_CONCURRENT,
