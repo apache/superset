@@ -22,12 +22,14 @@ from typing import Any
 NO_ROWS_ERROR_TYPES = frozenset({"NoData", "NoDataError"})
 
 
+def is_no_rows_error(error_type: Any) -> bool:
+    """Recognize no-row error types without requiring custom values to be hashable."""
+    return isinstance(error_type, str) and error_type in NO_ROWS_ERROR_TYPES
+
+
 def is_failed_payload(payload: Any) -> bool:
     """Recognize a returned failure without treating no rows or warnings as errors."""
-    if (
-        not isinstance(payload, dict)
-        or payload.get("error_type") in NO_ROWS_ERROR_TYPES
-    ):
+    if not isinstance(payload, dict) or is_no_rows_error(payload.get("error_type")):
         return False
     return (
         bool(payload.get("error_type"))
@@ -55,7 +57,10 @@ def no_usable_results(results: Any) -> bool:
             is_failed_payload(result)
             or (
                 isinstance(result, dict)
-                and result.get("error_type") in NO_ROWS_ERROR_TYPES
+                and (
+                    is_no_rows_error(result.get("error_type"))
+                    or result.get("row_count") == 0
+                )
             )
             for result in results
         )

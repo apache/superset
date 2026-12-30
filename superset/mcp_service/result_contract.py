@@ -80,7 +80,7 @@ from fastmcp.tools import ToolResult
 from superset.mcp_service.result_status import (
     all_results_failed,
     is_failed_payload,
-    NO_ROWS_ERROR_TYPES,
+    is_no_rows_error,
 )
 from superset.mcp_service.utils.response_size_utils import (
     response_size_payload_transform,
@@ -588,7 +588,11 @@ def _filters(arguments: dict[str, Any], payload: dict[str, Any]) -> dict[str, An
         grouped["rejected"] = sorted(set(grouped["rejected"]) | ignored)
         verified = not grouped["rejected"] and not grouped["unresolved"]
         return {"status": "verified" if verified else "unverified", **grouped}
-    if not _requested_filters(arguments):
+    # Dashboard scope can supply filters absent from the caller's arguments.
+    if not _requested_filters(arguments) and not any(
+        isinstance(chart, dict) and chart.get("filtered")
+        for chart in payload.get("charts") or []
+    ):
         return {"status": "none_requested"}
     # The response lists requested filters at most; that is not proof the
     # engine applied them.
@@ -701,7 +705,7 @@ def build_result_status(  # noqa: C901
     if payload is None:
         envelope["status"] = STATUS_SUCCESS
         return envelope
-    if payload.get("error_type") in NO_ROWS_ERROR_TYPES:
+    if is_no_rows_error(payload.get("error_type")):
         envelope["status"] = STATUS_EMPTY
         if tool_name in DATA_TOOLS:
             envelope["completeness"] = _completeness(arguments, payload)
@@ -719,7 +723,7 @@ def build_result_status(  # noqa: C901
         ]
         errored = [bool(chart.get("error")) for chart in charts]
         no_rows = [
-            error and chart.get("error_type") in NO_ROWS_ERROR_TYPES
+            error and is_no_rows_error(chart.get("error_type"))
             for chart, error in zip(charts, errored, strict=False)
         ]
         chart_failures = [is_failed_payload(chart) for chart in charts]

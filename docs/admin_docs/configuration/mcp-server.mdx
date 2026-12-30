@@ -1757,6 +1757,10 @@ carries one envelope, `result_status`, also in the result `_meta` key
 }
 ```
 
+Filters supplied by an active dashboard scope also require engine evidence.
+A chart's `filtered: true` flag without that evidence yields `unverified`,
+not `none_requested`, even when the caller supplied no filter arguments.
+
 The response-size guard includes `result_status` when measuring JSON payloads
 and truncation candidates, before the envelope is attached. This uses the
 existing payload byte budget, not the size of the whole MCP transport message
@@ -1911,8 +1915,8 @@ Every tool with a side effect (create/update/delete/execute) is always excluded 
 
 Returned failures bypass response caching independently of
 `MCP_RESULT_CONTRACT_ENABLED`. Dashboard and Canvas results also bypass caching
-when at least one child failed and every other child reports `NoData` or
-`NoDataError`, allowing the next call to retry. An all-empty result can be cached;
+when at least one child failed and every other child reports `NoData`,
+`NoDataError`, or `row_count: 0`, allowing the next call to retry. An all-empty result can be cached;
 a failed-plus-empty result remains `partial` in the enabled result contract.
 
 ---

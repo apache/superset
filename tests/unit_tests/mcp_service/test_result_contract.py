@@ -1237,3 +1237,28 @@ async def test_size_guard_budgets_data_dependent_filter_evidence(search: bool) -
     assert returned["result_status"]["filters"]["applied"] == [column]
     assert returned["result_status"]["status"] == "partial"
     assert "result_status" not in payload
+
+
+@pytest.mark.parametrize("arguments", [{}, {"request": {}}])
+@pytest.mark.parametrize("filtered", [True, False])
+def test_dashboard_scope_filters_require_evidence(
+    arguments: dict[str, Any], filtered: bool
+) -> None:
+    """Implicit dashboard filters need evidence just like explicit filters."""
+    envelope = _status(
+        {
+            "charts": [
+                {"filtered": False, "row_count": 1, "truncated": False},
+                {"filtered": filtered, "row_count": 1, "truncated": False},
+            ],
+            "charts_truncated": False,
+        },
+        "get_dashboard_data",
+        arguments,
+    )
+    assert envelope["filters"]["status"] == (
+        "unverified" if filtered else "none_requested"
+    )
+    assert client_action(envelope, strict=True)[0] == (
+        "block" if filtered else "continue"
+    )

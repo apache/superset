@@ -942,9 +942,16 @@ def test_structured_results_do_not_parse_text(wrapped: bool, failed: bool) -> No
 @pytest.mark.parametrize("structured", [False, True])
 @pytest.mark.parametrize("search", [False, True], ids=["direct", "call-tool"])
 @pytest.mark.parametrize("key", ["charts", "widgets"])
-@pytest.mark.parametrize("no_rows_type", ["NoData", "NoDataError"])
+@pytest.mark.parametrize(
+    "empty_result",
+    [
+        {"error": "No rows", "error_type": "NoData"},
+        {"error": "No rows", "error_type": "NoDataError"},
+        {"data": [], "row_count": 0},
+    ],
+)
 async def test_failed_and_empty_children_retry_then_cache(
-    structured: bool, search: bool, key: str, no_rows_type: str
+    structured: bool, search: bool, key: str, empty_result: dict[str, Any]
 ) -> None:
     """Retry failed-plus-empty results, then reuse the recovered answer."""
     import mcp.types as mt
@@ -982,7 +989,7 @@ async def test_failed_and_empty_children_retry_then_cache(
         calls += 1
         payload: dict[str, Any] = {
             key: [
-                {"error": "No rows", "error_type": no_rows_type},
+                empty_result,
                 (
                     {"error": "warehouse timeout", "error_type": "ExecutionError"}
                     if calls == 1
@@ -1044,3 +1051,61 @@ def test_no_usable_results_requires_failure_and_only_empty_siblings(
     from superset.mcp_service.result_status import no_usable_results
 
     assert no_usable_results(results) is expected
+
+
+@pytest.mark.parametrize("error_type", [{}, [], {"kind": "failure"}, ["failure"]])
+@pytest.mark.parametrize("key", [None, "charts", "widgets"])
+def test_unhashable_error_types_do_not_break_classification(
+    error_type: Any, key: str | None
+) -> None:
+    """Custom error types must not crash caching or contract classification."""
+    from fastmcp.tools import ToolResult
+
+    from superset.mcp_service.caching import is_failed_tool_result
+    from superset.mcp_service.result_contract import build_result_status
+
+    child = {"error_type": error_type, "error": "query failed"}
+    payload = {key: [child, {"row_count": 0}]} if key else child
+    result = ToolResult(structured_content=payload)
+    assert is_failed_tool_result(result)
+    tool = {"charts": "get_dashboard_data", "widgets": "get_canvas_data"}.get(
+        key or "", "custom_tool"
+    )
+    status = build_result_status(tool, {}, result, payload)
+    assert status["status"] == ("partial" if key else "failure")
+
+
+@pytest.mark.parametrize("error_type", [{}, []])
+def test_empty_custom_error_types_remain_cacheable(error_type: Any) -> None:
+    """Empty error containers without failure evidence are not failures."""
+    from fastmcp.tools import ToolResult
+
+    from superset.mcp_service.caching import is_failed_tool_result
+    from superset.mcp_service.result_contract import build_result_status
+
+    payload = {"error_type": error_type}
+    result = ToolResult(structured_content=payload)
+    assert not is_failed_tool_result(result)
+    assert (
+        build_result_status("custom_tool", {}, result, payload)["status"] == "success"
+    )
+
+
+@pytest.mark.parametrize(
+    ("children", "expected"),
+    [
+        ([{"row_count": 0}], False),
+        ([{"row_count": 0}, {"row_count": 0}], False),
+        ([{"error": "timeout"}, {"row_count": 0}], True),
+        ([{"error": "timeout"}, {"row_count": 1}], False),
+        ([{"error": "timeout"}, {}], False),
+        ([{"error": "timeout"}, {"error_type": [], "row_count": 0}], True),
+    ],
+)
+def test_zero_row_children_cache_semantics(
+    children: list[dict[str, Any]], expected: bool
+) -> None:
+    """Explicit zero-row siblings allow retries only when a child failed."""
+    from superset.mcp_service.result_status import no_usable_results
+
+    assert no_usable_results(children) is expected
