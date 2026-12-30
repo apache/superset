@@ -58,6 +58,9 @@ _METRIC_PREFIX: str = "user_inactivity"
 NOTICE_ACTION: str = "user_inactivity_notice"
 REMOVAL_ACTION: str = "user_inactivity_removal"
 
+# With no Action Log row for this long, actions are assumed not to be logged.
+_LOG_SILENCE: timedelta = timedelta(days=7)
+
 
 class UserRecord(TypedDict):
     id: int
@@ -230,17 +233,28 @@ def _load_users(
 
 
 def _action_log_covers(now: datetime, days: int) -> bool:
-    """Whether the Action Log goes back at least as far as the window.
+    """Whether the Action Log goes back over the window and is still written to.
 
     With a custom ``EVENT_LOGGER`` that does not write to the database, or with
     ``prune_logs`` keeping fewer days than the window, a user who works in a
-    long-lived session would look inactive.
+    long-lived session would look inactive. Old rows alone prove nothing: they
+    stay after ``EVENT_LOGGER`` is changed.
     """
     from superset import db
     from superset.models.core import Log
 
     cutoff = now - timedelta(days=days)
-    covered = db.session.query(Log.id).filter(Log.dttm < cutoff).first() is not None
+    covered = all(
+        db.session.query(Log.id).filter(*criteria).first() is not None
+        for criteria in (
+            (Log.dttm < cutoff,),
+            (
+                Log.dttm >= now - _LOG_SILENCE,
+                # This task writes its own rows whatever EVENT_LOGGER is.
+                Log.action.notin_([NOTICE_ACTION, REMOVAL_ACTION]),
+            ),
+        )
+    )
     db.session.commit()  # pylint: disable=consider-using-transaction
     return covered
 
@@ -297,6 +311,9 @@ def _notify(user_ids: Collection[int], now: datetime, options: dict[str, Any]) -
     )
     done = 0
     for user_id in user_ids:
+        # Taken before the check: use while the email is being sent is newer than
+        # the notice, so it starts a new window with a new warning.
+        noticed = naive_utcnow()
         user = _still(user_id, "notify", now, options)
         email = user.email if user is not None else None
         # Do not hold the row lock while talking to the mail server.
@@ -314,7 +331,7 @@ def _notify(user_ids: Collection[int], now: datetime, options: dict[str, Any]) -
                 type(ex).__name__,
             )
             continue
-        db.session.add(Log(action=NOTICE_ACTION, user_id=user_id))
+        db.session.add(Log(action=NOTICE_ACTION, user_id=user_id, dttm=noticed))
         db.session.commit()  # pylint: disable=consider-using-transaction
         done += 1
         logger.warning("user_inactivity: notified user id=%s", user_id)
@@ -409,9 +426,9 @@ def review_inactive_users() -> dict[str, Any]:
             now, options["days"]
         ):
             return _aborted(
-                "the Action Log does not go back USER_INACTIVITY_DAYS days, so "
-                "recent use cannot be ruled out; check EVENT_LOGGER and the "
-                "prune_logs retention"
+                "the Action Log does not go back USER_INACTIVITY_DAYS days or has "
+                "no recent rows, so recent use cannot be ruled out; check "
+                "EVENT_LOGGER and the prune_logs retention"
             )
         dry_run: bool = bool(config.get("USER_INACTIVITY_DRY_RUN", True))
         # Ids only: emails and names stay out of the logs.

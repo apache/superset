@@ -182,10 +182,9 @@ def users(session: Session) -> Iterator[dict[str, Any]]:
         for uid in (1, 2)
     ]
     people[1].groups = [group]
-    # The Action Log goes back further than the window.
-    session.add_all(
-        [gamma, alpha, public, admin, group, *people, Log(action="log", dttm=ago(390))]
-    )
+    session.add_all([gamma, alpha, public, admin, group, *people])
+    # The Action Log goes back further than the window and is still written to.
+    session.add_all([Log(action="log", dttm=ago(days)) for days in (390, 1)])
     session.commit()
 
     config = current_app.config
@@ -281,6 +280,55 @@ def test_failed_email_records_no_notice(users: dict[str, Any]) -> None:
     assert result["notified"] == 1
     assert _actions(users, 1) == []
     assert _actions(users, 2) == [NOTICE_ACTION]
+
+
+def test_use_while_the_email_is_sent_starts_a_new_window(
+    users: dict[str, Any],
+) -> None:
+    session, log = users["session"], users["log"]
+    used = NOW + timedelta(seconds=1)
+
+    def send(to: str, *args: Any, **kwargs: Any) -> None:
+        if to == "u1@example.com":
+            session.add(log(action="dashboard", user_id=1, dttm=used))
+            session.commit()
+
+    with patch("superset.utils.core.send_email_smtp", side_effect=send):
+        module.review_inactive_users()
+
+    later = used + timedelta(days=180)
+    records = [r for r in module._load_users(later, 180) if r["id"] == 1]
+    result = plan(records, now=later, **OPTIONS)
+    assert (result.notify, result.remove) == ([1], [])
+
+
+@pytest.mark.parametrize("missing", ["old", "recent"])
+def test_incomplete_action_log_aborts(users: dict[str, Any], missing: str) -> None:
+    """Old rows remain after EVENT_LOGGER stops writing to the database."""
+    session, log = users["session"], users["log"]
+    # Rows this task writes itself do not show that actions are logged.
+    _warn(users, 1)
+    dttm = ago(390 if missing == "old" else 1)
+    session.query(log).filter(log.action == "log", log.dttm == dttm).delete()
+    session.add(
+        users["model"](
+            id=3,
+            username="user3",
+            first_name="First",
+            last_name="Last",
+            email="u3@example.com",
+            active=True,
+            created_on=ago(400),
+        )
+    )
+    session.commit()
+
+    with patch("superset.utils.core.send_email_smtp") as send:
+        result = module.review_inactive_users()
+
+    send.assert_not_called()
+    assert result["aborted"] == 1
+    assert "Action Log" in result["reason"]
 
 
 def _warn(env: dict[str, Any], days_ago: int) -> None:

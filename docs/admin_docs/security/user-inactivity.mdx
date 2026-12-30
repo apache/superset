@@ -27,7 +27,7 @@ flowchart TD
     B --> C{"plan()"}
     C -->|used within the window| S1[skip]
     C -->|excluded role or no email| S2[report only]
-    C -->|over cap, or Action Log too short| X[abort, change nothing, log error]
+    C -->|over cap, or Action Log incomplete| X[abort, change nothing, log error]
     C -->|inactive, not warned yet| N{dry run?}
     C -->|warned, grace period over| R{dry run?}
     N -->|yes| L[log user ids]
@@ -47,7 +47,7 @@ A user is active if any of these is newer than `USER_INACTIVITY_DAYS`:
 | Any logged action | a row in the Action Log (`logs` table) |
 | Account creation | `created_on` on the user |
 
-A login alone is not enough: a session can stay open longer than the window, and an account that only uses an API key never logs in. That is why the Action Log is required. If it does not go back `USER_INACTIVITY_DAYS` days, the run aborts and changes nothing. This happens when:
+A login alone is not enough: a session can stay open longer than the window, and an account that only uses an API key never logs in. That is why the Action Log is required. If it does not go back `USER_INACTIVITY_DAYS` days, or has no rows from the last 7 days, the run aborts and changes nothing. This happens when:
 
 - `EVENT_LOGGER` is a custom logger that does not write to the `logs` table, or
 - `prune_logs` keeps fewer days than `USER_INACTIVITY_DAYS`. Keep a few days more than the window.
