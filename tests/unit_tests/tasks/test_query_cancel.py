@@ -2146,3 +2146,37 @@ def test_leaving_a_dashboard_still_cancels_its_running_query() -> None:
 
     assert cancel.call_count == 0
     assert "chart-query-cancel:1:client-1" not in cache.store
+
+
+def test_failed_offset_never_populates_outer_chart_cache(
+    mocker: MockerFixture, tmp_path: Any
+) -> None:
+    """An inner database failure must escape instead of caching a partial chart."""
+    from superset.exceptions import SupersetGenericDBErrorException
+
+    context, query = _time_comparison(str(tmp_path / "sales.db"))
+    context.force = True
+    mocker.patch(
+        "superset.common.query_context_processor.security_manager.get_rls_cache_key",
+        return_value=[],
+    )
+    cached = mocker.patch(
+        "superset.common.utils.query_cache_manager.set_and_log_cache",
+        return_value=True,
+    )
+    fetch_data = SqliteEngineSpec.fetch_data
+    fetches: list[int] = []
+
+    def fail_offset_fetch(cursor: Any, limit: int | None = None) -> list[Any]:
+        fetches.append(1)
+        if len(fetches) == 2:
+            raise sqlite3.OperationalError("comparison connection failed")
+        return fetch_data(cursor, limit)
+
+    mocker.patch.object(SqliteEngineSpec, "fetch_data", side_effect=fail_offset_fetch)
+    with pytest.raises(
+        SupersetGenericDBErrorException, match="comparison connection failed"
+    ):
+        context.get_df_payload_result(query)
+    assert len(fetches) == 2
+    cached.assert_not_called()

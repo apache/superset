@@ -74,6 +74,7 @@ from superset.daos.report import (
     REPORT_SCHEDULE_STUCK_RESET_MESSAGE,
     ReportScheduleDAO,
 )
+from superset.daos.user import UserDAO
 from superset.exceptions import SupersetException
 from superset.key_value.models import KeyValueEntry
 from superset.models.core import Database
@@ -93,6 +94,11 @@ from superset.reports.notifications.base import NotificationContent
 from superset.reports.notifications.exceptions import (
     NotificationError,
     NotificationParamException,
+)
+from superset.subjects.utils import (
+    get_or_create_group_subject,
+    get_or_create_role_subject,
+    get_or_create_user_subject,
 )
 from superset.tasks.types import ExecutorType
 from superset.tasks.utils import get_executor, naive_utcnow
@@ -1448,7 +1454,6 @@ def test_email_dashboard_report_schedule(
             statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
 
 
-@pytest.mark.usefixtures("tabbed_dashboard")
 @patch("superset.utils.screenshots.DashboardScreenshot.get_screenshot")
 @patch("superset.reports.notifications.email.send_email_smtp")
 @patch.dict(
@@ -1457,6 +1462,7 @@ def test_email_dashboard_report_schedule(
 def test_email_dashboard_report_schedule_with_tab_anchor(
     _email_mock,  # noqa: PT019
     _screenshot_mock,  # noqa: PT019
+    tabbed_dashboard,  # noqa: F811
 ):
     """
     ExecuteReport Command: Test dashboard email report schedule with tab metadata
@@ -1466,12 +1472,12 @@ def test_email_dashboard_report_schedule_with_tab_anchor(
         with patch(
             "superset.extensions.stats_logger_manager.instance.gauge"
         ) as statsd_mock:
-            # get tabbed dashboard fixture
-            dashboard = db.session.query(Dashboard).all()[1]
-            # build report_schedule
+            # The anchor below only exists on the tabbed dashboard fixture, so
+            # take it by name: an unordered positional lookup returns whichever
+            # dashboard the test database happens to hold second.
             report_schedule = create_report_notification(
                 email_target="target@email.com",
-                dashboard=dashboard,
+                dashboard=tabbed_dashboard,
                 extra={
                     "dashboard": {
                         "anchor": "TAB-L2AB",
@@ -1481,27 +1487,28 @@ def test_email_dashboard_report_schedule_with_tab_anchor(
                     }
                 },
             )
-            AsyncExecuteReportScheduleCommand(
-                TEST_ID, report_schedule.id, naive_utcnow()
-            ).run()
+            try:
+                AsyncExecuteReportScheduleCommand(
+                    TEST_ID, report_schedule.id, naive_utcnow()
+                ).run()
 
-            assert_log(ReportState.SUCCESS)
-            statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
+                assert_log(ReportState.SUCCESS)
+                statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
 
-            pl = (
-                db.session.query(KeyValueEntry)
-                .order_by(KeyValueEntry.id.desc())
-                .first()
-            )
+                pl = (
+                    db.session.query(KeyValueEntry)
+                    .order_by(KeyValueEntry.id.desc())
+                    .first()
+                )
 
-            value = json.loads(pl.value)
-            # test that report schedule extra json matches permalink state
-            assert report_schedule.extra["dashboard"] == value["state"]
-
-            # remove report_schedule
-            cleanup_report_schedule(report_schedule)
-            # remove permalink kvalues
-            reset_key_values()
+                value = json.loads(pl.value)
+                # test that report schedule extra json matches permalink state
+                assert report_schedule.extra["dashboard"] == value["state"]
+            finally:
+                # A failed assert must still clean up, or the leaked schedule
+                # breaks the name-uniqueness of every later test in this file.
+                cleanup_report_schedule(report_schedule)
+                reset_key_values()
 
 
 @pytest.mark.parametrize(
@@ -1518,7 +1525,6 @@ def test_email_dashboard_report_schedule_with_tab_anchor(
         None,
     ],
 )
-@pytest.mark.usefixtures("tabbed_dashboard")
 @patch("superset.utils.screenshots.DashboardScreenshot.get_screenshot")
 @patch("superset.reports.notifications.email.send_email_smtp")
 @patch.dict(
@@ -1530,6 +1536,7 @@ def test_dashboard_report_executor_without_access_is_logged(
     email_mock,
     screenshot_mock,
     dashboard_state,
+    tabbed_dashboard,  # noqa: F811
 ):
     """
     ExecuteReport Command: an executor that cannot access the dashboard must
@@ -1561,10 +1568,11 @@ def test_dashboard_report_executor_without_access_is_logged(
             )
         return original_raise_for_access(**kwargs)
 
-    dashboard = db.session.query(Dashboard).all()[1]
+    # The parametrized anchor only exists on the tabbed dashboard fixture, so
+    # take it by name rather than by an unordered positional lookup.
     report_schedule = create_report_notification(
         email_target="target@email.com",
-        dashboard=dashboard,
+        dashboard=tabbed_dashboard,
         extra={"dashboard": dashboard_state} if dashboard_state else None,
     )
     try:
@@ -1598,7 +1606,6 @@ def test_dashboard_report_executor_without_access_is_logged(
         reset_key_values()
 
 
-@pytest.mark.usefixtures("tabbed_dashboard")
 @patch("superset.utils.screenshots.DashboardScreenshot.get_screenshot")
 @patch("superset.reports.notifications.email.send_email_smtp")
 @patch.dict(
@@ -1607,6 +1614,7 @@ def test_dashboard_report_executor_without_access_is_logged(
 def test_email_dashboard_report_schedule_disabled_tabs(
     _email_mock,  # noqa: PT019
     _screenshot_mock,  # noqa: PT019
+    tabbed_dashboard,  # noqa: F811
 ):
     """
     ExecuteReport Command: Test dashboard email report schedule with tab metadata
@@ -1616,12 +1624,12 @@ def test_email_dashboard_report_schedule_disabled_tabs(
         with patch(
             "superset.extensions.stats_logger_manager.instance.gauge"
         ) as statsd_mock:
-            # get tabbed dashboard fixture
-            dashboard = db.session.query(Dashboard).all()[1]
-            # build report_schedule
+            # The anchor below only exists on the tabbed dashboard fixture, so
+            # take it by name: an unordered positional lookup returns whichever
+            # dashboard the test database happens to hold second.
             report_schedule = create_report_notification(
                 email_target="target@email.com",
-                dashboard=dashboard,
+                dashboard=tabbed_dashboard,
                 extra={
                     "dashboard": {
                         "anchor": "TAB-L2AB",
@@ -1631,20 +1639,22 @@ def test_email_dashboard_report_schedule_disabled_tabs(
                     }
                 },
             )
-            AsyncExecuteReportScheduleCommand(
-                TEST_ID, report_schedule.id, naive_utcnow()
-            ).run()
+            try:
+                AsyncExecuteReportScheduleCommand(
+                    TEST_ID, report_schedule.id, naive_utcnow()
+                ).run()
 
-            assert_log(ReportState.SUCCESS)
-            statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
+                assert_log(ReportState.SUCCESS)
+                statsd_mock.assert_called_once_with("reports.email.send.ok", 1)
 
-            permalinks = db.session.query(KeyValueEntry).all()
+                permalinks = db.session.query(KeyValueEntry).all()
 
-            # test that report schedule extra json matches permalink state
-            assert len(permalinks) == 0
-
-            # remove report_schedule
-            cleanup_report_schedule(report_schedule)
+                # test that report schedule extra json matches permalink state
+                assert len(permalinks) == 0
+            finally:
+                # A failed assert must still clean up, or the leaked schedule
+                # breaks the name-uniqueness of every later test in this file.
+                cleanup_report_schedule(report_schedule)
 
 
 @pytest.mark.usefixtures(
@@ -4072,3 +4082,148 @@ def test_scheduler_tabular_transport_timeout_records_failure(
         == 1
     )
     email.assert_called_once()
+
+
+@pytest.fixture(params=["group", "role"])
+def report_edited_by_a_team(
+    request: pytest.FixtureRequest,
+    load_birth_names_dashboard_with_slices: None,  # noqa: F811
+) -> Iterator[tuple[ReportSchedule, dict[str, User]]]:
+    """A report whose only editor is a group or a role with three members."""
+    people: dict[str, User] = {}
+    for name in ("creator", "modifier", "bystander"):
+        person = security_manager.add_user(
+            f"team_{name}",
+            name,
+            "Test",
+            f"{name}@team.org",
+            security_manager.find_role("Gamma"),
+            password="general",  # noqa: S106
+        )
+        assert person
+        people[name] = person
+    if request.param == "group":
+        team = security_manager.add_group(
+            "report_team", "Report team", "", users=list(people.values())
+        )
+        subject = get_or_create_group_subject(team.id)
+    else:
+        team = security_manager.add_role("report_team")
+        for person in people.values():
+            person.roles.append(team)
+        subject = get_or_create_role_subject(team.id)
+    assert subject
+    db.session.commit()
+    report_schedule = create_report_notification(
+        email_target="target@email.com",
+        chart=db.session.query(Slice).first(),
+        editors=[subject],
+    )
+    report_schedule.created_by_fk = people["creator"].id
+    report_schedule.changed_by_fk = people["modifier"].id
+    db.session.commit()
+
+    yield report_schedule, people
+
+    db.session.rollback()
+    cleanup_report_schedule(report_schedule)
+    db.session.delete(subject)
+    for person in people.values():
+        person.roles = []
+        person.groups = []
+    db.session.flush()
+    db.session.delete(team)
+    UserDAO.delete(list(people.values()))
+    db.session.commit()
+
+
+def _failure_notice_targets(email_mock: Mock) -> list[str]:
+    return sorted(sent.args[0] for sent in email_mock.call_args_list)
+
+
+@patch("superset.reports.notifications.email.send_email_smtp")
+@patch("superset.utils.screenshots.ChartScreenshot.get_screenshot")
+def test_failed_report_notifies_authors_in_editor_team(
+    screenshot_mock: Mock,
+    email_mock: Mock,
+    report_edited_by_a_team: tuple[ReportSchedule, dict[str, User]],
+) -> None:
+    """The authors hear about a failure, the other members of the team don't."""
+    report_schedule, _ = report_edited_by_a_team
+    screenshot_mock.side_effect = Exception("screenshot failed")
+
+    with pytest.raises(ReportScheduleScreenshotFailedError):
+        AsyncExecuteReportScheduleCommand(
+            TEST_ID, report_schedule.id, naive_utcnow()
+        ).run()
+
+    assert _failure_notice_targets(email_mock) == [
+        "creator@team.org",
+        "modifier@team.org",
+    ]
+
+
+@patch("superset.reports.notifications.email.send_email_smtp")
+def test_failure_notice_skips_authors_who_left_editor_team(
+    email_mock: Mock,
+    report_edited_by_a_team: tuple[ReportSchedule, dict[str, User]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Failure details are for editors, so a former member no longer gets them."""
+    report_schedule, people = report_edited_by_a_team
+    people["creator"].groups = []
+    people["creator"].roles = [security_manager.find_role("Gamma")]
+    people["modifier"].active = False
+    db.session.commit()
+
+    BaseReportState(report_schedule, naive_utcnow(), uuid4()).send_error(
+        "report", "boom"
+    )
+
+    email_mock.assert_not_called()
+    assert (
+        "No active editor to notify about the failure of report schedule "
+        f"{report_schedule.id}"
+    ) in caplog.text
+
+
+@patch("superset.reports.notifications.email.send_email_smtp")
+def test_failure_notice_skips_inactive_direct_editor_beside_editor_team(
+    email_mock: Mock,
+    report_edited_by_a_team: tuple[ReportSchedule, dict[str, User]],
+) -> None:
+    """A deactivated user gets nothing, even when they are an editor themselves."""
+    report_schedule, people = report_edited_by_a_team
+    for name in ("modifier", "bystander"):
+        report_schedule.editors.append(get_or_create_user_subject(people[name].id))
+    people["modifier"].active = False
+    db.session.commit()
+
+    BaseReportState(report_schedule, naive_utcnow(), uuid4()).send_error(
+        "report", "boom"
+    )
+
+    assert _failure_notice_targets(email_mock) == [
+        "bystander@team.org",
+        "creator@team.org",
+    ]
+
+
+@patch("superset.reports.notifications.email.send_email_smtp")
+def test_retry_notice_reaches_authors_in_editor_team(
+    email_mock: Mock,
+    report_edited_by_a_team: tuple[ReportSchedule, dict[str, User]],
+) -> None:
+    """Someone who is an editor both directly and through the team gets one email."""
+    report_schedule, people = report_edited_by_a_team
+    report_schedule.editors.append(get_or_create_user_subject(people["creator"].id))
+    db.session.commit()
+
+    BaseReportState(report_schedule, naive_utcnow(), uuid4()).send_retry_notification(
+        1, 3, "boom"
+    )
+
+    assert _failure_notice_targets(email_mock) == [
+        "creator@team.org",
+        "modifier@team.org",
+    ]

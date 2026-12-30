@@ -662,35 +662,22 @@ export const useExploreAdditionalActionsMenu = (
       const XLSX = (await import(/* webpackChunkName: "xlsx" */ 'xlsx'))
         .default;
 
-      // Build a flat array of objects keyed by backend column key
-      const data = rows.map(r => {
-        const o: Record<string, unknown> = {};
-        columns.forEach(c => {
-          const v = r[c.key];
-          if (v && typeof v === 'object' && 'input' in v && 'formatter' in v) {
-            const typedV = v as { input?: unknown; value?: unknown };
-            o[c.label ?? c.key] =
-              typedV.input instanceof Date
-                ? typedV.input.toISOString()
-                : (typedV.input ?? typedV.value ?? '');
-          } else if (v instanceof Date) {
-            o[c.label ?? c.key] = v.toISOString();
-          } else {
-            o[c.label ?? c.key] = v;
-          }
-        });
-        return o;
-      });
-
-      // json_to_sheet infers headers from the first data object's keys, so
-      // with zero rows it would emit a completely blank sheet -- pass the
-      // column labels explicitly so an empty filtered view still exports a
-      // header-only sheet instead of nothing.
+      const cell = (raw: unknown) => {
+        let v = raw;
+        if (v && typeof v === 'object' && 'input' in v && 'formatter' in v) {
+          const typedV = v as { input?: unknown; value?: unknown };
+          v = typedV.input ?? typedV.value ?? '';
+        }
+        // aoa_to_sheet reads an array as [value, formula].
+        if (Array.isArray(v)) return undefined;
+        return v instanceof Date ? v.toISOString() : v;
+      };
+      // Rows by position, as two columns can have the same label.
       const headers = columns.map(c => c.label ?? c.key);
-      const ws = XLSX.utils.json_to_sheet(data, {
-        header: headers,
-        skipHeader: false,
-      });
+      const ws = XLSX.utils.aoa_to_sheet([
+        headers,
+        ...rows.map(r => columns.map(c => cell(r[c.key]))),
+      ]);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Current View');
 

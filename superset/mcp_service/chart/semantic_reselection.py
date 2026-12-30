@@ -217,7 +217,6 @@ def _formatting_only(value: Any) -> bool:
         field.alias or name for name, field in TableColumnConfig.model_fields.items()
     } | {
         "horizontalAlign",
-        "currencyFormat",
         "showCellBars",
         "truncateLongCells",
         "visible",
@@ -226,6 +225,7 @@ def _formatting_only(value: Any) -> bool:
         "colorPositiveNegative",
         "d3SmallNumberFormat",
         "displayTypeIcon",
+        "urlTemplate",
     }
     return all(
         isinstance(settings, dict) and set(settings) <= allowed

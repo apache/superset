@@ -66,6 +66,10 @@ _SNIPPET_CANVAS_DRAFTS = (
     "  token or link), edit that draft instead of starting another.\n"
     "- After changing a draft, give the user its url and say its changes stay\n"
     "  unpublished until they publish them.\n"
+    "- DraftUnavailable means the token can't be used: its draft expired, was\n"
+    "  published or discarded, or isn't the user's. Retrying it won't help.\n"
+    "  Start a new draft for the next change the user asks for. Tell them the\n"
+    "  earlier draft can't be used, not that the change can't be made.\n"
 )
 _SNIPPET_CANVAS_AGENT_PUBLISH = (
     "- Call commit_canvas_draft only when the user explicitly asks to publish\n"
@@ -84,9 +88,10 @@ _SNIPPET_CONNECT_GUIDANCE = (
 _SNIPPET_VERSION_AUTHOR_EXCEPTION: str = (
     "- Exception to the rule above: you may show the author name and time that\n"
     "  {tools} return for each version, next to that version, when the\n"
-    "  user asks about that specific chart's or dashboard's history (only\n"
-    "  editors can read it). Do NOT use version authors to answer who owns,\n"
-    "  edits, or can access X, do NOT aggregate them across charts or dashboards\n"
+    "  user asks about that specific chart's, dashboard's or canvas' history\n"
+    "  (only editors can read it). Do NOT use version authors to answer who\n"
+    "  owns, edits, or can access X, do NOT aggregate them across charts,\n"
+    "  dashboards or canvases\n"
     "  to list people, and do NOT call version tools just to identify people.\n"
 )
 
@@ -135,7 +140,11 @@ def get_default_instructions(
     # filter below never leaves a half-sentence of this privacy exception.
     _version_tools: str = "/".join(
         tool
-        for tool in ("list_chart_versions", "list_dashboard_versions")
+        for tool in (
+            "list_chart_versions",
+            "list_dashboard_versions",
+            "list_canvas_versions",
+        )
         if tool not in _disabled
     )
     _version_author_bullet: str = (
@@ -311,6 +320,8 @@ Canvases and widgets (requires CANVAS feature flag):
 - apply_canvas_draft_ops: Change a draft through operations
 - commit_canvas_draft: Publish a draft (only when the user asks to publish)
 - delete_canvas_draft: Discard a draft
+- list_canvas_versions: List a canvas' saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_canvas_version: Restore a canvas to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_canvas_versions)
 - preview_widget: Run a placement's query and check what it would render
 - get_canvas_data: Get bounded data across a canvas' widgets for analytical questions
 - list_widget_types: List the widget types a canvas can place
@@ -356,13 +367,15 @@ Example: If get_dataset_info returns metrics=[{{"metric_name": "count", ...}}], 
   {{"name": "count", "aggregate": "COUNT"}}  ← WRONG (count is not a column)
 
 IMPORTANT - Request Wrapper:
-For tools whose schema includes a top-level 'request' parameter, wrap all fields under request:
-  list_charts(request={{"filters": [...], "page": 1}})
-  get_chart_info(request={{"identifier": 123}})
-  get_dataset_info(request={{"identifier": 456}})
-  execute_sql(request={{"database_id": 1, "sql": "SELECT 1"}})
-Some tools do not use a request wrapper, so follow each tool's schema
-(for example: get_chart_type_schema(chart_type="xy")).
+Use the tool's inputSchema. Examples of complete JSON arguments:
+  list_charts {{"request": {{"page": 1}}}}
+  get_chart_info {{"request": {{"identifier": 123}}}}
+  get_database_info {{"request": {{"identifier": 1}}}}
+  get_dataset_info {{"request": {{"identifier": 456}}}}
+  query_dataset {{"request": {{"dataset_id": 456, "columns": ["amount"]}}}}
+  execute_sql {{"request": {{"database_id": 1, "sql": "SELECT 1"}}}}
+Only wrap fields if the tool declares request. For example, this tool is flat:
+  get_chart_type_schema {{"chart_type": "table"}}
 
 Recommended Workflows:
 
@@ -384,7 +397,7 @@ To add a chart to an existing dashboard:
 
 To create a chart:
 1. list_datasets(request={{}}) -> find a dataset
-2. get_dataset_info(request={{"identifier": <id>}})
+2. get_dataset_info {{"request": {{"identifier": 456}}}}
    -> examine columns AND metrics
 3. generate_explore_link(request={{
      "dataset_id": <id>,
@@ -452,18 +465,18 @@ To progressively refine a query (compatible dimensions/metrics):
 
 To query a dataset's semantic layer (metrics, dimensions):
 1. list_datasets(request={{}}) -> find a dataset
-2. get_dataset_info(request={{"identifier": <id>}}) -> examine columns AND metrics
-3. query_dataset(request={{
-     "dataset_id": <id>,
+2. get_dataset_info {{"request": {{"identifier": 456}}}} -> examine columns AND metrics
+3. query_dataset {{"request": {{
+     "dataset_id": 456,
      "metrics": ["count", "avg_revenue"],
      "columns": ["category"],
      "time_range": "Last 7 days",
      "row_limit": 100
-   }}) -> returns tabular data using saved metrics and dimensions
+   }}}} -> returns tabular data using saved metrics and dimensions
 
 To explore data with SQL:
 1. list_datasets(request={{}}) -> find a dataset and note its database_id
-2. execute_sql(request={{"database_id": <id>, "sql": "SELECT ..."}})
+2. execute_sql {{"request": {{"database_id": 1, "sql": "SELECT 1"}}}}
 3. save_sql_query(request={{
      "database_id": <id>, "label": "name", "sql": "..."
    }})
@@ -472,7 +485,7 @@ To explore data with SQL:
    }})
 
 To chart from a SQL query (JOIN, CTE, aggregation):
-1. execute_sql(request={{"database_id": <id>, "sql": "..."}})
+1. execute_sql {{"request": {{"database_id": 1, "sql": "SELECT 1"}}}}
    -> verify the query returns expected data
 2. Ask the user if they want to save it as a dataset
 3. create_virtual_dataset(request={{
@@ -972,8 +985,10 @@ from superset.mcp_service.canvas.tool import (  # noqa: F401, E402
     get_canvas,
     get_canvas_data,
     get_canvas_draft,
+    list_canvas_versions,
     list_canvases,
     preview_widget,
+    restore_canvas_version,
     update_canvas,
 )
 from superset.mcp_service.catalog.tool import (  # noqa: F401, E402
@@ -1179,33 +1194,28 @@ def assert_all_tools_protected(mcp_instance: FastMCP) -> None:
         )
 
 
-def _remove_disabled_tools(disabled_tools: set[str]) -> None:
-    """Remove tools listed in MCP_DISABLED_TOOLS from the global MCP instance.
-
-    Disabled tools are removed before the server starts serving requests so they
-    are never advertised to AI clients during tool discovery.  Users configure
-    this via MCP_DISABLED_TOOLS in superset_config.py.
-    """
-    for tool_name in disabled_tools:
+def _remove_disabled_tools(disabled_tools: dict[str, str]) -> None:
+    """Remove each tool once. Warn only for unknown operator-supplied names."""
+    for tool_name, reason in disabled_tools.items():
         try:
             mcp.local_provider.remove_tool(tool_name)
-            logger.info("Disabled MCP tool: %s (MCP_DISABLED_TOOLS)", tool_name)
+            logger.info("Disabled MCP tool: %s (%s)", tool_name, reason)
         except KeyError:
-            logger.warning(
-                "MCP_DISABLED_TOOLS: tool %r not found — "
-                "check the tool name is correct",
-                tool_name,
-            )
+            if reason == "MCP_DISABLED_TOOLS":
+                logger.warning(
+                    "MCP_DISABLED_TOOLS: tool %r not found — "
+                    "check the tool name is correct",
+                    tool_name,
+                )
 
 
-def _remove_tool_quietly(tool_name: str, reason: str) -> None:
-    """Remove a single tool from the global MCP instance, ignoring missing-tool errors."""
-    try:
-        mcp.local_provider.remove_tool(tool_name)
-        logger.info("Disabled MCP tool: %s (%s)", tool_name, reason)
-    except KeyError:
-        pass
-
+# Restoring a version publishes that definition directly, so it is gated
+# with the other canvas publishing tools.
+CANVAS_PUBLISH_TOOLS = (
+    "commit_canvas_draft",
+    "convert_dashboard_to_canvas",
+    "restore_canvas_version",
+)
 
 # Removed while the CANVAS feature flag is off.
 CANVAS_TOOLS = (
@@ -1213,12 +1223,12 @@ CANVAS_TOOLS = (
     "get_canvas",
     "create_canvas",
     "update_canvas",
-    "convert_dashboard_to_canvas",
     "create_canvas_draft",
     "get_canvas_draft",
     "apply_canvas_draft_ops",
-    "commit_canvas_draft",
+    *CANVAS_PUBLISH_TOOLS,
     "delete_canvas_draft",
+    "list_canvas_versions",
     "preview_widget",
     "get_canvas_data",
     "list_widget_types",
@@ -1228,11 +1238,10 @@ CANVAS_TOOLS = (
 )
 
 
-def _apply_config_guards(flask_app: Any) -> set[str]:
-    """Remove tools whose backing features are administratively disabled.
+def get_disabled_tool_reasons(flask_app: Any) -> dict[str, str]:
+    """Return disabled tool names and reasons without changing the registry.
 
-    Returns the set of tool names that were removed so that callers can exclude
-    them from generated instructions.
+    In-process consumers can exclude these names before applying user permissions.
 
     - Task tools: mirrors TaskRestApi conditional registration which checks
       the GLOBAL_TASK_FRAMEWORK feature flag via feature_flag_manager so that
@@ -1244,25 +1253,23 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
       while ``MCP_CANVAS_AGENT_PUBLISH`` is off, so agents leave publishing to
       people in the UI; a conversion publishes the canvas it creates.
     """
-    removed: set[str] = set()
-
     from superset.extensions import feature_flag_manager  # noqa: PLC0415
 
+    disabled: dict[str, str] = {}
     if not feature_flag_manager.is_feature_enabled("GLOBAL_TASK_FRAMEWORK"):
         for tool_name in ("list_tasks", "get_task_info"):
-            _remove_tool_quietly(tool_name, "GLOBAL_TASK_FRAMEWORK not enabled")
-            removed.add(tool_name)
+            disabled[tool_name] = "GLOBAL_TASK_FRAMEWORK not enabled"
 
     if not feature_flag_manager.is_feature_enabled("CANVAS"):
         for tool_name in CANVAS_TOOLS:
-            _remove_tool_quietly(tool_name, "CANVAS not enabled")
-            removed.add(tool_name)
+            disabled[tool_name] = "CANVAS not enabled"
     elif not flask_app.config.get("MCP_CANVAS_AGENT_PUBLISH", True):
-        for tool_name in ("commit_canvas_draft", "convert_dashboard_to_canvas"):
-            _remove_tool_quietly(tool_name, "MCP_CANVAS_AGENT_PUBLISH off")
-            removed.add(tool_name)
+        for tool_name in CANVAS_PUBLISH_TOOLS:
+            disabled[tool_name] = "MCP_CANVAS_AGENT_PUBLISH off"
 
-    return removed
+    for tool_name in flask_app.config.get("MCP_DISABLED_TOOLS", set()):
+        disabled[tool_name] = "MCP_DISABLED_TOOLS"
+    return disabled
 
 
 def init_fastmcp_server(
@@ -1315,15 +1322,11 @@ def init_fastmcp_server(
 
     # Remove disabled tools BEFORE generating instructions so that the
     # instructions never advertise tools that clients cannot actually call.
-    disabled_tools: set[str] = flask_app.config.get("MCP_DISABLED_TOOLS", set())
+    disabled_tools = get_disabled_tool_reasons(flask_app)
     _remove_disabled_tools(disabled_tools)
-    config_guard_removed = _apply_config_guards(flask_app)
 
     if instructions is None:
-        # Merge MCP_DISABLED_TOOLS with config-guard removals so the instructions
-        # never advertise tools that have been suppressed by either mechanism.
-        all_disabled = disabled_tools | config_guard_removed
-        instructions = get_default_instructions(branding, all_disabled)
+        instructions = get_default_instructions(branding, set(disabled_tools))
 
     # Configure the global mcp instance with provided settings.
     # Tools are already registered on this instance via @tool decorator imports above.

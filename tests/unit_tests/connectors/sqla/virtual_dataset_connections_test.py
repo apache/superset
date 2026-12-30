@@ -69,6 +69,7 @@ PHYSICAL_RLS_KEYS = {
     tenant: json.dumps(["rls", None, "main", "physical", f"(col1 = {tenant})"])
     for tenant in (1, 2)
 }
+RESOLVED_SCHEMA_KEY = json.dumps(["resolved-schema", None, ["main"]])
 
 
 def viewer_scoped_key() -> str:
@@ -1038,7 +1039,8 @@ def test_templated_dataset_sql_cache_key_renders_before_rls_discovery(
     elif has_rls:
         assert keys == [[PHYSICAL_RLS_KEYS[1]], [PHYSICAL_RLS_KEYS[2]]]
     else:
-        assert keys == [[], []]
+        # no rule applies, so only the schema the table is read from is keyed
+        assert keys == [[RESOLVED_SCHEMA_KEY], [RESOLVED_SCHEMA_KEY]]
 
 
 @pytest.mark.parametrize("static_schema_datasource", [SqlaTable], indirect=True)

@@ -107,6 +107,8 @@ def apply_canvas_draft_ops(
     draft changes, until it is published at the user's explicit request. Send
     the last ``draft_revision`` as ``revision``; the response carries the next
     one. On ``DraftRevisionConflict``, reload the draft before writing again.
+    On ``DraftUnavailable`` the token can't be used; start a new draft with
+    ``create_canvas_draft`` and apply the change there.
 
     On any error nothing changes, and the error names the operation and the
     path at fault. ``ValidationError`` leaves the draft unchanged.
@@ -117,7 +119,9 @@ def apply_canvas_draft_ops(
     - ``add`` takes either ``widgetType`` with ``props`` for a new widget
       (get its props schema with ``get_widget_control_schema``) or
       ``widgetId`` to place an existing one, never both. A new chart, table
-      or filter becomes a saved widget when the draft is published.
+      or filter becomes a saved widget when the draft is published. A type
+      ``list_widget_types`` marks ``createdElsewhere`` is only placed by
+      ``widgetId``.
     - ``set_props`` replaces all props, on every canvas that places the
       widget after commit. Read its effective props from
       ``get_canvas_draft``'s ``widgets`` map and send the complete

@@ -1,11 +1,10 @@
 name: Docs Testing
 
 on:
+  # No `paths:` filter: the `changes` job decides whether the docs need
+  # building, so the required `docs-build-required` context always reports
+  # (a path-filtered workflow would leave it pending on other PRs).
   pull_request:
-    paths:
-      - "docs/**"
-      - "superset/db_engine_specs/**"
-      - ".github/workflows/superset-docs-verify.yml"
     # Not on ready_for_review: no job here skips drafts, and results stay
     # on the commit, so marking a draft ready has nothing to re-check.
     types: [synchronize, opened, reopened]
@@ -23,10 +22,31 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs: ${{ steps.check.outputs.docs }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check for file changes
+        id: check
+        uses: $/.github/actions/change-detector/
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
   lychee:
     # See docs here: https://github.com/lycheeverse/lychee-action
     # Only run on pull_request, not workflow_run
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
     name: Link Checking
     runs-on: ubuntu-slim
     steps:
@@ -80,10 +100,20 @@ jobs:
             --exclude 'https://www.plaidcloud.com/'
             './**/*.md' './**/*.mdx'
 
+  # Reports the `docs-build-required` context itself, the same way
+  # `unit-tests-required` does: a job skipped by its `if:` still reports, and
+  # GitHub counts a skipped check as passing. It builds when docs inputs
+  # changed, and also when `changes` didn't succeed, so a broken detector builds
+  # rather than letting the check pass unseen. Uses committed databases.json.
   build-on-pr:
-    # Build docs when PR changes docs/** (uses committed databases.json)
-    if: github.event_name == 'pull_request'
-    name: Build (PR trigger)
+    name: docs-build-required
+    needs: changes
+    if: >-
+      ${{
+        github.event_name == 'pull_request' && !cancelled() &&
+        (needs.changes.result != 'success' ||
+         needs.changes.outputs.docs == 'true')
+      }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     defaults:
