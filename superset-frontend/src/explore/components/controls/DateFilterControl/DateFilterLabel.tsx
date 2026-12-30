@@ -52,6 +52,7 @@ import {
   DateFilterTestKey,
   FRAME_OPTIONS,
   guessFrame,
+  translateTimeRangeLabel,
   useDefaultTimeFilter,
 } from './utils';
 import {
@@ -140,7 +141,7 @@ const getTooltipTitle = (
 ) =>
   isLabelTruncated ? (
     <div>
-      {label && <strong>{t(label)}</strong>}
+      {label && <strong>{translateTimeRangeLabel(label)}</strong>}
       {range && (
         <div
           css={(theme: SupersetTheme) => css`

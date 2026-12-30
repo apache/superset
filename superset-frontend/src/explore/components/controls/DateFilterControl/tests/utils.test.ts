@@ -20,6 +20,7 @@
 import {
   customTimeRangeEncode,
   guessFrame,
+  splitIncludeToday,
 } from 'src/explore/components/controls/DateFilterControl/utils';
 
 test('guessFrame recognizes a common range with the "include today" marker', () => {
@@ -32,6 +33,30 @@ test('guessFrame does not treat the marker as a common range elsewhere', () => {
   expect(guessFrame('No filter')).toBe('No filter');
   expect(guessFrame('previous calendar week')).toBe('Calendar');
   expect(guessFrame('Last 3 days (include today)')).not.toBe('Common');
+});
+
+test('guessFrame ignores the marker on a range that is not a common range', () => {
+  const presets = ['Last 5 minutes'];
+  expect(guessFrame('Last 5 minutes', presets)).toBe('Common');
+  expect(guessFrame('Last 5 minutes (include today)', presets)).not.toBe(
+    'Common',
+  );
+  expect(guessFrame('Last (include today) week')).not.toBe('Common');
+});
+
+test('splitIncludeToday splits only a trailing marker on a common range', () => {
+  expect(splitIncludeToday('Last week (include today)')).toEqual({
+    range: 'Last week',
+    includeToday: true,
+  });
+  expect(splitIncludeToday('Last week')).toEqual({
+    range: 'Last week',
+    includeToday: false,
+  });
+  expect(splitIncludeToday('Last 3 days (include today)')).toEqual({
+    range: 'Last 3 days (include today)',
+    includeToday: false,
+  });
 });
 
 test('1) specific : specific', () => {
