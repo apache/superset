@@ -275,14 +275,16 @@ def test_oauth2_sqlite_outer_transaction_refresh(
 @pytest.mark.parametrize("bounded_token_store", [2], indirect=True)
 @pytest.mark.parametrize("partition_mapping", [False, True])
 @pytest.mark.parametrize("operation", ["create", "refresh"])
+@pytest.mark.parametrize("metadata_read_before_token", [False, True])
 def test_oauth2_sqlite_dataset_validates_database(
     partition_mapping: bool,
     mocker: MockerFixture,
     bounded_token_store: tuple[Engine, type[Any]],
     app_context: None,
     operation: str,
+    metadata_read_before_token: bool,
 ) -> None:
-    """Dataset commands can finish with an expired token during metadata access."""
+    """Metadata reads must not flush cleanup before an expired token is refreshed."""
     from flask import current_app
     from sqlalchemy_continuum import versioning_manager
 
@@ -332,6 +334,10 @@ def test_oauth2_sqlite_dataset_validates_database(
         if operation == "refresh" and partition_mapping:
             assert dataset.columns[0].partition_value_transform is None
             assert not dataset.columns[0].partition_transform_is_monotonic
+        if metadata_read_before_token:
+            # Connection setup can query metadata before looking up the token,
+            # for example to resolve an impersonation username.
+            assert caller.query(Database).filter_by(id=database.id).one() is database
         assert get_oauth2_access_token({}, 1, 2, spec) == "new-token"
         return True
 

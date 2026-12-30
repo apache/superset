@@ -60,9 +60,6 @@ class RefreshDatasetCommand(BaseCommand):
         # Kept so a failed refresh can still name the dataset's database
         # without loading the row again. ``validate()`` does not store it.
         self._model = model
-        # Load before partition cleanup dirties columns: a later lazy load would
-        # autoflush them and prevent an independent OAuth2 refresh on SQLite.
-        _ = model.database
         # Before the metadata lands as well as after, the way `DatasetDAO.update`
         # does it -- and for the reason spelled out on
         # `clear_unmapped_partition_transforms`: it reads the mapping as it
