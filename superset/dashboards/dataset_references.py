@@ -71,17 +71,25 @@ def unsupported_legacy_targets(
     return skipped
 
 
-def _keep_legacy_target(key: str, target: Any, skipped: list[tuple[str, Any]]) -> bool:
+def _legacy_target_key(source_type: str, raw_id: Any) -> tuple[str, Any]:
+    # Compare 7 and "7" alike. Use text so a malformed True cannot match table 1.
+    if source_type == "table":
+        dataset_id: int | None = coerce_dataset_id(raw_id)
+        if dataset_id is not None:
+            return source_type, str(dataset_id)
+    return source_type, raw_id
+
+
+def _keep_legacy_target(target: Any, skipped: list[tuple[str, Any]]) -> bool:
     if not isinstance(target, dict):
         return True
     source_type: str = target_datasource_type(target)
-    if (source_type, target.get("datasetId")) not in skipped:
+    if _legacy_target_key(source_type, target.get("datasetId")) not in skipped:
         return True
     if source_type != "table":
         return False
-    # Missing tables keep their legacy placeholder in native filters.
-    if key == "native_filter_configuration":
-        target.pop("datasetId", None)
+    # Keep the legacy placeholder without binding it to a table on import.
+    target.pop("datasetId", None)
     return True
 
 
@@ -89,6 +97,9 @@ def drop_legacy_targets(
     metadata: dict[str, Any], skipped: list[tuple[str, Any]]
 ) -> None:
     """Drop unsupported targets without turning a targeted filter global."""
+    skipped_keys: list[tuple[str, Any]] = [
+        _legacy_target_key(kind, raw_id) for kind, raw_id in skipped
+    ]
     removed: list[str] = []
     for key in DATASET_TARGETING_KEYS:
         controls: list[Any] = _controls(metadata, key)
@@ -98,7 +109,7 @@ def drop_legacy_targets(
             retained: list[dict[str, Any]] = [
                 target
                 for target in targets
-                if _keep_legacy_target(key, target, skipped)
+                if _keep_legacy_target(target, skipped_keys)
             ]
             if len(retained) != len(targets):
                 if not retained:

@@ -21,6 +21,7 @@ import pytest
 
 from superset.dashboards.dataset_references import (
     dashboard_dataset_ids,
+    drop_legacy_targets,
     parse_dashboard_metadata,
 )
 
@@ -34,6 +35,23 @@ def test_dashboard_dataset_ids_reads_filters_and_display_controls() -> None:
     }
 
     assert dashboard_dataset_ids(metadata) == {1, 2, 3}
+
+
+def test_skipping_invalid_table_id_preserves_valid_display_targets() -> None:
+    targets: list[dict[str, Any]] = [
+        {"datasetId": True},
+        {"datasetId": 1},
+        {"datasetId": "1"},
+    ]
+    metadata: dict[str, Any] = {"chart_customization_config": [{"targets": targets}]}
+
+    drop_legacy_targets(metadata, [("table", True)])
+
+    assert metadata["chart_customization_config"][0]["targets"] == [
+        {},
+        {"datasetId": 1},
+        {"datasetId": "1"},
+    ]
 
 
 def test_dashboard_dataset_ids_skips_non_table_targets() -> None:
