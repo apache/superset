@@ -46,6 +46,7 @@ from superset.common.query_actions import (
     validate_raw_row_support,
 )
 from superset.common.utils.query_cache_manager import QueryCacheManager
+from superset.common.utils.time_grain_utils import project_grains
 from superset.common.utils.time_range_utils import (
     get_dataset_now,
     get_since_until_from_time_range,
@@ -87,6 +88,7 @@ from superset.semantic_layers.exceptions import (
     SemanticLayerExecutionError,
     SemanticLayerQueryRejectedError,
 )
+from superset.semantic_layers.mapper import IncompleteCalendarDefinitionError
 from superset.semantic_layers.models import SemanticView
 from superset.superset_typing import AdhocColumn, AdhocMetric, Column
 from superset.tasks.query_cancel import (
@@ -437,10 +439,15 @@ def _host_time_grain(host_query: QueryObject | None) -> str | None:
     """
     if host_query is None:
         return None
+    pinned: dict[str, str | None] = host_query.extras.get("dimension_grains", {})
     for column in host_query.columns:
         if is_adhoc_column(column) and column.get("columnType") == "BASE_AXIS":
+            if column["sqlExpression"] in pinned:
+                return pinned[column["sqlExpression"]]
             if grain := column.get("timeGrain"):
                 return grain
+    if host_query.granularity and host_query.granularity in pinned:
+        return pinned[host_query.granularity]
     return host_query.extras.get("time_grain_sqla")
 
 
@@ -593,6 +600,10 @@ def _apply_annotation_overrides(
         overrides, "time_grain_sqla", _host_time_grain(host_query)
     )
     if isinstance(time_grain, str) and time_grain:
+        if time_grain.startswith("calendar:"):
+            raise QueryObjectValidationError(
+                "An annotation cannot inherit a field-specific calendar."
+            )
         _apply_time_grain(query_context, time_grain)
 
 
@@ -996,6 +1007,8 @@ class QueryContextProcessor:
         finds nothing and raises ``CacheLoadError`` (which is re-raised).
         """
         try:
+            if force_cached and not cache_key:
+                raise CacheLoadError("Error loading data from cache")
             return QueryCacheManager.get(
                 key=cache_key,
                 region=CacheRegion.DATA,
@@ -1081,7 +1094,10 @@ class QueryContextProcessor:
         datasource: Explorable = self._qc_datasource
         # Reject unenforceable restrictions before provider identity or cache reads.
         rls: list[str] = security_manager.get_rls_cache_key(datasource)
-        extra_cache_keys = datasource.get_extra_cache_keys(query_obj.to_dict())
+        try:
+            extra_cache_keys = datasource.get_extra_cache_keys(query_obj.to_dict())
+        except IncompleteCalendarDefinitionError:
+            return None
 
         # Annotation data is cached on the same entry as the dataframe, so the
         # key must also bind the annotation sources' security context.
@@ -1405,6 +1421,16 @@ class QueryContextProcessor:
         if sub_query.series_limit and sub_query.series_columns:
             sub_query.extras = {**sub_query.extras, "series_limit_all_levels": True}
 
+    def _prepare_rollup_extras(self, query: QueryObject) -> None:
+        """Apply only the level's grouping operands, preserving the series limit."""
+        if (
+            "dimension_grains" in query.extras
+            and query.datasource
+            and query.datasource.type == "semantic_view"
+        ):
+            query.extras = project_grains(query.extras, query.columns)
+        self._limit_level_by_series(query)
+
     def _grouping_sets_fallback(self, query_object: QueryObject) -> QueryResult:
         """
         Emulate a GROUPING SETS query on engines without native support: run one
@@ -1459,10 +1485,10 @@ class QueryContextProcessor:
             level_labels: set[str] = set(level)
             sub_query = copy.copy(query_object)
             sub_query.grouping_sets = []
-            self._limit_level_by_series(sub_query)
             sub_query.columns = [
                 label_to_column[label] for label in all_labels if label in level_labels
             ]
+            self._prepare_rollup_extras(sub_query)
             # The SQL native path does not apply row_limit to GROUPING SETS
             # (see `use_grouping_sets` in models/helpers.py). Semantic pivots
             # bound every level and refuse a result that reaches the limit;

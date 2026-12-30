@@ -69,6 +69,7 @@ export type QueryObjectExtras = Partial<{
   relative_start?: string;
   relative_end?: string;
   time_grain_sqla?: TimeGranularity;
+  dimension_grains?: Record<string, string | null>;
   /** WHERE condition */
   where?: string;
   /** Instant Time Comparison */

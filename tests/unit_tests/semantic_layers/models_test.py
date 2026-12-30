@@ -1545,7 +1545,7 @@ def test_semantic_view_data_for_slices(
     mock_dimensions: list[Dimension],
     mock_metrics: list[Metric],
 ) -> None:
-    """Test SemanticView data_for_slices returns same as data."""
+    """Dashboard payloads keep the catalog without Explore's option lists."""
     from superset.semantic_layers.models import SemanticLayer
 
     layer = SemanticLayer()
@@ -1567,7 +1567,11 @@ def test_semantic_view_data_for_slices(
         "implementation",
         new_callable=lambda: property(lambda s: mock_implementation),
     ):
-        assert view.data_for_slices([]) == view.data
+        explore: ExplorableData = view.data
+        assert any("grain_options" in field for field in explore["columns"])
+        for field in explore["columns"]:
+            field.pop("grain_options", None)
+        assert view.data_for_slices([]) == explore
 
 
 def test_semantic_view_catalog_perm() -> None:

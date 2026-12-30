@@ -118,6 +118,169 @@ def datasource(view: GrainView) -> MagicMock:
     return source
 
 
+def test_calendar_catalog_and_narrowing() -> None:
+    """Display names and ordering are independent of ISO-only projections."""
+    from unittest.mock import patch
+    from uuid import uuid4
+
+    from superset.semantic_layers.models import SemanticView as HostView
+    from superset.utils import json
+
+    irregular: Grain = Grain.calendar("retail", label="Month", definition="private")
+    dimension: Dimension = replace(
+        time_dimension(),
+        grains=frozenset(
+            {
+                Grains.MONTH,
+                irregular,
+                Grain.calendar("early", label="Month", nominal_duration="P1M"),
+            }
+        ),
+    )
+    host: HostView = HostView(uuid=uuid4())
+    with patch.object(HostView, "_provider_dimensions", return_value={dimension}):
+        assert [grain["duration"] for grain in host.get_time_grains()] == ["P1M"]
+        extra: dict[str, Any] = json.loads(host.columns[0].extra or "{}")
+        assert extra["grains"] == ["P1M"]
+        assert extra["grain_options"] == dimension.grain_options
+        assert "private" not in str(extra)
+    support: resolution.DimensionSupport = resolution.dimension_support(dimension)
+    assert support["grains"] == ["P1M"]
+    assert [option["label"] for option in support["grain_options"]] == [
+        "Month",
+        "Month (early)",
+        "Month (retail)",
+    ]
+    remedy: str = resolution.grain_remedy(dimension, grain_requested=True)
+    assert (
+        remedy.index("P1M")
+        < remedy.index("calendar:early")
+        < remedy.index("calendar:retail")
+    )
+    assert "grain_options" not in resolution.dimension_support(
+        Dimension("s", "s", pa.string())
+    )
+    assert (
+        resolution.dimension_support(Dimension("t", "t", pa.time64("us")))[
+            "grain_options"
+        ]
+        == []
+    )
+
+
+@pytest.mark.parametrize("slot", ["axis", "column", "filter", "conflict", "unselected"])
+def test_calendar_only_in_selected_map_before_cache(slot: str) -> None:
+    """A valid map cannot excuse another invalid operand."""
+    calendar: Grain = Grain.calendar("retail", definition="april")
+    view: GrainView = GrainView(
+        replace(time_dimension(), grains=frozenset({Grains.DAY, calendar}))
+    )
+    source: MagicMock = datasource(view)
+    source.type = "semantic_view"
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=source,
+        columns=["event_time"],
+        metrics=[],
+        extras={"dimension_grains": {"event_time": calendar.representation}},
+    )
+    if slot == "column":
+        query.columns = [
+            {
+                "sqlExpression": "event_time",
+                "label": "event_time",
+                "columnType": "BASE_AXIS",
+                "isColumnReference": True,
+                "timeGrain": calendar.representation,
+            }
+        ]
+    elif slot == "filter":
+        query.filter = [
+            {
+                "col": "event_time",
+                "op": "==",
+                "val": "2025-01-01",
+                "grain": calendar.representation,
+            }
+        ]
+    elif slot == "unselected":
+        query.columns = []
+    else:
+        query.extras["time_grain_sqla"] = (
+            "P1D" if slot == "conflict" else calendar.representation
+        )
+    with pytest.raises(QueryObjectValidationError):
+        query.validate()
+    with pytest.raises(QueryObjectValidationError):
+        map_query_object(query)
+
+
+def test_calendar_cache_key_tracks_bound_definition_before_lookup() -> None:
+    """A provider edit under the same name matters, but relabeling does not."""
+    from unittest.mock import patch
+    from uuid import uuid4
+
+    from superset.semantic_layers.mapper import IncompleteCalendarDefinitionError
+    from superset.semantic_layers.models import SemanticView as HostView
+
+    april: Grain = Grain.calendar("fiscal", definition="april")
+    dimension: Dimension = replace(
+        time_dimension(), grains=frozenset({Grains.DAY, april})
+    )
+    view: GrainView = GrainView(dimension)
+    host: HostView = HostView(uuid=uuid4())
+    query: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=host,
+        columns=["event_time"],
+        metrics=[],
+        extras={"dimension_grains": {"event_time": april.representation}},
+    )
+    with (
+        patch.object(HostView, "implementation", view),
+        patch.object(HostView, "metadata_generation", "generation"),
+        patch.object(HostView, "result_cache_discriminator", None),
+    ):
+        original: list[Any] = host.get_extra_cache_keys(query.to_dict())
+        query.metrics = ["missing"]
+        with pytest.raises(QueryObjectValidationError, match="Metrics not in"):
+            host.get_extra_cache_keys(query.to_dict())
+        query.metrics = []
+        assert (
+            "semantic-calendars",
+            ("event_time", "calendar:fiscal", "april"),
+        ) in original
+        query.post_processing = [{"operation": "prophet"}]
+        with pytest.raises(QueryObjectValidationError, match="standard time grain"):
+            query.validate()
+        query.post_processing = []
+        view.catalog = view.contextual = {
+            replace(dimension, grains=frozenset({replace(april, definition=None)}))
+        }
+        with pytest.raises(IncompleteCalendarDefinitionError):
+            host.get_extra_cache_keys(query.to_dict())
+        view.catalog = view.contextual = {
+            replace(dimension, grains=frozenset({replace(april, name="New")}))
+        }
+        assert host.get_extra_cache_keys(query.to_dict()) == original
+        view.catalog = view.contextual = {
+            replace(dimension, grains=frozenset({replace(april, definition="july")}))
+        }
+        assert host.get_extra_cache_keys(query.to_dict()) != original
+        view.contextual = {replace(dimension, grains=frozenset())}
+        with pytest.raises(QueryObjectValidationError):
+            host.get_extra_cache_keys(query.to_dict())
+        view.catalog = view.contextual
+        with pytest.raises(QueryObjectValidationError):
+            host.get_extra_cache_keys(query.to_dict())
+        query.extras = {}
+        assert host.get_extra_cache_keys(query.to_dict()) == original[:-1]
+        view.catalog = view.contextual = {replace(dimension, omitted_grain=april)}
+        assert host.get_extra_cache_keys(query.to_dict()) == original
+        query.columns = []
+        query.filter = [{"col": "event_time", "op": "==", "val": "2026-04-01"}]
+        view.catalog = view.contextual = {replace(dimension, ungrained_filter=april)}
+        assert host.get_extra_cache_keys(query.to_dict()) == original
+
+
 def test_group_order_limit_and_raw_bounds_are_independent() -> None:
     dimension: Dimension = time_dimension()
     view: GrainView = GrainView(dimension)

@@ -112,6 +112,9 @@ class DimensionInfo(BaseModel):
     groupby: bool = True
     filterable: bool = True
     grains: list[str] | None = None
+    grain_options: list[dict[str, str]] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     allows_default_grain: bool | None = None
     omitted_grain: str | None = None
     ungrained_filter: str | None = None

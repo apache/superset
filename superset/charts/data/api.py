@@ -712,6 +712,11 @@ class ChartDataRestApi(ChartRestApi):
             # otherwise the 202 is unresolvable (e.g. a guest on the default Public
             # role). Fall back to sync when it can't.
             and security_manager.can_access("can_read", "Task")
+            # A named bucket without a definition can only run synchronously.
+            and (
+                query_context.datasource.type != "semantic_view"
+                or all(query_context.query_cache_key(q) for q in query_context.queries)
+            )
         )
 
     def _run_async(

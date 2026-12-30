@@ -122,7 +122,11 @@ export type ExtraFormDataAppend = {
  * filter clauses can't be overridden */
 export type ExtraFormDataOverrideExtras = Pick<
   QueryObjectExtras,
-  'relative_start' | 'relative_end' | 'time_grain_sqla' | 'time_compare'
+  | 'relative_start'
+  | 'relative_end'
+  | 'time_grain_sqla'
+  | 'time_compare'
+  | 'dimension_grains'
 >;
 
 /** These parameters override those already present in the form data/query object */
@@ -214,6 +218,7 @@ export interface SqlaFormData extends BaseFormData {
   granularity?: string;
   granularity_sqla?: string;
   time_grain_sqla?: TimeGranularity;
+  dimension_grains?: QueryObjectExtras['dimension_grains'];
   having?: string;
 }
 

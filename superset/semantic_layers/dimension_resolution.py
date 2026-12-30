@@ -18,18 +18,20 @@
 """Resolve catalog capabilities into explicit query operands."""
 
 from collections.abc import Iterable, Mapping
-from datetime import timedelta
 from enum import Enum
 from typing import TypedDict
 
-import isodate
+import pyarrow as pa
 from superset_core.semantic_layers.types import (
     Dimension,
     DimensionSelection,
     Grain,
     GrainDefault,
+    GrainOption,
+    Grains,
     SemanticQueryRejectedError,
 )
+from typing_extensions import NotRequired
 
 from superset.exceptions import QueryObjectValidationError
 
@@ -80,24 +82,9 @@ def dimensions_by_name(dimensions: Iterable[Dimension]) -> dict[str, Dimension]:
 _MAX_GRAIN_TEXT: int = 32
 
 
-def _grain_order(grain: Grain) -> tuple[float, str]:
-    """Order grains from finest to coarsest for display.
-
-    The length is approximate (a month is 30.4375 days) and only orders a
-    list, so it must accept every representation ``Grain`` does, including
-    fractional months, which calendar arithmetic refuses.
-    """
-    duration: timedelta | isodate.Duration = isodate.parse_duration(
-        grain.representation
-    )
-    seconds: float
-    if isinstance(duration, isodate.Duration):
-        seconds = (
-            float(duration.years) * 365.25 + float(duration.months) * 30.4375
-        ) * 86400 + duration.tdelta.total_seconds()
-    else:
-        seconds = duration.total_seconds()
-    return seconds, grain.representation
+def _grain_order(grain: Grain) -> tuple[float, bool, str]:
+    """Use the SDK's display order even in refusal messages."""
+    return Grains._display_order(grain)
 
 
 def grain_label(grain: Grain) -> str:
@@ -193,15 +180,31 @@ class DimensionSupport(TypedDict):
     """Public support metadata, without provider IDs or private definitions."""
 
     grains: list[str]
+    grain_options: NotRequired[list[GrainOption]]
     allows_default_grain: bool
     omitted_grain: str
     ungrained_filter: str
 
 
-def dimension_support(dimension: Dimension) -> DimensionSupport:
+def has_grain_options(dimension: Dimension) -> bool:
+    """Decide presence from the catalog, before metric-specific narrowing."""
+    return bool(dimension.grains) or (
+        pa.types.is_date(dimension.type)
+        or pa.types.is_timestamp(dimension.type)
+        or pa.types.is_time(dimension.type)
+    )
+
+
+def dimension_support(
+    dimension: Dimension, catalog: Dimension | None = None
+) -> DimensionSupport:
     """Project provider-declared support consistently for API and MCP consumers."""
-    return {
-        "grains": sorted(grain.representation for grain in dimension.grains),
+    result: DimensionSupport = {
+        "grains": sorted(
+            grain.representation
+            for grain in dimension.grains
+            if grain.kind == "standard"
+        ),
         "allows_default_grain": dimension.allows_default_grain,
         "omitted_grain": (
             dimension.omitted_grain.representation
@@ -214,3 +217,6 @@ def dimension_support(dimension: Dimension) -> DimensionSupport:
             else dimension.ungrained_filter.value
         ),
     }
+    if has_grain_options(catalog or dimension):
+        result["grain_options"] = dimension.grain_options
+    return result

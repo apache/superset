@@ -42,6 +42,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from superset.common.utils.time_grain_utils import grouping_fields, project_grains
+from superset.exceptions import QueryObjectValidationError
 from superset.utils import json
 from superset.utils.core import (
     as_list,
@@ -1193,10 +1195,37 @@ def normalize_time_column(
 
 
 def _finalize_query_objects(
-    form_data: Mapping[str, Any], queries: list[dict[str, Any]]
+    form_data: Mapping[str, Any], queries: list[dict[str, Any]], *, mixed: bool = False
 ) -> list[dict[str, Any]]:
     """Run shared query-context mutators after every visualization adapter."""
-    return [normalize_time_column(form_data, query) for query in queries]
+    result: list[dict[str, Any]] = [
+        normalize_time_column(form_data, query) for query in queries
+    ]
+    if "dimension_grains_b" in form_data:
+        raise QueryObjectValidationError("Mixed charts share one dimension_grains map.")
+    if "dimension_grains" not in form_data:
+        return result
+    # Mixed has two primary queries. Totals and rollups are projections, not
+    # additional selections that can legitimize a stale saved field.
+    primary: list[dict[str, Any]] = result if mixed else result[:1]
+    selected: set[str] = set().union(
+        *(grouping_fields(q.get("columns") or []) for q in primary)
+    )
+    grains: object = form_data["dimension_grains"]
+    if not isinstance(grains, dict) or not grains.keys() <= selected:
+        raise QueryObjectValidationError(
+            "dimension_grains requires selected dimensions."
+        )
+    query: dict[str, Any]
+    for query in result:
+        extras: dict[str, Any] = query.get("extras") or {}
+        if "dimension_grains" in extras:
+            raise QueryObjectValidationError("Supply only one dimension_grains map.")
+        if projected := project_grains(
+            {**extras, "dimension_grains": grains}, query.get("columns") or []
+        ):
+            query["extras"] = projected
+    return result
 
 
 def _x_axis_label(
@@ -1961,7 +1990,7 @@ def build_query_objects_from_form_data(  # noqa: C901
     # Query B's suffixed vocabulary does not include an independent x-axis.
     secondary["x_axis"] = form_data.get("x_axis")
     _timeseries_query(secondary, query_b)
-    return _finalize_query_objects(form_data, [query, query_b])
+    return _finalize_query_objects(form_data, [query, query_b], mixed=True)
 
 
 def build_query_context_from_form_data(

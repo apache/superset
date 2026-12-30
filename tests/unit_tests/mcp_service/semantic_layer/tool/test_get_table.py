@@ -1323,6 +1323,23 @@ def test_get_table_calendar_dates_reach_the_temporal_filter(
     } in query["filters"]
 
 
+def test_get_table_calendar_requires_map() -> None:
+    """An advertised calendar is not an ISO shortcut."""
+    request: GetTableRequest = GetTableRequest(
+        view_id=5, dimensions=["metric_time"], time_grain="calendar:retail"
+    )
+    error: SemanticLayerError | None = get_table_module._validate_time_grain(
+        request,
+        "metric_time",
+        {"calendar:retail": "Retail", "P1D": "Day"},
+        reachable=True,
+        display_name="Orders",
+    )
+    assert error is not None
+    assert "P1D (Day)" in error.error
+    assert "(Retail)" not in error.error
+
+
 def test_get_table_unsupported_time_grain(temporal_view: MagicMock) -> None:
     """Unsupported grains list this view's queryable durations and names."""
     result: Any = get_table_module._resolve_external_view(

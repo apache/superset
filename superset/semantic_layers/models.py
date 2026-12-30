@@ -74,9 +74,11 @@ from superset.models.helpers import AuditMixinNullable, QueryResult, SoftDeleteM
 from superset.result_set import stringify_extension_columns
 from superset.semantic_layers.capabilities import supported_view_feature_names
 from superset.semantic_layers.dimension_resolution import (
+    dimension_support,
     dimensions_by_name,
     DimensionUsage,
     GrainSelectionError,
+    has_grain_options,
     resolve_dimensions,
     select_dimension,
 )
@@ -96,7 +98,13 @@ from superset.semantic_layers.execution import (
     SemanticBindingMemo,
     user_cache_partition,
 )
-from superset.semantic_layers.mapper import get_results, SUPPORTED_FILTER_OPERATORS
+from superset.semantic_layers.mapper import (
+    calendar_operands,
+    get_results,
+    IncompleteCalendarDefinitionError,
+    SUPPORTED_FILTER_OPERATORS,
+    validate_mapped_grains,
+)
 from superset.semantic_layers.registry import registry
 from superset.utils import json
 from superset.utils.core import GenericDataType, TIME_COMPARISON
@@ -701,14 +709,7 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
                 verbose_name=dimension.verbose_name,
                 description=dimension.description,
                 expression=None,
-                extra=json.dumps(
-                    {
-                        "grains": sorted(
-                            grain.representation for grain in dimension.grains
-                        ),
-                        "allows_default_grain": dimension.allows_default_grain,
-                    }
-                ),
+                extra=json.dumps(dimension_support(dimension)),
             )
             for dimension in self._unique_dimensions
         ]
@@ -746,6 +747,10 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
 
     @property
     def data(self) -> ExplorableData:
+        return self._data(include_grains=True)
+
+    def _data(self, *, include_grains: bool) -> ExplorableData:
+        """Expose grain choices in Explore without growing dashboard payloads."""
         # Discovery binds the provider first, so its faults stay classified.
         dimensions = self._unique_dimensions
         metrics = list(self._provider_metrics())
@@ -801,6 +806,11 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
                     "python_date_format": None,
                     "type": str(dimension.type),
                     "type_generic": get_column_type(dimension.type),
+                    **(
+                        {"grain_options": dimension.grain_options}
+                        if include_grains and has_grain_options(dimension)
+                        else {}
+                    ),
                     "verbose_name": dimension.verbose_name,
                     "warning_markdown": None,
                 }
@@ -876,7 +886,7 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         }
 
     def data_for_slices(self, slices: list[Any]) -> ExplorableData:
-        return self.data
+        return self._data(include_grains=False)
 
     _metadata_generation: str | None = None
 
@@ -938,6 +948,39 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         version: str | None = self.result_cache_version
         return (self.semantic_layer.type, version) if version is not None else None
 
+    def _calendar_keys(self, query_obj: QueryObjectDict) -> list[tuple[str, str, str]]:
+        """Resolve against the bound provider, never against caller definitions."""
+        if not (query_obj.get("extras") or {}).get("dimension_grains"):
+            if "extras" not in query_obj or not any(
+                query_obj.get(key)
+                for key in (
+                    "columns",
+                    "filter",
+                    "granularity",
+                    "orderby",
+                    "series_columns",
+                )
+            ):
+                return []
+            if not any(
+                grain.kind == "calendar"
+                for field in self._unique_dimensions
+                for grain in field.grains
+            ):
+                return []
+        args: dict[str, Any] = dict(query_obj)
+        query: QueryObject = QueryObject(
+            datasource=self, filters=args.pop("filter", []), **args
+        )
+        fields: set[tuple[str, str, str]] = set()
+        operand: DimensionSelection
+        for operand in calendar_operands(validate_mapped_grains(query)[0]):
+            grain: Grain | None = operand.grain
+            if not grain or not grain.definition:
+                raise IncompleteCalendarDefinitionError
+            fields.add((operand.name, grain.representation, grain.definition))
+        return sorted(fields)
+
     def get_extra_cache_keys(self, query_obj: QueryObjectDict) -> list[Hashable]:
         discriminator: tuple[str, str] | None = self.result_cache_discriminator
         # Separate cached pre-normalization results during rolling deployments.
@@ -960,6 +1003,8 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
             keys.append("semantic-series-rank-first-metric-v1")
         if (partition := user_cache_partition()) is not None:
             keys.append(partition)
+        if calendars := self._calendar_keys(query_obj):
+            keys.append(("semantic-calendars", *calendars))
         return keys
 
     @property
@@ -996,6 +1041,8 @@ class SemanticView(SoftDeleteMixin, AuditMixinNullable, Model):
         grain: Grain
         for dimension in self._unique_dimensions:
             for grain in dimension.grains:
+                if grain.kind != "standard":
+                    continue
                 seen.setdefault(
                     grain.representation,
                     {

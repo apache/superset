@@ -37,6 +37,7 @@ from superset.charts.data.form_data import set_query_context_form_data
 from superset.common.chart_data import ChartDataResultFormat
 from superset.common.utils.time_range_utils import get_since_until_from_time_range
 from superset.daos.datasource import DatasourceDAO
+from superset.exceptions import QueryObjectValidationError
 from superset.superset_typing import Column, Metric
 from superset.utils.core import DatasourceType, FilterOperator
 
@@ -336,6 +337,19 @@ def _time_range_filters(
     ]
 
 
+def _axis_grain(
+    grain: str | None, column: str | None, pinned: dict[str, str | None] | None
+) -> str | None:
+    """A map entry replaces a matching legacy shortcut, never a competing one."""
+    if grain and column and pinned and column in pinned:
+        if grain != pinned[column] or grain.startswith("calendar:"):
+            raise QueryObjectValidationError(
+                "time_grain conflicts with dimension_grains."
+            )
+        return None
+    return grain
+
+
 def build_query_dict(
     *,
     time_column: str | None = None,
@@ -345,6 +359,7 @@ def build_query_dict(
     time_range: str | None = None,
     time_grain: str | None = None,
     grain_column: str | None = None,
+    dimension_grains: dict[str, str | None] | None = None,
     limit: int | None = None,
     offset: int = 0,
     order: Sequence[OrderSpec] | None = None,
@@ -366,6 +381,7 @@ def build_query_dict(
         )
 
     query_columns: list[Column] = list(dimensions or [])
+    time_grain = _axis_grain(time_grain, grain_column, dimension_grains)
     if time_grain and grain_column:
         # A grain only takes effect on a BASE_AXIS adhoc column
         # (`SqlaTable.adhoc_column_to_sqla` gates on it); `extras.time_grain_sqla`
@@ -402,7 +418,9 @@ def build_query_dict(
         query_dict["row_offset"] = offset
     if time_column:
         query_dict["granularity"] = time_column
-    extras: dict[str, str] = {}
+    extras: dict[str, Any] = {}
+    if dimension_grains:
+        extras["dimension_grains"] = dict(dimension_grains)
     # Do not set QueryObject.time_range here. Relative ranges must keep
     # from_dttm/to_dttm in the cache key so day rollovers re-execute.
     # Jinja get_time_filter() still sees the range because

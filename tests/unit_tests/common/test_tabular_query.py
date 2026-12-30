@@ -97,6 +97,26 @@ def test_build_query_dict_time_grain_emits_base_axis_column() -> None:
     assert query_dict["extras"] == {"time_grain_sqla": "P1D"}
 
 
+def test_grain_map_is_the_only_operand_for_a_pinned_field() -> None:
+    """A matching ISO shortcut is redundant and a competing one is invalid."""
+    from superset.exceptions import QueryObjectValidationError
+
+    grains: dict[str, str | None] = {"ds": "P1M", "start": None}
+    assert build_query_dict(
+        dimensions=["ds", "start"],
+        time_grain="P1M",
+        grain_column="ds",
+        dimension_grains=grains,
+    )["extras"] == {"dimension_grains": grains}
+    with pytest.raises(QueryObjectValidationError):
+        build_query_dict(
+            dimensions=["ds", "start"],
+            time_grain="P1M",
+            grain_column="start",
+            dimension_grains=grains,
+        )
+
+
 def test_build_query_dict_grain_replaces_plain_dimension() -> None:
     """Naming the temporal column as a dimension must not duplicate it."""
     query_dict = build_query_dict(

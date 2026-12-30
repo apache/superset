@@ -19,6 +19,30 @@ from __future__ import annotations
 
 from typing import Any
 
+from superset.exceptions import QueryObjectValidationError
+
+
+def grouping_fields(columns: list[Any]) -> set[str]:
+    """Use the physical member, not the display label of a generic axis."""
+    return {
+        name
+        for column in columns
+        if isinstance(
+            name := column.get("sqlExpression") if isinstance(column, dict) else column,
+            str,
+        )
+    }
+
+
+def project_grains(extras: dict[str, Any], columns: list[Any]) -> dict[str, Any]:
+    """Project a validated grouping onto a derived query without aliasing siblings."""
+    result: dict[str, Any] = dict(extras)
+    grains: dict[str, str | None] = result.pop("dimension_grains", {})
+    selected: set[str] = grouping_fields(columns)
+    if retained := {key: grain for key, grain in grains.items() if key in selected}:
+        result["dimension_grains"] = retained
+    return result
+
 
 def apply_time_grain_to_base_axis(
     query: dict[str, Any],
@@ -36,6 +60,13 @@ def apply_time_grain_to_base_axis(
     saved grain keeps winning. Match the ``BASE_AXIS`` gate in
     ``adhoc_column_to_sqla`` regardless of the column's position in the list.
     """
+    if time_grain.startswith("calendar:"):
+        raise QueryObjectValidationError("Use dimension_grains for a calendar.")
+    pinned: dict[str, str | None] = (query.get("extras") or {}).get(
+        "dimension_grains", {}
+    )
     for column in query.get("columns") or []:
         if isinstance(column, dict) and column.get("columnType") == "BASE_AXIS":
+            if column.get("sqlExpression") in pinned:
+                continue
             column["timeGrain"] = time_grain

@@ -764,7 +764,10 @@ def test_enabled_suggestion_caches_preserve_timeout_and_hits(
     cache.get.assert_called_once()
     cache.set.assert_called_once()
     assert cache.set.call_args.kwargs["timeout"] == expected_timeout
-    cache.get.return_value = response.json["result"]
+    # The compatibility cache stores an internal projection marker, not sent to clients.
+    cache.get.return_value = (
+        cache.set.call_args.args[1] if compatible else response.json["result"]
+    )
     cache.reset_mock()
     cached_response: Any = (
         client.post("/api/v1/datasource/semantic_view/1/compatible", json={})

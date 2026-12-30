@@ -30,9 +30,79 @@ from superset.common.form_data_query_context import (
     query_fields_from_form_data,
     retain_mixed_timeseries_secondary_form_data,
 )
+from superset.exceptions import QueryObjectValidationError
 from superset.utils.core import get_column_name, QueryObjectFilterClause
 
 DATASOURCE = {"id": 7, "type": "table"}
+
+
+def test_mixed_grains_share_one_axis_and_validate_the_union() -> None:
+    """A B-only field is selected, but it must not leak into query A."""
+    grains: dict[str, str | None] = {
+        "day": "calendar:sunday",
+        "shipped": "calendar:fiscal",
+        "placed": None,
+    }
+    form: dict[str, Any] = {
+        "datasource": "1__semantic_view",
+        "viz_type": "mixed_timeseries",
+        "metrics": ["revenue"],
+        "metrics_b": ["cost"],
+        "x_axis": "day",
+        "groupby": ["placed"],
+        "groupby_b": ["shipped"],
+        "dimension_grains": grains,
+    }
+    queries: list[dict[str, Any]] = build_query_objects_from_form_data(form)
+    assert [query["extras"]["dimension_grains"] for query in queries] == [
+        {"day": "calendar:sunday", "placed": None},
+        {"day": "calendar:sunday", "shipped": "calendar:fiscal"},
+    ]
+    with pytest.raises(QueryObjectValidationError):
+        build_query_objects_from_form_data({**form, "groupby_b": []})
+    with pytest.raises(QueryObjectValidationError):
+        build_query_objects_from_form_data({**form, "dimension_grains_b": grains})
+    form.pop("viz_type")
+    explicit: list[dict[str, Any]] = build_query_objects_from_form_data(
+        form, viz_type="mixed_timeseries"
+    )
+    assert [q["extras"]["dimension_grains"] for q in explicit] == [
+        q["extras"]["dimension_grains"] for q in queries
+    ]
+
+
+@pytest.mark.parametrize("calculation", ["row_limit", "all_records"])
+def test_table_projects_grains_only_on_grouped_queries(calculation: str) -> None:
+    """Page, count and window totals share the grouping, not mutable extras."""
+    grains: dict[str, str] = {"day": "calendar:sunday"}
+    form: dict[str, Any] = {
+        "datasource": "1__semantic_view",
+        "viz_type": "table",
+        "groupby": ["day"],
+        "dimension_grains": grains,
+        "metrics": ["sales"],
+        "percent_metrics": ["sales"],
+        "show_totals": True,
+        "server_pagination": True,
+        "row_limit": 20,
+        "percent_metric_calculation": calculation,
+    }
+    queries: list[dict[str, Any]] = build_query_objects_from_form_data(form)
+    assert len(queries) == 4
+    assert queries[1]["is_rowcount"]
+    assert queries[2].get("is_window_totals", False) == (calculation == "row_limit")
+    query: dict[str, Any]
+    for query in queries:
+        if query["columns"]:
+            assert query["extras"]["dimension_grains"] == grains
+        else:
+            assert "dimension_grains" not in query.get("extras", {})
+    queries[0]["extras"]["dimension_grains"].clear()
+    assert (
+        queries[1]["extras"]["dimension_grains"] == grains == {"day": "calendar:sunday"}
+    )
+    with pytest.raises(QueryObjectValidationError):
+        build_query_objects_from_form_data({**form, "groupby": ["other"]})
 
 
 @pytest.mark.parametrize(

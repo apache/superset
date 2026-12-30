@@ -298,10 +298,15 @@ def _validate_time_grain(
         return _incompatible_dimensions_error(
             [grain_column], request.metrics, display_name
         )
-    if request.time_grain in column_grains:
+    standard: dict[str, str] = {
+        key: name
+        for key, name in column_grains.items()
+        if not key.startswith("calendar:")
+    }
+    if request.time_grain in standard:
         return None
     choices: str = ", ".join(
-        f"{duration} ({name})" for duration, name in sorted(column_grains.items())
+        f"{duration} ({name})" for duration, name in sorted(standard.items())
     )
     return SemanticLayerError.create(
         error="Unsupported time_grain "
@@ -609,6 +614,7 @@ def _build_query_dict(
         time_column=time_col,
         time_grain=request.time_grain,
         grain_column=grain_column,
+        dimension_grains=request.dimension_grains,
         metrics=request.metrics,
         dimensions=request.dimensions,
         filters=[
@@ -628,9 +634,6 @@ def _build_query_dict(
         rewrite_one_sided_time_range=request.view_id is not None,
     )
 
-    # Preserve explicit null separately from Explore's cleared BASE_AXIS grain.
-    if request.dimension_grains:
-        query.setdefault("extras", {})["dimension_grains"] = request.dimension_grains
     return query
 
 

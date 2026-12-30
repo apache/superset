@@ -142,6 +142,60 @@ test('unknown member evidence retains independent dimension grain support', () =
   ).toEqual({ choices: [['P1M', 'Month']], clearable: false });
 });
 
+test('catalog and contextual lists narrow the bound axis, including known empty support', () => {
+  const month = {
+    id: 'P1M',
+    kind: 'standard',
+    label: 'Month',
+    duration: 'P1M',
+  } as const;
+  const datasource = {
+    ...state.datasource,
+    columns: [{ column_name: 'event_time', grain_options: [month] }],
+  };
+  expect(
+    semanticGrainProps({ datasource, controls: state.controls }).choices,
+  ).toEqual([choices[2]]);
+  expect(
+    semanticGrainProps({
+      ...state,
+      datasource: {
+        ...datasource,
+        columns: [{ column_name: 'event_time', grain_options: [] }],
+      },
+    }).choices,
+  ).toEqual([]);
+  expect(
+    semanticGrainProps({
+      ...state,
+      datasource,
+      compatibility: {
+        status: 'unknown',
+        dimensionSupport: { event_time: { ...support, grain_options: [] } },
+      },
+    }),
+  ).toEqual({ choices: [], clearable: false });
+  expect(
+    semanticGrainProps({
+      ...state,
+      datasource,
+      compatibility: {
+        status: 'verified',
+        dimensionSupport: { event_time: { ...support, grain_options: null } },
+      },
+    }).choices,
+  ).toEqual([choices[2]]);
+  expect(
+    semanticGrainProps({
+      ...state,
+      datasource: {
+        ...datasource,
+        columns: [{ column_name: 'event_time', grain_options: [month, month] }],
+      },
+    }).choices,
+  ).toEqual([]);
+});
+
 test('an adhoc axis resolves support by its SQL expression', () => {
   expect(
     semanticGrainProps({

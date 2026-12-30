@@ -125,6 +125,13 @@ def test_should_run_async_requires_async_mode_flag() -> None:
 
         # Opted in → async.
         assert api._should_run_async({"async_mode": True}, qc) is True
+        # A calendar without a stable definition cannot satisfy async read-back.
+        qc.datasource.type = "semantic_view"
+        qc.queries = [MagicMock(result_type=None)]
+        qc.query_cache_key.return_value = None
+        assert api._should_run_async({"async_mode": True}, qc) is False
+        qc.query_cache_key.return_value = "calendar-bound"
+        assert api._should_run_async({"async_mode": True}, qc) is True
         # Absent or false → synchronous (programmatic clients keep the 200 flow).
         assert api._should_run_async({}, qc) is False
         assert api._should_run_async({"async_mode": False}, qc) is False

@@ -2963,8 +2963,12 @@ def test_semantic_grouping_sets_fallback_bounds_each_level(app: Flask) -> None:
     datasource.type = "semantic_view"
     query: QueryObject = QueryObject(
         datasource=datasource,
-        columns=["region"],
-        grouping_sets=[["region"], []],
+        columns=["day", "region"],
+        grouping_sets=[["day"], []],
+        extras={
+            "dimension_grains": {"day": "calendar:retail"},
+            "semantic_selection_version": "v1",
+        },
         row_limit=3,
     )
     processor: QueryContextProcessor = QueryContextProcessor(MagicMock())
@@ -2972,6 +2976,10 @@ def test_semantic_grouping_sets_fallback_bounds_each_level(app: Flask) -> None:
 
     def execute(sub_query: QueryObject) -> QueryResult:
         assert sub_query.row_limit == 3
+        assert sub_query.extras["semantic_selection_version"] == "v1"
+        assert sub_query.extras.get("dimension_grains") == (
+            {"day": "calendar:retail"} if sub_query.columns else None
+        )
         assert sub_query.row_offset == 0
         return QueryResult(
             df=pd.DataFrame({"sales": [1, 2]}),
@@ -2982,6 +2990,7 @@ def test_semantic_grouping_sets_fallback_bounds_each_level(app: Flask) -> None:
     datasource.get_query_result.side_effect = execute
     result: QueryResult = processor._grouping_sets_fallback(query)
     assert len(result.df) == 4
+    assert query.extras["dimension_grains"] == {"day": "calendar:retail"}
     assert datasource.get_query_result.call_count == 2
 
     datasource.get_query_result.reset_mock()
@@ -4078,6 +4087,18 @@ def test_get_viz_annotation_data_interval_without_end_column_uses_range(
         {"col": "order_date", "op": "TEMPORAL_RANGE", "val": HOST_RANGE}
     ]
     assert source.from_dttm == datetime(2004, 1, 1)
+
+
+def test_annotation_cannot_inherit_a_calendar(app_context: Any) -> None:
+    """An independent source retains its own grain; inherited calendars fail."""
+    source: QueryObject = _source_query()
+    host: QueryObject = _host_query()
+    host.columns = [_axis_column("")]
+    host.extras = {"dimension_grains": {"order_date": "calendar:retail"}}
+    _run_layer({}, [source], host)
+    assert source.extras["time_grain_sqla"] == "P1D"
+    with pytest.raises(QueryObjectValidationError, match="calendar"):
+        _run_layer({"overrides": {"time_grain_sqla": None}}, [source], host)
 
 
 def test_get_viz_annotation_data_inherits_host_time_grain(app_context: Any) -> None:

@@ -209,6 +209,13 @@ def query_context_payload(
         return metric.get("label") if isinstance(metric, dict) else metric
 
     columns: list[Any] = [d for d in binding.get("dimensions") or [] if d]
+    if source.type == SEMANTIC_VIEW and (
+        binding.get("dimension_grains")
+        or str(binding.get("timeGrain")).startswith("calendar:")
+    ):
+        raise QueryObjectValidationError(
+            "Canvas cannot represent this calendar selection."
+        )
     if (grain := binding.get("timeGrain")) and columns:
         # The x-axis column as Explore sends it, so the dataset truncates it
         # to the grain and the row keeps the column's name.
