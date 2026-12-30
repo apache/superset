@@ -81,7 +81,7 @@ spec:
       securityContext:
         {{- $podSecurityContext := deepCopy (.Values.supersetNode.podSecurityContext | default dict) }}
         {{- if not (hasKey $podSecurityContext "runAsUser") }}
-        {{- $_ := set $podSecurityContext "runAsUser" .Values.runAsUser }}
+        {{- $_ := set $podSecurityContext "runAsUser" (and (kindIs "string" .Values.runAsUser) (ne .Values.runAsUser "") | ternary (int64 .Values.runAsUser) .Values.runAsUser) }}
         {{- end }}
         {{- $containerUser := get (.Values.supersetNode.containerSecurityContext | default dict) "runAsUser" | toString }}
         {{- if and (ne (int $podSecurityContext.runAsUser) 0) (ne $containerUser "0") (not (hasKey $podSecurityContext "runAsNonRoot")) }}

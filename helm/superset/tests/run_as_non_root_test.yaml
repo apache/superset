@@ -51,3 +51,17 @@ tests:
       - equal:
           path: spec.template.spec.securityContext.runAsNonRoot
           value: false
+  - it: renders a string runAsUser as a number
+    set:
+      runAsUser: "1000"
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 1000
+  - it: does not turn an empty runAsUser into root
+    set:
+      runAsUser: ""
+    asserts:
+      - notEqual:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 0
