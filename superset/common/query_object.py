@@ -1042,14 +1042,17 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             return options
 
         is_calendar = getattr(self.datasource, "is_calendar_date_column", None)
-        columns_by_name = {col.column_name: col for col in self.datasource.columns}
+        columns_by_name = {
+            cast(str, col.column_name): col for col in self.datasource.columns
+        }
         resolved_levels: list[Any] = []
         changed = False
         for level in levels:
             if (
                 isinstance(level, dict)
                 and "is_date" not in level
-                and (time_column := level.get("time_column"))
+                and isinstance(time_column := level.get("time_column"), str)
+                and time_column
                 and self._is_tree_date_column(
                     columns_by_name.get(time_column), is_calendar
                 )

@@ -448,6 +448,44 @@ def test_exec_post_processing_tree_rows_date_vs_timestamp_columns() -> None:
     assert ts_query.exec_post_processing(df_ts)["step"].tolist() == ["nov9_midnight"]
 
 
+def test_exec_post_processing_tree_rows_rejects_non_string_time_column() -> None:
+    """Non-string ``time_column`` fails in ``_exec_operation`` as bad request."""
+    datasource = SqlaTable(
+        table_name="events",
+        database=Database(sqlalchemy_uri="sqlite://"),
+        columns=[TableColumn(column_name="d", type="DATE", is_dttm=True)],
+    )
+    df = pd.DataFrame(
+        {
+            "parent": ["p1"],
+            "step": ["nov8"],
+            "d": ["2026-11-08"],
+        }
+    )
+    query = QueryObject(
+        datasource=datasource,
+        row_limit=100,
+        post_processing=[
+            {
+                "operation": "tree_rows",
+                "options": {
+                    "levels": [
+                        {"id_column": "parent", "columns": ["parent"]},
+                        {
+                            "id_column": "step",
+                            "columns": ["step", "d"],
+                            "time_column": ["d"],
+                        },
+                    ],
+                },
+            }
+        ],
+    )
+
+    with pytest.raises(InvalidPostProcessingError):
+        query.exec_post_processing(df)
+
+
 def test_cache_key_consistent_for_query_object():
     """
     When the same query is object is used, the
