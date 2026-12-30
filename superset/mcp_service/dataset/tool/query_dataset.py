@@ -211,6 +211,14 @@ def _filter_status(
             status, reason = FILTER_UNRESOLVED, _TEMPLATE_CONSUMED_REASON
         elif filter_.col not in applied:
             status, reason = FILTER_UNRESOLVED, _NOT_REPORTED_REASON
+        elif (
+            filter_.op == "TEMPORAL_RANGE"
+            and filter_.col not in datetime_columns
+            and not (isinstance(filter_.val, str) and is_no_time_range(filter_.val))
+        ):
+            # Explicit ranges keep their own column instead of using the
+            # primary time column's fallback or query-level bounds.
+            status, reason = FILTER_UNRESOLVED, _NON_DATETIME_TIME_COLUMN_REASON
         statuses.append(
             QueryDatasetFilterStatus(
                 col=filter_.col,
