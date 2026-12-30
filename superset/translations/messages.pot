@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 18:53-0800\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -648,6 +648,10 @@ msgid "%s column(s)"
 msgstr ""
 
 #, python-format
+msgid "%s could not be tagged because you don’t have edit permissions to all selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -721,10 +725,6 @@ msgstr[1] ""
 
 #, python-format
 msgid "%s item(s)"
-msgstr ""
-
-#, python-format
-msgid "%s items could not be tagged because you don’t have edit permissions to all selected objects."
 msgstr ""
 
 #, python-format
@@ -816,6 +816,12 @@ msgstr[1] ""
 #, python-format
 msgid "%s saved metric(s)"
 msgstr ""
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "%s second"
@@ -1408,6 +1414,9 @@ msgstr ""
 msgid "A password reset was requested for the %(app_name)s account \"%(username)s\"."
 msgstr ""
 
+msgid "A pivot table needs at least one metric"
+msgstr ""
+
 msgid "A polar coordinate chart where the circle is broken into wedges of equal angle, and the value represented by any wedge is illustrated by its area, rather than its radius or sweep angle. Click a wedge to expand its time period into a full pie."
 msgstr ""
 
@@ -1782,9 +1791,6 @@ msgid "Add new formatter"
 msgstr ""
 
 msgid "Add numbered column"
-msgstr ""
-
-msgid "Add or edit display controls"
 msgstr ""
 
 msgid "Add or edit filters and controls"
@@ -2246,10 +2252,10 @@ msgstr ""
 msgid "Already at this version"
 msgstr ""
 
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution, or to the ridgeline style to follow how that shape shifts across ordered groups."
 msgstr ""
 
-msgid "Also overwrite all assets (charts, datasets and databases)"
+msgid "Also overwrite all assets (charts, datasets, databases and annotation layers). Dataset columns, metrics and annotations missing from the file are deleted."
 msgstr ""
 
 msgid "Altered"
@@ -3299,7 +3305,7 @@ msgstr ""
 msgid "Box Plot"
 msgstr ""
 
-msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide. Ridgeline draws one curve per row on a shared value axis, which makes it easier to follow how a distribution shifts across ordered groups such as months."
 msgstr ""
 
 msgid "Break"
@@ -3666,7 +3672,7 @@ msgstr ""
 msgid "Categories"
 msgstr ""
 
-msgid "Categories to group by on the x-axis."
+msgid "Categories to group by on the x-axis, or one row each in the ridgeline style."
 msgstr ""
 
 msgid "Category"
@@ -4594,10 +4600,10 @@ msgstr ""
 msgid "Column containing ISO 3166-2 codes of region/province/department in your table."
 msgstr ""
 
-msgid "Column containing latitude data"
+msgid "Column containing latitude data, in decimal degrees"
 msgstr ""
 
-msgid "Column containing longitude data"
+msgid "Column containing longitude data, in decimal degrees"
 msgstr ""
 
 msgid "Column data types"
@@ -5609,6 +5615,10 @@ msgstr ""
 msgid "Dashboard cannot be restored because its slug is now used by another active dashboard. Rename one of the dashboards and retry."
 msgstr ""
 
+#, python-format
+msgid "Dashboard cannot be restored because slug '%(slug)s' is already in use by another active dashboard. Rename one of the dashboards and retry."
+msgstr ""
+
 msgid "Dashboard cannot be unfavorited."
 msgstr ""
 
@@ -5892,6 +5902,13 @@ msgid "Dataset already exists."
 msgstr ""
 
 msgid "Dataset cannot be restored because another active dataset already references the same physical table (same database, catalog, schema, and table name). Delete the duplicate or rename the table before restoring."
+msgstr ""
+
+msgid "Dataset cannot be restored because another dataset already references the same physical table (same database, catalog, schema, and table name). Rename the duplicate's table, or delete it permanently — an archived dataset still holds its table until then — before restoring."
+msgstr ""
+
+#, python-format
+msgid "Dataset cannot be restored because table '%(table_name)s' is already in use: another dataset already references the same physical table (same database, catalog, schema, and table name). Rename the duplicate's table, or delete it permanently — an archived dataset still holds its table until then — before restoring."
 msgstr ""
 
 msgid "Dataset changed since you opened it"
@@ -6816,6 +6833,9 @@ msgstr ""
 msgid "Drag to reorder"
 msgstr ""
 
+msgid "Draw a dashed line at the average of all bars not hidden from the legend. Stacked bars count as their total. Not available with a forecast."
+msgstr ""
+
 msgid "Draw a marker on data points. Only applicable for line types."
 msgstr ""
 
@@ -7186,6 +7206,9 @@ msgstr ""
 
 #, python-format
 msgid "Either the username \"%(username)s\" or the password is incorrect."
+msgstr ""
+
+msgid "Either the username or the password is incorrect."
 msgstr ""
 
 msgid "Either the username or the password is wrong."
@@ -7560,6 +7583,10 @@ msgstr ""
 msgid "Error fetching charts"
 msgstr ""
 
+#, python-format
+msgid "Error fetching tags: %s"
+msgstr ""
+
 msgid "Error handling"
 msgstr ""
 
@@ -7623,6 +7650,9 @@ msgid "Error reading Excel file"
 msgstr ""
 
 msgid "Error saving dataset"
+msgstr ""
+
+msgid "Error tag object is not referenced!"
 msgstr ""
 
 msgid "Error unfaving chart"
@@ -9017,6 +9047,9 @@ msgstr ""
 msgid "How do you want to enter service account credentials?"
 msgstr ""
 
+msgid "How far each curve may extend into the rows above it. 0 keeps every curve inside its own row; 1 lets it reach one full row higher."
+msgstr ""
+
 msgid "How labels wider than the max width are shortened. \"Truncate\" cuts the label and adds an ellipsis. \"Break\" wraps the label onto additional lines."
 msgstr ""
 
@@ -9552,6 +9585,10 @@ msgstr ""
 
 #, python-format
 msgid "Invalid time range for %(column)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "Invalid whisker_type: %(whisker_type)s. Valid values are: %(valid_values)s"
 msgstr ""
 
 msgid "Inverse"
@@ -10155,6 +10192,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr ""
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -10232,6 +10272,9 @@ msgstr ""
 
 #, python-format
 msgid "Loading %s"
+msgstr ""
+
+msgid "Loading charts…"
 msgstr ""
 
 msgid "Loading dependent semantic views"
@@ -11413,6 +11456,9 @@ msgstr ""
 msgid "No native filters affect this chart."
 msgstr ""
 
+msgid "No numeric metric values returned for this range."
+msgstr ""
+
 msgid "No partition column is set."
 msgstr ""
 
@@ -11811,9 +11857,6 @@ msgid "October"
 msgstr ""
 
 msgid "Off"
-msgstr ""
-
-msgid "Offline"
 msgstr ""
 
 msgid "Older history exists but is beyond what can be shown here."
@@ -13797,6 +13840,9 @@ msgstr ""
 msgid "Rich tooltip"
 msgstr ""
 
+msgid "Ridgeline"
+msgstr ""
+
 msgid "Right"
 msgstr ""
 
@@ -13944,6 +13990,9 @@ msgid "Rule Name"
 msgstr ""
 
 msgid "Rule added"
+msgstr ""
+
+msgid "Rule updated"
 msgstr ""
 
 msgid "Run"
@@ -15308,6 +15357,9 @@ msgstr ""
 msgid "Show all columns"
 msgstr ""
 
+msgid "Show average line"
+msgstr ""
+
 msgid "Show axis labels"
 msgstr ""
 
@@ -15674,6 +15726,9 @@ msgstr ""
 msgid "Sorry, something went wrong. Try again later."
 msgstr ""
 
+msgid "Sorry, there is no chart definition associated with the chart trying to be added."
+msgstr ""
+
 #, python-format
 msgid "Sorry, there was an error saving this %s: %s"
 msgstr ""
@@ -15971,6 +16026,9 @@ msgstr ""
 msgid "Stop running (Ctrl + x)"
 msgstr ""
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr ""
 
@@ -16260,6 +16318,10 @@ msgstr ""
 msgid "Table cache timeout"
 msgstr ""
 
+#, python-brace-format
+msgid "Table chart only. Show cells as links that open in a new tab. {value} is replaced with the cell value, for example https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 msgid "Table columns"
 msgstr ""
 
@@ -16327,8 +16389,9 @@ msgstr ""
 msgid "Tag updated"
 msgstr ""
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
+msgid "Tagged %s"
 msgstr ""
 
 msgid "Tagged Object could not be deleted."
@@ -16612,6 +16675,10 @@ msgstr ""
 msgid "The canvas could not be created."
 msgstr ""
 
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
 msgid "The canvas is ready. Everything on the dashboard was carried over."
 msgstr ""
 
@@ -16622,10 +16689,6 @@ msgid "The canvas was replaced since this draft started, so all your changes wer
 msgstr ""
 
 msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
-msgstr ""
-
-#, python-format
-msgid "The canvas could not be renamed: %s"
 msgstr ""
 
 #, python-format
@@ -18093,6 +18156,9 @@ msgstr ""
 msgid "This chart can't be shown here because its database connection isn't set up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
 
+msgid "This chart can't render because the Content Security Policy blocks the code Handlebars generates from templates. Ask your administrator about allowing 'unsafe-eval' in script-src."
+msgstr ""
+
 msgid "This chart couldn't be drawn."
 msgstr ""
 
@@ -18733,6 +18799,9 @@ msgstr ""
 msgid "Time comparison is not yet supported on semantic views. Remove the time shift and try again."
 msgstr ""
 
+msgid "Time comparison query failed"
+msgstr ""
+
 msgid ""
 "Time delta in natural language\n"
 "                  (example:  24 hours, 7 days, 56 weeks, 365 days)"
@@ -19043,6 +19112,9 @@ msgstr ""
 
 #, python-format
 msgid "Total: %s"
+msgstr ""
+
+msgid "Totals query failed"
 msgstr ""
 
 msgid "Track job"
@@ -20688,7 +20760,7 @@ msgid "You already had unsaved changes to this canvas, so they were reopened. Di
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
+msgid "You are adding tags to %s"
 msgstr ""
 
 msgid "You are already subscribed to this chart. Your existing report has been opened for editing."
@@ -21128,6 +21200,9 @@ msgid "ZIP file contains multiple file types"
 msgstr ""
 
 msgid "ZIP file contains no data files"
+msgstr ""
+
+msgid "ZIP file is corrupt or password-protected"
 msgstr ""
 
 msgid "Zebra striping"
@@ -22018,7 +22093,7 @@ msgstr ""
 msgid "pending"
 msgstr ""
 
-msgid "percentiles must be a list or tuple with two numeric values, of which the first is lower than the second value"
+msgid "percentiles must be a list or tuple with two numeric values between 0 and 100, of which the first is lower than the second value"
 msgstr ""
 
 msgid "permalink state not found"
@@ -22380,4 +22455,28 @@ msgid "№"
 msgstr ""
 
 msgid "⌘ + click"
+msgstr ""
+
+msgid "%s limit reached: it has the first %s rows, and there may be more. Narrow the filters to get the rest."
+msgstr ""
+
+msgid "%s limit reached: it has the first %s of %s rows. Narrow the filters to get the rest."
+msgstr ""
+
+msgid "Fetching %s rows for the %s file…"
+msgstr ""
+
+msgid "Fetching rows for the %s file…"
+msgstr ""
+
+msgid "Downloading the %s file…"
+msgstr ""
+
+msgid "Creating the screenshot…"
+msgstr ""
+
+msgid "Creating the PDF…"
+msgstr ""
+
+msgid "%s s · please keep this page open"
 msgstr ""

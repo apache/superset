@@ -593,6 +593,43 @@ def test_extract_tables_select_from_values() -> None:
     assert extract_tables_from_sql("SELECT * FROM VALUES (13, 42)") == set()
 
 
+def test_extract_tables_values_with_subquery() -> None:
+    """
+    Test that a top-level ``VALUES`` clause whose rows contain sub-queries has
+    those sub-queries' tables extracted.
+
+    A bare ``VALUES`` row expression is not a query sqlglot builds a scope for,
+    so scope traversal alone would miss any table a scalar sub-query inside the
+    row reads, even though the engine evaluates it.
+    """
+    assert extract_tables_from_sql(
+        "VALUES ((SELECT string_agg(name, ',') FROM t1))"
+    ) == {Table("t1")}
+
+    assert extract_tables_from_sql(
+        "VALUES ((SELECT max(id) FROM t1)), ((SELECT min(id) FROM t2))"
+    ) == {Table("t1"), Table("t2")}
+
+    # A CTE defined inside the sub-query resolves to its underlying table, not
+    # the CTE alias.
+    assert extract_tables_from_sql(
+        "VALUES ((WITH c AS (SELECT * FROM t1) SELECT count(*) FROM c))"
+    ) == {Table("t1")}
+    # ...including when the CTE is referenced from a deeper sub-query.
+    assert extract_tables_from_sql(
+        "VALUES ((WITH c AS (SELECT * FROM t1) SELECT (SELECT count(*) FROM c)))"
+    ) == {Table("t1")}
+
+    # Rows with no sub-query still read no tables.
+    assert extract_tables_from_sql("VALUES (1, 2), (3, 4)") == set()
+
+    # A set operation operand sqlglot can't build a scope for falls back to a
+    # flat scan, like the same fragment does outside ``VALUES``.
+    assert extract_tables_from_sql(
+        "VALUES ((SELECT 1 FROM t1 WHERE x IN (1 = 1 UNION ALL SELECT y FROM t2)))"
+    ) == {Table("t1"), Table("t2")}
+
+
 def test_extract_tables_select_array() -> None:
     """
     Test that queries selecting arrays work as expected.
@@ -5743,11 +5780,32 @@ def test_cap_limit_oracle_complex_fetch_wraps_with_unique_names(
     statement.cap_limit_value(10, method)
 
     rendered = statement.format(comments=False)
-    assert "__superset_limit" in rendered
+    # Oracle rejects unquoted names that don't start with a letter (ORA-00911).
+    assert ') "__superset_limit"\nFETCH FIRST 10 ROWS ONLY' in rendered
     assert fetch in rendered
     assert statement.get_limit_value() == 10
     if renamed:
         assert renamed in rendered
+
+
+@pytest.mark.parametrize(
+    "engine, quoted",
+    [("oracle", True), ("postgresql", False), ("sqlite", False)],
+)
+def test_cap_limit_wrapper_alias_round_trips(engine: str, quoted: bool) -> None:
+    """The wrapper alias is quoted only on Oracle and survives a re-parse."""
+    statement = SQLStatement(
+        "SELECT a FROM t ORDER BY a FETCH FIRST 5 ROWS WITH TIES", engine
+    )
+
+    statement.cap_limit_value(10)
+
+    rendered = statement.format(comments=False)
+    reparsed = SQLStatement(rendered, engine)
+    alias = reparsed._parsed.args["from_"].this.args["alias"].this
+    assert alias.name == "__superset_limit"
+    assert alias.quoted is quoted
+    assert reparsed.format(comments=False) == rendered
 
 
 @pytest.mark.parametrize("method", [LimitMethod.FORCE_LIMIT, LimitMethod.WRAP_SQL])
@@ -5803,7 +5861,8 @@ def test_cap_limit_oracle_complex_fetch_wraps_compound_queries(
     statement.cap_limit_value(10, method)
 
     rendered = statement.format(comments=False)
-    assert "__superset_limit" in rendered
+    # Oracle rejects unquoted names that don't start with a letter (ORA-00911).
+    assert ') "__superset_limit"\nFETCH FIRST 10 ROWS ONLY' in rendered
     assert fetch in rendered
     assert statement.get_limit_value() == 10
     if renamed:
@@ -13689,3 +13748,69 @@ def test_partition_macro_table_rejects_a_malformed_name(name: str) -> None:
     """
     with pytest.raises(SupersetParseError, match="Invalid table name"):
         partition_macro_table(name)
+
+
+@pytest.mark.parametrize(
+    "sql, expected_sql, changed",
+    [
+        (
+            "SELECT ROUND(SUM(CASE WHEN year < 2000 THEN sales ELSE 0 END), 2) FROM t",
+            "SELECT ROUND(CAST(SUM(CASE WHEN year < 2000 THEN sales ELSE 0 END) "
+            "AS DECIMAL), 2) FROM t",
+            True,
+        ),
+        (
+            "SELECT round(avg(x), 1) AS a FROM t",
+            "SELECT ROUND(CAST(AVG(x) AS DECIMAL), 1) AS a FROM t",
+            True,
+        ),
+        ("SELECT ROUND(x) FROM t", "SELECT ROUND(x) FROM t", False),
+        (
+            "SELECT ROUND(x::numeric, 2) FROM t",
+            "SELECT ROUND(CAST(x AS DECIMAL), 2) FROM t",
+            False,
+        ),
+        ("SELECT x FROM t", "SELECT x FROM t", False),
+    ],
+)
+def test_cast_round_arguments_to_numeric(
+    sql: str, expected_sql: str, changed: bool
+) -> None:
+    """
+    A two-argument ``ROUND`` gets a ``NUMERIC`` value, which PostgreSQL needs:
+    it has no ``ROUND(double precision, integer)``.
+    """
+    statement = SQLStatement(sql, "postgresql")
+
+    assert statement.cast_round_arguments_to_numeric() is changed
+    assert statement.format(comments=False).split() == expected_sql.split()
+
+
+def test_cast_round_widens_real_before_numeric() -> None:
+    """Widen REAL before NUMERIC to preserve its significant digits."""
+    statement = SQLStatement("SELECT ROUND(SUM(x), 2) FROM t", "postgresql")
+
+    assert statement.cast_round_arguments_to_numeric(widen_real=True)
+    assert (
+        statement.format(comments=False).split()
+        == (
+            "SELECT ROUND(CAST(CAST(SUM(x) AS DOUBLE PRECISION) AS DECIMAL), 2) FROM t"
+        ).split()
+    )
+    assert not statement.cast_round_arguments_to_numeric(widen_real=True)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT ROUND((x::numeric(10,4)), 2) FROM t",
+        "SELECT ROUND(x, 2), ROUND(y, 3) FROM t",
+        "SELECT ROUND(ROUND(x, 3), 2) FROM t",
+    ],
+)
+def test_cast_round_does_not_guess_ambiguous_or_explicit_types(sql: str) -> None:
+    """A server signature must map to one uncast operand, not a guess."""
+    statement = SQLStatement(sql, "postgresql")
+    before = statement.format()
+    assert not statement.cast_round_arguments_to_numeric(widen_real=True)
+    assert statement.format() == before

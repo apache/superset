@@ -113,8 +113,11 @@ class TablesDatabaseCommand(BaseCommand):
             views = [view for view in views if view in accessible]
             materialized_views = [mv for mv in materialized_views if mv in accessible]
 
+            # SqlaTable.name is schema-qualified when a schema is set, while
+            # DatasourceName.table is the unqualified table name, so key the
+            # lookup by table_name (the query already filters by schema).
             extra_dict_by_name = {
-                table.name: table.extra_dict
+                table.table_name: table.extra_dict
                 for table in (
                     db.session.query(SqlaTable)
                     .filter(

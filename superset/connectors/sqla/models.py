@@ -138,6 +138,7 @@ from superset.models.helpers import (
     grouped_literal_column,
     ImportExportMixin,
     QueryResult,
+    resolve_python_date_format,
     SoftDeleteMixin,
     SQLA_QUERY_KEYS,
     validate_adhoc_subquery,
@@ -1723,7 +1724,24 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
         is_epoch = pdf in EPOCH_FORMATS
         db_engine_spec = self.db_engine_spec
         column_spec = db_engine_spec.get_column_spec(self.type, db_extra=self.db_extra)
-        type_ = column_spec.sqla_type if column_spec else DateTime
+        # An unrecognized native type is not evidence of a native timestamp.
+        # For a bare-year (``%Y``) column on an engine that implements the
+        # bare-year conversion, the ``DateTime`` fallback would make the
+        # column look temporal and skip that conversion in
+        # ``get_timestamp_expr``, handing the raw year to the grain function.
+        # Engines without the conversion keep the fallback: there the bare
+        # year already works as-is (e.g. BigQuery truncates it through
+        # ``DATETIME_TRUNC``), and dropping the type would leave the grain
+        # template's ``{func}`` placeholder unsubstituted.
+        type_ = (
+            column_spec.sqla_type
+            if column_spec
+            else (
+                None
+                if pdf == "%Y" and db_engine_spec.supports_year_to_dttm()
+                else DateTime
+            )
+        )
         if not self.expression and not time_grain and not is_epoch:
             sqla_col = column(
                 db_engine_spec.prepare_identifier(
@@ -1801,12 +1819,20 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                 self.type,
                 offset_hours,
                 db_extra=self.db_extra,
+                python_date_format=resolve_python_date_format(
+                    self.column_name, pdf, self.db_extra
+                ),
             )
             if effective_offset_hours:
+                # Text and epochs are converted before the shift; the grain then
+                # truncates the shifted timestamp.
                 col = self.db_engine_spec.get_temporal_column_shift_expr(
-                    col,
+                    self.db_engine_spec.get_parsed_temporal_column_expr(col, pdf),
                     effective_offset_hours,
                 )
+                if is_epoch:
+                    # Already converted; the grain must not convert it again.
+                    pdf = None
             if sql_shifted_temporal_labels is not None:
                 sql_shifted_temporal_labels.add(label)
         time_expr = self.db_engine_spec.get_timestamp_expr(col, pdf, time_grain)
@@ -2760,14 +2786,23 @@ class SqlaTable(
         self,
         sqla_column: ColumnClause,
         effective_offset_hours: float,
-    ) -> ColumnClause:
-        """Apply a nonzero effective dataset offset to a temporal expression."""
+        pdf: str | None = None,
+    ) -> tuple[ColumnClause, str | None]:
+        """
+        Apply a nonzero effective dataset offset to a temporal expression,
+        converting text or an epoch stored in the ``pdf`` format first.
+
+        :returns: The expression and the format the time grain still has to
+            read it with: ``None`` for an epoch converted here, so that it isn't
+            converted twice.
+        """
         if not effective_offset_hours:
-            return sqla_column
-        return self.db_engine_spec.get_temporal_column_shift_expr(
-            sqla_column,
+            return sqla_column, pdf
+        shifted = self.db_engine_spec.get_temporal_column_shift_expr(
+            self.db_engine_spec.get_parsed_temporal_column_expr(sqla_column, pdf),
             effective_offset_hours,
         )
+        return shifted, None if pdf in EPOCH_FORMATS else pdf
 
     def _probe_adhoc_column(
         self, sql: str, sql_expression: str
@@ -2941,10 +2976,16 @@ class SqlaTable(
                     native_type,
                     offset_hours,
                     db_extra=self.db_extra,
+                    python_date_format=resolve_python_date_format(
+                        col_in_metadata.column_name, pdf, self.db_extra
+                    )
+                    if col_in_metadata
+                    else None,
                 )
-                sqla_column = self._shift_temporal_column_if_needed(
+                sqla_column, pdf = self._shift_temporal_column_if_needed(
                     sqla_column,
                     effective_offset_hours,
+                    pdf,
                 )
                 if sql_shifted_temporal_labels is not None:
                     sql_shifted_temporal_labels.add(label)
@@ -3592,6 +3633,7 @@ class SqlaTable(
             include_global_guest_rls=False,
             resolve_catalog=resolve_catalog,
             resolve_schema=resolve_schema or self._get_rls_schema,
+            key_resolved_schema=True,
         )
 
     @property
