@@ -23,8 +23,19 @@ from importlib import import_module
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import Column, create_engine, inspect, Integer, MetaData, String, Table
+from sqlalchemy import (
+    Column,
+    create_engine,
+    event,
+    inspect,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    text,
+)
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 
 migration = import_module(
     "superset.migrations.versions.2026-08-16_17-20_c9e4a7b1d2f3_add_sql_filters"
@@ -110,3 +121,43 @@ def test_downgrade_is_idempotent(engine: Engine) -> None:
             migration.upgrade()
             migration.downgrade()
             migration.downgrade()
+
+
+def test_unique_filter_name_per_dataset_and_cascade_on_delete() -> None:
+    """Enforced constraints: names are unique per dataset and cascade with it."""
+    engine = create_engine("sqlite:///:memory:", future=True)
+
+    @event.listens_for(engine, "connect")
+    def _enable_foreign_keys(dbapi_conn, _record) -> None:  # type: ignore[no-untyped-def]
+        dbapi_conn.execute("PRAGMA foreign_keys=ON")
+
+    md = MetaData()
+    Table("ab_user", md, Column("id", Integer, primary_key=True))
+    Table("tables", md, Column("id", Integer, primary_key=True))
+    md.create_all(engine)
+
+    with engine.begin() as conn:
+        ctx = MigrationContext.configure(conn)
+        with Operations.context(ctx):
+            migration.upgrade()
+        conn.execute(text("INSERT INTO tables (id) VALUES (1), (2)"))
+
+    insert = text(
+        f"INSERT INTO {TABLE_NAME} (filter_name, table_id, expression) "  # noqa: S608
+        "VALUES (:name, :table_id, '1=1')"
+    )
+    with engine.begin() as conn:
+        conn.execute(insert, {"name": "recent", "table_id": 1})
+        # the same name may be reused on a different dataset
+        conn.execute(insert, {"name": "recent", "table_id": 2})
+
+    with pytest.raises(IntegrityError), engine.begin() as conn:
+        conn.execute(insert, {"name": "recent", "table_id": 1})
+
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM tables WHERE id = 1"))
+        remaining = conn.execute(
+            text(f"SELECT table_id FROM {TABLE_NAME}")  # noqa: S608
+        ).fetchall()
+
+    assert remaining == [(2,)]
