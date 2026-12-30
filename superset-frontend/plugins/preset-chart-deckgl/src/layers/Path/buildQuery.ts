@@ -60,22 +60,17 @@ export default function buildQuery(formData: DeckPathFormData) {
 
   return buildQueryContext(formData, {
     buildQuery: baseQueryObject => {
+      // Every column goes in `columns`: the server lets the deprecated
+      // `groupby` field replace it, which would drop the line column.
       const columns = ensureIsArray(
         baseQueryObject.columns || [],
       ) as QueryFormColumn[];
       let metrics = ensureIsArray(baseQueryObject.metrics || []);
-      const groupby = ensureIsArray(
-        baseQueryObject.groupby || [],
-      ) as QueryFormColumn[];
 
-      if (baseQueryObject.metrics?.length || metric) {
-        if (metric && !metrics.includes(metric)) {
-          metrics.push(metric);
-        }
-        if (!groupby.includes(line_column)) {
-          groupby.push(line_column);
-        }
-      } else if (!columns.includes(line_column)) {
+      if (metric && !metrics.includes(metric)) {
+        metrics.push(metric);
+      }
+      if (!columns.includes(line_column)) {
         columns.push(line_column);
       }
 
@@ -105,25 +100,15 @@ export default function buildQuery(formData: DeckPathFormData) {
         metrics = [...metrics, widthMetric];
       }
 
-      // ensure line_column is in groupby when aggregating by width metric
-      if (widthMetric && !groupby.includes(line_column)) {
-        groupby.push(line_column);
-      }
-
       if (breakpoint_metric) {
         const breakpointLabel = getMetricLabel(breakpoint_metric);
         const currentLabels = new Set(metrics.map(m => getMetricLabel(m)));
         if (!currentLabels.has(breakpointLabel)) {
           metrics = [...metrics, breakpoint_metric];
         }
-        // ensure line_column is in groupby when aggregating
-        if (!groupby.includes(line_column)) {
-          groupby.push(line_column);
-        }
       }
 
       const finalColumns = addTooltipColumnsToQuery(columns, tooltip_contents);
-      const finalGroupby = addTooltipColumnsToQuery(groupby, tooltip_contents);
 
       const filters = addNullFilters(
         ensureIsArray(baseQueryObject.filters || []),
@@ -137,7 +122,6 @@ export default function buildQuery(formData: DeckPathFormData) {
           ...baseQueryObject,
           columns: finalColumns,
           metrics,
-          groupby: finalGroupby,
           filters,
           is_timeseries: isTimeseries,
           row_limit: baseQueryObject.row_limit,

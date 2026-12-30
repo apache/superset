@@ -14,9 +14,11 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from datetime import date
 from typing import Any
 
 import pandas as pd
+import pyarrow as pa
 import pytest
 from pandas import DataFrame, RangeIndex
 
@@ -316,3 +318,152 @@ def test_the_operation_is_accepted_by_the_schema() -> None:
         {"operation": "tree_rows", "options": {"levels": two_levels()}}
     )
     assert loaded["operation"] == "tree_rows"
+
+
+@pytest.mark.parametrize(
+    "bounds,expected",
+    [
+        ([["2026-11-08T00:00:00Z", "2026-11-09T00:00:00Z"]], ["b", "c", "d"]),
+        ([["2026-11-08T00:00:00+00:00", "2026-11-09T00:00:00+00:00"]], ["b", "c", "d"]),
+        ([["2026-11-08T00:00:00+05:30", "2026-11-09T00:00:00+05:30"]], ["a", "b", "c"]),
+        ([[None, "2026-11-08T12:00:00Z"]], ["a", "b"]),
+        ([["2026-11-08T12:00:00+00:00", None]], ["c", "d", "e"]),
+    ],
+)
+def test_tz_aware_bounds_are_normalized_to_utc(
+    bounds: list[list[str | None]], expected: list[str]
+) -> None:
+    """Timezone-aware ISO bounds match ``_times``'s UTC-naive normalization."""
+    df = frame(
+        [
+            ("s1", "Voice", "a", "2026-11-07T20:00:00Z"),
+            ("s1", "Voice", "b", pd.Timestamp("2026-11-08 01:00", tz="Europe/Warsaw")),
+            ("s1", "Voice", "c", "2026-11-08T18:00:00Z"),
+            ("s1", "Voice", "d", "2026-11-08T19:00:00Z"),
+            ("s1", "Voice", "e", "2026-11-09T00:00:00Z"),
+            ("s1", "Voice", "f", pd.NaT),
+        ]
+    )
+    assert tree_rows(df, two_levels(), bounds)["step"].tolist() == expected
+
+
+@pytest.mark.parametrize(
+    "dates",
+    [
+        [date(2026, 11, 8), date(2026, 11, 9)],
+        [None, date(2026, 11, 8), date(2026, 11, 9)],
+        pd.Series(
+            pa.array([date(2026, 11, 8), date(2026, 11, 9)], type=pa.date32()),
+            dtype=pd.ArrowDtype(pa.date32()),
+        ),
+    ],
+)
+def test_date_column_negative_offset_preserves_calendar_date(dates: Any) -> None:
+    """Plain DATE columns must not shift offset bounds into UTC."""
+    steps = ["hdr", "nov8", "nov9"] if len(dates) == 3 else ["nov8", "nov9"]
+    df = DataFrame(
+        {
+            "session": ["s1"] * len(dates),
+            "channel": ["Voice"] * len(dates),
+            "step": [None if s == "hdr" else s for s in steps],
+            "t": dates,
+        }
+    )
+    bounds = [["2026-11-08T00:00:00-05:00", "2026-11-09T00:00:00-05:00"]]
+    assert tree_rows(df, two_levels(), bounds)["step"].tolist() == ["nov8"]
+
+
+@pytest.mark.parametrize(
+    "bounds,expected",
+    [
+        ([["2026-11-08T00:00:00+05:30", "2026-11-09T00:00:00+05:30"]], ["nov8"]),
+        ([["2026-11-08T01:00:00+05:30", "2026-11-09T01:00:00+05:30"]], ["nov9"]),
+    ],
+)
+def test_date_column_positive_offset_preserves_calendar_date(
+    bounds: list[list[str | None]], expected: list[str]
+) -> None:
+    """Positive offsets on DATE bounds preserve wall-clock calendar dates."""
+    df = frame(
+        [
+            ("s1", "Voice", "nov7", date(2026, 11, 7)),
+            ("s1", "Voice", "nov8", date(2026, 11, 8)),
+            ("s1", "Voice", "nov9", date(2026, 11, 9)),
+        ]
+    )
+    assert tree_rows(df, two_levels(), bounds)["step"].tolist() == expected
+
+
+def test_timestamp_column_negative_offset_uses_utc_instants() -> None:
+    """TIMESTAMP columns preserve UTC-instant semantics across negative offsets."""
+    df = frame(
+        [
+            ("s1", "Voice", "before", pd.Timestamp("2026-11-08 00:00:00Z")),
+            ("s1", "Voice", "inside", pd.Timestamp("2026-11-08 12:00:00Z")),
+            ("s1", "Voice", "edge_next", pd.Timestamp("2026-11-09 00:00:00Z")),
+            ("s1", "Voice", "after", pd.Timestamp("2026-11-09 05:00:00Z")),
+        ]
+    )
+    bounds = [["2026-11-08T00:00:00-05:00", "2026-11-09T00:00:00-05:00"]]
+    assert tree_rows(df, two_levels(), bounds)["step"].tolist() == [
+        "inside",
+        "edge_next",
+    ]
+
+
+def test_timestamp_column_positive_offset_uses_utc_instants() -> None:
+    """TIMESTAMP columns preserve UTC-instant semantics across positive offsets."""
+    df = frame(
+        [
+            ("s1", "Voice", "before", pd.Timestamp("2026-11-07 18:00:00Z")),
+            ("s1", "Voice", "start", pd.Timestamp("2026-11-07 18:30:00Z")),
+            ("s1", "Voice", "inside", pd.Timestamp("2026-11-08 18:00:00Z")),
+            ("s1", "Voice", "after", pd.Timestamp("2026-11-08 18:30:00Z")),
+        ]
+    )
+    bounds = [["2026-11-08T00:00:00+05:30", "2026-11-09T00:00:00+05:30"]]
+    assert tree_rows(df, two_levels(), bounds)["step"].tolist() == ["start", "inside"]
+
+
+@pytest.mark.parametrize(
+    "bounds,expected",
+    [
+        ([["2026-11-08T00:00:00-05:00", "2026-11-09T00:00:00"]], ["mid", "late"]),
+        ([["2026-11-08T00:00:00", "2026-11-09T00:00:00+05:30"]], ["early", "mid"]),
+    ],
+)
+def test_mixed_aware_and_naive_bounds_on_timestamps(
+    bounds: list[list[str | None]], expected: list[str]
+) -> None:
+    """Mixed aware and naive bounds filter timestamps without raising TypeError."""
+    df = frame(
+        [
+            ("s1", "Voice", "before", pd.Timestamp("2026-11-07 23:59:59Z")),
+            ("s1", "Voice", "early", pd.Timestamp("2026-11-08 01:00:00Z")),
+            ("s1", "Voice", "mid", pd.Timestamp("2026-11-08 12:00:00Z")),
+            ("s1", "Voice", "late", pd.Timestamp("2026-11-08 20:00:00Z")),
+            ("s1", "Voice", "after", pd.Timestamp("2026-11-09 00:00:00Z")),
+        ]
+    )
+    assert tree_rows(df, two_levels(), bounds)["step"].tolist() == expected
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        [["2026-11-08T00:00:00-05:00", "2026-11-09T00:00:00"]],
+        [["2026-11-08T00:00:00", "2026-11-09T00:00:00+05:30"]],
+    ],
+)
+def test_mixed_aware_and_naive_bounds_on_dates(
+    bounds: list[list[str | None]],
+) -> None:
+    """Mixed aware and naive bounds preserve calendar dates without TypeError."""
+    df = frame(
+        [
+            ("s1", "Voice", "nov7", date(2026, 11, 7)),
+            ("s1", "Voice", "nov8", date(2026, 11, 8)),
+            ("s1", "Voice", "nov9", date(2026, 11, 9)),
+        ]
+    )
+    assert tree_rows(df, two_levels(), bounds)["step"].tolist() == ["nov8"]

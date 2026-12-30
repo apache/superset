@@ -153,6 +153,12 @@ assists people when migrating to a new version.
   `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
   groupings, and cached results may show the old values until they expire.
 
+- Apache DataFusion columns whose date format is `epoch_ms` or `epoch_us` now
+  keep their sub-second part when converted to timestamps, and values before
+  1970 are no longer rounded up to the next second. Existing charts on such
+  columns may show different timestamps or groupings, and cached results may
+  show the old values until they expire.
+
 - [48579](https://github.com/apache/superset/pull/48579): **Breaking:** MySQL
   connections using the `pymysql` driver (such as `mysql+pymysql://`,
   `mariadb+pymysql://` and `starrocks://`) now reject `local_infile` in the
@@ -214,6 +220,11 @@ assists people when migrating to a new version.
   format applies. Positive KPI decimals and explicit ECharts templates retain
   precedence; nonempty KPI affixes suppress the entire inherited format. No deployment
   currency default or database migration is introduced (CANVAS remains opt-in).
+- Role export and import are new Admin-only permissions, `can_export_roles` and
+  `can_import_roles`, added to the role export and import endpoints. Run
+  `superset init` after upgrading to register them; grant them to a custom role
+  only where an RBAC-write capability is intended, since an import can change
+  the permissions of any non-built-in role.
 - The MCP `get_table` tool, given a time range but no `time_column` on a
   semantic view, applies the range to the one temporal dimension in
   `dimensions`, else the view's default time dimension, else the only temporal
