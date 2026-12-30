@@ -156,8 +156,8 @@ class TableChartPlugin(BaseChartPlugin):
             "Nothing is encoded visually, so values are exact but patterns are "
             "hard to see. In raw mode set `sort_by` together with `row_limit`, "
             "because a limited result without an order is an arbitrary subset. "
-            "With metrics the rendered table ranks by the first metric, "
-            "descending, so put the ranking metric first."
+            "With metrics the table ranks by the one metric in `sort_by`, or by "
+            "the first metric, descending, when `sort_by` is not set."
         ),
         avoid=(
             "The answer is a trend, a shape or a relative size; large results that "
