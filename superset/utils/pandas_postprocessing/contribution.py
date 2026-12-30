@@ -231,8 +231,9 @@ def contribution(
                         total, numeric_df_view[col]
                     )
         else:
+            # Sum as floats, since integer totals can overflow their own dtype.
             numeric_df_view = numeric_df_view / numeric_df_view.values.sum(
-                axis=0, keepdims=True
+                axis=0, keepdims=True, dtype=float
             )
             contribution_df[rename_columns] = numeric_df_view
         return contribution_df
@@ -315,7 +316,7 @@ def calculate_row_contribution(
     )
 
     # calculate the row sum considering only the selected columns
-    row_sum_except_selected = source.sum(axis=1)
+    row_sum_except_selected = source.astype(float).sum(axis=1)
 
     # update the dataframe cells with the row contribution percentage
     df[rename_columns] = source.div(row_sum_except_selected, axis=0)

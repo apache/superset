@@ -17,6 +17,7 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
 import { isFeatureEnabled } from '@superset-ui/core';
 import { fetchDatasetById, fetchDatasourceList } from './fetchDatasourceList';
 
@@ -81,3 +82,19 @@ test('fetchDatasetById rejects when the dataset is missing', async () => {
 
   await expect(fetchDatasetById(999)).rejects.toBeDefined();
 });
+
+test.each([true, false])(
+  'keeps special characters in the search when semantic layers are %s',
+  async semanticLayers => {
+    mockIsFeatureEnabled.mockReturnValue(semanticLayers);
+    const get = jest.fn().mockResolvedValue({ json: emptyPage });
+
+    await fetchDatasourceList('R&D #1 C++', 0, 25, { get });
+
+    const [[{ endpoint }]] = get.mock.calls;
+    const { searchParams } = new URL(endpoint, 'http://localhost');
+    expect(rison.decode(searchParams.get('q')!)).toMatchObject({
+      filters: [{ col: 'table_name', opr: 'ct', value: 'R&D #1 C++' }],
+    });
+  },
+);

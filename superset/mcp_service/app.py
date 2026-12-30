@@ -66,6 +66,10 @@ _SNIPPET_CANVAS_DRAFTS = (
     "  token or link), edit that draft instead of starting another.\n"
     "- After changing a draft, give the user its url and say its changes stay\n"
     "  unpublished until they publish them.\n"
+    "- DraftUnavailable means the token can't be used: its draft expired, was\n"
+    "  published or discarded, or isn't the user's. Retrying it won't help.\n"
+    "  Start a new draft for the next change the user asks for. Tell them the\n"
+    "  earlier draft can't be used, not that the change can't be made.\n"
 )
 _SNIPPET_CANVAS_AGENT_PUBLISH = (
     "- Call commit_canvas_draft only when the user explicitly asks to publish\n"
@@ -346,7 +350,7 @@ Available Prompts:
 
 IMPORTANT - Using Saved Metrics vs Columns:
 When get_dataset_info returns a dataset, it includes both 'columns' and 'metrics'.
-- 'columns' are raw database columns (e.g., order_date, product_name, revenue)
+- 'columns' may include calculated fields. Use those with query_dataset, not as physical SQL columns.
 - 'metrics' are pre-defined saved metrics with SQL expressions
   (e.g., count, total_revenue)
 
@@ -403,6 +407,22 @@ To create a chart:
      "dataset_id": <id>,
      "config": {{...}}, "save_chart": true
    }}) -> save permanently
+
+To filter a chart or query on a text column (==, !=, IN, NOT IN):
+1. Look up the values the column really holds before writing the filter. Do NOT
+   guess casing, spelling, abbreviations or labels from the column name or the
+   user's wording ("enterprise" may be stored as "ENTERPRISE" or "Ent").
+   - query_dataset(request={{"dataset_id": <id>, "columns": ["<column>"], "metrics": ["count"], "row_limit": 50}})
+   - query_dataset groups by the column only with a metric (any saved metric)
+   - query_dataset without a metric returns raw rows, so values repeat
+   - or execute_sql with SELECT DISTINCT <column> FROM ... LIMIT 50 (quote identifiers the way this database requires)
+2. Use the returned value exactly as shown in the filter.
+3. A 50-row sample is not exhaustive. If nothing matches, search for the user's
+   term and narrow the lookup before concluding that a value is absent.
+   - with query_dataset, check truncated; narrow with an ILIKE filter and retry
+   - with execute_sql, add a dialect-appropriate text search predicate and retry
+4. Only after a targeted lookup finds no match, explain the search limits and
+   ask which value to use instead of filtering on a guess.
 
 To find your own charts/dashboards/datasets/databases:
 - list_charts(request={{"created_by_me": true}})      — items you created
@@ -1288,7 +1308,8 @@ def init_fastmcp_server(
 
     Args:
         name: Server name (defaults to "{APP_NAME} MCP Server")
-        instructions: Custom instructions (defaults to branded with APP_NAME)
+        instructions: Custom instructions (defaults to MCP_INSTRUCTIONS, then to
+            the built-in text branded with APP_NAME)
         auth, lifespan, tools, include_tags, exclude_tags, config: FastMCP configuration
         middleware: Sequence of middleware to apply to the server
         **kwargs: Additional FastMCP configuration
@@ -1321,6 +1342,8 @@ def init_fastmcp_server(
     disabled_tools = get_disabled_tool_reasons(flask_app)
     _remove_disabled_tools(disabled_tools)
 
+    if instructions is None:
+        instructions = flask_app.config.get("MCP_INSTRUCTIONS")
     if instructions is None:
         instructions = get_default_instructions(branding, set(disabled_tools))
 

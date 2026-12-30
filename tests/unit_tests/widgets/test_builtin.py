@@ -16,6 +16,7 @@
 # under the License.
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock, PropertyMock
 
 import pytest
@@ -23,6 +24,7 @@ import pytest
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.widgets.builtin import FilterBar, FilterSelect, FilterTimeRange
+from superset.widgets.filter_bar_layout import vertical_bar_rows
 from superset.widgets.registry import registry
 from tests.unit_tests.widgets.series_widget import (
     series_widget,  # noqa: F401
@@ -129,6 +131,24 @@ def test_a_vertical_bar_stacks_its_filters_one_to_a_row() -> None:
     assert FilterBar.stacks_children({"orientation": "vertical"}) is True
     assert FilterBar.stacks_children({"orientation": "horizontal"}) is False
     assert FilterBar.stacks_children(None) is False
+
+
+def test_a_bar_sizes_itself_for_stacked_filters_exactly_when_it_stacks_them() -> None:
+    # One rule decides both, so the bar's height can't drift from how it
+    # holds its filters.
+    class StacksAlways(FilterBar):
+        @classmethod
+        def stacks_children(cls, props: dict[str, Any] | None) -> bool:
+            return True
+
+    assert StacksAlways.content_rows(None, 3) == vertical_bar_rows(3, False)
+    assert StacksAlways.content_rows({"applyMode": "manual"}, 3) == (
+        vertical_bar_rows(3, True)
+    )
+    assert FilterBar.content_rows({"orientation": "horizontal"}, 3) == 3
+    assert FilterBar.content_rows({"orientation": "vertical"}, 3) == (
+        vertical_bar_rows(3, False)
+    )
 
 
 def test_filter_bar_registered() -> None:

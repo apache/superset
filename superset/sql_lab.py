@@ -71,6 +71,7 @@ from superset.sql.execution.utils import (
     _extract_errors,
     commit_query_unless_stopped,
     commit_target_transaction,
+    executed_sql_has_mutation,
 )
 from superset.sql.parse import BaseSQLStatement, CTASMethod, SQLScript, Table
 from superset.sqllab.limiting_factor import LimitingFactor
@@ -720,6 +721,7 @@ def execute_sql_statements(  # noqa: C901
         db.session.commit()
 
         block_count = len(blocks)
+        executed_blocks: list[str] = []
         for i, block in enumerate(blocks):
             # Check if stopped
             refresh_query_recovering_session(query)
@@ -746,6 +748,7 @@ def execute_sql_statements(  # noqa: C901
                 block,
                 is_split=not db_engine_spec.run_multiple_statements_as_one,
             )
+            executed_blocks.append(query.executed_sql)
 
             try:
                 result_set = execute_query(query, cursor, log_params)
@@ -768,7 +771,13 @@ def execute_sql_statements(  # noqa: C901
 
         # A recorded Stop discards results even when an autocommit statement
         # has already changed the target database. It cannot undo those effects.
-        if parsed_script.has_mutation() or query.select_as_cta:
+        # The executed text counts too: a per-statement `SQL_QUERY_MUTATOR`
+        # can turn a read into a write after the script was classified.
+        if (
+            parsed_script.has_mutation()
+            or query.select_as_cta
+            or executed_sql_has_mutation(executed_blocks, db_engine_spec.engine)
+        ):
             if not commit_target_transaction(query, conn.commit):
                 payload.update({"status": QueryStatus.STOPPED})
                 return payload

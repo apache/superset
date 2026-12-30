@@ -360,6 +360,10 @@ Once you’re done, publish the chart in your Tutorial Dashboard.
 Graph charts display SQL `NULL` categories as `<NULL>` and the literal string `<NULL>` as
 `"<NULL>"`, with independently selectable legend entries.
 
+Chord diagrams display SQL `NULL` as `<NULL>` in node labels and tooltips. The
+literal string `<NULL>` appears in quotes. If the value already contains quotes
+around `<NULL>`, the chart escapes those quotes to keep the labels distinct.
+
 Treemap tooltips display SQL `NULL` dimensions as `<NULL>`, including in nested
 hierarchies. Dimension names containing angle brackets or ampersands are shown
 as literal text in the tooltip title.
@@ -751,8 +755,10 @@ supported datetime range) return a query validation error.
 
 For a time-series Bar, Line, or Area chart without Dimensions, clicking a category
 cross-filters on the underlying x-axis column, even when that column has a display
-label. Drill by and Drill to detail also retain the column identity. Display labels
-in axes and tooltips stay unchanged. This applies to both SQL datasets and semantic
+label. Mixed charts do the same for each query without Dimensions, and a click on a
+temporal x-axis filters by the clicked time bucket when a time grain is set. Drill by
+and Drill to detail also retain the column identity. Display labels in axes and
+tooltips stay unchanged. This applies to both SQL datasets and semantic
 views; Mixed Time-series retains the column identity in Drill to detail as well.
 
 To put categories in a custom order on an ECharts bar chart, choose a numeric sort metric such as `MAX(day_number)` under **Query → Sort query by**. Select that metric in **X-Axis Sort By** and enable **X-Axis Sort Ascending**. The sort metric can order weekdays without adding another plotted series. Metrics already plotted are also available there, including when a dimension splits the series.

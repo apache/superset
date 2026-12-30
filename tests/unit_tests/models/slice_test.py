@@ -783,3 +783,26 @@ def test_get_query_context_keeps_saved_form_data() -> None:
     slc.get_query_context()
 
     assert mock_factory.create.call_args.kwargs["form_data"] == saved_form_data
+
+
+def test_event_after_chart_changed_swallows_broker_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An unreachable broker must not turn a chart write into an error."""
+    from kombu.exceptions import OperationalError
+
+    from superset.models.slice import event_after_chart_changed
+
+    target = MagicMock(id=7)
+    with (
+        patch("superset.models.slice.get_current_user", return_value="admin"),
+        patch(
+            "superset.models.slice.cache_chart_thumbnail.delay",
+            side_effect=OperationalError("Timeout connecting to server"),
+        ) as delay,
+        caplog.at_level(logging.WARNING),
+    ):
+        event_after_chart_changed(MagicMock(), MagicMock(), target)
+
+    delay.assert_called_once()
+    assert "Could not enqueue thumbnail task for chart 7" in caplog.text
