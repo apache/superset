@@ -345,8 +345,16 @@ def styles_from_table_form_data(
         if isinstance(form_data.get("verbose_map"), dict)
         else None
     )
+    labels = verbose_map or {}
+    # The export has renamed the columns to their labels, so match on those
     percent_metrics = {
-        f"%{name}" for name in get_metric_names(form_data.get("percent_metrics"))
+        str(labels.get(f"%{name}", f"%{name}"))
+        for name in get_metric_names(form_data.get("percent_metrics"))
+    }
+    # Styles are set per header, so skip one that a regular metric also has
+    percent_metrics -= {
+        str(labels.get(name, name))
+        for name in get_metric_names(form_data.get("metrics"))
     }
 
     styles: dict[str, ExcelColumnDisplay] = {}
