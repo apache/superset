@@ -55,6 +55,7 @@ from superset.reports.models import (
 )
 from superset.reports.logs.api import ReportExecutionLogRestApi
 from superset.tasks.types import ExecutorType, FixedExecutor
+from superset.tasks.utils import get_executor
 from superset.utils.database import get_example_database
 from superset.utils import json
 from tests.integration_tests.base_tests import SupersetTestCase
@@ -3658,6 +3659,41 @@ class TestReportSchedulesApi(SupersetTestCase):
         assert alpha_copy.run_as_fk == alpha_user.id
         assert alpha_copy.run_alert_query_as_type is None
         assert alpha_copy.run_alert_query_as_fk is None
+
+    @pytest.mark.usefixtures("create_report_schedules")
+    def test_duplicate_by_admin_not_an_editor_subject(self) -> None:
+        """
+        ReportSchedule Api: Test an admin who is not an editor subject of
+        the original is added as an editor of the copy, so the typed
+        EDITOR executor (the ALERT_REPORTS_EXECUTORS default) resolves to
+        the copy's creator/modifier once it is activated
+        """
+        admin_user = self.get_user(ADMIN_USERNAME)
+        alpha_user = self.get_user("alpha")
+        original = insert_report_schedule(
+            type=ReportScheduleType.ALERT,
+            name="dup_admin_not_editor",
+            crontab="0 9 * * *",
+            sql="SELECT 1",
+            database=get_example_database(),
+            editors=_subjects_for_users([alpha_user]),
+        )
+        db.session.commit()
+
+        self.login(ADMIN_USERNAME)
+        rv = self.client.post(f"api/v1/report/{original.id}/duplicate")
+        assert rv.status_code == 201
+        duplicate = db.session.get(
+            ReportSchedule, json.loads(rv.data.decode("utf-8"))["id"]
+        )
+        assert duplicate is not None
+        assert {e.id for e in duplicate.editors} == {
+            e.id for e in _subjects_for_users([alpha_user, admin_user])
+        }
+        assert get_executor(executors=[ExecutorType.EDITOR], model=duplicate) == (
+            ExecutorType.EDITOR,
+            ADMIN_USERNAME,
+        )
 
     @pytest.mark.usefixtures("create_report_schedules")
     def test_duplicate_report_schedule_long_name(self) -> None:

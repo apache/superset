@@ -16,7 +16,7 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 from sqlalchemy.exc import IntegrityError
 
@@ -36,9 +36,15 @@ from superset.reports.models import (
     ReportScheduleType,
     ReportState,
 )
+from superset.subjects.utils import get_user_subject, get_user_subject_ids
 from superset.tasks.types import ExecutorType
 from superset.utils.core import get_user, get_user_id
 from superset.utils.decorators import on_error, transaction
+
+if TYPE_CHECKING:
+    from flask_appbuilder.security.sqla.models import User
+
+    from superset.subjects.models import Subject
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +191,32 @@ class DuplicateReportScheduleCommand(BaseCommand):
             query_as_fk = None
         return run_as_type, run_as_fk, query_as_type, query_as_fk
 
+    def _editors(
+        self, original: ReportSchedule, current_user: Optional["User"]
+    ) -> list["Subject"]:
+        """
+        Editors for the copy: the original's, plus the duplicating user
+        when no editor subject already covers them.
+
+        An admin is deemed an editor of the original without holding an
+        editor subject on it, so a verbatim copy would leave the
+        duplicator -- the copy's creator and modifier -- outside its
+        editors. The typed CREATOR_EDITOR / MODIFIER_EDITOR / EDITOR
+        executors (EDITOR is the ``ALERT_REPORTS_EXECUTORS`` default)
+        only resolve to a creator/modifier who is an editor subject of
+        the schedule, so such a copy could never execute once activated.
+        A duplicator already covered directly or through a role/group
+        subject is not added again.
+        """
+        editors = list(original.editors)
+        user_id = getattr(current_user, "id", None)
+        if user_id and not (
+            set(get_user_subject_ids(user_id)) & {editor.id for editor in editors}
+        ):
+            if subject := get_user_subject(user_id):
+                editors.append(subject)
+        return editors
+
     def _build_duplicate(
         self, original: ReportSchedule, attempt: int
     ) -> ReportSchedule:
@@ -212,7 +244,7 @@ class DuplicateReportScheduleCommand(BaseCommand):
             chart_id=original.chart_id,
             dashboard_id=original.dashboard_id,
             database_id=original.database_id,
-            editors=list(original.editors),
+            editors=self._editors(original, current_user),
             run_as_type=run_as_type,
             run_as_fk=run_as_fk,
             run_alert_query_as_type=query_as_type,

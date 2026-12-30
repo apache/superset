@@ -35059,6 +35059,80 @@
         ]
       }
     },
+    "/api/v1/report/{pk}/duplicate": {
+      "post": {
+        "description": "Creates an inactive copy of the schedule with the same configuration, recipients and editors. Only a user who can edit the original may duplicate it.",
+        "parameters": [
+          {
+            "description": "The report schedule pk",
+            "in": "path",
+            "name": "pk",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "number"
+                    },
+                    "result": {
+                      "properties": {
+                        "active": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "type": "number"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Report schedule duplicated"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          },
+          "500": {
+            "$ref": "#/components/responses/500"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Duplicate a report schedule",
+        "tags": [
+          "Report Schedules"
+        ]
+      }
+    },
     "/api/v1/report/{pk}/execute": {
       "post": {
         "parameters": [

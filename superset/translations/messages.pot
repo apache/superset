@@ -6934,6 +6934,10 @@ msgstr ""
 msgid "Duplicate tab"
 msgstr ""
 
+#, python-format
+msgid "Duplicated: %s (created inactive)"
+msgstr ""
+
 msgid "Duration"
 msgstr ""
 
@@ -13427,6 +13431,9 @@ msgstr ""
 msgid "Report Schedule delete failed."
 msgstr ""
 
+msgid "Report Schedule duplicate failed."
+msgstr ""
+
 msgid "Report Schedule execute now failed."
 msgstr ""
 
@@ -17896,6 +17903,10 @@ msgstr ""
 
 #, python-format
 msgid "There was an issue deleting: %s"
+msgstr ""
+
+#, python-format
+msgid "There was an issue duplicating %s: %s"
 msgstr ""
 
 #, python-format

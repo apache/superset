@@ -102,3 +102,61 @@ def test_run_fails_fast_on_non_name_integrity_error(
     # The original error is logged and chained, not discarded.
     logger.exception.assert_called_once()
     assert isinstance(exc.value.__cause__, IntegrityError)
+
+
+def _build_duplicate_with_editors(
+    mocker: MockerFixture,
+    editor_subject_ids: list[int],
+    duplicator_subject_ids: list[int],
+) -> list[int]:
+    """Build a duplicate whose original has ``editor_subject_ids`` as editors
+    and whose duplicating user resolves to ``duplicator_subject_ids``; return
+    the copy's editor subject ids."""
+    original = MagicMock()
+    original.editors = [MagicMock(id=subject_id) for subject_id in editor_subject_ids]
+    original.recipients = []
+    duplicator = MagicMock(id=99)
+    duplicator_subject = MagicMock(id=duplicator_subject_ids[0])
+
+    command = DuplicateReportScheduleCommand(1)
+    mocker.patch.object(
+        command, "_executor_fields", return_value=(None, None, None, None)
+    )
+    mocker.patch.object(command, "_unique_name", return_value="dup (copy)")
+    mocker.patch("superset.commands.report.duplicate.get_user", return_value=duplicator)
+    mocker.patch(
+        "superset.commands.report.duplicate.get_user_subject_ids",
+        return_value=duplicator_subject_ids,
+    )
+    mocker.patch(
+        "superset.commands.report.duplicate.get_user_subject",
+        return_value=duplicator_subject,
+    )
+
+    duplicate = command._build_duplicate(original, 1)  # pylint: disable=protected-access
+    return [editor.id for editor in duplicate.editors]
+
+
+def test_build_duplicate_adds_duplicator_not_covered_by_editors(
+    mocker: MockerFixture,
+) -> None:
+    """An admin is deemed an editor of the original without holding an
+    editor subject on it. The copy's creator/modifier is the duplicator,
+    so without adding their subject the typed CREATOR_EDITOR /
+    MODIFIER_EDITOR / EDITOR executors (the EDITOR default) cannot
+    resolve on the copy once it is activated."""
+    editor_ids = _build_duplicate_with_editors(
+        mocker, editor_subject_ids=[10], duplicator_subject_ids=[500, 501]
+    )
+    assert editor_ids == [10, 500]
+
+
+def test_build_duplicate_keeps_editors_when_duplicator_covered(
+    mocker: MockerFixture,
+) -> None:
+    """A duplicator already covered through a role/group editor subject
+    is not added again as a direct editor."""
+    editor_ids = _build_duplicate_with_editors(
+        mocker, editor_subject_ids=[501], duplicator_subject_ids=[500, 501]
+    )
+    assert editor_ids == [501]
