@@ -655,3 +655,61 @@ def test_get_available_engine_specs_retries_transient_dialect_failure(
     assert get_available_engine_specs()[SqliteEngineSpec] == {"recovered_driver"}
     assert entry_point.load.call_count == 2
     assert (entry_point.name, entry_point.value) not in _dialect_entry_point_retry_at
+
+
+@pytest.mark.parametrize("retry_at", [None, 160], ids=["first_load", "expired_retry"])
+def test_get_available_engine_specs_serializes_failed_dialect_loads(
+    mocker: MockerFixture, retry_at: float | None
+) -> None:
+    """Concurrent enumerations attempt a slow failing import only once."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from time import sleep
+
+    import sqlalchemy.dialects
+
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    mocker.patch.object(sqlalchemy.dialects, "__all__", [])
+    mocker.patch(
+        "superset.db_engine_specs.load_engine_specs", return_value=[SqliteEngineSpec]
+    )
+    mocker.patch("superset.db_engine_specs.app").config = {"DBS_AVAILABLE_DENYLIST": {}}
+    mocker.patch(
+        "superset.db_engine_specs.feature_flag_manager.is_feature_enabled",
+        return_value=False,
+    )
+    clock = mocker.patch("superset.db_engine_specs.monotonic", return_value=160)
+    entry_point = mocker.MagicMock()
+    entry_point.name = "slow_broken"
+    entry_point.value = "slow_broken_pkg:dialect"
+    key = (entry_point.name, entry_point.value)
+    if retry_at is not None:
+        _dialect_entry_point_retry_at[key] = retry_at
+
+    def slow_failure() -> None:
+        """Keep the import in flight while concurrent callers check the cache."""
+        sleep(0.2)
+        raise RuntimeError("temporary failure")
+
+    entry_point.load.side_effect = slow_failure
+    mocker.patch("superset.db_engine_specs.entry_points", return_value=[entry_point])
+    start = Barrier(20, timeout=10)
+
+    def enumerate_drivers() -> set[str]:
+        """Start all requests together at the retry deadline."""
+        start.wait()
+        return get_available_engine_specs()[SqliteEngineSpec]
+
+    with ThreadPoolExecutor(max_workers=20) as executor:
+        results = [executor.submit(enumerate_drivers) for _ in range(20)]
+        assert all(result.result(timeout=10) == set() for result in results)
+
+    assert entry_point.load.call_count == 1
+    assert _dialect_entry_point_retry_at[key] == 220
+    clock.return_value = 219
+    assert get_available_engine_specs()[SqliteEngineSpec] == set()
+    assert entry_point.load.call_count == 1
+    clock.return_value = 220
+    assert get_available_engine_specs()[SqliteEngineSpec] == set()
+    assert entry_point.load.call_count == 2
