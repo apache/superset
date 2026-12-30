@@ -91,13 +91,23 @@ def test_diff_nullable_unsigned_can_chain_resample() -> None:
     )
     result = QueryObject(
         post_processing=[
-            {"operation": "diff", "options": {"columns": {"v": "delta"}}},
+            {"operation": "diff", "options": {"columns": {"v": "v"}}},
             {"operation": "resample", "options": {"rule": "1D", "method": "linear"}},
         ]
     ).exec_post_processing(df)
 
-    assert pd.api.types.is_numeric_dtype(result["delta"])
-    assert result.loc["2024-01-04", "delta"] == -2.0
+    assert pd.api.types.is_numeric_dtype(result["v"])
+    assert result.loc["2024-01-04", "v"] == -2.0
+
+
+def test_diff_duplicate_unsigned_column_labels() -> None:
+    df = pd.DataFrame([[2**64 - 1, 1], [0, 0]], columns=["v", "v"], dtype="uint64")
+    result = diff(df, columns={"v": "delta"})
+    delta = result["delta"]
+    assert isinstance(delta, pd.DataFrame)
+    assert all(dtype == "float64" for dtype in delta.dtypes)
+    assert delta.iloc[1, 0] == float(-(2**64 - 1))
+    assert delta.iloc[1, 1] == -1.0
 
 
 def test_diff_unsigned_columns_do_not_wrap() -> None:
