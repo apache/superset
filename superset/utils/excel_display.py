@@ -217,6 +217,15 @@ def _resolved_currency(
     return resolve_auto_currency(dict(currency), detected_currency)
 
 
+def _drop_unresolved_auto(
+    currency: Mapping[str, Any] | None,
+) -> Mapping[str, Any] | None:
+    """Drop an unresolved ``AUTO`` currency: the chart then uses the plain formatter."""
+    if currency and currency.get("symbol") == AUTO_CURRENCY:
+        return None
+    return currency
+
+
 def _currency_excel_format(number_body: str, currency: Mapping[str, Any] | None) -> str:
     """Prefix or suffix an Excel currency symbol onto a numeric format body."""
     if not currency:
@@ -397,7 +406,9 @@ def styles_from_table_form_data(
         if not isinstance(currency, dict) or not currency.get("symbol"):
             saved_currency = _first_mapped_value(currency_formats, aliases)
             currency = saved_currency if isinstance(saved_currency, dict) else None
-        currency = _resolved_currency(currency, detected_currency)
+        currency = _drop_unresolved_auto(
+            _resolved_currency(currency, detected_currency)
+        )
         d3_number = config.get("d3NumberFormat") or _first_mapped_value(
             column_formats, aliases
         )
@@ -446,11 +457,7 @@ def styles_from_pivot_form_data(
     column_formats = form_data.get("columnFormats") or {}
     currency = form_data.get("currencyFormat") or form_data.get("currency_format")
     currency = currency if isinstance(currency, dict) else None
-    currency = _resolved_currency(currency, detected_currency)
-    if currency and currency.get("symbol") == AUTO_CURRENCY:
-        # An unresolved AUTO falls back to the plain number formatter in the
-        # chart, which looks the format up with ``$`` intact.
-        currency = None
+    currency = _drop_unresolved_auto(_resolved_currency(currency, detected_currency))
 
     styles: dict[str, ExcelColumnDisplay] = {}
     for header in column_headers:

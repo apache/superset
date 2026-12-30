@@ -256,9 +256,7 @@ def _rewrite_whole_number_cells(
             cell_format = writer.book.add_format(props)
             formats[chosen] = cell_format
         number = value.item() if hasattr(value, "item") else value
-        worksheet.write_number(
-            first_data_row + row_offset, column, number, cell_format
-        )
+        worksheet.write_number(first_data_row + row_offset, column, number, cell_format)
 
 
 def _rewrite_temporal_cells(
