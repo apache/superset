@@ -6064,6 +6064,51 @@ def test_orderby_applied_after_where_filter(database: Database) -> None:
     assert sql.index("WHERE") < sql.index("ORDER BY")
 
 
+def test_orderby_column_named_like_a_saved_metric_keeps_detail_rows(
+    database: Database,
+) -> None:
+    """A query without metrics (drill detail, samples, raw records) sorts by the
+    column when a saved metric has the same name, instead of turning the query
+    into an aggregation that merges repeated rows.
+    """
+    from sqlalchemy import text
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[
+            TableColumn(column_name="a", type="INTEGER"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+        metrics=[SqlMetric(metric_name="b", expression="COUNT(*)")],
+    )
+    sqla_query = table.get_sqla_query(
+        columns=["a", "b"],
+        filter=[],
+        extras={},
+        is_timeseries=False,
+        metrics=None,
+        orderby=[("b", False)],
+    )
+    with database.get_sqla_engine() as engine:
+        sql = str(
+            sqla_query.sqla_query.compile(
+                dialect=engine.dialect,
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+        with engine.connect() as connection:
+            connection.execute(text("INSERT INTO t VALUES (1, 'Alice')"))
+            rows = connection.execute(text(sql)).fetchall()
+
+    assert "GROUP BY" not in sql.upper()
+    assert "COUNT" not in sql.upper()
+    assert [tuple(row) for row in rows] == [(None, "Bob"), (1, "Alice"), (1, "Alice")]
+
+
 def test_orderby_unknown_column_raises(database: Database) -> None:
     """If the orderby column cannot be resolved on the
     datasource the builder raises QueryObjectValidationError rather than

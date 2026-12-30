@@ -8025,7 +8025,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     sql_shifted_temporal_labels=sql_shifted_temporal_labels,
                 )
                 is_column_ref = True
-            elif col in metrics_by_name:
+            elif col in metrics_by_name and (metrics or col not in columns_by_name):
+                # A query that selects no metrics (drill detail, samples, raw
+                # records) lists rows, so a name shared by a column and a saved
+                # metric is the column there. Sorting by the metric would turn
+                # it into an aggregation that merges repeated rows.
                 col = metrics_by_name[col].get_sqla_col(
                     template_processor=template_processor
                 )

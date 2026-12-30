@@ -583,6 +583,43 @@ test.each([
   },
 );
 
+test('export uses the sort picked in the table', async () => {
+  fetchWithData();
+  const postFormSpy = jest
+    .spyOn(SupersetClient, 'postForm')
+    .mockImplementation(() => Promise.resolve());
+  render(
+    <DrillDetailPane
+      initialFilters={[]}
+      formData={chart.form_data as unknown as QueryFormData}
+    />,
+    {
+      useRedux: true,
+      initialState: {
+        user: { roles: { Admin: [['can_csv', 'Superset']] } },
+        common: { conf: { ROW_LIMIT: 50000 } },
+      },
+    },
+  );
+
+  await userEvent.click(
+    await screen.findByRole('columnheader', { name: /na_sales/ }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole('columnheader', { name: /na_sales/ }),
+    ).toHaveAttribute('aria-sort', 'ascending'),
+  );
+  await clickDownloadItem('Export to CSV');
+
+  expect(postFormSpy).toHaveBeenCalledTimes(1);
+  const body = postFormSpy.mock.calls[0][1] as { form_data: string };
+  expect(JSON.parse(body.form_data).queries[0].orderby).toEqual([
+    ['na_sales', true],
+  ]);
+  postFormSpy.mockRestore();
+});
+
 test('drill detail renders a readable Hive strict-mode error', async () => {
   jest
     .spyOn(SupersetClient, 'post')

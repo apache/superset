@@ -272,7 +272,9 @@ export default function DrillDetailPane({
             ...drillPayload,
             columns: [],
             metrics: [],
-            orderby: [],
+            // The export follows the sort on screen, so with a row cap it
+            // holds the same rows the table shows first.
+            orderby,
             row_limit: ROW_LIMIT,
             row_offset: 0,
           },
@@ -301,6 +303,7 @@ export default function DrillDetailPane({
       ROW_LIMIT,
       dashboardId,
       addDangerToast,
+      orderby,
     ],
   );
 
