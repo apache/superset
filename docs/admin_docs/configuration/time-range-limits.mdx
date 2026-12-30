@@ -97,11 +97,11 @@ Range-length refusals show the length in the limit's own unit, rounded up to a w
 - **Editor notice:** when the global limits turn on, or a global rule gets stricter, each dashboard editor sees a one-time info alert at the top of the dashboard ("Your admin turned on time range limits: …" or "Your admin changed time range limits: …") with **Dashboard properties** and **Got it** buttons. Editors are the users whose own user, roles or groups are listed as the dashboard's editors, plus any editors `EXTRA_EDITORS_RESOLVER` adds; admins see it only when one of these lists them. Viewers, embedded guests and standalone views (embedded dashboards, reports) don't see it, and loosening the limits shows nothing. **Dashboard properties** acknowledges the notice like **Got it** and opens the dashboard's properties at the **Time range limits** section, entering edit mode first; it shows only to users who can edit the dashboard's properties (not on a dashboard managed externally, while a version preview is open, or on mobile). **Got it** hides it and stores the global limits the editor acknowledged as one `key_value` row per editor (resource `app`, keyed by a UUID derived from the user id, no expiry), so the notice comes back only when the limits get stricter than that. The row names no user, so deleting the user still works and leaves the row behind; deleting a row only shows the notice to that editor again.
 - **Dataset editor:** the **Settings** tab has the same section for the dataset, below the Basic and Advanced cards. It saves inside the dataset's `extra` with the rest of the dataset, and the **Extra** field doesn't show the `time_range_limits` key; typing it there disables Save with the same message. A dataset with no time column shows its stored value, disabled, since there is nothing to limit.
 
-When a stored dashboard or dataset rule uses a unit that is no longer available,
-its **Effective** cell shows **Paused: unit no longer available**, rather than
+When a stored dashboard rule uses a unit that is no longer available, its
+**Effective** cell shows **Paused: unit no longer available**, rather than
 **No limit**. Rules on available units continue to show the server's effective value.
-Datasets without a time column do not show the paused label, since there is nothing
-to limit.
+A dataset rule on a removed unit fails the dataset's load instead, so the dataset
+editor shows the load error and no rules.
 
 ## Guarded paths
 

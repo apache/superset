@@ -729,40 +729,55 @@ test('an hour limit under a day-based global is accepted until it gets longer', 
   expect(quantity('Longest range')).toHaveAttribute('aria-invalid', 'true');
 });
 
-test.each(['dashboard', 'dataset'] as const)(
-  'a removed unit pauses only its Effective cell at %s level',
-  level => {
-    const stored = policy({
-      max_span: rule(3, 'P2W'),
-      max_look_back: rule(2, 'P1D'),
-    });
-    render(
-      <Harness
-        level={level}
-        stored={stored}
-        failure={{ attempt: 1, source: level, unitValue: 'P2W' }}
-        timeGrainLabels={{ P2W: '2 weeks' }}
-        errors={{ 'max_span.time_grain': 'This unit is no longer available.' }}
-        // The save check reads the rule with the removed unit as blank.
-        saveCheck={checked(
-          {
-            effective: effective({
-              max_look_back: enforced('2 days ago', [level, 2, 'P1D']),
-            }),
-          },
-          null,
-        )}
-      />,
-    );
+// Only the dashboard editor shows its rules when a unit is gone; the dataset
+// editor fails the load (see the next test) and shows no table.
+test('a removed unit pauses only its Effective cell at dashboard level', () => {
+  const stored = policy({
+    max_span: rule(3, 'P2W'),
+    max_look_back: rule(2, 'P1D'),
+  });
+  render(
+    <Harness
+      level="dashboard"
+      stored={stored}
+      failure={{ attempt: 1, source: 'dashboard', unitValue: 'P2W' }}
+      timeGrainLabels={{ P2W: '2 weeks' }}
+      errors={{ 'max_span.time_grain': 'This unit is no longer available.' }}
+      // The save check reads the rule with the removed unit as blank.
+      saveCheck={checked(
+        {
+          effective: effective({
+            max_look_back: enforced('2 days ago', ['dashboard', 2, 'P1D']),
+          }),
+        },
+        null,
+      )}
+    />,
+  );
 
-    expect(cells(/Longest range/)[3]).toHaveTextContent(
-      'Paused: unit no longer available',
-    );
-    expect(cells(/Longest range/)[3]).not.toHaveTextContent('No limit');
-    expect(cells(/Earliest start/)[3]).toHaveTextContent('2 days ago');
-    expect(cells(/Latest end/)[3]).toHaveTextContent('No limit');
-  },
-);
+  expect(cells(/Longest range/)[3]).toHaveTextContent(
+    'Paused: unit no longer available',
+  );
+  expect(cells(/Longest range/)[3]).not.toHaveTextContent('No limit');
+  expect(cells(/Earliest start/)[3]).toHaveTextContent('2 days ago');
+  expect(cells(/Latest end/)[3]).toHaveTextContent('No limit');
+});
+
+test('a dataset whose unit is gone shows the load failure, not the rules', () => {
+  render(
+    <Harness
+      level="dataset"
+      state="failed"
+      stored={policy({ max_span: rule(3, 'P2W') })}
+      failure={{ attempt: 1, source: 'dataset', unitValue: 'P2W' }}
+    />,
+  );
+
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  expect(
+    screen.queryByText('Paused: unit no longer available'),
+  ).not.toBeInTheDocument();
+});
 
 test('a dataset without a time column does not show its stored rule as paused', () => {
   render(
