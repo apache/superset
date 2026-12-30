@@ -60,9 +60,11 @@ export const splitIncludeToday = (
  */
 export const translateTimeRangeLabel = (label: string): string => {
   const { range, includeToday } = splitIncludeToday(label);
-  return includeToday
-    ? t('%(range)s (include today)', { range: t(range) })
-    : t(label);
+  if (!includeToday) {
+    return t(label);
+  }
+  const translatedRange = t(range);
+  return t('%(range)s (include today)', { range: translatedRange });
 };
 
 export const guessFrame = (
