@@ -689,9 +689,10 @@ class TestChartsUpdateCommand(SupersetTestCase):
     @pytest.mark.usefixtures("load_energy_table_with_slice")
     def test_query_context_update_command(self, mock_sm_g, mock_g):
         """
-        A query-context-only update requires chart access, not editorship, so a
-        non-editor who has access to the chart's datasource can refresh the
-        stored query context. The editor list is left untouched.
+        A query-context-only update requires chart access, not editorship, to
+        fill in a chart's missing query context, so a non-editor who has access
+        to the chart's datasource can backfill it. Replacing a stored context
+        needs editorship. The editor list is left untouched.
         """
         chart = db.session.query(Slice).all()[0]
         pk = chart.id
@@ -711,6 +712,9 @@ class TestChartsUpdateCommand(SupersetTestCase):
 
         try:
             chart.editors = subjects_from_users([admin])
+            # The chart has no stored query context yet, as when Explore or a
+            # report backfills one.
+            chart.query_context = None
             db.session.commit()
             query_context = json.dumps({"foo": "bar"})
             json_obj = {
@@ -723,6 +727,18 @@ class TestChartsUpdateCommand(SupersetTestCase):
             assert chart.query_context == query_context
             assert len(chart.editors) == 1
             assert user_is_editor(admin, chart)
+
+            # Now that it has one, the same non-editor cannot replace it.
+            with pytest.raises(ChartForbiddenError):
+                UpdateChartCommand(
+                    pk,
+                    {
+                        "query_context_generation": True,
+                        "query_context": json.dumps({"foo": "baz"}),
+                    },
+                ).run()
+            db.session.rollback()
+            assert db.session.query(Slice).get(pk).query_context == query_context
         finally:
             chart = db.session.query(Slice).get(pk)
             chart.query_context = original_query_context

@@ -84,13 +84,16 @@ class TestBigQueryDbEngineSpec(SupersetTestCase):
         col = column("temporal")
         test_cases = {
             "DATE": "CAST(TIMESTAMP_SECONDS("
-            "5*60 * DIV(UNIX_SECONDS(CAST(temporal AS TIMESTAMP)), 5*60)"
+            "UNIX_SECONDS(CAST(temporal AS TIMESTAMP)) - "
+            "MOD(MOD(UNIX_SECONDS(CAST(temporal AS TIMESTAMP)), 5*60) + 5*60, 5*60)"
             ") AS DATE)",
             "DATETIME": "CAST(TIMESTAMP_SECONDS("
-            "5*60 * DIV(UNIX_SECONDS(CAST(temporal AS TIMESTAMP)), 5*60)"
+            "UNIX_SECONDS(CAST(temporal AS TIMESTAMP)) - "
+            "MOD(MOD(UNIX_SECONDS(CAST(temporal AS TIMESTAMP)), 5*60) + 5*60, 5*60)"
             ") AS DATETIME)",
             "TIMESTAMP": "CAST(TIMESTAMP_SECONDS("
-            "5*60 * DIV(UNIX_SECONDS(CAST(temporal AS TIMESTAMP)), 5*60)"
+            "UNIX_SECONDS(CAST(temporal AS TIMESTAMP)) - "
+            "MOD(MOD(UNIX_SECONDS(CAST(temporal AS TIMESTAMP)), 5*60) + 5*60, 5*60)"
             ") AS TIMESTAMP)",
         }
         for type_, expected in test_cases.items():

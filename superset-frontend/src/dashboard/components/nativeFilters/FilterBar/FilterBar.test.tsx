@@ -1409,7 +1409,11 @@ test('Clicking the gear "Add or edit filters and controls" item opens the Filter
   );
   await userEvent.click(addEditItem);
 
-  expect(await screen.findByTestId('filter-modal')).toBeInTheDocument();
+  expect(
+    await screen.findByRole('dialog', {
+      name: 'Add or edit filters and controls',
+    }),
+  ).toBeInTheDocument();
 });
 
 test('FilterBar with orientation=Horizontal routes to Horizontal layout instead of Vertical', async () => {

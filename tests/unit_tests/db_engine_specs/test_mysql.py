@@ -18,6 +18,7 @@
 import builtins
 from datetime import datetime
 from decimal import Decimal
+from importlib import import_module
 from types import SimpleNamespace
 from typing import Any, Optional
 from unittest.mock import Mock, patch
@@ -169,10 +170,13 @@ def test_convert_dttm(
     [
         ("mysql://user:password@host/db1?local_infile=1", True),
         ("mysql+mysqlconnector://user:password@host/db1?allow_local_infile=1", True),
+        ("mysql+pymysql://user:password@host/db1?local_infile=1", True),
         ("mysql://user:password@host/db1?local_infile=0", True),
         ("mysql+mysqlconnector://user:password@host/db1?allow_local_infile=0", True),
+        ("mysql+pymysql://user:password@host/db1?local_infile=0", True),
         ("mysql://user:password@host/db1", False),
         ("mysql+mysqlconnector://user:password@host/db1", False),
+        ("mysql+pymysql://user:password@host/db1", False),
         ("mysql+mariadbconnector://user:password@host/db1?local_infile=1", True),
         ("mysql+mariadbconnector://user:password@host/db1?local_infile=0", True),
         ("mysql+mariadbconnector://user:password@host/db1", False),
@@ -197,6 +201,16 @@ def test_validate_database_uri(sqlalchemy_uri: str, error: bool) -> None:
             "mysql+mysqlconnector://user:password@host/db1",
             {"allow_local_infile": 1},
             {"allow_local_infile": 0},
+        ),
+        (
+            "mysql+pymysql://user:password@host/db1",
+            {"local_infile": 1},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+pymysql://user:password@host/db1",
+            {"param1": "some_value"},
+            {"local_infile": 0, "param1": "some_value"},
         ),
         ("mysql://user:password@host/db1", {"local_infile": -1}, {"local_infile": 0}),
         (
@@ -1374,3 +1388,22 @@ def test_mysql_compatible_engines_keep_the_generic_epoch_ms_template(
     spec = getattr(import_module(module_name), class_name)
     assert spec.epoch_ms_to_dttm() == "from_unixtime((({col})/1000))"
     assert spec.epoch_us_to_dttm() == "from_unixtime((((({col})/1000))/1000))"
+
+
+@pytest.mark.parametrize(
+    "module,spec_name,expected",
+    [
+        ("mysql", "MySQLEngineSpec", 0),
+        ("mariadb", "MariaDBEngineSpec", 0),
+        ("oceanbase", "OceanBaseEngineSpec", 1),
+        ("starrocks", "StarRocksEngineSpec", 1),
+        ("doris", "DorisEngineSpec", 1),
+    ],
+)
+def test_get_column_description_limit_size(
+    module: str, spec_name: str, expected: int
+) -> None:
+    """Engines that only share the MySQL protocol don't inherit the zero-row probe."""
+    spec = getattr(import_module(f"superset.db_engine_specs.{module}"), spec_name)
+
+    assert spec.get_column_description_limit_size() == expected

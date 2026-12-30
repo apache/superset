@@ -4225,12 +4225,55 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # them intact: replacing them could enlarge a smaller result set.
             self.set_limit_value(limit, LimitMethod.WRAP_SQL)
             subquery = self._parsed.args["from_"].this
+            # Oracle requires unquoted identifiers to start with a letter, so
+            # the alias is quoted there (ORA-00911 otherwise).
             subquery.set(
                 "alias",
-                exp.TableAlias(this=exp.to_identifier("__superset_limit")),
+                exp.TableAlias(
+                    this=exp.to_identifier(
+                        "__superset_limit",
+                        quoted=self._dialect == Dialects.ORACLE,
+                    )
+                ),
             )
         else:
             super().cap_limit_value(limit, method)
+
+    def cast_round_arguments_to_numeric(self, *, widen_real: bool = False) -> bool:
+        """Cast one two-argument ROUND for a missing PostgreSQL signature.
+
+        Call only after the server rejects ROUND(real/double precision, integer)
+        and the engine spec opts into unconstrained NUMERIC. A successful query
+        must never be rewritten: other servers can default DECIMAL to scale zero.
+        Multiple ROUND operands are ambiguous without database type information,
+        so leave those queries unchanged. Widen real to double precision first
+        to avoid PostgreSQL's six-significant-digit real-to-numeric conversion.
+
+        :returns: Whether the statement was changed.
+        """
+        rounds = [
+            node
+            for node in self._parsed.find_all(exp.Round)
+            if node.args.get("decimals") is not None
+        ]
+        if len(rounds) != 1 or (value := rounds[0].this) is None:
+            return False
+        unwrapped = value
+        while isinstance(unwrapped, exp.Paren):
+            unwrapped = unwrapped.this
+        if isinstance(unwrapped, exp.Cast) and unwrapped.to.is_type(
+            exp.DataType.Type.DECIMAL
+        ):
+            return False
+        if widen_real:
+            value = exp.Cast(
+                this=value, to=exp.DataType.build(exp.DataType.Type.DOUBLE)
+            )
+        rounds[0].set(
+            "this",
+            exp.Cast(this=value, to=exp.DataType.build(exp.DataType.Type.DECIMAL)),
+        )
+        return True
 
     def set_limit_value(
         self,
@@ -5375,7 +5418,7 @@ def _find_show_statement_tables(statement: exp.Show) -> set[Table]:
     return show_tables
 
 
-def _find_table_sources(
+def _find_table_sources(  # noqa: C901
     statement: exp.Expression,
     dialect: Dialects | None,
     cte_forward_references: bool = False,
@@ -5401,6 +5444,20 @@ def _find_table_sources(
         # target table but builds no SELECT scope for scope traversal to walk,
         # so the target table is read directly off the node.
         return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.Values):
+        try:
+            return [
+                source
+                for query in statement.find_all(exp.Query)
+                if query.find_ancestor(exp.Query) is None
+                for scope in traverse_scope(query)
+                for source in _find_scope_table_reads(
+                    scope, dialect, cte_forward_references
+                )
+            ]
+        except OptimizeError:
+            # Same flat-scan fallback as the general path below.
+            return list(statement.find_all(exp.Table))
     if isinstance(statement, exp.Export):
         # BigQuery `EXPORT DATA ... AS SELECT` wraps the query it reads in
         # the export node, and scope traversal builds no scope for the

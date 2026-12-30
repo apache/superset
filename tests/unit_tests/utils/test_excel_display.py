@@ -87,6 +87,31 @@ def test_d3_time_to_excel_common_patterns() -> None:
     assert d3_time_to_excel("%Q") is None
 
 
+@pytest.mark.parametrize(
+    ("d3_format", "excel_format"),
+    [
+        ("%d de %B de %Y", 'dd "de" mmmm "de" yyyy'),
+        ("%B %d at %H:%M", 'mmmm dd "at" hh:mm'),
+        ("%Y-%m-%dT%H:%M:%S", 'yyyy-mm-dd"T"hh:mm:ss'),
+        ("%Hh%M", 'hh"h"mm'),
+        ("%Y年%m月%d日", 'yyyy"年"mm"月"dd"日"'),
+        ("%Y [%m]", 'yyyy "["mm"]"'),
+        ('%d "%b"', 'dd \\"mmm\\"'),
+        ("%d.%m.%Y, %I:%M %p", "dd.mm.yyyy, hh:mm AM/PM"),
+    ],
+)
+def test_d3_time_to_excel_quotes_text(d3_format: str, excel_format: str) -> None:
+    """Text in a date format is quoted, or Excel reads its letters as codes."""
+    assert d3_time_to_excel(d3_format) == excel_format
+
+
+def test_d3_time_to_excel_unsupported_directives() -> None:
+    """A directive without an Excel code leaves the cell format alone."""
+    assert d3_time_to_excel("%d %%") is None
+    assert d3_time_to_excel("%Y%") is None
+    assert d3_time_to_excel("week %W") is None
+
+
 def test_styles_from_table_form_data_generated_config() -> None:
     """Table column_config yields formats and alignment only for listed headers."""
     styles = styles_from_table_form_data(
