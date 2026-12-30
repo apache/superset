@@ -33,6 +33,17 @@ export interface HandlebarsViewerProps {
   data: any;
 }
 
+const ErrorMessage = styled.pre`
+  white-space: pre-wrap;
+`;
+
+// Handlebars turns a template into a JavaScript function at render time. A
+// Content Security Policy whose script-src has no 'unsafe-eval' makes the
+// browser refuse that step with an EvalError, whose message differs by
+// browser and does not say what to do about it.
+const isCodeGenerationBlocked = (error: unknown) =>
+  error instanceof EvalError || (error as Error | null)?.name === 'EvalError';
+
 export const HandlebarsViewer = ({
   templateSource,
   styleSource,
@@ -62,16 +73,18 @@ export const HandlebarsViewer = ({
       setError('');
     } catch (error) {
       setRendered(null);
-      setError(error.message);
+      setError(
+        isCodeGenerationBlocked(error)
+          ? t(
+              "This chart can't render because the Content Security Policy blocks the code Handlebars generates from templates. Ask your administrator about allowing 'unsafe-eval' in script-src.",
+            )
+          : error.message,
+      );
     }
   }, [templateSource, styleSource, data]);
 
-  const Error = styled.pre`
-    white-space: pre-wrap;
-  `;
-
   if (error) {
-    return <Error>{error}</Error>;
+    return <ErrorMessage>{error}</ErrorMessage>;
   }
 
   if (rendered) {

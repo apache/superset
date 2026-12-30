@@ -1414,6 +1414,9 @@ msgstr ""
 msgid "A password reset was requested for the %(app_name)s account \"%(username)s\"."
 msgstr ""
 
+msgid "A pivot table needs at least one metric"
+msgstr ""
+
 msgid "A polar coordinate chart where the circle is broken into wedges of equal angle, and the value represented by any wedge is illustrated by its area, rather than its radius or sweep angle. Click a wedge to expand its time period into a full pie."
 msgstr ""
 
@@ -1788,9 +1791,6 @@ msgid "Add new formatter"
 msgstr ""
 
 msgid "Add numbered column"
-msgstr ""
-
-msgid "Add or edit display controls"
 msgstr ""
 
 msgid "Add or edit filters and controls"
@@ -2255,7 +2255,7 @@ msgstr ""
 msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
 msgstr ""
 
-msgid "Also overwrite all assets (charts, datasets and databases)"
+msgid "Also overwrite all assets (charts, datasets, databases and annotation layers). Dataset columns, metrics and annotations missing from the file are deleted."
 msgstr ""
 
 msgid "Altered"
@@ -7194,6 +7194,9 @@ msgstr ""
 msgid "Either the username \"%(username)s\" or the password is incorrect."
 msgstr ""
 
+msgid "Either the username or the password is incorrect."
+msgstr ""
+
 msgid "Either the username or the password is wrong."
 msgstr ""
 
@@ -10159,6 +10162,9 @@ msgid "Link"
 msgstr ""
 
 msgid "Link Copied!"
+msgstr ""
+
+msgid "Link URL"
 msgstr ""
 
 #, python-format
@@ -16266,6 +16272,10 @@ msgstr ""
 msgid "Table cache timeout"
 msgstr ""
 
+#, python-brace-format
+msgid "Table chart only. Show cells as links that open in a new tab. {value} is replaced with the cell value, for example https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 msgid "Table columns"
 msgstr ""
 
@@ -18100,6 +18110,9 @@ msgstr ""
 msgid "This chart can't be shown here because its database connection isn't set up for embedded dashboards. Please contact the dashboard's owner."
 msgstr ""
 
+msgid "This chart can't render because the Content Security Policy blocks the code Handlebars generates from templates. Ask your administrator about allowing 'unsafe-eval' in script-src."
+msgstr ""
+
 msgid "This chart couldn't be drawn."
 msgstr ""
 
@@ -18740,6 +18753,9 @@ msgstr ""
 msgid "Time comparison is not yet supported on semantic views. Remove the time shift and try again."
 msgstr ""
 
+msgid "Time comparison query failed"
+msgstr ""
+
 msgid ""
 "Time delta in natural language\n"
 "                  (example:  24 hours, 7 days, 56 weeks, 365 days)"
@@ -19050,6 +19066,9 @@ msgstr ""
 
 #, python-format
 msgid "Total: %s"
+msgstr ""
+
+msgid "Totals query failed"
 msgstr ""
 
 msgid "Track job"
@@ -21135,6 +21154,9 @@ msgid "ZIP file contains multiple file types"
 msgstr ""
 
 msgid "ZIP file contains no data files"
+msgstr ""
+
+msgid "ZIP file is corrupt or password-protected"
 msgstr ""
 
 msgid "Zebra striping"

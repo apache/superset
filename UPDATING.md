@@ -24,6 +24,56 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
+  (embedded) data requests that resolve no saved chart -- a native
+  filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
+  Layers layer -- may send only `extras.where`/`extras.having` SQL that a chart
+  or filter on the requesting dashboard was saved with, plus the `1 = 0`
+  empty-filter predicate, and that SQL must also be what the request's own
+  flow was saved with (see the entry below on chart-data requests that do not
+  resolve to a saved chart). Drill By on a Custom SQL dimension sends the
+  clicked value as a filter on that dimension, not as SQL in `extras`; the
+  filter's column must then be the saved expression. On SQL datasets, ad-hoc
+  SQL columns (including string columns that
+  are not dataset columns), metrics, order-by terms, series-limit metrics and
+  structured-filter columns on these requests must be an expression saved on
+  one of the dashboard's charts, the name of one of the dataset's own columns,
+  `COUNT(*)`, or the `REPLACE(<column>, ' ', '')` deck.gl Path and GeoJSON
+  cross-filters compare (and `__timestamp`). Plain strings in column controls
+  and dict-form column references must belong to the request's dataset;
+  references read from a stored query context also require its own datasource
+  to match when present.
+  Nested display labels do not qualify. Other saved Custom SQL dimensions
+  remain available to cross-filters across the dashboard. A request that names no
+  `dashboardId`, or names a
+  dashboard the guest token does not grant, may send only the empty-filter
+  predicate and those built-in terms, and a column or time-grain options
+  request may send no other filter clause. An embedded
+  integration that builds its own chart-data payloads with SQL of its own gets
+  a 403; save the SQL on a chart or native filter on the dashboard instead.
+
+- A chart update that carries only `query_context` and
+  `query_context_generation: true` is the background save Explore and reports
+  make for a chart that has no stored query context. When the user is not an
+  editor of the chart, such an update can now only fill in a missing query
+  context; replacing an existing one needs editorship, like any other chart
+  edit, and returns 403 otherwise. A backfill is also refused (422, with
+  `"reason": "query_context_basis_changed"`) if the chart gained a query context
+  after the request was validated. Editors are otherwise unaffected.
+- [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
+  and MariaDB connections that use the `mariadbconnector` driver
+  (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
+  enforced connection arguments as the `mysqldb` and `mysqlconnector` drivers.
+  A SQLAlchemy URI with `local_infile` in its query string is rejected with
+  `Forbidden query parameter(s)`, including one that is already saved, and a
+  `local_infile` value in `connect_args` is replaced with `0`. Remove the
+  parameter from the URI to keep the connection working.
+
+- Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
+  entry for the resolved schema, even when no row-level security rule applies.
+  Affected charts are recomputed once after upgrading; subsequent requests reuse
+  the new cache entry while the schema and other cache-key inputs remain unchanged.
+
 - [47807](https://github.com/apache/superset/pull/47807): **Breaking:** JWT access and
   refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
   the way browser sessions do: after a password change or reset, an admin
@@ -45,6 +95,13 @@ assists people when migrating to a new version.
   `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
   groupings, and cached results may show the old values until they expire.
 
+- [48579](https://github.com/apache/superset/pull/48579): **Breaking:** MySQL
+  connections using the `pymysql` driver (such as `mysql+pymysql://`,
+  `mariadb+pymysql://` and `starrocks://`) now reject `local_infile` in the
+  SQLAlchemy URI and always connect with `local_infile=0`, as `mysqldb`
+  connections already do.
+  A saved connection with `local_infile` in its URI, whatever the value, fails
+  with `Forbidden query parameter(s)` until the parameter is removed.
 - With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
   malformed literal d3 number formats and `formatDate` arguments without a
   percent directive or a supported named format (an empty format still means
@@ -110,6 +167,14 @@ assists people when migrating to a new version.
   selection can reach no temporal dimension, the refusal reports
   `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
   is not applied to any dimension.
+- [48535](https://github.com/apache/superset/pull/48535): In a terminal,
+  `superset import-dashboards --overwrite-all` now asks to confirm before it
+  imports, since it also deletes dataset columns, metrics and annotations
+  missing from the file and overwrites every annotation layer in the file.
+  Pass `--yes` (`-y`) to skip the question. When stdin isn't a terminal, as in
+  most scripts and CI jobs, nothing changes: the command doesn't ask. A job that
+  runs with a pseudo-terminal (`docker exec -it`, `kubectl exec -it`, some CI
+  runners) does get the question and waits: pass `--yes` there.
 - [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
   overwrite import refused because it changes a database's connection without
   the database password, or its SSH tunnel endpoint without the tunnel
@@ -230,6 +295,22 @@ assists people when migrating to a new version.
   worker that isn't upgraded yet (west of UTC) or return recently finished tasks
   again (east of UTC), and sorting tasks by `changed_on` is off across the
   upgrade. Hosts on UTC are unaffected.
+- [48482](https://github.com/apache/superset/pull/48482): `superset-extensions init`
+  now sets `publicPath: "auto"` in `frontend/webpack.config.js`, so an extension
+  loads its chunks from wherever the host loaded its remote entry. **An extension
+  scaffolded before this change has to make the same edit by hand to work when
+  Superset is served under a subpath** (for example `/analytics/`), because `init`
+  writes that file once and later builds don't regenerate it:
+
+  ```javascript
+  output: {
+    // ...existing keys
+    publicPath: "auto",
+  },
+  ```
+
+  Rebuild the extension afterwards. Without the edit it still works at the site
+  root, but fails with a `ChunkLoadError` under a subpath.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
@@ -310,6 +391,8 @@ assists people when migrating to a new version.
   and run
   `CREATE INDEX CONCURRENTLY idx_oauth2_tokens_database_id ON database_user_oauth2_tokens (database_id)`
   (`ON <schema>.database_user_oauth2_tokens` if the tables aren't on the default `search_path`).
+  A manual `CREATE INDEX CONCURRENTLY` that is cancelled or fails leaves a new
+  INVALID index, so start again from the `DROP`.
 - **Breaking:** Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
@@ -410,7 +493,12 @@ assists people when migrating to a new version.
   `self` itself, so `{{ self }}` does not render the param). `extra_cache_keys`,
   `removed_filters` and `applied_filters` are still keyword arguments of
   `BaseTemplateProcessor.__init__`, so template params with those names are not
-  exposed as template variables. Code that calls these by keyword
+  exposed as template variables. A template param named after a built-in macro
+  (such as `url_param` or `filter_values`), a `JINJA_CONTEXT_ADDONS` entry, or
+  the engine's namespace on Presto, Hive, Spark and Trino (`presto`, `hive`,
+  `spark`, `trino`; Spark also sets `hive`, Trino also sets `presto`) is hidden
+  by that macro: the name renders the macro, not the param. Code that calls
+  these functions by keyword
   (`get_template_processor(database=db, table=t)`) should pass the arguments
   positionally (`get_template_processor(db, t)`). Custom template processors
   (set through `CUSTOM_TEMPLATE_PROCESSORS`) are now constructed positionally,
@@ -949,8 +1037,9 @@ assists people when migrating to a new version.
   are removed. Clients matching error types or message prefixes should handle
   these changes.
 
-- Chart-data requests with `result_type=samples` on a semantic view return
-  HTTP 400 instead of returning rows where the provider previously allowed it.
+- **Breaking:** Chart-data requests with `result_type=samples` on a semantic
+  view return HTTP 400 instead of returning rows where the provider previously
+  allowed it.
   Semantic views do not expose raw row samples; use a dataset for raw rows.
   Unsupported `samples` and `drill_detail` requests, including per-query
   overrides, are refused before contribution totals or async task submission
@@ -1967,6 +2056,16 @@ days shown at a time of day, often on the day before. The timezone still takes
 precedence over Hours offset. Columns that Superset reads as a date type are
 treated the same even if the database stores a time of day in them, such as
 Oracle `DATE`. `DATETIME` and `TIMESTAMP` columns are not affected.
+
+### Hours offset and date-only text columns
+
+On a text column whose `python_date_format` holds no time of day, such as
+`%Y-%m-%d` or `%d/%m/%Y`, only the whole days of a dataset's Hours offset apply
+to time range filters, as on a `DATE` column. An offset of 8 hours used to move
+such a range to the day before. Charts on these columns can return different rows
+if the dataset has an Hours offset that isn't a multiple of 24. Databases that
+compare text with a full timestamp, such as SQLite, are not affected, and neither
+are formats with a time of day.
 
 ### Table and AG Grid server pagination for semantic views
 
@@ -3605,8 +3704,28 @@ longer has an "Advanced" section.
 
 Any saved charts with these fields set will simply ignore them going forward and fall back
 to deck.gl's built-in field-based tooltips (`tooltip_contents`/`tooltip_template`) and
-native click/cross-filter behavior. No migration is required; the fields are dropped
-silently on next save.
+native click/cross-filter behavior. For the tooltip and click fields, no migration is
+required. The fields are dropped silently on next save.
+
+`js_data_mutator` is different: it changed the data a layer plotted, not just how it was
+presented. A chart that used it still renders after the upgrade, but with the
+untransformed query results, so it can show different points or values without any
+error. To list those charts, run this against the metadata database before upgrading, or
+at least before anyone re-saves them (re-saving drops the field):
+
+```sql
+SELECT id, slice_name, viz_type
+FROM slices
+WHERE params LIKE '%"js_data_mutator":%'
+  AND params NOT LIKE '%"js_data_mutator":""%'
+  AND params NOT LIKE '%"js_data_mutator": ""%'
+  AND params NOT LIKE '%"js_data_mutator":null%'
+  AND params NOT LIKE '%"js_data_mutator": null%';
+```
+
+Transforms such as grouping or keeping the latest row per key can usually move into a
+virtual dataset, for example with `ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ... DESC)`
+filtered to the first row.
 
 ### Owners, dashboard roles, and RLS roles replaced by Subjects
 
@@ -3876,7 +3995,7 @@ The thumbnail endpoint redirects to the current digest URL regardless of whether
 
 Re-importing an existing dashboard previously overwrote only the dashboard itself; its related charts, datasets, and databases were never updated (the importer hardcoded `overwrite=False` for them). They can now be overwritten as part of the import.
 
-A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, and the CLI `superset import-dashboards` and the `ImportDashboardsCommand` likewise default `overwrite_all` to `false`.
+A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, the CLI `superset import-dashboards` turns it on with `--overwrite-all`, and `ImportDashboardsCommand` likewise defaults `overwrite_all` to `false`. With it on, dataset columns and metrics that exist on the target but not in the file are deleted, and every annotation layer in the file is overwritten, with its annotations that aren't in the file deleted.
 
 ### Tagging fix for `create_all`-bootstrapped schemas
 
