@@ -4072,6 +4072,69 @@ def test_is_mutating_keyword_only_reads_are_mutating(sql: str, engine: str) -> N
     assert SQLStatement(sql, engine).is_mutating() is True
 
 
+@pytest.mark.parametrize(
+    "engine",
+    ["postgresql", "redshift", "cockroachdb", "greenplum", "vertica", "db2"],
+)
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "LISTEN channel",
+        "NOTIFY channel",
+        "NOTIFY channel, 'payload'",
+        "UNLISTEN channel",
+        "UNLISTEN *",
+        "DISCARD ALL",
+        "DISCARD PLANS",
+        "DISCARD TEMP",
+        "discard all",
+        "DEALLOCATE x",
+        "DEALLOCATE ALL",
+        "DEALLOCATE PREPARE x",
+    ],
+)
+def test_is_mutating_session_commands_parsed_as_command(engine: str, sql: str) -> None:
+    """
+    On the Postgres-derived dialects these statements parse to an opaque
+    ``exp.Command`` rather than a bare column or alias, so they are classified
+    by their leading keyword, in every form and not only the single-word one.
+    """
+    assert isinstance(SQLStatement(sql, engine)._parsed, exp.Command)
+    assert SQLStatement(sql, engine).is_mutating() is True
+    assert SQLScript(sql, engine).has_mutation() is True
+
+
+@pytest.mark.parametrize("engine", ["trino", "presto", "awsathena", "starrocks"])
+def test_is_mutating_deallocate_prepare(engine: str) -> None:
+    """
+    ``DEALLOCATE PREPARE`` drops a prepared statement and is classified the same
+    way as the ``PREPARE`` and ``EXECUTE`` that go with it.
+    """
+    for sql in ("PREPARE x FROM SELECT 1", "EXECUTE x", "DEALLOCATE PREPARE x"):
+        assert SQLStatement(sql, engine).is_mutating() is True
+
+
+@pytest.mark.parametrize("engine", ["postgresql", "redshift", "trino", "starrocks"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT listen, notify, unlisten, discard, deallocate FROM t",
+        "SELECT 1 AS discard",
+        "SELECT * FROM listen AS notify",
+        "WITH listen AS (SELECT 1 AS discard) SELECT discard FROM listen",
+    ],
+)
+def test_is_mutating_session_command_words_as_names_are_reads(
+    engine: str, sql: str
+) -> None:
+    """
+    The same words used as column, alias, table or CTE names leave a query a
+    read: only a statement that starts with one is a command.
+    """
+    assert SQLStatement(sql, engine).is_mutating() is False
+    assert SQLScript(sql, engine).has_mutation() is False
+
+
 @pytest.mark.parametrize("engine", ["hive", "spark"])
 def test_load_data_target_table_is_extracted(engine: str) -> None:
     """

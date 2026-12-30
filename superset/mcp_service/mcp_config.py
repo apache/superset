@@ -18,6 +18,7 @@
 
 import logging
 import secrets
+import sys
 from collections.abc import Callable, Sequence
 from typing import Any, Optional, TYPE_CHECKING
 
@@ -132,6 +133,10 @@ MCP_PNG_PREVIEW_MAX_CONCURRENT: int = 2
 MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER: int = 10
 MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS: float = 60
 
+# Server-side deadline for query_dataset and get_chart_data, in seconds.
+# None keeps the SQLLAB_TIMEOUT used by other tools without a request timeout.
+MCP_ANALYTICS_TIMEOUT_SECONDS: int | None = None
+
 # Maximum admitted warehouse-capable tool calls per application/process. There
 # is no waiting queue: a saturated pool returns a server-busy error. Timed-out
 # calls retain their slots until query/cancellation I/O finishes. Cancellation
@@ -243,9 +248,8 @@ MCP_RESULT_CONTRACT_ENABLED = False
 # the MCP response.
 MCP_ERROR_HOOK: Callable[[Exception, dict[str, Any]], None] | None = None
 
-# MCP ignored scopes - a set of scopes ignored from the user token.  This allows
-# to enable RBAC-only behaviour for security providers which force to provide
-# a scope when requesting a token
+# Ignore provider-mandated scopes in per-tool checks only. This does not
+# change transport requirements or enable role checks.
 #
 # Example:
 #   MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}
@@ -898,6 +902,50 @@ def _validate_guest_config(app: Flask) -> None:
         )
 
 
+def _warn_required_scopes(
+    app: Flask,
+    jwt_verifier: Any,
+    *,
+    api_key_enabled: bool,
+    guest_enabled: bool,
+) -> None:
+    """Log how ``MCP_REQUIRED_SCOPES`` applies to API keys and guest tokens.
+
+    ``CompositeTokenVerifier`` takes its ``required_scopes`` from the JWT
+    verifier, and FastMCP's transport refuses (HTTP 403) every accepted token
+    that lacks one of them, whichever verifier admitted it. An API key is
+    checked against the scopes stored on it, so a key without the required
+    scopes (including a key with no scopes) is refused. A guest token carries
+    no scopes, so every guest token is refused. Without a JWT verifier there
+    are no required scopes and the setting is not enforced.
+    """
+    if not (api_key_enabled or guest_enabled):
+        return
+    if not (configured := app.config.get("MCP_REQUIRED_SCOPES", [])):
+        return
+    if not (enforced := getattr(jwt_verifier, "required_scopes", None) or []):
+        logger.warning(
+            "MCP_REQUIRED_SCOPES=%r is not enforced on API keys or embedded "
+            "guest tokens because MCP_AUTH_ENABLED is off.",
+            configured,
+        )
+        return
+    if api_key_enabled:
+        logger.warning(
+            "MCP_REQUIRED_SCOPES=%r is enforced on API keys: an API key whose "
+            "stored scopes don't include all of them, including a key with no "
+            "scopes, is refused with HTTP 403.",
+            enforced,
+        )
+    if guest_enabled:
+        logger.warning(
+            "MCP_REQUIRED_SCOPES=%r is set and embedded guest tokens carry no "
+            "scopes, so every guest token is refused with HTTP 403. Leave "
+            "MCP_REQUIRED_SCOPES empty to accept embedded guest tokens.",
+            enforced,
+        )
+
+
 def _build_composite_verifier(
     app: Flask,
     jwt_verifier: Any,
@@ -910,15 +958,15 @@ def _build_composite_verifier(
     ``api_key_prefixes`` is left empty when API-key auth is disabled (e.g. a
     guest-only deployment) so API-key tokens are not silently accepted.
     """
+    _warn_required_scopes(
+        app,
+        jwt_verifier,
+        api_key_enabled=api_key_enabled,
+        guest_enabled=guest_enabled,
+    )
+
     api_key_prefixes: list[str] = []
     if api_key_enabled:
-        if required_scopes := app.config.get("MCP_REQUIRED_SCOPES", []):
-            logger.warning(
-                "MCP_REQUIRED_SCOPES=%r is configured, but API key tokens use "
-                "the scopes stored on each key instead. Unscoped API keys "
-                "retain legacy RBAC-only behavior.",
-                required_scopes,
-            )
         raw_prefixes: str | Sequence[str] = app.config.get(
             "FAB_API_KEY_PREFIXES", ["sst_"]
         )
@@ -1061,6 +1109,24 @@ def generate_secret_key() -> str:
     return secrets.token_urlsafe(42)
 
 
+def get_mcp_analytics_timeout(config: dict[str, Any]) -> int | None:
+    """Validate the optional override for standalone and embedded MCP servers."""
+    value = config.get("MCP_ANALYTICS_TIMEOUT_SECONDS", MCP_ANALYTICS_TIMEOUT_SECONDS)
+    if value is None:
+        return None
+    # WorkerCall adds seconds to a floating-point monotonic clock.
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not 0 < value <= sys.float_info.max
+    ):
+        raise ValueError(
+            "MCP_ANALYTICS_TIMEOUT_SECONDS must be None or a positive integer "
+            "in floating-point range"
+        )
+    return value
+
+
 def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
     """
     Get complete MCP configuration dictionary.
@@ -1104,7 +1170,11 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
     # Merge app_config over defaults - app_config takes precedence
-    return {**defaults, **{k: v for k, v in app_config.items() if k in defaults}}
+    return {
+        **defaults,
+        **{k: v for k, v in app_config.items() if k in defaults},
+        "MCP_ANALYTICS_TIMEOUT_SECONDS": get_mcp_analytics_timeout(app_config),
+    }
 
 
 def get_mcp_config_with_overrides(
@@ -1117,7 +1187,7 @@ def get_mcp_config_with_overrides(
     that aren't predefined in the defaults.
     """
     app_config = app_config or {}
-    defaults = get_mcp_config()
+    defaults = get_mcp_config(app_config)
 
     # Start with defaults, then overlay any app_config values
     return {**defaults, **app_config}

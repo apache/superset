@@ -34,6 +34,7 @@ from superset.commands.sql_lab import (
     streaming_export_command,
 )
 from superset.common.db_query_status import QueryStatus
+from superset.constants import QUERY_EXECUTED_SCRIPT_KEY
 from superset.db_engine_specs.base import BaseEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -286,6 +287,31 @@ class TestSqlResultExportCommand(SupersetTestCase):
         result = command.run()
 
         assert result["data"] == b"\xef\xbb\xbffoo\n1\n"
+        assert result["count"] == 1
+        assert result["query"].client_id == "test"
+
+    @pytest.mark.usefixtures("create_database_and_query")
+    @patch("superset.models.sql_lab.Query.raise_for_access", lambda _: None)
+    @patch("superset.models.core.Database.get_df")
+    def test_run_no_results_backend_multi_statement_sql(
+        self, get_df_mock: Mock
+    ) -> None:
+        full_sql = "SET @val = 'foo';\nSELECT * FROM bar WHERE col = @val"
+        last_statement_only = "SELECT * FROM bar WHERE col = @val"
+
+        query_obj = db.session.query(Query).filter_by(client_id="test").one()
+        query_obj.sql = full_sql
+        query_obj.executed_sql = last_statement_only
+        query_obj.select_sql = None
+        query_obj.set_extra_json_key(QUERY_EXECUTED_SCRIPT_KEY, full_sql)
+        db.session.commit()
+
+        get_df_mock.return_value = pd.DataFrame({"col": ["foo"]})
+
+        command = export.SqlResultExportCommand("test")
+        result = command.run()
+
+        assert get_df_mock.call_args.args[0] == full_sql
         assert result["count"] == 1
         assert result["query"].client_id == "test"
 
