@@ -613,6 +613,7 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
 
     temporal_literal_formats = POSTGRES_TEMPORAL_LITERAL_FORMATS
     supports_to_timestamp_template = True
+    supports_round_numeric_retry = True
 
     supports_dynamic_schema = True
     supports_catalog = True

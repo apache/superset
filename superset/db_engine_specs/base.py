@@ -497,6 +497,10 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # normalizer set this so re-rendering cannot undo the normalization.
     preserves_custom_sql_metric_source = False
 
+    # Opt into a read-only retry only after a missing floating-point ROUND
+    # signature. Bare NUMERIC must preserve scale on this engine.
+    supports_round_numeric_retry = False
+
     @classmethod
     def normalize_custom_sql_metric(cls, expression: str) -> str:
         """Return custom metric SQL in the engine's canonical form."""

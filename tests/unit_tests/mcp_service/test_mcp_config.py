@@ -199,6 +199,32 @@ def test_get_default_instructions_read_form_data_before_write() -> None:
     assert "Do NOT pass form_data back as config" in flat
 
 
+def test_get_default_instructions_ground_text_filter_values() -> None:
+    """Text filter values come from the column's real values, never a guess."""
+    instructions = get_default_instructions()
+
+    assert "To filter a chart or query on a text column" in instructions
+    assert "Do NOT\n   guess casing" in instructions
+    assert '"columns": ["<column>"], "metrics": ["count"]' in instructions
+    assert "SELECT DISTINCT <column>" in instructions
+    assert "Use the returned value exactly as shown in the filter." in instructions
+
+
+def test_ground_text_filter_values_drops_disabled_lookup_tools() -> None:
+    """A disabled lookup tool is not offered for grounding filter values."""
+    instructions = get_default_instructions(
+        disabled_tools={"query_dataset", "execute_sql"}
+    )
+
+    assert "To filter a chart or query on a text column" in instructions
+    assert "query_dataset" not in instructions
+    assert "execute_sql" not in instructions
+    section = instructions.split("To filter a chart or query on a text column")[1]
+    section = section.split("To find your own")[0]
+    assert "metric" not in section
+    assert "2. Use the returned value exactly as shown" in section
+
+
 def test_get_default_instructions_copy_recipe_routes_semantic_views() -> None:
     """Copies retain the source family instead of rebuilding a generate config."""
     flat = " ".join(get_default_instructions().split())
@@ -746,3 +772,31 @@ def test_instructions_drop_the_draft_rules_without_the_draft_tools():
 
     assert "Canvas edits go through drafts" not in instructions
     assert "commit_canvas_draft" not in instructions
+
+
+def test_text_filter_lookup_uses_database_identifier_quoting() -> None:
+    """The SQL fallback must not prescribe double quotes for every dialect."""
+    instructions = get_default_instructions()
+    assert "SELECT DISTINCT <column> FROM ... LIMIT 50" in instructions
+    assert "quote identifiers the way this database requires" in instructions
+    assert 'SELECT DISTINCT "<column>"' not in instructions
+
+
+@pytest.mark.parametrize(
+    "disabled_tools",
+    [{"query_dataset"}, {"execute_sql"}, {"query_dataset", "execute_sql"}],
+)
+def test_text_filter_lookup_searches_beyond_the_first_page(
+    disabled_tools: set[str],
+) -> None:
+    """A limited sample cannot establish that a requested value is absent."""
+    instructions = get_default_instructions()
+    assert "A 50-row sample is not exhaustive" in instructions
+    assert "truncated" in instructions
+    assert "ILIKE" in instructions
+    assert "Only after a targeted lookup" in instructions
+    disabled = get_default_instructions(disabled_tools=disabled_tools)
+    for tool in disabled_tools:
+        assert tool not in disabled
+    assert "A 50-row sample is not exhaustive" in disabled
+    assert "Only after a targeted lookup" in disabled

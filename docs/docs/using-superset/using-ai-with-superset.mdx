@@ -296,6 +296,8 @@ Ask your admin for the MCP server URL and any authentication tokens you need.
 
 - **Be specific** -- "Create a bar chart of monthly revenue by region from the sales dataset" works better than "Make me a chart"
 - **Start with exploration** -- ask what datasets and charts exist before creating new ones
+- **Check text filter values** -- ask for the values stored in the column before filtering. A limited sample is not exhaustive; search for the requested term before treating a value as absent. SQL lookups must quote identifiers for the connected database.
+- **Inspect SQL retries** -- after PostgreSQL or Greenplum rejects a floating-point `ROUND(value, n)`, `execute_sql` can retry one read-only SELECT with one two-argument ROUND. Successful queries, scripts, mutating statements, and ambiguous multiple-ROUND expressions are not rewritten. The response explains the retry in `sql_rewrite_warning`, preserves the submitted `original_sql`, and provides `rewritten_sql` for saving or reusing the query. This is rendered SQL: saving it freezes template values. To keep a templated query dynamic, apply the numeric cast to the original template instead. `executed_sql` also includes execution-time row-level security and limits. The failed attempt and retry have separate query history entries.
 - **Review AI-generated content** -- always check chart configurations and SQL before saving or sharing
 - **Use Explore for refinement** -- ask AI for an Explore link, then fine-tune interactively in the Superset UI
 - **Check permissions if you get errors** -- AI respects Superset's RBAC, so you can only access data your roles allow

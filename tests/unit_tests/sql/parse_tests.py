@@ -13711,3 +13711,69 @@ def test_partition_macro_table_rejects_a_malformed_name(name: str) -> None:
     """
     with pytest.raises(SupersetParseError, match="Invalid table name"):
         partition_macro_table(name)
+
+
+@pytest.mark.parametrize(
+    "sql, expected_sql, changed",
+    [
+        (
+            "SELECT ROUND(SUM(CASE WHEN year < 2000 THEN sales ELSE 0 END), 2) FROM t",
+            "SELECT ROUND(CAST(SUM(CASE WHEN year < 2000 THEN sales ELSE 0 END) "
+            "AS DECIMAL), 2) FROM t",
+            True,
+        ),
+        (
+            "SELECT round(avg(x), 1) AS a FROM t",
+            "SELECT ROUND(CAST(AVG(x) AS DECIMAL), 1) AS a FROM t",
+            True,
+        ),
+        ("SELECT ROUND(x) FROM t", "SELECT ROUND(x) FROM t", False),
+        (
+            "SELECT ROUND(x::numeric, 2) FROM t",
+            "SELECT ROUND(CAST(x AS DECIMAL), 2) FROM t",
+            False,
+        ),
+        ("SELECT x FROM t", "SELECT x FROM t", False),
+    ],
+)
+def test_cast_round_arguments_to_numeric(
+    sql: str, expected_sql: str, changed: bool
+) -> None:
+    """
+    A two-argument ``ROUND`` gets a ``NUMERIC`` value, which PostgreSQL needs:
+    it has no ``ROUND(double precision, integer)``.
+    """
+    statement = SQLStatement(sql, "postgresql")
+
+    assert statement.cast_round_arguments_to_numeric() is changed
+    assert statement.format(comments=False).split() == expected_sql.split()
+
+
+def test_cast_round_widens_real_before_numeric() -> None:
+    """Widen REAL before NUMERIC to preserve its significant digits."""
+    statement = SQLStatement("SELECT ROUND(SUM(x), 2) FROM t", "postgresql")
+
+    assert statement.cast_round_arguments_to_numeric(widen_real=True)
+    assert (
+        statement.format(comments=False).split()
+        == (
+            "SELECT ROUND(CAST(CAST(SUM(x) AS DOUBLE PRECISION) AS DECIMAL), 2) FROM t"
+        ).split()
+    )
+    assert not statement.cast_round_arguments_to_numeric(widen_real=True)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT ROUND((x::numeric(10,4)), 2) FROM t",
+        "SELECT ROUND(x, 2), ROUND(y, 3) FROM t",
+        "SELECT ROUND(ROUND(x, 3), 2) FROM t",
+    ],
+)
+def test_cast_round_does_not_guess_ambiguous_or_explicit_types(sql: str) -> None:
+    """A server signature must map to one uncast operand, not a guess."""
+    statement = SQLStatement(sql, "postgresql")
+    before = statement.format()
+    assert not statement.cast_round_arguments_to_numeric(widen_real=True)
+    assert statement.format() == before

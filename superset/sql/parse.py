@@ -4239,6 +4239,42 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         else:
             super().cap_limit_value(limit, method)
 
+    def cast_round_arguments_to_numeric(self, *, widen_real: bool = False) -> bool:
+        """Cast one two-argument ROUND for a missing PostgreSQL signature.
+
+        Call only after the server rejects ROUND(real/double precision, integer)
+        and the engine spec opts into unconstrained NUMERIC. A successful query
+        must never be rewritten: other servers can default DECIMAL to scale zero.
+        Multiple ROUND operands are ambiguous without database type information,
+        so leave those queries unchanged. Widen real to double precision first
+        to avoid PostgreSQL's six-significant-digit real-to-numeric conversion.
+
+        :returns: Whether the statement was changed.
+        """
+        rounds = [
+            node
+            for node in self._parsed.find_all(exp.Round)
+            if node.args.get("decimals") is not None
+        ]
+        if len(rounds) != 1 or (value := rounds[0].this) is None:
+            return False
+        unwrapped = value
+        while isinstance(unwrapped, exp.Paren):
+            unwrapped = unwrapped.this
+        if isinstance(unwrapped, exp.Cast) and unwrapped.to.is_type(
+            exp.DataType.Type.DECIMAL
+        ):
+            return False
+        if widen_real:
+            value = exp.Cast(
+                this=value, to=exp.DataType.build(exp.DataType.Type.DOUBLE)
+            )
+        rounds[0].set(
+            "this",
+            exp.Cast(this=value, to=exp.DataType.build(exp.DataType.Type.DECIMAL)),
+        )
+        return True
+
     def set_limit_value(
         self,
         limit: int,

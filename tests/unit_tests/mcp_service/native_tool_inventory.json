@@ -330,11 +330,11 @@
       "compact_description_chars": 76,
       "description_chars": 76,
       "entry_bytes": {
-        "structured": 6520,
+        "structured": 6896,
         "text_only": 2032
       },
       "input_schema_bytes": 1701,
-      "output_schema_bytes": 4472
+      "output_schema_bytes": 4848
     },
     "find_users": {
       "annotations": {
@@ -1731,11 +1731,11 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 732405,
+      "structured": 732781,
       "text_only": 302258
     },
     "compact_catalog_bytes": {
-      "structured": 654415,
+      "structured": 654791,
       "text_only": 224268
     },
     "largest_entry": {
