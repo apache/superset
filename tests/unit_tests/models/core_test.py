@@ -3073,6 +3073,65 @@ def test_get_df_captures_description_after_fetch(mocker: MockerFixture) -> None:
     assert description == result_description
 
 
+def test_get_df_skips_fetch_for_statements_without_a_result_set(
+    mocker: MockerFixture,
+) -> None:
+    """A SET before the final SELECT is not drained on drivers that raise."""
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+
+    cursor = mocker.MagicMock()
+    cursor.description = None
+
+    def fetchall() -> list[tuple[int]]:
+        if cursor.description is None:
+            raise RuntimeError("no result set")
+        return [(1,)]
+
+    cursor.fetchall.side_effect = fetchall
+
+    def execute(cur: object, sql: str, _: object) -> None:
+        cursor.description = (
+            [("v", "BIGINT", None, None, None, None, None)]
+            if sql.startswith("SELECT")
+            else None
+        )
+
+    conn = mocker.MagicMock()
+    conn.cursor.return_value = cursor
+    get_raw_connection = mocker.patch.object(database, "get_raw_connection")
+    get_raw_connection.return_value.__enter__.return_value = conn
+    mocker.patch.object(database.db_engine_spec, "execute", side_effect=execute)
+
+    df = database.get_df("SET @v = 1; SELECT 1")
+
+    assert df["v"].tolist() == [1]
+
+
+def test_get_df_waits_for_each_statement_before_submitting_the_next(
+    mocker: MockerFixture,
+) -> None:
+    """A failed setup statement stops the script before the SELECT is submitted."""
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    cursor = mocker.MagicMock()
+    # Async engines report no description while setup is still pending.
+    cursor.description = None
+    conn = mocker.MagicMock()
+    conn.cursor.return_value = cursor
+    get_raw_connection = mocker.patch.object(database, "get_raw_connection")
+    get_raw_connection.return_value.__enter__.return_value = conn
+    execute = mocker.patch.object(database.db_engine_spec, "execute")
+    mocker.patch.object(
+        database.db_engine_spec,
+        "fetch_data",
+        side_effect=RuntimeError("setup failed"),
+    )
+
+    with pytest.raises(RuntimeError, match="setup failed"):
+        database.get_df("SET @v = 1; SELECT 1")
+
+    assert execute.call_count == 1
+
+
 def test_get_df_emits_warehouse_phase_timers(mocker: MockerFixture) -> None:
     """Connect, execute, fetch and dataframe build are timed per engine."""
     database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
