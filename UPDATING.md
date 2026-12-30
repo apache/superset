@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `INTERVAL` columns on engines that rely on the default column type mappings
+  (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
+  columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not
+  treated as temporal. Filter values on them are passed as text (for example
+  `1 hour` on DuckDB). This applies to existing datasets without a re-sync.
+  Engines with their own interval mapping (ClickHouse, Postgres, Presto/Trino)
+  are unaffected.
+
 - [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
   (embedded) data requests that resolve no saved chart -- a native
   filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
