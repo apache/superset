@@ -128,6 +128,19 @@ test('reads the totals row from a footer table of its own', () => {
   expect(result?.totalRows).toBe(2);
 });
 
+test('repeats a cell merged down several rows on each of them', () => {
+  const root = tableRoot(3, 3);
+  const rows = root.querySelector('tbody')!.rows;
+  rows[0].cells[0].rowSpan = 2;
+  rows[1].deleteCell(0);
+
+  expect(extractPdfTable(root, 'x')?.table.rows).toEqual([
+    ['r0c0', 'r0c1', 'r0c2'],
+    ['r0c0', 'r1c1', 'r1c2'],
+    ['r2c0', 'r2c1', 'r2c2'],
+  ]);
+});
+
 const pictureCases: [string, () => HTMLElement][] = [
   [
     'a dashboard',
