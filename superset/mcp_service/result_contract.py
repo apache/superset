@@ -795,8 +795,8 @@ def apply_result_contract(
 ) -> Any:
     """Return ``result`` with the status envelope added and failures flagged.
 
-    ``structured_status=False`` leaves ``structuredContent`` untouched, for a
-    tool whose closed output schema would reject the extra key.
+    ``structured_status=False`` removes any existing envelope from
+    ``structuredContent`` for a closed output schema that rejects the key.
     ``failure_error_code`` preserves the classification of a caught exception
     whose client-safe text does not contain a JSON error schema.
     """
@@ -817,13 +817,18 @@ def apply_result_contract(
             # encode. Keep non-ASCII compact otherwise; re-escape only then.
             text = json.dumps(payload, separators=(",", ":"))
         content = [mt.TextContent(type="text", text=text)]
+    structured_content = result.structured_content
+    if isinstance(structured_content, dict):
+        structured_content = {
+            key: value
+            for key, value in structured_content.items()
+            if key != RESULT_STATUS_KEY
+        }
+        if structured_status:
+            structured_content[RESULT_STATUS_KEY] = envelope
     return ToolResult(
         content=content,
-        structured_content=(
-            {**result.structured_content, RESULT_STATUS_KEY: envelope}
-            if structured_status and isinstance(result.structured_content, dict)
-            else result.structured_content
-        ),
+        structured_content=structured_content,
         meta={**(result.meta or {}), RESULT_STATUS_META_KEY: envelope},
         is_error=result.is_error or envelope["status"] == STATUS_FAILURE,
     )

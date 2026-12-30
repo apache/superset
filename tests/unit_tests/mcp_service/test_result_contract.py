@@ -408,7 +408,7 @@ async def test_success_carries_one_envelope(search: bool) -> None:
     result, payload = await _call(_server(search=search), "query_dataset", search)
     assert result.is_error is False
     assert payload is not None
-    assert payload["result_status"]["status"] == "success"
+    assert payload["result_status"] == {"contract_version": "1", "status": "success"}
     assert result.meta[RESULT_STATUS_META_KEY] == payload["result_status"]
     # Added once even though a proxy call runs the chain twice.
     assert result.content[0].text.count('"result_status"') == 1
@@ -458,7 +458,7 @@ async def test_closed_output_schema_keeps_envelope_out_of_structured_content(
     )
     assert result.structured_content == {"id": 1}
     assert payload is not None
-    assert payload["result_status"]["status"] == "success"
+    assert payload["result_status"] == {"contract_version": "1", "status": "success"}
     assert result.meta[RESULT_STATUS_META_KEY]["status"] == "success"
     assert "result_status" not in (result.structured_content or {})
     assert schema_forbids_extra_properties(_Closed.model_json_schema())
@@ -724,12 +724,17 @@ def test_existing_text_envelope_is_reclassified(structured_status: bool) -> None
     if structured_status:
         assert result.structured_content["result_status"] == envelope
     else:
-        assert result.structured_content == payload
+        assert result.structured_content == {
+            key: value for key, value in payload.items() if key != "result_status"
+        }
+    assert original.structured_content == payload
+    assert payload["result_status"] == {"contract_version": "1", "status": "success"}
     repeated = apply_result_contract(
         "query_dataset", {}, result, structured_status=structured_status
     )
     assert repeated.content == result.content
     assert repeated.meta == result.meta
+    assert repeated.structured_content == result.structured_content
 
 
 @pytest.mark.parametrize("strict, action", [(False, "warn"), (True, "block")])

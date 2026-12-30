@@ -1846,7 +1846,8 @@ source-query completeness, not proven complete coverage. Calendar-date
 filters (`start_date` and `end_date`) count as requested filters even when the
 tool does not report engine enforcement. Failures are also
 flagged `isError: true`. A tool whose output schema forbids extra properties
-keeps the envelope out of `structuredContent`; it is still in the text and
+keeps the envelope out of `structuredContent`, removing any stale envelope there;
+it is still in the text and
 `_meta`. The envelope is added once per call, including `call_tool` proxy calls.
 An existing text envelope is replaced with the derived status so it agrees with
 the metadata and, where allowed by the output schema, structured content.
