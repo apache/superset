@@ -649,8 +649,9 @@ const ExploreChartPanel = ({
     // is false. No update should be done when only `triggerRender` changes,
     // as this can trigger a query downstream based on incomplete form data.
     // (`latestQueryFormData` is only updated when a a valid request has been
-    // triggered).
-    if (!triggerRender) {
+    // triggered). A query that was just started always counts: `triggerRender`
+    // is still true then if the last changed control only affects the display.
+    if (!triggerRender || chart.chartStatus === 'loading') {
       setQueryFormData(chart.latestQueryFormData);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -710,7 +711,7 @@ const ExploreChartPanel = ({
       >
         {panelBody}
         <DataTablesPane
-          ownState={ownState}
+          ownState={mergedOwnState}
           queryFormData={queryFormData}
           datasource={datasource}
           queryForce={Boolean(force)}

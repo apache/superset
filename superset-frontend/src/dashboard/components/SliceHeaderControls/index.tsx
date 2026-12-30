@@ -61,7 +61,6 @@ import isImageOnlyExportViz from 'src/utils/isImageOnlyExportViz';
 import { getSliceHeaderTooltip } from 'src/dashboard/util/getSliceHeaderTooltip';
 import { Icons } from '@superset-ui/core/components/Icons';
 import ViewQueryModal from 'src/explore/components/controls/ViewQueryModal';
-import { ResultsPaneOnDashboard } from 'src/explore/components/DataTablesPane';
 import { useDrillDetailMenuItems } from 'src/components/Chart/useDrillDetailMenuItems';
 import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE,
@@ -76,6 +75,7 @@ import { MenuItemTooltip } from 'src/components/Chart/DisabledMenuItemTooltip';
 import { useDatasetDrillInfo } from 'src/hooks/apiResources/datasets';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import { useCrossFiltersScopingModal } from '../nativeFilters/FilterBar/CrossFilters/ScopingModal/useCrossFiltersScopingModal';
+import { ChartResultsPane } from './ChartResultsPane';
 import { ViewResultsModalTrigger } from './ViewResultsModalTrigger';
 import { Global } from '@emotion/react';
 import { fullscreenStyles } from './Styles';
@@ -734,11 +734,11 @@ const SliceHeaderControls = (
             slice.display_name ?? slice.slice_name,
           )}
           modalBody={
-            <ResultsPaneOnDashboard
+            <ChartResultsPane
+              chartId={slice.slice_id}
               queryFormData={props.formData}
-              queryForce={false}
+              ownState={props.ownState}
               dataSize={20}
-              isRequest
               isVisible
               canDownload={canExportData}
             />
