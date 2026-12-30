@@ -446,7 +446,7 @@ def _host_time_grain(host_query: QueryObject | None) -> str | None:
                 return pinned[column["sqlExpression"]]
             if grain := column.get("timeGrain"):
                 return grain
-    if host_query.granularity and host_query.granularity in pinned:
+    if pinned and host_query.granularity and host_query.granularity in pinned:
         return pinned[host_query.granularity]
     return host_query.extras.get("time_grain_sqla")
 
