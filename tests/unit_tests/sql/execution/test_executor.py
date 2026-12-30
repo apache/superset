@@ -50,7 +50,7 @@ from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
 from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.models.core import Database
-from superset.sql.parse import LimitMethod, SQLScript
+from superset.sql.parse import LimitMethod, SQLScript, SQLStatement
 from tests.unit_tests.conftest import with_feature_flags
 
 # Note: database, database_with_dml, mock_db_session fixtures and
@@ -268,17 +268,28 @@ def _appends_mutation(sql: str, **kwargs: Any) -> str:
     return sql + "; DROP TABLE users"
 
 
-# Dialects where a read ``SELECT ... INTO t`` round-trips through ``format()``
-# into a mutating ``CREATE TABLE t AS ...``. The up-front gate validates it as a
-# read, but the regenerated text actually executed is a write: the
-# validated-vs-executed gap the re-check closes, deterministic across parser
-# versions (unlike a collapsed-quote round-trip).
+# Dialects where ``SELECT ... INTO t`` round-trips through ``format()`` into
+# ``CREATE TABLE t AS ...``. ``is_mutating()`` classifies the statement as a
+# write up front, so the tests below switch that classification off (see
+# ``select_into_validates_as_read``) to model a statement the up-front gate
+# validates as a read while the regenerated text actually executed is a write:
+# the validated-vs-executed gap the re-check closes, deterministic across
+# parser versions (unlike a collapsed-quote round-trip).
 _SELECT_INTO_DIALECTS = {
     "trino": "trino://user@localhost:8080/catalog",
     "bigquery": "bigquery://project",
     "mysql": "mysql://user:pw@localhost/db",
     "snowflake": "snowflake://user:pw@account/db/schema",
 }
+
+
+@pytest.fixture
+def select_into_validates_as_read(mocker: MockerFixture) -> None:
+    """
+    Make ``SELECT ... INTO t`` validate as a read, leaving only its
+    regenerated ``CREATE TABLE t AS ...`` text classified as a write.
+    """
+    mocker.patch.object(SQLStatement, "_has_select_into_table", return_value=False)
 
 
 def _identity_mutator(sql: str, **_kwargs: Any) -> str:
@@ -301,6 +312,7 @@ def _unparseable_mutator(sql: str, **_kwargs: Any) -> str:
 def test_build_statement_blocks_rejects_select_into_regenerated_as_ctas(
     mocker: MockerFixture,
     app_context: None,
+    select_into_validates_as_read: None,
     dialect: str,
     uri: str,
     mutate_after_split: bool,
@@ -491,6 +503,7 @@ def test_build_statement_blocks_revalidation_respects_allow_dml(
 
 def test_build_statement_blocks_rechecks_when_validated_already_mutating(
     app_context: None,
+    select_into_validates_as_read: None,
 ) -> None:
     """The re-check compares counts, so it fires even on an already-mutating script.
 
@@ -722,14 +735,16 @@ def test_prepare_statement_blocks_rejects_surfaced_mutation_in_async_worker(
         )
 
 
-# A read whose regenerated text is a write: validated as a read, executed as a
-# CREATE TABLE AS. Drives the entry-point re-check deterministically.
+# With ``select_into_validates_as_read``, a read whose regenerated text is a
+# write: validated as a read, executed as a CREATE TABLE AS. Drives the
+# entry-point re-check deterministically.
 _SELECT_INTO = "SELECT col INTO t FROM src"
 
 
 def test_execute_rejects_select_into_before_execution(
     mocker: MockerFixture,
     app_context: None,
+    select_into_validates_as_read: None,
     mock_db_session: MagicMock,
 ) -> None:
     """``execute`` rejects a read that regenerates into a write, before running.
@@ -772,6 +787,7 @@ def test_execute_rejects_select_into_before_execution(
 def test_execute_dry_run_rejects_select_into(
     mocker: MockerFixture,
     app_context: None,
+    select_into_validates_as_read: None,
 ) -> None:
     """``execute(dry_run=True)`` runs the same re-check and rejects before return."""
     database = Database(
@@ -794,6 +810,7 @@ def test_execute_dry_run_rejects_select_into(
 def test_execute_async_dry_run_rejects_select_into(
     mocker: MockerFixture,
     app_context: None,
+    select_into_validates_as_read: None,
 ) -> None:
     """``execute_async(dry_run=True)`` runs the same re-check as ``execute``.
 
