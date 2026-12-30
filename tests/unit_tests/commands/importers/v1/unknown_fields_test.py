@@ -120,8 +120,7 @@ def test_real_errors_are_reported_alongside_unknown_fields(
     if not ignore_unknown_fields:
         expected["unknown_fields"] = unknown
     assert excinfo.value.normalized_messages() == expected
-    assert command.warnings == (unknown if ignore_unknown_fields else [])
-    assert DATABASE_FILE not in command._configs
+    assert command.warnings == []
 
 
 def test_unknown_fields_ignored_when_flag_set(
@@ -138,13 +137,15 @@ def test_unknown_fields_ignored_when_flag_set(
         _database_contents(cluster="x", extra={"region": "y"}),
         ignore_unknown_fields=True,
     )
+    configs, warnings = command._validated_configs()
     command.run()
 
     assert sorted(command.warnings) == [
         f"{DATABASE_FILE}: cluster",
         f"{DATABASE_FILE}: extra.region",
     ]
-    config = command._configs[DATABASE_FILE]
+    assert sorted(warnings) == sorted(command.warnings)
+    config = configs[DATABASE_FILE]
     assert "cluster" not in config
     assert "region" not in config["extra"]
     database = db.session.query(Database).one()
@@ -166,10 +167,12 @@ def test_ignore_unknown_fields_keeps_keys_renamed_by_pre_load(
     }
 
     command = ImportDatabasesCommand(contents, ignore_unknown_fields=True)
+    configs, warnings = command._validated_configs()
     command.validate()
 
-    assert command.warnings == [f"{DATABASE_FILE}: cluster"]
-    loaded = command._configs[DATABASE_FILE]
+    assert command.warnings == []
+    assert warnings == [f"{DATABASE_FILE}: cluster"]
+    loaded = configs[DATABASE_FILE]
     assert loaded["allow_csv_upload"] is True
     assert loaded["extra"] == {"schemas_allowed_for_csv_upload": ["public"]}
 
@@ -191,10 +194,12 @@ def test_unknown_field_in_dataset_column_is_stripped(
     }
 
     command = ImportDatasetsCommand(contents, ignore_unknown_fields=True)
+    configs, warnings = command._validated_configs()
     command.validate()
 
-    assert command.warnings == [f"{DATASET_FILE}: columns.1.future_option"]
-    columns = command._configs[DATASET_FILE]["columns"]
+    assert command.warnings == []
+    assert warnings == [f"{DATASET_FILE}: columns.1.future_option"]
+    columns = configs[DATASET_FILE]["columns"]
     assert [column["column_name"] for column in columns] == ["cnt", "other"]
     assert "future_option" not in columns[1]
 
@@ -274,9 +279,11 @@ def test_assets_command_threads_ignore_unknown_fields(
     command = ImportAssetsCommand(contents, ignore_unknown_fields=ignore_unknown_fields)
 
     if ignore_unknown_fields:
+        configs, warnings = command._validated_configs()
         command.validate()
-        assert command.warnings == [f"{DATABASE_FILE}: cluster"]
-        assert "cluster" not in command._configs[DATABASE_FILE]
+        assert command.warnings == []
+        assert warnings == [f"{DATABASE_FILE}: cluster"]
+        assert "cluster" not in configs[DATABASE_FILE]
     else:
         with pytest.raises(CommandInvalidError) as excinfo:
             command.validate()
@@ -287,12 +294,16 @@ def test_assets_command_threads_ignore_unknown_fields(
 
 
 def test_warnings_reset_between_validations(database_tables: Session) -> None:
-    """Running validate() twice does not duplicate warnings."""
+    """Parsing the same bundle twice does not duplicate warnings."""
     from superset.commands.database.importers.v1 import ImportDatabasesCommand
 
     command = ImportDatabasesCommand(
         _database_contents(cluster="x"), ignore_unknown_fields=True
     )
+    _, first = command._validated_configs()
+    _, second = command._validated_configs()
     command.validate()
     command.validate()
-    assert command.warnings == [f"{DATABASE_FILE}: cluster"]
+    assert first == [f"{DATABASE_FILE}: cluster"]
+    assert second == first
+    assert command.warnings == []

@@ -22,6 +22,7 @@ from typing import Any, cast, Union
 from sqlalchemy import and_, func, literal, or_, select
 from sqlalchemy.orm import joinedload, Query as ORMQuery
 from sqlalchemy.sql import Select
+from sqlalchemy.sql.elements import ColumnElement
 
 from superset import db, security_manager
 from superset.connectors.sqla import models as sqla_models
@@ -41,7 +42,10 @@ from superset.semantic_layers.access import (
 from superset.semantic_layers.models import SemanticLayer, SemanticView
 from superset.subjects.models import sqlatable_editors
 from superset.utils.core import DatasourceType
-from superset.utils.filters import get_dataset_access_filters
+from superset.utils.filters import (
+    get_dataset_access_filters,
+    get_dataset_editors_clause,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +142,20 @@ class DatasourceDAO(BaseDAO[Datasource]):
         }
 
     @staticmethod
+    def _dataset_access_filter() -> ColumnElement[bool]:
+        """Clause matching the datasets the current user's grants cover, plus
+        the datasets the user edits.
+
+        The editors leg is ``get_dataset_editors_clause``, the same clause
+        ``DatasourceFilter`` uses for ``/api/v1/dataset/``, so the two lists
+        agree on which datasets a user sees.
+        """
+        access_filter = get_dataset_access_filters(SqlaTable)
+        if (edited := get_dataset_editors_clause(SqlaTable)) is None:
+            return access_filter
+        return or_(access_filter, edited)
+
+    @staticmethod
     def build_dataset_query(
         name_filter: str | None,
         sql_filter: bool | None,
@@ -180,7 +198,7 @@ class DatasourceDAO(BaseDAO[Datasource]):
         ds_q = ds_q.where(ds_table.c.deleted_at.is_(None))
 
         if not security_manager.can_access_all_datasources():
-            ds_q = ds_q.where(get_dataset_access_filters(SqlaTable))
+            ds_q = ds_q.where(DatasourceDAO._dataset_access_filter())
 
         if name_filter:
             escaped = _escape_ilike_fragment(name_filter)

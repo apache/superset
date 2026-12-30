@@ -130,16 +130,14 @@ def _restore_error_type(ex: Exception) -> str:
 async def restore_dashboard(
     request: RestoreDashboardRequest, ctx: Context
 ) -> RestoreDashboardResponse:
-    """Restore a soft-deleted dashboard from trash.
+    """Restore a soft-deleted dashboard from Recently archived (trash).
 
-    Externally managed dashboards refuse mutations with
-    ``managed_externally=True``; do not retry or request more permissions.
+    Permanent deletions cannot be undone. Only dashboards archived with
+    SOFT_DELETE enabled can be restored.
+    If managed_externally=True, do not retry or request more permissions.
 
-    Identify the dashboard by numeric ID or UUID string (slug lookup does not
-    cover trashed dashboards). Only dashboards that were soft-deleted (moved
-    to trash while the ``SOFT_DELETE`` feature flag was enabled) can be
-    restored; permanently deleted dashboards are unrecoverable. The caller
-    must be an editor of the dashboard (owners and Admins qualify).
+    Use a numeric ID or UUID string. Slugs do not resolve archived dashboards.
+    The caller must be an editor of the dashboard (owners and Admins qualify).
 
     Example:
     ```json

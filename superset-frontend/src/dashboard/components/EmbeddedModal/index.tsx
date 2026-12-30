@@ -90,9 +90,15 @@ export const DashboardEmbedControls = ({ dashboardId, onHide }: Props) => {
         err => {
           console.error('Failed to save embedded dashboard config:', err);
           addDangerToast(
-            t(
-              t('Sorry, something went wrong. The changes could not be saved.'),
-            ),
+            (err as SupersetApiError).status === 403
+              ? t(
+                  'You do not have permission to change the embedded ' +
+                    'configuration for this dashboard. Only dashboard ' +
+                    'editors and admins can make this change.',
+                )
+              : t(
+                  'Sorry, something went wrong. The changes could not be saved.',
+                ),
           );
         },
       )

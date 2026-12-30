@@ -69,7 +69,6 @@ test('should delete a chart with confirmation', async ({
     timeout: TIMEOUT.API_RESPONSE,
   });
 
-  // Click delete action button
   await chartListPage.clickDeleteAction(chartName);
 
   // Delete confirmation modal should appear
@@ -83,7 +82,6 @@ test('should delete a chart with confirmation', async ({
   // Modal should close
   await deleteModal.waitForHidden();
 
-  // Verify success toast appears.
   const toast = new Toast(page);
   await expect(toast.getSuccess()).toBeVisible();
 
@@ -121,10 +119,8 @@ test('should edit chart name via properties modal', async ({
     timeout: TIMEOUT.API_RESPONSE,
   });
 
-  // Click edit action to open properties modal
   await chartListPage.clickEditAction(chartName);
 
-  // Wait for properties modal to be ready
   const propertiesModal = new ChartPropertiesModal(page);
   await propertiesModal.waitForReady();
 
@@ -135,16 +131,13 @@ test('should edit chart name via properties modal', async ({
   // Set up response intercept for save
   const saveResponsePromise = waitForPut(page, `${ENDPOINTS.CHART}${chartId}`);
 
-  // Click Save button
   await propertiesModal.clickSave();
 
-  // Wait for save to complete and verify success
   expectStatusOneOf(await saveResponsePromise, [200, 201]);
 
   // Modal should close
   await propertiesModal.waitForHidden();
 
-  // Verify success toast appears.
   const toast = new Toast(page);
   await expect(toast.getSuccess()).toBeVisible();
 
@@ -180,7 +173,6 @@ test('should export a chart as a zip file', async ({
   // Set up API response intercept for export endpoint
   const exportResponsePromise = waitForGet(page, ENDPOINTS.CHART_EXPORT);
 
-  // Click export action button
   await chartListPage.clickExportAction(chartName);
 
   // Wait for export API response and validate zip contents
@@ -224,11 +216,9 @@ test('should bulk delete multiple charts', async ({
   // Enable bulk select mode
   await chartListPage.clickBulkSelectButton();
 
-  // Select both charts
   await chartListPage.selectChartCheckbox(chart1.name);
   await chartListPage.selectChartCheckbox(chart2.name);
 
-  // Click bulk delete action
   await chartListPage.clickBulkAction('delete');
 
   // Delete confirmation modal should appear
@@ -242,7 +232,6 @@ test('should bulk delete multiple charts', async ({
   // Modal should close
   await deleteModal.waitForHidden();
 
-  // Verify success toast appears.
   const toast = new Toast(page);
   await expect(toast.getSuccess()).toBeVisible();
 
@@ -282,10 +271,8 @@ test('should edit chart name from card view', async ({ page, testAssets }) => {
     timeout: TIMEOUT.API_RESPONSE,
   });
 
-  // Open card dropdown and click edit
   await cardListPage.clickCardEditAction(chartName);
 
-  // Wait for properties modal to be ready
   const propertiesModal = new ChartPropertiesModal(page);
   await propertiesModal.waitForReady();
 
@@ -296,16 +283,13 @@ test('should edit chart name from card view', async ({ page, testAssets }) => {
   // Set up response intercept for save
   const saveResponsePromise = waitForPut(page, `${ENDPOINTS.CHART}${chartId}`);
 
-  // Click Save button
   await propertiesModal.clickSave();
 
-  // Wait for save to complete and verify success
   expectStatusOneOf(await saveResponsePromise, [200, 201]);
 
   // Modal should close
   await propertiesModal.waitForHidden();
 
-  // Verify success toast appears.
   const toast = new Toast(page);
   await expect(toast.getSuccess()).toBeVisible();
 
@@ -360,7 +344,6 @@ test('should bulk export multiple charts', async ({
   // Enable bulk select mode
   await chartListPage.clickBulkSelectButton();
 
-  // Select both charts
   await chartListPage.selectChartCheckbox(chart1.name);
   await chartListPage.selectChartCheckbox(chart2.name);
 
@@ -371,7 +354,6 @@ test('should bulk export multiple charts', async ({
     timeout: TIMEOUT.SLOW_TEST,
   });
 
-  // Click bulk export action
   await chartListPage.clickBulkAction('export');
 
   // Wait for export API response and validate zip contains both charts

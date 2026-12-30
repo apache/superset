@@ -17,7 +17,7 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { validateNonEmpty } from '@superset-ui/core';
+import { ensureIsArray, validateNonEmpty } from '@superset-ui/core';
 import {
   ControlPanelConfig,
   getStandardizedControls,
@@ -59,6 +59,9 @@ export const controlPanel: ControlPanelConfig = {
               label: t('Sort descending'),
               default: true,
               renderTrigger: true,
+              // The default sort only applies when grouping by a column.
+              visibility: ({ controls }) =>
+                ensureIsArray(controls?.groupby?.value).length > 0,
               description: t(
                 'When grouping by a column, sort the rows by the first time series column, descending (otherwise ascending), when the table first loads.',
               ),

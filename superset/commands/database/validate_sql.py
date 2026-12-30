@@ -16,7 +16,7 @@
 # under the License.
 import logging
 import re
-from typing import Any, Optional
+from typing import Any
 
 from flask import current_app as app
 from flask_babel import gettext as __
@@ -29,7 +29,6 @@ from superset.commands.database.exceptions import (
     NoValidatorFoundError,
     ValidatorSQL400Error,
     ValidatorSQLError,
-    ValidatorSQLUnexpectedError,
 )
 from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -52,8 +51,6 @@ class ValidateSQLCommand(BaseCommand):
     def __init__(self, model_id: int, data: dict[str, Any]):
         self._properties = data.copy()
         self._model_id = model_id
-        self._model: Optional[Database] = None
-        self._validator: Optional[type[BaseSQLValidator]] = None
 
     def run(self) -> list[dict[str, Any]]:
         """
@@ -61,12 +58,11 @@ class ValidateSQLCommand(BaseCommand):
 
         :return: A List of SQLValidationAnnotation
         :raises: DatabaseNotFoundError, NoValidatorConfigFoundError
-          NoValidatorFoundError, ValidatorSQLUnexpectedError, ValidatorSQLError
-          ValidatorSQL400Error
+          NoValidatorFoundError, ValidatorSQLError, ValidatorSQL400Error.
+          Non-template errors from rendering or the access check propagate
+          unchanged.
         """
-        self.validate()
-        if not self._validator or not self._model:
-            raise ValidatorSQLUnexpectedError()
+        model, validator = self._load_model_and_validator()
         sql = self._properties["sql"]
         catalog = self._properties.get("catalog")
         schema = self._properties.get("schema")
@@ -77,31 +73,37 @@ class ValidateSQLCommand(BaseCommand):
             # text, then validate that same text (mirrors the SQL Lab execute
             # path). The ENABLE_TEMPLATE_PROCESSING feature flag is checked
             # within get_template_processor(), which returns
-            # NoOpTemplateProcessor when disabled. Template processing errors
-            # (e.g., undefined filters, syntax errors) are surfaced to the
-            # client as ValidatorSQLError or ValidatorSQL400Error with
-            # appropriate error messages.
-            sql = render_and_authorize_sql(
-                self._model, sql, template_params, catalog, schema
-            )
+            # NoOpTemplateProcessor when disabled.
+            sql = render_and_authorize_sql(model, sql, template_params, catalog, schema)
         except SupersetErrorException:
             # Typed Superset errors from rendering or the access check (access,
             # parse, OAuth2, errors raised by macros) keep their own status
             # and payload.
             raise
-        except Exception as ex:
-            raise self._to_validator_error(ex) from ex
+        except (
+            TemplateError,
+            SupersetSyntaxErrorException,
+            SupersetTemplateException,
+        ) as ex:
+            # Template errors (e.g. syntax errors, undefined functions) are
+            # problems with the query, so report them as validator errors.
+            # Other errors (e.g. a database error during the access check, or
+            # an exception a macro raises) propagate like on the other callers
+            # of render_and_authorize_sql.
+            raise self._to_validator_error(ex, validator) from ex
 
         try:
             timeout = app.config["SQLLAB_VALIDATION_TIMEOUT"]
             timeout_msg = f"The query exceeded the {timeout} seconds timeout."
             with utils.timeout(seconds=timeout, error_message=timeout_msg):
-                errors = self._validator.validate(sql, catalog, schema, self._model)
+                errors = validator.validate(sql, catalog, schema, model)
             return [err.to_dict() for err in errors]
         except Exception as ex:
-            raise self._to_validator_error(ex) from ex
+            raise self._to_validator_error(ex, validator) from ex
 
-    def _to_validator_error(self, ex: Exception) -> SupersetErrorException:
+    def _to_validator_error(
+        self, ex: Exception, validator: type[BaseSQLValidator]
+    ) -> SupersetErrorException:
         """Turn an error from rendering or validating into a validator error."""
         if isinstance(ex, SupersetSyntaxErrorException):
             # Template syntax errors (e.g., invalid Jinja2 syntax, undefined variables)
@@ -165,7 +167,7 @@ class ValidateSQLCommand(BaseCommand):
                 "%(validator)s was unable to check your query.\n"
                 "Please recheck your query.\n"
                 "Exception: %(ex)s",
-                validator=self._validator.name if self._validator else "",
+                validator=validator.name,
                 ex=ex,
             ),
             error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
@@ -177,12 +179,17 @@ class ValidateSQLCommand(BaseCommand):
         return ValidatorSQLError(superset_error)
 
     def validate(self) -> None:
+        self._load_model_and_validator()
+
+    def _load_model_and_validator(
+        self,
+    ) -> tuple[Database, type[BaseSQLValidator]]:
         # Validate/populate model exists
-        self._model = DatabaseDAO.find_by_id(self._model_id)
-        if not self._model:
+        model = DatabaseDAO.find_by_id(self._model_id)
+        if not model:
             raise DatabaseNotFoundError()
 
-        spec = self._model.db_engine_spec
+        spec = model.db_engine_spec
         validators_by_engine = app.config["SQL_VALIDATORS_BY_ENGINE"]
         if not validators_by_engine or spec.engine not in validators_by_engine:
             raise NoValidatorConfigFoundError(
@@ -196,8 +203,8 @@ class ValidateSQLCommand(BaseCommand):
                 ),
             )
         validator_name = validators_by_engine[spec.engine]
-        self._validator = get_validator_by_name(validator_name)
-        if not self._validator:
+        validator = get_validator_by_name(validator_name)
+        if not validator:
             raise NoValidatorFoundError(
                 SupersetError(
                     message=__(
@@ -210,3 +217,4 @@ class ValidateSQLCommand(BaseCommand):
                     level=ErrorLevel.ERROR,
                 ),
             )
+        return model, validator

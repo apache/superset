@@ -53,6 +53,7 @@ def semantic_view_datasource(app: Flask, mocker: MockerFixture) -> SemanticView:
         app.config, {"SEMANTIC_LAYER_CACHE_NAMESPACE": "values-endpoint-tests"}
     )
     implementation: MagicMock = MagicMock(selection_identity_version=None)
+    implementation.get_compatibility_evidence.return_value = None
     implementation.uid.return_value = "semantic_view_uid_123"
     implementation.get_dimensions.return_value = [
         Dimension(id="orders.category", name="category", type=pa.utf8()),
@@ -729,7 +730,7 @@ def test_disabled_compatible_cache_skips_reads_and_writes(
 @pytest.mark.parametrize("compatible", [False, True])
 @pytest.mark.parametrize(
     "datasource_timeout, default_timeout, expected_timeout",
-    [(120, 300, 120), (None, 300, 300), (0, 300, 300), (120, -1, 120), (None, 0, 0)],
+    [(120, 300, 120), (None, 300, 300), (0, 300, 0), (120, -1, 120), (None, 0, 0)],
 )
 def test_enabled_suggestion_caches_preserve_timeout_and_hits(
     client: Any,

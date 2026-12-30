@@ -19,7 +19,12 @@
 
 import { render, screen, fireEvent } from 'spec/helpers/testing-library';
 import { CalendarFrame } from '../components/CalendarFrame';
-import { PreviousCalendarWeek, PreviousCalendarQuarter } from '../types';
+import {
+  PreviousCalendarWeek,
+  PreviousCalendarMonth,
+  PreviousCalendarQuarter,
+  PreviousCalendarYear,
+} from '../types';
 import { CALENDAR_RANGE_OPTIONS } from '../utils/constants';
 
 test('calls onChange with PreviousCalendarWeek if value is not in CALENDAR_RANGE_SET', () => {
@@ -87,4 +92,42 @@ test('ensures the third option is PreviousCalendarQuarter', () => {
   expect(
     screen.getByLabelText(thirdOption.label as string),
   ).toBeInTheDocument();
+});
+
+test('with limits, an option that breaks them is disabled', () => {
+  render(
+    <CalendarFrame
+      onChange={jest.fn()}
+      value={PreviousCalendarWeek}
+      limits={{
+        startId: 'start',
+        endId: 'end',
+        presets: { [PreviousCalendarYear]: 'too long' },
+      }}
+    />,
+  );
+
+  expect(
+    screen.getByRole('radio', { name: 'previous calendar year' }),
+  ).toBeDisabled();
+  expect(
+    screen.getByRole('radio', { name: 'previous calendar quarter' }),
+  ).toBeEnabled();
+});
+
+test('with limits, the default is the first allowed option', () => {
+  const onChange = jest.fn();
+  render(
+    <CalendarFrame
+      onChange={onChange}
+      value="invalid"
+      limits={{
+        startId: 'start',
+        endId: 'end',
+        presets: { [PreviousCalendarWeek]: 'too early' },
+      }}
+    />,
+  );
+
+  expect(onChange).toHaveBeenCalledWith(PreviousCalendarMonth);
 });

@@ -56,6 +56,8 @@ from tests.unit_tests.fixtures.common import (
     create_columnar_file,
     create_csv_file,
     create_excel_file,
+    make_zip_with_bad_directory_offset,
+    make_zip_with_bad_utf8_name,
 )
 
 
@@ -128,6 +130,27 @@ def test_post_with_uuid(
 
     database = session.query(Database).one()
     assert database.uuid == UUID("7c1b7880-a59d-47cd-8bf1-f1eb8d2863cb")
+
+
+@pytest.mark.parametrize("body", [[], "abc", 5, None, True])
+def test_post_non_object_body_is_rejected(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    body: Any,
+) -> None:
+    """
+    A request body that is valid JSON but not an object is rejected with a 4xx
+    instead of crashing with a 500.
+    """
+    from superset.models.core import Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
+    response = client.post("/api/v1/database/", json=body)
+
+    assert 400 <= response.status_code < 500
+    assert session.query(Database).count() == 0
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT"])
@@ -1228,6 +1251,9 @@ def test_corrupt_zip_import(client: Any, full_api_access: None) -> None:
         bundle.writestr("bundle/metadata.yaml", "version: 1.0.0\n")
     corrupt = BytesIO(buf.getvalue().replace(b"PK\x01\x02", b"XXXX"))
     assert is_zipfile(corrupt)
+    # is_zipfile leaves the stream at the end record; rewind so the whole file
+    # is posted
+    corrupt.seek(0)
     form_data = {
         "formData": (corrupt, "corrupt.zip"),
     }
@@ -1257,6 +1283,53 @@ def test_corrupt_zip_import(client: Any, full_api_access: None) -> None:
             }
         ]
     }
+
+
+@pytest.mark.parametrize(
+    "make_zip",
+    [make_zip_with_bad_directory_offset, make_zip_with_bad_utf8_name],
+    ids=["bad-directory-offset", "bad-utf8-name"],
+)
+def test_damaged_zip_import(make_zip: Any, client: Any, full_api_access: None) -> None:
+    """
+    A damaged ZIP that makes ``zipfile`` raise ``ValueError`` returns a 422,
+    not a 500.
+    """
+    corrupt = BytesIO(make_zip("bundle/metadata.yaml", b"version: 1.0.0\n"))
+    assert is_zipfile(corrupt)
+    # is_zipfile leaves the stream at the end record; rewind so the whole file
+    # is posted
+    corrupt.seek(0)
+    response = client.post(
+        "/api/v1/database/import/",
+        data={"formData": (corrupt, "corrupt.zip")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 422
+    assert response.json["errors"][0]["message"] == "Invalid or corrupted ZIP file"
+
+
+@pytest.mark.parametrize(
+    "make_zip",
+    [make_zip_with_bad_directory_offset, make_zip_with_bad_utf8_name],
+    ids=["bad-directory-offset", "bad-utf8-name"],
+)
+def test_columnar_metadata_damaged_zip(
+    make_zip: Any, client: Any, full_api_access: None
+) -> None:
+    """
+    A damaged columnar ZIP upload returns a 422 with a message, not a 500.
+    """
+    response = client.post(
+        "/api/v1/database/upload_metadata/",
+        data={"type": "columnar", "file": (BytesIO(make_zip()), "out.zip")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 422
+    assert (
+        response.json["errors"][0]["message"]
+        == "ZIP file is corrupt or password-protected"
+    )
 
 
 def test_apply_dynamic_database_filter(
@@ -2740,6 +2813,39 @@ def test_table_metadata_happy_path(
     )
 
 
+def test_table_metadata_passes_schema_to_partition_lookup(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    The `table_metadata` endpoint hands the requested schema to the ODPS
+    partition lookup, so tables outside the default schema are found.
+    """
+    database = mocker.MagicMock()
+    database.db_engine_spec.get_table_metadata.return_value = {"hello": "world"}
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    is_partitioned = mocker.patch(
+        "superset.databases.api.DatabaseDAO.is_odps_partitioned_table",
+        return_value=(True, ["pt"]),
+    )
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t&schema=s")
+    assert response.status_code == 200
+    is_partitioned.assert_called_once_with(database, "t", "s")
+    database.db_engine_spec.get_table_metadata.assert_called_with(
+        database,
+        Table("t", "s"),
+        Partition(True, ("pt",)),
+    )
+
+    is_partitioned.reset_mock()
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 200
+    is_partitioned.assert_called_once_with(database, "t", None)
+
+
 def test_table_metadata_shillelagh_error(
     mocker: MockerFixture,
     client: Any,
@@ -2762,6 +2868,37 @@ def test_table_metadata_shillelagh_error(
 
     response = client.get("/api/v1/database/1/table_metadata/?name=t")
     assert response.status_code == 422
+
+
+def test_table_metadata_missing_table(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    Test the `table_metadata` endpoint returns 404, the same response as a table
+    the caller cannot access, when the table does not exist.
+    """
+    from sqlalchemy.exc import NoSuchTableError
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    database.db_engine_spec.get_table_metadata.side_effect = NoSuchTableError("t")
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 404
+    assert response.json == {
+        "errors": [
+            {
+                "message": "No such table",
+                "error_type": "TABLE_NOT_FOUND_ERROR",
+                "level": "error",
+                "extra": None,
+            }
+        ]
+    }
 
 
 def test_table_metadata_reflection_error_sanitized_for_guest(
@@ -4779,6 +4916,138 @@ def test_schemas_dialect_initialize_error_is_marked(
 
     assert response.status_code == 422
     assert response.json == {"message": "There was an error connecting to the database"}
+
+
+def test_table_metadata_driver_error_is_422_but_unexpected_error_propagates(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """
+    A DB-API driver ``Error`` raised straight out of reflection is a 422, while
+    an unrelated exception is not swallowed.
+    """
+
+    class DriverError(Exception):
+        pass
+
+    database = mocker.MagicMock()
+    database.backend = "postgresql"
+    mocker.patch("superset.databases.api.DatabaseDAO.find_by_id", return_value=database)
+    mocker.patch("superset.databases.api.security_manager.raise_for_access")
+    mocker.patch(
+        "superset.databases.api._reflection_errors",
+        return_value=(DriverError,),
+    )
+
+    database.db_engine_spec.get_table_metadata.side_effect = DriverError("no access")
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 422
+
+    database.db_engine_spec.get_table_metadata.side_effect = KeyError("bug")
+    response = client.get("/api/v1/database/1/table_metadata/?name=t")
+    assert response.status_code == 500
+
+
+def test_reflection_errors_includes_driver_error(mocker: MockerFixture) -> None:
+    """The driver's DB-API ``Error`` is resolved from the database's dialect."""
+    from shillelagh.exceptions import Error as ShillelaghError
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from superset.databases.api import _reflection_errors
+
+    class DriverError(Exception):
+        pass
+
+    dialect_cls = mocker.MagicMock()
+    dialect_cls.import_dbapi.return_value = mocker.MagicMock(Error=DriverError)
+    mocker.patch(
+        "superset.databases.api.make_url_safe"
+    ).return_value.get_dialect.return_value = dialect_cls
+
+    assert _reflection_errors(mocker.MagicMock()) == (
+        SQLAlchemyError,
+        ShillelaghError,
+        DriverError,
+    )
+
+    dialect_cls.import_dbapi.side_effect = ImportError
+    assert _reflection_errors(mocker.MagicMock()) == (SQLAlchemyError, ShillelaghError)
+
+
+@pytest.mark.parametrize(
+    "render_error, status_code",
+    [
+        pytest.param(
+            "dataset_not_found",
+            404,
+            id="dataset-macro-not-found-keeps-404",
+        ),
+        pytest.param(
+            "operational_error",
+            500,
+            id="database-error-during-check-is-a-server-error",
+        ),
+        pytest.param(
+            "template_syntax_error",
+            400,
+            id="template-error-is-a-query-error",
+        ),
+    ],
+)
+def test_validate_sql_render_error_status(
+    mocker: MockerFixture,
+    client: Any,
+    full_api_access: None,
+    render_error: str,
+    status_code: int,
+) -> None:
+    """
+    Errors while rendering or checking the SQL before validation keep their own
+    status. Only template errors are reported as a problem with the query.
+    """
+    from jinja2 import TemplateSyntaxError
+
+    from superset.commands.dataset.exceptions import DatasetNotFoundError
+
+    errors: dict[str, Exception] = {
+        "dataset_not_found": DatasetNotFoundError(),
+        "operational_error": OperationalError(
+            "SELECT 1", {}, Exception("could not connect to host:443")
+        ),
+        "template_syntax_error": TemplateSyntaxError("unexpected '}'", lineno=1),
+    }
+    database = mocker.MagicMock()
+    database.db_engine_spec.engine = "presto"
+    DatabaseDAO = mocker.patch(  # noqa: N806
+        "superset.commands.database.validate_sql.DatabaseDAO"
+    )
+    DatabaseDAO.find_by_id.return_value = database
+    validator = mocker.MagicMock()
+    validator.name = "PrestoDBSQLValidator"
+    mocker.patch(
+        "superset.commands.database.validate_sql.get_validator_by_name",
+        return_value=validator,
+    )
+    mocker.patch.dict(
+        current_app.config,
+        {"SQL_VALIDATORS_BY_ENGINE": {"presto": "PrestoDBSQLValidator"}},
+    )
+    mocker.patch(
+        "superset.commands.database.validate_sql.render_and_authorize_sql",
+        side_effect=errors[render_error],
+    )
+
+    response = client.post(
+        "/api/v1/database/1/validate_sql/",
+        json={"sql": "SELECT * FROM t", "schema": "public"},
+    )
+
+    assert response.status_code == status_code
+    body = response.get_data(as_text=True)
+    if status_code != 400:
+        assert "Please recheck your query" not in body
+    validator.validate.assert_not_called()
 
 
 @pytest.mark.parametrize(

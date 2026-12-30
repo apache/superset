@@ -70,7 +70,7 @@ class TestExportSavedQueriesCommand(SupersetTestCase):
         expected = [
             "metadata.yaml",
             "queries/examples/schema1/The_answer.yaml",
-            "databases/examples.yaml",
+            f"databases/examples_{self.example_database.id}.yaml",
         ]
         assert expected == list(contents.keys())
 

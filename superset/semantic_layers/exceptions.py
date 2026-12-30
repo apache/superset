@@ -38,7 +38,10 @@ from superset_core.semantic_layers.transport import (
     ProviderRequestFailure,
 )
 from superset_core.semantic_layers.types import Dimension, Metric
-from superset_core.semantic_layers.view import SemanticView as ProviderView
+from superset_core.semantic_layers.view import (
+    CompatibilityEvidence,
+    SemanticView as ProviderView,
+)
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -300,6 +303,25 @@ class DiscoveryTarget:
             view_id=getattr(datasource, "id", None),
             layer_uuid=getattr(datasource, "semantic_layer_uuid", None),
         )
+
+
+def read_compatibility_evidence(
+    view: ProviderView, target: DiscoveryTarget
+) -> CompatibilityEvidence | None:
+    """Degrade failed advisory evidence without swallowing host control signals."""
+    try:
+        with provider_code():
+            return view.get_compatibility_evidence()
+    except _HOST_SIGNALS:
+        raise
+    except Exception as ex:  # pylint: disable=broad-except
+        log_provider_failure(
+            "Semantic provider compatibility evidence unavailable",
+            ex,
+            view_id=target.view_id,
+            layer_uuid=target.layer_uuid,
+        )
+        return CompatibilityEvidence("unknown", 0)
 
 
 def discover_metrics(

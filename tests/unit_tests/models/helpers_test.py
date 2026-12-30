@@ -30,12 +30,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm.session import Session
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.sql.elements import Cast, ColumnElement
 from sqlalchemy.sql.visitors import iterate
 
 from superset.superset_typing import AdhocColumn, AdhocMetric, OrderBy
+from superset.utils import json
 from superset.utils.core import (
     FilterOperator,
     GenericDataType,
@@ -143,14 +145,15 @@ def test_values_for_column_wraps_query_error(database: Database) -> None:
     assert excinfo.value.error.level == ErrorLevel.WARNING
 
 
-def test_values_for_column_extract_errors_key_error(database: Database) -> None:
+def test_values_for_column_template_missing_placeholder(database: Database) -> None:
     """
     Engine connection-error templates that need context (hostname, port,
-    username) make ``extract_errors`` raise ``KeyError``; that must not escape
-    (it would be reported as a missing column) and falls back to the plain
-    engine message.
+    username) the column-values path can't supply fall back to the plain
+    engine message instead of escaping as ``KeyError`` (which would be
+    reported as a missing column).
     """
     from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.errors import SupersetErrorType
     from superset.exceptions import SupersetGenericDBErrorException
 
     table = SqlaTable(
@@ -164,14 +167,20 @@ def test_values_for_column_extract_errors_key_error(database: Database) -> None:
         patch("pandas.read_sql_query", side_effect=Exception("Login failed")),
         patch.object(
             database.db_engine_spec,
-            "extract_errors",
-            side_effect=KeyError("hostname"),
+            "custom_errors",
+            {
+                re.compile("Login failed"): (
+                    'Login to "%(hostname)s" failed.',
+                    SupersetErrorType.CONNECTION_ACCESS_DENIED_ERROR,
+                    {},
+                )
+            },
         ),
     ):
         with pytest.raises(SupersetGenericDBErrorException) as excinfo:
             table.values_for_column("a")
 
-    assert "Login failed" in excinfo.value.message
+    assert excinfo.value.message == "Login failed"
 
 
 def test_build_like_predicate_is_case_insensitive_and_escaped() -> None:
@@ -776,10 +785,8 @@ def test_values_for_column_double_percents(
 
     result = table.values_for_column("starts_with_A")
 
-    # Verify the result
     assert result == ["yes", "nope"]
 
-    # Verify read_sql_query was called
     read_sql_mock.assert_called_once()
 
     # Get the SQL that was passed to read_sql_query
@@ -1313,7 +1320,6 @@ def test_process_orderby_expression_with_template_processor(
         table_name="t",
     )
 
-    # Create a mock template processor
     template_processor = Mock()
 
     # Mock the _process_sql_expression to verify it receives the prefixed expression
@@ -1866,7 +1872,6 @@ def test_process_select_expression_with_template_processor(
         table_name="t",
     )
 
-    # Create a mock template processor
     template_processor = Mock()
 
     # Mock the _process_sql_expression to verify it receives the prefixed expression
@@ -2151,11 +2156,9 @@ def test_reapply_query_filters_with_fetch_values_predicate(database: Database) -
         columns=[TableColumn(column_name="value", type="INTEGER")],
     )
 
-    # Mock fetch_values_predicate
     fetch_predicate = sa.column("value").in_([1, 2, 3])
     table.fetch_values_predicate = True
 
-    # Mock get_fetch_values_predicate method
     mock_template_processor = Mock()
     with patch.object(
         table, "get_fetch_values_predicate", return_value=fetch_predicate
@@ -2163,7 +2166,6 @@ def test_reapply_query_filters_with_fetch_values_predicate(database: Database) -
         # Create a simple query
         qry = sa.select(sa.column("value"))
 
-        # Call the method with apply_fetch_values_predicate=True
         result_qry = table._reapply_query_filters(
             qry=qry,
             apply_fetch_values_predicate=True,
@@ -2450,7 +2452,6 @@ def test_get_temporal_column_for_filter() -> None:
     from superset.connectors.sqla.models import SqlaTable
     from superset.utils.core import FilterOperator
 
-    # Create a mock SqlaTable with columns
     table = SqlaTable()
     # Test Strategy 1: Use column from existing TEMPORAL_RANGE filter
     query_object = QueryObject(
@@ -3976,7 +3977,9 @@ def test_calculated_column_series_limit_join_on_is_parenthesized(
     )
     sql = _compile(database, sqla_query)
 
-    assert f"({CALC_EXPR}) = is_ca_or_ny__" in sql, (
+    # The main join is a plain equality against the ranking subquery; the
+    # calculated expression must stay parenthesized.
+    assert f"({CALC_EXPR}) = series_limit.is_ca_or_ny__" in sql, (
         f"Series-limit JOIN ON should compare the parenthesized expression. SQL: {sql}"
     )
     # The bare (mis-parsing) form must be absent.
@@ -4023,7 +4026,301 @@ def test_series_limit_others_with_shortened_series_label(
     sql = _compile(database, sqla_query)
 
     assert "AS short_31" in sql
-    assert "series_limit.short_31 IS NOT NULL" in sql
+
+
+def _series_limit_null_table(database: Database) -> SqlaTable:
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    return SqlaTable(
+        database=database,
+        schema=None,
+        table_name="series_limit_null_t",
+        columns=[TableColumn(column_name="category", type="TEXT")],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+
+
+def _run_series_limit_query(
+    database: Database, *, group_others: bool, series_limit: int
+) -> set[tuple[Any, int]]:
+    """Execute the generated series-limit SQL against real rows in SQLite.
+
+    The NULL group is the largest (5 rows), then "A" (3), then "B" (1).
+    """
+    import sqlite3
+
+    table = _series_limit_null_table(database)
+    sqla_query = table.get_sqla_query(
+        groupby=["category"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=series_limit,
+        group_others_when_limit_reached=group_others,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    connection = sqlite3.connect(":memory:")
+    connection.execute("CREATE TABLE series_limit_null_t (category TEXT)")
+    connection.executemany(
+        "INSERT INTO series_limit_null_t VALUES (?)",
+        [(None,)] * 5 + [("A",)] * 3 + [("B",)],
+    )
+    return set(connection.execute(sql).fetchall())
+
+
+def test_series_limit_keeps_null_group_in_top_series(database: Database) -> None:
+    """
+    The NULL group ranks first, so a series limit of 2 must return it
+    alongside "A". Joining the ranking subquery with plain ``=`` can never
+    match NULL, so the largest series silently disappeared from the chart.
+    """
+    assert _run_series_limit_query(database, group_others=False, series_limit=2) == {
+        (None, 5),
+        ("A", 3),
+    }
+
+
+def test_series_limit_others_keeps_null_group_out_of_others(
+    database: Database,
+) -> None:
+    """
+    With "Group remaining as Others", the top-ranked NULL group keeps its
+    own series and only "B" folds into "Others". Checking whether the
+    joined ranking column IS NOT NULL mislabels the matched NULL group as
+    "Others" and merges it with the genuinely remaining series.
+    """
+    assert _run_series_limit_query(database, group_others=True, series_limit=2) == {
+        (None, 5),
+        ("A", 3),
+        ("Others", 1),
+    }
+
+
+def test_series_limit_others_keeps_top_null_group_with_limit_one(
+    database: Database,
+) -> None:
+    """
+    When the limit is 1, only the NULL group is a top series, so "A" and
+    "B" fold into "Others" while the NULL group stays separate.
+    """
+    assert _run_series_limit_query(database, group_others=True, series_limit=1) == {
+        (None, 5),
+        ("Others", 4),
+    }
+
+
+def test_series_limit_join_keeps_plain_equality(database: Database) -> None:
+    """
+    The ranking subquery must not be joined with IS NOT DISTINCT FROM:
+    PostgreSQL cannot hash or merge join on it, so every series-limit query
+    would nested-loop over the whole table, and Redshift does not support
+    it at all. The main join stays a plain equality (hashable everywhere);
+    NULL-containing top series are matched by a second join restricted to
+    tuples that contain a NULL, using the portable ``= OR both IS NULL``
+    form.
+    """
+    table = _series_limit_null_table(database)
+    sqla_query = table.get_sqla_query(
+        groupby=["category"],
+        metrics=["count"],
+        series_columns=["category"],
+        series_limit=10,
+        extras={},
+        is_timeseries=False,
+    )
+    sql = _compile(database, sqla_query)
+
+    assert "IS NOT DISTINCT FROM" not in sql.upper(), sql
+    assert "category = series_limit.category__" in sql, sql
+    assert "AS series_limit_null ON" in sql, sql
+    assert "series_limit_null.superset_series_limit_has_null__" in sql, sql
+    assert "category IS NULL" in sql, sql
+    assert "series_limit_null.category__ IS NULL" in sql, sql
+    # The has-NULL flag is wrapped in MAX() so it is an aggregate: a bare
+    # expression over the group-by expressions is rejected by MySQL under
+    # ONLY_FULL_GROUP_BY.
+    assert "max(CASE WHEN (category IS NULL) THEN 1 ELSE 0 END)" in sql, sql
+    # Series columns break metric ties at the cutoff, so both joins of the
+    # ranking subquery pick the same winners among tied series.
+    assert "ORDER BY mme_inner__ DESC, category__" in sql, sql
+
+    # The same query must compile for the MySQL dialect, MAX() included.
+    from sqlalchemy.dialects import mysql
+
+    mysql_sql = str(
+        sqla_query.sqla_query.compile(
+            dialect=mysql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "max(CASE WHEN (category IS NULL) THEN 1 ELSE 0 END)" in mysql_sql, mysql_sql
+    assert "ORDER BY mme_inner__ DESC, category__" in mysql_sql, mysql_sql
+
+
+def test_series_limit_null_join_can_be_disabled_by_engine_spec(
+    database: Database,
+    mocker: MockerFixture,
+) -> None:
+    """
+    Engines whose joins only accept plain equalities (Druid) opt out of the
+    NULL-safe second join via ``supports_series_limit_null_join``. The query
+    then keeps the single plain-equality join -- no second join, no marker
+    or has-NULL columns -- and a NULL-containing top series folds into
+    "Others" as it did before the second join existed.
+    """
+    import sqlite3
+
+    table = _series_limit_null_table(database)
+    mocker.patch.object(table.db_engine_spec, "supports_series_limit_null_join", False)
+
+    for group_others in (False, True):
+        sqla_query = table.get_sqla_query(
+            groupby=["category"],
+            metrics=["count"],
+            series_columns=["category"],
+            series_limit=2,
+            group_others_when_limit_reached=group_others,
+            extras={},
+            is_timeseries=False,
+        )
+        sql = _compile(database, sqla_query)
+
+        assert sql.count(" JOIN ") == 1, sql
+        assert "category = series_limit.category__" in sql, sql
+        assert "AS series_limit_null" not in sql, sql
+        assert "superset_series_limit_has_null__" not in sql, sql
+        assert "superset_series_limit_match__" not in sql, sql
+        # LEFT JOIN only when grouping others, INNER JOIN otherwise.
+        assert ("LEFT OUTER JOIN" in sql) is group_others, sql
+
+        if group_others:
+            connection = sqlite3.connect(":memory:")
+            connection.execute("CREATE TABLE series_limit_null_t (category TEXT)")
+            connection.executemany(
+                "INSERT INTO series_limit_null_t VALUES (?)",
+                [(None,)] * 5 + [("A",)] * 3 + [("B",)],
+            )
+            # The NULL group ranks first but cannot match the plain
+            # equality join, so it folds into "Others" with "B".
+            assert set(connection.execute(sql).fetchall()) == {
+                ("A", 3),
+                ("Others", 6),
+            }, sql
+
+
+def test_series_limit_multi_dimension_null_groups(database: Database) -> None:
+    """
+    With two series dimensions, a top series may contain a NULL in either
+    dimension. Only the exact top tuples are kept: (None, "C") shares its
+    NULL dimension with the top (None, "A") but is not itself a top series,
+    so it must still fold into "Others".
+    """
+    import sqlite3
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="series_limit_null_t",
+        columns=[
+            TableColumn(column_name="category", type="TEXT"),
+            TableColumn(column_name="subcategory", type="TEXT"),
+        ],
+        metrics=[SqlMetric(metric_name="count", expression="COUNT(*)")],
+    )
+    rows = [(None, "A")] * 5 + [("B", None)] * 3 + [(None, "C"), ("D", "E")]
+
+    for group_others, expected in (
+        (False, {(None, "A", 5), ("B", None, 3)}),
+        (True, {(None, "A", 5), ("B", None, 3), ("Others", "Others", 2)}),
+    ):
+        sqla_query = table.get_sqla_query(
+            groupby=["category", "subcategory"],
+            metrics=["count"],
+            series_columns=["category", "subcategory"],
+            series_limit=2,
+            group_others_when_limit_reached=group_others,
+            extras={},
+            is_timeseries=False,
+        )
+        sql = _compile(database, sqla_query)
+        connection = sqlite3.connect(":memory:")
+        connection.execute(
+            "CREATE TABLE series_limit_null_t (category TEXT, subcategory TEXT)"
+        )
+        connection.executemany("INSERT INTO series_limit_null_t VALUES (?, ?)", rows)
+        assert set(connection.execute(sql).fetchall()) == expected, sql
+
+
+def test_top_groups_predicate_matches_null_group(database: Database) -> None:
+    """
+    The prequery path (engines without joins/subqueries) builds the top
+    groups predicate from the prequery result. A NULL group in that result
+    must become ``IS NULL``; comparing against a null/NaN value with ``=``
+    never matches, dropping the group the same way.
+    """
+    import pandas as pd
+
+    from superset.connectors.sqla.models import TableColumn
+
+    table = _series_limit_null_table(database)
+    category_col = next(
+        column for column in table.columns if column.column_name == "category"
+    )
+    assert isinstance(category_col, TableColumn)
+    gby_obj = table.convert_tbl_column_to_sqla_col(tbl_column=category_col)
+
+    for null_value in (None, float("nan")):
+        df = pd.DataFrame({"category": [null_value, "A"]}, dtype=object)
+        predicate = table._get_top_groups(
+            df,
+            ["category"],
+            {"category": gby_obj},
+            {"category": category_col},
+        )
+        with database.get_sqla_engine() as engine:
+            sql = str(
+                predicate.compile(
+                    dialect=engine.dialect,
+                    compile_kwargs={"literal_binds": True},
+                )
+            )
+        assert "category IS NULL" in sql, sql
+        assert "category = 'A'" in sql, sql
+
+
+def test_top_groups_predicate_matches_null_temporal_group(
+    database: Database,
+) -> None:
+    """
+    A NULL in a temporal column comes back from the prequery as ``pd.NaT``,
+    which is neither None nor a float NaN. It must still become ``IS NULL``
+    in the top groups predicate rather than a ``= ?`` comparison that never
+    matches.
+    """
+    import pandas as pd
+
+    from superset.connectors.sqla.models import TableColumn
+
+    table = _series_limit_null_table(database)
+    category_col = next(
+        column for column in table.columns if column.column_name == "category"
+    )
+    assert isinstance(category_col, TableColumn)
+    gby_obj = table.convert_tbl_column_to_sqla_col(tbl_column=category_col)
+
+    df = pd.DataFrame({"category": pd.to_datetime([None, "2024-01-01"])})
+    predicate = table._get_top_groups(
+        df,
+        ["category"],
+        {"category": gby_obj},
+        {"category": category_col},
+    )
+    with database.get_sqla_engine() as engine:
+        sql = str(predicate.compile(dialect=engine.dialect))
+    assert "category IS NULL" in sql, sql
 
 
 def test_calculated_column_top_groups_predicate_is_parenthesized(
@@ -6013,6 +6310,113 @@ def test_get_sqla_query_grouping_sets_preserves_bigquery_mutated_label(
     assert "GROUPING SETS((some_column), ())" in sql
 
 
+def _pivot_rollup_sql(
+    *, row_limit: int | None, order_desc: bool = True, with_time: bool = False
+) -> str:
+    from datetime import datetime
+
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    pg_database = Database(database_name="pg", sqlalchemy_uri="postgresql://u:p@h/d")
+    columns = [
+        TableColumn(column_name="region", type="TEXT"),
+        TableColumn(column_name="topic", type="TEXT"),
+        TableColumn(column_name="sales", type="FLOAT"),
+    ]
+    if with_time:
+        columns.append(TableColumn(column_name="ds", type="DATETIME", is_dttm=True))
+    table = SqlaTable(
+        database=pg_database, schema=None, table_name="t", columns=columns
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "column": {"column_name": "sales"},
+        "aggregate": "SUM",
+        "label": "sum_sales",
+    }
+    time_kwargs: dict[str, Any] = (
+        {
+            "granularity": "ds",
+            "from_dttm": datetime(2026, 1, 1),
+            "to_dttm": datetime(2027, 1, 1),
+        }
+        if with_time
+        else {}
+    )
+    sqlaq = table.get_sqla_query(
+        columns=["region", "topic"],
+        metrics=[metric],
+        extras={},
+        filter=[],
+        is_timeseries=False,
+        grouping_sets=[["region", "topic"], ["region"], []],
+        row_limit=row_limit,
+        order_desc=order_desc,
+        **time_kwargs,
+    )
+    return str(
+        sqlaq.sqla_query.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
+def test_get_sqla_query_grouping_sets_bounds_leaf_groups_to_row_limit() -> None:
+    """
+    A GROUPING SETS rollup with a row limit bounds the leaf groups (#47655): the
+    leaf level groups every row/column dimension and is otherwise unbounded, so a
+    high-cardinality pivot can exhaust the server. The top ``row_limit`` leaf
+    groups are joined back under every level via the NULL-safe double join, so
+    subtotals cover only the kept groups and the result is capped at
+    ``row_limit * number_of_levels``.
+    """
+    sql = _pivot_rollup_sql(row_limit=1000)
+
+    assert "GROUPING SETS" in sql
+    assert "LIMIT 1000" in sql
+    # NULL-safe double join with marker columns, not IS NOT DISTINCT FROM, which
+    # PostgreSQL cannot hash/merge join (it degenerates to a nested loop).
+    assert "series_limit_null" in sql
+    assert "superset_series_limit_match__" in sql
+    assert "IS NOT DISTINCT FROM" not in sql
+    assert (
+        "series_limit.superset_series_limit_match__ = 1 OR "
+        "series_limit_null.superset_series_limit_match__ = 1" in sql
+    )
+
+
+def test_get_sqla_query_grouping_sets_without_row_limit_is_unbounded() -> None:
+    """
+    With no row limit the rollup query keeps its original shape: no leaf-ranking
+    join is added, so an unlimited pivot is byte-identical to before (#47655).
+    """
+    sql = _pivot_rollup_sql(row_limit=None)
+
+    assert "GROUPING SETS" in sql
+    assert "series_limit_null" not in sql
+    assert "LIMIT" not in sql
+
+
+@pytest.mark.parametrize("order_desc,direction", [(True, "DESC"), (False, "ASC")])
+def test_get_sqla_query_grouping_sets_leaf_ranking_respects_time_filter_and_sort(
+    order_desc: bool, direction: str
+) -> None:
+    """
+    The leaf-ranking subquery ranks groups within the chart's time range and
+    honors the sort direction (#47655 review): the time predicate lives in
+    ``time_filters``, separate from the row filters, and an ascending pivot keeps
+    the smallest groups, not the largest.
+    """
+    sql = _pivot_rollup_sql(row_limit=2, order_desc=order_desc, with_time=True)
+
+    # Isolate the first leaf-ranking subquery joined back as series_limit.
+    inner = sql.split("LEFT OUTER JOIN (", 1)[1].split(") AS series_limit", 1)[0]
+    assert "ds >=" in inner
+    assert f"ORDER BY mme_inner__ {direction}" in inner
+    assert "LIMIT 2" in inner
+
+
 def test_temporal_epoch_string_filter_is_coerced_for_bigquery() -> None:
     """
     Drill-to-detail can send JavaScript timestamp strings for temporal values.
@@ -6507,7 +6911,7 @@ def test_like_filter_on_uuid_column_casts_to_string(
 
 @pytest.mark.parametrize(
     "native_type",
-    ["TIME", "time", "TIME WITH TIME ZONE", "time(3)"],
+    ["TIME", "time", "TIME WITH TIME ZONE", "time(3)", "INTERVAL", "interval"],
 )
 @pytest.mark.parametrize(
     "op",
@@ -6550,7 +6954,7 @@ def test_like_filter_on_time_column_casts_to_string(
 
 @pytest.mark.parametrize(
     ("native_type", "expects_cast"),
-    [("TIME", True), ("time(3)", True), ("TEXT", False)],
+    [("TIME", True), ("time(3)", True), ("INTERVAL", True), ("TEXT", False)],
 )
 @pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
 def test_like_filter_on_adhoc_column_follows_dataset_column_type(
@@ -6596,7 +7000,12 @@ def test_like_filter_on_adhoc_column_follows_dataset_column_type(
 
 @pytest.mark.parametrize(
     ("probed_type", "expects_cast"),
-    [("TIME", True), ("TIME WITH TIME ZONE", True), ("VARCHAR", False)],
+    [
+        ("TIME", True),
+        ("TIME WITH TIME ZONE", True),
+        ("INTERVAL", True),
+        ("VARCHAR", False),
+    ],
 )
 @pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
 def test_like_filter_on_adhoc_expression_follows_probed_type(
@@ -7183,16 +7592,16 @@ def test_advanced_data_type_filters_with_unchanged_null_semantics(
 @pytest.mark.usefixtures("advanced_data_types")
 def test_ip_not_in_cidr_range_non_null_rows_unchanged(database: Database) -> None:
     """
-    Pins the current behavior for the non-NULL rows of a CIDR-range ``NOT IN``:
-    the range conjunction ``(col > end) AND (col < start)`` can never hold, so no
-    non-NULL row matches. Only the NULL row handling is meant to change.
+    A CIDR-range ``NOT IN`` matches the non-NULL rows outside the range: the
+    range exclusion is ``(col > end) OR (col < start)``, so the rows below and
+    above ``192.168.1.0/24`` match and only the row inside the range is excluded.
     """
     flt: QueryObjectFilterClause = {
         "col": "ip",
         "op": "NOT IN",
         "val": ["192.168.1.0/24"],
     }
-    assert _states_matching_filter(database, flt) - {None} == set()
+    assert _states_matching_filter(database, flt) - {None} == {"CA", "TX"}
 
 
 @pytest.fixture
@@ -7852,6 +8261,68 @@ def test_not_in_filter_null_check_uses_the_engine_spec_hook(
     assert "IS NULL" not in kql
 
 
+@pytest.mark.parametrize("with_schema", [True, False], ids=["schema", "no-schema"])
+def test_find_existing_from_dict_finds_the_row_import_from_dict_updates(
+    session: Session, with_schema: bool
+) -> None:
+    """
+    Test `find_existing_from_dict` returns the row `import_from_dict` updates, also
+    when the dict has no `schema` (then any schema matches), without changing the
+    dict.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="t", schema="public", database=database)
+    session.add(table)
+    session.flush()
+
+    dict_rep = {"table_name": "t", "database_id": database.id, "columns": []}
+    if with_schema:
+        dict_rep["schema"] = "public"
+    before = dict(dict_rep)
+
+    assert SqlaTable.find_existing_from_dict(dict_rep) is table
+    assert Database.find_existing_from_dict({"database_name": "db"}) is database
+    assert dict_rep == before
+    assert SqlaTable.import_from_dict(dict_rep) is table
+    assert session.query(SqlaTable).count() == 1
+
+
+def test_find_existing_from_dict_parent_and_reparenting(session: Session) -> None:
+    """
+    Test the parent filter: a `uuid` in another database matches only with
+    `allow_reparenting`, as in `import_from_dict`.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    elsewhere = Database(database_name="elsewhere", sqlalchemy_uri="sqlite://")
+    table = SqlaTable(table_name="t", database=database)
+    session.add_all([table, elsewhere])
+    session.flush()
+
+    dict_rep = {"table_name": "moved", "uuid": table.uuid}
+    assert SqlaTable.find_existing_from_dict(dict_rep, parent=elsewhere) is None
+    assert (
+        SqlaTable.find_existing_from_dict(
+            dict_rep, parent=elsewhere, allow_reparenting=True
+        )
+        is table
+    )
+    assert (
+        SqlaTable.import_from_dict(
+            dict(dict_rep), parent=elsewhere, allow_reparenting=True
+        )
+        is table
+    )
+    assert table.database_id == elsewhere.id
+
+
 def test_get_query_result_leaves_a_custom_operation_fault_unwrapped(
     database: "Database",
 ) -> None:
@@ -8161,6 +8632,651 @@ def test_date_range_and_relative_comparisons_on_a_series_chart_in_either_order(
     assert df[RELATIVE_COMPARISON_COLUMN].tolist() == expected
 
 
+@pytest.mark.parametrize("row_offset", [0, 2])
+def test_time_comparison_keeps_groups_outside_offset_period_top_rows(
+    database: Database, row_offset: int
+) -> None:
+    """
+    A row limit selects the main period's top groups, so the comparison query
+    must not re-apply that limit under the offset period's own ordering.
+
+    The main page holds groups ``a`` and ``b``. In the previous period ``b``
+    and ``c`` outrank ``a``, so limiting the offset query to the page size
+    drops ``a`` and its comparison value comes back null even though the
+    previous period has a value for it. The stub honours the filters, ordering
+    and limit it is handed, the way the real query would.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="grp", type="TEXT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[
+            {
+                "label": "event_ts",
+                "sqlExpression": "event_ts",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            },
+            "grp",
+        ],
+        metrics=[metric],
+        orderby=[(metric, False)],
+        row_limit=2,
+        row_offset=row_offset,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "grp": ["a", "b"],
+            "COUNT(*)": [100, 90],
+        }
+    )
+    previous = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-05"] * 3),
+            "grp": ["a", "b", "c"],
+            "COUNT(*)": [40, 90, 80],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        frame = previous
+        for flt in query_dict.get("filter", []):
+            if flt.get("op") == FilterOperator.IN:
+                frame = frame[frame[flt["col"]].isin(flt["val"])]
+        if query_dict.get("orderby"):
+            frame = frame.sort_values("COUNT(*)", ascending=False)
+        if query_dict.get("row_limit"):
+            frame = frame.iloc[: query_dict["row_limit"]]
+        return QueryResult(
+            df=frame.reset_index(drop=True),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    df = result["df"].sort_values("grp").reset_index(drop=True)
+    assert df["grp"].tolist() == ["a", "b"]
+    assert df[RELATIVE_COMPARISON_COLUMN].tolist() == [40, 90]
+    assert seen[0]["row_limit"] is None
+    assert seen[0]["row_offset"] == 0
+    assert not seen[0].get("orderby")
+
+
+@pytest.mark.parametrize(
+    "big,expect_big_filter",
+    [
+        # A nullable BIGINT reaches the frame as float64; at this magnitude
+        # the float is a rounded value no stored integer equals, so filtering
+        # the offset query on it would drop the group it means to keep.
+        (3.334664809862924e17, False),
+        # Exactly representable floats still bound the offset query.
+        (1000.0, True),
+    ],
+)
+def test_time_comparison_skips_in_filter_for_inexact_float_groups(
+    database: Database, big: float, expect_big_filter: bool
+) -> None:
+    """The main-page IN filter is skipped only for inexact float groups."""
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="grp", type="TEXT"),
+            TableColumn(column_name="big", type="BIGINT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[
+            {
+                "label": "event_ts",
+                "sqlExpression": "event_ts",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            },
+            "grp",
+            "big",
+        ],
+        metrics=[metric],
+        row_limit=2,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12"]),
+            "grp": ["a"],
+            "big": [big],
+            "COUNT(*)": [100],
+        }
+    )
+    previous = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-05"]),
+            "grp": ["a"],
+            "big": [big],
+            "COUNT(*)": [40],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        return QueryResult(
+            df=previous.copy(),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    in_filters = {
+        flt["col"]: flt["val"]
+        for flt in seen[0].get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    }
+    assert in_filters["grp"] == ["a"]
+    assert ("big" in in_filters) is expect_big_filter
+    # Only when every dimension got its filter is the offset query
+    # unbounded; a skipped dimension keeps the row cap as the bound.
+    assert seen[0]["row_limit"] == (None if expect_big_filter else 2)
+    assert result["df"][RELATIVE_COMPARISON_COLUMN].tolist() == [40]
+
+
+def _offset_query_dict(
+    database: Database,
+    *,
+    columns: list[Any],
+    main_df: Any,
+    metric: AdhocMetric | None = None,
+    row_limit: int = 2,
+    **query_kwargs: Any,
+) -> dict[str, Any]:
+    """Run ``processing_time_offsets`` against a stub and return its query."""
+    from datetime import timedelta
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="grp", type="TEXT"),
+        ],
+    )
+    metric = metric or {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=columns,
+        metrics=[metric],
+        orderby=[(metric, False)],
+        row_limit=row_limit,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+        **query_kwargs,
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        return QueryResult(
+            df=main_df.copy(),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        table.processing_time_offsets(main_df.copy(), query_object)
+    return seen[0]
+
+
+_BASE_AXIS: AdhocColumn = {
+    "label": "event_ts",
+    "sqlExpression": "event_ts",
+    "columnType": "BASE_AXIS",
+    "timeGrain": "P1D",
+}
+
+
+@pytest.mark.parametrize(
+    "columns,query_kwargs",
+    [
+        # Adhoc-only groupby: no dimension can take an IN filter.
+        (
+            [
+                _BASE_AXIS,
+                {"label": "grp", "sqlExpression": "UPPER(grp)"},
+            ],
+            {},
+        ),
+        # No dimension besides the time axis.
+        ([_BASE_AXIS], {}),
+        # The series column is skipped under "group others".
+        (
+            [_BASE_AXIS, "grp"],
+            {"series_columns": ["grp"], "group_others_when_limit_reached": True},
+        ),
+    ],
+    ids=["adhoc-only", "time-only", "group-others"],
+)
+def test_time_comparison_keeps_row_cap_when_unbounded(
+    database: Database,
+    columns: list[Any],
+    query_kwargs: dict[str, Any],
+) -> None:
+    """
+    When no IN filter can bound the offset query to the main page, the
+    previous ``row_limit + row_offset`` cap (with the chart ordering) stays
+    as the bound instead of pulling every group in the offset period.
+    """
+    import pandas as pd
+
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "grp": ["a", "b"],
+            "COUNT(*)": [100, 90],
+        }
+    )
+    query_dict = _offset_query_dict(
+        database, columns=columns, main_df=main_df, **query_kwargs
+    )
+
+    assert query_dict["row_limit"] == 2
+    assert query_dict["row_offset"] == 0
+    assert query_dict.get("orderby")
+    assert not [
+        flt
+        for flt in query_dict.get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    ]
+
+
+def test_time_comparison_keeps_row_cap_for_oversized_in_list(
+    database: Database,
+) -> None:
+    """
+    Oracle rejects IN lists longer than 1,000 items, so a main page wider
+    than that keeps the capped, unrestricted offset query instead of
+    failing on such engines.
+    """
+    import pandas as pd
+
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12"] * 1001),
+            "grp": [f"g{i}" for i in range(1001)],
+            "COUNT(*)": [1] * 1001,
+        }
+    )
+    query_dict = _offset_query_dict(
+        database, columns=[_BASE_AXIS, "grp"], main_df=main_df, row_limit=2000
+    )
+
+    assert query_dict["row_limit"] == 2000
+    assert not [
+        flt
+        for flt in query_dict.get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    ]
+
+
+def test_time_comparison_keeps_row_cap_for_cross_group_metric(
+    database: Database,
+) -> None:
+    """
+    A ratio-to-total metric aggregates across groups; restricting the
+    offset query to the main page in its WHERE clause would change its
+    denominator, so it keeps the capped, unrestricted offset query.
+    """
+    import pandas as pd
+
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*) * 1.0 / SUM(COUNT(*)) OVER ()",
+        "label": "share",
+    }
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "grp": ["a", "b"],
+            "share": [0.6, 0.4],
+        }
+    )
+    query_dict = _offset_query_dict(
+        database, columns=[_BASE_AXIS, "grp"], main_df=main_df, metric=metric
+    )
+
+    assert query_dict["row_limit"] == 2
+    assert not [
+        flt
+        for flt in query_dict.get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    ]
+
+
+def test_time_comparison_keeps_row_cap_for_full_range(database: Database) -> None:
+    """A full-range comparison gets no group filters, so the cap still applies."""
+    import pandas as pd
+
+    query = _offset_query_dict(
+        database,
+        columns=["grp"],
+        main_df=pd.DataFrame({"grp": ["a", "b"], "COUNT(*)": [3, 2]}),
+        time_compare_full_range=True,
+    )
+    assert query["row_limit"] == 2
+    assert query["row_offset"] == 0
+    assert query["orderby"]
+    assert not [
+        flt for flt in query.get("filter", []) if flt.get("op") == FilterOperator.IN
+    ]
+
+
+def test_time_comparison_skips_in_filter_for_datetime_dimension(
+    database: Database,
+) -> None:
+    """
+    A time column grouped with no time grain sits in the main frame as
+    datetimes; filtering the offset query to those main-period timestamps
+    would match nothing in the offset period, so it is left unfiltered
+    (and the row cap stays as the bound) while plain dimensions still
+    get their IN filter.
+    """
+    import pandas as pd
+
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "grp": ["a", "b"],
+            "other_ts": pd.to_datetime(["2026-06-12 08:00", "2026-06-12 09:00"]),
+            "COUNT(*)": [100, 90],
+        }
+    )
+    query_dict = _offset_query_dict(
+        database, columns=[_BASE_AXIS, "grp", "other_ts"], main_df=main_df
+    )
+
+    in_filters = {
+        flt["col"]: flt["val"]
+        for flt in query_dict.get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    }
+    assert in_filters == {"grp": ["a", "b"]}
+    assert query_dict["row_limit"] == 2
+
+
+def test_time_comparison_keeps_offset_only_grouping_column(
+    database: Database,
+) -> None:
+    """
+    A column the offset query groups by but the main frame does not carry
+    must stay in the offset grouping.
+
+    The main frame groups by ``a`` only, while the query (and therefore the
+    offset clone) groups by ``a`` and ``b``. There are no main-page values
+    for ``b`` to bound it with, but dropping ``b`` from the offset grouping
+    -- or keeping the main page's row cap, which is sized in ``a`` groups --
+    loses ``b`` groups in the offset period and the rows no longer line up
+    with the main frame. Bounding ``a`` to the main page is enough to drop
+    the cap, the way the time axis needs no IN filter either.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="a", type="TEXT"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[_BASE_AXIS, "a", "b"],
+        metrics=[metric],
+        orderby=[(metric, False)],
+        row_limit=2,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "a": ["p", "q"],
+            "COUNT(*)": [100, 90],
+        }
+    )
+    previous = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-05"] * 4),
+            "a": ["p", "p", "q", "r"],
+            "b": ["u", "v", "u", "u"],
+            "COUNT(*)": [40, 30, 90, 80],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        frame = previous
+        for flt in query_dict.get("filter", []):
+            if flt.get("op") == FilterOperator.IN:
+                frame = frame[frame[flt["col"]].isin(flt["val"])]
+        if query_dict.get("orderby"):
+            frame = frame.sort_values("COUNT(*)", ascending=False)
+        if query_dict.get("row_limit"):
+            frame = frame.iloc[: query_dict["row_limit"]]
+        return QueryResult(
+            df=frame.reset_index(drop=True),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    # The offset grouping still contains the offset-only column, bounded
+    # only by the main page's ``a`` values and no row cap.
+    assert "b" in seen[0]["columns"]
+    assert seen[0]["row_limit"] is None
+    assert not seen[0].get("orderby")
+    in_filters = {
+        flt["col"]: flt["val"]
+        for flt in seen[0].get("filter", [])
+        if flt.get("op") == FilterOperator.IN
+    }
+    assert in_filters == {"a": ["p", "q"]}
+
+    df = result["df"].sort_values(["a", "b"]).reset_index(drop=True)
+    rows = zip(df["a"], df["b"], df[RELATIVE_COMPARISON_COLUMN], strict=False)
+    assert list(rows) == [
+        ("p", "u", 40),
+        ("p", "v", 30),
+        ("q", "u", 90),
+    ]
+
+
+def test_time_comparison_offset_query_keeps_having_on_grouped_column(
+    database: Database,
+) -> None:
+    """
+    The offset query groups by ``b``, which the main frame does not carry,
+    and the chart's ``extras["having"]`` filters on that same column. The
+    HAVING clause must travel with the grouping into the offset query, or
+    the offset series includes ``b`` groups the main query filtered out.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="a", type="TEXT"),
+            TableColumn(column_name="b", type="TEXT"),
+        ],
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "COUNT(*)",
+    }
+    query_object = QueryObject(
+        datasource=table,
+        columns=[_BASE_AXIS, "a", "b"],
+        metrics=[metric],
+        orderby=[(metric, False)],
+        row_limit=2,
+        time_offsets=["1 week ago"],
+        extras={"having": "b <> 'v'"},
+        filters=[
+            {
+                "col": "event_ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-13",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {
+            "event_ts": pd.to_datetime(["2026-06-12", "2026-06-12"]),
+            "a": ["p", "q"],
+            "COUNT(*)": [100, 90],
+        }
+    )
+    seen: list[dict[str, Any]] = []
+
+    def fake_query(query_dict: dict[str, Any]) -> QueryResult:
+        seen.append(query_dict)
+        return QueryResult(
+            df=main_df.copy(),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(table, "query", side_effect=fake_query):
+        table.processing_time_offsets(main_df.copy(), query_object)
+
+    assert "b" in seen[0]["columns"]
+    assert seen[0]["extras"].get("having") == "b <> 'v'"
+
+    # And the clause must survive SQL generation for that offset query, not
+    # just sit in the dict: compile the query the offset path built.
+    sqla_query = table.get_sqla_query(
+        columns=seen[0]["columns"],
+        metrics=seen[0]["metrics"],
+        extras=seen[0]["extras"],
+        filter=seen[0]["filter"],
+        granularity="event_ts",
+        orderby=[],
+        row_limit=None,
+    )
+    sql = _compile(database, sqla_query)
+    assert "HAVING" in sql, sql
+    assert "b <> 'v'" in sql, sql
+
+
 def test_get_from_clause_aliases_unnamed_projections_for_trino(
     mocker: MockerFixture,
     database: Database,
@@ -8190,9 +9306,7 @@ def test_get_from_clause_aliases_unnamed_projections_for_trino(
         columns=[TableColumn(column_name="b"), TableColumn(column_name="_col1")],
     )
 
-    from_clause, cte = table.get_from_clause(
-        get_template_processor(database=database, table=table)
-    )
+    from_clause, cte = table.get_from_clause(get_template_processor(database, table))
 
     assert cte is None
     inner_sql = " ".join(str(from_clause.element).split())
@@ -8384,3 +9498,367 @@ def test_group_others_respects_supports_offset_flag(
     # SQLite always renders OFFSET 0 after LIMIT; check the statement itself
     assert sqla_query.sqla_query._offset_clause is None, sql
     assert "OFFSET 10" not in outer_tail, sql
+
+
+@pytest.mark.parametrize(
+    "name,sql",
+    [
+        ("database", "SELECT a FROM t WHERE a = {{ database }}"),
+        ("table", "SELECT a FROM t WHERE a = {{ table }}"),
+        ("query", "SELECT a FROM t WHERE a = {{ query }}"),
+        # Jinja binds ``self`` to the template, so only the context is checked
+        ("self", "SELECT a FROM t WHERE a = {{ 1 }}"),
+    ],
+)
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_template_params_can_use_any_name(
+    database: Database, name: str, sql: str
+) -> None:
+    """
+    A dataset template param is a template variable, whatever it is called.
+    Names that match the internal arguments of ``get_template_processor`` and
+    ``BaseTemplateProcessor.__init__`` must not collide with them.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql=sql,
+        template_params=json.dumps({name: 1}),
+        columns=[TableColumn(column_name="a", type="INTEGER")],
+    )
+
+    query_str = table.get_query_str_extended(
+        {
+            "columns": ["a"],
+            "is_timeseries": False,
+            "row_limit": 10,
+        }
+    )
+    assert "WHERE a = 1" in query_str.sql
+
+    processor = table._get_cache_key_template_processor({"columns": ["a"]}, [])
+    assert processor._context[name] == 1
+    assert processor.process_template(sql) == "SELECT a FROM t WHERE a = 1"
+
+
+@pytest.mark.parametrize(
+    "name,sql",
+    [
+        ("database", "SELECT a FROM t WHERE a = {{ database | default(1) }}"),
+        ("table", "SELECT a FROM t WHERE a = {{ table | default(1) }}"),
+        ("query", "SELECT a FROM t WHERE a = {{ query | default(1) }}"),
+    ],
+)
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_access_check_render_matches_chart_render(
+    database: Database, name: str, sql: str
+) -> None:
+    """
+    The define-time access check renders a dataset's SQL with the params that
+    ``template_params_for_access_check`` keeps, and the chart renders it with
+    the dataset's own template params. Both must produce the same SQL for a
+    param named after a positional-only argument of the template processor.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.jinja_context import get_template_processor
+    from superset.models.helpers import template_params_for_access_check
+
+    params = {name: 2}
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="virtual_t",
+        sql=sql,
+        template_params=json.dumps(params),
+        columns=[TableColumn(column_name="a", type="INTEGER")],
+    )
+
+    checked = get_template_processor(database).process_template(
+        sql, **template_params_for_access_check(params)
+    )
+    executed = table.get_query_str_extended(
+        {"columns": ["a"], "is_timeseries": False, "row_limit": 10}
+    ).sql
+
+    assert checked == "SELECT a FROM t WHERE a = 2"
+    assert "WHERE a = 2" in executed
+
+
+def _build_sqlite_orders_table(db_path: str) -> SqlaTable:
+    import sqlite3
+
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.models.core import Database as DatabaseModel
+
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("CREATE TABLE orders (ds TEXT, region TEXT, amount INTEGER)")
+        conn.executemany(
+            "INSERT INTO orders VALUES (?, ?, ?)",
+            [
+                ("2026-04-25", "US", 777),  # 1 week before custom date range
+                ("2026-05-02", "US", 500),  # custom date range 2026-05-01 : 2026-05-08
+                ("2026-06-12", "US", 999),  # 1 month + 1 week before main range
+                ("2026-06-19", "US", 200),  # 1 month before main range
+                ("2026-07-12", "US", 10),  # 1 week before main range
+                ("2026-07-19", "US", 100),  # main range 2026-07-18 : 2026-07-25
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    sqlite_db = DatabaseModel(
+        database_name="tmp_sqlite_offsets",
+        sqlalchemy_uri=f"sqlite:///{db_path}",
+    )
+    return SqlaTable(
+        id=1,
+        table_name="orders",
+        database=sqlite_db,
+        columns=[
+            TableColumn(column_name="ds", type="DATE", is_dttm=True),
+            TableColumn(column_name="region", type="TEXT", is_dttm=False),
+        ],
+        metrics=[SqlMetric(metric_name="sales", expression="SUM(amount)")],
+        main_dttm_col="ds",
+    )
+
+
+@pytest.mark.parametrize("granularity", ["ds", None])
+def test_processing_time_offsets_multiple_relative_offsets_do_not_compound(
+    tmp_path: Any,
+    granularity: str | None,
+) -> None:
+    """Each relative offset shifts the original filter independently."""
+    from unittest.mock import Mock
+
+    from superset.common.chart_data import ChartDataResultType
+    from superset.common.query_object_factory import QueryObjectFactory
+
+    tbl = _build_sqlite_orders_table(str(tmp_path / "orders.db"))
+    factory = QueryObjectFactory(
+        app_configurations={"ROW_LIMIT": 100},
+        _datasource_dao=Mock(get_datasource=Mock(return_value=tbl)),
+    )
+    original_filter = [
+        {
+            "col": "ds",
+            "op": FilterOperator.TEMPORAL_RANGE,
+            "val": "2026-07-18 : 2026-07-25",
+        }
+    ]
+    qo = factory.create(
+        parent_result_type=ChartDataResultType.FULL,
+        datasource={"type": "table", "id": 1},
+        granularity=granularity,
+        columns=["region"],
+        metrics=["sales"],
+        filters=copy.deepcopy(original_filter),
+        time_offsets=["1 week ago", "1 month ago"],
+    )
+
+    main_result = tbl.query(qo.to_dict())
+    offsets_result = tbl.processing_time_offsets(main_result.df.copy(), qo)
+    records = offsets_result["df"].to_dict(orient="records")
+
+    assert records == [
+        {
+            "region": "US",
+            "sales": 100,
+            "sales__1 week ago": 10,
+            "sales__1 month ago": 200,
+        }
+    ]
+    assert qo.filter == original_filter
+
+
+@with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)
+def test_processing_time_offsets_mixed_date_range_and_relative_stay_independent(
+    tmp_path: Any,
+) -> None:
+    """A preceding date-range offset must not alter a later relative offset."""
+    from unittest.mock import Mock
+
+    from superset.common.chart_data import ChartDataResultType
+    from superset.common.query_object_factory import QueryObjectFactory
+
+    tbl = _build_sqlite_orders_table(str(tmp_path / "orders.db"))
+    factory = QueryObjectFactory(
+        app_configurations={"ROW_LIMIT": 100},
+        _datasource_dao=Mock(get_datasource=Mock(return_value=tbl)),
+    )
+    qo = factory.create(
+        parent_result_type=ChartDataResultType.FULL,
+        datasource={"type": "table", "id": 1},
+        granularity="ds",
+        columns=["region"],
+        metrics=["sales"],
+        filters=[
+            {
+                "col": "ds",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-07-18 : 2026-07-25",
+            }
+        ],
+        time_offsets=["2026-05-01 : 2026-05-08", "1 week ago"],
+    )
+
+    main_result = tbl.query(qo.to_dict())
+    offsets_result = tbl.processing_time_offsets(main_result.df.copy(), qo)
+    records = offsets_result["df"].to_dict(orient="records")
+
+    assert records == [
+        {
+            "region": "US",
+            "sales": 100,
+            "sales__2026-05-01 : 2026-05-08": 500,
+            "sales__1 week ago": 10,
+        }
+    ]
+
+
+@with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)
+def test_processing_time_offsets_date_range_does_not_drop_secondary_temporal_filter(
+    database: Database,
+) -> None:
+    """Date-range filter replacement keeps temporal filters for later offsets."""
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    import pandas as pd
+
+    from superset.common.chart_data import ChartDataResultType
+    from superset.common.query_object_factory import QueryObjectFactory
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.models.helpers import QueryResult
+
+    tbl = SqlaTable(
+        id=1,
+        database=database,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="ds", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="updated_at", is_dttm=True, type="TIMESTAMP"),
+        ],
+        metrics=[SqlMetric(metric_name="sales", expression="COUNT(*)")],
+        main_dttm_col="ds",
+    )
+    factory = QueryObjectFactory(
+        app_configurations={"ROW_LIMIT": 100},
+        _datasource_dao=Mock(get_datasource=Mock(return_value=tbl)),
+    )
+    qo = factory.create(
+        parent_result_type=ChartDataResultType.FULL,
+        datasource={"type": "table", "id": 1},
+        columns=[
+            {
+                "label": "ds",
+                "sqlExpression": "ds",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            }
+        ],
+        metrics=["sales"],
+        filters=[
+            {
+                "col": "ds",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-07-18 : 2026-07-25",
+            },
+            {
+                "col": "updated_at",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-07-01 : 2026-08-01",
+            },
+        ],
+        time_offsets=["2026-05-01 : 2026-05-08", "1 week ago"],
+    )
+
+    main_df = pd.DataFrame(
+        {"ds": pd.date_range("2026-07-18", periods=2, freq="D"), "sales": [1, 2]}
+    )
+    captured_filters: list[list[dict[str, Any]]] = []
+
+    def stub_query(qo_dict: dict[str, Any]) -> QueryResult:
+        captured_filters.append(copy.deepcopy(qo_dict["filter"]))
+        return QueryResult(
+            df=pd.DataFrame(
+                {
+                    "ds": pd.date_range("2026-07-11", periods=2, freq="D"),
+                    "sales": [3, 4],
+                }
+            ),
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        )
+
+    with patch.object(tbl, "query", side_effect=stub_query):
+        tbl.processing_time_offsets(main_df, qo)
+
+    assert len(captured_filters) == 2
+    assert captured_filters[0] == [
+        {
+            "col": "ds",
+            "op": FilterOperator.TEMPORAL_RANGE,
+            "val": "2026-05-01 00:00:00 : 2026-05-08 00:00:00",
+        }
+    ]
+    assert captured_filters[1] == [
+        {
+            "col": "ds",
+            "op": FilterOperator.TEMPORAL_RANGE,
+            "val": "2026-07-11 00:00:00 : 2026-07-18 00:00:00",
+        },
+        {
+            "col": "updated_at",
+            "op": FilterOperator.TEMPORAL_RANGE,
+            "val": "2026-07-01 : 2026-08-01",
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    "filter_columns, expected_reads",
+    [([], 0), ([""], 0), (["a", "b", "a", "missing"], 1)],
+)
+def test_get_sqla_query_reads_column_names_at_most_once(
+    database: Database,
+    mocker: MockerFixture,
+    filter_columns: list[str],
+    expected_reads: int,
+) -> None:
+    """
+    ``column_names`` is rebuilt on each access, so filters must not re-read it.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="t",
+        columns=[TableColumn(column_name="a"), TableColumn(column_name="b")],
+    )
+    column_names = mocker.patch.object(
+        SqlaTable,
+        "column_names",
+        new_callable=mocker.PropertyMock,
+        return_value=["a", "b"],
+    )
+
+    result = table.get_sqla_query(
+        columns=["a"],
+        filter=[{"col": col, "op": "==", "val": "1"} for col in filter_columns],
+        is_timeseries=False,
+    )
+
+    assert column_names.call_count == expected_reads
+    known = [col for col in filter_columns if col in ("a", "b")]
+    assert result.applied_filter_columns == known
+    assert result.rejected_filter_columns == [
+        col for col in filter_columns if col == "missing"
+    ]

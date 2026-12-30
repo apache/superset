@@ -1231,3 +1231,26 @@ def test_dashboard_warm_up_context_tree_table_ignores_time_column() -> None:
     (query,) = query_context["queries"]
     assert "granularity" not in query
     assert query["extras"] == {"time_grain_sqla": "P1M"}
+
+
+@patch("superset.charts.data.dashboard_filter_context._check_dashboard_access")
+@patch("superset.charts.data.dashboard_filter_context.db")
+def test_get_dashboard_filter_context_accepts_null_native_filters(
+    mock_db: MagicMock,
+    mock_check_access: MagicMock,
+) -> None:
+    """A null filter list applies no filters to the chart."""
+    slice_obj = MagicMock()
+    slice_obj.id = 10
+    dashboard = MagicMock()
+    dashboard.slices = [slice_obj]
+    dashboard.json_metadata = json.dumps({"native_filter_configuration": None})
+    dashboard.position_json = "{}"
+    (
+        mock_db.session.query.return_value.filter_by.return_value.one_or_none.return_value
+    ) = dashboard
+
+    context = get_dashboard_filter_context(dashboard_id=42, chart_id=10)
+
+    assert context.filters == []
+    assert context.extra_form_data == {}

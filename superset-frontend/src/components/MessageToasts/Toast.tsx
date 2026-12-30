@@ -78,6 +78,14 @@ interface ToastPresenterProps {
 export default function Toast({ toast, onCloseToast }: ToastPresenterProps) {
   const hideTimer = useRef<ReturnType<typeof setTimeout>>();
   const [visible, setVisible] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+
+  // a running counter shows that a long wait has not frozen
+  useEffect(() => {
+    if (!toast.loading) return undefined;
+    const counter = setInterval(() => setSeconds(value => value + 1), 1000);
+    return () => clearInterval(counter);
+  }, [toast.loading]);
 
   const showToast = () => {
     setVisible(true);
@@ -152,6 +160,10 @@ export default function Toast({ toast, onCloseToast }: ToastPresenterProps) {
     className = 'toast--info';
   }
 
+  if (toast.loading) {
+    icon = <Icons.LoadingOutlined css={notificationStyledIcon} />;
+  }
+
   return (
     <ToastContainer
       className={cx('alert', 'toast', visible && 'toast--visible', className)}
@@ -160,7 +172,15 @@ export default function Toast({ toast, onCloseToast }: ToastPresenterProps) {
     >
       <div className="toast__content">
         {icon}
-        <Interweave content={toast.text} noHtml={!toast.allowHtml} />
+        <div>
+          <Interweave content={toast.text} noHtml={!toast.allowHtml} />
+          {toast.loading && (
+            // hidden from screen readers, which would announce every second
+            <div aria-hidden="true">
+              {t('%s s · please keep this page open', seconds)}
+            </div>
+          )}
+        </div>
       </div>
       {toast.action && (
         <Button

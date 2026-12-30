@@ -59,6 +59,9 @@ export interface HeaderDropdownProps {
   userCanCurate: boolean;
   userCanExport: boolean | undefined;
   manageEmbedded: () => void;
+  /** Whether the user may copy the dashboard into a new canvas. */
+  userCanConvertToCanvas?: boolean;
+  showConvertToCanvasModal?: () => void;
   lastModifiedTime: number;
   logEvent: (...args: unknown[]) => unknown;
   refreshLimit?: number;

@@ -264,14 +264,22 @@ class KustoKqlEngineSpec(BaseEngineSpec):  # pylint: disable=abstract-method
     _time_grain_expressions = {
         None: "{col}",
         TimeGrain.SECOND: "bin({col},1s)",
+        TimeGrain.FIVE_SECONDS: "bin({col},5s)",
         TimeGrain.THIRTY_SECONDS: "bin({col},30s)",
         TimeGrain.MINUTE: "bin({col},1m)",
         TimeGrain.FIVE_MINUTES: "bin({col},5m)",
+        TimeGrain.TEN_MINUTES: "bin({col},10m)",
+        TimeGrain.FIFTEEN_MINUTES: "bin({col},15m)",
         TimeGrain.THIRTY_MINUTES: "bin({col},30m)",
         TimeGrain.HOUR: "bin({col},1h)",
+        TimeGrain.SIX_HOURS: "bin({col},6h)",
         TimeGrain.DAY: "startofday({col})",
         TimeGrain.WEEK: "startofweek({col})",
         TimeGrain.MONTH: "startofmonth({col})",
+        # KQL has no startofquarter(); integer division of ints truncates.
+        TimeGrain.QUARTER: (
+            "make_datetime(getyear({col}), toint((getmonth({col}) - 1) / 3 * 3 + 1), 1)"
+        ),
         TimeGrain.YEAR: "startofyear({col})",
     }
 

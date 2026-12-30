@@ -46,7 +46,7 @@ The `apache-superset-core` provider contract is imported from these explicit mod
 | ------ | -------------------------- |
 | `semantic_layers.decorators` | `semantic_layer` |
 | `semantic_layers.layer` | `SemanticLayer`, `SemanticCacheResponsibility`, `SemanticCacheScope`, `SemanticCacheCapabilities`, `SemanticCacheExecutionContext`, `SemanticCacheIdentityMaterial` |
-| `semantic_layers.view` | `SemanticView`, `SemanticViewFeature` |
+| `semantic_layers.view` | `SemanticView`, `SemanticViewFeature`, `CompatibilityEvidence` |
 | `semantic_layers.context` | `ExecutionOrigin`, `ExecutionMethod`, `SemanticExecutionContext`, `SemanticCredentials` |
 | `semantic_layers.types` | `Grain`, `Grains`, `GrainDefault`, `Dimension`, `DimensionSelection`, `catalog_selection`, `Metric`, `AdhocExpression`, `AggregationType`, `Operator`, `PredicateType`, `FilterValues`, `Filter`, `OrFilter`, `FilterExpression`, `OrderDirection`, `OrderTuple`, `GroupLimit`, `SemanticRequest`, `SemanticResult`, `SemanticQuery` |
 | `semantic_layers.config` | `build_configuration_schema`, `check_dependencies`, `SemanticCredentialReadiness` |
@@ -78,7 +78,8 @@ Internal code can change at any time without notice. If you depend on internal m
 
 ```typescript
 // ✅ Public API - stable
-import { Button, sqlLab } from '@apache-superset/core';
+import { sqlLab } from '@apache-superset/core';
+import { Button } from '@apache-superset/core/components';
 
 // ❌ Internal code - may break without notice
 import { someInternalFunction } from 'src/explore/components/SomeComponent';

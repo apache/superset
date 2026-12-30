@@ -26,6 +26,7 @@ import {
 } from 'src/logger/LogUtils';
 import { DRAFT_TOKEN_HEADER } from './useCanvasDefinition';
 import { useCanvasLogger } from './useCanvasLogger';
+import { isCanvasChanged } from './draftRebase';
 import type { DraftSaveNotes } from './types';
 
 export interface DraftActions {
@@ -57,6 +58,12 @@ export function useDraftActions(
   onClosed: () => void,
   onBusyChange?: (busy: boolean) => void,
   canvasId?: number,
+  /**
+   * A publish was refused because the canvas was published since the draft
+   * started. Left to this rather than reported, so the draft can be carried
+   * onto the new canvas instead of stranding its changes.
+   */
+  onCanvasChanged?: () => Promise<unknown> | void,
 ): DraftActions {
   const { addSuccessToast, addDangerToast } = useToasts();
   const [busy, setBusy] = useState(false);
@@ -86,15 +93,44 @@ export function useDraftActions(
           status: error.status,
           has_err: true,
         });
+        if (outcome === 'commit' && onCanvasChanged && isCanvasChanged(error)) {
+          // Busy until the rebase answers, or an edit races it.
+          await onCanvasChanged();
+          return;
+        }
+        // The server's wording is the API's, which agents read too.
         addDangerToast(
-          error.message || error.error || t('Something went wrong'),
+          (error.status === 409 &&
+            outcome === 'commit' &&
+            // A stale draft revision is the draft moving on, not the canvas:
+            // the server's wording says to reload, which keeps the changes.
+            (error as { error_type?: string }).error_type !==
+              'DraftRevisionConflict' &&
+            t(
+              "This canvas changed while you were editing, so your changes couldn't be saved.",
+            )) ||
+            (error.status === 404 &&
+              t(
+                'These changes are no longer available. They were saved, discarded or expired elsewhere.',
+              )) ||
+            error.message ||
+            error.error ||
+            t('Something went wrong'),
         );
       } finally {
         setBusy(false);
         onBusyChange?.(false);
       }
     },
-    [addSuccessToast, addDangerToast, log, onClosed, onBusyChange, revision],
+    [
+      addSuccessToast,
+      addDangerToast,
+      log,
+      onClosed,
+      onBusyChange,
+      revision,
+      onCanvasChanged,
+    ],
   );
 
   const headers = { [DRAFT_TOKEN_HEADER]: token ?? '' };
@@ -108,7 +144,7 @@ export function useDraftActions(
             headers,
             jsonPayload: { revision },
           }),
-        t('Draft published'),
+        t('Changes saved'),
         'commit',
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -120,7 +156,7 @@ export function useDraftActions(
       run(
         () =>
           SupersetClient.delete({ endpoint: '/api/v1/canvas/draft', headers }),
-        t('Draft discarded'),
+        t('Changes discarded'),
         'discard',
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps

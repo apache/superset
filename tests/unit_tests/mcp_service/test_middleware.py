@@ -19,8 +19,8 @@
 Unit tests for MCP service middleware.
 """
 
-from collections.abc import Awaitable
-from typing import Any, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -50,7 +50,6 @@ from superset.mcp_service.mcp_config import MCP_RESPONSE_SIZE_CONFIG
 from superset.mcp_service.middleware import (
     _is_user_error,
     _sanitize_error_for_logging,
-    _sanitize_params,
     create_response_size_guard_middleware,
     GlobalErrorHandlerMiddleware,
     LoggingMiddleware,
@@ -69,7 +68,7 @@ from superset.mcp_service.utils.tool_errors import (
 )
 from superset.mcp_service.utils.validation import validation_message
 from superset.utils import json as utils_json
-from superset.utils.log import DBEventLogger
+from superset.utils.log import DBEventLogger, redact_request_payload, REDACTION_MASK
 
 
 @pytest.mark.asyncio
@@ -1921,6 +1920,116 @@ class TestToolResultWrapping:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "name", ["get_dashboard_info", "get_chart_data", "query_dataset"]
+    )
+    async def test_truncation_keeps_structured_and_text_content_in_sync(
+        self, name: str
+    ) -> None:
+        from superset.utils import json
+
+        middleware = ResponseSizeGuardMiddleware()
+        context = MagicMock()
+        context.message.name = name
+        context.message.arguments = {}
+        payload = (
+            {"id": 1, "description": "x" * 60_000}
+            if name == "get_dashboard_info"
+            else {"data": [{"value": "x" * 300}] * 200, "row_count": 200}
+        )
+        original = self._make_tool_result(payload, meta={"request_id": "abc"})
+        original.structured_content = payload
+
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            result = await middleware.on_call_tool(
+                context, AsyncMock(return_value=original)
+            )
+
+        truncated = json.loads(result.content[0].text)
+        assert truncated["_response_truncated"] is True
+        assert get_response_size_bytes(truncated) < get_response_size_bytes(payload)
+        assert result.structured_content == truncated
+        assert result.meta == original.meta
+
+    @pytest.mark.asyncio
+    async def test_info_byte_limit_includes_truncation_notes(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The columns fit after clipping, but the detailed note puts them over."""
+        from fastmcp.tools import ToolResult
+
+        from superset.mcp_service.dataset.schemas import DatasetInfo, TableColumnInfo
+
+        guard = ResponseSizeGuardMiddleware()
+        context = MagicMock()
+        context.message.name = "get_dataset_info"
+        payload = DatasetInfo(
+            id=10,
+            table_name="sales",
+            columns=[
+                TableColumnInfo(column_name=f"c{i:03d}", description="x" * 339)
+                for i in range(120)
+            ],
+        ).model_dump(mode="json", by_alias=True)
+        original = ToolResult(structured_content=payload)
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch(
+                "superset.mcp_service.middleware.event_logger", new_callable=MagicMock
+            ) as logger,
+        ):
+            result = await guard.on_call_tool(context, AsyncMock(return_value=original))
+
+        text = result.content[0].text
+        size = len(text.encode("utf-8"))
+        assert size <= guard.max_bytes
+        assert result.structured_content == utils_json.loads(text)
+        assert result.structured_content["_response_truncated"] is True
+        assert result.structured_content["_truncation_notes"]
+        assert (
+            result.structured_content["columns"]
+            == payload["columns"][: guard.max_list_items]
+        )
+        audit = logger.log.call_args.kwargs["curated_payload"]
+        assert audit["truncated_bytes"] == size
+        assert "columns" in audit["truncation_notes"][0]
+        assert (
+            audit["truncation_notes"] != result.structured_content["_truncation_notes"]
+        )
+        assert audit["truncation_notes"][0] in caplog.text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({"id": 1, "description": "x" * 1000}, id="warning-too-large"),
+            pytest.param(
+                {"id": 1, **{f"field_{i}": i for i in range(10)}},
+                id="nothing-to-truncate",
+            ),
+        ],
+    )
+    async def test_info_rejects_payload_that_cannot_fit(
+        self, payload: dict[str, Any]
+    ) -> None:
+        guard = ResponseSizeGuardMiddleware(max_bytes=100)
+        context = MagicMock()
+        context.message.name = "get_dataset_info"
+        context.message.arguments = {}
+        original = self._make_tool_result(payload)
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch(
+                "superset.mcp_service.middleware.event_logger", new_callable=MagicMock
+            ),
+            pytest.raises(ToolError),
+        ):
+            await guard.on_call_tool(context, AsyncMock(return_value=original))
+
+    @pytest.mark.asyncio
     async def test_info_tool_result_is_truncated_and_rewrapped(self) -> None:
         """Truncate a ToolResult-wrapped info response and return a ToolResult."""
         from fastmcp.tools import ToolResult
@@ -1944,6 +2053,7 @@ class TestToolResultWrapping:
 
         # Must return a ToolResult, not a raw dict
         assert isinstance(result, ToolResult)
+        assert result.structured_content is None
         reparsed = json.loads(result.content[0].text)
         assert reparsed["id"] == 1
         assert reparsed["_response_truncated"] is True
@@ -2431,38 +2541,38 @@ class TestGlobalErrorHandlerLogLevels:
         )
 
 
-class TestSanitizeParams:
-    """Tests for _sanitize_params's recursion into nested containers."""
+class TestRedactToolParams:
+    """Tests for the shared redaction applied to MCP tool params."""
 
     def test_redacts_top_level_sensitive_key(self) -> None:
-        result = _sanitize_params({"password": "hunter2", "name": "alice"})
-        assert result["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"password": "hunter2", "name": "alice"})
+        assert result["password"] == REDACTION_MASK
         assert result["name"] == "alice"
 
     def test_redacts_sensitive_key_nested_under_arguments(self) -> None:
-        result = _sanitize_params({"arguments": {"password": "hunter2"}})
-        assert result["arguments"]["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"arguments": {"password": "hunter2"}})
+        assert result["arguments"]["password"] == REDACTION_MASK
 
     def test_redacts_sensitive_key_nested_under_request(self) -> None:
         """Any nested dict wrapper is redacted, not just the literal
         'arguments' key -- Pydantic-request tools wrap params under 'request'."""
-        result = _sanitize_params({"request": {"password": "hunter2"}})
-        assert result["request"]["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"request": {"password": "hunter2"}})
+        assert result["request"]["password"] == REDACTION_MASK
 
     def test_redacts_sensitive_key_inside_list_of_dicts(self) -> None:
-        result = _sanitize_params({"items": [{"token": "abc123"}, {"name": "x"}]})
-        assert result["items"][0]["token"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"items": [{"token": "abc123"}, {"name": "x"}]})
+        assert result["items"][0]["token"] == REDACTION_MASK
         assert result["items"][1]["name"] == "x"
 
     def test_redacts_sensitive_key_inside_nested_list_of_lists(self) -> None:
         """A list nested inside another list must still be recursed into,
         not copied unchanged -- otherwise a sensitive key inside it would
         reach the audit log unredacted."""
-        result = _sanitize_params({"items": [[{"password": "hunter2"}]]})
-        assert result["items"][0][0]["password"] == "[REDACTED]"  # noqa: S105
+        result = redact_request_payload({"items": [[{"password": "hunter2"}]]})
+        assert result["items"][0][0]["password"] == REDACTION_MASK
 
     def test_non_dict_passthrough(self) -> None:
-        assert _sanitize_params("not-a-dict") == "not-a-dict"  # type: ignore[arg-type]
+        assert redact_request_payload("not-a-dict") == "not-a-dict"
 
     @pytest.mark.asyncio
     async def test_event_logger_includes_severity(self) -> None:

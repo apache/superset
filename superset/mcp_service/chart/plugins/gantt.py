@@ -37,7 +37,6 @@ from superset.mcp_service.chart.validation.dataset_validator import (
     AmbiguousDatasetReferenceError,
     DatasetValidator,
     GanttSemanticNormalizationError,
-    resolve_dataset_reference,
 )
 from superset.mcp_service.common.error_schemas import ChartGenerationError
 
@@ -174,7 +173,6 @@ class GanttChartPlugin(BaseChartPlugin):
     ) -> Any:
         explicit_fields = set(config.model_fields_set)
         config_dict = config.model_dump()
-        metric_names = [metric["name"] for metric in dataset_context.available_metrics]
 
         def canonical_column(name: str, context: Any) -> str:
             try:
@@ -187,10 +185,7 @@ class GanttChartPlugin(BaseChartPlugin):
 
         def canonical_metric(name: str, _context: Any) -> str:
             try:
-                return (
-                    resolve_dataset_reference(name, metric_names, "saved metric")
-                    or name
-                )
+                return DatasetValidator.get_canonical_metric_name(name, dataset_context)
             except AmbiguousDatasetReferenceError as ex:
                 raise GanttSemanticNormalizationError(f"Gantt {ex}") from ex
 

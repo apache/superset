@@ -97,7 +97,7 @@ def _use_real_template_processor(
     database.get_dialect.return_value = postgresql.dialect()
 
     def factory(**_kwargs: Any) -> JinjaTemplateProcessor:
-        return JinjaTemplateProcessor(database=database)
+        return JinjaTemplateProcessor(database)
 
     datasource.get_template_processor.side_effect = factory
 

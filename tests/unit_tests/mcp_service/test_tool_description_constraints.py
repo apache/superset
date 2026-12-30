@@ -21,14 +21,52 @@ import inspect
 import re
 
 import pytest
+from fastmcp.tools import Tool
+from jsonschema import Draft202012Validator
 
-from superset.mcp_service.app import mcp
+from superset.mcp_service.app import get_default_instructions, mcp
 from superset.mcp_service.mcp_config import MCP_TOOL_SEARCH_CONFIG
 from superset.mcp_service.server import (
     _create_search_result_serializer,
     _request_instructions,
     _truncate_description,
 )
+from superset.utils import json
+
+
+@pytest.mark.asyncio
+async def test_data_tool_examples_match_served_schemas() -> None:
+    """Check complete arguments, including a tool without a request wrapper."""
+    tools = {tool.name: tool for tool in await mcp.list_tools(run_middleware=True)}
+    section = get_default_instructions().split("IMPORTANT - Request Wrapper:")[1]
+    examples = dict(re.findall(r"^  (\w+) (\{.*\})$", section.split("\n\n")[0], re.M))
+    for name, raw in examples.items():
+        schema = tools[name].to_mcp_tool().inputSchema
+        Draft202012Validator(schema).validate(json.loads(raw))
+    assert "get_chart_type_schema" in examples
+    for name in (
+        "get_database_info",
+        "get_dataset_info",
+        "query_dataset",
+        "execute_sql",
+    ):
+        assert name in examples
+        tool = tools[name]
+        validator = Draft202012Validator(tool.to_mcp_tool().inputSchema)
+        blocks = re.findall(r"```json\s*(.*?)```", tool.description or "", re.S)
+        if name == "execute_sql":
+            summary = _create_search_result_serializer({"include_schemas": False})
+            blocks = re.findall(r"``(\{.*?\})``", summary([tool])[0]["description"])
+        assert blocks, name
+        for block in blocks:
+            arguments = json.loads(block)
+            validator.validate(arguments)
+            assert not validator.is_valid(arguments["request"])
+            if name == "query_dataset":
+                bounds = arguments["request"]["filters"]
+                assert [f["op"] for f in bounds] == [">=", "<="]
+                assert bounds[0]["col"] == bounds[1]["col"]
+
 
 CONSTRAINTS = {
     "list_dashboards": ("Do NOT pass", "top-level", '{"request": {'),
@@ -705,3 +743,48 @@ async def test_dashboard_datasets_served_request_describes_lookup_and_caps() -> 
         assert cap["minimum"] == 0
         assert cap["maximum"] == maximum
         assert cap["default"] == maximum
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["chart", "dashboard", "dataset"])
+async def test_archive_guidance_in_tool_discovery(kind: str) -> None:
+    """Keep archive and permanent delete distinct in compact discovery."""
+    tools: dict[str, Tool] = {
+        tool.name: tool for tool in await mcp.list_tools(run_middleware=True)
+    }
+    delete: str = _truncate_description(tools[f"delete_{kind}"].description or "", 300)
+    restore: str = _truncate_description(
+        tools[f"restore_{kind}"].description or "", 300
+    )
+    for description in (delete, restore):
+        assert "Recently archived" in description
+        assert "trash" in description
+    assert "Confirm SOFT_DELETE is on" in delete
+    assert "ask the user" in delete
+    assert "If off, deletion is permanent" in delete
+    if kind == "dashboard":
+        assert "ID, UUID or slug" in delete
+        assert "managed_externally=True" in delete
+    assert "permanent" in restore.lower()
+    assert "soft_deleted" in delete
+
+    listing: Tool = tools[f"list_{kind}s"]
+    schema: str = _schema_text(listing.to_mcp_tool().inputSchema)
+    assert "deleted_state" in schema
+    assert "Recently archived" in schema
+    assert "trash" in schema
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name",
+    ["delete_chart", "restore_chart", "get_chart_info", "list_charts"],
+)
+async def test_chart_discovery_explains_dashboard_tile_titles(name: str) -> None:
+    """Point clients from a dashboard-only title to the underlying chart ID."""
+    tool: Tool | None = await mcp.get_tool(name)
+    assert tool is not None
+    schema: str = _schema_text(tool.to_mcp_tool().inputSchema)
+    assert "sliceNameOverride" in schema
+    assert "get_dashboard_layout" in schema
+    assert "chart_id" in schema

@@ -176,6 +176,7 @@ const Tab = (props: TabProps): ReactElement => {
     (state: RootState) => state.dashboardState.tabActivationTimes?.[props.id],
   );
   const dashboardInfo = useSelector((state: RootState) => state.dashboardInfo);
+  const canShare = !!dashboardInfo?.dash_share_perm;
   const isAutoRefreshing = useIsAutoRefreshing();
   const isRefreshInFlight = useIsRefreshInFlight();
 
@@ -485,6 +486,7 @@ const Tab = (props: TabProps): ReactElement => {
               id={component.id}
               dashboardId={dashboardId}
               placement={index >= 5 ? 'left' : 'right'}
+              showShortLinkButton={canShare}
             />
           )}
 
@@ -507,6 +509,7 @@ const Tab = (props: TabProps): ReactElement => {
       props.onTabTitleEditingChange,
       props.updateComponents,
       handleChangeText,
+      canShare,
     ],
   );
 

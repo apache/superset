@@ -22,10 +22,16 @@ import {
   SMART_DATE_ID,
   TimeGranularity,
 } from '@superset-ui/core';
+import { GenericDataType } from '@apache-superset/core/common';
 import { supersetTheme } from '@apache-superset/core/theme';
+import {
+  ColorSchemeEnum,
+  getBasicColorStyle,
+} from '@superset-ui/chart-controls';
 import { render, screen } from '@superset-ui/core/spec';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import TableChart from '../src/TableChart';
+import { buildQuery } from '../src/buildQuery';
 import transformProps from '../src/transformProps';
 import testData from './testData';
 
@@ -98,3 +104,82 @@ test.each([
     expect(String(transformed.data[0].__timestamp)).toBe(expected);
   },
 );
+
+test('time-comparison cell backgrounds come from the theme', () => {
+  const props = transformProps(testData.comparison);
+  const green = transformProps({
+    ...testData.comparison,
+    theme: { ...supersetTheme, colorSuccess: '#00ff00' },
+  });
+  // metric_1 went from 10 to 100, an increase, with the Green scheme
+  expect(props.basicColorFormatters?.[0]?.metric_1).toEqual({
+    backgroundColor: getBasicColorStyle(1, ColorSchemeEnum.Green, supersetTheme)
+      .backgroundColor,
+    arrowColor: 'Green',
+    mainArrow: '↑',
+  });
+  expect(green.basicColorFormatters?.[0]?.metric_1?.backgroundColor).toBe(
+    'rgba(0, 255, 0, 0.3)',
+  );
+});
+
+test('shows comparison columns for a chart with only percent metrics', () => {
+  const rawFormData = {
+    ...testData.comparison.rawFormData,
+    groupby: ['category'],
+    metrics: [],
+    percent_metrics: ['count'],
+    time_compare: ['1 year ago'],
+    show_totals: false,
+  };
+  // The query the chart sends, and the columns its post-processing returns.
+  const [query] = buildQuery(rawFormData).queries;
+  expect(query.time_offsets).toEqual(['1 year ago']);
+
+  const { columns, data } = transformProps({
+    ...testData.comparison,
+    rawFormData,
+    queriesData: [
+      {
+        ...testData.comparison.queriesData[0],
+        data: [
+          {
+            category: 'a',
+            count: 30,
+            'count__1 year ago': 10,
+            '%count': 0.75,
+            '%count__1 year ago': 0.5,
+          },
+        ],
+        colnames: [
+          'category',
+          'count',
+          'count__1 year ago',
+          '%count',
+          '%count__1 year ago',
+        ],
+        coltypes: [
+          GenericDataType.String,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+          GenericDataType.Numeric,
+        ],
+      },
+    ],
+  });
+
+  expect(columns.map(col => col.key)).toEqual([
+    'category',
+    'Main %count',
+    '# %count',
+    '△ %count',
+    '% %count',
+  ]);
+  expect(data[0]).toMatchObject({
+    'Main %count': 0.75,
+    '# %count': 0.5,
+    '△ %count': 0.25,
+    '% %count': 0.5,
+  });
+});

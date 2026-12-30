@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 
+from superset.mcp_service.chart.schemas import DataColumn
 from superset.mcp_service.utils.response_utils import (
     data_column_stats_row_limit,
     format_data_columns,
@@ -56,6 +57,59 @@ def test_explicit_temporal_column_preserves_other_metadata() -> None:
             data, ["date", "label"], temporal_columns=None
         )
     ] == original
+
+
+def test_format_data_columns_uses_display_label() -> None:
+    data: list[dict[str, Any]] = [{"sum__net": 1, "region": "west"}]
+    columns = format_data_columns(
+        data,
+        ["sum__net", "region"],
+        display_labels={"sum__net": "Net Revenue (USD)"},
+    )
+    assert [c.name for c in columns] == ["sum__net", "region"]
+    assert [c.display_name for c in columns] == ["Net Revenue (USD)", "Region"]
+
+
+@pytest.mark.parametrize(
+    ("raw_name", "expected"),
+    [
+        ("order_id__customer__customer_name", "Order Id Customer Customer Name"),
+        ("__customer___name__", "Customer Name"),
+        ("  customer_ \tname ", "Customer Name"),
+        ("customer_name", "Customer Name"),
+        ("___", ""),
+    ],
+)
+def test_format_data_columns_normalizes_default_display_spacing(
+    raw_name: str, expected: str
+) -> None:
+    """Normalize generated labels without changing raw names, values or order."""
+    data: list[dict[str, Any]] = [{raw_name: "west", "amount": 7}]
+    raw_columns: list[str] = [raw_name, "amount"]
+    columns: list[DataColumn] = format_data_columns(data, raw_columns)
+    assert [column.display_name for column in columns] == [expected, "Amount"]
+    assert [column.name for column in columns] == raw_columns
+    assert [column.sample_values for column in columns] == [["west"], [7]]
+    assert data == [{raw_name: "west", "amount": 7}]
+    assert raw_columns == [raw_name, "amount"]
+    assert format_data_columns(data, raw_columns, display_labels={}) == columns
+
+
+def test_format_data_columns_ignores_label_for_missing_column() -> None:
+    data: list[dict[str, Any]] = [{"region": "west"}]
+    columns = format_data_columns(data, ["region"], display_labels={"other": "Other"})
+    assert [c.display_name for c in columns] == ["Region"]
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["Ingresos (€)", "売上", "  Net__Revenue  (USD) "],
+    ids=["accented", "non_latin", "explicit_spacing"],
+)
+def test_format_data_columns_keeps_unicode_labels(label: str) -> None:
+    data: list[dict[str, Any]] = [{"rev": 1}]
+    columns = format_data_columns(data, ["rev"], display_labels={"rev": label})
+    assert columns[0].display_name == label
 
 
 class TestFormatDataColumns:
