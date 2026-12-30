@@ -278,7 +278,7 @@ test('a type with no renderer shows loading while extensions load, and unavailab
 });
 
 test('a placement whose widget is gone never holds up the canvas, while extensions load or once they have', () => {
-  // A canvas whose one placement lost its widget, as when its artifact is
+  // A canvas whose one placement lost its widget, as when its saved widget is
   // deleted: no type, and no extension that could bring one.
   const gone: CanvasDefinitionResult = {
     ...result,
