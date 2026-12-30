@@ -241,6 +241,6 @@ def test_allows_dataset_malformed_allowlist_blocks() -> None:
 
 def test_allows_dataset_bool_in_allowlist_blocks() -> None:
     guest_user = _guest_with_datasets(None)
-    guest_user.guest_token["datasets"] = [True]  # type: ignore[list-item]
+    guest_user.guest_token["datasets"] = [True]
     sm = _sm_with_guest(guest_user)
     assert SupersetSecurityManager._guest_token_allows_dataset(sm, 1) is False

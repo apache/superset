@@ -202,7 +202,7 @@ def test_raise_for_access_bool_datasets_claim_blocks_access() -> None:
     from superset.security.manager import SupersetSecurityManager
 
     guest_user = _make_guest_user(datasets=None)
-    guest_user.guest_token["datasets"] = [True]  # type: ignore[list-item]
+    guest_user.guest_token["datasets"] = [True]
     sm = _sm_for_access_test(guest_user)
     datasource = _make_datasource(dataset_id=1)
 
