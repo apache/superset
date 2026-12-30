@@ -16,10 +16,16 @@
 # under the License.
 """Tests for the saved widget access filters, using real database rows."""
 
+from typing import Any
+
+from flask import current_app
 from flask_appbuilder.security.sqla.models import Role
 from flask_login import AnonymousUserMixin
+from pytest_mock import MockerFixture
+from sqlalchemy import literal, select
 from sqlalchemy.orm.session import Session
 
+from superset import security_manager
 from superset.daos.widget import WidgetDAO
 from superset.subjects.models import Subject
 from superset.subjects.types import SubjectType
@@ -84,3 +90,109 @@ def test_anonymous_users_see_nothing(
 
     with override_user(AnonymousUserMixin()):
         assert _visible_names() == set()
+
+
+def test_a_deployment_hook_widens_access(
+    mocker: MockerFixture, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    _, alice = make_user("alice", "Gamma")
+    bob_user, _ = make_user("bob", "Gamma")
+    shared = make_widget("shared by the deployment", editors=[alice])
+    make_widget("kept to alice", editors=[alice])
+    asked: list[int] = []
+
+    def shared_with(user_id: int) -> Any:
+        asked.append(user_id)
+        return select(literal(shared.id))
+
+    mocker.patch.dict(
+        current_app.config, {"EXTRA_ACCESS_QUERY_FILTERS": {"widgets": shared_with}}
+    )
+
+    with override_user(bob_user):
+        assert _visible_names() == {"shared by the deployment"}
+        # A single fetch runs the same base filter.
+        assert WidgetDAO.find_by_id_or_uuid(str(shared.uuid)) is not None
+    assert asked
+    assert set(asked) == {bob_user.id}
+
+
+def test_the_deployment_hook_never_reaches_guests(
+    mocker: MockerFixture, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    _, alice = make_user("alice", "Gamma")
+    bob_user, _ = make_user("bob", "Gamma")
+    shared = make_widget("shared by the deployment", editors=[alice])
+    hook = mocker.Mock(return_value=select(literal(shared.id)))
+    mocker.patch.dict(
+        current_app.config, {"EXTRA_ACCESS_QUERY_FILTERS": {"widgets": hook}}
+    )
+    mocker.patch.object(security_manager, "is_guest_user", return_value=True)
+
+    with override_user(bob_user):
+        assert _visible_names() == set()
+    hook.assert_not_called()
+
+
+def test_the_deployment_hook_never_reaches_anonymous_users(
+    tables: Session, mocker: MockerFixture, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    # Anonymous users take the Public role, which every deployment has.
+    tables.add(Role(name="Public"))
+    _, alice = make_user("alice", "Gamma")
+    shared = make_widget("shared by the deployment", editors=[alice])
+    hook = mocker.Mock(return_value=select(literal(shared.id)))
+    mocker.patch.dict(
+        current_app.config, {"EXTRA_ACCESS_QUERY_FILTERS": {"widgets": hook}}
+    )
+
+    with override_user(AnonymousUserMixin()):
+        assert _visible_names() == set()
+    hook.assert_not_called()
+
+
+def test_a_deployment_exclusion_withholds_widgets_from_everyone(
+    mocker: MockerFixture, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    from superset.canvas.widgets import DatabaseWidgetResolver
+
+    admin, _ = make_user("admin", "Admin")
+    alice_user, alice = make_user("alice", "Gamma")
+    withheld = make_widget("withheld by the deployment", editors=[alice])
+    make_widget("kept", editors=[alice])
+    asked: list[int | None] = []
+
+    def withheld_from(user_id: int | None) -> Any:
+        asked.append(user_id)
+        return select(literal(withheld.id))
+
+    mocker.patch.dict(
+        current_app.config,
+        {"EXTRA_ACCESS_QUERY_EXCLUSIONS": {"widgets": withheld_from}},
+    )
+
+    # Admins included, and editors of the widget too.
+    for user in (admin, alice_user):
+        with override_user(user):
+            assert _visible_names() == {"kept"}
+            # Single fetches and canvas placement run the same base filter.
+            assert WidgetDAO.find_by_id_or_uuid(str(withheld.uuid)) is None
+            assert DatabaseWidgetResolver().placeable({str(withheld.uuid)}) == set()
+    assert set(asked) == {admin.id, alice_user.id}
+
+
+def test_a_deployment_exclusion_never_reaches_guests(
+    mocker: MockerFixture, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    _, alice = make_user("alice", "Gamma")
+    bob_user, _ = make_user("bob", "Gamma")
+    make_widget("edited by alice", editors=[alice])
+    hook = mocker.Mock(return_value=select(literal(0)))
+    mocker.patch.dict(
+        current_app.config, {"EXTRA_ACCESS_QUERY_EXCLUSIONS": {"widgets": hook}}
+    )
+    mocker.patch.object(security_manager, "is_guest_user", return_value=True)
+
+    with override_user(bob_user):
+        assert _visible_names() == set()
+    hook.assert_not_called()

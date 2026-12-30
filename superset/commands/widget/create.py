@@ -18,8 +18,10 @@ import logging
 from functools import partial
 from typing import Any
 
+from flask import current_app
 from marshmallow import ValidationError
 
+from superset import db
 from superset.commands.base import BaseCommand, CreateMixin
 from superset.commands.utils import populate_subjects
 from superset.commands.widget.exceptions import (
@@ -40,7 +42,13 @@ class CreateWidgetCommand(CreateMixin, BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=WidgetCreateFailedError))
     def run(self) -> Widget:
-        return WidgetDAO.create(attributes=self._validated_properties())
+        widget = WidgetDAO.create(attributes=self._validated_properties())
+        if after_create := current_app.config.get("AFTER_ASSET_CREATE"):
+            # Flushed first, as a canvas publish does, so the hook gets the
+            # widget's id and uuid on either path.
+            db.session.flush()
+            after_create(widget, "widget")
+        return widget
 
     def validate(self) -> None:
         self._validated_properties()
