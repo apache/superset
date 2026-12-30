@@ -32,52 +32,48 @@ export const useGetTimeRangeLabel = (
   timezone?: string | null,
 ): Results => {
   const [actualTimeRange, setActualTimeRange] = useState<Results>({});
+  const { subject, comparator, operator, expressionType } = adhocFilter;
 
   useEffect(() => {
     if (
-      adhocFilter.operator !== Operators.TemporalRange ||
-      adhocFilter.expressionType !== ExpressionTypes.Simple
+      operator !== Operators.TemporalRange ||
+      expressionType !== ExpressionTypes.Simple
     ) {
       setActualTimeRange({});
+      return undefined;
     }
-    if (
-      adhocFilter.operator === Operators.TemporalRange &&
-      adhocFilter.comparator === NO_TIME_RANGE
-    ) {
+    if (comparator === NO_TIME_RANGE) {
       setActualTimeRange({
-        actualTimeRange: `${adhocFilter.subject} (${NO_TIME_RANGE})`,
+        actualTimeRange: `${subject} (${NO_TIME_RANGE})`,
         title: NO_TIME_RANGE,
       });
+      return undefined;
     }
 
-    if (
-      adhocFilter.operator === Operators.TemporalRange &&
-      adhocFilter.expressionType === ExpressionTypes.Simple &&
-      adhocFilter.comparator !== NO_TIME_RANGE &&
-      actualTimeRange.title !== adhocFilter.comparator
-    ) {
-      fetchTimeRange(
-        adhocFilter.comparator as string,
-        adhocFilter.subject as string,
-        undefined,
-        undefined,
-        timezone ?? undefined,
-      ).then(({ value, error }) => {
-        if (error) {
-          setActualTimeRange({
-            actualTimeRange: `${adhocFilter.subject} (${adhocFilter.comparator})`,
-            title: error,
-          });
-        } else {
-          setActualTimeRange({
-            actualTimeRange:
-              value && timezone ? `${value} (${timezone})` : (value ?? ''),
-            title: adhocFilter.comparator as string | undefined,
-          });
-        }
-      });
-    }
-  }, [adhocFilter, timezone]);
+    let isCurrent = true;
+    fetchTimeRange(
+      comparator as string,
+      subject as string,
+      undefined,
+      undefined,
+      timezone ?? undefined,
+    ).then(({ value, error }) => {
+      // The filter or the time zone changed while this was loading.
+      if (!isCurrent) return;
+      setActualTimeRange(
+        error
+          ? { actualTimeRange: `${subject} (${comparator})`, title: error }
+          : {
+              actualTimeRange:
+                value && timezone ? `${value} (${timezone})` : (value ?? ''),
+              title: comparator as string | undefined,
+            },
+      );
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [subject, comparator, operator, expressionType, timezone]);
 
   return actualTimeRange;
 };

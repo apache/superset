@@ -110,6 +110,7 @@ export default function PopKPI(props: PopKPIProps) {
     subtitleFontSize,
     dashboardTimeRange,
     showMetricName,
+    timezone,
   } = props;
   const [comparisonRange, setComparisonRange] = useState<string>('');
 
@@ -120,6 +121,9 @@ export default function PopKPI(props: PopKPIProps) {
       const promise: any = fetchTimeRange(
         dashboardTimeRange ?? (currentTimeRangeFilter as any).comparator,
         currentTimeRangeFilter.subject,
+        undefined,
+        undefined,
+        timezone ?? undefined,
       );
       Promise.resolve(promise).then((res: any) => {
         const dates = res?.value?.match(DEFAULT_DATE_PATTERN);
@@ -136,6 +140,8 @@ export default function PopKPI(props: PopKPIProps) {
           dashboardTimeRange ?? (currentTimeRangeFilter as any).comparator,
           currentTimeRangeFilter.subject,
           ensureIsArray(newShift),
+          undefined,
+          timezone ?? undefined,
         ).then(res => {
           const response: string[] = ensureIsArray(res.value);
           const firstRange: string = response.flat()[0];
@@ -146,7 +152,13 @@ export default function PopKPI(props: PopKPIProps) {
         });
       });
     }
-  }, [currentTimeRangeFilter, shift, startDateOffset, dashboardTimeRange]);
+  }, [
+    currentTimeRangeFilter,
+    shift,
+    startDateOffset,
+    dashboardTimeRange,
+    timezone,
+  ]);
 
   const theme = useTheme();
   const flexGap = theme.sizeUnit * 5;

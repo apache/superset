@@ -91,5 +91,6 @@ export type PopKPIProps = PopKPIStylesProps &
     startDateOffset?: string;
     shift: string;
     dashboardTimeRange?: string;
+    timezone?: string | null;
     columnConfig?: Record<string, TableColumnConfig>;
   };

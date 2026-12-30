@@ -45,6 +45,8 @@ from superset.models.helpers import (
     _SqlTimeColumn,
     bucket_label_wall_time,
     grain_bucket_utc_ranges,
+    utc_ranges_on_either_side,
+    UtcRange,
 )
 from superset.utils.core import DateColumn, FilterOperator, QueryObjectFilterClause
 
@@ -112,6 +114,71 @@ def test_every_bucket_of_a_dst_week_selects_its_own_rows(
         assert [
             row for row in rows if any(start <= row < end for start, end in ranges)
         ] == expected, label
+
+
+@pytest.mark.parametrize(
+    ("zone", "change"),
+    [
+        (NEW_YORK, datetime(2026, 3, 8, 7)),
+        (NEW_YORK, datetime(2026, 11, 1, 6)),
+        # By half an hour, by two hours, and across midnight.
+        (ZoneInfo("Australia/Lord_Howe"), datetime(2026, 4, 4, 15)),
+        (ZoneInfo("Antarctica/Troll"), datetime(2026, 10, 25, 1)),
+        (ZoneInfo("America/St_Johns"), datetime(2010, 11, 7, 2, 31)),
+        # A whole day is skipped.
+        (ZoneInfo("Pacific/Apia"), datetime(2011, 12, 30, 10)),
+    ],
+)
+def test_each_side_of_a_wall_time_holds_the_rows_that_show_it(
+    zone: ZoneInfo, change: datetime
+) -> None:
+    rows = [change + timedelta(minutes=5 * i) for i in range(-60, 60)]
+
+    def wall(row: datetime) -> datetime:
+        return row.replace(tzinfo=timezone.utc).astimezone(zone).replace(tzinfo=None)
+
+    def select(ranges: list[UtcRange]) -> list[datetime]:
+        return [
+            row
+            for row in rows
+            if any(
+                (start is None or start <= row) and (end is None or row < end)
+                for start, end in ranges
+            )
+        ]
+
+    for minutes in range(-180, 180, 10):
+        edge = wall(change) + timedelta(minutes=minutes)
+        earlier, later = utc_ranges_on_either_side(edge, zone)
+        assert select(earlier) == [row for row in rows if wall(row) < edge], edge
+        assert select(later) == [row for row in rows if wall(row) >= edge], edge
+
+
+@query_test
+@pytest.mark.parametrize(
+    ("op", "expected"),
+    [
+        (
+            ">",
+            "ts >= '2026-11-01 05:30:00' AND ts < '2026-11-01 06:00:00' "
+            "OR ts >= '2026-11-01 06:30:00'",
+        ),
+        (">=", "ts >= '2026-11-01 05:00:00'"),
+        ("<", "ts < '2026-11-01 05:00:00'"),
+        (
+            "<=",
+            "ts < '2026-11-01 05:30:00' "
+            "OR ts >= '2026-11-01 06:00:00' AND ts < '2026-11-01 06:30:00'",
+        ),
+    ],
+)
+def test_half_hours_of_a_repeated_hour_are_ordered_by_their_label(
+    op: str, expected: str
+) -> None:
+    """01:30 of the first pass is after 01:00, and before 01:00 of the second."""
+    one = {"col": "ts", "op": op, "grain": "PT30M"}
+    where = _where(_table(), {**one, "val": _epoch_ms(datetime(2026, 11, 1, 1))})
+    assert where.strip("()") == expected
 
 
 @pytest.mark.parametrize(

@@ -200,3 +200,24 @@ def test_samples_tz__no_zone_is_byte_identical() -> None:
 def test_samples_tz__unresolvable_zone_is_unchanged() -> None:
     with_step, without_step = _baseline(_table("Not/AZone"))
     assert with_step == without_step
+
+
+@pytest.mark.parametrize(
+    ("columns", "metrics", "localized"),
+    [
+        (["ts"], [], True),
+        ([{"sqlExpression": "ts", "label": "ts", "expressionType": "SQL"}], [], True),
+        # A metric or an expression can have the name of a column.
+        (["country"], [{"sqlExpression": "MAX(ts)", "label": "ts"}], False),
+        ([{"sqlExpression": "MAX(ts)", "label": "ts"}], [], False),
+    ],
+)
+def test_only_a_selected_column_is_shown_in_the_zone(
+    columns: list[Any], metrics: list[Any], localized: bool
+) -> None:
+    metrics = [{"expressionType": "SQL", **metric} for metric in metrics]
+    table = _table("America/New_York")
+    query = QueryObject(datasource=table, columns=columns, metrics=metrics)
+    df = pd.DataFrame({"ts": [pd.Timestamp("2026-02-27")]})
+    shown = _localize_row_level_temporal_columns(table, query, df)["ts"][0]
+    assert str(shown) == (NEW_YORK_TEXT if localized else UTC_TEXT)

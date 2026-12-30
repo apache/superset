@@ -420,6 +420,37 @@ def temporal_cache_parts(datasource: Any) -> list[Any] | None:
     return None
 
 
+def _zone_of_listed_buckets(datasource: Any, query_obj: QueryObject) -> str | None:
+    """
+    The zone of a dataset whose query lists time buckets in a filter, or ``None``.
+
+    With the feature flag off such a list selects both passes of a repeated hour.
+    Earlier versions selected one, so the results have a key of their own.
+    """
+    get_name = getattr(datasource, "get_dataset_timezone", None)
+    name = get_name() if callable(get_name) else None
+    if not isinstance(name, str) or parse_dataset_zone(name) is None:
+        return None
+    grains = {
+        get_column_name(column): column.get("timeGrain")
+        for column in query_obj.columns
+        if isinstance(column, dict)
+    }
+    for flt in query_obj.filter:
+        column = flt.get("col")
+        if isinstance(column, dict):
+            grain = column.get("timeGrain")
+        else:
+            grain = grains.get(column)
+        listed = str(flt.get("op")).upper() in {
+            FilterOperator.IN.value,
+            FilterOperator.NOT_IN.value,
+        }
+        if listed and (flt.get("grain") or grain):
+            return name
+    return None
+
+
 def _resolve_override(overrides: dict[str, Any], key: str, inherited: Any) -> Any:
     """Return the value an annotation layer override resolves to.
 
@@ -1110,6 +1141,8 @@ class QueryContextProcessor:
         # byte-identical to pre-feature keys otherwise.
         if (temporal_parts := temporal_cache_parts(datasource)) is not None:
             kwargs["temporal_semantics"] = temporal_parts
+        elif zone_name := _zone_of_listed_buckets(datasource, query_obj):
+            kwargs["temporal_semantics"] = ["listed buckets", zone_name]
 
         # Downloads fetch past an engine's memory cap (see
         # ``_execute_query_object``), so key them apart: a capped on-screen

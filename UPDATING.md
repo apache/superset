@@ -2014,6 +2014,9 @@ These changes apply with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
 - A date with no local time in the timezone of the dataset, such as `9999-12-31` used
   for "no end", is shown as it is stored.
 - The `extra` field of a dataset is ignored when it is valid JSON but not an object.
+- A filter with a list of time buckets (`IN` or `NOT IN`), such as a cross-filter, on a
+  dataset with a time zone selects both passes of an hour that clocks repeat. It selected
+  the first one only. Charts with such a filter are cached again.
 - Where clocks skip midnight, such as in `America/Santiago`, a time range on a `DATE`
   column includes the day on which they do.
 
@@ -2024,6 +2027,11 @@ With the feature flag on:
   `localtime` and `posixrules`.
   Older names, such as `US/Eastern`, are used as the current one, `America/New_York`.
   They are also saved that way in the `timezone` field, with the flag off too.
+- Samples and "Drill to detail" show the time columns of a dataset in its time zone.
+  Metrics, such as `MAX(ts)`, and columns under a custom label keep the stored value.
+- Filters on a time column with a time grain, such as a drill or a cross-filter on a time
+  axis, select the time buckets of the time zone. A value picked for a column without a
+  time grain is read on the clock of the time zone too.
 - Time filters, in Explore and on dashboards, name the time zone of the dataset and show
   the range on its clock. A dashboard filter that covers datasets in different time
   zones names none.
