@@ -1003,7 +1003,9 @@ def test_create_quack_database(
 ) -> None:
     """
     A Quack connection can be created through the API. The connection test that
-    runs on create reaches the live Quack server.
+    runs on create reaches the live Quack server. A connection with no database
+    can also be created from the form fields, with `database` sent as `null` as
+    the edit form does for a saved URI that has no database path.
     """
     from superset.models.core import Database
 
@@ -1022,6 +1024,25 @@ def test_create_quack_database(
 
     assert response.status_code == 201
     assert session.query(Database).one().database_name == "quack"
+
+    response = client.post(
+        "/api/v1/database/",
+        json={
+            "database_name": "quack_no_database",
+            "engine": "duckdb",
+            "driver": "quack",
+            "configuration_method": "dynamic_form",
+            "parameters": {
+                "host": "localhost",
+                "port": port,
+                "password": token,
+                "database": None,
+                "query": {"disable_ssl": "true"},
+            },
+        },
+    )
+
+    assert response.status_code == 201
 
 
 def _create_quack_database(

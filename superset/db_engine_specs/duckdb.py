@@ -492,6 +492,7 @@ class QuackParametersSchema(Schema):
     )
     database = fields.String(
         required=False,
+        allow_none=True,
         metadata={"description": __("Database (catalog) on the server to use")},
     )
     query = fields.Dict(
