@@ -280,16 +280,18 @@ def transform_result(
             frame = _sort_by_default_order(frame, query)
         frame = _project(frame, query)
         frame = _slice(frame, query)
+        table = pa.Table.from_pandas(
+            frame,
+            schema=pa.schema([result.results.schema.field(name) for name in columns]),
+            preserve_index=False,
+            safe=True,
+        )
+        # ``from_pandas`` records the ``ArrowDtype`` columns used above in the
+        # schema metadata, which a later ``to_pandas`` would restore. Keep the
+        # provider's metadata so a cache hit converts like a provider result.
         return SemanticResult(
             requests=result.requests,
-            results=pa.Table.from_pandas(
-                frame,
-                schema=pa.schema(
-                    [result.results.schema.field(name) for name in columns]
-                ),
-                preserve_index=False,
-                safe=True,
-            ),
+            results=table.replace_schema_metadata(result.results.schema.metadata),
         )
     except (
         AttributeError,
