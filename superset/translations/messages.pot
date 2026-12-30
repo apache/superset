@@ -1793,9 +1793,6 @@ msgstr ""
 msgid "Add numbered column"
 msgstr ""
 
-msgid "Add or edit display controls"
-msgstr ""
-
 msgid "Add or edit filters and controls"
 msgstr ""
 
