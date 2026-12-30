@@ -82,7 +82,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   it can't be used for the current request, as a chart type plugin answers
   `is_available`. The host then treats the type as one that isn't registered:
   its lists leave it out, nothing can add it, its placements show as
-  unavailable and its data isn't served. The default answers `True`.
+  unavailable, `load_placed_widget` doesn't read them and their data isn't
+  served. The default answers `True`. See the
+  [Canvas extension point](../docs/developer_docs/extensions/extension-points/canvas.md#a-widget-type-that-isnt-available).
 - Optional `short_name` and `logo` arguments on the `@semantic_layer` decorator, so a
   provider can declare its own short display name and a logo inside its extension
   bundle. The matching host returns them as `short_name` and `logo_url` from
