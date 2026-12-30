@@ -484,26 +484,26 @@ class QuackParametersSchema(Schema):
     """Connection form fields for a remote DuckDB Quack server."""
 
     host = fields.String(
-        required=True, metadata={"description": __("Host name of the Quack server")}
+        required=True, metadata={"description": _("Host name of the Quack server")}
     )
     port = fields.Integer(
         required=True,
-        metadata={"description": __("Port the Quack server listens on")},
+        metadata={"description": _("Port the Quack server listens on")},
     )
     password = fields.String(
         required=True,
         allow_none=True,
-        metadata={"description": __("Token the Quack server was started with")},
+        metadata={"description": _("Token the Quack server was started with")},
     )
     database = fields.String(
         required=False,
         allow_none=True,
-        metadata={"description": __("Database (catalog) on the server to use")},
+        metadata={"description": _("Database (catalog) on the server to use")},
     )
     query = fields.Dict(
         keys=fields.Str(),
         values=fields.Raw(),
-        metadata={"description": __("Additional parameters")},
+        metadata={"description": _("Additional parameters")},
     )
 
 
