@@ -209,6 +209,7 @@ from superset.utils.date_parser import (
     is_constant_human_timedelta,
     move_elapsed,
     normalize_time_delta,
+    shift_range,
     TimeDeltaAmbiguousError,
     to_instant,
 )
@@ -764,8 +765,14 @@ def _shift_grainless_temporal_source(
     source: pd.Series,
     offset: str,
     delta: DateOffset | None,
+    zone: ZoneInfo | None = None,
 ) -> pd.Series:
-    """Shift a temporal join source after validating free-form anchors."""
+    """
+    Shift a temporal join source after validating free-form anchors.
+
+    In a ``zone``, a phrase such as "1 day 24 hours ago" moves each value as
+    ``shift_range`` moved the bounds of the compared query.
+    """
     if delta is None and not is_constant_human_timedelta(offset):
         raise QueryObjectValidationError(
             _("Time Grain must be specified when using Time Comparison.")
@@ -779,6 +786,9 @@ def _shift_grainless_temporal_source(
         if pd.isna(value):
             return value
         truncated = value.floor("s").to_pydatetime()
+        if zone is not None:
+            moved, _until = shift_range(truncated, None, offset, zone)
+            return value + (moved.replace(tzinfo=None) - truncated) if moved else value
         return value + (get_past_or_future(offset, truncated) - truncated)
 
     return source.map(shift)
@@ -4561,7 +4571,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if elapsed := _elapsed_offset(self, offset, None):
             shifted = source.map(lambda value: elapsed(value, 1))
         else:
-            shifted = _shift_grainless_temporal_source(source, offset, delta)
+            shifted = _shift_grainless_temporal_source(
+                source, offset, delta, get_zone_from_datasource(self)
+            )
 
         # Join on string values so that mismatched key dtypes (e.g. an empty
         # offset series materializes its join keys as NaN floats) cannot break
