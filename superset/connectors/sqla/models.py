@@ -2575,6 +2575,12 @@ class SqlaTable(
             validate_stored_expression(
                 self.database, self.catalog, self.schema, fetch_values_predicate
             )
+            if fetch_values_predicate:
+                # Embed the query-time form of the predicate, the same one
+                # column and metric expressions are embedded in.
+                fetch_values_predicate = self._validate_stored_expression(
+                    fetch_values_predicate
+                )
             return self.text(fetch_values_predicate)
         except (SupersetSecurityException, QueryClauseValidationException) as ex:
             message = (

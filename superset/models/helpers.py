@@ -7501,6 +7501,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             validate_stored_expression(
                 self.database, self.catalog, self.schema or "", processed_expression
             )
+            # Validate the query-time form of the expression, the one a chart
+            # query would embed.
+            if processed_expression:
+                processed_expression = self._validate_stored_expression(
+                    processed_expression
+                )
 
             # Build validation query
             tbl, cte = self.get_from_clause(tp)
