@@ -72,7 +72,12 @@ export const InteractiveGrid: Story = {
       description: 'Spacing between columns in pixels.',
     },
   },
-  render: ({ align, justify, wrap, ...rest }: RowProps & ColProps) => {
+  render: function Render({
+    align,
+    justify,
+    wrap,
+    ...rest
+  }: RowProps & ColProps) {
     const [gutter, setGutter] = useState(24);
     const [vgutter, setVgutter] = useState(24);
     const [colCount, setColCount] = useState(4);
@@ -263,7 +268,12 @@ InteractiveGrid.parameters = {
 
 // Keep original for backwards compatibility
 export const GridStory: Story = {
-  render: ({ align, justify, wrap, ...rest }: RowProps & ColProps) => {
+  render: function Render({
+    align,
+    justify,
+    wrap,
+    ...rest
+  }: RowProps & ColProps) {
     const [gutter, setGutter] = useState(24);
     const [vgutter, setVgutter] = useState(24);
     const [colCount, setColCount] = useState(4);

@@ -20,6 +20,7 @@ from superset.canvas.definition.grid import (
     compact_grid,
     drop_into_row,
     equalized,
+    grown_grid,
     Rect,
     replay_places,
     resolve_grid,
@@ -362,3 +363,30 @@ def test_auto_placed_tall_widgets_resolve_without_stepping_row_by_row() -> None:
 
     assert rects[-1] == Rect(1, 99 * 200 + 1, 25, 200)
     assert time.monotonic() - started < 10
+
+
+def test_a_grown_child_pushes_what_it_overlaps_straight_down() -> None:
+    # Not aside as a drop would, and no gap closes: the chart under the
+    # filter goes down a row and stays at its column, the one far below keeps
+    # its place, and an auto-placed child that didn't move stays auto-placed.
+    layouts = [
+        {"col": 1, "row": 1, "colSpan": 6, "rowSpan": 1},
+        {"col": 1, "row": 2, "colSpan": 12, "rowSpan": 4},
+        {"colSpan": 12, "rowSpan": 1},
+        {"col": 1, "row": 20, "colSpan": 24, "rowSpan": 2},
+    ]
+
+    rects, stored = grown_grid(layouts, 24, {0: 2})
+
+    assert rects == [
+        Rect(1, 1, 6, 2),
+        Rect(1, 3, 12, 4),
+        Rect(7, 1, 12, 1),
+        Rect(1, 20, 24, 2),
+    ]
+    assert stored == [
+        {**layouts[0], "rowSpan": 2},
+        {**layouts[1], "row": 3},
+        layouts[2],
+        layouts[3],
+    ]

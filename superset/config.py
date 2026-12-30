@@ -2512,9 +2512,13 @@ FLASK_APP_MUTATOR = None
 SMTP_HOST = "localhost"
 SMTP_STARTTLS = True
 SMTP_SSL = False
-SMTP_USER = "superset"
 SMTP_PORT = 25
-SMTP_PASSWORD = "superset"  # noqa: S105
+# SMTP credentials, each either a string or a callable returning a string
+# (mirroring SLACK_API_TOKEN). A callable is called on every email send, so
+# rotated credentials are picked up without a restart. See "Rotating SMTP
+# credentials" in the alerts and reports docs.
+SMTP_USER: Callable[[], str] | str | None = "superset"
+SMTP_PASSWORD: Callable[[], str] | str | None = "superset"  # noqa: S105
 SMTP_MAIL_FROM = "superset@superset.com"
 # If True creates a default SSL context with ssl.Purpose.SERVER_AUTH using the
 # default system root CA certificates. This makes STARTTLS/SSL connections to the
