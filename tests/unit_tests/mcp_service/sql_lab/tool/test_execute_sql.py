@@ -996,16 +996,13 @@ class TestExecuteSql:
     @patch("superset.security_manager")
     @patch("superset.db")
     @pytest.mark.asyncio
-    async def test_execute_sql_dbapi_error_is_handled(
+    async def test_execute_sql_programming_error_is_handled(
         self, mock_db, mock_security_manager, mcp_server
     ):
-        """A DBAPIError raised by Database.execute() (e.g. a customer SQL
-        query that a backend like ClickHouse rejects with an illegal
-        aggregation error) must be caught and returned as a typed tool
-        error, not re-raised and left to escape as an unhandled exception
-        (SUPERSET-PYTHON-1CE7).
+        """A ProgrammingError raised by Database.execute() must be returned
+        as a typed tool error rather than escaping as an unhandled exception.
         """
-        from sqlalchemy.exc import DBAPIError
+        from sqlalchemy.exc import ProgrammingError
 
         mock_database = _mock_database()
         orig_error = Exception(
@@ -1014,7 +1011,7 @@ class TestExecuteSql:
             "AS cc_chg is found inside another aggregate function in "
             "query. (ILLEGAL_AGGREGATION)"
         )
-        mock_database.execute.side_effect = DBAPIError(
+        mock_database.execute.side_effect = ProgrammingError(
             "SELECT countIf(countIf(cc_chg)) FROM t", {}, orig_error
         )
         mock_database.db_engine_spec.extract_error_message.return_value = (
@@ -1036,6 +1033,30 @@ class TestExecuteSql:
             assert data["success"] is False
             assert "clickhouse error" in data["error"]
             assert data["error_type"] == "GENERIC_DB_ENGINE_ERROR"
+
+    @patch("superset.security_manager")
+    @patch("superset.db")
+    @pytest.mark.asyncio
+    async def test_execute_sql_operational_error_not_swallowed(
+        self, mock_db, mock_security_manager, mcp_server
+    ):
+        """Connection-level errors are not converted to a tool response."""
+        from sqlalchemy.exc import OperationalError
+
+        mock_database = _mock_database()
+        mock_database.execute.side_effect = OperationalError(
+            "SELECT 1", {}, Exception("connection refused")
+        )
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+
+        async with Client(mcp_server) as client:
+            with pytest.raises(Exception):  # noqa: PT011
+                await client.call_tool(
+                    "execute_sql",
+                    {"request": {"database_id": 5, "sql": "SELECT 1"}},
+                )
 
     @patch("superset.security_manager")
     @patch("superset.db")

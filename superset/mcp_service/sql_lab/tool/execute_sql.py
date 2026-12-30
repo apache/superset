@@ -29,7 +29,7 @@ from typing import Any, TYPE_CHECKING
 import pandas as pd
 from fastmcp import Context
 from jinja2.exceptions import TemplateError
-from sqlalchemy.exc import DatabaseError, DBAPIError, OperationalError
+from sqlalchemy.exc import DataError, ProgrammingError
 from superset_core.mcp.decorators import tool, ToolAnnotations
 from superset_core.queries.types import (
     CacheOptions,
@@ -42,7 +42,6 @@ from superset.errors import SupersetErrorType
 from superset.exceptions import (
     OAuth2Error,
     OAuth2RedirectError,
-    SupersetErrorException,
     SupersetParseError,
     SupersetSecurityException,
     SupersetSyntaxErrorException,
@@ -287,6 +286,7 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
 
     logger.info("Executing SQL query on database ID: %s", request.database_id)
 
+    database: Any = None
     try:
         # Import inside function to avoid initialization issues
         from superset import db, is_feature_enabled
@@ -428,19 +428,15 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
             error=OAUTH2_CONFIG_ERROR_MESSAGE,
             error_type=SupersetErrorType.OAUTH2_REDIRECT_ERROR.value,
         )
-    except (DBAPIError, DatabaseError, OperationalError, SupersetErrorException) as ex:
-        # A DB-level failure (e.g. a customer's SQL raising a backend
-        # exception such as ClickHouse's ILLEGAL_AGGREGATION, or a
-        # connection-level error) is an expected "bad query"/"bad
-        # connection" outcome, not a Superset bug. Surface it to the
-        # caller as a normal typed tool error and log it at WARNING so
-        # it is not captured by Sentry as an unhandled ERROR, matching
-        # how the SQL Lab execution endpoint reports the same class of
-        # DBAPIError/DatabaseError.
+    except (ProgrammingError, DataError) as ex:
+        # A query the backend rejects (bad SQL or bad data for a column type)
+        # is an expected outcome, not a Superset bug. Connection-level
+        # errors such as OperationalError are left to propagate to the
+        # global error handler middleware.
         error_message = (
-            ex.error.message
-            if isinstance(ex, SupersetErrorException)
-            else database.db_engine_spec.extract_error_message(ex)
+            database.db_engine_spec.extract_error_message(ex)
+            if database is not None
+            else str(ex.orig or ex)
         )
         await ctx.warning(
             "SQL execution failed with a database-level error: error=%s, "
@@ -449,11 +445,7 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
         return ExecuteSqlResponse(
             success=False,
             error=error_message,
-            error_type=(
-                ex.error.error_type.value
-                if isinstance(ex, SupersetErrorException)
-                else SupersetErrorType.GENERIC_DB_ENGINE_ERROR.value
-            ),
+            error_type=SupersetErrorType.GENERIC_DB_ENGINE_ERROR.value,
         )
     except Exception as e:
         await report_tool_error(
