@@ -17,6 +17,7 @@
 from datetime import datetime
 
 import pytest
+from sqlalchemy import column
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.parseable import ParseableEngineSpec
@@ -50,7 +51,11 @@ def test_epoch_to_dttm() -> None:
     assert ParseableEngineSpec.epoch_to_dttm().format(col="ts") == "to_timestamp(ts)"
     assert (
         ParseableEngineSpec.epoch_ms_to_dttm().format(col="ts")
-        == "to_timestamp(ts / 1000)"
+        == "to_timestamp_millis(ts)"
+    )
+    assert (
+        ParseableEngineSpec.epoch_us_to_dttm().format(col="ts")
+        == "to_timestamp_micros(ts)"
     )
 
 
@@ -103,3 +108,29 @@ def test_alter_new_orm_column() -> None:
     ParseableEngineSpec.alter_new_orm_column(col)
     assert col.python_date_format == "epoch_ms"
     assert col.is_dttm is True
+
+
+@pytest.mark.parametrize(
+    "time_grain,expected",
+    [
+        (None, "to_timestamp_millis(p_timestamp)"),
+        (TimeGrain.DAY, "date_trunc('day', to_timestamp_millis(p_timestamp))"),
+    ],
+)
+def test_p_timestamp_expression(time_grain: str | None, expected: str) -> None:
+    """
+    p_timestamp is a TIMESTAMP column with the epoch_ms format. Parseable can't
+    divide a timestamp, so the conversion must not do any arithmetic on it.
+    """
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.core import Database
+
+    database = Database(database_name="parseable", sqlalchemy_uri="parseable://db")
+    tbl = SqlaTable(table_name="tbl", database=database)
+    col = TableColumn(column_name="p_timestamp", type="TIMESTAMP", table=tbl)
+    ParseableEngineSpec.alter_new_orm_column(col)
+
+    expression = ParseableEngineSpec.get_timestamp_expr(
+        column(col.column_name), col.python_date_format, time_grain
+    )
+    assert str(expression.compile()) == expected

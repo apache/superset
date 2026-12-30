@@ -81,7 +81,13 @@ class ParseableEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_ms_to_dttm(cls) -> str:
-        return "to_timestamp({col} / 1000)"
+        # Unlike a division, this also takes p_timestamp, which has the epoch_ms
+        # format (see alter_new_orm_column) but is a TIMESTAMP column.
+        return "to_timestamp_millis({col})"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return "to_timestamp_micros({col})"
 
     @classmethod
     def convert_dttm(
