@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 18:53-0800\n"
+"POT-Creation-Date: 2026-12-30 10:34+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6793,6 +6793,9 @@ msgstr ""
 msgid "Download to client"
 msgstr ""
 
+msgid "Downloaded"
+msgstr ""
+
 #, python-format
 msgid "Downloading %(rows)s rows based on the LIMIT configuration. If you want the entire result set, you need to adjust the LIMIT."
 msgstr ""
@@ -9236,6 +9239,9 @@ msgstr ""
 msgid "Include a link back to Superset"
 msgstr ""
 
+msgid "Include applied filters (PDF, Excel)"
+msgstr ""
+
 msgid "Include attachment"
 msgstr ""
 
@@ -11423,6 +11429,9 @@ msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr ""
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "No partition column is set."
@@ -16629,6 +16638,10 @@ msgstr ""
 msgid "The canvas could not be created."
 msgstr ""
 
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
 msgid "The canvas is ready. Everything on the dashboard was carried over."
 msgstr ""
 
@@ -16639,10 +16652,6 @@ msgid "The canvas was replaced since this draft started, so all your changes wer
 msgstr ""
 
 msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
-msgstr ""
-
-#, python-format
-msgid "The canvas could not be renamed: %s"
 msgstr ""
 
 #, python-format
@@ -22406,10 +22415,6 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
-msgstr ""
-
-#: superset/common/query_actions.py
-msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "⌘ + click"

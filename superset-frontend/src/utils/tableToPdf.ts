@@ -240,6 +240,12 @@ export default function buildTablePdf({
     });
   };
 
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(SUBTITLE_SIZE);
+  const subtitleLines: string[] = subtitles.flatMap(line =>
+    doc.splitTextToSize(line, usableWidth),
+  );
+
   const startPage = (first: boolean) => {
     if (!first) doc.addPage();
     doc.setFont('helvetica', 'bold');
@@ -254,11 +260,6 @@ export default function buildTablePdf({
     doc.setFontSize(fontSize);
   };
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(SUBTITLE_SIZE);
-  const subtitleLines: string[] = subtitles.flatMap(line =>
-    doc.splitTextToSize(line, usableWidth),
-  );
   startPage(true);
   const headerLayout = layoutRow(headers, true);
   let y = topOfTable + subtitleLines.length * (SUBTITLE_SIZE + 3);

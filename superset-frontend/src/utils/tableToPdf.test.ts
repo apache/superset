@@ -141,5 +141,5 @@ test('does not wrap text that fits the page width', () => {
 test('counts subtitle text when deciding whether the PDF fonts can draw it', () => {
   const table = { title: 'T', headers: ['a'], rows: [['1']] };
   expect(canDrawInPdf({ ...table, subtitles: ['Payer: Aetna'] })).toBe(true);
-  expect(canDrawInPdf({ ...table, subtitles: ['Payer: \u4e2d'] })).toBe(false);
+  expect(canDrawInPdf({ ...table, subtitles: ['Payer: \u4E2D'] })).toBe(false);
 });
