@@ -47,19 +47,19 @@ SMART_NUMBER_SIGNED = "SMART_NUMBER_SIGNED"
 ALLOWED_ALIGNMENTS = frozenset({"left", "center", "right"})
 
 # strftime tokens used by Table/Pivot time format controls → Excel format codes.
-_STRFTIME_TO_EXCEL: tuple[tuple[str, str], ...] = (
-    ("%Y", "yyyy"),
-    ("%y", "yy"),
-    ("%m", "mm"),
-    ("%d", "dd"),
-    ("%H", "hh"),
-    ("%I", "hh"),
-    ("%M", "mm"),
-    ("%S", "ss"),
-    ("%p", "AM/PM"),
-    ("%b", "mmm"),
-    ("%B", "mmmm"),
-)
+_STRFTIME_TO_EXCEL = {
+    "%Y": "yyyy",
+    "%y": "yy",
+    "%m": "mm",
+    "%d": "dd",
+    "%H": "hh",
+    "%I": "hh",
+    "%M": "mm",
+    "%S": "ss",
+    "%p": "AM/PM",
+    "%b": "mmm",
+    "%B": "mmmm",
+}
 
 _CURRENCY_EXCEL_SYMBOL = {
     "USD": "$",
@@ -138,16 +138,28 @@ def d3_number_to_excel(
     return _currency_excel_format(body, currency)
 
 
+def _quote_excel_literal(text: str) -> str:
+    """Quote the text of a date format, where Excel reads bare letters as codes."""
+    return re.sub(
+        r'[^ \-/:.,"]+|"',
+        lambda match: '\\"' if match.group() == '"' else f'"{match.group()}"',
+        text,
+    )
+
+
 def d3_time_to_excel(d3_time_format: str | None) -> str | None:
     """Translate a Python/d3 strftime string into an Excel date format."""
     if not d3_time_format or "%" not in d3_time_format:
         return None
-    excel = d3_time_format
-    for token, replacement in _STRFTIME_TO_EXCEL:
-        excel = excel.replace(token, replacement)
-    if "%" in excel:
-        return None
-    return excel or None
+    excel = ""
+    for part in re.findall(r"%.?|[^%]+", d3_time_format, re.DOTALL):
+        if not part.startswith("%"):
+            excel += _quote_excel_literal(part)
+        elif part in _STRFTIME_TO_EXCEL:
+            excel += _STRFTIME_TO_EXCEL[part]
+        else:
+            return None
+    return excel
 
 
 def detected_currency_from_frame(
