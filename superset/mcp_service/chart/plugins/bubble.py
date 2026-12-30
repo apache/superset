@@ -56,7 +56,8 @@ class BubbleChartPlugin(BaseChartPlugin):
             "optional `series` for color. About 10 to 200 entities."
         ),
         method=(
-            "Each bubble is one entity with aggregated values. Correlation between "
+            "Each bubble is one entity with aggregated values, or one per entity "
+            "and `series` value when `series` is set. Correlation between "
             "aggregates can differ from correlation between rows, or even reverse "
             "once groups are separated (Simpson's paradox), and it is not evidence "
             "of cause. Bubble diameter, not area, grows linearly from the smallest "

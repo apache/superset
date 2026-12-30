@@ -51,9 +51,9 @@ class FunnelChartPlugin(BaseChartPlugin):
             "largest drop?"
         ),
         data=(
-            "A `dimension` holding about 3 to 8 ordered stages and one additive "
-            "`metric`, usually a count of entities. Each stage should be a subset "
-            "of the one before it."
+            "A `dimension` holding about 3 to 8 ordered stages and one `metric`, "
+            "usually a count of entities (distinct if one can repeat within a "
+            "stage). Each stage should be a subset of the one before it."
         ),
         method=(
             "Percentages divide each stage by the first returned row. Overall "
