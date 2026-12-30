@@ -21,6 +21,7 @@ import logging
 from typing import Any, cast, Optional, TYPE_CHECKING
 
 from flask_babel import gettext as __
+from jinja2 import TemplateError
 from sqlalchemy.exc import SQLAlchemyError
 
 from superset import db
@@ -257,6 +258,21 @@ class ExecuteSqlCommand(BaseCommand):
             self._access_validator.validate(
                 query, self._execution_context.template_params, rendered_sql=""
             )
+        except (TemplateError, RecursionError) as ex:
+            # The check reads the template as the scan above does, and could
+            # not parse it either (a syntax error, or nesting too deep for the
+            # parser). The check did not pass, so the query stops here, before
+            # anything renders, with the 400 the render gives such a template.
+            # pylint: disable=import-outside-toplevel
+            from superset.jinja_context import template_nested_too_deeply_message
+            from superset.sqllab.query_render import template_exception
+
+            raise template_exception(
+                self._execution_context,
+                reason_message=template_nested_too_deeply_message(ex)
+                if isinstance(ex, RecursionError)
+                else None,
+            ) from ex
         except Exception as ex:
             raise QueryIsForbiddenToAccessException(self._execution_context, ex) from ex
 
