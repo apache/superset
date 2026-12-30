@@ -373,6 +373,74 @@ def bound_view(provider_class: MagicMock) -> SemanticView:
     )
 
 
+@pytest.mark.parametrize("fault_type", [RuntimeError, ValueError])
+def test_evidence_read_recovers_after_provider_fault(
+    bound_view: SemanticView,
+    provider_class: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    fault_type: type[Exception],
+) -> None:
+    """A failed read is advisory and does not poison later evidence or legacy reads."""
+    from superset_core.semantic_layers.view import CompatibilityEvidence
+
+    provider_view: MagicMock = (
+        provider_class.from_configuration.return_value.get_semantic_view.return_value
+    )
+    provider_view.get_compatibility_evidence.side_effect = fault_type(
+        "private-evidence-failure"
+    )
+    assert bound_view.get_compatibility_evidence() == CompatibilityEvidence(
+        "unknown", 0
+    )
+    assert "private-evidence-failure" not in caplog.text
+    assert "view_id=7" in caplog.text
+    assert f"layer_uuid={LAYER_UUID}" in caplog.text
+    assert f"error={fault_type.__name__}" in caplog.text
+
+    evidence: CompatibilityEvidence = CompatibilityEvidence("known", 2_000)
+    provider_view.get_compatibility_evidence.side_effect = None
+    provider_view.get_compatibility_evidence.return_value = evidence
+    assert bound_view.get_compatibility_evidence() is evidence
+    provider_view.get_compatibility_evidence.return_value = None
+    assert bound_view.get_compatibility_evidence() is None
+
+
+@pytest.mark.parametrize("kind", ["oauth", "cancel", "worker_timeout", "security"])
+def test_evidence_read_preserves_host_signals(
+    bound_view: SemanticView, provider_class: MagicMock, kind: str
+) -> None:
+    """Advisory evidence must not swallow authorization or execution control."""
+    from billiard.exceptions import SoftTimeLimitExceeded
+
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import (
+        OAuth2TokenRefreshError,
+        SupersetCancelQueryException,
+        SupersetSecurityException,
+    )
+
+    control: Exception = {
+        "security": SupersetSecurityException(
+            SupersetError(
+                message="Denied",
+                error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+                level=ErrorLevel.WARNING,
+            )
+        ),
+        "oauth": OAuth2TokenRefreshError(),
+        "cancel": SupersetCancelQueryException(),
+        "worker_timeout": SoftTimeLimitExceeded(),
+    }[kind]
+    provider_view: MagicMock = (
+        provider_class.from_configuration.return_value.get_semantic_view.return_value
+    )
+    provider_view.get_compatibility_evidence.side_effect = control
+    captured: pytest.ExceptionInfo[Exception]
+    with pytest.raises(type(control)) as captured:
+        bound_view.get_compatibility_evidence()
+    assert captured.value is control
+
+
 @pytest.mark.parametrize("operation", ["get_metrics", "get_dimensions"])
 def test_provider_discovery_fault_log_identifies_view(
     bound_view: SemanticView,
@@ -591,7 +659,7 @@ def test_unexpected_mapper_value_error_is_not_converted(
 @pytest.mark.parametrize(
     "selection,message",
     [
-        ({"columns": ["MISSING"]}, "All dimensions must be defined"),
+        ({"columns": ["MISSING"]}, "Dimensions not in this semantic view: 'MISSING'"),
         (
             {
                 "filters": [

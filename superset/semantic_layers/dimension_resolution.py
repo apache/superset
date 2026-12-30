@@ -18,9 +18,11 @@
 """Resolve catalog capabilities into explicit query operands."""
 
 from collections.abc import Iterable, Mapping
+from datetime import timedelta
 from enum import Enum
 from typing import TypedDict
 
+import isodate
 from superset_core.semantic_layers.types import (
     Dimension,
     DimensionSelection,
@@ -46,6 +48,17 @@ class GrainSelectionError(QueryObjectValidationError):
     """The caller must choose a supported dimension/grain operand."""
 
 
+class UnrelatedFieldsError(QueryObjectValidationError):
+    """The query's context excludes a field the caller selected.
+
+    It stays a validation error, so every caller that reports one keeps
+    working, and carries the SDK's code for this refusal by value: a host may
+    run with an SDK that predates the enum member.
+    """
+
+    code: str = "UNRELATED_FIELDS"
+
+
 class AmbiguousDimensionError(QueryObjectValidationError):
     """A catalog contains conflicting definitions of the same public name."""
 
@@ -64,13 +77,61 @@ def dimensions_by_name(dimensions: Iterable[Dimension]) -> dict[str, Dimension]:
     return result
 
 
+_MAX_GRAIN_TEXT: int = 32
+
+
+def _grain_order(grain: Grain) -> tuple[float, str]:
+    """Order grains from finest to coarsest for display.
+
+    The length is approximate (a month is 30.4375 days) and only orders a
+    list, so it must accept every representation ``Grain`` does, including
+    fractional months, which calendar arithmetic refuses.
+    """
+    duration: timedelta | isodate.Duration = isodate.parse_duration(
+        grain.representation
+    )
+    seconds: float
+    if isinstance(duration, isodate.Duration):
+        seconds = (
+            float(duration.years) * 365.25 + float(duration.months) * 30.4375
+        ) * 86400 + duration.tdelta.total_seconds()
+    else:
+        seconds = duration.total_seconds()
+    return seconds, grain.representation
+
+
+def grain_label(grain: Grain) -> str:
+    """Show a grain as the value a request sends, then its display name."""
+    representation: str = grain.representation[:_MAX_GRAIN_TEXT]
+    if grain.name == grain.representation:
+        return representation
+    return f"{representation} ({grain.name[:_MAX_GRAIN_TEXT]})"
+
+
+def grain_remedy(dimension: Dimension, *, grain_requested: bool) -> str:
+    """Say what to change, given the grains the supplied dimension supports.
+
+    ``grain_requested`` is whether the caller sent a grain that could be
+    removed; without one, and with no grain to offer, only the dimension can go.
+    """
+    labels: list[str] = [
+        grain_label(grain) for grain in sorted(dimension.grains, key=_grain_order)
+    ]
+    if labels:
+        return f"Choose one of: {', '.join(labels)}."
+    if grain_requested and dimension.allows_default_grain:
+        return "Remove the time grain."
+    return f"Remove '{dimension.name}' from the query."
+
+
 def select_dimension(
     dimension: Dimension, grain: Grain | GrainDefault | None
 ) -> DimensionSelection:
     """Resolve a declared default or validate an explicit grain, including raw."""
     if grain is GrainDefault.REJECT:
         raise GrainSelectionError(
-            f"An explicit time grain is required for '{dimension.name}'."
+            f"An explicit time grain is required for '{dimension.name}'. "
+            f"{grain_remedy(dimension, grain_requested=False)}"
         )
     if isinstance(grain, Grain):
         # Use the provider's declared label as well as its duration in operands.
@@ -82,8 +143,17 @@ def select_dimension(
             dimension, None if grain is GrainDefault.NATIVE else grain
         )
     except SemanticQueryRejectedError as ex:
+        # The list is the supplied dimension's: the catalog's when the grain is
+        # in no context, the narrower one for the query's metrics after that.
+        requested: bool = isinstance(grain, Grain)
+        problem: str = (
+            f"The time grain {grain_label(grain)} isn't available for "
+            f"'{dimension.name}'"
+            if isinstance(grain, Grain)
+            else f"'{dimension.name}' needs a time grain in this query"
+        )
         raise GrainSelectionError(
-            f"The time grain is not supported for '{dimension.name}'."
+            f"{problem}. {grain_remedy(dimension, grain_requested=requested)}"
         ) from ex
 
 

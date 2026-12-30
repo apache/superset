@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import func
+from sqlalchemy.orm import load_only, Query, selectinload
 
 from superset import db
 from superset.canvas.definition.ops import AppliedOperation
@@ -58,6 +59,21 @@ class CanvasDAO(BaseDAO[Canvas]):
         if exclude_id is not None:
             query = query.filter(Canvas.id != exclude_id)
         return db.session.query(query.exists()).scalar()
+
+    @classmethod
+    def find_for_editorship(cls, canvas_ids: list[int]) -> Query:
+        """
+        The canvases of ``canvas_ids`` loaded only as far as an editorship
+        check reads them: their ids, and every one's editors in one query. A
+        definition can be large, and editors loaded canvas by canvas cost a
+        query each. Nothing is read until the query is iterated.
+        """
+        query = (
+            cls._query()
+            .filter(Canvas.id.in_(canvas_ids))
+            .options(load_only(Canvas.id), selectinload(Canvas.editors))
+        )
+        return cls._apply_base_filter(query)
 
     @staticmethod
     def load(canvas: Canvas) -> dict[str, Any]:

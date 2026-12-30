@@ -25,6 +25,7 @@ import {
   getLabelsColorMap,
   isFeatureEnabled,
 } from '@superset-ui/core';
+import { addTranslation } from '@apache-superset/core/translation';
 import { createStore, applyMiddleware } from 'redux';
 import thunk from 'redux-thunk';
 import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
@@ -38,6 +39,7 @@ import {
   SAVE_DASHBOARD_STARTED,
   saveDashboardRequest,
   SET_OVERRIDE_CONFIRM,
+  SET_COPY_ADJUST_CONFIRM,
   fetchCharts,
   onRefresh,
   ON_FILTERS_REFRESH,
@@ -65,6 +67,7 @@ import {
   SAVE_TYPE_OVERWRITE,
   SAVE_TYPE_OVERWRITE_CONFIRMED,
   SAVE_TYPE_NEWDASHBOARD,
+  SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
 } from 'src/dashboard/util/constants';
 import {
   filterId,
@@ -191,6 +194,27 @@ test('adding a semantic Table chart refreshes its source without reloading the d
     }),
   );
   expect(mockNavigateTo).not.toHaveBeenCalled();
+});
+
+test('adding a chart without a definition shows a translated warning', async () => {
+  addTranslation(
+    'Sorry, there is no chart definition associated with the chart trying to be added.',
+    ['Aucune définition de graphique'],
+  );
+  const { getState, dispatch } = setup();
+
+  await addSliceToDashboard(-1)(dispatch, getState);
+
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: ADD_TOAST,
+      payload: expect.objectContaining({
+        toastType: ToastType.Warning,
+        text: 'Aucune définition de graphique',
+      }),
+    }),
+  );
 });
 
 test('refreshes the proven semantic snapshot after a saved schema change', async () => {
@@ -524,6 +548,43 @@ test('omits viewers on overwrite when not provided', async () => {
   }
 });
 
+test('omits tags on overwrite when tagging is turned off', async () => {
+  disableConfirmDashboardDiff();
+  try {
+    const { getState, dispatch } = setup();
+    saveDashboardRequest(
+      { ...newDashboardData, tags: [{ id: 5 }] },
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+    const body = JSON.parse(putStub.mock.calls[0][0].body);
+    // any array, even an empty one, replaces the stored custom tags
+    expect(body).not.toHaveProperty('tags');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('sends an empty tags array on overwrite to clear tags', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    (feature: string) => feature === 'TAGGING_SYSTEM',
+  );
+  try {
+    const { getState, dispatch } = setup();
+    saveDashboardRequest(
+      { ...newDashboardData, tags: [] },
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+    const body = JSON.parse(putStub.mock.calls[0][0].body);
+    expect(body.tags).toEqual([]);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
 // An unexpected failure used to reach the overwrite-confirm handler,
 // which reported it as "Please confirm the overwrite values." even with
 // the feature flag off, hiding the real error.
@@ -559,13 +620,14 @@ test('should navigate to the new dashboard after Save As', async () => {
 
   postStub.mockRestore();
   postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    response: new Response(),
     json: {
       result: {
         ...mockDashboardData,
         id: newDashboardId,
       },
     },
-  } as any);
+  });
 
   const thunk = saveDashboardRequest(
     newDashboardData,
@@ -692,6 +754,128 @@ test('Save As sends the cross-filter config with the copy and leaves the source 
     requestStub.mockRestore();
     getChartMetadataRegistry().remove(vizType);
   }
+});
+
+test('asks before a Save As that would adjust time ranges', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  const adjustments = [
+    {
+      kind: 'filter_default',
+      dashboard: 'Copy',
+      name: 'Date',
+      field: 'default',
+      old: null,
+      new: 'DATEADD(DATETIME("today"), -14, day) : today',
+      old_label: 'No filter',
+      new_label: 'Last 14 days',
+    },
+  ];
+  mockNavigateTo.mockClear();
+  postStub.mockRestore();
+  postStub = jest.spyOn(SupersetClient, 'post').mockRejectedValue(
+    new Response(
+      JSON.stringify({
+        message: "The dashboard time ranges don't fit",
+        time_range_adjustments: adjustments,
+        time_range_adjustments_fingerprint: 'fingerprint-1',
+      }),
+      { status: 422 },
+    ),
+  );
+
+  await saveDashboardRequest(
+    newDashboardData,
+    7,
+    SAVE_TYPE_NEWDASHBOARD,
+  )(dispatch, getState);
+
+  await waitFor(() =>
+    expect(dispatch).toHaveBeenCalledWith({
+      type: SET_COPY_ADJUST_CONFIRM,
+      copyAdjustConfirmMetadata: {
+        dashboardId: 7,
+        data: newDashboardData,
+        adjustments,
+        fingerprint: 'fingerprint-1',
+        changed: false,
+      },
+    }),
+  );
+  expect(postStub.mock.calls[0][0].jsonPayload).not.toHaveProperty(
+    'adjust_time_ranges',
+  );
+  expect(mockNavigateTo).not.toHaveBeenCalled();
+  expect(
+    dispatch.mock.calls.some(
+      ([action]) => action?.payload?.toastType === ToastType.Danger,
+    ),
+  ).toBe(false);
+});
+
+test('sends the time range consent on a confirmed Save As', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  postStub.mockRestore();
+  postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+    json: { result: { id: 8 } },
+  } as any);
+
+  await saveDashboardRequest(
+    newDashboardData,
+    7,
+    SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+    'fingerprint-1',
+  )(dispatch, getState);
+
+  expect(postStub.mock.calls[0][0].endpoint).toBe('/api/v1/dashboard/7/copy/');
+  expect(postStub.mock.calls[0][0].jsonPayload).toMatchObject({
+    adjust_time_ranges: true,
+    time_range_adjustments_fingerprint: 'fingerprint-1',
+  });
+  await waitFor(() =>
+    expect(mockNavigateTo).toHaveBeenCalledWith('/dashboard/8/'),
+  );
+});
+
+test('asks again when a confirmed Save As needs different changes', async () => {
+  const { getState, dispatch } = setup({
+    dashboardState: { hasUnsavedChanges: true },
+  });
+  mockNavigateTo.mockClear();
+  postStub.mockRestore();
+  postStub = jest.spyOn(SupersetClient, 'post').mockRejectedValue(
+    new Response(
+      JSON.stringify({
+        message: "The dashboard time ranges don't fit",
+        time_range_adjustments: [],
+        time_range_adjustments_fingerprint: 'fingerprint-2',
+      }),
+      { status: 422 },
+    ),
+  );
+
+  await saveDashboardRequest(
+    newDashboardData,
+    7,
+    SAVE_TYPE_NEWDASHBOARD_ADJUSTED,
+    'fingerprint-1',
+  )(dispatch, getState);
+
+  await waitFor(() =>
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: SET_COPY_ADJUST_CONFIRM,
+        copyAdjustConfirmMetadata: expect.objectContaining({
+          fingerprint: 'fingerprint-2',
+          changed: true,
+        }),
+      }),
+    ),
+  );
+  expect(mockNavigateTo).not.toHaveBeenCalled();
 });
 
 // `navigateWithState` regression for the
@@ -1585,6 +1769,73 @@ test.each([
     );
   },
 );
+
+const LIMITS_ENDPOINT = '/api/v1/dashboard/192/time_range_limits/';
+const SPAN_90 = {
+  max_span: { quantity: 90, time_grain: 'P1D' },
+  max_look_back: null,
+  max_look_forward: null,
+};
+
+async function saveWithLimits(saved: Record<string, unknown>) {
+  mockIsFeatureEnabled.mockImplementation(
+    (feature: string) => feature === 'TIME_RANGE_LIMITS',
+  );
+  putStub.mockResolvedValue({
+    json: {
+      result: {
+        ...mockDashboardData,
+        json_metadata: JSON.stringify({ time_range_limits: saved }),
+      },
+    },
+  } as unknown as JsonResponse);
+  const { getState } = setup({
+    timeRangeLimits: {
+      status: 'loaded',
+      dashboardId: 192,
+      request: 0,
+      payload: { global: null, dashboard: SPAN_90, datasets: [] },
+      charts: {},
+    },
+  });
+  const dispatch: jest.Mock = jest.fn(action =>
+    typeof action === 'function' ? action(dispatch, getState) : action,
+  );
+  await saveDashboardRequest(
+    newDashboardData,
+    192,
+    SAVE_TYPE_OVERWRITE_CONFIRMED,
+  )(dispatch, getState);
+  await waitFor(() => expect(putStub).toHaveBeenCalledTimes(1));
+  const limitGets = getStub.mock.calls.filter(
+    ([{ endpoint }]) => endpoint === LIMITS_ENDPOINT,
+  );
+  mockIsFeatureEnabled.mockReset();
+  return limitGets;
+}
+
+test('time range limits: a save that changed the dashboard limit loads them again', async () => {
+  const limitGets = await saveWithLimits({
+    schema_version: 1,
+    ...SPAN_90,
+    max_span: { quantity: 30, time_grain: 'P1D' },
+  });
+
+  expect(limitGets).toHaveLength(1);
+  expect(limitGets[0][0]).toMatchObject({
+    timeout: 10000,
+    fetchRetryOptions: { retries: 0 },
+  });
+});
+
+test('time range limits: a save with the same dashboard limit loads nothing', async () => {
+  const limitGets = await saveWithLimits({
+    schema_version: 1,
+    ...SPAN_90,
+  });
+
+  expect(limitGets).toHaveLength(0);
+});
 
 // A write the server accepted without applying answers 202 with no `result`.
 // These tests are flat rather than nested in a `describe`, matching the rest

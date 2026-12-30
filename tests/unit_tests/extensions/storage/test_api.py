@@ -30,8 +30,10 @@ from __future__ import annotations
 import base64
 from unittest.mock import MagicMock, patch
 
+import pytest
 from flask import Flask, g
 from flask_babel import Babel
+from superset_core.extensions.types import Manifest
 
 from superset.extensions.storage.api import ExtensionStorageRestApi
 from superset.extensions.storage.codecs import get_codec
@@ -74,7 +76,7 @@ def test_ephemeral_get_delegates_to_dao(
         assert body.get_json()["result"] == {"data": 42}
         assert body.get_json()["codec"] == "json"
         mock_dao.get_raw.assert_called_once_with(
-            "acme.dashboard", "my-key", shared=False
+            "acme.dashboard", "my-key", shared=False, from_rest=False
         )
 
 
@@ -209,7 +211,14 @@ def test_ephemeral_set_passes_ttl_and_value_to_dao(
 
         assert status_code == 200
         mock_dao.set.assert_called_once_with(
-            "acme.dashboard", "job", {"progress": 50}, 600, codec="json", shared=False
+            "acme.dashboard",
+            "job",
+            {"progress": 50},
+            600,
+            codec="json",
+            shared=False,
+            frontend_access=None,
+            from_rest=False,
         )
 
 
@@ -244,7 +253,14 @@ def test_ephemeral_set_with_binary_flag_decodes_base64(
 
         assert status_code == 200
         mock_dao.set.assert_called_once_with(
-            "acme.dashboard", "logo", raw_bytes, 600, codec="binary", shared=False
+            "acme.dashboard",
+            "logo",
+            raw_bytes,
+            600,
+            codec="binary",
+            shared=False,
+            frontend_access=None,
+            from_rest=False,
         )
 
 
@@ -409,7 +425,7 @@ def test_ephemeral_delete_delegates_to_dao(
 
         assert status_code == 200
         mock_dao.delete.assert_called_once_with(
-            "acme.dashboard", "to-delete", shared=False
+            "acme.dashboard", "to-delete", shared=False, from_rest=False
         )
 
 
@@ -419,7 +435,7 @@ def test_ephemeral_shared_query_param_uses_shared_scope(
     mock_get_ext: MagicMock, mock_dao: MagicMock, app: Flask
 ) -> None:
     """?shared=true passes shared=True through to the DAO instead of scoping by user."""
-    mock_get_ext.return_value = {"acme.dashboard": MagicMock()}
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
     Babel(app)
     app.appbuilder = MagicMock()
     app.appbuilder.sm.is_item_public.return_value = True
@@ -437,7 +453,7 @@ def test_ephemeral_shared_query_param_uses_shared_scope(
         assert status_code == 200
         assert body.get_json()["result"] == "shared-data"
         mock_dao.get_raw.assert_called_once_with(
-            "acme.dashboard", "config", shared=True
+            "acme.dashboard", "config", shared=True, from_rest=True
         )
 
 
@@ -730,6 +746,8 @@ def test_persistent_set_defaults_codec_to_json(
             "acme.dashboard",
             "prefs",
             json.dumps({"theme": "dark"}).encode(),
+            frontend_access=None,
+            from_rest=False,
             codec="json",
             user_fk=42,
             encrypt=False,
@@ -770,6 +788,8 @@ def test_persistent_set_with_binary_flag_decodes_base64(
             "acme.dashboard",
             "logo",
             raw_bytes,
+            frontend_access=None,
+            from_rest=False,
             codec="binary",
             user_fk=42,
             encrypt=False,
@@ -943,6 +963,7 @@ def test_list_persistent_returns_decoded_entries_and_count(
             resource_uuid=None,
             page=0,
             page_size=10,
+            from_rest=False,
         )
 
 
@@ -1044,7 +1065,7 @@ def test_list_persistent_passes_query_params_to_dao(
     Babel(app)
     app.appbuilder = MagicMock()
     app.appbuilder.sm.is_item_public.return_value = True
-    mock_get_ext.return_value = {"acme.dashboard": MagicMock()}
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
     mock_dao.list_entries.return_value = ([], 0)
 
     with app.test_request_context(
@@ -1063,6 +1084,7 @@ def test_list_persistent_passes_query_params_to_dao(
             resource_uuid="uuid-1",
             page=2,
             page_size=25,
+            from_rest=True,
         )
 
 
@@ -1170,3 +1192,146 @@ def test_set_persistent_requires_value_field():
     """PUT body must contain 'value' field — test the validation logic."""
     body = {"some_other_field": True}  # missing 'value'
     assert "value" not in body
+
+
+# ── Shared scope defers to each entry's frontend access ─────────────────────
+
+_Route = tuple[str, tuple[str, ...], str, dict[str, int] | None, bool]
+
+#: Every storage route, as (handler name, extra path args, URL suffix, JSON
+#: body, whether it writes). The URL suffix follows ``/<publisher>/<name>/``.
+_STORAGE_ROUTES: list[_Route] = [
+    ("get_ephemeral", ("cfg",), "storage/ephemeral/cfg", None, False),
+    (
+        "set_ephemeral",
+        ("cfg",),
+        "storage/ephemeral/cfg",
+        {"value": 1, "ttl": 60},
+        True,
+    ),
+    ("delete_ephemeral", ("cfg",), "storage/ephemeral/cfg", None, True),
+    ("list_persistent", (), "storage/persistent", None, False),
+    ("get_persistent", ("cfg",), "storage/persistent/cfg", None, False),
+    ("set_persistent", ("cfg",), "storage/persistent/cfg", {"value": 1}, True),
+    ("delete_persistent", ("cfg",), "storage/persistent/cfg", None, True),
+]
+
+
+def _loaded_extension() -> MagicMock:
+    """A loaded `acme.dashboard` extension with a real manifest."""
+    return MagicMock(
+        manifest=Manifest.model_validate(
+            {"publisher": "acme", "name": "dashboard", "displayName": "Dashboard"}
+        )
+    )
+
+
+def _call_route(
+    app: Flask,
+    route: _Route,
+    query: str,
+) -> tuple[int, MagicMock, MagicMock]:
+    """Call one storage route as user 7 with the DAOs mocked.
+
+    Returns the status code and the two DAO mocks.
+    """
+    handler, args, suffix, json_body, _ = route
+    Babel(app)
+    app.appbuilder = MagicMock()
+    app.appbuilder.sm.is_item_public.return_value = True
+    with (
+        patch("superset.extensions.storage.api.ExtensionEphemeralDAO") as eph_dao,
+        patch("superset.extensions.storage.api.ExtensionStorageDAO") as dao,
+        patch("superset.extensions.storage.api.get_codec") as codec,
+    ):
+        eph_dao.get_raw.return_value = None
+        dao.get.return_value = None
+        dao.list_entries.return_value = ([], 0)
+        codec.return_value.encode.return_value = b"1"
+        method = "PUT" if json_body is not None else "GET"
+        with app.test_request_context(
+            f"/api/v1/extensions/acme/dashboard/{suffix}{query}",
+            method=method,
+            json=json_body,
+        ):
+            g.user = MagicMock(id=7)
+            _, status_code = getattr(ExtensionStorageRestApi(), handler)(
+                "acme", "dashboard", *args
+            )
+    return status_code, eph_dao, dao
+
+
+@pytest.mark.parametrize("route", _STORAGE_ROUTES, ids=lambda r: r[0])
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_shared_scope_hands_entry_access_checks_to_the_dao(
+    mock_get_ext: MagicMock, route: _Route, app: Flask
+) -> None:
+    """`?shared=true` reaches the DAOs with `from_rest=True`, so each entry's
+    own `frontend_access` decides what the route serves."""
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
+
+    status_code, eph_dao, dao = _call_route(app, route, "?shared=true")
+
+    assert status_code == 200
+    calls = eph_dao.method_calls + dao.method_calls
+    assert calls
+    for call in calls:
+        assert call.kwargs["from_rest"] is True
+
+
+@pytest.mark.parametrize("route", _STORAGE_ROUTES, ids=lambda r: r[0])
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_user_scope_skips_entry_access_checks(
+    mock_get_ext: MagicMock, route: _Route, app: Flask
+) -> None:
+    """Without `?shared=true` every route keeps serving the caller's own rows,
+    with no per-entry access check."""
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
+
+    status_code, eph_dao, dao = _call_route(app, route, "")
+
+    assert status_code == 200
+    calls = eph_dao.method_calls + dao.method_calls
+    assert calls
+    for call in calls:
+        assert call.kwargs.get("shared", False) is False
+        assert call.kwargs.get("user_fk", 7) == 7
+        assert call.kwargs["from_rest"] is False
+
+
+@pytest.mark.parametrize(
+    ("handler", "body"),
+    [
+        ("set_ephemeral", {"value": 1, "ttl": 60, "frontendAccess": "write"}),
+        ("set_persistent", {"value": 1, "frontendAccess": "all"}),
+    ],
+)
+@patch("superset.extensions.storage.api.ExtensionStorageDAO")
+@patch("superset.extensions.storage.api.ExtensionEphemeralDAO")
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_set_rejects_unknown_frontend_access(
+    mock_get_ext: MagicMock,
+    eph_dao: MagicMock,
+    dao: MagicMock,
+    handler: str,
+    body: dict[str, object],
+    app: Flask,
+) -> None:
+    """`frontendAccess` in a PUT body must be a known level."""
+    mock_get_ext.return_value = {"acme.dashboard": _loaded_extension()}
+    Babel(app)
+    app.appbuilder = MagicMock()
+    app.appbuilder.sm.is_item_public.return_value = True
+    with app.test_request_context(
+        "/api/v1/extensions/acme/dashboard/storage/x?shared=true",
+        method="PUT",
+        json=body,
+    ):
+        g.user = MagicMock(id=7)
+        _, status_code = getattr(ExtensionStorageRestApi(), handler)(
+            "acme", "dashboard", "cfg"
+        )
+
+    assert status_code == 400
+    assert eph_dao.set.call_count == 0
+    assert dao.set.call_count == 0

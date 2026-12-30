@@ -143,14 +143,14 @@ async def _deny_restore(
 async def restore_dataset(
     request: RestoreDatasetRequest, ctx: Context
 ) -> RestoreDatasetResponse:
-    """Restore a soft-deleted dataset from trash.
+    """Restore a soft-deleted dataset from Recently archived (trash).
 
-    Identify the dataset by numeric ID or UUID string (NOT table name). Only
-    datasets that were soft-deleted (moved to trash while the ``SOFT_DELETE``
-    feature flag was enabled) can be restored; permanently deleted datasets
-    are unrecoverable. The caller must be an editor of the dataset (owners
-    and Admins qualify). Use list_datasets with deleted_state='only' to find
-    trashed datasets.
+    Permanent deletions cannot be undone. Only datasets archived with
+    SOFT_DELETE enabled can be restored.
+
+    Identify the dataset by numeric ID or UUID string (NOT table name).
+    The caller must be an editor of the dataset (owners and Admins qualify).
+    Use list_datasets with deleted_state='only' to find archived datasets.
 
     Restoring fails with ``error_type`` ``LogicalDuplicate`` when another
     active dataset already points at the same physical table; that dataset

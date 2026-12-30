@@ -1066,3 +1066,34 @@ async def test_query_id_during_execute_without_a_handle_is_not_killed(
     # Once when the cursor was registered, once more on the cancel thread.
     assert database.db_engine_spec.get_cancel_query_id.call_count == 2
     cancellation.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_abandonment_runs_registered_callbacks_once(app: Any) -> None:
+    """Work the worker cannot interrupt is stopped when the call is abandoned."""
+    from superset.mcp_service.worker import _get_pool, WorkerCall
+
+    call = WorkerCall(app, _get_pool(app), 30)
+    ran: list[str] = []
+    call.on_abandon(lambda: ran.append("kept"))
+    forget = call.on_abandon(lambda: ran.append("forgotten"))
+    forget()
+
+    def failing() -> None:
+        raise RuntimeError("callback failed")
+
+    call.on_abandon(failing)
+    call.abandon()
+    call.abandon()
+    assert ran == ["kept"]
+
+
+@pytest.mark.asyncio
+async def test_abandon_callback_on_an_abandoned_call_runs_at_once(app: Any) -> None:
+    from superset.mcp_service.worker import _get_pool, WorkerCall
+
+    call = WorkerCall(app, _get_pool(app), 30)
+    call.abandon()
+    ran: list[bool] = []
+    call.on_abandon(lambda: ran.append(True))()
+    assert ran == [True]

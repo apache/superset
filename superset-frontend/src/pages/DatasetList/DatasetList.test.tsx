@@ -294,7 +294,6 @@ test('typing in name filter updates input value and triggers API with decoded se
   // Type in search box and press Enter to trigger search
   await userEvent.type(searchInput, 'sales{enter}');
 
-  // Verify input value updated
   await waitFor(() => {
     expect(searchInput).toHaveValue('sales');
   });
@@ -308,7 +307,6 @@ test('typing in name filter updates input value and triggers API with decoded se
       // Get latest API call
       const { url } = calls[calls.length - 1];
 
-      // Verify URL contains search filter
       expect(url).toContain('filters');
 
       // Extract and decode rison query param using URL parser
@@ -493,7 +491,6 @@ test('displays datasets with warning_markdown', async () => {
     expect(screen.getByText(datasetWithWarning.table_name)).toBeInTheDocument();
   });
 
-  // Verify the dataset row exists
   const datasetRow = screen
     .getByText(datasetWithWarning.table_name)
     .closest('tr');
@@ -514,7 +511,6 @@ test('displays dataset with multiple editors', async () => {
     expect(screen.getByText(datasetWithEditors.table_name)).toBeInTheDocument();
   });
 
-  // Verify row exists with the dataset
   const datasetRow = screen
     .getByText(datasetWithEditors.table_name)
     .closest('tr');
@@ -855,6 +851,46 @@ test('semantic-view creation link opens the semantic-view modal', async () => {
         ).has('create'),
       ).toBe(false),
     );
+  } finally {
+    window.featureFlags = previousFlags;
+  }
+});
+
+test('semantic-view creation link selects the layer it names', async () => {
+  const previousFlags = window.featureFlags;
+  window.featureFlags = {
+    ...previousFlags,
+    [FeatureFlag.SemanticLayers]: true,
+  };
+  try {
+    // The semantic view dialog lists layers without a query string.
+    fetchMock.get('glob:*/api/v1/semantic_layer/', {
+      result: [{ uuid: 'layer-1', name: 'New layer' }],
+    });
+    fetchMock.post('glob:*/api/v1/semantic_layer/layer-1/schema/runtime', {
+      result: { properties: {} },
+    });
+    fetchMock.post('glob:*/api/v1/semantic_layer/layer-1/views', {
+      result: [],
+    });
+    renderDatasetList(
+      mockAdminUser,
+      {},
+      {},
+      '/tablemodelview/list/?create=semantic_view&semantic_layer=layer-1',
+      <LocationSearch />,
+    );
+    const select = await screen.findByRole('combobox', {
+      name: 'Semantic layer',
+    });
+    await waitFor(() =>
+      expect(select.closest('.ant-select')).toHaveTextContent('New layer'),
+    );
+    const search = new URLSearchParams(
+      screen.getByTestId('location-search').textContent ?? '',
+    );
+    expect(search.has('create')).toBe(false);
+    expect(search.has('semantic_layer')).toBe(false);
   } finally {
     window.featureFlags = previousFlags;
   }

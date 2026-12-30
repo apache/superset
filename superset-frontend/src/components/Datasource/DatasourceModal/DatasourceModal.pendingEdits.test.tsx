@@ -62,6 +62,37 @@ async function settleInputs() {
   });
 }
 
+/** A row's text plus the values of its inputs, which feed its accessible name. */
+function rowContent(row: HTMLElement): string {
+  const values = Array.from(
+    row.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      'input, textarea',
+    ),
+    control => control.value,
+  );
+  return [row.textContent ?? '', ...values].join(' ');
+}
+
+/**
+ * Finds the single row whose accessible name matches `name`.
+ *
+ * `getByRole('row', { name })` computes the accessible name of every row in
+ * the panel, and jsdom matches each cell's styles against the whole antd
+ * stylesheet (some 2,500 rules) to do it: up to 1.8s per case locally, which
+ * a loaded CI shard stretched past the test timeout. Rows are narrowed by
+ * their content (text and input values) first, so only the match has its name
+ * computed; the role, uniqueness and accessible-name checks still apply to it.
+ */
+function getRowByName(container: HTMLElement, name: RegExp): HTMLElement {
+  const rows = within(container)
+    .getAllByRole('row')
+    .filter(row => name.test(rowContent(row)));
+  expect(rows).toHaveLength(1);
+  const [row] = rows;
+  expect(row).toHaveAccessibleName(name);
+  return row;
+}
+
 beforeEach(() => {
   jest.useRealTimers();
   fetchMock.clearHistory().removeRoutes();
@@ -123,9 +154,7 @@ test.each(['metric', 'calculated column'])(
     await userEvent.click(
       within(panel).getByRole('button', { name: /expand row/i }),
     );
-    const existingExpandedRow = within(panel).getByRole('row', {
-      name: /^SQL expression/i,
-    });
+    const existingExpandedRow = getRowByName(panel, /^SQL expression/i);
     await waitFor(() =>
       expect(
         existingExpandedRow.querySelector('.ace_editor'),
@@ -149,20 +178,19 @@ test.each(['metric', 'calculated column'])(
     fireEvent.blur(nameInput);
     await settleInputs();
     await userEvent.click(
-      within(
-        within(panel).getByRole('row', { name: new RegExp(existingItemName) }),
-      ).getByRole('button', { name: /collapse row/i }),
+      within(getRowByName(panel, new RegExp(existingItemName))).getByRole(
+        'button',
+        { name: /collapse row/i },
+      ),
     );
     if (isMetric) {
       await userEvent.click(
-        within(
-          within(panel).getByRole('row', { name: new RegExp(itemName) }),
-        ).getByRole('button', { name: /expand row/i }),
+        within(getRowByName(panel, new RegExp(itemName))).getByRole('button', {
+          name: /expand row/i,
+        }),
       );
     }
-    const expandedRow = within(panel).getByRole('row', {
-      name: /^SQL expression/i,
-    });
+    const expandedRow = getRowByName(panel, /^SQL expression/i);
     await waitFor(() =>
       expect(expandedRow.querySelector('.ace_editor')).toBeInTheDocument(),
     );

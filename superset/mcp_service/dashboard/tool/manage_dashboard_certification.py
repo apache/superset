@@ -56,7 +56,7 @@ logger: logging.Logger = logging.getLogger(__name__)
         openWorldHint=False,
     ),
 )
-def manage_dashboard_certification(
+async def manage_dashboard_certification(
     request: ManageDashboardCertificationRequest, ctx: Context
 ) -> ManageDashboardCertificationResponse:
     """
@@ -81,7 +81,7 @@ def manage_dashboard_certification(
             "certification_details": "Verified against source-of-truth metrics.",
         })
     """
-    ctx.info(f"Managing dashboard certification: identifier={request.identifier}")
+    await ctx.info(f"Managing dashboard certification: identifier={request.identifier}")
 
     dashboard, auth_error = find_and_authorize_dashboard(
         request.identifier, ManageDashboardCertificationResponse
@@ -167,7 +167,7 @@ def manage_dashboard_certification(
             error="Failed to update dashboard certification due to a database error.",
         )
 
-    ctx.info(
+    await ctx.info(
         f"Dashboard {dashboard.id} certification updated: changed={changed_fields}"
     )
 

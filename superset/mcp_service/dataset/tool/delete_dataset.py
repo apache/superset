@@ -101,14 +101,14 @@ def _count_affected_objects(dataset_id: int) -> tuple[int, int]:
 async def delete_dataset(
     request: DeleteDatasetRequest, ctx: Context
 ) -> DeleteDatasetResponse:
-    """Delete a dataset.
+    """Delete a saved dataset.
 
-    Identify the dataset by numeric ID or UUID string (NOT table name). When
-    the ``SOFT_DELETE`` feature flag is enabled the dataset is moved to trash
-    and can be restored by an owner or Admin; otherwise the delete is
-    permanent and cannot be undone. The ``soft_deleted`` response field
-    reports which happened. The caller must be an editor of the dataset
-    (owners and Admins qualify).
+    Confirm SOFT_DELETE is on to archive. If unsure, ask the user.
+    If off, deletion is permanent. On success, soft_deleted is true for
+    soft deletes to Recently archived (trash), false otherwise.
+
+    Identify the dataset by numeric ID or UUID string (NOT table name).
+    The caller must be an editor of the dataset (owners and Admins qualify).
 
     Charts built on the dataset, and dashboard native filters or display
     controls that target it, stop working while it is deleted. The

@@ -208,6 +208,29 @@ test.each(['Add', 'Save'])(
   },
 );
 
+test('logs no hook order warning when a row is hovered', async () => {
+  const consoleError = jest.spyOn(console, 'error').mockImplementation();
+  try {
+    renderAnnotationLayersList();
+    const row = await screen.findByRole('row', { name: /layer 1/ });
+    // Hovering re-renders the row's cells without calling the columns' Cell
+    // again, which changes the order of hooks if a Cell uses one.
+    fireEvent.mouseEnter(within(row).getAllByRole('cell')[0]);
+
+    expect(within(row).getByRole('link', { name: 'layer 1' })).toHaveAttribute(
+      'href',
+      '/annotationlayer/1/annotation',
+    );
+    expect(
+      consoleError.mock.calls.filter(([message]) =>
+        String(message).includes('order of Hooks'),
+      ),
+    ).toEqual([]);
+  } finally {
+    consoleError.mockRestore();
+  }
+});
+
 test('fetches layers', async () => {
   renderAnnotationLayersList();
   await waitFor(() => {
@@ -231,12 +254,10 @@ test('searches', async () => {
   // Wait for list to load
   await screen.findByTestId('annotation-layers-list-view');
 
-  // Find and fill search input
   const searchInput = screen.getByPlaceholderText(/type a value/i);
   fireEvent.change(searchInput, { target: { value: 'foo' } });
   fireEvent.keyDown(searchInput, { key: 'Enter', keyCode: 13 });
 
-  // Wait for search API call
   await waitFor(() => {
     const calls = fetchMock.callHistory.calls(/annotation_layer\/\?q/);
     const searchCall = calls.find(call =>
@@ -252,11 +273,9 @@ test('deletes', async () => {
   // Wait for list to load
   await screen.findByTestId('annotation-layers-list-view');
 
-  // Find and click delete button
   const deleteButtons = await screen.findAllByTestId('delete-action');
   fireEvent.click(deleteButtons[0]);
 
-  // Check delete modal content
   const deleteModal = await screen.findByRole('dialog');
   expect(deleteModal).toHaveTextContent(/permanently delete the layer/i);
 
@@ -264,7 +283,6 @@ test('deletes', async () => {
   const deleteInput = await screen.findByTestId('delete-modal-input');
   fireEvent.change(deleteInput, { target: { value: 'DELETE' } });
 
-  // Click confirm button
   const confirmButton = await screen.findByTestId('modal-confirm-button');
   fireEvent.click(confirmButton);
 

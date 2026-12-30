@@ -121,6 +121,7 @@ def build_context_from_explorable(target: ChartDatasource) -> DatasetContext:
         available_metrics=[
             {
                 "name": metric.metric_name,
+                "verbose_name": metric.verbose_name,
                 "expression": metric.expression,
                 "description": metric.description,
             }
@@ -415,8 +416,8 @@ def _unselected_sort_metric_error(
     query: dict[str, Any]
     for query in queries:
         if query.get("is_window_totals"):
-            # A paged table's window query selects only its percent metrics;
-            # the host adds the page's sort metrics to it before it runs.
+            # A paged table's window query selects its percent metrics; the
+            # host adds the page's metrics and sort metrics before it runs.
             continue
         name: str | None = unselected_sort_metric(
             query.get("orderby") or [],

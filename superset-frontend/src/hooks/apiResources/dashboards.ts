@@ -30,6 +30,7 @@ export const DASHBOARD_GET_COLUMNS = [
   'dashboard_title',
   'description',
   'localized_title',
+  'localized_native_filter_names',
   'published',
   'css',
   'theme',

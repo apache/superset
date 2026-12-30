@@ -194,7 +194,7 @@ class TestChartVersionsApi(SupersetTestCase):
         return db.session.query(Dashboard).filter(Dashboard.slug == "births").one()
 
     def test_list_versions_denies_write_capable_non_editor_chart(self) -> None:
-        """sc-120001 pin: version history is EDIT-gated.
+        """Version history is EDIT-gated.
 
         Alpha carries broad
         read + datasource access — the OLD read gate admitted it — but is no
@@ -238,7 +238,7 @@ class TestChartVersionsApi(SupersetTestCase):
         assert rv.status_code == 403, rv.data
 
     def test_list_versions_allows_object_editor(self) -> None:
-        """Object-level editorship admits (sc-120001 matrix positive case).
+        """Object-level editorship admits (matrix positive case).
 
         Gamma made an EDITOR of this one chart reads its history, while
         remaining unable to read other charts' history (object-level,
@@ -265,7 +265,7 @@ class TestChartVersionsApi(SupersetTestCase):
             db.session.commit()
 
     def test_editorship_gate_refuses_guest_principal(self) -> None:
-        """Guest principals never read change logs (sc-120001 / M10 pin).
+        """Guest principals never read change logs.
 
         An embedded guest-token principal is never an editor, and the
         editorship gate the version endpoints run refuses it outright —
@@ -610,8 +610,10 @@ class TestDatasetVersionsApi(SupersetTestCase):
                     "metrics": metrics
                     + [{"metric_name": "new_metric", "expression": "COUNT(*)"}]
                 },
-                lambda result: "new_metric"
-                in {metric["metric_name"] for metric in result["metrics"]},
+                lambda result: (
+                    "new_metric"
+                    in {metric["metric_name"] for metric in result["metrics"]}
+                ),
             )
         finally:
             rv = self.client.put(f"/api/v1/dataset/{ds_id}", json={"metrics": metrics})
@@ -632,8 +634,10 @@ class TestDatasetVersionsApi(SupersetTestCase):
                     "columns": columns
                     + [{"column_name": "new_column", "expression": "num * 2"}]
                 },
-                lambda result: "new_column"
-                in {column["column_name"] for column in result["columns"]},
+                lambda result: (
+                    "new_column"
+                    in {column["column_name"] for column in result["columns"]}
+                ),
             )
         finally:
             rv = self.client.put(f"/api/v1/dataset/{ds_id}", json={"columns": columns})

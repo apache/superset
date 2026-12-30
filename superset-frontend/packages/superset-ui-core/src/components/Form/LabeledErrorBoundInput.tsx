@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { useId } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import { Button, Icons, InfoTooltip, Tooltip, Flex } from '..';
@@ -52,6 +53,17 @@ const StyledFormLabel = styled(FormLabel)`
   margin-bottom: 0;
 `;
 
+const renderVisibilityIcon = (visible: boolean) =>
+  visible ? (
+    <Tooltip title={t('Hide password.')}>
+      <Icons.EyeInvisibleOutlined iconSize="m" />
+    </Tooltip>
+  ) : (
+    <Tooltip title={t('Show password.')}>
+      <Icons.EyeOutlined iconSize="m" data-test="icon-eye" />
+    </Tooltip>
+  );
+
 export const LabeledErrorBoundInput = ({
   label,
   validationMethods,
@@ -71,6 +83,10 @@ export const LabeledErrorBoundInput = ({
   ...props
 }: LabeledErrorBoundInputProps) => {
   const hasError = !!errorMessage;
+  const errorId = useId();
+  const errorProps = hasError
+    ? { 'aria-invalid': true, 'aria-describedby': errorId }
+    : {};
   return (
     <StyledFormGroup className={className}>
       <Flex align="center" gap={4}>
@@ -84,24 +100,23 @@ export const LabeledErrorBoundInput = ({
         validateStatus={
           isValidating ? 'validating' : hasError ? 'error' : 'success'
         }
-        help={errorMessage || helpText}
+        help={
+          hasError ? (
+            <span id={errorId} role="alert">
+              {errorMessage}
+            </span>
+          ) : (
+            helpText
+          )
+        }
         hasFeedback={isValidating || !!hasError}
       >
         {visibilityToggle || props.name === 'password' ? (
           <StyledInputPassword
             {...props}
             {...validationMethods}
-            iconRender={visible =>
-              visible ? (
-                <Tooltip title={t('Hide password.')}>
-                  <Icons.EyeInvisibleOutlined iconSize="m" />
-                </Tooltip>
-              ) : (
-                <Tooltip title={t('Show password.')}>
-                  <Icons.EyeOutlined iconSize="m" data-test="icon-eye" />
-                </Tooltip>
-              )
-            }
+            {...errorProps}
+            iconRender={renderVisibilityIcon}
             // input[type=password] doesn't get an implicit "textbox" role
             // (unlike other text inputs), so this explicit override is
             // needed for it to be discoverable via role-based queries/AT.
@@ -109,9 +124,14 @@ export const LabeledErrorBoundInput = ({
             role="textbox"
           />
         ) : renderAsTextArea ? (
-          <StyledTextArea css={textAreaCss} {...props} {...validationMethods} />
+          <StyledTextArea
+            css={textAreaCss}
+            {...props}
+            {...validationMethods}
+            {...errorProps}
+          />
         ) : (
-          <StyledInput {...props} {...validationMethods} />
+          <StyledInput {...props} {...validationMethods} {...errorProps} />
         )}
         {get_url && description ? (
           <Button

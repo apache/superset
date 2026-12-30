@@ -42,8 +42,20 @@ _REASONS = {
         'No content remains after sanitization; pass an explicit empty string ("") '
         "to clear the field"
     ),
+    "start_time_not_numeric": (
+        "start_time must be a numeric epoch timestamp in milliseconds"
+    ),
+    "filter_value_not_integer_id": (
+        "Filter value must be an integer ID for this column"
+    ),
     "bullet_label_comma": (
         "Bullet labels cannot contain commas; use labels without commas"
+    ),
+    "table_sort_metric": (
+        "A table with metrics can only be sorted by one of its metrics: give "
+        "sort_by exactly one entry naming a metric by its unique label, or set "
+        "saved_metric=true on the entry to use a saved metric's name; use "
+        "query_mode='raw' to sort rows by other columns"
     ),
     "missing_argument": "Field required",
     "missing_keyword_only_argument": "Field required",

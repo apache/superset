@@ -23,7 +23,8 @@ mcp from here and use @mcp.tool decorators.
 """
 
 import logging
-from typing import Any, Callable, Dict, List, Sequence, Set
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from fastmcp import FastMCP
 from fastmcp.server.middleware import Middleware
@@ -65,6 +66,10 @@ _SNIPPET_CANVAS_DRAFTS = (
     "  token or link), edit that draft instead of starting another.\n"
     "- After changing a draft, give the user its url and say its changes stay\n"
     "  unpublished until they publish them.\n"
+    "- DraftUnavailable means the token can't be used: its draft expired, was\n"
+    "  published or discarded, or isn't the user's. Retrying it won't help.\n"
+    "  Start a new draft for the next change the user asks for. Tell them the\n"
+    "  earlier draft can't be used, not that the change can't be made.\n"
 )
 _SNIPPET_CANVAS_AGENT_PUBLISH = (
     "- Call commit_canvas_draft only when the user explicitly asks to publish\n"
@@ -83,9 +88,10 @@ _SNIPPET_CONNECT_GUIDANCE = (
 _SNIPPET_VERSION_AUTHOR_EXCEPTION: str = (
     "- Exception to the rule above: you may show the author name and time that\n"
     "  {tools} return for each version, next to that version, when the\n"
-    "  user asks about that specific chart's or dashboard's history (only\n"
-    "  editors can read it). Do NOT use version authors to answer who owns,\n"
-    "  edits, or can access X, do NOT aggregate them across charts or dashboards\n"
+    "  user asks about that specific chart's, dashboard's or canvas' history\n"
+    "  (only editors can read it). Do NOT use version authors to answer who\n"
+    "  owns, edits, or can access X, do NOT aggregate them across charts,\n"
+    "  dashboards or canvases\n"
     "  to list people, and do NOT call version tools just to identify people.\n"
 )
 
@@ -134,7 +140,11 @@ def get_default_instructions(
     # filter below never leaves a half-sentence of this privacy exception.
     _version_tools: str = "/".join(
         tool
-        for tool in ("list_chart_versions", "list_dashboard_versions")
+        for tool in (
+            "list_chart_versions",
+            "list_dashboard_versions",
+            "list_canvas_versions",
+        )
         if tool not in _disabled
     )
     _version_author_bullet: str = (
@@ -176,7 +186,7 @@ necessary access — do NOT attempt to call it.
 Available tools:
 
 Dashboard Management:
-- list_dashboards: List dashboards with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed dashboards the caller may restore)
+- list_dashboards: List dashboards with advanced filters (1-based pagination; deleted_state='only'/'include' shows dashboards in Recently archived (trash) the caller may restore)
 - get_dashboard_info: Resolve a dashboard by ID/UUID/slug or shared /dashboard/p/<key>/ permalink, including its active-tab and filter state
 - get_dashboard_layout: Get parsed tabs, charts and text component coordinates by dashboard identifier or shared permalink, including the permalink's active-tab and filter context
 - get_dashboard_datasets: List the datasets used by a dashboard's charts, with columns and metrics (context for configuring native filters)
@@ -185,13 +195,13 @@ Dashboard Management:
 - update_dashboard: Update an existing dashboard's title/description/slug/published/layout/theme/CSS (requires write access; editorship-checked per-instance)
 - duplicate_dashboard: Duplicate an existing dashboard under a new title. By default the copy deep-copies charts so subsequent edits are isolated. Set duplicate_slices=false only to deliberately share the source charts (requires write access)
 - add_chart_to_existing_dashboard: Add a chart to an existing dashboard (requires write access)
-- delete_dashboard: Delete a dashboard by ID/UUID/slug (requires editor rights — owner or Admin; destructive; does not delete its charts; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
+- delete_dashboard: Delete a dashboard by ID/UUID/slug (requires editor rights — owner or Admin; destructive; does not delete its charts; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
 - manage_native_filters: Add, update, remove, or reorder native filters on a dashboard (requires write access; supports filter_select, filter_time, filter_range, filter_timegrain, filter_timecolumn, and filter-bar divider)
 - move_dashboard_component: Move or resize a chart or text tile by layout component ID (requires write access)
 - manage_dashboard_markdown: Add, update, or remove markdown/header/divider layout components on a dashboard (requires write access)
 - apply_dashboard_filters: Apply values to a dashboard's existing native filters for the calling user and return a shareable permalink (read access; does NOT change the saved dashboard)
 - remove_chart_from_dashboard: Remove a chart from an existing dashboard (requires write access)
-- restore_dashboard: Restore a soft-deleted dashboard from trash by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
+- restore_dashboard: Restore a soft-deleted dashboard from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to dashboards trashed under the SOFT_DELETE feature flag)
 - list_dashboard_versions: List a dashboard's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
 - restore_dashboard_version: Restore a dashboard to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_dashboard_versions)
 - manage_dashboard_owners: Add/remove dashboard owners by explicit operation (requires write access; rejects changes that would leave zero owners)
@@ -242,7 +252,7 @@ Dataset discovery and attribution:
 - If a dataset or operation is outside the configured MCP dataset scope, refuse plainly. Never silently substitute an allowed-but-different dataset.
 
 Dataset Management:
-- list_datasets: List datasets with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed datasets the caller may restore)
+- list_datasets: List datasets with advanced filters (1-based pagination; deleted_state='only'/'include' shows datasets in Recently archived (trash) the caller may restore)
 - get_dataset_info: Get detailed dataset information by ID (includes columns/metrics)
 - create_dataset: Register a physical table as a dataset against an existing DB connection (requires write access)
 - create_virtual_dataset: Save a SQL query as a virtual dataset for charting (requires write access)
@@ -253,8 +263,8 @@ Dataset Management:
 - create_dataset_metric: Add a saved metric to a dataset (requires dataset editorship)
 - delete_dataset_metric: Delete a saved metric and report referencing charts (requires dataset editorship)
 - update_dataset_metric: Update a saved metric on a dataset — expression, name, verbose_name, format (requires dataset ownership)
-- delete_dataset: Delete a dataset by ID/UUID (requires editor rights — owner or Admin; destructive; charts built on it stop working; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
-- restore_dataset: Restore a soft-deleted dataset from trash by ID/UUID (requires editor rights — owner or Admin; only applies to datasets trashed under the SOFT_DELETE feature flag)
+- delete_dataset: Delete a dataset by ID/UUID (requires editor rights — owner or Admin; destructive; charts built on it stop working; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
+- restore_dataset: Restore a soft-deleted dataset from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to datasets trashed under the SOFT_DELETE feature flag)
 - query_dataset: Query a dataset using its semantic layer (saved metrics, dimensions, filters) without needing a saved chart
 
 Semantic Layer:
@@ -265,10 +275,11 @@ Semantic Layer:
 - get_compatible_metrics: Get metrics compatible with a given dimension/metric selection
 
 Chart Management:
-- list_charts: List charts with advanced filters (1-based pagination; deleted_state='only'/'include' surfaces trashed charts the caller may restore)
+- list_charts: List charts with advanced filters (1-based pagination; deleted_state='only'/'include' shows charts in Recently archived (trash) the caller may restore)
 - get_chart_info: Get detailed chart information by ID, or the chart state behind an Explore permalink (permalink_key)
+- get_chart_performance: Data cache timeout and its source, and the cache backend, for a chart
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
-- get_chart_data: Get underlying chart data in text-friendly format
+- get_chart_data: Get underlying chart data in text-friendly format, by chart ID or from the chart state behind an Explore permalink (permalink_key)
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
 - get_chart_type_schema: Get the JSON Schema and examples for a chart_type before calling generate_chart/update_chart
 - duplicate_chart: Copy a saved chart with native settings and optional update-style overrides; preview by default, save_chart=True creates a standalone copy (requires write access)
@@ -277,8 +288,8 @@ Chart Management:
 - update_chart: Update existing saved chart configuration (requires write access;
   by default returns an unsaved preview URL — pass generate_preview=False to persist)
 - update_chart_preview: Update cached chart preview without saving (requires write access)
-- delete_chart: Delete a chart by ID/UUID (requires editor rights — owner or Admin; destructive; soft-deletes to trash when the SOFT_DELETE feature flag is on, permanent otherwise)
-- restore_chart: Restore a soft-deleted chart from trash by ID/UUID (requires editor rights — owner or Admin; only applies to charts trashed under the SOFT_DELETE feature flag)
+- delete_chart: Delete a chart by ID/UUID (requires editor rights — owner or Admin; destructive; archives to Recently archived (trash) when SOFT_DELETE is on, permanently deletes when off)
+- restore_chart: Restore a soft-deleted chart from Recently archived (trash) by ID/UUID (requires editor rights — owner or Admin; only applies to charts trashed under the SOFT_DELETE feature flag)
 - list_chart_versions: List a chart's saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
 - restore_chart_version: Restore a chart to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_chart_versions)
 
@@ -303,11 +314,14 @@ Canvases and widgets (requires CANVAS feature flag):
 - get_canvas: Get a canvas' published definition by ID or UUID
 - create_canvas: Create an empty canvas; initial ops go into a draft of it
 - update_canvas: Change a canvas' title, slug or description
+- convert_dashboard_to_canvas: Copy a dashboard into a new canvas, with a report of what was left out
 - create_canvas_draft: Start a private draft of a canvas and get its token and link
 - get_canvas_draft: Read a draft
 - apply_canvas_draft_ops: Change a draft through operations
 - commit_canvas_draft: Publish a draft (only when the user asks to publish)
 - delete_canvas_draft: Discard a draft
+- list_canvas_versions: List a canvas' saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_canvas_version: Restore a canvas to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_canvas_versions)
 - preview_widget: Run a placement's query and check what it would render
 - get_canvas_data: Get bounded data across a canvas' widgets for analytical questions
 - list_widget_types: List the widget types a canvas can place
@@ -336,7 +350,7 @@ Available Prompts:
 
 IMPORTANT - Using Saved Metrics vs Columns:
 When get_dataset_info returns a dataset, it includes both 'columns' and 'metrics'.
-- 'columns' are raw database columns (e.g., order_date, product_name, revenue)
+- 'columns' may include calculated fields. Use those with query_dataset, not as physical SQL columns.
 - 'metrics' are pre-defined saved metrics with SQL expressions
   (e.g., count, total_revenue)
 
@@ -353,13 +367,15 @@ Example: If get_dataset_info returns metrics=[{{"metric_name": "count", ...}}], 
   {{"name": "count", "aggregate": "COUNT"}}  ← WRONG (count is not a column)
 
 IMPORTANT - Request Wrapper:
-For tools whose schema includes a top-level 'request' parameter, wrap all fields under request:
-  list_charts(request={{"filters": [...], "page": 1}})
-  get_chart_info(request={{"identifier": 123}})
-  get_dataset_info(request={{"identifier": 456}})
-  execute_sql(request={{"database_id": 1, "sql": "SELECT 1"}})
-Some tools do not use a request wrapper, so follow each tool's schema
-(for example: get_chart_type_schema(chart_type="xy")).
+Use the tool's inputSchema. Examples of complete JSON arguments:
+  list_charts {{"request": {{"page": 1}}}}
+  get_chart_info {{"request": {{"identifier": 123}}}}
+  get_database_info {{"request": {{"identifier": 1}}}}
+  get_dataset_info {{"request": {{"identifier": 456}}}}
+  query_dataset {{"request": {{"dataset_id": 456, "columns": ["amount"]}}}}
+  execute_sql {{"request": {{"database_id": 1, "sql": "SELECT 1"}}}}
+Only wrap fields if the tool declares request. For example, this tool is flat:
+  get_chart_type_schema {{"chart_type": "table"}}
 
 Recommended Workflows:
 
@@ -381,7 +397,7 @@ To add a chart to an existing dashboard:
 
 To create a chart:
 1. list_datasets(request={{}}) -> find a dataset
-2. get_dataset_info(request={{"identifier": <id>}})
+2. get_dataset_info {{"request": {{"identifier": 456}}}}
    -> examine columns AND metrics
 3. generate_explore_link(request={{
      "dataset_id": <id>,
@@ -391,6 +407,22 @@ To create a chart:
      "dataset_id": <id>,
      "config": {{...}}, "save_chart": true
    }}) -> save permanently
+
+To filter a chart or query on a text column (==, !=, IN, NOT IN):
+1. Look up the values the column really holds before writing the filter. Do NOT
+   guess casing, spelling, abbreviations or labels from the column name or the
+   user's wording ("enterprise" may be stored as "ENTERPRISE" or "Ent").
+   - query_dataset(request={{"dataset_id": <id>, "columns": ["<column>"], "metrics": ["count"], "row_limit": 50}})
+   - query_dataset groups by the column only with a metric (any saved metric)
+   - query_dataset without a metric returns raw rows, so values repeat
+   - or execute_sql with SELECT DISTINCT <column> FROM ... LIMIT 50 (quote identifiers the way this database requires)
+2. Use the returned value exactly as shown in the filter.
+3. A 50-row sample is not exhaustive. If nothing matches, search for the user's
+   term and narrow the lookup before concluding that a value is absent.
+   - with query_dataset, check truncated; narrow with an ILIKE filter and retry
+   - with execute_sql, add a dialect-appropriate text search predicate and retry
+4. Only after a targeted lookup finds no match, explain the search limits and
+   ask which value to use instead of filtering on a guess.
 
 To find your own charts/dashboards/datasets/databases:
 - list_charts(request={{"created_by_me": true}})      — items you created
@@ -449,18 +481,18 @@ To progressively refine a query (compatible dimensions/metrics):
 
 To query a dataset's semantic layer (metrics, dimensions):
 1. list_datasets(request={{}}) -> find a dataset
-2. get_dataset_info(request={{"identifier": <id>}}) -> examine columns AND metrics
-3. query_dataset(request={{
-     "dataset_id": <id>,
+2. get_dataset_info {{"request": {{"identifier": 456}}}} -> examine columns AND metrics
+3. query_dataset {{"request": {{
+     "dataset_id": 456,
      "metrics": ["count", "avg_revenue"],
      "columns": ["category"],
      "time_range": "Last 7 days",
      "row_limit": 100
-   }}) -> returns tabular data using saved metrics and dimensions
+   }}}} -> returns tabular data using saved metrics and dimensions
 
 To explore data with SQL:
 1. list_datasets(request={{}}) -> find a dataset and note its database_id
-2. execute_sql(request={{"database_id": <id>, "sql": "SELECT ..."}})
+2. execute_sql {{"request": {{"database_id": 1, "sql": "SELECT 1"}}}}
 3. save_sql_query(request={{
      "database_id": <id>, "label": "name", "sql": "..."
    }})
@@ -469,7 +501,7 @@ To explore data with SQL:
    }})
 
 To chart from a SQL query (JOIN, CTE, aggregation):
-1. execute_sql(request={{"database_id": <id>, "sql": "..."}})
+1. execute_sql {{"request": {{"database_id": 1, "sql": "SELECT 1"}}}}
    -> verify the query returns expected data
 2. Ask the user if they want to save it as a dataset
 3. create_virtual_dataset(request={{
@@ -542,7 +574,7 @@ Each chart returned by list_charts / get_chart_info includes a
 chart_type_display_name field with a human-readable name when available.
 This field is populated for chart types known to the MCP registry
 (xy, pie, sunburst, table, pivot_table, big_number, mixed_timeseries, handlebars,
-histogram, box_plot, funnel, heatmap_v2, radar, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
+histogram, box_plot, funnel, heatmap_v2, radar, sankey_v2, waterfall, gantt, bullet, bubble_v2, and interactive_pivot).
 Availability gates creation and schema discovery, not display names for
 existing charts.
 For all other viz_types (Gauge, Heatmap, etc.) it will be null —
@@ -769,14 +801,14 @@ def _build_mcp_kwargs(
     instructions: str,
     auth: Any | None,
     lifespan: Callable[..., Any] | None,
-    tools: List[Any] | None,
-    include_tags: Set[str] | None,
-    exclude_tags: Set[str] | None,
+    tools: list[Any] | None,
+    include_tags: set[str] | None,
+    exclude_tags: set[str] | None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build FastMCP constructor arguments."""
-    mcp_kwargs: Dict[str, Any] = {
+    mcp_kwargs: dict[str, Any] = {
         "name": name,
         "instructions": instructions,
     }
@@ -800,7 +832,7 @@ def _build_mcp_kwargs(
     return mcp_kwargs
 
 
-def _apply_config(mcp_instance: FastMCP, config: Dict[str, Any] | None) -> None:
+def _apply_config(mcp_instance: FastMCP, config: dict[str, Any] | None) -> None:
     """Apply additional configuration to FastMCP instance."""
     if config:
         for key, value in config.items():
@@ -810,8 +842,8 @@ def _apply_config(mcp_instance: FastMCP, config: Dict[str, Any] | None) -> None:
 def _log_instance_creation(
     name: str,
     auth: Any | None,
-    include_tags: Set[str] | None,
-    exclude_tags: Set[str] | None,
+    include_tags: set[str] | None,
+    exclude_tags: set[str] | None,
 ) -> None:
     """Log FastMCP instance creation details."""
     logger.info("Created FastMCP instance: %s", name)
@@ -831,10 +863,10 @@ def create_mcp_app(
     branding: str | None = None,
     auth: Any | None = None,
     lifespan: Callable[..., Any] | None = None,
-    tools: List[Any] | None = None,
-    include_tags: Set[str] | None = None,
-    exclude_tags: Set[str] | None = None,
-    config: Dict[str, Any] | None = None,
+    tools: list[Any] | None = None,
+    include_tags: set[str] | None = None,
+    exclude_tags: set[str] | None = None,
+    config: dict[str, Any] | None = None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
 ) -> FastMCP:
@@ -950,13 +982,8 @@ warnings.filterwarnings(
 )
 
 
-# Import all MCP tools to register them with the mcp instance
-# NOTE: Always add new tool imports here when creating new MCP tools.
-# Tools use the @tool decorator from `superset-core` and register automatically
-# on import. Import prompts and resources to register them with the mcp instance
-# NOTE: Always add new prompt/resource imports here when creating new prompts/resources.
-# Prompts use @mcp.prompt decorators and resources use @mcp.resource decorators.
-# They register automatically on import, similar to tools.
+# Import new tools, prompts, and resources here so their decorators register them
+# with the MCP instance.
 import superset.mcp_service.chart.plugins  # noqa: F401, E402  — registers all chart type plugins
 from superset.mcp_service.annotation_layer.tool import (  # noqa: F401, E402
     get_annotation_layer_info,
@@ -967,14 +994,17 @@ from superset.mcp_service.annotation_layer.tool import (  # noqa: F401, E402
 from superset.mcp_service.canvas.tool import (  # noqa: F401, E402
     apply_canvas_draft_ops,
     commit_canvas_draft,
+    convert_dashboard_to_canvas,
     create_canvas,
     create_canvas_draft,
     delete_canvas_draft,
     get_canvas,
     get_canvas_data,
     get_canvas_draft,
+    list_canvas_versions,
     list_canvases,
     preview_widget,
+    restore_canvas_version,
     update_canvas,
 )
 from superset.mcp_service.catalog.tool import (  # noqa: F401, E402
@@ -990,6 +1020,7 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     generate_chart,
     get_chart_data,
     get_chart_info,
+    get_chart_performance,
     get_chart_preview,
     get_chart_sql,
     get_chart_type_schema,
@@ -1179,33 +1210,28 @@ def assert_all_tools_protected(mcp_instance: FastMCP) -> None:
         )
 
 
-def _remove_disabled_tools(disabled_tools: set[str]) -> None:
-    """Remove tools listed in MCP_DISABLED_TOOLS from the global MCP instance.
-
-    Disabled tools are removed before the server starts serving requests so they
-    are never advertised to AI clients during tool discovery.  Users configure
-    this via MCP_DISABLED_TOOLS in superset_config.py.
-    """
-    for tool_name in disabled_tools:
+def _remove_disabled_tools(disabled_tools: dict[str, str]) -> None:
+    """Remove each tool once. Warn only for unknown operator-supplied names."""
+    for tool_name, reason in disabled_tools.items():
         try:
             mcp.local_provider.remove_tool(tool_name)
-            logger.info("Disabled MCP tool: %s (MCP_DISABLED_TOOLS)", tool_name)
+            logger.info("Disabled MCP tool: %s (%s)", tool_name, reason)
         except KeyError:
-            logger.warning(
-                "MCP_DISABLED_TOOLS: tool %r not found — "
-                "check the tool name is correct",
-                tool_name,
-            )
+            if reason == "MCP_DISABLED_TOOLS":
+                logger.warning(
+                    "MCP_DISABLED_TOOLS: tool %r not found — "
+                    "check the tool name is correct",
+                    tool_name,
+                )
 
 
-def _remove_tool_quietly(tool_name: str, reason: str) -> None:
-    """Remove a single tool from the global MCP instance, ignoring missing-tool errors."""
-    try:
-        mcp.local_provider.remove_tool(tool_name)
-        logger.info("Disabled MCP tool: %s (%s)", tool_name, reason)
-    except KeyError:
-        pass
-
+# Restoring a version publishes that definition directly, so it is gated
+# with the other canvas publishing tools.
+CANVAS_PUBLISH_TOOLS = (
+    "commit_canvas_draft",
+    "convert_dashboard_to_canvas",
+    "restore_canvas_version",
+)
 
 # Removed while the CANVAS feature flag is off.
 CANVAS_TOOLS = (
@@ -1216,8 +1242,9 @@ CANVAS_TOOLS = (
     "create_canvas_draft",
     "get_canvas_draft",
     "apply_canvas_draft_ops",
-    "commit_canvas_draft",
+    *CANVAS_PUBLISH_TOOLS,
     "delete_canvas_draft",
+    "list_canvas_versions",
     "preview_widget",
     "get_canvas_data",
     "list_widget_types",
@@ -1227,11 +1254,10 @@ CANVAS_TOOLS = (
 )
 
 
-def _apply_config_guards(flask_app: Any) -> set[str]:
-    """Remove tools whose backing features are administratively disabled.
+def get_disabled_tool_reasons(flask_app: Any) -> dict[str, str]:
+    """Return disabled tool names and reasons without changing the registry.
 
-    Returns the set of tool names that were removed so that callers can exclude
-    them from generated instructions.
+    In-process consumers can exclude these names before applying user permissions.
 
     - Task tools: mirrors TaskRestApi conditional registration which checks
       the GLOBAL_TASK_FRAMEWORK feature flag via feature_flag_manager so that
@@ -1239,27 +1265,27 @@ def _apply_config_guards(flask_app: Any) -> set[str]:
       IS_FEATURE_ENABLED_FUNC, etc.) are respected.
     - Canvas and widget tools: removed while the CANVAS feature flag is off,
       as the canvas and widget APIs answer 404 then.
-    - ``commit_canvas_draft``: removed while ``MCP_CANVAS_AGENT_PUBLISH`` is
-      off, so agents leave publishing to people in the UI.
+    - ``commit_canvas_draft`` and ``convert_dashboard_to_canvas``: removed
+      while ``MCP_CANVAS_AGENT_PUBLISH`` is off, so agents leave publishing to
+      people in the UI; a conversion publishes the canvas it creates.
     """
-    removed: set[str] = set()
-
     from superset.extensions import feature_flag_manager  # noqa: PLC0415
 
+    disabled: dict[str, str] = {}
     if not feature_flag_manager.is_feature_enabled("GLOBAL_TASK_FRAMEWORK"):
         for tool_name in ("list_tasks", "get_task_info"):
-            _remove_tool_quietly(tool_name, "GLOBAL_TASK_FRAMEWORK not enabled")
-            removed.add(tool_name)
+            disabled[tool_name] = "GLOBAL_TASK_FRAMEWORK not enabled"
 
     if not feature_flag_manager.is_feature_enabled("CANVAS"):
         for tool_name in CANVAS_TOOLS:
-            _remove_tool_quietly(tool_name, "CANVAS not enabled")
-            removed.add(tool_name)
+            disabled[tool_name] = "CANVAS not enabled"
     elif not flask_app.config.get("MCP_CANVAS_AGENT_PUBLISH", True):
-        _remove_tool_quietly("commit_canvas_draft", "MCP_CANVAS_AGENT_PUBLISH off")
-        removed.add("commit_canvas_draft")
+        for tool_name in CANVAS_PUBLISH_TOOLS:
+            disabled[tool_name] = "MCP_CANVAS_AGENT_PUBLISH off"
 
-    return removed
+    for tool_name in flask_app.config.get("MCP_DISABLED_TOOLS", set()):
+        disabled[tool_name] = "MCP_DISABLED_TOOLS"
+    return disabled
 
 
 def init_fastmcp_server(
@@ -1267,10 +1293,10 @@ def init_fastmcp_server(
     instructions: str | None = None,
     auth: Any | None = None,
     lifespan: Callable[..., Any] | None = None,
-    tools: List[Any] | None = None,
-    include_tags: Set[str] | None = None,
-    exclude_tags: Set[str] | None = None,
-    config: Dict[str, Any] | None = None,
+    tools: list[Any] | None = None,
+    include_tags: set[str] | None = None,
+    exclude_tags: set[str] | None = None,
+    config: dict[str, Any] | None = None,
     middleware: Sequence[Middleware] | None = None,
     **kwargs: Any,
 ) -> FastMCP:
@@ -1282,7 +1308,8 @@ def init_fastmcp_server(
 
     Args:
         name: Server name (defaults to "{APP_NAME} MCP Server")
-        instructions: Custom instructions (defaults to branded with APP_NAME)
+        instructions: Custom instructions (defaults to MCP_INSTRUCTIONS, then to
+            the built-in text branded with APP_NAME)
         auth, lifespan, tools, include_tags, exclude_tags, config: FastMCP configuration
         middleware: Sequence of middleware to apply to the server
         **kwargs: Additional FastMCP configuration
@@ -1312,15 +1339,13 @@ def init_fastmcp_server(
 
     # Remove disabled tools BEFORE generating instructions so that the
     # instructions never advertise tools that clients cannot actually call.
-    disabled_tools: set[str] = flask_app.config.get("MCP_DISABLED_TOOLS", set())
+    disabled_tools = get_disabled_tool_reasons(flask_app)
     _remove_disabled_tools(disabled_tools)
-    config_guard_removed = _apply_config_guards(flask_app)
 
     if instructions is None:
-        # Merge MCP_DISABLED_TOOLS with config-guard removals so the instructions
-        # never advertise tools that have been suppressed by either mechanism.
-        all_disabled = disabled_tools | config_guard_removed
-        instructions = get_default_instructions(branding, all_disabled)
+        instructions = flask_app.config.get("MCP_INSTRUCTIONS")
+    if instructions is None:
+        instructions = get_default_instructions(branding, set(disabled_tools))
 
     # Configure the global mcp instance with provided settings.
     # Tools are already registered on this instance via @tool decorator imports above.

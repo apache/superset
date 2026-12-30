@@ -30,7 +30,7 @@ def test_timescaledb_epoch_subsecond_templates_match_postgres() -> None:
     1000, which truncates pre-1970 timestamps toward zero.
     """
     assert TimescaleDBEngineSpec.epoch_ms_to_dttm() == (
-        "(timestamp 'epoch' + {col} * interval '1 millisecond')"
+        "(timestamp 'epoch' + ({col}) * interval '1 millisecond')"
     )
     assert TimescaleDBEngineSpec.epoch_us_to_dttm() == (
         "(timestamp 'epoch' + floor(({col}) / 1000000.0) * interval '1 second'"

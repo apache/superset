@@ -50,7 +50,10 @@ export const getSmartDateFormatter = (timeGrain?: string) => {
   // SMART_DATE has no quarter concept, so reuse the core grain formatter
   // (`TimeFormatsForGranularity[QUARTER]` = `%Y Q%q`) instead of collapsing
   // to a month or year.
-  if (timeGrain === TimeGranularity.QUARTER) {
+  if (
+    timeGrain === TimeGranularity.QUARTER ||
+    timeGrain === TimeGranularity.QUARTER_YEAR
+  ) {
     return getTimeFormatterForGranularity(TimeGranularity.QUARTER);
   }
 

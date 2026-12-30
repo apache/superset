@@ -12,14 +12,25 @@ name: Auto-approve Dependabot patch bumps
 # make on its own. Branch protection also still requires 1 approving
 # review; this just means that review can already exist by the time a
 # human looks at the PR, for the (large majority of) ecosystems whose
-# files aren't matched by any CODEOWNERS pattern. One ecosystem - the npm
-# bump under .github/actions - matches the /.github/ CODEOWNERS entry, so
-# those PRs will still need a human owner's approval regardless of this
-# workflow; it posts a review there too, but that alone won't satisfy the
-# code-owner requirement.
+# files aren't matched by any CODEOWNERS pattern. Three ecosystems touch
+# files under the /.github/ CODEOWNERS entry: github-actions (workflow
+# files, directory "/"), npm under .github/actions, and npm under
+# .github/tools/claude-code. Those PRs still need a human owner's approval
+# regardless of this workflow; it posts a review there too, but that alone
+# won't satisfy the code-owner requirement.
 on:
   pull_request:
     types: [opened, synchronize]
+    # Every manifest an ecosystem in .github/dependabot.yml updates. The
+    # job-level `if:` still limits the job to Dependabot.
+    paths:
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "**/yarn.lock"
+      - "pyproject.toml"
+      - "requirements/**"
+      - ".github/workflows/**"
+      - ".github/actions/**"
 
 # Cancel a superseded run if Dependabot pushes to the same PR again before
 # the previous run finished (matches the pattern used elsewhere in
