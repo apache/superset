@@ -21,9 +21,10 @@ from zipfile import ZipFile
 
 import click
 import pytest
-from click.testing import CliRunner
+from click.testing import CliRunner, Result
 from flask import g
 from pytest_mock import MockerFixture
+from sqlalchemy.orm import Session
 
 from superset.cli.importexport import (
     export_dashboards,
@@ -31,6 +32,7 @@ from superset.cli.importexport import (
     import_dashboards,
     legacy_export_dashboards,
 )
+from superset.models.dashboard import Dashboard
 from superset.utils import json
 
 EXPORT_COMMANDS = [
@@ -604,3 +606,38 @@ def test_legacy_export_dashboards_complete_export_is_quiet(
     assert result.exit_code == 0, result.exception
     assert result.stderr == ""
     assert target.exists()
+
+
+@pytest.mark.parametrize(
+    "key", ["native_filter_configuration", "chart_customization_config"]
+)
+def test_strict_legacy_export_refuses_view_target(
+    session: Session, tmp_path: Path, key: str
+) -> None:
+    Dashboard.metadata.create_all(session.get_bind())
+    dashboard: Dashboard = Dashboard(
+        dashboard_title="Sales",
+        json_metadata=json.dumps(
+            {
+                key: [
+                    {
+                        "id": "region",
+                        "targets": [
+                            {"datasourceType": "semantic_view", "datasetId": 7}
+                        ],
+                    }
+                ]
+            }
+        ),
+    )
+    session.add(dashboard)
+    session.flush()
+    target: Path = tmp_path / "dashboards.json"
+    result: Result = CliRunner().invoke(
+        legacy_export_dashboards, ["-f", str(target), "--strict"]
+    )
+
+    assert result.exit_code == 1
+    assert "semantic_view" in result.stderr
+    assert "region" in result.stderr
+    assert not target.exists()

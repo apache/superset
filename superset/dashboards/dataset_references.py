@@ -23,12 +23,105 @@ anything asking which dashboards depend on a dataset has to read them here.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from superset.utils import json
 
 #: ``json_metadata`` keys whose entries carry ``targets[].datasetId``.
 DATASET_TARGETING_KEYS = ("native_filter_configuration", "chart_customization_config")
+
+
+def target_datasource_type(target: dict[str, Any]) -> str:
+    """Older dashboard targets omit the type when datasetId names a table."""
+    source_type: object = target.get("datasourceType")
+    if source_type is None:
+        return "table"
+    return source_type if isinstance(source_type, str) else "unknown"
+
+
+def _controls(metadata: dict[str, Any], key: str) -> list[Any]:
+    # Older display controls need not be a list. Leave those untouched.
+    controls: Any = metadata.get(key)
+    return controls if isinstance(controls, list) else []
+
+
+def _targets(control: Any) -> list[dict[str, Any]]:
+    targets: Any = control.get("targets") if isinstance(control, dict) else None
+    return targets if isinstance(targets, list) else []
+
+
+def unsupported_legacy_targets(
+    metadata: dict[str, Any], warn: Callable[[str], None]
+) -> list[tuple[str, Any]]:
+    """Report targets that cannot travel in a legacy dashboard file."""
+    skipped: list[tuple[str, Any]] = []
+    for key in DATASET_TARGETING_KEYS:
+        for control in _controls(metadata, key):
+            for target in _targets(control):
+                if not isinstance(target, dict):
+                    continue
+                source_type: str = target_datasource_type(target)
+                if source_type != "table":
+                    warn(
+                        f"Skipping {source_type!r} target of {control.get('id')!r}: "
+                        "legacy dashboards only support table targets"
+                    )
+                    skipped.append((source_type, target.get("datasetId")))
+    return skipped
+
+
+def _keep_legacy_target(key: str, target: Any, skipped: list[tuple[str, Any]]) -> bool:
+    if not isinstance(target, dict):
+        return True
+    source_type: str = target_datasource_type(target)
+    if (source_type, target.get("datasetId")) not in skipped:
+        return True
+    if source_type != "table":
+        return False
+    # Missing tables keep their legacy placeholder in native filters.
+    if key == "native_filter_configuration":
+        target.pop("datasetId", None)
+    return True
+
+
+def drop_legacy_targets(
+    metadata: dict[str, Any], skipped: list[tuple[str, Any]]
+) -> None:
+    """Drop unsupported targets without turning a targeted filter global."""
+    removed: list[str] = []
+    for key in DATASET_TARGETING_KEYS:
+        controls: list[Any] = _controls(metadata, key)
+        kept: list[dict[str, Any]] = []
+        for control in controls:
+            targets: list[dict[str, Any]] = _targets(control)
+            retained: list[dict[str, Any]] = [
+                target
+                for target in targets
+                if _keep_legacy_target(key, target, skipped)
+            ]
+            if len(retained) != len(targets):
+                if not retained:
+                    if isinstance(control.get("id"), str):
+                        removed.append(control["id"])
+                    continue
+                control["targets"] = retained
+                control.pop("defaultDataMask", None)
+            kept.append(control)
+        controls[:] = kept
+
+    if removed:
+        _drop_cascade_links(metadata, removed)
+
+
+def _drop_cascade_links(metadata: dict[str, Any], removed: list[str]) -> None:
+    for key in DATASET_TARGETING_KEYS:
+        for control in _controls(metadata, key):
+            parents: Any = (
+                control.get("cascadeParentIds") if isinstance(control, dict) else None
+            )
+            if isinstance(parents, list):
+                control["cascadeParentIds"] = [p for p in parents if p not in removed]
 
 
 def coerce_dataset_id(raw_dataset_id: Any) -> int | None:
@@ -75,7 +168,7 @@ def dashboard_dataset_ids(metadata: dict[str, Any]) -> set[int]:
             for target in targets:
                 if (
                     isinstance(target, dict)
-                    and target.get("datasourceType") in (None, "table")
+                    and target_datasource_type(target) == "table"
                     and (dataset_id := coerce_dataset_id(target.get("datasetId")))
                     is not None
                 ):

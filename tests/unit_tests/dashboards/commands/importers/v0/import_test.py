@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from superset import db
 from superset.commands.dashboard.importers import v0
 from superset.models.dashboard import Dashboard
+from superset.semantic_layers.import_export import export_dashboard_references
 from superset.time_range_limits.adjustments import TimeRangeAdjustmentsRequiredError
 from superset.utils import json
 from tests.fixtures.time_range_policy import days_policy
@@ -450,3 +451,60 @@ def test_legacy_import_accepts_null_filter_targets(session: Session) -> None:
     assert dashboard.dashboard_title == "Null targets"
     (native_filter,) = dashboard.params_dict["native_filter_configuration"]
     assert native_filter["targets"] is None
+
+
+@pytest.mark.parametrize("mapping", [{7: 23}, {}])
+def test_legacy_import_distinguishes_filter_sources(
+    session: Session, mapping: dict[int, int], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Older exports can carry a view id alongside a table with the same id."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dashboard: Dashboard = Dashboard(
+        id=1234,
+        dashboard_title="Sales",
+        position_json="{}",
+        json_metadata=json.dumps(
+            {
+                "native_filter_configuration": [
+                    {
+                        "id": "location",
+                        "cascadeParentIds": ["date"],
+                        "defaultDataMask": {"filterState": {"value": "West"}},
+                        "targets": [
+                            {"datasetId": 7, "datasourceType": "semantic_view"},
+                            {"datasetId": 7, "datasourceType": "table"},
+                        ],
+                    },
+                    {
+                        "id": "date",
+                        "filterType": "filter_time",
+                        "targets": [{"datasourceType": "semantic_view"}],
+                    },
+                    {"id": "global", "filterType": "filter_time", "targets": []},
+                ],
+                "chart_customization_config": [
+                    {
+                        "id": "display",
+                        "targets": [
+                            {"datasetId": 7, "datasourceType": "semantic_view"}
+                        ],
+                    }
+                ],
+            }
+        ),
+    )
+    v0.import_dashboard(dashboard, dataset_id_mapping=mapping)
+    imported: Dashboard = db.session.query(Dashboard).one()
+    # The next ZIP export must not encounter a view with a missing id.
+    export_dashboard_references(imported.params_dict)
+    assert imported.params_dict["native_filter_configuration"] == [
+        {
+            "id": "location",
+            "cascadeParentIds": [],
+            "targets": [{"datasetId": mapping.get(7, 7), "datasourceType": "table"}],
+        },
+        {"id": "global", "filterType": "filter_time", "targets": []},
+    ]
+    assert imported.params_dict["chart_customization_config"] == []
+    assert "location" in caplog.text
+    assert "semantic_view" in caplog.text

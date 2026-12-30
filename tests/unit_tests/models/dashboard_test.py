@@ -1361,3 +1361,45 @@ def test_export_dashboards_skips_filter_target_without_dataset(
     # only the exported copy changes
     assert dashboard.json_metadata == stored
     assert not session.is_modified(dashboard)
+
+
+@pytest.mark.parametrize("include_table", [False, True])
+def test_legacy_export_distinguishes_filter_sources(
+    session: Session, include_table: bool
+) -> None:
+    """A view and an unrelated table both have id 7."""
+    Dashboard.metadata.create_all(session.get_bind())
+    dataset: SqlaTable = SqlaTable(
+        id=7,
+        table_name="orders",
+        database=Database(database_name="sales", sqlalchemy_uri="sqlite://"),
+    )
+    targets: list[dict[str, Any]] = [
+        {"datasetId": 7, "datasourceType": "semantic_view", "column": {"name": "city"}}
+    ]
+    if include_table:
+        targets.append({"datasetId": 7, "column": {"name": "region"}})
+    stored: str = json.dumps(
+        {"native_filter_configuration": [{"id": "location", "targets": targets}]}
+    )
+    dashboard: Dashboard = Dashboard(dashboard_title="Sales", json_metadata=stored)
+    session.add_all([dataset, dashboard])
+    session.flush()
+    skipped: list[str] = []
+
+    exported: dict[str, Any] = json.loads(
+        Dashboard.export_dashboards({dashboard.id}, skipped)
+    )
+
+    assert len(exported["datasources"]) == int(include_table)
+    assert len(skipped) == 1
+    assert "location" in skipped[0]
+    assert "semantic_view" in skipped[0]
+    metadata: dict[str, Any] = json.loads(
+        exported["dashboards"][0]["__Dashboard__"]["json_metadata"]
+    )
+    assert metadata["native_filter_configuration"] == (
+        [{"id": "location", "targets": targets[1:]}] if include_table else []
+    )
+    assert dashboard.json_metadata == stored
+    assert not session.is_modified(dashboard)

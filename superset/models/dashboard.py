@@ -51,6 +51,11 @@ from superset.connectors.sqla.models import (
 )
 from superset.daos.datasource import Datasource, DatasourceDAO
 from superset.daos.exceptions import DatasourceNotFound, DatasourceValueIsIncorrect
+from superset.dashboards.dataset_references import (
+    drop_legacy_targets,
+    target_datasource_type,
+    unsupported_legacy_targets,
+)
 from superset.dashboards.filter_scope import CHART_KEY_RE
 from superset.explorables.capabilities import (
     declared_capabilities,
@@ -464,7 +469,9 @@ def _drop_charts_from_metadata(metadata: dict[str, Any], chart_ids: set[str]) ->
 
 
 def _drop_skipped_references(
-    copied_dashboard: Dashboard, chart_ids: set[int], dataset_ids: list[Any]
+    copied_dashboard: Dashboard,
+    chart_ids: set[int],
+    skipped_targets: list[tuple[str, Any]],
 ) -> None:
     """
     Remove what an export copy says about the charts and the native filter
@@ -483,10 +490,8 @@ def _drop_skipped_references(
     metadata = json.loads(copied_dashboard.json_metadata or "{}")
     if str_chart_ids:
         _drop_charts_from_metadata(metadata, str_chart_ids)
-    for native_filter in metadata.get("native_filter_configuration") or []:
-        for target in native_filter.get("targets") or []:
-            if "datasetId" in target and target["datasetId"] in dataset_ids:
-                del target["datasetId"]
+    if skipped_targets:
+        drop_legacy_targets(metadata, skipped_targets)
     copied_dashboard.json_metadata = json.dumps(metadata)
 
 
@@ -1195,22 +1200,25 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
     @staticmethod
     def _native_filter_datasource_ids(
         dashboard: Dashboard, skip: Callable[[str], None]
-    ) -> tuple[set[tuple[int, str]], list[Any]]:
+    ) -> tuple[set[tuple[int, str]], list[tuple[str, Any]]]:
         """
-        The datasets the dashboard's native filters target, and the target
-        dataset ids that were skipped (and reported to ``skip``) because no
-        dataset can be loaded for them.
+        Return exportable datasets and skipped (type, id) pairs.
+
+        Keep the raw target id for matching against the copied dashboard metadata.
         """
         datasource_ids: set[tuple[int, str]] = set()
-        skipped_ids: list[Any] = []
         json_metadata = json.loads(dashboard.json_metadata or "{}")
+        skipped_targets: list[tuple[str, Any]] = unsupported_legacy_targets(
+            json_metadata, lambda message: skip(f"{message} (dashboard {dashboard.id})")
+        )
         native_filter_configuration: list[dict[str, Any]] = (
             json_metadata.get("native_filter_configuration") or []
         )
         for native_filter in native_filter_configuration:
             for target in native_filter.get("targets") or []:
                 id_ = target.get("datasetId")
-                if id_ is None:
+                source_type: str = target_datasource_type(target)
+                if id_ is None or source_type != utils.DatasourceType.TABLE:
                     continue
                 try:
                     datasource = DatasourceDAO.get_datasource(
@@ -1222,10 +1230,10 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                         f"{native_filter.get('id')} in the export of dashboard "
                         f"{dashboard.id}: there is no such dataset"
                     )
-                    skipped_ids.append(id_)
+                    skipped_targets.append((source_type, id_))
                     continue
                 datasource_ids.add((datasource.id, datasource.type))
-        return datasource_ids, skipped_ids
+        return datasource_ids, skipped_targets
 
     @classmethod
     def export_dashboards(  # pylint: disable=too-many-locals
@@ -1287,13 +1295,13 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
                 slices = copied_dashboard.__dict__.setdefault("slices", [])
                 slices.append(copied_slc)
 
-            filter_datasource_ids, skipped_dataset_ids = (
-                cls._native_filter_datasource_ids(dashboard, skip)
+            filter_datasource_ids, skipped_targets = cls._native_filter_datasource_ids(
+                dashboard, skip
             )
             datasource_ids |= filter_datasource_ids
-            if skipped_chart_ids or skipped_dataset_ids:
+            if skipped_chart_ids or skipped_targets:
                 _drop_skipped_references(
-                    copied_dashboard, skipped_chart_ids, skipped_dataset_ids
+                    copied_dashboard, skipped_chart_ids, skipped_targets
                 )
 
             copied_dashboard.alter_params(remote_id=dashboard_id)
