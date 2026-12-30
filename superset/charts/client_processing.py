@@ -342,10 +342,10 @@ def _apply_rollup_totals(  # pylint: disable=too-many-arguments,too-many-locals
                 continue
             try:
                 df.iloc[row_position, column_position] = value
-            except TypeError:
-                # The leaf-derived totals are numbers, but this one is text, a date
-                # or the placeholder of an empty total. pandas 3 no longer widens
-                # the column for it.
+            except (TypeError, ValueError):
+                # The leaf-derived totals are numbers, but this one is text, a date,
+                # the placeholder of an empty total or an integer too large for the
+                # column. pandas 3 no longer widens the column for it.
                 as_objects = df.iloc[:, column_position].astype(object)
                 df.isetitem(column_position, as_objects)
                 df.iloc[row_position, column_position] = value

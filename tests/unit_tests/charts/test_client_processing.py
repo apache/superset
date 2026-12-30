@@ -3008,6 +3008,7 @@ def test_pivot_table_v2_keeps_a_null_rollup_blank(totals: bool):
         pytest.param([None, 20, None, None, 21, None], id="empty"),
         pytest.param(["a", "b", "c", "d", "e", "f"], id="text"),
         pytest.param([None, *pd.date_range("2024-01-01", periods=5)], id="date"),
+        pytest.param([1, 2, 2**70, 2**70 + 1, 2**70 + 2, 2**70 + 3], id="big"),
     ],
 )
 def test_pivot_table_v2_takes_every_kind_of_database_total(
