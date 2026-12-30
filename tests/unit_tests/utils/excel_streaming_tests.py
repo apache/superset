@@ -204,6 +204,23 @@ def test_sanitize_cell_out_of_range_decimal_keeps_exact_digits() -> None:
         (Decimal("1E+32767"), "1E+32767"),
         (Decimal("-1" + "0" * 32767), "-1E+32767"),
         (Decimal("-1E+32767"), "-1E+32767"),
+        # Trailing zeros that alone push fixed-point past the limit fold
+        # away: 32,767 ones with a ".0" suffix fit as the 32,767 digits,
+        # in compact fixed-point, instead of blanking on the scientific
+        # form's exponent. This writer adds no formula-quoting
+        # apostrophe to negative text, so a negative value at exactly
+        # 32,767 characters fits here even though the chart export,
+        # which quotes it, must blank it; one more digit still blanks.
+        (Decimal("1" * 32767 + ".0"), "1" * 32767),
+        (Decimal("-" + "1" * 32766), "-" + "1" * 32766),
+        (Decimal("-" + "1" * 32766 + ".0"), "-" + "1" * 32766),
+        (Decimal("-" + "1" * 32767), ""),
+        # Scientific form at exactly 32,767 characters fits here; the
+        # chart export blanks it because its apostrophe takes it over.
+        (
+            Decimal((1, (1,) * 32762, -32767)),
+            format(Decimal((1, (1,) * 32762, -32767)), "E"),
+        ),
         # Below the minimum normal float (2.2250738585072014E-308) a
         # numeric cell is subnormal: 1E-308 passes a 15-digit comparison
         # yet the worksheet stored 9.999999999999999E-309, so these keep
@@ -249,6 +266,9 @@ def test_writer_decimal_cell_limit_and_subnormal(tmp_path: Path) -> None:
     # Both constructions of 10**32767 land in the workbook as the same
     # exact text (not a 32,767-char truncation), and the subnormal
     # 1E-308 keeps its exact digits instead of the float's binary value.
+    # At the limit itself, 32,767 ones with a ".0" suffix fit in compact
+    # fixed-point, and a negative value of exactly 32,767 characters
+    # fits because this writer adds no quoting apostrophe to it.
     path = str(tmp_path / "out.xlsx")
     writer = StreamingXlsxWriter(path)
     writer.add_sheet(
@@ -258,6 +278,8 @@ def test_writer_decimal_cell_limit_and_subnormal(tmp_path: Path) -> None:
             [Decimal("1" + "0" * 32767)],
             [Decimal("1E+32767")],
             [Decimal("1E-308")],
+            [Decimal("1" * 32767 + ".0")],
+            [Decimal("-" + "1" * 32766)],
         ],
     )
     writer.close()
@@ -268,6 +290,8 @@ def test_writer_decimal_cell_limit_and_subnormal(tmp_path: Path) -> None:
         ["1E+32767"],
         ["1E+32767"],
         ["0." + "0" * 307 + "1"],
+        ["1" * 32767],
+        ["-" + "1" * 32766],
     ]
 
 

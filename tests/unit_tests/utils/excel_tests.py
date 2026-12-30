@@ -648,6 +648,10 @@ def test_apply_column_types_decimal_overflow_and_cell_limit_edges() -> None:
     rather than losing its last digit to the writer; one digit shorter
     fits. A value with adjusted exponent -6 whose fixed-point form is
     too long still fits in scientific form and must not be blanked.
+    Trailing zeros that alone push fixed-point past the limit fold away
+    instead: 32,767 ones with a ``.0`` suffix export as the 32,767
+    digits, while the negative form at the same digit count still
+    leaves no room for the apostrophe and exports blank.
     """
     small_exponent = Decimal((0, (1,) * 32762, -32767))
     df = pd.DataFrame(
@@ -658,6 +662,13 @@ def test_apply_column_types_decimal_overflow_and_cell_limit_edges() -> None:
                     Decimal("-" + "1" * 32766),
                     Decimal("-" + "1" * 32765),
                     small_exponent,
+                    Decimal("1" * 32767 + ".0"),
+                    Decimal("-" + "1" * 32766 + ".0"),
+                    # Scientific form at exactly 32,767 characters: the
+                    # apostrophe takes it over, so this blanks here while
+                    # the dashboard writer keeps it.
+                    Decimal((1, (1,) * 32762, -32767)),
+                    Decimal("-" + "1" * 32765 + ".0"),
                 ],
                 dtype=object,
             )
@@ -672,6 +683,10 @@ def test_apply_column_types_decimal_overflow_and_cell_limit_edges() -> None:
         None,
         "'-" + "1" * 32765,
         format(small_exponent, "E"),
+        "1" * 32767,
+        None,
+        None,
+        "'-" + "1" * 32765,
     ]
 
 
