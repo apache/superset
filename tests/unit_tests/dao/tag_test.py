@@ -49,7 +49,7 @@ def favorite_tag_setup(
     from superset import security_manager
     from superset.tags.models import Tag, TagType
 
-    Tag.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    Tag.metadata.create_all(session.get_bind())
     user = security_manager.user_model(
         first_name="a", last_name="b", username="fav_user", email="fav@example.com"
     )
