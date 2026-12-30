@@ -177,7 +177,7 @@ def test_notice_email_names_the_window_and_the_link(kept_role: str | None) -> No
     assert subject
     assert "180 days" in body
     assert "14 days" in body
-    assert "https://superset.example.com/" in body
+    assert '<a href="https://superset.example.com/">Superset</a>' in body
     assert ("deactivated" in body) is (kept_role is None)
 
 
