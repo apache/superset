@@ -144,6 +144,29 @@ def validate_query_context_chart_type(query_context: QueryContext) -> None:
         viz_type = query_context.slice_.viz_type
         form_data = saved_chart_form_data(query_context.slice_)
     validate_semantic_chart_type(datasource_type, viz_type, form_data=form_data)
+    if viz_type == "mixed_timeseries" and any(
+        query.extras.get("dimension_grains") for query in query_context.queries
+    ):
+        _validate_shared_axis(query_context, form_data.get("x_axis"))
+
+
+def _validate_shared_axis(query_context: QueryContext, axis: object) -> None:
+    """Compare bound grains: narrowing can change an omitted axis default."""
+    from superset.semantic_layers.mapper import validate_mapped_grains
+
+    name: object = axis.get("sqlExpression") if isinstance(axis, dict) else axis
+    if not isinstance(name, str) or len(query_context.queries) != 2:
+        return
+    grains: set[str | None] = {
+        member.grain.representation if member.grain else None
+        for query in query_context.queries
+        for member in validate_mapped_grains(query)[0].dimensions
+        if member.name == name
+    }
+    if len(grains) > 1:
+        raise QueryObjectValidationError(
+            "Mixed charts require one grain for the shared axis."
+        )
 
 
 def pin_saved_chart_type(

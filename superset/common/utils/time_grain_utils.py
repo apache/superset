@@ -44,6 +44,10 @@ def normalize_saved_axes(payload: dict[str, Any], viz_type: object) -> None:
     form: Any = payload.get("form_data") or {}
     queries: Any = payload.get("queries")
     if isinstance(form, dict) and isinstance(queries, list):
+        # A subsequent dashboard merge has only the replayed context, not
+        # the saved chart that identifies the Box Plot axis exception.
+        if viz_type == "box_plot":
+            form = payload["form_data"] = {**form, "viz_type": viz_type}
         query: Any
         for query in queries:
             if isinstance(query, dict):

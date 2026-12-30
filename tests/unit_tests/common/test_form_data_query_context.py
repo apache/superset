@@ -60,7 +60,10 @@ def test_saved_snowflake_iso_grain_slots_are_unchanged(viz: str) -> None:
             assert query["columns"][0]["timeGrain"] == "P1M"
 
 
-def test_table_export_ignores_semantic_overrides_for_resolved_sql_source() -> None:
+@pytest.mark.parametrize("saved", [None, "7__semantic_view"])
+def test_table_export_ignores_semantic_overrides_for_resolved_sql_source(
+    saved: str | None,
+) -> None:
     """Dashboard masks can outlive their original target."""
     form: dict[str, Any] = {
         "viz_type": "table",
@@ -68,8 +71,18 @@ def test_table_export_ignores_semantic_overrides_for_resolved_sql_source() -> No
         "metrics": ["sales"],
         "extra_form_data": {"dimension_grains": {"day": "calendar:sunday"}},
     }
+    if saved:
+        form["datasource"] = saved
     context: dict[str, Any] = build_query_context_from_form_data(form, DATASOURCE)
     assert "dimension_grains" not in context["queries"][0].get("extras", {})
+    form["datasource"] = "7__table"
+    semantic: dict[str, Any] = build_query_context_from_form_data(
+        form, {"id": 7, "type": "semantic_view"}
+    )
+    assert semantic["queries"][0]["extras"]["dimension_grains"] == {
+        "day": "calendar:sunday"
+    }
+    assert form["datasource"] == "7__table"
 
 
 def test_mixed_grains_share_one_axis_and_validate_the_union() -> None:
@@ -1605,7 +1618,7 @@ def test_box_plot_marks_grained_time_column_only_on_semantic_views(
     }
 
     ctx: dict[str, Any] = build_query_context_from_form_data(
-        form_data, DATASOURCE, viz_type="box_plot"
+        form_data, {"id": 7, "type": datasource.split("__")[1]}, viz_type="box_plot"
     )
 
     assert ctx["queries"][0]["columns"] == [

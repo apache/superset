@@ -1154,7 +1154,9 @@ def test_saved_semantic_axis_wins_over_dashboard_grain(
     elif path == "dashboard":
         apply_dashboard_filter_context(context, {"time_grain_sqla": "P1M"})
     elif path == "saved":
+        form.pop("viz_type")
         pin_saved_chart_type(context, "semantic_view", viz_type)
+        apply_dashboard_filter_context(context, {"time_grain_sqla": "P1M"})
     else:
         chart: Slice = Slice(
             viz_type=viz_type,
@@ -1167,8 +1169,11 @@ def test_saved_semantic_axis_wins_over_dashboard_grain(
             chart.get_query_context()
             query = factory.create.call_args.kwargs["queries"][0]
         else:
+            form.pop("viz_type")
+            chart.query_context = json.dumps(context)
             exported: dict[str, Any] | None = resolve_query_context(chart)
             assert exported
+            apply_dashboard_filter_context(exported, {"time_grain_sqla": "P1M"})
             query = exported["queries"][0]
     assert query["columns"][0]["timeGrain"] == "P1D"
     assert query["extras"] == {"time_grain_sqla": "P1D"}

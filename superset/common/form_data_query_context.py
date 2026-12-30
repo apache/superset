@@ -2077,13 +2077,9 @@ def build_query_context_from_form_data(
         # it into WHERE. Validate before the export-compatible where-only pass.
         adhoc_filters_to_query_filters(form_data.get("adhoc_filters", []))
 
-    # Export can supply the resolved source separately from the saved controls.
+    # Export resolves the source separately; saved controls can predate a switch.
     controls: dict[str, Any] = form_data
-    if (
-        datasource.get("type")
-        and "id" in datasource
-        and not form_data.get("datasource")
-    ):
+    if datasource.get("type") and "id" in datasource:
         controls = {
             **form_data,
             "datasource": f"{datasource['id']}__{datasource['type']}",

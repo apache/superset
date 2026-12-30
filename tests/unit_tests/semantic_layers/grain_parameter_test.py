@@ -119,6 +119,62 @@ def datasource(view: GrainView) -> MagicMock:
     return source
 
 
+def test_shared_mixed_axis_uses_the_same_effective_grain() -> None:
+    """A B-only calendar can narrow an otherwise implicit shared axis."""
+    from superset.semantic_layers.chart_types import validate_query_context_chart_type
+
+    day: Dimension = replace(time_dimension(), omitted_grain=Grains.MONTH)
+    fiscal: Grain = Grain.calendar("fiscal", definition="april")
+    shipped: Dimension = Dimension(
+        "shipping", "shipped", pa.date32(), grains=frozenset({fiscal})
+    )
+
+    class MixedView(GrainView):
+        """Shipping supports only daily order dates."""
+
+        def get_compatible_dimensions(
+            self,
+            selected_metrics: set[Metric],
+            selected_dimensions: set[DimensionSelection],
+        ) -> set[Dimension]:
+            """Narrow the omitted grouping grain with the selected fields."""
+            if any(item.name == "shipped" for item in selected_dimensions):
+                return {
+                    shipped,
+                    replace(
+                        day, grains=frozenset({Grains.DAY}), omitted_grain=Grains.DAY
+                    ),
+                }
+            return self.catalog
+
+    view: MixedView = MixedView(day)
+    view.catalog.add(shipped)
+    context: MagicMock = MagicMock()
+    context.datasource = datasource(view)
+    context.datasource.type = "semantic_view"
+    context.form_data = {"viz_type": "mixed_timeseries", "x_axis": "event_time"}
+    a: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=context.datasource, columns=["event_time"], metrics=[], extras={}
+    )
+    b: ValidatedQueryObject = ValidatedQueryObject(
+        datasource=context.datasource,
+        columns=["event_time", "shipped"],
+        metrics=[],
+        extras={"dimension_grains": {"shipped": fiscal.representation}},
+    )
+    context.queries = [a, b]
+    assert map_query_object(a)[0].dimensions[0].grain == Grains.MONTH
+    assert map_query_object(b)[0].dimensions[0].grain == Grains.DAY
+    with pytest.raises(QueryObjectValidationError, match="shared axis"):
+        validate_query_context_chart_type(context)
+    context.queries = [b]
+    validate_query_context_chart_type(context)
+    context.queries = [a, b]
+    context.form_data["x_axis"] = {"sqlExpression": "event_time"}
+    a.extras["dimension_grains"] = {"event_time": "P1D"}
+    validate_query_context_chart_type(context)
+
+
 def test_calendar_catalog_and_narrowing() -> None:
     """Display names and ordering are independent of ISO-only projections."""
     from unittest.mock import patch
