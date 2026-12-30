@@ -48,7 +48,6 @@ from sqlalchemy.pool import QueuePool
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import TimestampExpression
-from superset.exceptions import SupersetException
 from superset.sql.parse import Table
 from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import (
@@ -885,25 +884,41 @@ def _rename_not_possible(conn: Connection, *renames: tuple[Table, Table]) -> Non
     raise OperationalError("RENAME TABLE", None, Exception(1142, "command denied"))
 
 
-@pytest.fixture
-def sales_engine(tmp_path: Path) -> Engine:
-    """An engine with a ``sales`` table that has the rows 1 and 2."""
-    engine = create_engine(f"sqlite:///{tmp_path}/sales.db")
+def _create_sales_engine(tmp_path: Path, **kwargs: Any) -> Engine:
+    engine = create_engine(f"sqlite:///{tmp_path}/sales.db", **kwargs)
 
     @event.listens_for(engine, "connect")
-    def _add_get_lock(  # pylint: disable=unused-argument
+    def _add_information_schema(  # pylint: disable=unused-argument
         dbapi_connection: Any, connection_record: Any
     ) -> None:
-        dbapi_connection.create_function("get_lock", 2, lambda name, timeout: 1)
+        dbapi_connection.execute(
+            f"ATTACH DATABASE '{tmp_path}/information_schema.db' AS information_schema"
+        )
 
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE information_schema.key_column_usage (table_schema, "
+            "table_name, referenced_table_schema, referenced_table_name)"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE information_schema.tables "
+            "(table_schema, table_name, table_type)"
+        )
     pd.DataFrame({"a": [1, 2]}).to_sql("sales", engine, index=False)
     return engine
 
 
-def _replace_sales(
+@pytest.fixture
+def sales_engine(tmp_path: Path) -> Engine:
+    """An engine with a ``sales`` table that has the rows 1 and 2."""
+    return _create_sales_engine(tmp_path)
+
+
+def _upload_sales(
     engine: Engine,
     df: pd.DataFrame,
     rename_tables: Callable[..., None] = _sqlite_rename_tables,
+    if_exists: str = "replace",
 ) -> None:
     from superset.db_engine_specs.mysql import MySQLEngineSpec
 
@@ -918,7 +933,7 @@ def _replace_sales(
             database=Mock(),
             table=Table("sales"),
             df=df,
-            to_sql_kwargs={"if_exists": "replace", "index": False},
+            to_sql_kwargs={"if_exists": if_exists, "index": False},
         )
 
 
@@ -944,7 +959,7 @@ def _fail_on(engine: Engine, prefix: str, code: int) -> None:
 
 def test_df_to_sql_replace(sales_engine: Engine) -> None:
     """Replacing a table leaves only the new data, and no temporary tables."""
-    _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+    _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
 
     assert _tables(sales_engine) == {"sales": [(3,)]}
 
@@ -954,40 +969,112 @@ def test_df_to_sql_replace_keeps_table_when_load_fails(sales_engine: Engine) -> 
     _fail_on(sales_engine, "INSERT INTO", 1406)
 
     with pytest.raises(pd.errors.DatabaseError):
-        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
 
     assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
 
 
-def test_df_to_sql_replace_swaps_back_when_old_table_cannot_be_dropped(
+@pytest.mark.parametrize(
+    "if_exists,expected", [("append", [(3,), (4,)]), ("replace", [(4,)])]
+)
+def test_df_to_sql_replace_keeps_data_of_other_upload(
     sales_engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+    if_exists: str,
+    expected: list[tuple[int]],
 ) -> None:
-    """A table that a foreign key points at can be renamed, but not dropped."""
-    _fail_on(sales_engine, "DROP TABLE _superset_old_", 3730)
+    """
+    Another upload can write to the new table before the old one is dropped. If that
+    drop then fails, the data of the other upload must stay.
+    """
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
 
-    with pytest.raises(OperationalError):
-        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+    drop_table = MySQLEngineSpec._drop_table
+    old_tables: list[str] = []
 
-    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+    def _drop(conn: Connection, table: Table) -> None:
+        if table.table.startswith("_superset_old_") and not old_tables:
+            old_tables.append(table.table)
+            _upload_sales(sales_engine, pd.DataFrame({"b": [4]}), if_exists=if_exists)
+            raise OperationalError("DROP TABLE", None, Exception(1205, "timeout"))
+        drop_table(conn, table)
+
+    with patch.object(MySQLEngineSpec, "_drop_table", side_effect=_drop):
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    [old_table] = old_tables
+    assert _tables(sales_engine) == {"sales": expected, old_table: [(1,), (2,)]}
+    assert f"Replacing table sales left {old_table} behind" in caplog.text
 
 
-def test_df_to_sql_replace_logs_old_table_when_it_cannot_be_restored(
-    sales_engine: Engine, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The original error is raised, and the log says where the old rows are."""
-    _fail_on(sales_engine, "DROP TABLE _superset_old_", 3730)
-    renames = iter([_sqlite_rename_tables, _rename_not_possible])
-
-    with pytest.raises(OperationalError, match="3730"):
-        _replace_sales(
-            sales_engine,
-            pd.DataFrame({"b": [3]}),
-            lambda *args: next(renames)(*args),
+def _add_foreign_key(engine: Engine, referencing_table: str) -> None:
+    """Make a foreign key point at ``sales``."""
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO information_schema.key_column_usage "
+            "VALUES ('main', ?, 'main', 'sales')",
+            (referencing_table,),
         )
 
-    [old_table] = [name for name in _tables(sales_engine) if "_old_" in name]
-    assert _tables(sales_engine) == {"sales": [(3,)], old_table: [(1,), (2,)]}
-    assert f"Unable to restore table sales from {old_table}" in caplog.text
+
+def test_df_to_sql_replace_keeps_table_with_foreign_key(sales_engine: Engine) -> None:
+    """A table that a foreign key points at can be renamed, but not dropped."""
+    _add_foreign_key(sales_engine, "orders")
+    _fail_on(sales_engine, "DROP TABLE sales", 3730)
+    rename_tables = Mock()
+
+    with pytest.raises(OperationalError, match="3730"):
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}), rename_tables)
+
+    rename_tables.assert_not_called()
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_table_with_foreign_key_to_itself(
+    sales_engine: Engine,
+) -> None:
+    """That foreign key is dropped together with the table."""
+    _add_foreign_key(sales_engine, "sales")
+    rename_tables = Mock(side_effect=_sqlite_rename_tables)
+
+    _upload_sales(sales_engine, pd.DataFrame({"b": [3]}), rename_tables)
+
+    rename_tables.assert_called_once()
+    assert _tables(sales_engine) == {"sales": [(3,)]}
+
+
+def test_df_to_sql_replace_in_place_only_after_the_file_was_loaded(
+    sales_engine: Engine,
+) -> None:
+    """
+    With ``foreign_key_checks`` off, the ``DROP TABLE`` works in spite of the foreign
+    key. The file must be known to load before that.
+    """
+    _add_foreign_key(sales_engine, "orders")
+    _fail_on(sales_engine, "INSERT INTO", 1406)
+
+    with pytest.raises(pd.errors.DatabaseError):
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_keeps_view(sales_engine: Engine) -> None:
+    """A view can be renamed, but not dropped like a table."""
+    with sales_engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE sales RENAME TO facts")
+        conn.exec_driver_sql("CREATE VIEW sales AS SELECT * FROM facts")
+        conn.exec_driver_sql(
+            "INSERT INTO information_schema.tables VALUES ('main', 'sales', 'VIEW')"
+        )
+    rename_tables = Mock()
+
+    with pytest.raises(Exception, match="sales"):
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}), rename_tables)
+
+    rename_tables.assert_not_called()
+    assert inspect(sales_engine).get_view_names() == ["sales"]
+    assert _tables(sales_engine) == {"facts": [(1,), (2,)]}
 
 
 def test_df_to_sql_replace_when_tables_cannot_be_renamed(sales_engine: Engine) -> None:
@@ -995,7 +1082,7 @@ def test_df_to_sql_replace_when_tables_cannot_be_renamed(sales_engine: Engine) -
     ``RENAME TABLE`` needs the ``ALTER`` permission, which a replace did not need
     before, and some MySQL-compatible servers don't have the statement.
     """
-    _replace_sales(sales_engine, pd.DataFrame({"b": [3]}), _rename_not_possible)
+    _upload_sales(sales_engine, pd.DataFrame({"b": [3]}), _rename_not_possible)
 
     assert _tables(sales_engine) == {"sales": [(3,)]}
 
@@ -1006,7 +1093,7 @@ def test_df_to_sql_replace_without_permission_to_drop_new_table(
     """A user can have permissions on the existing table only."""
     _fail_on(sales_engine, "DROP TABLE IF EXISTS _superset_new_", 1142)
 
-    _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+    _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
 
     assert _tables(sales_engine) == {"sales": [(3,)]}
 
@@ -1020,7 +1107,7 @@ def test_df_to_sql_replace_keeps_table_when_rename_times_out(
         raise OperationalError("RENAME TABLE", None, Exception(1205, "timeout"))
 
     with pytest.raises(OperationalError, match="1205"):
-        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}), _lock_timeout)
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}), _lock_timeout)
 
     assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
 
@@ -1032,71 +1119,19 @@ def test_df_to_sql_replace_keeps_table_when_permission_check_times_out(
     _fail_on(sales_engine, "DROP TABLE IF EXISTS _superset_new_", 1205)
 
     with pytest.raises(OperationalError, match="1205"):
-        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
-
-    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
-
-
-def test_df_to_sql_replace_when_locks_are_not_allowed(sales_engine: Engine) -> None:
-    """
-    Percona XtraDB Cluster doesn't allow ``GET_LOCK`` by default. The tables are
-    still swapped, and the existing one is not dropped before that.
-    """
-    _fail_on(sales_engine, "SELECT get_lock", 1105)
-    _fail_on(sales_engine, "DROP TABLE sales", 1)
-
-    _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
-
-    assert _tables(sales_engine) == {"sales": [(3,)]}
-
-
-def test_df_to_sql_replace_keeps_table_when_lock_fails(sales_engine: Engine) -> None:
-    _fail_on(sales_engine, "SELECT get_lock", 2013)
-
-    with pytest.raises(OperationalError, match="2013"):
-        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
-
-    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
-
-
-def test_df_to_sql_replace_when_another_upload_has_the_lock(
-    sales_engine: Engine,
-) -> None:
-    @event.listens_for(sales_engine, "connect")
-    def _lock_is_taken(  # pylint: disable=unused-argument
-        dbapi_connection: Any, connection_record: Any
-    ) -> None:
-        dbapi_connection.create_function("get_lock", 2, lambda name, timeout: 0)
-
-    sales_engine.dispose()
-    with pytest.raises(SupersetException, match="Another upload is replacing"):
-        _replace_sales(sales_engine, pd.DataFrame({"b": [3]}))
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
 
     assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
 
 
 def test_df_to_sql_replace_with_a_pool_of_one_connection(tmp_path: Path) -> None:
     """``DB_CONNECTION_MUTATOR`` can limit the pool, which must not block a replace."""
-    engine = create_engine(
-        f"sqlite:///{tmp_path}/sales.db",
-        poolclass=QueuePool,
-        pool_size=1,
-        max_overflow=0,
-        pool_timeout=1,
+    engine = _create_sales_engine(
+        tmp_path, poolclass=QueuePool, pool_size=1, max_overflow=0, pool_timeout=1
     )
-    event.listen(
-        engine,
-        "connect",
-        lambda conn, _: conn.create_function("get_lock", 2, lambda name, timeout: 1),
-    )
-    closed: list[Any] = []
-    event.listen(engine, "close_detached", closed.append)
-    pd.DataFrame({"a": [1, 2]}).to_sql("sales", engine, index=False)
 
-    _replace_sales(engine, pd.DataFrame({"b": [3]}))
+    _upload_sales(engine, pd.DataFrame({"b": [3]}))
 
-    # In the pool, the connection would keep the lock
-    assert len(closed) == 1
     assert _tables(create_engine(engine.url)) == {"sales": [(3,)]}
 
 

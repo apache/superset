@@ -17,9 +17,7 @@
 
 from __future__ import annotations
 
-import threading
-import time
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest.mock import patch
 
@@ -379,45 +377,65 @@ def test_csv_upload_replace_table_with_foreign_key():
 
 @only_mysql
 @pytest.mark.usefixtures("setup_csv_upload_with_context")
-def test_csv_upload_failed_replace_keeps_table_of_other_upload():
-    """
-    When a replace has to swap the tables back, another upload that replaces the
-    same table must not succeed first and then lose its data.
-    """
-    _upload([["id"], ["1"]], "fail")
-    drop_table = MySQLEngineSpec._drop_table
-    first_upload = threading.current_thread()
-    other_uploads: list[Future[None]] = []
+def test_csv_upload_replace_view():
+    """A view can't be replaced either, and has to stay as it was."""
+    source = f"{CSV_UPLOAD_TABLE}_source"
+    with get_upload_db().get_sqla_engine() as engine:
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(f"CREATE TABLE {source} (id BIGINT)"))
+                conn.execute(text(f"INSERT INTO {source} VALUES (1)"))  # noqa: S608
+                view = f"CREATE VIEW {CSV_UPLOAD_TABLE} AS SELECT * FROM {source}"  # noqa: S608
+                conn.execute(text(view))
 
-    def _replace() -> None:
+            with pytest.raises(DatabaseUploadFailed):
+                _upload([["id"], ["2"]], "replace")
+
+            with engine.connect() as conn:
+                rows = conn.execute(text(f"SELECT id FROM {CSV_UPLOAD_TABLE}"))  # noqa: S608
+                assert rows.scalars().all() == [1]
+            assert _get_tables() == {}
+        finally:
+            with engine.begin() as conn:
+                conn.execute(text(f"DROP VIEW IF EXISTS {CSV_UPLOAD_TABLE}"))
+                conn.execute(text(f"DROP TABLE IF EXISTS {source}"))
+
+
+@only_mysql
+@pytest.mark.parametrize(
+    "already_exists,expected", [("append", [(3,), (4,)]), ("replace", [(4,)])]
+)
+@pytest.mark.usefixtures("setup_csv_upload_with_context")
+def test_csv_upload_replace_keeps_data_of_other_upload(
+    already_exists: str, expected: list[tuple[int]]
+):
+    """
+    Another upload can write to the new table before the old one is dropped. If that
+    drop then fails, the data of the other upload must stay.
+    """
+    _upload([["id"], ["1"], ["2"]], "fail")
+    drop_table = MySQLEngineSpec._drop_table
+    old_tables: list[str] = []
+
+    def _other_upload() -> None:
         with app.app_context():
+            _upload([["id"], ["4"]], already_exists)
+
+    def _drop(conn: Connection, table: Table) -> None:
+        if table.table.startswith("_superset_old_") and not old_tables:
+            old_tables.append(table.table)
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                executor.submit(_other_upload).result()
+            raise OperationalError("DROP TABLE", None, Exception(1205, "timeout"))
+        drop_table(conn, table)
+
+    try:
+        with patch.object(MySQLEngineSpec, "_drop_table", side_effect=_drop):
             _upload([["id"], ["3"]], "replace")
 
-    def _is_waiting() -> bool:
-        with get_upload_db().get_sqla_engine() as engine, engine.connect() as conn:
-            query = (
-                "SELECT 1 FROM information_schema.processlist WHERE state = 'User lock'"
-            )
-            return conn.execute(text(query)).first() is not None
-
-    def _fail_first_upload(conn: Connection, table: Table, **kwargs: Any) -> None:
-        if threading.current_thread() is first_upload and table.table.startswith(
-            "_superset_old_"
-        ):
-            other_uploads.append(executor.submit(_replace))
-            deadline = time.monotonic() + 20
-            while not (other_uploads[0].done() or _is_waiting()):
-                assert time.monotonic() < deadline
-                time.sleep(0.05)
-            raise OperationalError("DROP TABLE", None, Exception(1205, "timeout"))
-        drop_table(conn, table, **kwargs)
-
-    with (
-        ThreadPoolExecutor(max_workers=1) as executor,
-        patch.object(MySQLEngineSpec, "_drop_table", side_effect=_fail_first_upload),
-    ):
-        with pytest.raises(DatabaseUploadFailed):
-            _upload([["id"], ["2"]], "replace")
-        other_uploads[0].result()
-
-    assert _get_tables() == {CSV_UPLOAD_TABLE: [(3,)]}
+        [old_table] = old_tables
+        assert _get_tables() == {CSV_UPLOAD_TABLE: expected, old_table: [(1,), (2,)]}
+    finally:
+        with get_upload_db().get_sqla_engine() as engine, engine.begin() as conn:
+            for old_table in old_tables:
+                conn.execute(text(f"DROP TABLE IF EXISTS {old_table}"))

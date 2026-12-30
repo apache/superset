@@ -2714,10 +2714,6 @@ msgstr ""
 msgid "Another tab at this level already uses this URL name."
 msgstr ""
 
-#, python-format
-msgid "Another upload is replacing the table %(table)s. Please try again later."
-msgstr ""
-
 msgid "Ant Design Theme Editor"
 msgstr ""
 
