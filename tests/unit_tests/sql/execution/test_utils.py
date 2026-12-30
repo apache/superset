@@ -28,9 +28,24 @@ from superset.constants import QUERY_TARGET_COMMITTED_KEY
 from superset.models.sql_lab import Query
 from superset.sql.execution.utils import (
     commit_target_transaction,
+    executed_sql_has_mutation,
     finish_query_stop,
     set_query_stopped,
 )
+
+
+@pytest.mark.parametrize(
+    ("sqls", "expected"),
+    [
+        ([], False),
+        (["SELECT 1", "SELECT 2"], False),
+        (["SELECT 1", "INSERT INTO t VALUES (1)"], True),
+        (["SELECT 1", "SELECT ("], True),
+    ],
+)
+def test_executed_sql_has_mutation(sqls: list[str], expected: bool) -> None:
+    """Unparseable executed SQL must not suppress commits or permit caching."""
+    assert executed_sql_has_mutation(iter(sqls), "sqlite") is expected
 
 
 @pytest.mark.parametrize(
