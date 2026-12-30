@@ -541,6 +541,13 @@ class CSVReader(BaseDataReader):
             )
             raise
 
+        # A blank chunk of a date column has no time zone, so joining it with
+        # chunks that have one gives an object column. Unlike pd.to_datetime
+        # with errors="coerce", this keeps any text that isn't a date.
+        for column in kwargs.get("parse_dates") or []:
+            if column in df.columns and pd.api.types.is_object_dtype(df[column]):
+                df[column] = df[column].infer_objects()
+
         # When using chunking, we need to reset and rebuild the index
         index_col = kwargs.get("index_col")
         if isinstance(index_col, str):
