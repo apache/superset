@@ -16,8 +16,9 @@
 # under the License.
 """Celery task: warn users who stopped using Superset, then remove their access.
 
-A user who has not used Superset for ``USER_INACTIVITY_DAYS`` gets an email.
-If they still have not used it ``USER_INACTIVITY_GRACE_DAYS`` later, the task
+A user who has not used Superset for ``USER_INACTIVITY_DAYS`` gets an email,
+and a reminder on each of the days listed in ``USER_INACTIVITY_NOTICE_DAYS``.
+If they still have not used it when the longest of those has passed, the task
 either deactivates the account or, when ``USER_INACTIVITY_ROLE`` is set, leaves
 it active with only that role. It is not scheduled by default; see the "User
 Inactivity" admin documentation for the ``beat_schedule`` entry.
@@ -69,13 +70,14 @@ class UserRecord(TypedDict):
     roles: Collection[str]
     # Latest known use; None when nothing is known, and the user is skipped.
     last_activity: datetime | None
-    # Latest notice inside the inactivity window, if any.
-    noticed: datetime | None
+    # When the user was emailed, inside the inactivity window.
+    notices: Collection[datetime]
 
 
 @dataclass
 class InactivityPlan:
-    notify: list[int] = field(default_factory=list)
+    # User id to the days left before the removal, for the email text.
+    notify: dict[int, int] = field(default_factory=dict)
     remove: list[int] = field(default_factory=list)
     # Warned, still inside the grace period.
     waiting: list[int] = field(default_factory=list)
@@ -90,17 +92,21 @@ def plan(
     *,
     now: datetime,
     days: int,
-    grace_days: int,
+    notice_days: Collection[int],
     max_per_run: int,
     excluded_roles: Collection[str],
     kept_role: str | None = None,
 ) -> InactivityPlan:
     """Decide who to warn and whose access to remove. Pure: no I/O.
 
+    :param notice_days: ``USER_INACTIVITY_NOTICE_DAYS``: an email goes out this
+        many days before the removal. The largest is the first email and the
+        grace period.
     :param kept_role: ``USER_INACTIVITY_ROLE``. A user who holds nothing but
         this role has nothing left to remove and is skipped.
     """
     result = InactivityPlan()
+    grace_days = max(notice_days)
     excluded = {role.lower() for role in excluded_roles}
     for user in users:
         last = user["last_activity"]
@@ -114,11 +120,20 @@ def plan(
             result.excluded.append(user["id"])
             continue
         # A notice older than the last activity belongs to an earlier window.
-        noticed = user["noticed"]
-        if noticed is None or noticed <= last:
-            result.notify.append(user["id"])
-        elif now - noticed >= timedelta(days=grace_days):
+        notices = sorted(sent for sent in user["notices"] if sent > last)
+        if not notices:
+            result.notify[user["id"]] = grace_days
+            continue
+        # Whole days: a run a few seconds early must not count a day less.
+        left = grace_days - (now.date() - notices[0].date()).days
+        if left <= 0:
             result.remove.append(user["id"])
+        # One email per run at most: reminders missed by a skipped run are not
+        # sent late, the next one carries the days that are actually left.
+        elif len(notices) < sum(
+            1 for days_before in notice_days if days_before >= left
+        ):
+            result.notify[user["id"]] = left
         else:
             result.waiting.append(user["id"])
 
@@ -135,7 +150,10 @@ def plan(
 def notice_email(
     days: int, grace_days: int, url: str, kept_role: str | None
 ) -> tuple[str, str]:
-    """Return the subject and HTML body of the warning email."""
+    """Return the subject and HTML body of the warning email.
+
+    :param grace_days: days left before the removal.
+    """
     outcome = (
         "your permissions will be removed. Your account stays, and you can ask "
         "an administrator for access again"
@@ -189,13 +207,18 @@ def _load_users(
         *only_logs,
     )
     # A notice from before the window was followed by activity or by a removal.
-    noticed = _latest(
-        Log.dttm,
-        Log.user_id,
-        Log.dttm >= cutoff,
-        Log.action == NOTICE_ACTION,
-        *only_logs,
-    )
+    notices: dict[int, list[datetime]] = {}
+    for user_id, sent in (
+        db.session.query(Log.user_id, Log.dttm)
+        .filter(
+            Log.user_id.isnot(None),
+            Log.dttm >= cutoff,
+            Log.action == NOTICE_ACTION,
+            *only_logs,
+        )
+        .all()
+    ):
+        notices.setdefault(user_id, []).append(sent)
     api_key_used: dict[int, datetime] = {}
     if current_app.config.get("FAB_API_KEY_ENABLED", False):
         api_key = security_manager.api_key_model
@@ -226,7 +249,7 @@ def _load_users(
                 # UserDAO.check_can_delete.
                 "roles": [role.name for role in security_manager.get_user_roles(user)],
                 "last_activity": max(seen) if seen else None,
-                "noticed": noticed.get(user.id),
+                "notices": notices.get(user.id, []),
             }
         )
     return records
@@ -296,21 +319,24 @@ def _still(
     return user
 
 
-def _notify(user_ids: Collection[int], now: datetime, options: dict[str, Any]) -> int:
-    """Email each user; a notice is recorded only after its email was sent."""
+def _notify(days_left: dict[int, int], now: datetime, options: dict[str, Any]) -> int:
+    """Email each user; a notice is recorded only after its email was sent.
+
+    :param days_left: user id to the days left before the removal.
+    """
     from superset import db
     from superset.models.core import Log
     from superset.utils.core import send_email_smtp
 
     config = current_app.config
-    subject, body = notice_email(
-        options["days"],
-        options["grace_days"],
-        config["WEBDRIVER_BASEURL_USER_FRIENDLY"],
-        options["kept_role"],
-    )
     done = 0
-    for user_id in user_ids:
+    for user_id, left in days_left.items():
+        subject, body = notice_email(
+            options["days"],
+            left,
+            config["WEBDRIVER_BASEURL_USER_FRIENDLY"],
+            options["kept_role"],
+        )
         # Taken before the check: use while the email is being sent is newer than
         # the notice, so it starts a new window with a new warning.
         noticed = naive_utcnow()
@@ -377,18 +403,22 @@ def _remove(user_ids: Collection[int], now: datetime, options: dict[str, Any]) -
 def _options(config: Any) -> dict[str, Any] | str:
     """Read the settings; a string is the reason they cannot be used."""
     days = int(config["USER_INACTIVITY_DAYS"])
-    grace_days = int(config.get("USER_INACTIVITY_GRACE_DAYS", 14))
+    notice_days = [
+        int(d) for d in config.get("USER_INACTIVITY_NOTICE_DAYS", [14, 7, 1])
+    ]
     kept_role = config.get("USER_INACTIVITY_ROLE")
-    if days <= 0 or grace_days < 0:
-        return "USER_INACTIVITY_DAYS must be positive and the grace period not negative"
+    if days <= 0:
+        return "USER_INACTIVITY_DAYS must be positive"
+    if not notice_days or min(notice_days) < 1:
+        return "USER_INACTIVITY_NOTICE_DAYS must list at least one day, each 1 or more"
     # A notice is only looked for inside the window.
-    if grace_days >= days:
-        return "USER_INACTIVITY_GRACE_DAYS must be shorter than USER_INACTIVITY_DAYS"
+    if max(notice_days) >= days:
+        return "USER_INACTIVITY_NOTICE_DAYS must be shorter than USER_INACTIVITY_DAYS"
     if kept_role is not None and security_manager.find_role(kept_role) is None:
         return f"USER_INACTIVITY_ROLE names a role that does not exist: {kept_role}"
     return {
         "days": days,
-        "grace_days": grace_days,
+        "notice_days": notice_days,
         "max_per_run": int(config.get("USER_INACTIVITY_MAX_PER_RUN", 10)),
         "excluded_roles": config.get("USER_INACTIVITY_EXCLUDED_ROLES", ["Admin"]),
         "kept_role": kept_role,
@@ -437,7 +467,7 @@ def review_inactive_users() -> dict[str, Any]:
                 logger.warning(
                     "user_inactivity: dry run, over-limit candidate ids: notify "
                     "%s, remove %s",
-                    decision.notify,
+                    list(decision.notify),
                     decision.remove,
                 )
             return _aborted(decision.abort)
@@ -452,7 +482,7 @@ def review_inactive_users() -> dict[str, Any]:
             logger.warning(
                 "user_inactivity: dry run, would notify user ids %s and remove "
                 "access of user ids %s",
-                decision.notify,
+                list(decision.notify),
                 decision.remove,
             )
         else:

@@ -2551,13 +2551,14 @@ FAB_API_KEY_PREFIXES = ["sst_"]
 
 # Inactive users: the ``users.inactivity`` Celery task emails users who have
 # not used Superset for USER_INACTIVITY_DAYS and, if they still have not used
-# it USER_INACTIVITY_GRACE_DAYS later, removes their access. The task is not
-# scheduled by default: add it to ``beat_schedule``. See the "User Inactivity"
-# admin documentation.
+# it after the longest of USER_INACTIVITY_NOTICE_DAYS, removes their access.
+# The task is not scheduled by default: add it to ``beat_schedule``. See the
+# "User Inactivity" admin documentation.
 # Days without a login, API key use or Action Log row. None disables the task.
 USER_INACTIVITY_DAYS: int | None = None
-# Days between the email and the removal. Must be shorter than the above.
-USER_INACTIVITY_GRACE_DAYS: int = 14
+# An email goes out this many days before the removal. The largest is the first
+# email and the grace period, and must be shorter than the above.
+USER_INACTIVITY_NOTICE_DAYS: list[int] = [14, 7, 1]
 # None deactivates the account. A role name keeps the account active with only
 # that role and no groups, so the user can log in and ask for access again.
 USER_INACTIVITY_ROLE: str | None = None

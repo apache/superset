@@ -18,7 +18,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
@@ -39,7 +39,7 @@ from superset.tasks.user_inactivity import (
 NOW = datetime(2026, 6, 30)
 OPTIONS: dict[str, Any] = {
     "days": 180,
-    "grace_days": 14,
+    "notice_days": [14, 7, 1],
     "max_per_run": 10,
     "excluded_roles": ["Admin"],
     "kept_role": None,
@@ -53,7 +53,7 @@ def ago(days: int) -> datetime:
 def record(
     user_id: int,
     last_activity: datetime | None,
-    noticed: datetime | None = None,
+    notices: Collection[datetime] = (),
     **overrides: Any,
 ) -> UserRecord:
     base: UserRecord = {
@@ -62,7 +62,7 @@ def record(
         "active": True,
         "roles": ["Gamma"],
         "last_activity": last_activity,
-        "noticed": noticed,
+        "notices": list(notices),
     }
     return {**base, **overrides}  # type: ignore[typeddict-item]
 
@@ -73,21 +73,56 @@ def decide(users: list[UserRecord], **overrides: Any) -> module.InactivityPlan:
 
 def test_plan_warns_from_the_first_inactive_day() -> None:
     result = decide([record(1, ago(10)), record(2, ago(179)), record(3, ago(180))])
-    assert (result.notify, result.remove, result.waiting) == ([3], [], [])
+    assert (result.notify, result.remove, result.waiting) == ({3: 14}, [], [])
     assert result.abort is None
 
 
 def test_plan_removes_only_after_the_grace_period() -> None:
     result = decide(
-        [record(1, ago(200), noticed=ago(13)), record(2, ago(200), noticed=ago(14))]
+        [
+            record(1, ago(200), notices=[ago(13), ago(7), ago(1)]),
+            record(2, ago(200), notices=[ago(14)]),
+        ]
     )
-    assert (result.notify, result.remove, result.waiting) == ([], [2], [1])
+    assert (result.notify, result.remove, result.waiting) == ({}, [2], [1])
+
+
+@pytest.mark.parametrize(
+    ("sent_days_ago", "notice_days", "expected"),
+    [
+        # The day after the first email: nothing is due yet.
+        ([1], [14, 7, 1], None),
+        ([7], [14, 7, 1], 7),
+        ([7, 0], [14, 7, 1], None),
+        ([13, 7], [14, 7, 1], 1),
+        # A skipped run: one email with the days actually left, not two.
+        ([9], [14, 7, 1], 5),
+        ([9, 0], [14, 7, 1], None),
+        # A single entry means a single email.
+        ([7], [14], None),
+        # Every day is a countdown.
+        ([1], list(range(1, 15)), 13),
+    ],
+)
+def test_plan_sends_reminders_on_the_listed_days(
+    sent_days_ago: list[int], notice_days: list[int], expected: int | None
+) -> None:
+    user = record(1, ago(200), notices=[ago(days) for days in sent_days_ago])
+    result = decide([user], notice_days=notice_days)
+    assert result.notify == ({} if expected is None else {1: expected})
+    assert result.waiting == ([1] if expected is None else [])
+
+
+def test_plan_counts_whole_days() -> None:
+    """A run a few seconds earlier than the first email's does not lose a day."""
+    user = record(1, ago(200), notices=[ago(7) + timedelta(seconds=30)])
+    assert decide([user]).notify == {1: 7}
 
 
 def test_plan_warns_again_when_the_notice_is_older_than_the_last_use() -> None:
     """A notice the user answered by logging in does not count a second time."""
-    result = decide([record(1, ago(190), noticed=ago(380))])
-    assert (result.notify, result.remove) == ([1], [])
+    result = decide([record(1, ago(190), notices=[ago(380)])])
+    assert (result.notify, result.remove) == ({1: 14}, [])
 
 
 @pytest.mark.parametrize(
@@ -111,9 +146,9 @@ def test_plan_skips_users_it_cannot_judge(overrides: dict[str, Any]) -> None:
     ],
 )
 def test_plan_reports_users_it_must_not_touch(overrides: dict[str, Any]) -> None:
-    result = decide([record(1, ago(300), noticed=ago(30), **overrides)])
+    result = decide([record(1, ago(300), notices=[ago(30)], **overrides)])
     assert result.excluded == [1]
-    assert (result.notify, result.remove) == ([], [])
+    assert (result.notify, result.remove) == ({}, [])
 
 
 def test_plan_skips_users_who_only_hold_the_kept_role() -> None:
@@ -125,12 +160,12 @@ def test_plan_skips_users_who_only_hold_the_kept_role() -> None:
         ],
         kept_role="Public",
     )
-    assert result.notify == [3]
+    assert result.notify == {3: 14}
 
 
 def test_plan_aborts_above_the_cap() -> None:
     result = decide(
-        [record(1, ago(300)), record(2, ago(300), noticed=ago(30))], max_per_run=1
+        [record(1, ago(300)), record(2, ago(300), notices=[ago(30)])], max_per_run=1
     )
     assert result.abort is not None
     assert "USER_INACTIVITY_MAX_PER_RUN" in result.abort
@@ -221,9 +256,9 @@ def test_load_users_reads_every_activity_signal(users: dict[str, Any]) -> None:
     by_id = {r["id"]: r for r in module._load_users(NOW, 180)}
 
     assert by_id[1]["last_activity"] == ago(5)
-    assert by_id[1]["noticed"] is None
+    assert by_id[1]["notices"] == []
     assert by_id[2]["last_activity"] == ago(300)
-    assert by_id[2]["noticed"] == ago(3)
+    assert by_id[2]["notices"] == [ago(3)]
     # Roles granted through a group are included.
     assert sorted(by_id[2]["roles"]) == ["Alpha", "Gamma"]
     assert [r["id"] for r in module._load_users(NOW, 180, [2])] == [2]
@@ -299,7 +334,7 @@ def test_use_while_the_email_is_sent_starts_a_new_window(
     later = used + timedelta(days=180)
     records = [r for r in module._load_users(later, 180) if r["id"] == 1]
     result = plan(records, now=later, **OPTIONS)
-    assert (result.notify, result.remove) == ([1], [])
+    assert (result.notify, result.remove) == ({1: 14}, [])
 
 
 @pytest.mark.parametrize("missing", ["old", "recent"])
@@ -337,6 +372,17 @@ def _warn(env: dict[str, Any], days_ago: int) -> None:
         [log(action=NOTICE_ACTION, user_id=uid, dttm=ago(days_ago)) for uid in (1, 2)]
     )
     env["session"].commit()
+
+
+def test_reminder_states_the_days_left(users: dict[str, Any]) -> None:
+    _warn(users, 7)
+
+    with patch("superset.utils.core.send_email_smtp") as send:
+        result = module.review_inactive_users()
+
+    assert (result["notified"], result["removed"]) == (2, 0)
+    assert all("7 days" in call.args[2] for call in send.call_args_list)
+    assert _actions(users, 1) == [NOTICE_ACTION, NOTICE_ACTION]
 
 
 def test_removal_deactivates_after_the_grace_period(users: dict[str, Any]) -> None:
@@ -465,7 +511,9 @@ def test_short_action_log_aborts(users: dict[str, Any]) -> None:
     ("settings", "expected"),
     [
         ({"USER_INACTIVITY_DAYS": None}, {"skipped": 1}),
-        ({"USER_INACTIVITY_GRACE_DAYS": 180}, "USER_INACTIVITY_GRACE_DAYS"),
+        ({"USER_INACTIVITY_NOTICE_DAYS": [180]}, "USER_INACTIVITY_NOTICE_DAYS"),
+        ({"USER_INACTIVITY_NOTICE_DAYS": []}, "USER_INACTIVITY_NOTICE_DAYS"),
+        ({"USER_INACTIVITY_NOTICE_DAYS": [7, 0]}, "USER_INACTIVITY_NOTICE_DAYS"),
         ({"USER_INACTIVITY_ROLE": "Missing"}, "USER_INACTIVITY_ROLE"),
         ({"USER_INACTIVITY_MAX_PER_RUN": 1}, "USER_INACTIVITY_MAX_PER_RUN"),
     ],
