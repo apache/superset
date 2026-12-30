@@ -22,7 +22,7 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from typing import Any, Literal, NotRequired, TypeAlias, TypedDict
+from typing import Any, Literal, TypeAlias, TypedDict
 from urllib.parse import quote, unquote
 
 import isodate
@@ -43,13 +43,18 @@ class StandardGrainOption(TypedDict):
     duration: str
 
 
-class CalendarGrainOption(TypedDict):
+class _CalendarHint(TypedDict, total=False):
+    """Optional key even under postponed evaluation of annotations."""
+
+    nominal_duration: str
+
+
+class CalendarGrainOption(_CalendarHint):
     """A governed calendar choice, without provider definition material."""
 
     id: str
     kind: Literal["calendar"]
     label: str
-    nominal_duration: NotRequired[str]
 
 
 GrainOption: TypeAlias = StandardGrainOption | CalendarGrainOption
@@ -107,6 +112,8 @@ class Grain:
 
     def __post_init__(self) -> None:
         """Reject aliases, unknown kinds and mixed standard/calendar metadata."""
+        if not isinstance(self.representation, str):
+            raise TypeError("Grain representation must be a string")
         if self.kind == "standard":
             isodate.parse_duration(self.representation)
             if self.nominal_duration is not None or self.definition is not None:
@@ -201,22 +208,28 @@ class Grains:
     def declare(grains: Iterable[Grain]) -> frozenset[Grain]:
         """Reject duplicate IDs before a dimension's frozen set can hide them."""
         declared: set[Grain] = set()
+        grain: Grain
         for grain in grains:
             if grain in declared:
                 raise ValueError("Duplicate grain ID on one dimension")
             declared.add(grain)
         return frozenset(declared)
 
-    @classmethod
-    def _display_order(cls, grain: Grain) -> tuple[int, str, bool, str]:
+    @staticmethod
+    def _display_order(grain: Grain) -> tuple[float, bool, str]:
         """Group named peers after their standard, with irregular choices last."""
         named: bool = grain.kind == "calendar"
-        duration: str | None = grain.nominal_duration if named else grain.representation
-        order: list[str] = list(cls._REGISTRY)
-        if duration is None:
-            return len(order) + 1, "", named, grain.representation
-        rank: int = order.index(duration) if duration in order else len(order)
-        return rank, duration, named, grain.representation
+        hint: str | None = grain.nominal_duration if named else grain.representation
+        if hint is None:
+            return float("inf"), named, grain.representation
+        # Match the host's approximate display order, including fractional months.
+        duration: timedelta | isodate.Duration = isodate.parse_duration(hint)
+        seconds: float = duration.total_seconds()
+        if isinstance(duration, isodate.Duration):
+            seconds += (
+                float(duration.years) * 365.25 + float(duration.months) * 30.4375
+            ) * 86400
+        return seconds, named, grain.representation
 
 
 class GrainDefault(enum.Enum):
@@ -335,6 +348,9 @@ class Dimension:
                 continue
             if labels[label] > 1:
                 label = f"{label} ({grain.calendar_name})"
+                while label in labels:
+                    label += f" ({key})"
+                labels[label] += 1
             option: CalendarGrainOption = {
                 "id": key,
                 "kind": "calendar",
@@ -405,13 +421,14 @@ def catalog_selection(
     ``SemanticQueryRejectedError`` with ``INVALID_QUERY``, so providers report
     forged operands consistently.
     """
-    matches: set[Dimension] = {
+    # Check ambiguity before equality can collapse different calendar revisions.
+    matches: list[Dimension] = [
         dimension for dimension in dimensions if dimension.name == selection.name
-    }
+    ]
     # Unknown or ambiguous names, and an id the provider did not issue, refuse.
     if len(matches) != 1:
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
-    dimension: Dimension = next(iter(matches))
+    dimension: Dimension = matches[0]
     if dimension.id != selection.dimension.id:
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
     if (selection.grain is None and not dimension.allows_default_grain) or (

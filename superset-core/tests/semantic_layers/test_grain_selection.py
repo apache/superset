@@ -34,6 +34,8 @@ pytest_plugins: list[str] = ["superset_core.semantic_layers.testing"]
 
 def test_pre_calendar_selection_pickle() -> None:
     """Load a protocol-4 selection made with the two-field Grain class."""
+    # base64 of pickle.dumps(DimensionSelection(d, Grains.WEEK), protocol=4)
+    # with d = Dimension("when", "day", pa.date32(), grains=frozenset({Grains.WEEK})).
     saved: bytes = base64.b64decode(
         "gASVngEAAAAAAACMI3N1cGVyc2V0X2NvcmUuc2VtYW50aWNfbGF5ZXJzLnR5cGVzlIwSRGlt"
         "ZW5zaW9uU2VsZWN0aW9ulJOUKYGUfZQojAlkaW1lbnNpb26UaACMCURpbWVuc2lvbpSTlCmB"
@@ -86,6 +88,75 @@ def test_calendar_codec() -> None:
     assert types.Grain.calendar("P1W") != types.Grains.WEEK
     assert types.Grain.calendar("%2F") != types.Grain.calendar("/")
     assert types.Grain.calendar("a" * 255).calendar_name == "a" * 255
+
+
+def test_reject_conflicting_calendar_definitions() -> None:
+    """The catalog must not choose the first of two equal IDs with different rules."""
+    april: types.Grain = types.Grain.calendar("fy", definition="April")
+    july: types.Grain = types.Grain.calendar("fy", definition="July")
+    first: types.Dimension = types.Dimension(
+        "d", "d", pa.date32(), grains=frozenset({april})
+    )
+    second: types.Dimension = replace(first, grains=frozenset({july}))
+    request: types.DimensionSelection = types.DimensionSelection(first, april)
+    with pytest.raises(SemanticQueryRejectedError):
+        types.catalog_selection(request, [first, second])
+    with pytest.raises(SemanticQueryRejectedError):
+        types.catalog_selection(request, [second, first])
+
+
+def test_calendar_labels_preserve_unambiguous_titles() -> None:
+    """Disambiguation must not collide with an existing model title."""
+    field: types.Dimension = types.Dimension(
+        "d",
+        "d",
+        pa.date32(),
+        grains=types.Grains.declare(
+            [
+                types.Grains.WEEK,
+                types.Grain.calendar("sunday", label="Week", nominal_duration="P1W"),
+                types.Grain.calendar("other", label="Week (sunday)"),
+            ]
+        ),
+    )
+    labels: list[str] = [option["label"] for option in field.grain_options]
+    assert len(set(labels)) == 3
+    assert labels[0] == "Week"
+    assert labels[-1] == "Week (sunday)"
+
+
+def test_grain_wire_contract() -> None:
+    """Malformed values stay a type error and the display hint stays optional."""
+    with pytest.raises(TypeError, match="string"):
+        types.Grains.get(1)  # type: ignore[arg-type]  # exercise malformed wire input
+    assert "nominal_duration" in types.CalendarGrainOption.__optional_keys__
+
+
+def test_custom_duration_order() -> None:
+    """Provider-defined durations retain their place among the standard grains."""
+    field: types.Dimension = types.Dimension(
+        "d",
+        "d",
+        pa.date32(),
+        grains=types.Grains.declare(
+            [
+                types.Grains.MONTH,
+                types.Grains.WEEK,
+                types.Grains.get("P2W"),
+                types.Grain.calendar("even", nominal_duration="P2W"),
+                types.Grains.YEAR,
+                types.Grain.calendar("retail"),
+            ]
+        ),
+    )
+    assert [option["id"] for option in field.grain_options] == [
+        "P1W",
+        "P2W",
+        "calendar:even",
+        "P1M",
+        "P1Y",
+        "calendar:retail",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -188,6 +259,15 @@ def test_calendar_bucket_contract() -> None:
     suite: testing.SemanticProviderConformance = testing.SemanticProviderConformance()
     view.get_table.return_value = types.SemanticResult([], starts)
     suite.test_query_outputs("grain", view, {"grain": (query, starts)})
+    view.get_compatible_dimensions.return_value = {member}
+    suite.test_declared_grains_decode(view, {"grain": (query, starts)})
+    # Native probe, native range reference, then the same range on the calendar.
+    raw: pa.Table = pa.table({"d": [date(2026, 1, 5), date(2026, 1, 31)]})
+    view.get_table.side_effect = [
+        types.SemanticResult([], table) for table in (raw, starts, starts)
+    ]
+    suite.test_grained_filter_semantics("range_raw", view, {"grain": (query, starts)})
+    view.get_table.side_effect = None
     view.get_compatible_dimensions.return_value = set()
     with pytest.raises(pytest.skip.Exception, match="native reference"):
         suite.test_grained_filter_semantics(
@@ -196,7 +276,7 @@ def test_calendar_bucket_contract() -> None:
     view.get_table.return_value = types.SemanticResult(
         [], pa.table({"d": [date(2026, 1, 31), date(2026, 3, 7), date(2026, 4, 4)]})
     )
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="d: expected"):
         suite.test_query_outputs("grain", view, {"grain": (query, starts)})
     invalid: pa.Table
     for invalid in (pa.table({"d": ["A", "B", "C"]}), pa.table({"d": [1, 2, 3]})):

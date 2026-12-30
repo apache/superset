@@ -181,7 +181,10 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
   the provider's `definition` revision. Bind with `catalog_selection` to
   recover the current definition. Return period starts in the member's
   declared date or timestamp type, never infer boundaries from the hint.
-  Do not advertise calendars until the host supports them.
+  The conformance kit checks raw ranges for calendars against a native
+  reference and skips that check if the reference is unavailable.
+  Do not advertise calendars to a duration-only host. The host must bind
+  named IDs and account for definition changes before reading cached results.
   No reset accompanies the SDK alone. At the paired Cube rollout, reselect
   and save all Cube charts and independently reconfirm each Cube target of
   dashboard time-grain filters and chart customizations once, even if the
