@@ -98,6 +98,7 @@ import {
   getAxisType,
   getColtypesMapping,
   getDerivedSeriesDashPattern,
+  getSeriesLineTypes,
   getDerivedSeriesPatternIndex,
   getHorizontalLegendAvailableWidth,
   getLegendProps,
@@ -509,6 +510,8 @@ export default function transformProps(
     forceMaxInterval,
     timeCompare,
     timeShiftColor,
+    dashedSeries,
+    dottedSeries,
     stack,
     tooltipTimeFormat,
     tooltipMetrics,
@@ -1540,6 +1543,10 @@ export default function transformProps(
   );
 
   const offsetLineWidths: { [key: string]: number } = {};
+  const { getLineType, takenLineTypes } = getSeriesLineTypes(
+    dashedSeries,
+    dottedSeries,
+  );
 
   // For horizontal bar charts, calculate min/max from data to avoid cutting off labels
   const shouldCalculateDataBounds =
@@ -1573,6 +1580,14 @@ export default function transformProps(
 
     const lineStyle: LineStyleOption = {};
     let lineSymbol;
+    // The author's choice for this series, by the name the legend shows. A
+    // forecast is drawn like the series it belongs to.
+    const lineType = getLineType(
+      getSeriesDisplayName(extractForecastSeriesContext(entryName).name),
+    );
+    if (lineType) {
+      lineStyle.type = lineType;
+    }
     if (derivedSeries && timeShiftColor) {
       // Get the time offset for this series to assign different dash patterns
       const offset = getTimeOffset(entry, array) || seriesName;
@@ -1580,7 +1595,12 @@ export default function transformProps(
         offsetLineWidths,
         offset,
       );
-      lineStyle.type = getDerivedSeriesDashPattern(patternIndex);
+      if (!lineType) {
+        lineStyle.type = getDerivedSeriesDashPattern(
+          patternIndex,
+          takenLineTypes,
+        );
+      }
 
       lineStyle.opacity = OpacityEnum.DerivedSeries;
       lineSymbol = visibleSymbols[patternIndex % visibleSymbols.length];

@@ -5742,6 +5742,9 @@ msgstr ""
 msgid "Dashed"
 msgstr ""
 
+msgid "Dashed series"
+msgstr ""
+
 msgid "Data"
 msgstr ""
 
@@ -6781,6 +6784,9 @@ msgid "Dot size metric"
 msgstr ""
 
 msgid "Dotted"
+msgstr ""
+
+msgid "Dotted series"
 msgstr ""
 
 msgid "Download"
@@ -14910,6 +14916,12 @@ msgid "Select the fixed color"
 msgstr ""
 
 msgid "Select the geojson column"
+msgstr ""
+
+msgid "Select the legend series to draw with a dashed line. Time comparisons use other patterns."
+msgstr ""
+
+msgid "Select the legend series to draw with a dotted line. Time comparisons use other patterns."
 msgstr ""
 
 msgid "Select the legend series to fade."

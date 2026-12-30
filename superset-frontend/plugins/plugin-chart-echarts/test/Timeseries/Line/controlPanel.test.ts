@@ -69,6 +69,38 @@ test.each([
   },
 );
 
+test.each(['dashed_series', 'dotted_series'])(
+  'Line offers the legend names for %s and keeps saved choices',
+  name => {
+    const picker = config.controlPanelSections
+      .flatMap(section => section?.controlSetRows.flat() ?? [])
+      .filter(isCustomControlItem)
+      .find(control => control.name === name);
+    if (!picker?.config.mapStateToProps) {
+      throw new Error(`Expected a legend-backed ${name} picker`);
+    }
+    const exploreState: ControlPanelState = {
+      slice: { slice_id: 1 },
+      form_data: { datasource: '1__table', viz_type: VizType.Line },
+      datasource: null,
+      controls: {},
+      common: {},
+    };
+    const saved = { ...picker.config, value: ['Budget'] };
+
+    expect(picker.config.default).toEqual([]);
+    expect(picker.config.renderTrigger).toBe(true);
+    expect(
+      picker.config.mapStateToProps(exploreState, saved, {
+        legendNames: ['Actual'],
+      }).choices,
+    ).toEqual([
+      ['Actual', 'Actual'],
+      ['Budget', 'Budget (missing)'],
+    ]);
+  },
+);
+
 test('should include x_axis_time_format control', () => {
   expect(timeFormatControl).toBeDefined();
   expect(timeFormatControl.config.default).toBe('smart_date');

@@ -112,6 +112,11 @@ export type HighlightFormData = {
   highlightDeselectedSeries?: string[];
 };
 
+export type LineStyleFormData = {
+  dashedSeries?: string[];
+  dottedSeries?: string[];
+};
+
 export type EventHandlers = Record<string, { (props: any): void }>;
 
 export type QueryEventHandlers = {

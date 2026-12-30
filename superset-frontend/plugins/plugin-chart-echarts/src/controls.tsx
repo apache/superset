@@ -112,6 +112,34 @@ const highlightOpacityControl: ControlSetItem = {
   },
 };
 
+/**
+ * The series of the rendered chart as choices, for a control that picks some
+ * of them. A picked series the chart no longer has stays listed as missing.
+ */
+const legendSeriesChoices: NonNullable<
+  CustomControlItem['config']['mapStateToProps']
+> = (_explore, control, chart) => {
+  const names: string[] | undefined = chart?.legendNames;
+  const selected = ensureIsArray(control?.value).filter(
+    (value): value is string => typeof value === 'string',
+  );
+  const available = new Set(names ?? []);
+  const choices: [string, string][] = (names ?? []).map(name => [name, name]);
+  selected.forEach(name => {
+    if (!available.has(name)) {
+      choices.push([name, names ? t('%s (missing)', name) : name]);
+    }
+  });
+  return {
+    choices,
+    placeholder: names?.length
+      ? t('Select series')
+      : names
+        ? t('No series available')
+        : t('Run the chart to load series'),
+  };
+};
+
 const deselectedSeriesControl: ControlSetItem = {
   name: 'highlight_deselected_series',
   config: {
@@ -124,32 +152,51 @@ const deselectedSeriesControl: ControlSetItem = {
     renderTrigger: true,
     description: t('Select the legend series to fade.'),
     shouldMapStateToProps: () => true,
-    mapStateToProps: (_explore, control, chart) => {
-      const names: string[] | undefined = chart?.legendNames;
-      const selected = ensureIsArray(control?.value).filter(
-        (value): value is string => typeof value === 'string',
-      );
-      const available = new Set(names ?? []);
-      const choices: [string, string][] = (names ?? []).map(name => [
-        name,
-        name,
-      ]);
-      selected.forEach(name => {
-        if (!available.has(name)) {
-          choices.push([name, names ? t('%s (missing)', name) : name]);
-        }
-      });
-      return {
-        choices,
-        placeholder: names?.length
-          ? t('Select series')
-          : names
-            ? t('No series available')
-            : t('Run the chart to load series'),
-      };
-    },
+    mapStateToProps: legendSeriesChoices,
   },
 };
+
+const lineStyleSeriesControl = (
+  name: string,
+  label: string,
+  description: string,
+): ControlSetItem => ({
+  name,
+  config: {
+    type: 'SelectControl',
+    label,
+    multi: true,
+    freeForm: false,
+    choices: [],
+    default: [],
+    renderTrigger: true,
+    description,
+    shouldMapStateToProps: () => true,
+    mapStateToProps: legendSeriesChoices,
+  },
+});
+
+export const lineStyleSection: ControlSetRow[] = [
+  [<ControlSubSectionHeader>{t('Line Style')}</ControlSubSectionHeader>],
+  [
+    lineStyleSeriesControl(
+      'dashed_series',
+      t('Dashed series'),
+      t(
+        'Select the legend series to draw with a dashed line. Time comparisons use other patterns.',
+      ),
+    ),
+  ],
+  [
+    lineStyleSeriesControl(
+      'dotted_series',
+      t('Dotted series'),
+      t(
+        'Select the legend series to draw with a dotted line. Time comparisons use other patterns.',
+      ),
+    ),
+  ],
+];
 
 const legendMarginControl: ControlSetItem = {
   name: 'legendMargin',
