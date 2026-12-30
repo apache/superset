@@ -1366,6 +1366,13 @@ def test_funnel_orders_by_its_metric_only_when_sort_by_metric() -> None:
     )[0]
     assert "orderby" not in query
 
+    # a saved ordering is kept when ``sort_by_metric`` is off, as in buildQuery
+    query = build_query_objects_from_form_data(
+        {**form_data, "sort_by_metric": False, "orderby": [["status", True]]},
+        viz_type="funnel",
+    )[0]
+    assert query["orderby"] == [["status", True]]
+
 
 @pytest.mark.parametrize(
     "sort_controls,sort_metric",

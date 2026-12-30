@@ -341,7 +341,7 @@ def is_raw_query_mode(form_data: dict[str, Any]) -> bool:
 
 # Viz types whose frontend ``buildQuery`` orders by the metric only when
 # ``sort_by_metric`` is set, and otherwise sends no ``orderby`` at all.
-_SORT_BY_METRIC_ONLY_VIZ_TYPES = frozenset({"sunburst_v2", "funnel"})
+_SORT_BY_METRIC_ONLY_VIZ_TYPES = frozenset({"sunburst_v2"})
 
 
 def orderby_from_form_data(
@@ -385,9 +385,9 @@ def orderby_from_form_data(
     if not metrics:
         return []
 
-    # Sunburst's and Funnel's frontends add ordering only when sort_by_metric
-    # is enabled. Do not apply the generic aggregate-chart fallback when it is
-    # explicitly false, or compile/preview selects different rows from Explore.
+    # Sunburst's frontend adds ordering only when sort_by_metric is enabled. Do
+    # not apply the generic aggregate-chart fallback when it is explicitly
+    # false, or compile/preview selects different rows from Explore.
     if viz_type in _SORT_BY_METRIC_ONLY_VIZ_TYPES and not form_data.get(
         "sort_by_metric"
     ):
