@@ -38,6 +38,7 @@ import { CanvasDragProvider } from './useCanvasDrag';
 import { useCanvasLogger } from './useCanvasLogger';
 import { LOG_ACTIONS_CANVAS_ERROR } from 'src/logger/LogUtils';
 import { fitPlacements } from './resolveGrid';
+import { horizontalBarRows } from './FilterBarRenderer';
 import { setWidgets } from 'src/core/canvas';
 import {
   HostedWidgetMenu,
@@ -333,6 +334,20 @@ export default function CanvasGrid({
    * which is almost always: re-deriving placements that are already right
    * gains nothing and gives the two somewhere to disagree.
    */
+  const contentRows = useMemo(() => {
+    const { gap: rootGap, rowUnit: rootRowUnit } = definition.root.layout;
+    const rows: Record<string, (extent: number) => number> = {};
+    Object.entries(definition.nodes).forEach(([nodeId, node]) => {
+      if (
+        widgetTypes[nodeId] === 'filter.bar' &&
+        node.props?.orientation !== 'vertical'
+      ) {
+        rows[nodeId] = extent =>
+          horizontalBarRows(extent, rootGap, rootRowUnit);
+      }
+    });
+    return rows;
+  }, [definition.nodes, definition.root.layout, widgetTypes]);
   const fitted = useMemo(
     () =>
       fitPlacements(
@@ -340,6 +355,7 @@ export default function CanvasGrid({
           childOrder: childOrder ?? {},
           columns: gridColumns,
           chromeRows,
+          contentRows,
         },
         layouts,
         ROOT_NODE_ID,
@@ -349,6 +365,7 @@ export default function CanvasGrid({
       childOrder,
       gridColumns,
       chromeRows,
+      contentRows,
       layouts,
       placements,
       definition.root.layout.columns,

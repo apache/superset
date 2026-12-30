@@ -28,7 +28,7 @@ import CanvasGridSurface, {
   crossGridSpans,
   stepsAside,
 } from './CanvasGridSurface';
-import { CanvasWidgetChromeContext } from './widgetChrome';
+import { CARD_PADDING_UNITS, CanvasWidgetChromeContext } from './widgetChrome';
 import { CanvasDragProvider, useCanvasDrag } from './useCanvasDrag';
 import {
   CanvasSelectionContext,
@@ -1636,6 +1636,78 @@ test('all four corners sit at the widget corners, none singled out', () => {
   expect(edge('ne', 'top')).toBe('-8px');
   expect(edge('sw', 'bottom')).toBe('-8px');
   expect(edge('se', 'bottom')).toBe('-8px');
+});
+
+test('every widget type has its resize handles in the same spots, clear of its content', () => {
+  // A metric tile and a chart are both cards, a container is not; the
+  // corners and edges sit on the frame regardless, and reach no further in
+  // than a card's padding, where the content starts.
+  const cells = {
+    metric: { col: 1, row: 1, colSpan: 4, rowSpan: 2 },
+    chart: { col: 5, row: 1, colSpan: 12, rowSpan: 8 },
+    group: { col: 17, row: 1, colSpan: 8, rowSpan: 8 },
+  };
+  const { container } = render(
+    <CanvasDragProvider>
+      <CanvasGridSurface
+        parentId="root"
+        onMove={jest.fn()}
+        onSwap={jest.fn()}
+        onRemove={jest.fn()}
+        childIds={['metric', 'chart', 'group']}
+        columns={24}
+        gap={16}
+        rowUnit={40}
+        placements={cells}
+        layouts={cells}
+        constraints={{}}
+        editable
+        depth={0}
+        onPlace={jest.fn()}
+        renderNode={nodeId => <div>{nodeId}</div>}
+        isCard={nodeId => nodeId !== 'group'}
+      />
+    </CanvasDragProvider>,
+  );
+  const geometry = (nodeId: string) =>
+    Array.from(
+      container.querySelectorAll<HTMLElement>(
+        `[data-node-id="${nodeId}"] .canvas-handle[data-corner], [data-node-id="${nodeId}"] .canvas-handle[data-edge]`,
+      ),
+    ).map(element => {
+      const style = getComputedStyle(element);
+      return [
+        element.dataset.corner ?? element.dataset.edge,
+        style.top,
+        style.right,
+        style.bottom,
+        style.left,
+        style.width,
+        style.height,
+      ].join(' ');
+    });
+
+  expect(geometry('metric')).toHaveLength(8);
+  expect(geometry('chart')).toEqual(geometry('metric'));
+  expect(geometry('group')).toEqual(geometry('metric'));
+
+  const inward = (
+    element: HTMLElement,
+    side: 'top' | 'left',
+    size: 'width' | 'height',
+  ) => {
+    const style = getComputedStyle(element);
+    return parseFloat(style[size]) + parseFloat(style[side]);
+  };
+  const cardPadding = 4 * CARD_PADDING_UNITS;
+  const metric = container.querySelector(
+    '[data-node-id="metric"]',
+  ) as HTMLElement;
+  const nw = metric.querySelector('[data-corner="nw"]') as HTMLElement;
+  const west = metric.querySelector('[data-edge="w"]') as HTMLElement;
+  expect(inward(nw, 'top', 'height')).toBeLessThan(cardPadding);
+  expect(inward(nw, 'left', 'width')).toBeLessThan(cardPadding);
+  expect(inward(west, 'left', 'width')).toBeLessThan(cardPadding);
 });
 
 test('a widget taller than its cells scrolls rather than spilling over', () => {

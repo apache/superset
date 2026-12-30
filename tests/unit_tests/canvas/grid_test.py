@@ -16,6 +16,8 @@
 # under the License.
 from typing import Any
 
+import pytest
+
 from superset.canvas.definition.grid import (
     compact_grid,
     drop_into_row,
@@ -67,6 +69,41 @@ def test_an_explicit_collision_slides_along_the_row_and_is_stored() -> None:
 
     assert rects[1] == Rect(13, 2, 12, 2)
     assert stored[1] == {"col": 13, "row": 2, "colSpan": 12, "rowSpan": 2}
+
+
+@pytest.mark.parametrize("grown_to", [3, 4, 8])
+def test_a_widget_under_a_container_grown_into_it_goes_down(grown_to: int) -> None:
+    """
+    Down, not across, when a container grew into it, however far.
+
+    A filter bar given another filter grows over the top of the widget under
+    it. Sliding that widget into the room beside the bar sent it from column
+    1 to column 17; it belongs under the bar.
+    """
+    rects, stored = resolve_grid(
+        [
+            {"col": 1, "row": 1, "colSpan": 16, "rowSpan": grown_to},
+            {"col": 1, "row": 3, "colSpan": 8, "rowSpan": 2},
+        ],
+        24,
+        grown_from=[2, None],
+    )
+
+    assert rects[1] == Rect(1, 1 + grown_to, 8, 2)
+    assert stored[1] == {"col": 1, "row": 1 + grown_to, "colSpan": 8, "rowSpan": 2}
+
+
+def test_the_same_overlap_without_growth_slides_aside() -> None:
+    """Dropped there, the same rectangles mean beside it: nothing grew."""
+    rects, _ = resolve_grid(
+        [
+            {"col": 1, "row": 1, "colSpan": 16, "rowSpan": 4},
+            {"col": 1, "row": 3, "colSpan": 8, "rowSpan": 2},
+        ],
+        24,
+    )
+
+    assert rects[1] == Rect(17, 3, 8, 2)
 
 
 def test_an_explicit_collision_goes_down_once_the_row_is_full() -> None:
@@ -176,7 +213,9 @@ def test_shared_cases_match_this_implementation() -> None:
 
     for case in cases:
         rects, stored = resolve_grid(
-            [dict(layout) for layout in case["layouts"]], case["columns"]
+            [dict(layout) for layout in case["layouts"]],
+            case["columns"],
+            case.get("grownFrom"),
         )
         assert [_dump(r) for r in rects] == case["expected"], case["name"]
         assert stored == case["stored"], case["name"]

@@ -107,6 +107,10 @@ class RuntimeFilter(BaseModel):
             "picked under; a versioned view refuses a filter without its current one."
         ),
     )
+    exclude: bool = Field(
+        default=False,
+        description="Keep the rows whose value is not one of values.",
+    )
 
     @field_validator("time_range")
     @classmethod
@@ -121,6 +125,9 @@ class RuntimeFilter(BaseModel):
             raise ValueError("A filter takes values or a timeRange")
         if self.values and self.time_range is not None:
             raise ValueError("A filter takes either values or a timeRange, not both")
+        # A range is always kept: there is no "outside this range" filter.
+        if self.exclude and self.time_range is not None:
+            raise ValueError("A timeRange filter cannot exclude")
         return self
 
     @model_validator(mode="after")
@@ -163,7 +170,8 @@ def _query_filter(runtime: RuntimeFilter) -> dict[str, Any]:
             "op": "TEMPORAL_RANGE",
             "val": runtime.time_range,
         }
-    return {"col": runtime.column, "op": "IN", "val": runtime.values}
+    op = "NOT IN" if runtime.exclude else "IN"
+    return {"col": runtime.column, "op": op, "val": runtime.values}
 
 
 def query_context_payload(

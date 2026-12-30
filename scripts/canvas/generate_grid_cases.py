@@ -156,6 +156,20 @@ CASES: list[dict[str, Any]] = [
             {"colSpan": 6},
         ],
     },
+    {
+        "name": (
+            "a child that a container grew into goes down, not across, even "
+            "with room beside it"
+        ),
+        "columns": 24,
+        "layouts": [
+            {"col": 1, "row": 1, "colSpan": 16, "rowSpan": 6},
+            {"col": 1, "row": 3, "colSpan": 8, "rowSpan": 2},
+            {"col": 9, "row": 3, "colSpan": 8, "rowSpan": 2},
+        ],
+        # The container's row span before the write grew it.
+        "grownFrom": [2, None, None],
+    },
     {"name": "an empty grid resolves to nothing", "columns": 24, "layouts": []},
 ]
 
@@ -541,7 +555,9 @@ def build() -> dict[str, Any]:
     resolved = []
     for case in CASES:
         rects, stored = resolve_grid(
-            [dict(layout) for layout in case["layouts"]], case["columns"]
+            [dict(layout) for layout in case["layouts"]],
+            case["columns"],
+            case.get("grownFrom"),
         )
         resolved.append(
             {**case, "expected": [_dump(r) for r in rects], "stored": stored}

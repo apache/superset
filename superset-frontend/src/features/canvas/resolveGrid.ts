@@ -33,8 +33,8 @@
  *
  * - An explicitly placed child (`col`/`row` set) that overlaps something
  *   resolved before it moves aside: along its own row while there is room to
- *   its right, and only down once the row is full, back at the column it
- *   asked for.
+ *   its right, and only down once the row is full or when what it overlaps
+ *   is a container that grew into it, back at the column it asked for.
  * - An auto-placed child (`col`/`row` omitted) takes the first free slot that
  *   fits its span, scanning from a cursor that only moves forward.
  *
@@ -61,6 +61,9 @@ const blocker = (
   placed: GridPlacement[],
 ): GridPlacement | undefined => placed.find(other => overlaps(rect, other));
 
+const blocking = (rect: GridPlacement, placed: GridPlacement[]): number =>
+  placed.findIndex(other => overlaps(rect, other));
+
 /**
  * The first row past `row` where a `rowSpan`-tall band can have room that it
  * has none of at `row`: where something in that band ends. Mirrors the
@@ -85,12 +88,19 @@ const nextRow = (
  *
  * Mirrors the server's `resolve_grid`. Spans default to the full width and a
  * single row, and a span wider than the grid is clamped to it.
+ *
+ * `grownFrom` is, per child, the row span a container had before it was grown
+ * to fit its content. A widget a container grew into goes down under it
+ * rather than across: it was clear of the container until it grew.
  */
 export function resolveGrid(
   layouts: GridLayout[],
   columns: number,
+  grownFrom?: (number | null | undefined)[],
 ): GridPlacement[] {
   const placed: GridPlacement[] = [];
+  // Where each placed rectangle ended before it grew, for those that did.
+  const bottomsBefore: (number | undefined)[] = [];
   const resolved: GridPlacement[] = [];
   let cursorRow = 1;
   let cursorCol = 1;
@@ -104,19 +114,24 @@ export function resolveGrid(
       const home = layout.col;
       rect = { col: home, row: layout.row as number, colSpan, rowSpan };
       for (
-        let found = blocker(rect, placed);
-        found;
-        found = blocker(rect, placed)
+        let hit = blocking(rect, placed);
+        hit >= 0;
+        hit = blocking(rect, placed)
       ) {
+        const found = placed[hit];
         const right = found.col + found.colSpan;
-        if (right + colSpan - 1 <= columns) {
+        const before = bottomsBefore[hit];
+        const grownInto = before !== undefined && before <= rect.row;
+        if (!grownInto && right + colSpan - 1 <= columns) {
           // Room beside it on this row: a widget dropped on the left half of
           // a row slides its neighbour into the free right half, rather than
           // sending it to a row of its own and leaving that half empty.
           rect = { ...rect, col: right };
         } else {
-          // The row is full to the right, so down it goes -- back at the
-          // column it asked for.
+          // The row is full to the right, or a container grew into it from
+          // above, so down it goes -- back at the column it asked for. Sliding
+          // sideways would send a widget under a grown container across the
+          // canvas.
           rect = {
             ...rect,
             col: home,
@@ -146,8 +161,14 @@ export function resolveGrid(
       cursorCol = rect.col + colSpan;
     }
 
+    const spanBefore = grownFrom?.[resolved.length];
     placed.push(rect);
     resolved.push(rect);
+    bottomsBefore.push(
+      typeof spanBefore === 'number' && spanBefore < rect.rowSpan
+        ? rect.row + spanBefore
+        : undefined,
+    );
   });
 
   return resolved;
@@ -460,6 +481,12 @@ export interface GridTree {
   columns: Record<string, number>;
   /** Rows a container keeps above its grid for its own chrome, e.g. a title. */
   chromeRows: Record<string, number>;
+  /**
+   * For a container whose grid has rows of another height than its parent's,
+   * its parent's rows that so many of its own take. Mirrors the server's
+   * `content_rows`; a container not named here takes its rows as they are.
+   */
+  contentRows?: Record<string, (rows: number) => number>;
 }
 
 /** How deep each grid sits, so the innermost can be settled first. */
@@ -532,7 +559,9 @@ export function fitContainers(
     // An empty container keeps the height it was given: there is nothing in
     // it to measure, and the chrome alone is not a reason to resize it.
     if (extent === 0) return;
-    const needed = extent + (tree.chromeRows[container] ?? 0);
+    const needed =
+      (tree.contentRows?.[container]?.(extent) ?? extent) +
+      (tree.chromeRows[container] ?? 0);
     const layout = at(container);
     if ((layout.rowSpan || 1) >= needed) return;
     grown = {
@@ -566,6 +595,10 @@ export function fitPlacements(
     resolveGrid(
       children.map(id => grown[id] ?? {}),
       columns,
+      // What grew here pushes what it grew into down, as on the server.
+      children.map(id =>
+        grown[id] !== layouts[id] ? (layouts[id]?.rowSpan ?? 1) : undefined,
+      ),
     ).forEach((rect, index) => {
       placements[children[index]] = rect;
     });

@@ -143,6 +143,8 @@ class _Validator:
         self.previous_props = previous_props or {}
         self.tidy = set(tidy)
         self.shrink = set(shrink)
+        # The row span each container had before this write grew it.
+        self.grown_from: dict[str, int] = {}
         self.widget_types = widget_types
         self.resolver = resolver
         self.strict = None if strict_nodes is None else set(strict_nodes)
@@ -402,6 +404,7 @@ class _Validator:
             current = layout.get("rowSpan") or 1
             if current < rows:
                 layout["rowSpan"] = min(rows, MAX_GRID_ROW_SPAN)
+                self.grown_from[node_id] = current
             elif rows and current > rows and node_id in self.shrink:
                 # Not below its type's minimum, which later writes enforce.
                 layout["rowSpan"] = max(
@@ -454,7 +457,14 @@ class _Validator:
 
         if columns is None or len(layouts) != len(children):
             return []
-        rects, stored = self._settle(parent_id, limits, layouts, columns, tidy=not kept)
+        rects, stored = self._settle(
+            parent_id,
+            limits,
+            layouts,
+            columns,
+            tidy=not kept,
+            grown_from=[self.grown_from.get(child_id) for child_id in children],
+        )
         self._check_rows(children, rects)
         for child_id, layout in zip(children, stored, strict=True):
             if child_id not in kept:
@@ -468,12 +478,13 @@ class _Validator:
         layouts: list[dict[str, Any]],
         columns: int,
         tidy: bool,
+        grown_from: list[int | None],
     ) -> tuple[list[Rect], list[dict[str, Any]]]:
         """Resolve a grid, tidying it if a write asked to."""
         # Not a grid holding kept children (``tidy`` false): those resolve
         # from a layout that is never stored, so tidying would not hold.
         if not tidy or parent_id not in self.tidy:
-            return resolve_grid(layouts, columns)
+            return resolve_grid(layouts, columns, grown_from)
         return compact_grid(self._evened(limits, layouts, columns), columns)
 
     def _evened(

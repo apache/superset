@@ -621,6 +621,18 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                               type: string
                             source:
                               type: string
+                      notices:
+                        description: >-
+                          Worth knowing about the new canvas, such as a name
+                          it shares; nothing was left out for these.
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            code:
+                              type: string
+                            message:
+                              type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -649,6 +661,7 @@ class CanvasRestApi(BaseSupersetModelRestApi):
             id=converted.canvas.id,
             uuid=str(converted.canvas.uuid),
             report=report_payload(converted.report),
+            notices=report_payload(converted.notices),
         )
 
     @expose("/<int:pk>", methods=("PUT",))
@@ -1381,6 +1394,8 @@ class CanvasRestApi(BaseSupersetModelRestApi):
           description: >-
             Runs the query the placement's stored `dataBinding` describes, as
             the caller, narrowed by `runtime_filters` on the binding's source.
+            For a `filter.select` on a dataset, returns its column's distinct
+            values, the filter's options.
             With the `X-Canvas-Draft` header, reads the placement from the
             caller's draft of this canvas; with `X-Canvas-Version`, from that
             version of it, which only its editors can read. Each dataset
@@ -1431,6 +1446,10 @@ class CanvasRestApi(BaseSupersetModelRestApi):
                               For a semantic view, the selection version the
                               filter's column was picked under; a versioned
                               view refuses a filter without its current one.
+                          exclude:
+                            type: boolean
+                            description: >-
+                              Keep the rows whose value is not one of values.
           responses:
             200:
               description: The placement's datasets

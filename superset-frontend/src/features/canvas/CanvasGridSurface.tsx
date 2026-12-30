@@ -97,6 +97,8 @@ import {
   type Aim,
   changesAnything,
   chooseDrop,
+  chooseNudge,
+  clearOf,
   type GridState,
 } from './dragStates';
 import type { LayoutGesture } from './useCanvasLayout';
@@ -1319,11 +1321,17 @@ export default function CanvasGridSurface({
         there.childIds.map(id => there.layouts[id] ?? {}),
         over.columns,
       );
+      // Grazing what is already there is a matter of aim, as within a grid:
+      // put back into the slot it came from, a filter must not push the bar's
+      // other filters onto a row of their own and the bar down the page.
+      const landed = over.stacked
+        ? placement
+        : (clearOf(placement, resolved, over.columns) ?? placement);
       return {
         nodeId: current.nodeId,
         parentId: over.parentId,
-        placement,
-        index: insertIndex(resolved, placement),
+        placement: landed,
+        index: insertIndex(resolved, landed),
       };
     },
     [columns, drag, parentId, stacked, gap, rowUnit, constraints],
@@ -1492,7 +1500,10 @@ export default function CanvasGridSurface({
       // showing. Without it a drop sitting inside the sticky band would write
       // the cell the pointer is nearest rather than the one on screen -- the
       // one disagreement this whole arrangement exists to rule out.
-      const chosen = chooseDrop(gridState, nodeId, kind, snap, aim, held);
+      const chosen =
+        via === 'keyboard' && kind === 'move'
+          ? chooseNudge(gridState, nodeId, placement, snap, aim)
+          : chooseDrop(gridState, nodeId, kind, snap, aim, held);
       // Both no-op checks inside `changesAnything` matter. A gesture that
       // moved nothing resolves back to `origin`, and sending that would write
       // the geometry the widget had when it was grabbed over anything that
@@ -1911,9 +1922,8 @@ export default function CanvasGridSurface({
               corner,
             );
       // A key press aims at exactly one cell, so that cell *is* the aim:
-      // there is no fraction for the readings to be told apart by, and a
-      // nudge onto a neighbour's own slot trades places with it just as a
-      // drop there does.
+      // there is no fraction for the readings to be told apart by. A nudge
+      // into a neighbour it touches trades places with it (`chooseNudge`).
       commit(
         nodeId,
         kind,

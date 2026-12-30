@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from flask import current_app
 from superset_core.canvas import StoredWidget
 
 from superset.canvas.data import (
@@ -107,9 +108,9 @@ class GetPlacementDataCommand(BaseCommand):
     """
     Run a placement's query as the caller. The query comes from the stored
     definition, the caller's draft of the canvas, or a version of it; the
-    caller only adds runtime filters. Reading needs access to the canvas and
-    to the binding's dataset or semantic view, which the chart data pipeline
-    checks.
+    caller only adds runtime filters. A dataset ``filter.select``'s query is
+    its options. Reading needs access to the canvas and to the binding's
+    dataset or semantic view, which the chart data pipeline checks.
     """
 
     def __init__(
@@ -145,7 +146,31 @@ class GetPlacementDataCommand(BaseCommand):
             self._draft_token,
             self._version_uuid,
         )
-        binding = placement.props.get("dataBinding")
+        props = placement.props
+        if placement.widget_type == "filter.select":
+            binding = filter_options_binding(props)
+        else:
+            binding = props.get("dataBinding")
         if not isinstance(binding, dict) or source_of(binding) is None:
             raise CanvasPlacementUnboundError()
         return binding
+
+
+def filter_options_binding(props: dict[str, Any]) -> dict[str, Any] | None:
+    """
+    The query for a dataset ``filter.select``'s options: its column's distinct
+    values. Run through the chart data pipeline as the viewer, as a dashboard's
+    select filter fetches its options, so reading them needs the dataset's
+    access and nothing more.
+    """
+    dataset_id = props.get("datasetId")
+    column = props.get("column")
+    if not isinstance(dataset_id, int) or not isinstance(column, str) or not column:
+        return None
+    return {
+        "datasetId": dataset_id,
+        "dimensions": [column],
+        "orderBy": [{"field": column}],
+        # As many options as a dashboard select filter fetches.
+        "rowLimit": current_app.config["NATIVE_FILTER_DEFAULT_ROW_LIMIT"] or 1000,
+    }

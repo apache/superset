@@ -56,7 +56,10 @@ from superset.widgets.controls import (
     TabControls,
     TabsControls,
 )
-from superset.widgets.filter_bar_layout import vertical_bar_rows
+from superset.widgets.filter_bar_layout import (
+    horizontal_bar_rows,
+    vertical_bar_rows,
+)
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -844,7 +847,7 @@ class FilterBar(Widget):
     def content_rows(cls, props: dict[str, Any] | None, rows: int) -> int:
         props = props or {}
         if props.get("orientation") != "vertical":
-            return super().content_rows(props, rows)
+            return horizontal_bar_rows(rows)
         return vertical_bar_rows(rows, props.get("applyMode") == "manual")
 
     @classmethod

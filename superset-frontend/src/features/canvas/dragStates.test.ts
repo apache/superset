@@ -22,6 +22,8 @@ import {
   candidates,
   changesAnything,
   chooseDrop,
+  chooseNudge,
+  clearOf,
   type Drop,
   enumerate,
   type GridState,
@@ -406,4 +408,158 @@ test('a small widget dropped inside a large one lands on it', () => {
 
   expect(trades).toHaveLength(1);
   expect(trades[0].partner).toBe('wall');
+});
+
+/** A dashboard-like row: three tiles side by side, more widgets below. */
+const tiles = grid({
+  orders: { col: 1, row: 1, colSpan: 8, rowSpan: 4 },
+  revenue: { col: 9, row: 1, colSpan: 8, rowSpan: 4 },
+  users: { col: 17, row: 1, colSpan: 8, rowSpan: 4 },
+  below: { col: 1, row: 5, colSpan: 24, rowSpan: 6 },
+});
+
+test('a drop that only grazes a neighbour moves nothing else', () => {
+  // Orders dragged a column into Revenue: about 12% of its width. Taken
+  // literally that pushes Revenue, which has no room on the row and wraps,
+  // taking everything under it down too.
+  const snap = { col: 2, row: 1, colSpan: 8, rowSpan: 4 };
+  const chosen = chooseDrop(tiles, 'orders', 'move', snap, aimAt(2, 1));
+
+  expect(chosen?.drop.kind).toBe('clear');
+  expect(chosen?.placements).toEqual(tiles.placements);
+  // Back where it was, which `changesAnything` then declines to write.
+  expect(
+    changesAnything(chosen!, tiles.placements.orders, tiles.placements.orders),
+  ).toBe(false);
+});
+
+test('a nudged filter settles beside its neighbours instead of pushing them', () => {
+  const bar = grid({
+    region: { col: 1, row: 1, colSpan: 6, rowSpan: 2 },
+    country: { col: 7, row: 1, colSpan: 6, rowSpan: 2 },
+    city: { col: 13, row: 1, colSpan: 6, rowSpan: 2 },
+  });
+  // A quarter of its width towards the next filter, short of landing on it.
+  const snap = { col: 2, row: 1, colSpan: 6, rowSpan: 2 };
+  const chosen = chooseDrop(bar, 'region', 'move', snap, aimAt(2.4, 1));
+
+  expect(chosen?.placements).toEqual(bar.placements);
+});
+
+test('a drop into free space beside a neighbour it grazes lands in the free space', () => {
+  // A gap at the end of the row: grazing the last tile from the right puts
+  // the dragged one in the gap rather than pushing the tile.
+  const gapped = grid({
+    a: { col: 1, row: 1, colSpan: 8, rowSpan: 4 },
+    b: { col: 9, row: 1, colSpan: 8, rowSpan: 4 },
+    c: { col: 1, row: 10, colSpan: 8, rowSpan: 4 },
+  });
+  const snap = { col: 16, row: 1, colSpan: 8, rowSpan: 4 };
+  const chosen = chooseDrop(gapped, 'c', 'move', snap, aimAt(16, 1));
+
+  expect(chosen?.drop.kind).toBe('clear');
+  expect(chosen?.placements.c).toEqual({
+    col: 17,
+    row: 1,
+    colSpan: 8,
+    rowSpan: 4,
+  });
+  expect(chosen?.placements.a).toEqual(gapped.placements.a);
+  expect(chosen?.placements.b).toEqual(gapped.placements.b);
+});
+
+test('landing squarely on a neighbour is not cleared', () => {
+  // Half or more of the smaller of the two is a real landing: the trade
+  // still wins there.
+  const snap = { col: 5, row: 1, colSpan: 8, rowSpan: 4 };
+
+  expect(clearOf(snap, [tiles.placements.revenue], 24)).toBeUndefined();
+  const chosen = chooseDrop(
+    tiles,
+    'orders',
+    'move',
+    { col: 9, row: 1, colSpan: 8, rowSpan: 4 },
+    aimAt(9, 1),
+  );
+  expect(chosen?.drop.kind).toBe('swap');
+});
+
+test('a drop that overlaps nothing has nothing to clear', () => {
+  expect(
+    clearOf(
+      { col: 1, row: 20, colSpan: 4, rowSpan: 2 },
+      Object.values(tiles.placements),
+      24,
+    ),
+  ).toBeUndefined();
+});
+
+test('clearing never moves a drop further than half its own size', () => {
+  // Grazing both sides of a two-column gap it cannot fit in: the nearest
+  // free spot is a long way off, which is no longer a correction of aim.
+  const sides = [
+    { col: 1, row: 1, colSpan: 10, rowSpan: 10 },
+    { col: 13, row: 1, colSpan: 12, rowSpan: 10 },
+  ];
+
+  expect(
+    clearOf({ col: 10, row: 1, colSpan: 4, rowSpan: 2 }, sides, 24),
+  ).toBeUndefined();
+});
+
+test('an arrow key towards a touching neighbour trades places with it', () => {
+  // Every tile of the row touches the next, so a one-cell step only grazes:
+  // read as a drop that clears back to where it started, and no arrow key
+  // moved any tile at all.
+  const right = { col: 2, row: 1, colSpan: 8, rowSpan: 4 };
+  const chosen = chooseNudge(
+    tiles,
+    'orders',
+    tiles.placements.orders,
+    right,
+    aimAt(2, 1),
+  );
+
+  expect(chosen?.drop.kind).toBe('swap');
+  expect(chosen?.drop.partner).toBe('revenue');
+  expect(chosen?.placements.orders).toEqual(tiles.placements.revenue);
+  expect(chosen?.placements.revenue).toEqual(tiles.placements.orders);
+  expect(
+    changesAnything(chosen!, tiles.placements.orders, tiles.placements.orders),
+  ).toBe(true);
+
+  const left = { col: 8, row: 1, colSpan: 8, rowSpan: 4 };
+  expect(
+    chooseNudge(tiles, 'revenue', tiles.placements.revenue, left, aimAt(8, 1))
+      ?.drop.partner,
+  ).toBe('orders');
+});
+
+test('an arrow key into open space just moves', () => {
+  const free = grid({
+    a: { col: 1, row: 1, colSpan: 4, rowSpan: 2 },
+    b: { col: 9, row: 1, colSpan: 4, rowSpan: 2 },
+  });
+  const step = { col: 2, row: 1, colSpan: 4, rowSpan: 2 };
+  const chosen = chooseNudge(free, 'a', free.placements.a, step, aimAt(2, 1));
+
+  expect(chosen?.placements.a).toEqual(step);
+  expect(chosen?.placements.b).toEqual(free.placements.b);
+});
+
+test('clearing a graze looks past the neighbour it would run into next', () => {
+  // Dropped beside A it grazes A; the spot clear of A runs into B, and the
+  // way clear of both is one row down, which only B's edge supplies.
+  const pair = grid({
+    a: { col: 1, row: 1, colSpan: 3, rowSpan: 4 },
+    b: { col: 7, row: 1, colSpan: 2, rowSpan: 2 },
+  });
+  const snap = { col: 3, row: 2, colSpan: 4, rowSpan: 3 };
+
+  expect(clearOf(snap, [pair.placements.a, pair.placements.b], 24)).toEqual({
+    col: 4,
+    row: 3,
+    colSpan: 4,
+    rowSpan: 3,
+  });
 });

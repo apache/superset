@@ -36,6 +36,8 @@ export interface ConvertedCanvas {
   id: number;
   uuid: string;
   report: ConversionIssue[];
+  /** Worth knowing, but nothing was left out for it: a name in use, say. */
+  notices?: ConversionIssue[];
 }
 
 export async function convertDashboardToCanvas(
@@ -129,6 +131,14 @@ export default function ConvertToCanvasModal({
                 )}
               />
             )}
+            {(created.notices ?? []).map(notice => (
+              <Alert
+                key={notice.code}
+                type="info"
+                closable={false}
+                message={notice.message}
+              />
+            ))}
           </div>
         ) : (
           <Form layout="vertical">
