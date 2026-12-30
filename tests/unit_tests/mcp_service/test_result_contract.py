@@ -905,7 +905,8 @@ def test_empty_and_failed_children_are_partial(tool: str, key: str) -> None:
             {"error": "Query failed", "error_type": "QueryError"},
         ]
     }
-    assert not is_failed_tool_result(_tool_result(payload))
+    # Partial for the client, but still retried rather than cached.
+    assert is_failed_tool_result(_tool_result(payload))
     assert _status(payload, tool)["status"] == "partial"
 
 
@@ -953,3 +954,17 @@ def test_documented_filter_shapes_match_contract() -> None:
         {"filters": _status({"data": ROWS})["filters"]},
         {"filters": _status({"data": ROWS}, arguments=FILTERED)["filters"]},
     ]
+
+
+def test_result_contract_is_documented_as_experimental() -> None:
+    """Warn adopters that the opt-in contract is not a stable client API."""
+    from pathlib import Path
+
+    docs = (
+        Path(__file__).parents[3] / "docs/admin_docs/configuration/mcp-server.mdx"
+    ).read_text()
+    section = docs.split("### Result status contract", 1)[1].split(
+        "### Error Sanitization", 1
+    )[0]
+    assert "This opt-in contract is experimental" in section
+    assert "not a stable client API" in section

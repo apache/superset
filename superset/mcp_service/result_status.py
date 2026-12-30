@@ -44,3 +44,19 @@ def all_results_failed(results: Any) -> bool:
         and bool(results)
         and all(is_failed_payload(result) for result in results)
     )
+
+
+def no_usable_results(results: Any) -> bool:
+    """True when a child failed and the rest have no rows, so a retry may help."""
+    return (
+        isinstance(results, list)
+        and any(is_failed_payload(result) for result in results)
+        and all(
+            is_failed_payload(result)
+            or (
+                isinstance(result, dict)
+                and result.get("error_type") in NO_ROWS_ERROR_TYPES
+            )
+            for result in results
+        )
+    )

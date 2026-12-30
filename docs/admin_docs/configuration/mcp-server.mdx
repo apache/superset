@@ -1722,6 +1722,9 @@ because they may be intentional content.
 
 ### Result status contract
 
+This opt-in contract is experimental and is not a stable client API. Its
+version, fields, and client rules may change before stabilization.
+
 A reporting client cannot tell from a tool result alone whether it may use the
 numbers: tools return expected failures as error schemas with `isError: false`,
 and row truncation or filter enforcement, when reported, uses tool-specific
@@ -1869,6 +1872,12 @@ MCP_STORE_CONFIG = {"enabled": True, "CACHE_REDIS_URL": "redis://redis:6379/0"}
 ```
 
 Every tool with a side effect (create/update/delete/execute) is always excluded from caching regardless of this setting -- see the `excluded_tools` default in `superset/mcp_service/mcp_config.py` for the current list.
+
+Returned failures bypass response caching independently of
+`MCP_RESULT_CONTRACT_ENABLED`. Dashboard and Canvas results also bypass caching
+when at least one child failed and every other child reports `NoData` or
+`NoDataError`, allowing the next call to retry. An all-empty result can be cached;
+a failed-plus-empty result remains `partial` in the enabled result contract.
 
 ---
 

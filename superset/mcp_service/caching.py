@@ -23,7 +23,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from superset.mcp_service.result_status import all_results_failed, is_failed_payload
+from superset.mcp_service.result_status import is_failed_payload, no_usable_results
 from superset.mcp_service.storage import get_mcp_store
 
 logger = logging.getLogger(__name__)
@@ -105,7 +105,9 @@ def is_failed_tool_result(result: Any) -> bool:
     (``DatasetError``, ``ChartError``...) whose JSON carries a truthy
     ``error_type`` or ``error``, not by raising. An explicit ``success=False``
     also reports failure, including schemas with a null ``error_type``.
-    Results flagged ``is_error`` count too.
+    Results flagged ``is_error`` count too. A failed child beside only
+    no-row outcomes also bypasses caching so a later call can retry, even
+    though the client-facing result contract classifies it as partial.
     """
     from superset.utils import json
 
@@ -117,7 +119,7 @@ def is_failed_tool_result(result: Any) -> bool:
         if not isinstance(payload, dict):
             return False
         return is_failed_payload(payload) or any(
-            all_results_failed(payload.get(key)) for key in ("charts", "widgets")
+            no_usable_results(payload.get(key)) for key in ("charts", "widgets")
         )
 
     structured = getattr(result, "structured_content", None)
