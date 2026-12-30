@@ -186,7 +186,9 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
   // The last evaluated range whose start and end resolved to the same instant.
   const [emptyTimeRange, setEmptyTimeRange] = useState<string | null>(null);
   const [evalResponse, setEvalResponse] = useState<string>(value);
-  const [tooltipTitle, setTooltipTitle] = useState<ReactNode | null>(t(value));
+  const [tooltipTitle, setTooltipTitle] = useState<ReactNode | null>(
+    translateTimeRangeLabel(value),
+  );
   const [isDescriptionHovered, setIsDescriptionHovered] = useState(false);
   const theme = useTheme();
   const [labelRef, labelIsTruncated] = useCSSTextTruncation<HTMLSpanElement>();
@@ -239,7 +241,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
         if (error) {
           setEvalResponse(error || '');
           setValidTimeRange(false);
-          setTooltipTitle(t(value) || null);
+          setTooltipTitle(translateTimeRangeLabel(value) || null);
         } else {
           /*
             HRT == human readable text
