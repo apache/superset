@@ -1052,7 +1052,7 @@ class TestExecuteSql:
         )
 
         async with Client(mcp_server) as client:
-            with pytest.raises(Exception):  # noqa: PT011
+            with pytest.raises(ToolError):
                 await client.call_tool(
                     "execute_sql",
                     {"request": {"database_id": 5, "sql": "SELECT 1"}},
