@@ -274,6 +274,8 @@ def downgrade() -> None:
             continue
         database.sqlalchemy_uri = reverted
         database.configuration_method = SQLALCHEMY_FORM
+        # Roll back against the catalog the connection names now, not the one it
+        # named at upgrade: a catalog edit moves the connection's datasets with it.
         if catalog := _explicit_catalog(reverted, extra):
             catalogs[database.id] = catalog
         extra.pop(MIGRATION_MARKER, None)

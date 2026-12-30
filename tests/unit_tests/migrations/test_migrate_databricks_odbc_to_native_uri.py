@@ -348,6 +348,67 @@ def test_schema_only_role_keeps_access_after_upgrade(mocker, session) -> None:
     assert ("[my_db].[main].[public]", "schema_access") not in role_views()
 
 
+def test_downgrade_uses_the_catalog_the_connection_names_now(mocker, session) -> None:
+    """
+    ``downgrade`` rolls catalogs back against the catalog the connection names at
+    downgrade time, not the one it named when it was upgraded.
+
+    Changing a connection's default catalog moves its datasets onto the new
+    catalog, and the reverted connection keeps pointing at that catalog, so those
+    are the datasets to keep.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database as CoreDatabase
+
+    engine = session.get_bind()
+    CoreDatabase.metadata.create_all(engine)
+    mocker.patch.object(migration, "op")
+    mocker.patch.object(migration, "db").Session.return_value = session
+    mocker.patch("superset.migrations.shared.catalogs.op")
+    mocker.patch(
+        "superset.migrations.shared.catalogs.db"
+    ).Session.return_value = session
+
+    database = CoreDatabase(
+        database_name="my_db",
+        sqlalchemy_uri=f"databricks+pyodbc://token:{MASK}@host:443/db",
+        extra=json.dumps({"engine_params": {"connect_args": {"catalog": "main"}}}),
+    )
+    session.add(database)
+    session.flush()
+    dataset = SqlaTable(table_name="t", schema="public", database_id=database.id)
+    session.add(dataset)
+    session.commit()
+    dataset_id = dataset.id
+
+    migration.upgrade()
+    session.expire_all()
+    assert session.get(SqlaTable, dataset_id).catalog == "main"
+
+    # Point the connection at another catalog, as an edit through the API would:
+    # the update command moves the connection's datasets onto the new catalog.
+    database = session.get(CoreDatabase, database.id)
+    extra = json.loads(database.extra)
+    extra["engine_params"]["connect_args"]["catalog"] = "other"
+    database.extra = json.dumps(extra)
+    session.query(SqlaTable).filter_by(database_id=database.id).update(
+        {"catalog": "other"}
+    )
+    session.commit()
+
+    migration.downgrade()
+    session.expire_all()
+
+    # Rolling back against the upgrade-time catalog would have dropped the dataset
+    # as one outside the default catalog.
+    dataset = session.get(SqlaTable, dataset_id)
+    assert dataset is not None
+    assert dataset.catalog is None
+    assert json.loads(session.get(CoreDatabase, database.id).extra) == {
+        "engine_params": {"connect_args": {"catalog": "other"}}
+    }
+
+
 def test_configuration_method_follows_the_uri_scheme(engine) -> None:
     """Converted rows open the dynamic form; downgrade restores the URI form."""
     with Session(engine) as seed:
