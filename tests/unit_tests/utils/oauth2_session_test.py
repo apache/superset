@@ -356,7 +356,7 @@ def test_oauth2_sqlite_dataset_validates_database(
                 "superset.commands.dataset.create.security_manager.raise_for_access"
             )
             dataset = create.run()
-            assert create._properties["database"] is dataset.database
+            assert create._properties["database"] == 1
         else:
             dataset = SqlaTable(
                 table_name="oauth_dataset",

@@ -112,6 +112,22 @@ function extractValue(
   return { value, allValues: [] };
 }
 
+/**
+ * Reads a metric by its label. A layer can reuse that name for a value it
+ * computes: Path scales `width` and Scatter scales `radius`. So the metric's
+ * own entry in extraProps wins, even when it is empty.
+ */
+function extractMetricValue(
+  o: JsonObject,
+  metricLabel: string,
+  checkPoints = true,
+): ReturnType<typeof extractValue> {
+  const extraProps = o.object?.extraProps ?? {};
+  return Object.prototype.hasOwnProperty.call(extraProps, metricLabel)
+    ? { value: extraProps[metricLabel] ?? '', allValues: [] }
+    : extractValue(o, metricLabel, checkPoints);
+}
+
 function formatValue(value: any): string {
   if (value === '') return '';
 
@@ -148,13 +164,11 @@ function buildFieldBasedTooltipItems(
 
     if (!label || !fieldName) return;
 
-    const extracted = extractValue(o, fieldName);
+    const extracted =
+      item.item_type === 'metric'
+        ? extractMetricValue(o, fieldName)
+        : extractValue(o, fieldName);
     let { value } = extracted;
-    // we use an empty string as sentinal for "missing value"
-    // but want to keep other falsy values like '0'
-    if (value === '' && item.item_type === 'metric') {
-      value = o.object?.metric || '';
-    }
 
     if (
       formData.viz_type === 'deck_screengrid' &&
@@ -163,6 +177,8 @@ function buildFieldBasedTooltipItems(
       value = extracted.allValues.join(', ');
     }
 
+    // we use an empty string as sentinel for "missing value"
+    // but want to keep other falsy values like '0'
     if (value !== '') {
       const formattedValue =
         value === NULL_CATEGORY_KEY
@@ -205,7 +221,7 @@ function buildFieldBasedTooltipItems(
   );
 
   if (!hasSelectedMetricItem && foundMetricAlias) {
-    const { value } = extractValue(o, foundMetricAlias, false);
+    const { value } = extractMetricValue(o, foundMetricAlias, false);
     const metricValue = value === '' ? (o.object?.metric ?? '') : value;
     if (metricValue !== '') {
       tooltipItems.push(
@@ -260,12 +276,11 @@ function processTooltipContentItem(
 
   if (!fieldName) return {};
 
-  const extractResult = extractValue(o, fieldName);
-  let { value } = extractResult;
-
-  if (item?.item_type === 'metric' && value === '') {
-    value = o.object?.metric || '';
-  }
+  const isMetric = item?.item_type === 'metric';
+  const extractResult = isMetric
+    ? extractMetricValue(o, fieldName)
+    : extractValue(o, fieldName);
+  const { value } = extractResult;
 
   if (formData.viz_type === 'deck_screengrid' && !value) {
     return createScreenGridData(o, fieldName, extractResult);
@@ -279,7 +294,9 @@ function processTooltipContentItem(
     };
   }
 
-  if (value !== '') {
+  // The template data starts as a copy of the layer's props, so an empty metric
+  // has to replace a prop of the same name.
+  if (value !== '' || (isMetric && o.object?.[fieldName] != null)) {
     return { [fieldName]: value };
   }
 

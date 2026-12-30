@@ -24,7 +24,7 @@ import hashlib
 import hmac
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Sequence
 
 import backoff
 from flask import current_app
@@ -754,6 +754,31 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             "storage: it bypasses the locking, quota, and validation that "
             "make writing a value safe. Use ctx.storage.persistent.set() "
             "(or ExtensionStorageDAO.set() from backend code) instead."
+        )
+
+    @classmethod
+    def upsert(
+        cls,
+        attributes: dict[str, Any],
+        *,
+        lookup_columns: Sequence[str] | None = None,
+    ) -> ExtensionStorage:
+        """Not supported for this DAO.
+
+        `upsert()` is `BaseDAO`'s generic update-or-create. Its lookup does not
+        go through `base_filter`, so it could update a row that belongs to
+        another extension, and like `create()` it skips the locking, quota,
+        and validation in `set()`.
+
+        :raises NotImplementedError: always; use `ExtensionStorageDAO.set()`
+            (or the ambient `ctx.storage.persistent.set()` accessor) instead.
+        """
+        raise NotImplementedError(
+            "ExtensionStorageDAO.upsert() is not supported for extension "
+            "storage: it bypasses the extension scoping, locking, quota, and "
+            "validation that make writing a value safe. Use "
+            "ctx.storage.persistent.set() (or ExtensionStorageDAO.set() from "
+            "backend code) instead."
         )
 
     # ── Delete ────────────────────────────────────────────────────────────────

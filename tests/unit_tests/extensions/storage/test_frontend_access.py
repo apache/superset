@@ -31,7 +31,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch, PropertyMock
 
 import pytest
-from flask import Flask, g
+from flask import Flask, g, Response
 from flask_babel import Babel
 from sqlalchemy.orm.session import Session
 from superset_core.extensions.storage.access import FrontendAccess
@@ -40,7 +40,10 @@ from superset_core.extensions.storage.persistent import PersistentSetOptions
 from superset_core.extensions.types import Manifest
 
 from superset import db
-from superset.exceptions import AcquireDistributedLockFailedException
+from superset.exceptions import (
+    AcquireDistributedLockFailedException,
+    LockAlreadyHeldException,
+)
 from superset.extensions.context import use_context
 from superset.extensions.storage import access as storage_access, ephemeral_dao
 from superset.extensions.storage.access import (
@@ -54,6 +57,11 @@ from superset.extensions.storage.api import ExtensionStorageRestApi
 from superset.extensions.storage.ephemeral import EphemeralState
 from superset.extensions.storage.persistent import PersistentState
 from superset.extensions.storage.persistent_model import ExtensionStorage
+from superset.key_value.types import (
+    JsonKeyValueCodec,
+    KeyValueCodec,
+    PickleKeyValueCodec,
+)
 from tests.unit_tests.extensions.storage.conftest import create_context
 
 PUBLISHER = "test-org"
@@ -91,6 +99,7 @@ def storage_app(app: Flask, session: Session) -> Iterator[Flask]:
     app.appbuilder = MagicMock()
     app.appbuilder.sm.is_item_public.return_value = True
     cache = _DictCache()
+    ephemeral_dao._limit_warnings.clear()
     with (
         patch("superset.extensions.storage.persistent_dao.DistributedLock"),
         patch(
@@ -109,6 +118,26 @@ def _extension() -> dict[str, MagicMock]:
     return {EXTENSION_ID: MagicMock(manifest=manifest)}
 
 
+def _rest_response(
+    app: Flask,
+    handler: str,
+    *args: str,
+    query: str = "?shared=true",
+    json: dict[str, Any] | None = None,
+) -> Response:
+    """Call a storage route as user 7."""
+    method = {"set": "PUT", "delete": "DELETE"}.get(handler.split("_")[0], "GET")
+    with app.test_request_context(
+        f"/api/v1/extensions/{PUBLISHER}/{NAME}/storage{query}",
+        method=method,
+        json=json,
+    ):
+        g.user = MagicMock(id=7)
+        return app.make_response(
+            getattr(ExtensionStorageRestApi(), handler)(PUBLISHER, NAME, *args)
+        )
+
+
 def _rest(
     app: Flask,
     handler: str,
@@ -117,17 +146,8 @@ def _rest(
     json: dict[str, Any] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Call a storage route as user 7 and return (status, JSON body)."""
-    method = {"set": "PUT", "delete": "DELETE"}.get(handler.split("_")[0], "GET")
-    with app.test_request_context(
-        f"/api/v1/extensions/{PUBLISHER}/{NAME}/storage{query}",
-        method=method,
-        json=json,
-    ):
-        g.user = MagicMock(id=7)
-        body, status = getattr(ExtensionStorageRestApi(), handler)(
-            PUBLISHER, NAME, *args
-        )
-    return status, body.get_json()
+    response = _rest_response(app, handler, *args, query=query, json=json)
+    return response.status_code, response.get_json()
 
 
 def _backend_set(
@@ -712,6 +732,11 @@ def test_ephemeral_shared_key_count_is_locked_per_extension(
     _backend_set_ephemeral(storage_app, "k", 2, "readwrite")
     assert events == ["enter key", "exit key"]
 
+    # A missing key may be one the cache evicted while its slot was counted.
+    events.clear()
+    _backend_remove_ephemeral(storage_app, "missing")
+    assert events == nested
+
 
 def _index(app: Flask) -> dict[str, float] | None:
     cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
@@ -976,8 +1001,12 @@ def test_ephemeral_lock_timeout_is_a_503(
     mock_get_ext.return_value = _extension()
     ephemeral_shared_lock.side_effect = AcquireDistributedLockFailedException("held")
     with patch("backoff._sync.time.sleep"):
-        status, _ = _rest(storage_app, handler, "k", json={"value": 1, "ttl": 60})
-    assert status == 503
+        response = _rest_response(
+            storage_app, handler, "k", json={"value": 1, "ttl": 60}
+        )
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "2"
+    assert response.cache_control.no_store
 
 
 @patch("superset.extensions.storage.utils.get_extensions")
@@ -1041,6 +1070,316 @@ def test_ephemeral_invalid_key_limit_leaves_backend_writes_alone(
         _backend_set_ephemeral(storage_app, "a", 2, "readwrite")
         assert _backend_get_ephemeral(storage_app, "a") == 2
     assert _index(storage_app) is None
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_backend_overwrite_frees_the_slot_after_a_held_lock(
+    mock_get_ext: MagicMock, storage_app: Flask, ephemeral_shared_lock: MagicMock
+) -> None:
+    """A backend overwrite that finds the index lock held is retried, and the
+    retry still frees the key's slot."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 1)
+    assert _rest_create(storage_app, "a") == 200
+    refusals = [LockAlreadyHeldException("held")]
+
+    @contextmanager
+    def lock(**kwargs: Any) -> Iterator[None]:
+        if "key" not in kwargs and refusals:
+            raise refusals.pop()
+        yield
+
+    ephemeral_shared_lock.side_effect = lock
+    with patch("backoff._sync.time.sleep"):
+        _backend_set_ephemeral(storage_app, "a", 2, "readwrite")
+    assert not refusals
+    assert _backend_get_ephemeral(storage_app, "a") == 2
+    assert _rest_create(storage_app, "b") == 200
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_backend_overwrite_goes_through_if_the_index_lock_stays_held(
+    mock_get_ext: MagicMock, storage_app: Flask, ephemeral_shared_lock: MagicMock
+) -> None:
+    """The count is best-effort, so its lock can't stop the backend from taking a
+    key back to `"none"`. The last try writes the value, holding the key's own
+    lock, and leaves the slot counted until its TTL."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 1)
+    assert _rest_create(storage_app, "a") == 200
+    index = _index(storage_app)
+    assert index
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    store = cache.set
+    held: list[str] = []
+    index_tries: list[bool] = []
+    writes: list[tuple[str, list[str]]] = []
+
+    @contextmanager
+    def lock(**kwargs: Any) -> Iterator[None]:
+        if "key" not in kwargs:
+            index_tries.append(bool(writes))
+            raise LockAlreadyHeldException("held")
+        held.append(kwargs["key"])
+        try:
+            yield
+        finally:
+            held.remove(kwargs["key"])
+
+    def record(key: str, value: Any, timeout: int | None = None) -> Any:
+        writes.append((key, list(held)))
+        return store(key, value, timeout)
+
+    ephemeral_shared_lock.side_effect = lock
+    with (
+        patch("backoff._sync.time.sleep"),
+        patch.object(cache, "set", side_effect=record),
+        patch.object(ephemeral_dao.logger, "warning") as warning,
+    ):
+        _backend_set_ephemeral(storage_app, "a", 2, "none")
+
+    # Every try asked for the index lock before anything was written.
+    assert index_tries == [False] * ephemeral_dao.LOCK_MAX_TRIES
+    assert writes == [(f"superset-ext:{EXTENSION_ID}:shared:a", ["a"])]
+    warning.assert_called_once()
+    assert EXTENSION_ID in warning.call_args.args
+    assert _backend_get_ephemeral(storage_app, "a") == 2
+    assert _index(storage_app) == index
+
+    ephemeral_shared_lock.side_effect = None
+    assert _rest(storage_app, "get_ephemeral", "a") == (200, {"result": None})
+    assert _rest_create(storage_app, "b") == 413
+    with patch.object(ephemeral_dao, "_now", return_value=max(index.values()) + 1):
+        assert _rest_create(storage_app, "b") == 200
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+@pytest.mark.parametrize("from_rest", [False, True])
+def test_ephemeral_overwrite_writes_nothing_if_a_lock_it_needs_stays_held(
+    mock_get_ext: MagicMock,
+    storage_app: Flask,
+    ephemeral_shared_lock: MagicMock,
+    from_rest: bool,
+) -> None:
+    """A backend overwrite needs the key's own lock, and a REST one the index
+    lock too; either raises with the old value and its slot in place."""
+    mock_get_ext.return_value = _extension()
+    assert _rest_create(storage_app, "a") == 200
+    index = _index(storage_app)
+
+    @contextmanager
+    def lock(**kwargs: Any) -> Iterator[None]:
+        if from_rest == ("key" not in kwargs):
+            raise LockAlreadyHeldException("held")
+        yield
+
+    ephemeral_shared_lock.side_effect = lock
+    with patch("backoff._sync.time.sleep"):
+        if from_rest:
+            assert _rest_create(storage_app, "a") == 503
+        else:
+            with pytest.raises(AcquireDistributedLockFailedException):
+                _backend_set_ephemeral(storage_app, "a", 2, "readwrite")
+    assert _backend_get_ephemeral(storage_app, "a") == "a"
+    assert _index(storage_app) == index
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+@pytest.mark.parametrize("backend_write", ["remove", "overwrite"])
+def test_ephemeral_refused_cache_write_keeps_the_slot(
+    mock_get_ext: MagicMock, storage_app: Flask, backend_write: str
+) -> None:
+    """Some cache backends report a failed write by returning False. The
+    REST-created value is then still stored, so it stays counted."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 1)
+    assert _rest_create(storage_app, "a") == 200
+
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    if backend_write == "remove":
+        value_key = f"superset-ext:{EXTENSION_ID}:shared:a"
+        delete = cache.delete
+
+        def refuse_value(key: str) -> Any:
+            return False if key == value_key else delete(key)
+
+        with patch.object(cache, "delete", side_effect=refuse_value):
+            _backend_remove_ephemeral(storage_app, "a")
+    else:
+        with patch.object(cache, "set", return_value=False):
+            _backend_set_ephemeral(storage_app, "a", 2, "readwrite")
+    assert _backend_get_ephemeral(storage_app, "a") == "a"
+    assert len(_index(storage_app) or {}) == 1
+    assert _rest_create(storage_app, "b") == 413
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_refused_index_write_is_logged(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """An index the cache refuses to store (memcached does past its item size
+    limit) leaves the count too low, which is logged."""
+    mock_get_ext.return_value = _extension()
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    store = cache.set
+
+    def refuse_index(key: str, value: Any, timeout: int | None = None) -> Any:
+        if key.endswith(":rest-shared-index"):
+            return False
+        return store(key, value, timeout)
+
+    with (
+        patch.object(cache, "set", side_effect=refuse_index),
+        patch.object(ephemeral_dao.logger, "warning") as warning,
+    ):
+        assert _rest_create(storage_app, "a") == 200
+        assert _rest_create(storage_app, "b") == 200
+    warning.assert_called_once()
+    assert EXTENSION_ID in warning.call_args.args
+
+
+class _CodecCache(_DictCache):
+    """Stores encoded values, as `SupersetMetastoreCache` does, so that
+    changing `codec` leaves older entries undecodable."""
+
+    codec: KeyValueCodec = JsonKeyValueCodec()
+
+    def get(self, key: str) -> Any:
+        stored = self.data.get(key)
+        return None if stored is None else self.codec.decode(stored)
+
+    def set(self, key: str, value: Any, timeout: int | None = None) -> None:
+        super().set(key, self.codec.encode(value), timeout)
+
+
+@pytest.fixture
+def codec_changed_app(storage_app: Flask) -> Iterator[Flask]:
+    """`storage_app` holding a REST-created shared key `a` and its index, both
+    written before the cache's codec changed."""
+    cache = _CodecCache()
+    cache_manager = ephemeral_dao.cache_manager
+    with (
+        patch.object(cache_manager, "extension_ephemeral_state_cache", cache),
+        patch("superset.extensions.storage.utils.get_extensions") as mock_get_ext,
+    ):
+        mock_get_ext.return_value = _extension()
+        assert _rest_create(storage_app, "a") == 200
+        cache.codec = PickleKeyValueCodec()
+        yield storage_app
+
+
+def test_ephemeral_backend_set_replaces_an_undecodable_entry(
+    codec_changed_app: Flask,
+) -> None:
+    with patch.object(ephemeral_dao.logger, "warning") as warning:
+        _backend_set_ephemeral(codec_changed_app, "a", 2, "readwrite")
+    warning.assert_called_once()
+    assert _backend_get_ephemeral(codec_changed_app, "a") == 2
+
+
+def test_ephemeral_backend_remove_deletes_an_undecodable_entry(
+    codec_changed_app: Flask,
+) -> None:
+    """The entry goes, and so does the index the cache can't decode either."""
+    with patch.object(ephemeral_dao.logger, "warning") as warning:
+        _backend_remove_ephemeral(codec_changed_app, "a")
+    assert warning.call_count == 2
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    assert cache.data == {}
+
+
+def test_ephemeral_turning_the_limit_off_clears_an_undecodable_index(
+    codec_changed_app: Flask,
+) -> None:
+    _set_shared_key_limit(codec_changed_app, None)
+    assert _rest_create(codec_changed_app, "b") == 200
+    assert _index(codec_changed_app) is None
+
+
+@pytest.mark.parametrize("handler", ["set_ephemeral", "delete_ephemeral"])
+def test_ephemeral_rest_does_not_replace_an_undecodable_entry(
+    codec_changed_app: Flask, handler: str
+) -> None:
+    """The entry's access level can't be read, so the frontend may not write
+    over it or delete it."""
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    before = dict(cache.data)
+    with patch("flask_appbuilder.api.logging"):
+        status, _ = _rest(codec_changed_app, handler, "a", json={"value": 2, "ttl": 60})
+    assert status == 500
+    assert cache.data == before
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_backend_write_raises_when_the_cache_is_down(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """Only a decoding failure counts as a missing entry."""
+    mock_get_ext.return_value = _extension()
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    with (
+        patch.object(cache, "get", side_effect=RuntimeError("cache down")),
+        pytest.raises(RuntimeError),
+    ):
+        _backend_set_ephemeral(storage_app, "a", 2, "readwrite")
+    assert cache.data == {}
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_key_limit_warning_is_throttled_per_extension(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """Repeated refusals log one warning per extension per window."""
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 0)
+    with patch.object(ephemeral_dao.logger, "warning") as warning:
+        for _attempt in range(3):
+            assert _rest_create(storage_app, "a") == 413
+        warning.assert_called_once()
+
+        with storage_app.app_context():
+            with pytest.raises(ephemeral_dao.ExtensionEphemeralKeyLimitReached):
+                ephemeral_dao._record_rest_write("other.ext", "a", 60, 0)
+        assert warning.call_count == 2
+
+        with patch.object(ephemeral_dao, "LIMIT_WARNING_INTERVAL_SECONDS", 0):
+            assert _rest_create(storage_app, "a") == 413
+        assert warning.call_count == 3
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_update_past_the_limit_is_logged(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    mock_get_ext.return_value = _extension()
+    _set_shared_key_limit(storage_app, 1)
+    assert _rest_create(storage_app, "a") == 200
+    cache = ephemeral_dao.cache_manager.extension_ephemeral_state_cache
+    del cache.data[f"superset-ext:{EXTENSION_ID}:rest-shared-index"]
+    assert _rest_create(storage_app, "b") == 200
+    with patch.object(ephemeral_dao.logger, "warning") as warning:
+        assert _rest_create(storage_app, "a") == 200
+        warning.assert_called_once()
+        assert EXTENSION_ID in warning.call_args.args
+        # It holds a slot again, so the next update has nothing to report.
+        assert _rest_create(storage_app, "a") == 200
+        warning.assert_called_once()
+
+
+@patch("superset.extensions.storage.utils.get_extensions")
+def test_ephemeral_user_scoped_write_leaves_the_index(
+    mock_get_ext: MagicMock, storage_app: Flask
+) -> None:
+    """A user-scoped write never touches the shared index, even if a caller
+    passes `from_rest`."""
+    mock_get_ext.return_value = _extension()
+    assert _rest_create(storage_app, "a") == 200
+    with storage_app.test_request_context():
+        g.user = MagicMock(id=7)
+        ephemeral_dao.ExtensionEphemeralDAO.set(
+            EXTENSION_ID, "mine", 1, 60, shared=False, from_rest=True
+        )
+    assert len(_index(storage_app) or {}) == 1
 
 
 def test_config_default_key_limit_matches_the_dao() -> None:

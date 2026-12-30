@@ -725,6 +725,33 @@ test('renders all Alert Condition fields', async () => {
   // input and matches the StyledInputContainer input[type='number'] border rule.
   expect(threshold).not.toHaveAttribute('type', 'number');
 });
+test('keeps special characters in the alert database search', async () => {
+  const sourceEndpoint = 'glob:*/api/v1/report/related/database?*';
+  // More databases than one page holds, so the search has to reach the API.
+  fetchMock.get(
+    sourceEndpoint,
+    { count: 1000, result: [{ value: 1, text: 'Sales' }] },
+    { name: 'alert-source-search' },
+  );
+  render(<AlertReportModal {...generateMockedProps(false, false, false)} />, {
+    useRedux: true,
+  });
+  await userEvent.click(screen.getByTestId('alert-condition-panel'));
+  await userEvent.type(
+    screen.getByRole('combobox', { name: /database/i }),
+    'R&D #1 C++',
+  );
+
+  await waitFor(() => {
+    const searches = fetchMock.callHistory
+      .calls('alert-source-search')
+      .map(({ url }) => rison.decode(new URL(url).searchParams.get('q')!));
+    expect(searches).toContainEqual(
+      expect.objectContaining({ filter: 'R&D #1 C++' }),
+    );
+  });
+  fetchMock.removeRoute('alert-source-search');
+});
 test('disables condition threshold if not null condition is selected', async () => {
   render(<AlertReportModal {...generateMockedProps(false, true, false)} />, {
     useRedux: true,
