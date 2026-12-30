@@ -1946,6 +1946,35 @@ def response_json_failure(response: BaseModel) -> ChartError | None:  # noqa: C9
     return None
 
 
+def metric_query_identity(metric: Any) -> tuple[str, ...] | None:
+    """Return a hook-free identity for one exact native metric value."""
+    if type(metric) is str and metric:
+        return ("saved", metric)
+    if type(metric) is not dict:
+        return None
+    expression_type: Any = dict.get(metric, "expressionType")
+    if expression_type == "SQL":
+        expression: Any = dict.get(metric, "sqlExpression")
+        return ("sql", expression) if type(expression) is str and expression else None
+    if expression_type == "SIMPLE":
+        aggregate: Any = dict.get(metric, "aggregate")
+        column: Any = dict.get(metric, "column")
+        if type(aggregate) is not str:
+            return None
+        column_name: Any
+        if type(column) is str:
+            column_name = column
+        elif type(column) is dict:
+            column_name = dict.get(column, "column_name")
+            if column_name is None:
+                column_name = dict.get(column, "columnName")
+        else:
+            return None
+        if type(column_name) is str and column_name:
+            return ("simple", aggregate, column_name)
+    return None
+
+
 def metric_result_label(metric: Any) -> str | None:
     """Resolve the query-result key using frontend ``getMetricLabel`` rules."""
     if isinstance(metric, str) and metric:

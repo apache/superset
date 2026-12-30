@@ -102,10 +102,49 @@ def test_gauge_bound_metric_survives_only_compatible_updates() -> None:
     with pytest.raises(ValueError, match="min_metric"):
         plugin.validate_merged_form_data(merged, 1, update_config=config)
 
+    bound: str
     for bound in ("floor", "sales"):
-        merged["min_metric"] = bound
+        merged = merge_form_data_for_update(
+            {**saved, "min_metric": bound}, map_gauge_config(config), config
+        )
         plugin.validate_merged_form_data(merged, 1, update_config=config)
         assert merged["min_metric"] == bound
+
+
+@pytest.mark.parametrize(
+    "bound,dial",
+    [
+        (
+            {
+                "expressionType": "SQL",
+                "sqlExpression": "AVG(price)",
+                "label": "avg_price",
+            },
+            ColumnRef(sql_expression="AVG(price)", label="avg_price"),
+        ),
+        (
+            {
+                "expressionType": "SIMPLE",
+                "aggregate": "SUM",
+                "column": {"column_name": "amount"},
+                "label": "SUM(amount)",
+                "hasCustomLabel": False,
+            },
+            ColumnRef(name="amount", aggregate="SUM", label="SUM(amount)"),
+        ),
+    ],
+)
+def test_gauge_bound_metric_ignores_label_provenance(
+    bound: dict[str, Any], dial: ColumnRef
+) -> None:
+    """Explore and MCP can represent the same calculation with different UI flags."""
+    config: GaugeChartConfig = GaugeChartConfig(chart_type="gauge", metric=dial)
+    saved: dict[str, Any] = {"viz_type": "gauge_chart", "max_metric": bound}
+    merged: dict[str, Any] = merge_form_data_for_update(
+        saved, map_gauge_config(config), config
+    )
+    GaugeChartPlugin().validate_merged_form_data(merged, 1, update_config=config)
+    assert merged["max_metric"] == bound
 
 
 class TestGaugeChartConfigSchema:
@@ -1337,6 +1376,8 @@ def test_gauge_rebind_preserves_explicit_interval_colors() -> None:
     existing = {
         "viz_type": "gauge_chart",
         "datasource": "1__table",
+        "min_metric": "floor",
+        "max_metric": "quota",
         "intervals": "50,100",
         "interval_colors": ["#ff0000", "#00ff00"],
     }
@@ -1347,6 +1388,8 @@ def test_gauge_rebind_preserves_explicit_interval_colors() -> None:
         existing, map_gauge_config(config), config, dataset_rebind=True
     )
     assert merged["interval_colors"] == ["#ff0000", "#00ff00"]
+    assert "min_metric" not in merged
+    assert "max_metric" not in merged
 
 
 def test_gauge_explicit_interval_color_indices_supersede_saved_colors() -> None:

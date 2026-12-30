@@ -25,11 +25,14 @@ from typing import Any, ClassVar
 from superset.common.form_data_query_context import GAUGE_METRIC_ALIASES
 from superset.mcp_service.chart.chart_utils import (
     _gauge_chart_what,
-    _same_native_metric,
     _summarize_filters,
     map_gauge_config,
 )
 from superset.mcp_service.chart.plugin import BaseChartPlugin, capped_compile_row_limit
+from superset.mcp_service.chart.query_result import (
+    metric_query_identity,
+    metric_result_label,
+)
 from superset.mcp_service.chart.schemas import (
     ChartError,
     ColumnRef,
@@ -72,18 +75,20 @@ class GaugeChartPlugin(BaseChartPlugin):
         update_config: Any = None,
     ) -> None:
         """Don't let a retained bound shadow a new dial metric during deduplication."""
-        from superset.mcp_service.chart.query_result import metric_result_label
-
         metric: Any = form_data.get("metric")
         label: str | None = metric_result_label(metric)
+        identity: tuple[str, ...] | None = metric_query_identity(metric)
         for key in GAUGE_METRIC_ALIASES:
             bound: Any = form_data.get(key)
             if (
                 label
                 and label == metric_result_label(bound)
-                and not _same_native_metric(metric, bound)
+                and (identity is None or identity != metric_query_identity(bound))
             ):
-                raise ValueError(f"Gauge metric label conflicts with {key}")
+                raise ValueError(
+                    f"Gauge metric label conflicts with {key}. "
+                    "Use a distinct label or edit the bound in Explore."
+                )
 
     def pre_validate(
         self,
