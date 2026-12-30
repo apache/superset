@@ -35,6 +35,7 @@ from superset.temporary_cache.schemas import (
     TemporaryCachePostSchema,
     TemporaryCachePutSchema,
 )
+from superset.temporary_cache.utils import valid_tab_id
 from superset.views.base_api import BaseSupersetApi, requires_json
 
 logger = logging.getLogger(__name__)
@@ -70,7 +71,7 @@ class TemporaryCacheRestApi(BaseSupersetApi, ABC):
     def post(self, pk: int) -> Response:
         try:
             item = self.add_model_schema.load(request.json)
-            tab_id = request.args.get("tab_id")
+            tab_id = valid_tab_id(request.args.get("tab_id"))
             args = CommandParameters(
                 resource_id=pk,
                 value=item["value"],
@@ -90,7 +91,7 @@ class TemporaryCacheRestApi(BaseSupersetApi, ABC):
     def put(self, pk: int, key: str) -> Response:
         try:
             item = self.edit_model_schema.load(request.json)
-            tab_id = request.args.get("tab_id")
+            tab_id = valid_tab_id(request.args.get("tab_id"))
             args = CommandParameters(
                 resource_id=pk,
                 key=key,
@@ -121,7 +122,7 @@ class TemporaryCacheRestApi(BaseSupersetApi, ABC):
 
     def delete(self, pk: int, key: str) -> Response:
         try:
-            tab_id = request.args.get("tab_id")
+            tab_id = valid_tab_id(request.args.get("tab_id"))
             args = CommandParameters(resource_id=pk, key=key, tab_id=tab_id)
             result = self.get_delete_command()(args).run()
             if not result:

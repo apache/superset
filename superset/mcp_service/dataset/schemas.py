@@ -163,6 +163,7 @@ class DatasetFilter(ColumnOperator):
 
 class TableColumnInfo(BaseModel):
     column_name: str = Field(..., description="Column name")
+    is_calculated: bool = False
     verbose_name: str | None = Field(None, description="Verbose name")
     type: str | None = Field(None, description="Column type")
     is_dttm: bool | None = Field(None, description="Is datetime column")
@@ -255,6 +256,9 @@ class DatasetInfo(BaseModel):
     url: str | None = Field(None, description="Explore view URL for this dataset")
     sql: str | None = Field(None, description="SQL for virtual datasets")
     main_dttm_col: str | None = Field(None, description="Main datetime column")
+    currency_code_column: str | None = Field(
+        None, description="Column holding each row's currency code"
+    )
     partition_column: str | None = Field(
         None, description="Physical column the engine partitions on"
     )
@@ -426,6 +430,7 @@ DEFAULT_GET_DATASET_INFO_COLUMNS: list[str] = [
     "is_virtual",
     "description",
     "main_dttm_col",
+    "currency_code_column",
     "sql",
     "url",
     "columns",
@@ -436,6 +441,7 @@ DEFAULT_GET_DATASET_INFO_COLUMN_FIELDS: list[str] = [
     "column_name",
     "type",
     "is_dttm",
+    "is_calculated",
 ]
 
 
@@ -486,6 +492,7 @@ class DatasetDiscoveryColumn(BaseModel):
     filterable: bool
     groupby: bool
     is_dttm: bool
+    is_calculated: bool = False
 
 
 class DatasetDiscoveryMetric(BaseModel):
@@ -546,7 +553,8 @@ class GetDatasetInfoRequest(MetadataCacheControl):
                 "Top-level fields to include in the response. "
                 "Default set: 'id', 'table_name', 'schema', 'database_name', "
                 "'database_id', 'uuid', 'is_virtual', 'description', "
-                "'main_dttm_col', 'sql', 'url', 'columns', 'metrics'. "
+                "'main_dttm_col', 'currency_code_column', 'sql', 'url', "
+                "'columns', 'metrics'. "
                 "Additional available fields: 'certified_by', "
                 "'certification_details', 'changed_on', 'changed_on_humanized', "
                 "'created_on', 'created_on_humanized', 'tags', 'schema_perm', "
@@ -564,10 +572,9 @@ class GetDatasetInfoRequest(MetadataCacheControl):
             default_factory=lambda: list(DEFAULT_GET_DATASET_INFO_COLUMN_FIELDS),
             description=(
                 "Per-column fields to include for entries in 'columns'. Defaults "
-                "to ['column_name','type','is_dttm']. Pass a wider list to "
-                "include 'verbose_name','groupby','filterable','description' "
-                "when needed, or 'expression' to see which columns are "
-                "calculated and their SQL."
+                "to ['column_name','type','is_dttm','is_calculated']. "
+                "Request 'verbose_name','groupby','filterable','description' "
+                "or 'expression' (SQL) explicitly when needed."
             ),
         ),
     ]
@@ -769,6 +776,12 @@ class CreateVirtualDatasetRequest(BaseModel):
         None,
         description="Human-readable description of the dataset (optional).",
     )
+    currency_code_column: str | None = Field(
+        None,
+        max_length=250,
+        description="Column holding each row's currency code, for charts with "
+        "currency symbol 'AUTO' (optional).",
+    )
     metrics: list[CreateDatasetMetric] | None = Field(
         None,
         description="Optional list of saved metrics to create. Each metric "
@@ -821,6 +834,10 @@ class CreateVirtualDatasetResponse(BaseModel):
     url: str | None = Field(
         None,
         description="URL to view/edit the dataset in Superset. None if failed.",
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Problems that did not stop the dataset from being created.",
     )
     error: str | None = Field(
         None,
@@ -1421,6 +1438,7 @@ UPDATABLE_DATASET_FIELDS: frozenset[str] = frozenset(
         "sql",
         "description",
         "main_dttm_col",
+        "currency_code_column",
         "cache_timeout",
     }
 )
@@ -1454,6 +1472,12 @@ class UpdateDatasetRequest(OmittedMeansUnchanged):
         None,
         description="Default datetime column; must be one of the dataset's "
         "columns (after re-sync, when columns are re-synced).",
+    )
+    currency_code_column: str | None = Field(
+        None,
+        max_length=250,
+        description="Column holding each row's currency code, for charts with "
+        "currency symbol 'AUTO'. Same rule as main_dttm_col; null clears it.",
     )
     cache_timeout: int | None = Field(
         None,
@@ -1861,6 +1885,8 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
             params = json.loads(params)
         except (json.JSONDecodeError, TypeError):
             params = None
+    from superset.connectors.sqla.models import _is_calculated_column
+
     columns = [
         TableColumnInfo(
             column_name=getattr(col, "column_name", None) or "",
@@ -1870,7 +1896,8 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
             groupby=getattr(col, "groupby", None),
             filterable=getattr(col, "filterable", None),
             description=getattr(col, "description", None),
-            expression=_calculated_expression(col),
+            expression=(expression := _calculated_expression(col)),
+            is_calculated=expression is not None and _is_calculated_column(col),
         )
         for col in getattr(dataset, "columns", [])
     ]
@@ -1929,6 +1956,7 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         ),
         sql=getattr(dataset, "sql", None),
         main_dttm_col=getattr(dataset, "main_dttm_col", None),
+        currency_code_column=getattr(dataset, "currency_code_column", None),
         partition_column=getattr(dataset, "partition_column", None),
         partition_mapped_column=getattr(dataset, "partition_mapped_column", None),
         offset=getattr(dataset, "offset", None),

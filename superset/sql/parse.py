@@ -39,6 +39,7 @@ from sqlglot.dialects.dialect import (
     DialectType,
     NormalizationStrategy,
 )
+from sqlglot.dialects.hive import Hive
 from sqlglot.dialects.mysql import MySQL
 from sqlglot.dialects.singlestore import SingleStore
 from sqlglot.dialects.tsql import TSQL
@@ -605,12 +606,54 @@ def _normalized_generator(
     do not transpile — so the emulation is undesirable here.
     """
     dialect = Dialect.get_or_raise(dialect_name)
+    base_cls = dialect.generator_class
+
+    def select_sql(self: Generator, expression: exp.Select) -> str:
+        # Dialects without native ``SELECT ... INTO`` regenerate it as
+        # ``CREATE TABLE <target> AS SELECT ...``. That's wrong when the target
+        # is a variable (MySQL ``SELECT 1 INTO @v``, ``INTO :v``): the user
+        # assigned a value, and the rewrite sends a CREATE TABLE the server
+        # rejects. Keep the clause as written for variable targets.
+        if not self.SUPPORTS_SELECT_INTO and _is_select_into_variable(
+            expression, self.dialect
+        ):
+            self.SUPPORTS_SELECT_INTO = True
+            try:
+                return base_cls.select_sql(self, expression)
+            finally:
+                del self.SUPPORTS_SELECT_INTO
+        return base_cls.select_sql(self, expression)
+
     normalized_cls = type(
-        f"Normalized{dialect.generator_class.__name__}",
-        (dialect.generator_class,),
-        {"MULTI_ARG_DISTINCT": True},
+        f"Normalized{base_cls.__name__}",
+        (base_cls,),
+        {"MULTI_ARG_DISTINCT": True, "select_sql": select_sql},
     )
     return normalized_cls(dialect=dialect, pretty=pretty, comments=comments)
+
+
+def _is_select_into_variable(select: exp.Select, dialect: Dialect) -> bool:
+    """
+    Whether ``select`` has an ``INTO`` clause whose target is a variable.
+
+    ``SELECT ... INTO @v`` (MySQL-family; MySQL also allows dots, as in
+    ``@my.var``) and ``INTO :v`` (Oracle, Snowflake) assign the result to a
+    variable. Any other target names a table, including a typed query parameter
+    such as ClickHouse ``{dest:Identifier}``, an anonymous ``?``, and Hive-family
+    ``${name}``, which is text substitution rather than a variable.
+    """
+    into = select.args.get("into")
+    target = into.this if into else None
+    if not isinstance(target, exp.Table):
+        return False
+    head = target.args.get("catalog") or target.args.get("db") or target.this
+    if isinstance(head, exp.Parameter):
+        return not isinstance(dialect, Hive)
+    return (
+        isinstance(head, exp.Placeholder)
+        and isinstance(head.this, (exp.Var, exp.Identifier, str))
+        and not head.args.get("kind")
+    )
 
 
 class RLSMethod(enum.Enum):
@@ -2034,16 +2077,53 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         }
     )
 
-    # Dialects where `SELECT ... INTO target` is CTAS (creates a table, and so
-    # mutates schema). Elsewhere the same syntax assigns into a variable and is
-    # a read: Oracle PL/SQL `SELECT ... INTO v` and MySQL `SELECT ... INTO @v`
-    # parse into an identical `exp.Select` with an `into` arg, so the dialect is
-    # the only signal that distinguishes the mutating form from the read form.
+    # Dialects where `SELECT ... INTO target` is native CTAS: it creates a
+    # table whatever the target looks like, so every `INTO` is mutating there.
     _SELECT_INTO_CTAS_DIALECTS: frozenset[Dialects] = frozenset(
         {
             Dialects.POSTGRES,
             Dialects.REDSHIFT,
             Dialects.TSQL,
+        }
+    )
+
+    # Dialects with no `SELECT ... INTO` of their own, variable targets
+    # included, whose generator regenerates every `INTO` as
+    # `CREATE TABLE ... AS SELECT` (Athena's delegates to the Hive and Trino
+    # generators). Every `INTO` is mutating there too.
+    _SELECT_INTO_ALWAYS_REGENERATED_DIALECTS: frozenset[Dialects] = frozenset(
+        {
+            Dialects.ATHENA,
+        }
+    )
+
+    # Dialects where `SELECT ... INTO target` only ever assigns into a variable
+    # and is sent as written. Oracle `SELECT col INTO v FROM t` is PL/SQL
+    # variable assignment, and Db2 and SAP HANA `SELECT ... INTO` assign host,
+    # global or SQLScript variables; none of them creates a table. Every other
+    # dialect either supports `SELECT ... INTO new_table` natively or has the
+    # statement regenerated as `CREATE TABLE ... AS SELECT`, so an `INTO` that
+    # doesn't name a variable is mutating there.
+    _SELECT_INTO_VARIABLE_ONLY_DIALECTS: frozenset[Dialects | type[Dialect]] = (
+        frozenset(
+            {
+                Dialects.ORACLE,
+                DB2,
+                Hana,
+            }
+        )
+    )
+
+    # Dialects where a standalone `END [TRANSACTION | WORK]` is COMMIT.
+    _END_COMMITS_DIALECTS: frozenset[Dialects | type[Dialect]] = frozenset(
+        {
+            Dialects.POSTGRES,
+            Dialects.REDSHIFT,
+            Dialects.MATERIALIZE,
+            Dialects.RISINGWAVE,
+            Dialects.SQLITE,
+            Dialects.DUCKDB,
+            Vertica,
         }
     )
 
@@ -3013,14 +3093,24 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             }:
                 return True
 
-        # `SELECT ... INTO new_table FROM ...` parses as `exp.Select` with an
-        # `into` arg (Postgres-style CTAS variant). It creates a new table and
-        # therefore mutates schema. Only treat it as mutating for dialects where
-        # the syntax is CTAS; elsewhere it assigns into a variable (a read).
-        if (
-            self._dialect in self._SELECT_INTO_CTAS_DIALECTS
-            and isinstance(self._parsed, exp.Select)
-            and self._parsed.args.get("into")
+        if self._has_select_into_table():
+            return True
+
+        # A standalone `END` (`END TRANSACTION`, `END WORK`) is COMMIT on
+        # PostgreSQL-compatible dialects, Vertica, SQLite and DuckDB. After another
+        # statement sqlglot parses it as `exp.EndStatement`, which the
+        # `exp.Commit` check above doesn't see. Elsewhere `END` closes a
+        # procedural block whose statements are checked on their own.
+        if self._dialect in self._END_COMMITS_DIALECTS and isinstance(
+            self._parsed, exp.EndStatement
+        ):
+            return True
+
+        # SQLite `RELEASE [SAVEPOINT] name` on the outermost savepoint commits
+        # the transaction that `SAVEPOINT` opened. It parses as an opaque
+        # `exp.Command`.
+        if self._dialect == Dialects.SQLITE and (
+            (self._command_head() or "").partition(" ")[0] == "RELEASE"
         ):
             return True
 
@@ -3145,6 +3235,35 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 return inner
 
         return self._has_tsql_unmodeled_write()
+
+    def _has_select_into_table(self) -> bool:
+        """
+        Whether any ``SELECT`` in the statement has an ``INTO`` naming a table.
+
+        ``SELECT ... INTO new_table`` parses as ``exp.Select`` with an ``into``
+        arg. The walk covers every nested ``SELECT``, since the clause can sit
+        on one branch of a set operation or inside parentheses and still create
+        the table. On dialects without native ``SELECT ... INTO`` the statement
+        is regenerated as ``CREATE TABLE ... AS SELECT`` before it's sent, so it
+        creates the table there too.
+        """
+        if self._dialect in self._SELECT_INTO_VARIABLE_ONLY_DIALECTS:
+            return False
+        for select in self._parsed.find_all(exp.Select):
+            if not select.args.get("into"):
+                continue
+            if (
+                self._dialect in self._SELECT_INTO_CTAS_DIALECTS
+                or self._dialect in self._SELECT_INTO_ALWAYS_REGENERATED_DIALECTS
+            ):
+                return True
+            try:
+                dialect = Dialect.get_or_raise(self._dialect)
+            except ValueError:
+                return True
+            if not _is_select_into_variable(select, dialect):
+                return True
+        return False
 
     # Engines that speak Transact-SQL: SQL Server, and SAP ASE / SQL Anywhere,
     # whose engine spec extends the SQL Server one.
@@ -4225,12 +4344,55 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # them intact: replacing them could enlarge a smaller result set.
             self.set_limit_value(limit, LimitMethod.WRAP_SQL)
             subquery = self._parsed.args["from_"].this
+            # Oracle requires unquoted identifiers to start with a letter, so
+            # the alias is quoted there (ORA-00911 otherwise).
             subquery.set(
                 "alias",
-                exp.TableAlias(this=exp.to_identifier("__superset_limit")),
+                exp.TableAlias(
+                    this=exp.to_identifier(
+                        "__superset_limit",
+                        quoted=self._dialect == Dialects.ORACLE,
+                    )
+                ),
             )
         else:
             super().cap_limit_value(limit, method)
+
+    def cast_round_arguments_to_numeric(self, *, widen_real: bool = False) -> bool:
+        """Cast one two-argument ROUND for a missing PostgreSQL signature.
+
+        Call only after the server rejects ROUND(real/double precision, integer)
+        and the engine spec opts into unconstrained NUMERIC. A successful query
+        must never be rewritten: other servers can default DECIMAL to scale zero.
+        Multiple ROUND operands are ambiguous without database type information,
+        so leave those queries unchanged. Widen real to double precision first
+        to avoid PostgreSQL's six-significant-digit real-to-numeric conversion.
+
+        :returns: Whether the statement was changed.
+        """
+        rounds = [
+            node
+            for node in self._parsed.find_all(exp.Round)
+            if node.args.get("decimals") is not None
+        ]
+        if len(rounds) != 1 or (value := rounds[0].this) is None:
+            return False
+        unwrapped = value
+        while isinstance(unwrapped, exp.Paren):
+            unwrapped = unwrapped.this
+        if isinstance(unwrapped, exp.Cast) and unwrapped.to.is_type(
+            exp.DataType.Type.DECIMAL
+        ):
+            return False
+        if widen_real:
+            value = exp.Cast(
+                this=value, to=exp.DataType.build(exp.DataType.Type.DOUBLE)
+            )
+        rounds[0].set(
+            "this",
+            exp.Cast(this=value, to=exp.DataType.build(exp.DataType.Type.DECIMAL)),
+        )
+        return True
 
     def set_limit_value(
         self,
@@ -5375,7 +5537,7 @@ def _find_show_statement_tables(statement: exp.Show) -> set[Table]:
     return show_tables
 
 
-def _find_table_sources(
+def _find_table_sources(  # noqa: C901
     statement: exp.Expression,
     dialect: Dialects | None,
     cte_forward_references: bool = False,
@@ -5401,6 +5563,20 @@ def _find_table_sources(
         # target table but builds no SELECT scope for scope traversal to walk,
         # so the target table is read directly off the node.
         return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.Values):
+        try:
+            return [
+                source
+                for query in statement.find_all(exp.Query)
+                if query.find_ancestor(exp.Query) is None
+                for scope in traverse_scope(query)
+                for source in _find_scope_table_reads(
+                    scope, dialect, cte_forward_references
+                )
+            ]
+        except OptimizeError:
+            # Same flat-scan fallback as the general path below.
+            return list(statement.find_all(exp.Table))
     if isinstance(statement, exp.Export):
         # BigQuery `EXPORT DATA ... AS SELECT` wraps the query it reads in
         # the export node, and scope traversal builds no scope for the

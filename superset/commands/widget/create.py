@@ -40,16 +40,25 @@ class CreateWidgetCommand(CreateMixin, BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=WidgetCreateFailedError))
     def run(self) -> Widget:
-        self.validate()
-        return WidgetDAO.create(attributes=self._properties)
+        return WidgetDAO.create(attributes=self._validated_properties())
 
     def validate(self) -> None:
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:
+        """Check the create payload on a copy of what the command was given.
+
+        ``populate_subjects`` and the resolved props land on that copy.
+        ``self._properties`` stays the payload the command was constructed with.
+        """
+        properties = dict(self._properties)
         exceptions: list[ValidationError] = []
 
         # Resolve the ``editors`` and ``viewers`` payloads into Subjects,
         # defaulting editors to the requesting user and preventing self-lockout.
-        populate_subjects(self._properties, exceptions)
-        validate_props(self._properties, exceptions)
+        populate_subjects(properties, exceptions)
+        validate_props(properties, exceptions)
 
         if exceptions:
             raise WidgetInvalidError(exceptions=exceptions)
+        return properties
