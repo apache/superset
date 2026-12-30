@@ -638,56 +638,151 @@ def test_import_database_malformed_credentials_valueerror_during_backfill_is_non
     mock_add_permissions.assert_called_once_with(existing, commit=False)
 
 
-def test_sync_permissions_best_effort_recovers_session_after_dbapi_error(
+def _add_database(name: str = "my_database") -> "Database":
+    from superset.models.core import Database
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(database_name=name, sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+    return database
+
+
+def test_sync_permissions_best_effort_keeps_import_when_permission_write_fails(
     mocker: MockerFixture,
     session: Session,
 ) -> None:
     """
-    Regression: when ``add_permissions()`` raises a
-    mapped ``DBAPIError`` (eg an ``IntegrityError`` from a duplicate
-    ``ab_view_menu``/``ab_permission`` row, such as a re-import after a
-    prior partial failure), the session's pending flush is left in a failed
-    state. Accessing ``database.database_name`` in the except handler's log
-    message used to trigger an autoflush of that still-broken state, raising
-    a second, uncaught ``IntegrityError``/``PendingRollbackError`` that
-    escaped the handler and failed the whole import over an error that was
-    already supposed to be tolerated. The permission writes are scoped to a
-    savepoint so the imported database row survives the tolerated failure.
+    A failed permission write (eg a duplicate ``ab_view_menu`` row) is rolled
+    back to its own savepoint: the session stays usable and the database row
+    flushed earlier in the same import transaction is not discarded.
     """
     from superset.commands.database.importers.v1.utils import (
         _sync_permissions_best_effort,
     )
     from superset.models.core import Database
 
-    engine = db.session.get_bind()
-    Database.metadata.create_all(engine)  # pylint: disable=no-member
+    database = _add_database()
+    mocker.patch.object(Database, "get_all_schema_names", return_value=["main"])
 
-    database = Database(database_name="my_database", sqlalchemy_uri="sqlite://")
-    db.session.add(database)
-    db.session.flush()
-
-    def _raise_integrity_error_during_flush(*args: object, **kwargs: object) -> None:
-        # A real unique-constraint violation, left unflushed/unrolled-back,
-        # mirrors the broken session state ``add_permissions()`` leaves
-        # behind in production.
+    def _raise_integrity_error(*args: object, **kwargs: object) -> None:
+        # A real unique-constraint violation raised from a flush.
         db.session.add(Database(database_name="my_database", sqlalchemy_uri="x"))
         db.session.flush()
 
     mocker.patch(
-        "superset.commands.database.importers.v1.utils.add_permissions",
-        side_effect=_raise_integrity_error_during_flush,
+        "superset.commands.database.utils.add_pvm",
+        side_effect=_raise_integrity_error,
     )
 
-    # Must not raise -- neither the original IntegrityError nor a secondary
-    # PendingRollbackError from logging ``database.database_name`` while the
-    # session is still broken.
     _sync_permissions_best_effort(database)
 
-    # The session must be usable afterwards and the imported database row
-    # (flushed before the permission sync) must not be discarded.
     assert db.session.query(Database).filter_by(id=database.id).one().database_name == (
         "my_database"
     )
+
+
+def test_sync_permissions_best_effort_does_not_commit_on_oauth2_sign_in(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    Catalog discovery that needs an OAuth2 sign-in reaches the real
+    ``start_oauth2_dance()``, which commits the session. The import runs in one
+    transaction, so the sign-in must be refused instead of committing the
+    database row and any earlier assets.
+    """
+    from flask import g
+
+    from superset.commands.database.importers.v1.utils import (
+        _sync_permissions_best_effort,
+    )
+    from superset.daos.key_value import KeyValueDAO
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.core import Database
+
+    database = _add_database()
+    g.user = mocker.MagicMock(id=1)
+    mocker.patch.object(SqliteEngineSpec, "supports_catalog", True)
+    mocker.patch.object(SqliteEngineSpec, "supports_cross_catalog_queries", True)
+    mocker.patch.object(
+        Database,
+        "get_all_catalog_names",
+        side_effect=lambda *args, **kwargs: database.start_oauth2_dance(),
+    )
+    commit = mocker.spy(db.session, "commit")
+    create_entry = mocker.spy(KeyValueDAO, "create_entry")
+
+    _sync_permissions_best_effort(database)
+
+    commit.assert_not_called()
+    create_entry.assert_not_called()
+    assert db.session.query(Database).filter_by(id=database.id).one()
+
+
+def test_sync_permissions_best_effort_keeps_rotated_oauth2_token(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    An expired access token is refreshed (rotating the refresh token) during
+    discovery, which then fails with a tolerated error. The provider already
+    consumed the old refresh token, so the replacement must survive.
+    """
+    from datetime import datetime, timedelta
+
+    from flask import g
+
+    from superset.commands.database.importers.v1.utils import (
+        _sync_permissions_best_effort,
+    )
+    from superset.db_engine_specs.exceptions import SupersetDBAPIError
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.core import Database, DatabaseUserOAuth2Tokens
+    from superset.utils.oauth2 import get_oauth2_access_token
+
+    database = _add_database()
+    g.user = mocker.MagicMock(id=1)
+    db.session.add(
+        DatabaseUserOAuth2Tokens(
+            user_id=1,
+            database_id=database.id,
+            access_token="old-access",  # noqa: S106
+            access_token_expiration=datetime.now() - timedelta(hours=1),
+            refresh_token="old-refresh",  # noqa: S106
+        )
+    )
+    db.session.flush()
+
+    mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch.object(
+        SqliteEngineSpec,
+        "get_oauth2_fresh_token",
+        return_value={
+            "access_token": "new-access",
+            "expires_in": 3600,
+            "refresh_token": "new-refresh",
+        },
+    )
+    mocker.patch.object(SqliteEngineSpec, "supports_catalog", True)
+    mocker.patch.object(SqliteEngineSpec, "supports_cross_catalog_queries", True)
+
+    def _discover(*args: object, **kwargs: object) -> None:
+        assert (
+            get_oauth2_access_token({}, database.id, 1, SqliteEngineSpec)
+            == "new-access"
+        )
+        raise SupersetDBAPIError("catalog discovery failed")
+
+    mocker.patch.object(Database, "get_all_catalog_names", side_effect=_discover)
+
+    _sync_permissions_best_effort(database)
+
+    token = db.session.query(DatabaseUserOAuth2Tokens).one()
+    assert token.access_token == "new-access"  # noqa: S105
+    assert token.refresh_token == "new-refresh"  # noqa: S105
 
 
 def test_import_datasources_cli_encrypts_password(

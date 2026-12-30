@@ -55,6 +55,9 @@ T = TypeVar("T")
 _oauth2_retry_active: ContextVar[bool] = ContextVar(
     "oauth2_retry_active", default=False
 )
+_oauth2_dance_deferred: ContextVar[bool] = ContextVar(
+    "oauth2_dance_deferred", default=False
+)
 
 # PKCE code verifier length (RFC 7636 recommends 43-128 characters)
 PKCE_CODE_VERIFIER_LENGTH = 64
@@ -501,6 +504,28 @@ def execute_with_oauth2_retry(  # noqa: C901
 def is_oauth2_retry_active() -> bool:
     """Return whether an outer query execution can retry an OAuth2 failure."""
     return _oauth2_retry_active.get()
+
+
+@contextmanager
+def defer_oauth2_dance() -> Iterator[None]:
+    """
+    Refuse to start the OAuth2 dance inside the block.
+
+    Starting the dance commits the caller's session so the PKCE verifier survives
+    the redirect exception. Callers that run inside a larger transaction they must
+    not commit (eg an import) use this so a sign-in requirement surfaces as an
+    ``OAuth2Error`` the caller can tolerate, leaving the transaction untouched.
+    """
+    token = _oauth2_dance_deferred.set(True)
+    try:
+        yield
+    finally:
+        _oauth2_dance_deferred.reset(token)
+
+
+def is_oauth2_dance_deferred() -> bool:
+    """Return whether starting the OAuth2 dance is currently refused."""
+    return _oauth2_dance_deferred.get()
 
 
 def encode_oauth2_state(state: OAuth2State) -> str:

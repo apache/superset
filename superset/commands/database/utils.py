@@ -372,15 +372,29 @@ def _get_all_schema_names_with_retry(
         return database.get_all_schema_names(catalog=catalog, cache=False)
 
 
+def _add_pvm_in_savepoint(
+    session: Session,
+    security_manager: SupersetSecurityManager,
+    permission_name: str | None,
+    view_menu_name: str | None,
+) -> PermissionView | None:
+    """``add_pvm`` whose failure rolls back only its own writes."""
+    with session.begin_nested():
+        return add_pvm(session, security_manager, permission_name, view_menu_name)
+
+
 def add_permissions(database: Database, *, commit: bool = True) -> None:
     """
     Add DAR for catalogs and schemas.
     """
-    # Imports must keep permissions and assets in the same transaction.
+    # Imports must keep permissions and assets in the same transaction. Each
+    # write gets its own savepoint so a failed flush discards only that
+    # permission row. Catalog discovery stays outside any savepoint, so state it
+    # produces in the session (eg a rotated OAuth2 refresh token) is not lost.
     add_permission = (
         security_manager.add_permission_view_menu
         if commit
-        else partial(add_pvm, db.session, security_manager)
+        else partial(_add_pvm_in_savepoint, db.session, security_manager)
     )
     if database.db_engine_spec.supports_catalog:
         # Adding permissions to all catalogs (and all their schemas) can take a long
