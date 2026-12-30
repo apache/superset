@@ -218,7 +218,10 @@ test('clearing the shared force flag keeps the pending forced sample request', a
   }
 });
 
-test('a late response from the previous dataset cannot replace the selected rows', async () => {
+test.each([
+  { event: 'dataset switch', force: false },
+  { event: 'forced refresh', force: true },
+])('a late response cannot replace rows after a $event', async ({ force }) => {
   let finish: () => void;
   const pending = new Promise<void>(resolve => {
     finish = resolve;
@@ -230,14 +233,21 @@ test('a late response from the previous dataset cannot replace the selected rows
       return { data: [] };
     });
   try {
-    const props = createSamplesPaneProps({ datasourceId: 34 });
+    const props = createSamplesPaneProps({ datasourceId: 35 });
     const { findByText, queryByText, rerender } = render(
       <SamplesPane {...props} />,
       {
         useRedux: true,
       },
     );
-    rerender(<SamplesPane {...createSamplesPaneProps({ datasourceId: 38 })} />);
+    const next = force
+      ? { ...props, queryForce: true }
+      : createSamplesPaneProps({ datasourceId: 38 });
+    rerender(<SamplesPane {...next} />);
+    expect(samples.mock.calls.map(([, , forced]) => forced)).toEqual([
+      false,
+      force,
+    ]);
     expect(await findByText('Action')).toBeVisible();
     await act(async () => {
       finish();
