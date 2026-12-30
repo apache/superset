@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 18:53-0800\n"
+"POT-Creation-Date: 2026-12-30 03:18+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5645,6 +5645,10 @@ msgstr ""
 msgid "Dashboard does not exist"
 msgstr ""
 
+#, python-format
+msgid "Dashboard earliest start must be %(limit)s or less."
+msgstr ""
+
 msgid "Dashboard editors"
 msgstr ""
 
@@ -5660,19 +5664,15 @@ msgstr ""
 msgid "Dashboard imported"
 msgstr ""
 
+#, python-format
+msgid "Dashboard latest end must be %(limit)s or less."
+msgstr ""
+
 msgid "Dashboard limits will be removed when you save."
 msgstr ""
 
 #, python-format
-msgid "Dashboard maximum look-back must be %(limit)s or less."
-msgstr ""
-
-#, python-format
-msgid "Dashboard maximum look-forward must be %(limit)s or less."
-msgstr ""
-
-#, python-format
-msgid "Dashboard maximum span must be %(limit)s or less."
+msgid "Dashboard longest range must be %(limit)s or less."
 msgstr ""
 
 msgid "Dashboard name and URL configuration"
@@ -5924,22 +5924,22 @@ msgstr ""
 msgid "Dataset does not exist"
 msgstr ""
 
+#, python-format
+msgid "Dataset earliest start must be %(limit)s or less."
+msgstr ""
+
 msgid "Dataset is required"
+msgstr ""
+
+#, python-format
+msgid "Dataset latest end must be %(limit)s or less."
 msgstr ""
 
 msgid "Dataset limits will be removed when you save."
 msgstr ""
 
 #, python-format
-msgid "Dataset maximum look-back must be %(limit)s or less."
-msgstr ""
-
-#, python-format
-msgid "Dataset maximum look-forward must be %(limit)s or less."
-msgstr ""
-
-#, python-format
-msgid "Dataset maximum span must be %(limit)s or less."
+msgid "Dataset longest range must be %(limit)s or less."
 msgstr ""
 
 msgid "Dataset metric delete failed."
@@ -7015,6 +7015,9 @@ msgid "Each metric's own"
 msgstr ""
 
 msgid "Earliest start"
+msgstr ""
+
+msgid "Earliest start and latest end can't both be 0: no time range would fit."
 msgstr ""
 
 msgid "Earliest start from now."
@@ -10354,9 +10357,6 @@ msgstr ""
 msgid "Longitude of default viewport"
 msgstr ""
 
-msgid "Look-back and look-forward can't both be 0: no time range would fit."
-msgstr ""
-
 msgid "Low color"
 msgstr ""
 
@@ -11414,6 +11414,9 @@ msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr ""
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "No partition column is set."
@@ -16620,6 +16623,10 @@ msgstr ""
 msgid "The canvas could not be created."
 msgstr ""
 
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
 msgid "The canvas is ready. Everything on the dashboard was carried over."
 msgstr ""
 
@@ -16630,10 +16637,6 @@ msgid "The canvas was replaced since this draft started, so all your changes wer
 msgstr ""
 
 msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
-msgstr ""
-
-#, python-format
-msgid "The canvas could not be renamed: %s"
 msgstr ""
 
 #, python-format
@@ -21665,6 +21668,9 @@ msgstr ""
 msgid "e.g., Last 5 minutes"
 msgstr ""
 
+msgid "earliest start"
+msgstr ""
+
 msgid "edit mode"
 msgstr ""
 
@@ -21840,6 +21846,9 @@ msgstr ""
 msgid "label"
 msgstr ""
 
+msgid "latest end"
+msgstr ""
+
 msgid "latest partition:"
 msgstr ""
 
@@ -21856,6 +21865,9 @@ msgstr ""
 msgid "log"
 msgstr ""
 
+msgid "longest range"
+msgstr ""
+
 msgid "lower percentile must be greater than 0 and less than 100. Must be lower than upper percentile."
 msgstr ""
 
@@ -21863,15 +21875,6 @@ msgid "markdown"
 msgstr ""
 
 msgid "max"
-msgstr ""
-
-msgid "maximum look-back"
-msgstr ""
-
-msgid "maximum look-forward"
-msgstr ""
-
-msgid "maximum span"
 msgstr ""
 
 msgid "mean"
@@ -22397,10 +22400,6 @@ msgstr[0] ""
 msgstr[1] ""
 
 msgid "№"
-msgstr ""
-
-#: superset/common/query_actions.py
-msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "⌘ + click"
