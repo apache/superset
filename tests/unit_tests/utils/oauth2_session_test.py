@@ -329,6 +329,9 @@ def test_oauth2_sqlite_dataset_validates_database(
 
     def has_table(database: Database, table: Table) -> bool:
         """Mock the source connection but retain metadata relationship loading."""
+        if operation == "refresh" and partition_mapping:
+            assert dataset.columns[0].partition_value_transform is None
+            assert not dataset.columns[0].partition_transform_is_monotonic
         assert get_oauth2_access_token({}, 1, 2, spec) == "new-token"
         return True
 
@@ -355,7 +358,19 @@ def test_oauth2_sqlite_dataset_validates_database(
             dataset = create.run()
             assert create._properties["database"] is dataset.database
         else:
-            dataset = SqlaTable(table_name="oauth_dataset", database_id=1, columns=[])
+            dataset = SqlaTable(
+                table_name="oauth_dataset",
+                database_id=1,
+                columns=[
+                    TableColumn(
+                        column_name="other_time",
+                        is_dttm=True,
+                        type="TIMESTAMP",
+                        partition_value_transform="to_unixtime(:value)",
+                        partition_transform_is_monotonic=True,
+                    )
+                ],
+            )
             caller.add(dataset)
             caller.commit()
             dataset_id = dataset.id
@@ -367,6 +382,8 @@ def test_oauth2_sqlite_dataset_validates_database(
                 "superset.security_manager.can_access_all_datasources",
                 return_value=True,
             )
+            assert not caller.dirty
+            assert "database" not in dataset.__dict__
             dataset = refresh.run()
         assert dataset.database.id == 1
         assert dataset.description is None

@@ -59,6 +59,9 @@ class RefreshDatasetCommand(BaseCommand):
     def run(self) -> Model:
         self.validate()
         assert self._model
+        # Load before partition cleanup dirties columns: a later lazy load would
+        # autoflush them and prevent an independent OAuth2 refresh on SQLite.
+        _ = self._model.database
         # Before the metadata lands as well as after, the way `DatasetDAO.update`
         # does it -- and for the reason spelled out on
         # `clear_unmapped_partition_transforms`: it reads the mapping as it
