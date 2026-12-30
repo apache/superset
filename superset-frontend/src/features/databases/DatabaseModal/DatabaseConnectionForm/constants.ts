@@ -16,7 +16,6 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { getExtensionsRegistry } from '@superset-ui/core';
 import {
   accessTokenField,
   awsSecretAccessKeyField,
@@ -81,11 +80,6 @@ export const FormFieldOrder = [
   'ssh',
 ];
 
-const extensionsRegistry = getExtensionsRegistry();
-
-const SSHTunnelSwitchComponent =
-  extensionsRegistry.get('ssh_tunnel.form.switch') ?? SSHTunnelSwitch;
-
 export const FORM_FIELD_MAP = {
   host: hostField,
   http_path: httpPath,
@@ -115,7 +109,9 @@ export const FORM_FIELD_MAP = {
   s3_staging_dir: validatedInputField,
   schema_name: validatedInputField,
   work_group: validatedInputField,
-  ssh: SSHTunnelSwitchComponent,
+  // The default switch. The form looks for an `ssh_tunnel.form.switch`
+  // override when it renders.
+  ssh: SSHTunnelSwitch,
   project_id: projectIdfield,
 };
 
