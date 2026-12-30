@@ -43,7 +43,10 @@ from superset.utils.cache import generate_cache_key
 from superset.utils.core import QueryObjectFilterClause
 
 
-def test_semantic_filter_grain_validated_before_temporal_range_folding() -> None:
+@pytest.mark.parametrize("grain", ["calendar:fiscal", "P1000000000D"])
+def test_semantic_filter_grain_validated_before_temporal_range_folding(
+    grain: str,
+) -> None:
     """A dashboard range can disappear during granularity normalization."""
     from superset.exceptions import QueryObjectValidationError
 
@@ -57,7 +60,7 @@ def test_semantic_filter_grain_validated_before_temporal_range_folding() -> None
                 "col": "day",
                 "op": "TEMPORAL_RANGE",
                 "val": "Last week",
-                "grain": "calendar:fiscal",
+                "grain": grain,
             }
         ],
     )

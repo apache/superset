@@ -1640,22 +1640,24 @@ def _big_number_queries(
 
 
 def _align_table_grain(form: dict[str, Any], query: dict[str, Any]) -> None:
-    """Match the dashboard grain already placed on the first temporal field."""
+    """Match the dashboard grain already placed on the selected time field."""
     override: object = form.get("extra_form_data")
-    axis: Any = next(iter(query["columns"]), None)
-    if (
-        isinstance(override, Mapping)
-        and isinstance(axis, dict)
-        and axis.get("isColumnReference")
-        and axis.get("timeGrain")
-        and axis["timeGrain"] == override.get("time_grain_sqla")
-        and (query.get("extras") or {}).get("time_grain_sqla")
-        and (
-            not query.get("granularity")
-            or query["granularity"] == axis.get("sqlExpression")
-        )
+    if not isinstance(override, Mapping) or not (query.get("extras") or {}).get(
+        "time_grain_sqla"
     ):
-        query["extras"]["time_grain_sqla"] = axis["timeGrain"]
+        return
+    field: object = query.get("granularity")
+    axis: Any
+    for axis in query["columns"]:
+        if (
+            isinstance(axis, dict)
+            and axis.get("isColumnReference")
+            and axis.get("timeGrain")
+            and axis["timeGrain"] == override.get("time_grain_sqla")
+            and (not field or field == axis.get("sqlExpression"))
+        ):
+            query["extras"]["time_grain_sqla"] = axis["timeGrain"]
+            return
 
 
 def _table_queries(  # noqa: C901

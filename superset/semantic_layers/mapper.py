@@ -1925,7 +1925,7 @@ def _convert_time_grain(time_grain: str | None) -> Grain | None:
         return None
     try:
         return Grains.get(time_grain)
-    except (TypeError, ValueError, isodate.ISO8601Error):
+    except (TypeError, ValueError, OverflowError, isodate.ISO8601Error):
         return None
 
 

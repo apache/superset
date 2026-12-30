@@ -1609,19 +1609,23 @@ def test_box_plot_marks_grained_time_column_only_on_semantic_views(
     ]
 
 
-def test_semantic_table_rebuild_uses_dashboard_grain_in_both_slots() -> None:
+@pytest.mark.parametrize("groupby", [["ds"], ["placed", "ds"]])
+def test_semantic_table_rebuild_uses_dashboard_grain_in_both_slots(
+    groupby: list[str],
+) -> None:
     """A temporal Table already applies the dashboard grain to the column."""
     form: dict[str, Any] = {
         "datasource": "7__semantic_view",
         "viz_type": "table",
-        "groupby": ["ds"],
-        "temporal_columns_lookup": {"ds": True},
+        "groupby": groupby,
+        "granularity_sqla": "ds",
+        "temporal_columns_lookup": {"ds": True, "placed": True},
         "metrics": ["sales"],
         "time_grain_sqla": "P1D",
         "extra_form_data": {"time_grain_sqla": "P1M"},
     }
     result: dict[str, Any] = build_query_objects_from_form_data(form)[0]
-    assert result["columns"][0]["timeGrain"] == "P1M"
+    assert all(column["timeGrain"] == "P1M" for column in result["columns"])
     assert result["extras"]["time_grain_sqla"] == "P1M"
 
 

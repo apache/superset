@@ -234,7 +234,7 @@ class QueryContextFactory:  # pylint: disable=too-few-public-methods
         form_data: dict[str, Any] | None,
         query_object: QueryObject,
     ) -> QueryObject:
-        if datasource.type == "semantic_view" and any(
+        if getattr(datasource, "type", None) == "semantic_view" and any(
             item.get("grain") for item in query_object.filter
         ):
             # Validate before a temporal range is folded into time bounds.
