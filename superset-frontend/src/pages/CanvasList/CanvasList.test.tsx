@@ -306,9 +306,11 @@ test('a second duplicate click while one is in flight makes no second copy', asy
   fireEvent.click(action);
   fireEvent.click(action);
 
-  expect(
-    fetchMock.callHistory.calls('glob:*/api/v1/canvas/0/duplicate'),
-  ).toHaveLength(1);
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls('glob:*/api/v1/canvas/0/duplicate'),
+    ).toHaveLength(1),
+  );
   resolveDuplicate({ id: 42 });
   await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/canvas/42/'));
   expect(
