@@ -154,6 +154,7 @@ from superset.exceptions import (
     SupersetSecurityException,
     SupersetSyntaxErrorException,
     SupersetTemplateException,
+    TimeOffsetQueryFailedException,
 )
 from superset.extensions import feature_flag_manager
 from superset.jinja_context import (
@@ -506,34 +507,46 @@ def grouped_literal_column(
 
 # A leading DISTINCT/ALL is a select-list modifier, not an operand:
 # ``(DISTINCT b)`` is invalid SQL, while ``DISTINCT (b)`` keeps the grouping
-# benefit for the projected expression. Leading block comments (line
-# comments are converted to block form during metric normalization) may
-# precede the modifier.
-_PROJECTION_MODIFIER_RE = re.compile(
-    r"^(?P<comments>\s*(?:/\*.*?\*/\s*)*)"
-    r"(?P<modifier>DISTINCT|ALL)\b\s*"
-    r"(?P<rest>\S.*)$",
-    re.IGNORECASE | re.DOTALL,
-)
-_GROUPED_PROJECTION_RE = re.compile(
-    r"^(DISTINCT|ALL)\s*\((.*)\)$",
-    re.IGNORECASE | re.DOTALL,
-)
+# benefit for the projected expression. Block comments (line comments are
+# converted to block form during metric normalization) may precede the
+# modifier or sit between it and the projected expression, as in
+# ``DISTINCT /* units */ -a``.
+def _skip_space_and_block_comments(expression: str, index: int) -> int | None:
+    """
+    Index of the next token after whitespace and block comments.
+
+    Returns ``None`` for an unterminated block comment. The scan is linear:
+    a regular expression repeating a comment group backtracks badly on an
+    expression with many leading comments and no projection modifier.
+    """
+    while True:
+        while index < len(expression) and expression[index].isspace():
+            index += 1
+        if not expression.startswith("/*", index):
+            return index
+        end = expression.find("*/", index + 2)
+        if end == -1:
+            return None
+        index = end + 2
 
 
 def _split_distinct_on(rest: str) -> tuple[str, str] | None:
     """Split a leading ``ON (...)`` from a DISTINCT projection, if present."""
-    on_match = re.match(r"ON\b\s*\(", rest, re.IGNORECASE)
-    if not on_match:
+    if rest[:2].upper() != "ON" or (
+        len(rest) > 2 and (rest[2].isalnum() or rest[2] == "_")
+    ):
+        return "", rest
+    opening = _skip_space_and_block_comments(rest, 2)
+    if opening is None or opening >= len(rest) or rest[opening] != "(":
         return "", rest
     depth = 0
-    for index in range(on_match.end() - 1, len(rest)):
+    for index in range(opening, len(rest)):
         if rest[index] == "(":
             depth += 1
         elif rest[index] == ")":
             depth -= 1
             if depth == 0:
-                return rest[: index + 1], rest[index + 1 :].lstrip()
+                return rest[: index + 1], rest[index + 1 :]
     return None
 
 
@@ -553,23 +566,55 @@ def _has_top_level_comma(expression: str) -> bool:
 def _split_projection_modifier(expression: str) -> tuple[str, str] | None:
     """Split ``DISTINCT [ON (...)] <expr>`` into (modifier prefix, expr).
 
-    Returns ``None`` when the expression has no projection modifier or what
-    follows it cannot be a projected expression (an operator, as in a column
-    actually named ``distinct``). A projection list (a top-level comma),
-    which grouping cannot wrap, returns an empty expression.
+    The prefix keeps any block comments around the modifier, so
+    ``DISTINCT /* units */ -a`` splits into ``DISTINCT /* units */`` and
+    ``-a``. A unary operator (``-``, ``+``, ``~`` or ``NOT``) may start the
+    projected expression. Returns ``None`` when the expression has no
+    projection modifier or what follows it cannot start a projected
+    expression (a binary operator, as in a column actually named
+    ``distinct`` in ``distinct * b``). A projection list (a top-level
+    comma), which grouping cannot wrap, returns an empty expression.
     """
-    match = _PROJECTION_MODIFIER_RE.match(expression)
-    if not match:
+    start = _skip_space_and_block_comments(expression, 0)
+    if start is None:
         return None
-    prefix = match.group("comments") + match.group("modifier").upper()
-    rest = match.group("rest")
-    if match.group("modifier").upper() == "DISTINCT":
+    modifier = next(
+        (
+            candidate
+            for candidate in ("DISTINCT", "ALL")
+            if expression[start : start + len(candidate)].upper() == candidate
+            and not (
+                start + len(candidate) < len(expression)
+                and (
+                    expression[start + len(candidate)].isalnum()
+                    or expression[start + len(candidate)] == "_"
+                )
+            )
+        ),
+        None,
+    )
+    if modifier is None:
+        return None
+    operand_start = _skip_space_and_block_comments(expression, start + len(modifier))
+    if operand_start is None or operand_start >= len(expression):
+        return None
+    prefix = (
+        expression[:start]
+        + modifier
+        + expression[start + len(modifier) : operand_start]
+    ).rstrip()
+    rest = expression[operand_start:]
+    if modifier == "DISTINCT":
         if (split_on := _split_distinct_on(rest)) is None:
             return None
         on_clause, rest = split_on
         if on_clause:
-            prefix = f"{prefix} {on_clause}"
-    if not rest or rest[0] in "+-*/%<>=!&|^~.,;":
+            operand_start = _skip_space_and_block_comments(rest, 0)
+            if operand_start is None or operand_start >= len(rest):
+                return None
+            prefix = f"{prefix} {on_clause}{rest[:operand_start]}".rstrip()
+            rest = rest[operand_start:]
+    if rest[0] in "*/%<>=!&|^.,;":
         return None
     if _has_top_level_comma(rest):
         return prefix, ""
@@ -609,8 +654,12 @@ def _metric_expression_key(col: ColumnElement) -> str:
     if isinstance(element, Grouping):
         element = element.element
     key = str(element).strip()
-    if match := _GROUPED_PROJECTION_RE.match(key):
-        key = f"{match.group(1).upper()} {match.group(2).strip()}"
+    if (split := _split_projection_modifier(key)) and split[1]:
+        prefix, rest = split
+        rest = rest.strip()
+        if rest.startswith("(") and rest.endswith(")"):
+            rest = rest[1:-1].strip()
+        key = f"{prefix.strip()} {rest}"
     return key
 
 
@@ -4022,6 +4071,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
             # Call the unified query method on the datasource
             result = self.query(query_object_clone_dct)
+            if result.status == QueryStatus.FAILED:
+                raise TimeOffsetQueryFailedException(
+                    result.error_message or _("Time comparison query failed")
+                )
 
             queries.append(result.query)
             cache_keys.append(None)
