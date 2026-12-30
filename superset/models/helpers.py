@@ -2540,14 +2540,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """
         The IANA zone configured on this dataset, or ``None``.
 
-        ``extra`` is arbitrary user-supplied JSON, so anything but a string in
-        ``extra["timezone"]`` is ignored.
+        ``extra`` is arbitrary user-supplied JSON. Anything but a string or ``null``
+        in ``extra["timezone"]`` is an unusable name, so it is read as no zone and
+        does not inherit the deployment default.
         """
         extra = getattr(self, "extra_dict", None)
         if not isinstance(extra, dict):
             return None
         extra_value = extra.get("timezone")
-        return extra_value if isinstance(extra_value, str) else None
+        return (
+            extra_value if extra_value is None or isinstance(extra_value, str) else ""
+        )
 
     def _has_valid_dataset_timezone(self) -> bool:
         """
