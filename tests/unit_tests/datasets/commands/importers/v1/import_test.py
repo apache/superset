@@ -4714,17 +4714,17 @@ def count_rows() -> tuple[int, int]:
         (
             span_policy(13),
             "max_span.quantity",
-            "Dataset maximum span must be 12 weeks or less.",
+            "Dataset longest range must be 12 weeks or less.",
         ),
         (
             span_policy(3, "P1M"),
             "max_span.quantity",
-            "Dataset maximum span must be 12 weeks or less.",
+            "Dataset longest range must be 12 weeks or less.",
         ),
         (
             span_policy(2017, "PT1H"),
             "max_span.quantity",
-            "Dataset maximum span must be 12 weeks or less.",
+            "Dataset longest range must be 12 weeks or less.",
         ),
     ],
 )

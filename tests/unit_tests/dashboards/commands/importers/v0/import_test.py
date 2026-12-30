@@ -293,7 +293,7 @@ def test_legacy_import_looser_entry_on_a_new_row_is_refused(
                     0: {
                         "json_metadata": {
                             "time_range_limits.max_span.quantity": [
-                                "Dashboard maximum span must be 60 days or less."
+                                "Dashboard longest range must be 60 days or less."
                             ]
                         }
                     }
@@ -328,7 +328,7 @@ def with_policy_changes(content: str, **changes: object) -> str:
 @pytest.mark.parametrize(
     "quantity,message",
     [
-        (90, "Dashboard maximum span must be 60 days or less."),
+        (90, "Dashboard longest range must be 60 days or less."),
         ("ninety", "max_span.quantity: must be a whole number from 1 to 9999"),
     ],
     ids=["looser", "malformed"],
@@ -359,7 +359,7 @@ def test_legacy_import_cli_prints_the_field_errors(
         (
             {"quantity": 5, "time_grain": "P1D"},
             "existing.json.dashboards.0.json_metadata.time_range_limits."
-            "max_look_forward.quantity: Look-back and look-forward can't both be "
+            "max_look_forward.quantity: Earliest start and latest end can't both be "
             "0: no time range would fit.",
         ),
         (

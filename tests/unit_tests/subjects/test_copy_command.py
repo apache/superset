@@ -85,7 +85,7 @@ def test_copy_dashboard_refuses_a_clamp_to_zero_look_back_and_forward(
     assert excinfo.value.status == 422
     assert excinfo.value.normalized_messages() == {
         "json_metadata.time_range_limits.max_look_forward.quantity": [
-            "Look-back and look-forward can't both be 0: no time range would fit."
+            "Earliest start and latest end can't both be 0: no time range would fit."
         ]
     }
 

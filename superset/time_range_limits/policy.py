@@ -721,19 +721,15 @@ def _override_field(value: Rule, limit: Rule) -> str | None:
 def _looser_message(rule: str, level: str, limit: str) -> str:
     if level == "dashboard":
         if rule == "max_span":
-            return _("Dashboard maximum span must be %(limit)s or less.", limit=limit)
+            return _("Dashboard longest range must be %(limit)s or less.", limit=limit)
         if rule == "max_look_back":
-            return _(
-                "Dashboard maximum look-back must be %(limit)s or less.", limit=limit
-            )
-        return _(
-            "Dashboard maximum look-forward must be %(limit)s or less.", limit=limit
-        )
+            return _("Dashboard earliest start must be %(limit)s or less.", limit=limit)
+        return _("Dashboard latest end must be %(limit)s or less.", limit=limit)
     if rule == "max_span":
-        return _("Dataset maximum span must be %(limit)s or less.", limit=limit)
+        return _("Dataset longest range must be %(limit)s or less.", limit=limit)
     if rule == "max_look_back":
-        return _("Dataset maximum look-back must be %(limit)s or less.", limit=limit)
-    return _("Dataset maximum look-forward must be %(limit)s or less.", limit=limit)
+        return _("Dataset earliest start must be %(limit)s or less.", limit=limit)
+    return _("Dataset latest end must be %(limit)s or less.", limit=limit)
 
 
 def _is_zero(*rules: Rule | None) -> bool:
@@ -741,7 +737,7 @@ def _is_zero(*rules: Rule | None) -> bool:
 
 
 def _zero_window_message() -> str:
-    return _("Look-back and look-forward can't both be 0: no time range would fit.")
+    return _("Earliest start and latest end can't both be 0: no time range would fit.")
 
 
 def _looser_rules(

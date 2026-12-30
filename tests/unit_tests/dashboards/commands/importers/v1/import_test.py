@@ -863,7 +863,7 @@ def test_import_v1_dashboard_rejects_a_looser_override(
     assert excinfo.value.normalized_messages()[DASHBOARD_FILE] == {
         "metadata": {
             "time_range_limits.max_span.quantity": [
-                "Dashboard maximum span must be 12 weeks or less."
+                "Dashboard longest range must be 12 weeks or less."
             ]
         }
     }
@@ -881,7 +881,7 @@ def test_import_v1_dashboard_rejects_a_looser_dataset_extra(
     assert excinfo.value.normalized_messages()["datasets/imported_dataset.yaml"] == {
         "extra": {
             "time_range_limits.max_span.quantity": [
-                "Dataset maximum span must be 12 weeks or less."
+                "Dataset longest range must be 12 weeks or less."
             ]
         }
     }
@@ -1039,7 +1039,7 @@ def test_import_v1_dashboard_asks_before_adjusting_time_ranges(
     assert excinfo.value.message == (
         "The dashboard time ranges don't fit the time range limits. To apply these "
         "changes, send the request again with adjust_time_ranges set to true: "
-        'Dashboard "Test dash": maximum span 20 weeks → 12 weeks; '
+        'Dashboard "Test dash": longest range 20 weeks → 12 weeks; '
         'Dashboard "Test dash": time range filter "Date" default "No filter" → '
         '"Last 4 weeks"'
     )
@@ -1322,7 +1322,8 @@ def test_import_v1_dashboard_refuses_a_clamp_to_zero_look_back_and_forward(
     errors = {
         "metadata": {
             "time_range_limits.max_look_forward.quantity": [
-                "Look-back and look-forward can't both be 0: no time range would fit."
+                "Earliest start and latest end can't both be 0: "
+                "no time range would fit."
             ]
         }
     }

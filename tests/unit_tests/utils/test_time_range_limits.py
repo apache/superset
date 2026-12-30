@@ -2617,7 +2617,7 @@ def test_error_type_is_in_the_frontend_enum() -> None:
     assert "  TIME_RANGE_LIMIT:" not in source
 
 
-ZERO_WINDOW = "Look-back and look-forward can't both be 0: no time range would fit."
+ZERO_WINDOW = "Earliest start and latest end can't both be 0: no time range would fit."
 
 
 @pytest.fixture
@@ -2664,7 +2664,11 @@ def stricter_case(
 
 def too_loose(level: str, rule: str, limit: str, field: str = "quantity") -> Any:
     """The single error message a looser rule gets."""
-    name = rule.replace("_", " ").replace("max ", "maximum ").replace("look ", "look-")
+    name = {
+        "max_span": "longest range",
+        "max_look_back": "earliest start",
+        "max_look_forward": "latest end",
+    }[rule]
     return {f"{rule}.{field}": [f"{level.title()} {name} must be {limit} or less."]}
 
 
@@ -2730,7 +2734,7 @@ GLOBAL_NO_FORWARD = policy(None, (12, "P1M"), (0, "P1D"))
                 policy((1, "P1D")),
                 {
                     "max_span.time_grain": [
-                        "Dashboard maximum span must be 120 minutes or less. "
+                        "Dashboard longest range must be 120 minutes or less. "
                         "Use a unit shorter than a day."
                     ]
                 },
@@ -2810,7 +2814,7 @@ GLOBAL_NO_FORWARD = policy(None, (12, "P1M"), (0, "P1D"))
                 policy(None, (0, "P1M"), (5, "P1D")),
                 {
                     "max_look_forward.quantity": [
-                        "Dashboard maximum look-forward must be 0 days or less.",
+                        "Dashboard latest end must be 0 days or less.",
                         ZERO_WINDOW,
                     ]
                 },
@@ -3005,23 +3009,27 @@ def test_never_longer_month_bounds_are_safe() -> None:
         (
             policy((1, "P1Y")),
             policy((366, "P1D")),
-            {"max_span.quantity": ["Dashboard maximum span must be 1 year or less."]},
+            {"max_span.quantity": ["Dashboard longest range must be 1 year or less."]},
         ),
         (
             policy((90, "P1D")),
             policy((3, "P1M")),
-            {"max_span.quantity": ["Dashboard maximum span must be 90 days or less."]},
+            {"max_span.quantity": ["Dashboard longest range must be 90 days or less."]},
         ),
         (
             policy((365, "P1D")),
             policy((1, "P1Y")),
-            {"max_span.quantity": ["Dashboard maximum span must be 365 days or less."]},
+            {
+                "max_span.quantity": [
+                    "Dashboard longest range must be 365 days or less."
+                ]
+            },
         ),
         (policy((2, "P1D")), policy((48, "PT1H")), {}),
         (
             policy((2, "P1D")),
             policy((49, "PT1H")),
-            {"max_span.quantity": ["Dashboard maximum span must be 2 days or less."]},
+            {"max_span.quantity": ["Dashboard longest range must be 2 days or less."]},
         ),
         (policy(None, (1, "P1Y")), policy(None, (52, "P1W")), {}),
         (
@@ -3029,7 +3037,7 @@ def test_never_longer_month_bounds_are_safe() -> None:
             policy(None, (31, "P1D")),
             {
                 "max_look_back.quantity": [
-                    "Dashboard maximum look-back must be 1 month or less."
+                    "Dashboard earliest start must be 1 month or less."
                 ]
             },
         ),
@@ -3039,7 +3047,7 @@ def test_never_longer_month_bounds_are_safe() -> None:
             policy(None, None, (1, "P1D")),
             {
                 "max_look_forward.time_grain": [
-                    "Dashboard maximum look-forward must be 6 hours or less. "
+                    "Dashboard latest end must be 6 hours or less. "
                     "Use a unit shorter than a day."
                 ]
             },
@@ -3707,7 +3715,7 @@ def test_restored_limits_looser_than_the_global_are_refused(
         )
     assert excinfo.value.normalized_messages() == {
         f"{prefix}.max_span.quantity": [
-            "Dashboard maximum span must be 12 weeks or less."
+            "Dashboard longest range must be 12 weeks or less."
         ]
     }
 
@@ -4219,7 +4227,7 @@ def test_limit_adjustments_list_only_the_rewritten_rules() -> None:
         "old_label": "30 days",
         "new_label": "14 days",
     }
-    assert adjustment.describe() == 'Dashboard "Sales": maximum span 30 days → 14 days'
+    assert adjustment.describe() == 'Dashboard "Sales": longest range 30 days → 14 days'
     assert limit_adjustments("Sales", stored, stored) == []
     assert limit_adjustments("Sales", None, None) == []
 

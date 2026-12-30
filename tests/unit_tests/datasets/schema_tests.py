@@ -739,7 +739,7 @@ def test_import_v1_dataset_schema_keys_errors_by_field(
     assert load(13) == {
         "extra": {
             "time_range_limits.max_span.quantity": [
-                "Dataset maximum span must be 12 weeks or less."
+                "Dataset longest range must be 12 weeks or less."
             ]
         }
     }

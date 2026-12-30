@@ -39,7 +39,7 @@ from superset.time_range_limits.policy import (
     TimeRangeLimits,
 )
 
-ZERO_WINDOW = "Look-back and look-forward can't both be 0: no time range would fit."
+ZERO_WINDOW = "Earliest start and latest end can't both be 0: no time range would fit."
 
 
 def rule(quantity: int, time_grain: str) -> Rule:
@@ -473,3 +473,82 @@ def test_unit_repair_details_carry_global_labels_and_allowed_units(
     assert extra["allowed_time_grains"] == allowed_time_grains(global_limits)
     allowed_forward = extra["allowed_time_grains"]["max_look_forward"]
     assert allowed_forward != extra["eligible_time_grains"]
+
+
+@pytest.mark.parametrize("level", ["dashboard", "dataset"])
+@pytest.mark.parametrize(
+    "field, label",
+    [
+        ("max_span", "longest range"),
+        ("max_look_back", "earliest start"),
+        ("max_look_forward", "latest end"),
+    ],
+)
+def test_validation_messages_use_editor_limit_names(
+    level: str, field: str, label: str
+) -> None:
+    """Validation errors use the same limit names as the editors."""
+    from superset.time_range_limits.policy import _looser_message
+
+    assert _looser_message(field, level, "2 weeks") == (
+        f"{level.capitalize()} {label} must be 2 weeks or less."
+    )
+
+
+@pytest.mark.parametrize(
+    "field, label, grain, old_quantity, new_quantity, old_label, new_label",
+    [
+        ("max_span", "longest range", "P1W", 20, 10, "20 weeks", "10 weeks"),
+        (
+            "max_look_back",
+            "earliest start",
+            "P1Y",
+            20,
+            10,
+            "20 years ago",
+            "10 years ago",
+        ),
+        (
+            "max_look_forward",
+            "latest end",
+            "P1W",
+            40,
+            8,
+            "40 weeks from now",
+            "8 weeks from now",
+        ),
+        ("max_look_back", "earliest start", "P1D", 1, 0, "1 day ago", "Today"),
+        ("max_look_forward", "latest end", "PT1H", 1, 0, "1 hour from now", "Now"),
+    ],
+)
+def test_adjustment_payload_and_summary_use_editor_values(
+    field: str,
+    label: str,
+    grain: str,
+    old_quantity: int,
+    new_quantity: int,
+    old_label: str,
+    new_label: str,
+) -> None:
+    """Import/copy payloads and CLI/MCP summaries share editor value wording."""
+    from superset.time_range_limits.adjustments import LIMIT, TimeRangeAdjustment
+    from superset.time_range_limits.policy import value_labels
+
+    adjustment = TimeRangeAdjustment(
+        LIMIT,
+        "Example",
+        "Example",
+        field,
+        {"quantity": old_quantity, "time_grain": grain},
+        {"quantity": new_quantity, "time_grain": grain},
+    )
+    payload = adjustment.as_dict()
+    assert payload["old_label"] == old_label
+    assert payload["new_label"] == new_label
+    assert (
+        payload["new_label"]
+        == value_labels(TimeRangeLimits(**{field: Rule(new_quantity, grain)}))[field]
+    )
+    assert adjustment.describe() == (
+        f'Dashboard "Example": {label} {old_label} → {new_label}'
+    )

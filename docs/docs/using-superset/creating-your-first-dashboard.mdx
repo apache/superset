@@ -1042,4 +1042,7 @@ identify different tabs return an ambiguity error, as do duplicate titles.
 When copying or importing a dashboard requires time range adjustments, the
 confirmation dialog names limits **Longest range**, **Earliest start**, and
 **Latest end**, matching the time range limits editor. Review each old and new
-value before confirming the adjustments.
+value before confirming the adjustments. Earliest start values include “ago”
+(for example, “10 years ago”), and latest end values include “from now”
+(for example, “8 weeks from now”), just as in the editor. A zero bound is
+shown as “Today” or “Now”, depending on its time grain.

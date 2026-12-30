@@ -1244,7 +1244,7 @@ class TestGenerateDashboard:
                 )
 
         assert (
-            "Dashboard maximum span must be 12 weeks or less."
+            "Dashboard longest range must be 12 weeks or less."
             in (result.structured_content["error"])
         )
         assert result.structured_content["dashboard"] is None

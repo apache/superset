@@ -122,18 +122,30 @@ test('names every rule a limit change can touch', () => {
   render(
     <TimeRangeAdjustmentList
       adjustments={[
-        { ...limit, field: 'max_look_back' },
-        { ...limit, field: 'max_look_forward' },
+        {
+          ...limit,
+          field: 'max_look_back',
+          old_label: '20 weeks ago',
+          new_label: '12 weeks ago',
+        },
+        {
+          ...limit,
+          field: 'max_look_forward',
+          old_label: '20 weeks from now',
+          new_label: '12 weeks from now',
+        },
       ]}
     />,
   );
 
   expect(
     screen.getByText(
-      'Time range limit "Earliest start": "20 weeks" → "12 weeks"',
+      'Time range limit "Earliest start": "20 weeks ago" → "12 weeks ago"',
     ),
   ).toBeInTheDocument();
   expect(
-    screen.getByText('Time range limit "Latest end": "20 weeks" → "12 weeks"'),
+    screen.getByText(
+      'Time range limit "Latest end": "20 weeks from now" → "12 weeks from now"',
+    ),
   ).toBeInTheDocument();
 });

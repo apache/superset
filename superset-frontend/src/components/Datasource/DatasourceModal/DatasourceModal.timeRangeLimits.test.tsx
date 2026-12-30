@@ -869,7 +869,7 @@ test('server errors reach the field', async () => {
       body: {
         message: {
           'extra.time_range_limits.max_span.quantity': [
-            'Dataset maximum span must be 12 weeks or less.',
+            'Dataset longest range must be 12 weeks or less.',
           ],
         },
       },
@@ -886,7 +886,7 @@ test('server errors reach the field', async () => {
   expect(region).toBeVisible();
   expect(
     await within(region).findByText(
-      'Dataset maximum span must be 12 weeks or less.',
+      'Dataset longest range must be 12 weeks or less.',
     ),
   ).toBeInTheDocument();
   expect(spanQuantity()).toHaveAttribute('aria-invalid', 'true');
@@ -895,7 +895,7 @@ test('server errors reach the field', async () => {
   await waitFor(() =>
     expect(
       within(region).queryByText(
-        'Dataset maximum span must be 12 weeks or less.',
+        'Dataset longest range must be 12 weeks or less.',
       ),
     ).not.toBeInTheDocument(),
   );
@@ -1346,7 +1346,7 @@ test("a looser value shows the server's field error only once the save check ans
 
 test("save check down: the load error with Retry, no looser error, and the dataset PUT's 422 on the field", async () => {
   limitsOn();
-  const refused = 'Dataset maximum span must be 12 weeks or less.';
+  const refused = 'Dataset longest range must be 12 weeks or less.';
   setup({
     get: limitsResponse({ dataset: limits(weeks(4)) }),
     put: {

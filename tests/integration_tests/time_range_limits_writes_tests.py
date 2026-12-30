@@ -97,11 +97,11 @@ GLOBAL_14_DAYS = {"TIME_RANGE_LIMITS_GLOBAL": span_policy(14)}
 INVALID_GLOBAL = {"TIME_RANGE_LIMITS_GLOBAL": {"schema_version": 1}}
 DASHBOARD_LOOSER = {
     f"json_metadata.{KEY}.max_span.quantity": [
-        "Dashboard maximum span must be 14 days or less."
+        "Dashboard longest range must be 14 days or less."
     ]
 }
 DATASET_LOOSER = {
-    f"extra.{KEY}.max_span.quantity": ["Dataset maximum span must be 14 days or less."]
+    f"extra.{KEY}.max_span.quantity": ["Dataset longest range must be 14 days or less."]
 }
 SHAPE_ONLY = {"schema_version": 1}
 
@@ -166,7 +166,7 @@ class TestDashboardWrites(LimitsTestCase):
         assert response.status_code == 422, response.json
         assert response.json["message"] == {
             f"json_metadata.{KEY}.max_span.quantity": [
-                "Dashboard maximum span must be 14 days or less."
+                "Dashboard longest range must be 14 days or less."
             ]
         }
 
@@ -676,7 +676,7 @@ class TestImports(LimitsTestCase):
             ]
         }
         assert "adjust_time_ranges" in error["message"]
-        assert "maximum span 30 days → 14 days" in error["message"]
+        assert "longest range 30 days → 14 days" in error["message"]
         assert after_refusal == before
         assert adjusted.status_code == 200, adjusted.json
         db.session.expire_all()
@@ -705,7 +705,7 @@ class TestImports(LimitsTestCase):
             0: {
                 "json_metadata": {
                     f"{KEY}.max_span.quantity": [
-                        "Dashboard maximum span must be 14 days or less."
+                        "Dashboard longest range must be 14 days or less."
                     ]
                 }
             }
@@ -714,7 +714,7 @@ class TestImports(LimitsTestCase):
             "examples.birth_names_2": {
                 "extra": {
                     f"{KEY}.max_span.quantity": [
-                        "Dataset maximum span must be 14 days or less."
+                        "Dataset longest range must be 14 days or less."
                     ]
                 }
             }
@@ -752,7 +752,7 @@ class TestImports(LimitsTestCase):
                 "examples.birth_names_2": {
                     "extra": {
                         f"{KEY}.max_span.quantity": [
-                            "Dataset maximum span must be 14 days or less."
+                            "Dataset longest range must be 14 days or less."
                         ]
                     }
                 }
@@ -785,7 +785,7 @@ class TestImports(LimitsTestCase):
             0: {
                 "json_metadata": {
                     f"{KEY}.max_span.quantity": [
-                        "Dashboard maximum span must be 14 days or less."
+                        "Dashboard longest range must be 14 days or less."
                     ]
                 }
             }
@@ -794,7 +794,7 @@ class TestImports(LimitsTestCase):
             "examples.birth_names_2": {
                 "extra": {
                     f"{KEY}.max_span.quantity": [
-                        "Dataset maximum span must be 14 days or less."
+                        "Dataset longest range must be 14 days or less."
                     ]
                 }
             }
@@ -1120,7 +1120,7 @@ class TestLimitsApi(LimitsTestCase):
         assert own_looser.status_code == 422, own_looser.json
         assert own_looser.json["message"] == {
             "policy.max_span.quantity": [
-                "Dashboard maximum span must be 14 days or less."
+                "Dashboard longest range must be 14 days or less."
             ]
         }
         assert own_charts.status_code == 200, own_charts.json
