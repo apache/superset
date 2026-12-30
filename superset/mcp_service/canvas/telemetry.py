@@ -45,8 +45,10 @@ CANVAS_TOOL_NAMES: frozenset[str] = frozenset(
         "get_canvas",
         "get_canvas_data",
         "get_canvas_draft",
+        "list_canvas_versions",
         "list_canvases",
         "preview_widget",
+        "restore_canvas_version",
         "update_canvas",
     }
 )
@@ -76,11 +78,22 @@ def is_canvas_tool(tool_name: str | None) -> bool:
     return tool_name in CANVAS_TOOL_NAMES
 
 
-def canvas_id_from_params(params: Any) -> int | None:
+def canvas_id_from_params(params: Any, tool_name: str | None = None) -> int | None:
     """The canvas a tool was asked to act on, when it was named as an id."""
     if not isinstance(params, dict):
         return None
-    return as_int(params.get("canvas_id"))
+    if (canvas_id := as_int(params.get("canvas_id"))) is not None:
+        return canvas_id
+    # The version tools take the shared request shape: {"request":
+    # {"identifier": ...}}. That shape is shared with the chart and
+    # dashboard version tools (and get_chart_info), whose identifier is
+    # not a canvas, so only read it for a canvas tool.
+    if not is_canvas_tool(tool_name):
+        return None
+    request = params.get("request")
+    if isinstance(request, dict):
+        return as_int(request.get("identifier"))
+    return None
 
 
 def canvas_id_from_result(data: Any) -> int | None:
@@ -99,4 +112,10 @@ def canvas_id_from_result(data: Any) -> int | None:
     """
     if not isinstance(data, dict):
         return None
-    return as_int(data.get("canvas_id")) or as_int(data.get("id"))
+    # The version tools name the canvas ``object_id``, as the chart and
+    # dashboard version tools name theirs.
+    return (
+        as_int(data.get("canvas_id"))
+        or as_int(data.get("id"))
+        or as_int(data.get("object_id"))
+    )

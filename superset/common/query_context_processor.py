@@ -73,8 +73,10 @@ from superset.exceptions import (
     QueryObjectValidationMessage,
     SemanticResultCompletenessError,
     SupersetException,
+    SupersetGenericDBErrorException,
     SupersetSecurityException,
     SupersetTemplateException,
+    TimeOffsetQueryFailedException,
 )
 from superset.explorables.base import Explorable
 from superset.extensions import cache_manager, feature_flag_manager, security_manager
@@ -1326,7 +1328,13 @@ class QueryContextProcessor:
         if self._stop_requested():
             return self._stopped_query_result()
         with fetch_memory_cap_disabled() if self._is_download() else nullcontext():
-            result = self._qc_datasource.get_query_result(query_object)
+            try:
+                result = self._qc_datasource.get_query_result(query_object)
+            except TimeOffsetQueryFailedException:
+                self._honor_recorded_stop()
+                if self._stop_requested():
+                    return self._stopped_query_result()
+                raise
         # A Stop that kills a statement the datasource ran internally (e.g. a
         # time-offset subquery) leaves a partial frame behind with a SUCCESS
         # status; recheck so that result is never served or cached. Dashboard
@@ -1636,6 +1644,10 @@ class QueryContextProcessor:
             ):
                 result = self._query_context.get_query_result(totals_query)
             self._honor_recorded_stop()
+            if result.status == QueryStatus.FAILED and not self._stop_requested():
+                raise SupersetGenericDBErrorException(
+                    result.error_message or _("Totals query failed")
+                )
             df = result.df
 
         totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
