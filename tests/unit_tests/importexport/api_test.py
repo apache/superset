@@ -17,6 +17,7 @@
 
 # pylint: disable=invalid-name, import-outside-toplevel, unused-argument
 
+import sys
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -116,6 +117,8 @@ def test_import_assets(
         mocked_contents,
         sparse=False,
         overwrite=True,
+        adjust_time_ranges=False,
+        time_range_adjustments_fingerprint=None,
         ignore_unknown_fields=False,
         passwords=passwords,
         ssh_tunnel_passwords=None,
@@ -170,6 +173,8 @@ def test_import_assets_with_encrypted_extra_secrets(
         mocked_contents,
         sparse=False,
         overwrite=True,
+        adjust_time_ranges=False,
+        time_range_adjustments_fingerprint=None,
         ignore_unknown_fields=False,
         passwords=None,
         ssh_tunnel_passwords=None,
@@ -220,6 +225,8 @@ def test_import_assets_overwrite_false(
         mocked_contents,
         sparse=False,
         overwrite=False,
+        adjust_time_ranges=False,
+        time_range_adjustments_fingerprint=None,
         ignore_unknown_fields=False,
         passwords=None,
         ssh_tunnel_passwords=None,
@@ -320,7 +327,15 @@ def test_import_assets_corrupt_zip(
     with ZipFile(buf, "w") as bundle:
         bundle.writestr("bundle/metadata.yaml", "version: 1.0.0\n")
     corrupt = BytesIO(buf.getvalue().replace(b"PK\x01\x02", b"XXXX"))
-    mocker.patch("superset.importexport.api.is_zipfile", return_value=True)
+    if sys.version_info >= (3, 15):
+        # Python 3.15's is_zipfile rejects this fixture, so stub the endpoint's
+        # check to still reach the corrupt-archive path
+        mocker.patch("superset.importexport.api.is_zipfile", return_value=True)
+    else:
+        assert is_zipfile(corrupt)
+        # is_zipfile leaves the stream at the end record; rewind so the whole
+        # file is posted
+        corrupt.seek(0)
     form_data = {
         "bundle": (corrupt, "corrupt.zip"),
     }
@@ -666,9 +681,9 @@ def test_import_assets_overwrite_embedded_credential(
 ) -> None:
     """
     An overwrite import whose embedded guest credential leaves out a required
-    value is refused with a message naming it, and the stored credential stays
-    (sc-127530). A complete credential imports as before; with the fallback off,
-    a changed credential is refused too (sc-130270).
+    value is refused with a message naming it, and the stored credential stays.
+    A complete credential imports as before; with the fallback off,
+    a changed credential is refused too.
 
     ``"X"`` in ``incoming`` stands for the export mask, which the import reveals
     from the stored credential.

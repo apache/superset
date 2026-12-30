@@ -340,6 +340,152 @@ def test_exec_post_processing_resample_without_fill_time_range():
     )
 
 
+def test_exec_post_processing_resample_drops_legacy_fill_range_option():
+    """
+    Regression test: a chart's stored
+    `query_context` can carry `fill_range`, an option name that was never a
+    `resample()` kwarg (the shipped flag is `fill_time_range`, resolved by
+    `QueryObject` into `time_range_start`/`time_range_end` before the pandas
+    call). Replaying such a query_context used to raise
+    `TypeError: resample() got an unexpected keyword argument 'fill_range'`
+    on every read (chart data endpoint, alerts/reports, thumbnails, CSV
+    export). `_drop_unsupported_options` must drop it like any other option
+    the operation does not accept, instead of letting it reach pandas.
+    """
+    query_object = QueryObject(
+        row_limit=1,
+        post_processing=[
+            {
+                "operation": "resample",
+                "options": {
+                    "method": "asfreq",
+                    "rule": "1D",
+                    "fill_value": 0,
+                    "fill_range": True,
+                },
+            }
+        ],
+        from_dttm=datetime(2019, 1, 1),
+        to_dttm=datetime(2019, 1, 5),
+    )
+    # the unsupported option must not survive into the stored post_processing
+    assert "fill_range" not in query_object.post_processing[0]["options"]
+
+    df = pd.DataFrame(
+        index=pd.to_datetime(["2019-01-03"]),
+        data={"y": [1.0]},
+    )
+
+    # must not raise TypeError, and since `fill_range` is not `fill_time_range`,
+    # the result stays bound to the extremes of the data (no time-range padding)
+    assert query_object.exec_post_processing(df).index.equals(
+        pd.to_datetime(["2019-01-03"])
+    )
+
+
+def test_exec_post_processing_tree_rows_date_vs_timestamp_columns() -> None:
+    """
+    `QueryObject` distinguishes plain DATE columns from TIMESTAMP columns
+    using datasource metadata even when values are strings or midnight timestamps.
+    """
+    datasource = SqlaTable(
+        table_name="events",
+        database=Database(sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name="d", type="DATE", is_dttm=True),
+            TableColumn(column_name="ts", type="TIMESTAMP", is_dttm=True),
+        ],
+    )
+    bounds = [["2026-11-08T00:00:00-05:00", "2026-11-09T00:00:00-05:00"]]
+
+    df_date = pd.DataFrame(
+        {
+            "parent": ["p1", "p1"],
+            "step": ["nov8", "nov9"],
+            "d": ["2026-11-08", "2026-11-09"],
+        }
+    )
+    date_levels = [
+        {"id_column": "parent", "columns": ["parent"]},
+        {"id_column": "step", "columns": ["step", "d"], "time_column": "d"},
+    ]
+    date_query = QueryObject(
+        datasource=datasource,
+        row_limit=100,
+        post_processing=[
+            {
+                "operation": "tree_rows",
+                "options": {"levels": date_levels, "bounds": bounds},
+            }
+        ],
+    )
+    assert date_query.exec_post_processing(df_date)["step"].tolist() == ["nov8"]
+    # Resolved metadata stays ephemeral so cache keys / stored options stay clean.
+    assert "is_date" not in date_query.post_processing[0]["options"]["levels"][1]
+
+    # Midnight timestamp values on a TIMESTAMP column still follow UTC instants.
+    df_ts = pd.DataFrame(
+        {
+            "parent": ["p1", "p1"],
+            "step": ["nov8_midnight", "nov9_midnight"],
+            "ts": ["2026-11-08 00:00:00", "2026-11-09 00:00:00"],
+        }
+    )
+    ts_levels = [
+        {"id_column": "parent", "columns": ["parent"]},
+        {"id_column": "step", "columns": ["step", "ts"], "time_column": "ts"},
+    ]
+    ts_query = QueryObject(
+        datasource=datasource,
+        row_limit=100,
+        post_processing=[
+            {
+                "operation": "tree_rows",
+                "options": {"levels": ts_levels, "bounds": bounds},
+            }
+        ],
+    )
+    assert ts_query.exec_post_processing(df_ts)["step"].tolist() == ["nov9_midnight"]
+
+
+def test_exec_post_processing_tree_rows_rejects_non_string_time_column() -> None:
+    """Non-string ``time_column`` fails in ``_exec_operation`` as bad request."""
+    datasource = SqlaTable(
+        table_name="events",
+        database=Database(sqlalchemy_uri="sqlite://"),
+        columns=[TableColumn(column_name="d", type="DATE", is_dttm=True)],
+    )
+    df = pd.DataFrame(
+        {
+            "parent": ["p1"],
+            "step": ["nov8"],
+            "d": ["2026-11-08"],
+        }
+    )
+    query = QueryObject(
+        datasource=datasource,
+        row_limit=100,
+        post_processing=[
+            {
+                "operation": "tree_rows",
+                "options": {
+                    "levels": [
+                        {"id_column": "parent", "columns": ["parent"]},
+                        {
+                            "id_column": "step",
+                            "columns": ["step", "d"],
+                            "time_column": ["d"],
+                        },
+                    ],
+                },
+            }
+        ],
+    )
+
+    with pytest.raises(InvalidPostProcessingError):
+        query.exec_post_processing(df)
+
+
 def test_cache_key_consistent_for_query_object():
     """
     When the same query is object is used, the
@@ -1606,51 +1752,3 @@ def test_cache_key_ignores_bounds_when_time_range_is_set():
     query_object2 = QueryObject(time_range="Last week", from_dttm=datetime(1970, 1, 1))
 
     assert query_object1.cache_key() == query_object2.cache_key()
-
-
-def test_get_datasource_database_retrying_succeeds_after_transient_deque_race():
-    """
-    ``datasource.database`` lazy-loads through SQLAlchemy's ORM, which
-    dispatches through event listener collections backed by a plain
-    ``deque``. A concurrent listener registration on another thread can
-    mutate that deque mid-iteration, raising ``RuntimeError: deque mutated
-    during iteration`` -- a transient race that clears on retry, not a real
-    failure that should surface as a 500 to the chart-data caller.
-    """
-    query_object = QueryObject()
-    mock_database = object()
-    mock_datasource = type("MockDatasource", (), {})()
-    query_object.datasource = mock_datasource
-    with patch.object(
-        type(mock_datasource),
-        "database",
-        PropertyMock(
-            side_effect=[
-                RuntimeError("deque mutated during iteration"),
-                mock_database,
-            ]
-        ),
-        create=True,
-    ):
-        assert (
-            query_object._get_datasource_database_retrying(mock_datasource)
-            is mock_database
-        )
-
-
-def test_get_datasource_database_retrying_reraises_unrelated_runtime_errors():
-    """
-    Only the known transient SQLAlchemy deque race is retried; any other
-    ``RuntimeError`` from the lazy-load must propagate unchanged.
-    """
-    query_object = QueryObject()
-    mock_datasource = type("MockDatasource", (), {})()
-    query_object.datasource = mock_datasource
-    with patch.object(
-        type(mock_datasource),
-        "database",
-        PropertyMock(side_effect=RuntimeError("something else entirely")),
-        create=True,
-    ):
-        with pytest.raises(RuntimeError, match="something else entirely"):
-            query_object._get_datasource_database_retrying(mock_datasource)

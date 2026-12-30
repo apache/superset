@@ -128,6 +128,8 @@ import {
 } from './notificationMethods';
 import { buildErrorTooltipMessage } from './buildErrorTooltipMessage';
 import { useReportConfiguration } from './hooks/useReportConfiguration';
+import useDashboardFilterLimits from './hooks/useDashboardFilterLimits';
+import ReportTimeRangeFilter from './components/ReportTimeRangeFilter';
 
 const EXECUTOR_TYPE_OPTIONS = [
   { value: 'fixed_user', label: t('Specific user') },
@@ -205,7 +207,8 @@ type AlertFormState = Partial<
 const DEFAULT_WORKING_TIMEOUT = 3600;
 const DEFAULT_CRON_VALUE = '0 0 * * *'; // every day
 const DEFAULT_RETENTION = 90;
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const EMAIL_REGEX =
+  /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/;
 
 const DEFAULT_NOTIFICATION_METHODS: NotificationMethodOption[] = [
   NotificationMethodOption.Email,
@@ -596,6 +599,18 @@ const NotificationMethodAdd: FunctionComponent<NotificationMethodAddProps> = ({
   );
 };
 
+/**
+ * Collect every tab id in the tree, depth-first, a parent immediately before
+ * its own sub-tabs.
+ *
+ * A report anchors one screenshot per tab id, and the backend does not expand
+ * a parent anchor into its sub-tabs — an anchored parent renders with its
+ * nested tabs falling back to their first child. So a nested tab missing from
+ * this list is never captured and never delivered.
+ */
+const collectTabValues = (nodes: TabNode[]): string[] =>
+  nodes.flatMap(node => [node.value, ...collectTabValues(node.children ?? [])]);
+
 const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   addDangerToast,
   onAdd,
@@ -624,6 +639,16 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
 
   const [currentAlert, setCurrentAlert] = useState<AlertFormState | null>();
   const [isHidden, setIsHidden] = useState<boolean>(true);
+  // Inline General errors show only once the user has touched the field, so
+  // a new alert does not open with errors. They read the current values
+  // rather than validationStatus, which only catches up in an effect after
+  // render and would briefly announce a stale "required" error.
+  const [touchedFields, setTouchedFields] = useState<{
+    name?: boolean;
+    editors?: boolean;
+  }>({});
+  const markTouched = (field: 'name' | 'editors') =>
+    setTouchedFields(prev => (prev[field] ? prev : { ...prev, [field]: true }));
 
   const [activeCollapsePanel, setActiveCollapsePanel] = useState<
     string | string[]
@@ -653,6 +678,9 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const [nativeFilterOptions, setNativeFilterOptions] = useState<
     NativeFilterOption[]
   >([]);
+  // Deleted filters already warned about in this modal, so an edit that
+  // refetches the dashboard's filters does not warn about them again.
+  const warnedDeletedFiltersRef = useRef<Set<string>>(new Set());
   const [tabNativeFilters, setTabNativeFilters] = useState<
     Partial<Record<string, NativeFilterObject[]>>
   >({});
@@ -1048,14 +1076,98 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     });
   };
 
-  const filterNativeFilterOptions = (currentIdx?: number) =>
-    nativeFilterOptions.filter(
+  // Every filter the dashboard has. The options a row is offered can be scoped
+  // to the selected tab, so an id missing from them is not proof the filter is
+  // gone; only its absence from this list is. ``undefined`` while the
+  // dashboard's filters are unknown, which settles nothing either way.
+  const liveFilterIds = useMemo(
+    () =>
+      tabNativeFilters.all
+        ? new Set(tabNativeFilters.all.map(({ id }) => id))
+        : undefined,
+    [tabNativeFilters],
+  );
+
+  // A filter deleted from the dashboard after the report was saved, under the
+  // name the report saved for it.
+  const deletedFilterAt = (
+    idx: number,
+  ): { id: string; name: string } | undefined => {
+    const { nativeFilterId, filterName } = nativeFilterData[idx] ?? {};
+    if (
+      !nativeFilterId ||
+      !liveFilterIds ||
+      liveFilterIds.has(nativeFilterId)
+    ) {
+      return undefined;
+    }
+    return { id: nativeFilterId, name: filterName || t('Unnamed filter') };
+  };
+
+  const filterNativeFilterOptions = (currentIdx?: number) => {
+    const options = nativeFilterOptions.filter(
       option =>
         !nativeFilterData.some(
           (filter, idx) =>
             filter.nativeFilterId === option.value && idx !== currentIdx,
         ),
     );
+    // A deleted filter matches no live option, and with none the Select falls
+    // back to rendering the raw id -- all the row used to say about it. Give
+    // it back the saved name, disabled so it cannot be picked again, and only
+    // on its own row so it stays out of the other pickers. The marker stays
+    // short because the control is 174px wide: a longer one ellipsizes away
+    // on any but the shortest filter name. The toast carries the rest.
+    const deleted =
+      currentIdx === undefined ? undefined : deletedFilterAt(currentIdx);
+    return deleted
+      ? [
+          ...options,
+          {
+            value: deleted.id,
+            label: t('%s (deleted)', deleted.name),
+            disabled: true,
+          },
+        ]
+      : options;
+  };
+
+  // Naming the filter in its row is not enough on its own: neither a send
+  // nor a save goes through until it is removed or replaced. One warning per
+  // filter -- the dashboard's filters are refetched whenever the form changes.
+  useEffect(() => {
+    if (
+      !filtersEnabled ||
+      !attachmentControlsVisible ||
+      contentType !== ContentType.Dashboard
+    ) {
+      return;
+    }
+    const unwarned = nativeFilterData
+      .map((_filter, idx) => deletedFilterAt(idx))
+      .filter(
+        (deleted): deleted is { id: string; name: string } =>
+          !!deleted && !warnedDeletedFiltersRef.current.has(deleted.id),
+      );
+    if (!unwarned.length) {
+      return;
+    }
+    unwarned.forEach(({ id }) => warnedDeletedFiltersRef.current.add(id));
+    addDangerToast(
+      t(
+        'A dashboard filter this report uses no longer exists: %(filters)s. The report will not be sent until you remove or replace it.',
+        { filters: unwarned.map(({ name }) => name).join(', ') },
+      ),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    liveFilterIds,
+    nativeFilterData,
+    filtersEnabled,
+    attachmentControlsVisible,
+    contentType,
+    addDangerToast,
+  ]);
 
   const updateNotificationSetting = (
     index: number,
@@ -1335,7 +1447,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   const loadSourceOptions = useMemo(
     () =>
       (input = '', page: number, pageSize: number) => {
-        const query = rison.encode({
+        const query = rison.encode_uri({
           filter: input,
           page,
           page_size: pageSize,
@@ -1392,6 +1504,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   );
 
   const dashboard = currentAlert?.dashboard;
+  const {
+    limitsFor: dashboardFilterLimits,
+    retry: retryDashboardFilterLimits,
+  } = useDashboardFilterLimits(
+    filtersEnabled && isReport && dashboard?.value
+      ? Number(dashboard.value)
+      : undefined,
+    currentAlert?.extra?.dashboard,
+  );
   useEffect(() => {
     if (!tabsEnabled && !filtersEnabled) return;
 
@@ -1403,16 +1524,24 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
           const {
             tab_tree: tabTree,
             all_tabs: allTabs,
-            native_filters: nativeFilters,
+            native_filters: loadedFilters,
           }: DashboardTabsResponse = response.json.result;
-          const allTabsWithOrder = tabTree.map(tab => tab.value);
+          // The endpoint leaves `all` out when the dashboard has no filters.
+          const nativeFilters: DashboardTabsResponse['native_filters'] =
+            loadedFilters && { all: [], ...loadedFilters };
+          const allTabsWithOrder = collectTabValues(tabTree);
+          // select tree only works with string value
+          const allTabsAnchor = JSON.stringify(allTabsWithOrder);
+          // What an "All Tabs" report saved before nested sub-tabs were
+          // collected holds in its anchor: the top-level ids alone. Read
+          // before the synthetic node below joins the tree.
+          const topLevelTabs = tabTree.map(tab => tab.value);
 
           // Only show all tabs when there are more than one tab
           if (allTabsWithOrder.length > 1) {
             tabTree.push({
               title: 'All Tabs',
-              // select tree only works with string value
-              value: JSON.stringify(allTabsWithOrder),
+              value: allTabsAnchor,
             });
           }
 
@@ -1433,6 +1562,40 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
             );
           }
           const anchor = currentAlert?.extra?.dashboard?.anchor;
+          // Clearing a deleted tab silently left the field reading "Select a
+          // tab" with no hint that the report had lost the tab it targeted,
+          // so say what happened and that the report needs a new one.
+          const clearDeletedAnchor = () => {
+            updateAnchorState(undefined);
+            // Only explain it when the tab picker is actually shown. Without
+            // one there is nothing to reselect, and with tabs off a dashboard
+            // switch leaves the previous dashboard's anchor behind, so the
+            // message would claim a tab was deleted when none was.
+            if (tabsEnabled && attachmentControlsVisible) {
+              addDangerToast(
+                t(
+                  'The dashboard tab this report was sending no longer exists. Select a tab before saving, or the report will send the whole dashboard.',
+                ),
+              );
+            }
+          };
+          // activeTabs can hold the same deleted ids, and saving them back
+          // gets the whole edit refused with "Invalid tab ids".
+          const storedActiveTabs = currentAlert?.extra?.dashboard?.activeTabs;
+          if (storedActiveTabs?.some(tab => !allTabs || !(tab in allTabs))) {
+            setCurrentAlert(currentAlertData => ({
+              ...currentAlertData,
+              extra: {
+                ...currentAlertData?.extra,
+                dashboard: {
+                  ...currentAlertData?.extra?.dashboard,
+                  activeTabs: storedActiveTabs.filter(
+                    tab => !!allTabs && tab in allTabs,
+                  ),
+                },
+              },
+            }));
+          }
           if (anchor) {
             try {
               const parsedAnchor = JSON.parse(anchor);
@@ -1445,18 +1608,36 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                 );
               }
               if (Array.isArray(parsedAnchor)) {
-                // Check if all elements in parsedAnchor list are in allTabs
-                const isValidSubset =
-                  allTabs && parsedAnchor.every(tab => tab in allTabs);
-                if (!isValidSubset) {
-                  updateAnchorState(undefined);
+                // An "All Tabs" report saved before nested sub-tabs were
+                // collected still names real tabs, so it passes the subset
+                // check below while matching no option in the tree: the
+                // picker would show a raw value and re-saving would keep the
+                // nested tabs out. Carry it over to the expanded list.
+                // The length guard matters twice over: it keeps this a no-op
+                // for a dashboard with no nested tabs, where the two lists
+                // are already equal, and it stops the rewrite from matching
+                // its own result, which would re-trigger this effect for as
+                // long as the modal stayed open.
+                const isLegacyAllTabs =
+                  allTabsWithOrder.length > topLevelTabs.length &&
+                  parsedAnchor.length === topLevelTabs.length &&
+                  parsedAnchor.every((tab, i) => tab === topLevelTabs[i]);
+                if (isLegacyAllTabs) {
+                  updateAnchorState(allTabsAnchor);
+                } else {
+                  // Check if all elements in parsedAnchor list are in allTabs
+                  const isValidSubset =
+                    allTabs && parsedAnchor.every(tab => tab in allTabs);
+                  if (!isValidSubset) {
+                    clearDeletedAnchor();
+                  }
                 }
               } else {
                 throw new Error('Parsed value is not an array');
               }
             } catch (error) {
               if (!allTabs || !(anchor in allTabs)) {
-                updateAnchorState(undefined);
+                clearDeletedAnchor();
               }
             }
           } else if (nativeFilters?.all) {
@@ -1473,6 +1654,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     dashboard,
     tabsEnabled,
     filtersEnabled,
+    attachmentControlsVisible,
     currentAlert?.extra,
     addDangerToast,
   ]);
@@ -1632,6 +1814,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     updateAlertState(name, parsedValue);
 
     if (name === 'name') {
+      markTouched('name');
       updateEmailSubject();
     }
   };
@@ -1689,6 +1872,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   };
 
   const onEditorsChange = (value: SubjectPickerValue[]) => {
+    markTouched('editors');
     updateAlertState('editors', value || []);
   };
 
@@ -2094,8 +2278,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
     let mode = 'multiple';
     if (filterType === 'filter_time') {
       return (
-        <DateFilterComponent
-          name="time_range"
+        <ReportTimeRangeFilter
+          DateFilterComponent={DateFilterComponent}
+          filterId={filter.nativeFilterId ?? `time_range-${idx}`}
+          limits={dashboardFilterLimits(
+            Object.values(tabNativeFilters)
+              .flatMap(filters => filters ?? [])
+              .find(({ id }) => id === filter.nativeFilterId)?.chartsInScope,
+          )}
+          onRetry={retryDashboardFilterLimits}
           onChange={timeRange => {
             setNativeFilterData(
               nativeFilterData.map((f: any) =>
@@ -2467,6 +2658,7 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
   // Show/hide
   if (isHidden && show) {
     setIsHidden(false);
+    setTouchedFields({});
   }
 
   const getTitleText = () => {
@@ -2561,6 +2753,15 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                   <ModalFormField
                     label={isReport ? t('Report name') : t('Alert name')}
                     required
+                    error={
+                      currentAlert &&
+                      touchedFields.name &&
+                      !currentAlert.name?.length
+                        ? isReport
+                          ? t('Report name is required')
+                          : t('Alert name is required')
+                        : undefined
+                    }
                   >
                     <Input
                       name="name"
@@ -2571,9 +2772,20 @@ const AlertReportModal: FunctionComponent<AlertReportModalProps> = ({
                       }
                       value={currentAlert ? currentAlert.name : ''}
                       onChange={onInputChange}
+                      onBlur={() => markTouched('name')}
                     />
                   </ModalFormField>
-                  <ModalFormField label={t('Editors')} required>
+                  <ModalFormField
+                    label={t('Editors')}
+                    required
+                    error={
+                      currentAlert &&
+                      touchedFields.editors &&
+                      !currentAlert.editors?.length
+                        ? t('At least one editor is required')
+                        : undefined
+                    }
+                  >
                     <SubjectPicker
                       relatedUrl="/api/v1/report/related/editors"
                       ariaLabel={t('Editors')}

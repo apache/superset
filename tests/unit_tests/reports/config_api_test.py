@@ -76,6 +76,8 @@ def test_put_configuration_saves_and_returns_config(
             "example.com",
             "partner.org",
             "PRESET.*",
+            "localmailserver",
+            "192.168.6.7",
         ],
     }
     rv = client.put("/api/v1/report/configuration/", json=payload)
@@ -85,7 +87,13 @@ def test_put_configuration_saves_and_returns_config(
     command.assert_called_once_with(
         {
             "alerts_attach_reports": True,
-            "allowed_email_domains": ["example.com", "partner.org", "preset.*"],
+            "allowed_email_domains": [
+                "example.com",
+                "partner.org",
+                "preset.*",
+                "localmailserver",
+                "192.168.6.7",
+            ],
         }
     )
 

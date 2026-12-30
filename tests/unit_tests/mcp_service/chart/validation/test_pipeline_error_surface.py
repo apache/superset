@@ -116,8 +116,6 @@ def test_adhoc_filters_returns_actionable_error() -> None:
     """Regression: adhoc_filters is not a valid field — generate_chart should
     return a clear validation_error pointing to 'filters' instead of an opaque
     validation_system_error.
-
-    See: https://app.shortcut.com/preset/story/103356
     """
     request_data = {
         "dataset_id": 1,

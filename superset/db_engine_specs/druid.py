@@ -97,6 +97,10 @@ class DruidEngineSpec(BasicParametersMixin, BaseEngineSpec):
     engine_name = "Apache Druid"
     allows_joins = is_feature_enabled("DRUID_JOINS")
     allows_subqueries = True
+    # Druid joins (DRUID_JOINS) only accept plain equality conditions, so
+    # the NULL-safe second series-limit join cannot run there; a top series
+    # containing NULL folds into "Others" (or is dropped) instead.
+    supports_series_limit_null_join = False
 
     # Every pydruid dialect (`druid`, `druid+http`, `druid+https`) reports its
     # driver as "rest", which is what `get_available_engine_specs` detects; the

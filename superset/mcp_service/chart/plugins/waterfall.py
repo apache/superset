@@ -210,7 +210,10 @@ class WaterfallChartPlugin(BaseChartPlugin):
         row_limit: int | None,
         order_desc: bool | None,
     ) -> list[dict[str, Any]] | None:
-        from superset.common.form_data_query_context import normalize_time_column
+        from superset.common.form_data_query_context import (
+            normalize_time_column,
+            waterfall_orderby,
+        )
         from superset.mcp_service.chart.chart_helpers import (
             build_single_query_dict,
             normalize_groupby,
@@ -219,14 +222,16 @@ class WaterfallChartPlugin(BaseChartPlugin):
 
         # Match Waterfall buildQuery: the x-axis category (or legacy time
         # column) plus breakdown, ordered by those columns so the running total
-        # and grand total follow the axis.
+        # and grand total follow the axis, with an optional x_axis_sort leading.
         axis = form_data.get("x_axis") or form_data.get("granularity_sqla")
         columns = list(axis) if isinstance(axis, list) else [axis] if axis else []
         columns.extend(normalize_groupby(form_data))
         query = build_single_query_dict(
             form_data, columns, resolve_shared_metrics(form_data), row_limit=row_limit
         )
-        query["orderby"] = [[column, True] for column in columns]
+        query["orderby"] = waterfall_orderby(
+            form_data, columns, query.get("metrics") or []
+        )
         # Bind the time grain to the SQL time column, as extractExtras does.
         granularity = form_data.get("granularity", form_data.get("granularity_sqla"))
         if granularity is not None:

@@ -19,84 +19,75 @@
 
 import { createD3NumberFormatter } from '@superset-ui/core';
 
-describe('createD3NumberFormatter(config)', () => {
-  test('requires config.formatString', () => {
-    // @ts-expect-error -- intentionally pass invalid input
-    expect(() => createD3NumberFormatter({})).toThrow();
+test('createD3NumberFormatter(config) requires config.formatString', () => {
+  // @ts-expect-error -- intentionally pass invalid input
+  expect(() => createD3NumberFormatter({})).toThrow();
+});
+
+test('createD3NumberFormatter(config) config.formatString creates a NumberFormatter with the formatString as id', () => {
+  const formatter = createD3NumberFormatter({ formatString: '.2f' });
+  expect(formatter.id).toEqual('.2f');
+});
+
+test('createD3NumberFormatter(config) config.formatString if it is valid d3 formatString uses d3.format(config.formatString) as format function', () => {
+  const formatter = createD3NumberFormatter({ formatString: '.2f' });
+  expect(formatter.format(100)).toEqual('100.00');
+});
+
+test('createD3NumberFormatter(config) config.formatString if it is invalid d3 formatString The format function displays error message', () => {
+  const formatter = createD3NumberFormatter({
+    formatString: 'i-am-groot',
   });
-  describe('config.formatString', () => {
-    test('creates a NumberFormatter with the formatString as id', () => {
-      const formatter = createD3NumberFormatter({ formatString: '.2f' });
-      expect(formatter.id).toEqual('.2f');
-    });
-    describe('if it is valid d3 formatString', () => {
-      test('uses d3.format(config.formatString) as format function', () => {
-        const formatter = createD3NumberFormatter({ formatString: '.2f' });
-        expect(formatter.format(100)).toEqual('100.00');
-      });
-    });
-    describe('if it is invalid d3 formatString', () => {
-      test('The format function displays error message', () => {
-        const formatter = createD3NumberFormatter({
-          formatString: 'i-am-groot',
-        });
-        expect(formatter.format(12345.67)).toEqual(
-          '12345.67 (Invalid format: i-am-groot)',
-        );
-      });
-      test('also set formatter.isInvalid to true', () => {
-        const formatter = createD3NumberFormatter({
-          formatString: 'i-am-groot',
-        });
-        expect(formatter.isInvalid).toEqual(true);
-      });
-    });
+  expect(formatter.format(12345.67)).toEqual(
+    '12345.67 (Invalid format: i-am-groot)',
+  );
+});
+test('createD3NumberFormatter(config) config.formatString if it is invalid d3 formatString also set formatter.isInvalid to true', () => {
+  const formatter = createD3NumberFormatter({
+    formatString: 'i-am-groot',
   });
-  describe('config.label', () => {
-    test('set label if specified', () => {
-      const formatter = createD3NumberFormatter({
-        formatString: '.2f',
-        label: 'float formatter',
-      });
-      expect(formatter.label).toEqual('float formatter');
-    });
+  expect(formatter.isInvalid).toEqual(true);
+});
+
+test('createD3NumberFormatter(config) config.label set label if specified', () => {
+  const formatter = createD3NumberFormatter({
+    formatString: '.2f',
+    label: 'float formatter',
   });
-  describe('config.description', () => {
-    test('set description if specified', () => {
-      const formatter = createD3NumberFormatter({
-        description: 'lorem ipsum',
-        formatString: '.2f',
-      });
-      expect(formatter.description).toEqual('lorem ipsum');
-    });
+  expect(formatter.label).toEqual('float formatter');
+});
+
+test('createD3NumberFormatter(config) config.description set description if specified', () => {
+  const formatter = createD3NumberFormatter({
+    description: 'lorem ipsum',
+    formatString: '.2f',
   });
-  describe('config.locale', () => {
-    test('supports locale customization such as currency', () => {
-      const formatter = createD3NumberFormatter({
-        description: 'lorem ipsum',
-        formatString: '$.2f',
-        locale: {
-          decimal: '.',
-          thousands: ',',
-          grouping: [3],
-          currency: ['€', ''],
-        },
-      });
-      expect(formatter(200)).toEqual('€200.00');
-    });
+  expect(formatter.description).toEqual('lorem ipsum');
+});
+
+test('createD3NumberFormatter(config) config.locale supports locale customization such as currency', () => {
+  const formatter = createD3NumberFormatter({
+    description: 'lorem ipsum',
+    formatString: '$.2f',
+    locale: {
+      decimal: '.',
+      thousands: ',',
+      grouping: [3],
+      currency: ['€', ''],
+    },
   });
-  describe('negative numbers', () => {
-    test('uses ASCII hyphen-minus (U+002D) for negative numbers, not Unicode minus (U+2212)', () => {
-      const formatter = createD3NumberFormatter({ formatString: ',d' });
-      const result = formatter(-1234);
-      // Verify the result contains ASCII hyphen-minus (char code 45), not Unicode minus (char code 8722)
-      // This is important for backward compatibility after d3-format v3 upgrade
-      expect(result).toEqual('-1,234');
-      expect(result.charCodeAt(0)).toEqual(45); // ASCII hyphen-minus
-    });
-    test('formats negative decimals correctly', () => {
-      const formatter = createD3NumberFormatter({ formatString: ',.2f' });
-      expect(formatter(-1234.5)).toEqual('-1,234.50');
-    });
-  });
+  expect(formatter(200)).toEqual('€200.00');
+});
+
+test('createD3NumberFormatter(config) negative numbers uses ASCII hyphen-minus (U+002D) for negative numbers, not Unicode minus (U+2212)', () => {
+  const formatter = createD3NumberFormatter({ formatString: ',d' });
+  const result = formatter(-1234);
+  // Verify the result contains ASCII hyphen-minus (char code 45), not Unicode minus (char code 8722)
+  // This is important for backward compatibility after d3-format v3 upgrade
+  expect(result).toEqual('-1,234');
+  expect(result.charCodeAt(0)).toEqual(45); // ASCII hyphen-minus
+});
+test('createD3NumberFormatter(config) negative numbers formats negative decimals correctly', () => {
+  const formatter = createD3NumberFormatter({ formatString: ',.2f' });
+  expect(formatter(-1234.5)).toEqual('-1,234.50');
 });

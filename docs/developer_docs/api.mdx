@@ -124,7 +124,8 @@ existing box plot statistics. Add these options to a chart-data query's
 `density_points` enables density estimation and must be an integer from 20 to 500.
 Omitting it or setting it to `null` preserves the existing box plot output.
 `density_bandwidth` is a finite multiplier from 0.1 to 5 on the automatically
-chosen bandwidth; it defaults to 1.0. Box Plot's Violin style sends 100 points and
+chosen bandwidth; it defaults to 1.0. Box Plot's Violin and
+Ridgeline styles send 100 points and
 the selected **Curve smoothness** value. Box style omits both density options.
 
 Each group and metric gains one `${metric}__density` column containing
@@ -134,6 +135,18 @@ are excluded from the curve. Empty observations produce `[]`; constant observati
 produce `[[value, 1.0]]`. No density count or status columns are added, and the
 existing summary statistics retain their original values. Density metrics must
 be numeric; datetime and timedelta metrics are rejected.
+
+### Filtering list endpoints
+
+List endpoints such as `GET /api/v1/dashboard/` take a [Rison](https://github.com/Nanonid/rison)-encoded
+`q` parameter. The `in` operator takes a Rison list, `!(...)`, not a comma-separated string:
+
+```
+/api/v1/dashboard/?q=(filters:!((col:id,opr:in,value:!(4,5,6))))
+```
+
+All filters in `filters` must match: there is no way to combine filters on different columns
+with OR. URL-encode the `q` value when building it in code.
 
 ### API Endpoints
 

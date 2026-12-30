@@ -26,8 +26,8 @@ import inspect
 import logging
 import os
 import re
-from collections.abc import Sequence
-from typing import Annotated, Any, Callable
+from collections.abc import Callable, Sequence
+from typing import Annotated, Any
 
 import uvicorn
 from fastmcp.exceptions import ToolError
@@ -36,7 +36,10 @@ from pydantic.fields import FieldInfo
 from starlette.requests import ClientDisconnect
 
 from superset.mcp_service.app import init_fastmcp_server
-from superset.mcp_service.jwt_verifier import BrowserHelloMiddleware
+from superset.mcp_service.jwt_verifier import (
+    BrowserHelloMiddleware,
+    TrailingSlashMiddleware,
+)
 from superset.mcp_service.mcp_config import (
     MCP_NATIVE_TOOL_LIST_CONFIG,
     MCP_STATELESS_HTTP,
@@ -91,13 +94,9 @@ def _suppress_third_party_warnings() -> None:
         "ignore",
         message=r"authlib\.jose module is deprecated",
     )
-    # Same treatment for the pkg_resources warning suppressed at package
-    # init time. Confirmed non-redundant: warnings.filters can be reset
-    # between the package import and this call (e.g. pytest's warnings
-    # plugin resets it around every test -- test_suppress_third_party_warnings
-    # below fails without this line, proving the reset scenario is real,
-    # not hypothetical), so re-registering here is load-bearing, not
-    # belt-and-suspenders.
+    # Reinstall the package-level pkg_resources filter because callers such as pytest
+    # can reset warnings.filters after import (see
+    # test_suppress_third_party_warnings).
     warnings.filterwarnings(
         "ignore",
         message=r"pkg_resources is deprecated as an API",
@@ -467,6 +466,7 @@ def _filter_tools_by_current_user_permission(tools: Sequence[Any]) -> list[Any]:
             _get_app_context_manager,
             get_user_from_request,
             is_tool_visible_to_current_user,
+            is_tool_visible_without_user,
             MCPNoAuthSourceError,
         )
 
@@ -474,19 +474,13 @@ def _filter_tools_by_current_user_permission(tools: Sequence[Any]) -> list[Any]:
             try:
                 g.user = get_user_from_request()
             except MCPNoAuthSourceError:
-                # No auth source configured → only pass public tools
-                # (those with no class-level permission requirement).
-                return [
-                    tool
-                    for tool in tools
-                    if not getattr(
-                        getattr(tool, "fn", tool), "_class_permission_name", None
-                    )
-                ]
+                return [tool for tool in tools if is_tool_visible_without_user(tool)]
             except (PermissionError, ValueError):
                 # Rejected API-key, JWT, or guest credentials deny all tools.
                 # Clear the middleware identity, as tool calls do on rejection.
                 g.pop("user", None)
+                return []
+            if g.user is None:
                 return []
             return [tool for tool in tools if is_tool_visible_to_current_user(tool)]
 
@@ -499,26 +493,15 @@ def _filter_tools_by_current_user_permission(tools: Sequence[Any]) -> list[Any]:
         return []
 
 
-async def _filter_visible_tools_fail_open(tools: Sequence[Any]) -> Sequence[Any]:
-    """Run the permission filter in the metadata thread, failing open on error.
-
-    ``run_in_metadata_thread`` reloads the caller's ORM user itself before the
-    filter ever runs (e.g. a metadata-pool-exhaustion failure), so a bare
-    ``await run_in_metadata_thread(...)`` here would raise before any fail-open
-    handling inside the filter gets a chance to run. Call-time RBAC still
-    enforces permissions, so an unexpected failure here shows every tool
-    rather than breaking search, matching
-    ``RBACToolVisibilityMiddleware.on_list_tools``.
-    """
+async def _filter_visible_tools(tools: Sequence[Any]) -> Sequence[Any]:
+    """Return no search candidates if the permission filter cannot run."""
     try:
         return await run_in_metadata_thread(
             _filter_tools_by_current_user_permission, tools
         )
     except Exception:  # noqa: BLE001
-        logger.warning(
-            "MCP tool search: failed to filter tools, showing all", exc_info=True
-        )
-        return tools
+        logger.warning("MCP tool search: failed to filter tools", exc_info=True)
+        return []
 
 
 def _create_search_result_serializer(
@@ -849,7 +832,7 @@ def _create_search_transform(  # noqa: C901
             async def _get_visible_tools(self, ctx: Context) -> Sequence[Any]:
                 """Return only tools visible to the current authenticated user."""
                 tools = await super()._get_visible_tools(ctx)
-                return await _filter_visible_tools_fail_open(tools)
+                return await _filter_visible_tools(tools)
 
             async def _search(
                 self, tools: Sequence[Tool], query: str
@@ -878,7 +861,7 @@ def _create_search_transform(  # noqa: C901
             tools = await super()._get_visible_tools(ctx)
             # Permission lookups need a metadata connection; see
             # RBACToolVisibilityMiddleware.on_list_tools.
-            return await _filter_visible_tools_fail_open(tools)
+            return await _filter_visible_tools(tools)
 
         async def _search(self, tools: Sequence[Tool], query: str) -> Sequence[Tool]:
             """Promote visible exact names and contiguous name runs before the limit."""
@@ -1100,11 +1083,12 @@ def _build_starlette_middleware(
         mcp_hello_page = None
     page_config: dict[str, Any] = {**base_page_config, **(mcp_hello_page or {})}
     return [
+        StarletteMiddleware(TrailingSlashMiddleware),
         StarletteMiddleware(
             BrowserHelloMiddleware,
             auth_enabled=auth_enabled,
             page_config=page_config,
-        )
+        ),
     ]
 
 

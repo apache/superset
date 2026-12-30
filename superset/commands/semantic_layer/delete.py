@@ -419,7 +419,6 @@ def _raise_for_dependents(
 class DeleteSemanticLayerCommand(BaseCommand):
     def __init__(self, uuid: str):
         self._uuid = uuid
-        self._model: SemanticLayer | None = None
 
     @transaction(
         on_error=partial(
@@ -429,9 +428,8 @@ class DeleteSemanticLayerCommand(BaseCommand):
         )
     )
     def run(self) -> None:
-        self.validate()
-        assert self._model
-        SemanticLayerDAO.delete([self._model])
+        model = self._validated_model()
+        SemanticLayerDAO.delete([model])
         try:
             db.session.flush()
         except IntegrityError as ex:
@@ -440,25 +438,29 @@ class DeleteSemanticLayerCommand(BaseCommand):
             raise SemanticLayerDeleteViewsExistFailedError() from ex
 
     def validate(self) -> None:
-        self._model = SemanticLayerDAO.find_by_uuid(self._uuid)
-        if not self._model:
+        self._validated_model()
+
+    def _validated_model(self) -> SemanticLayer:
+        """Load the layer and refuse the delete while it still has views."""
+        model = SemanticLayerDAO.find_by_uuid(self._uuid)
+        if not model:
             raise SemanticLayerNotFoundError()
         try:
-            self._model.raise_for_access()
+            model.raise_for_access()
         except SupersetSecurityException as ex:
             raise SemanticLayerForbiddenError() from ex
 
-        if not current_user_can_modify_object(self._model):
+        if not current_user_can_modify_object(model):
             raise SemanticLayerForbiddenError()
         # Like a database with datasets, a layer cannot be deleted while it
         # contains views, live or archived; their dependents are checked when
         # each view is deleted. The layer lock makes a concurrent view create
         # or restore wait, and the restrictive foreign key refuses anything
         # that slips past, so no view is ever deleted with its layer.
-        SemanticLayerDAO.lock(self._model.uuid)
+        SemanticLayerDAO.lock(model.uuid)
         live: int
         archived: int
-        live, archived = _layer_view_states(self._model.uuid)
+        live, archived = _layer_view_states(model.uuid)
         if live:
             raise SemanticLayerDeleteViewsExistFailedError(live + archived)
         if archived:
@@ -468,12 +470,12 @@ class DeleteSemanticLayerCommand(BaseCommand):
             raise SemanticLayerDeleteSoftDeletedViewsExistFailedError(
                 archived, is_feature_enabled("SOFT_DELETE")
             )
+        return model
 
 
 class DeleteSemanticViewCommand(BaseCommand):
     def __init__(self, pk: int):
         self._pk = pk
-        self._model: SemanticView | None = None
 
     @transaction(
         on_error=partial(
@@ -483,31 +485,33 @@ class DeleteSemanticViewCommand(BaseCommand):
         )
     )
     def run(self) -> None:
-        self.validate()
-        assert self._model
-        SemanticViewDAO.delete([self._model])
+        SemanticViewDAO.delete([self._validated_model()])
 
     def validate(self) -> None:
-        self._model = SemanticViewDAO.find_by_id(self._pk, id_column="id")
-        if not self._model:
+        self._validated_model()
+
+    def _validated_model(self) -> SemanticView:
+        """Load the view and refuse the delete while dependents still block it."""
+        model = SemanticViewDAO.find_by_id(self._pk, id_column="id")
+        if not model:
             raise SemanticViewNotFoundError()
         try:
-            self._model.raise_for_access()
+            model.raise_for_access()
         except SupersetSecurityException as ex:
             raise SemanticViewForbiddenError() from ex
 
-        if not current_user_can_modify_object(self._model):
+        if not current_user_can_modify_object(model):
             raise SemanticViewForbiddenError()
         _raise_for_dependents(
-            sa.select(SemanticView.id).where(SemanticView.id == self._model.id),
+            sa.select(SemanticView.id).where(SemanticView.id == model.id),
             _blocking_kinds(),
         )
+        return model
 
 
 class BulkDeleteSemanticViewCommand(BaseCommand):
     def __init__(self, model_ids: list[int]):
         self._model_ids = model_ids
-        self._models: list[SemanticView] = []
 
     @transaction(
         on_error=partial(
@@ -517,14 +521,17 @@ class BulkDeleteSemanticViewCommand(BaseCommand):
         )
     )
     def run(self) -> None:
-        self.validate()
-        SemanticViewDAO.delete(self._models)
+        SemanticViewDAO.delete(self._validated_models())
 
     def validate(self) -> None:
-        self._models = SemanticViewDAO.find_by_ids(self._model_ids, id_column="id")
-        if len(self._models) != len(self._model_ids):
+        self._validated_models()
+
+    def _validated_models(self) -> list[SemanticView]:
+        """Load every selected view and refuse the delete while any is blocked."""
+        models = SemanticViewDAO.find_by_ids(self._model_ids, id_column="id")
+        if len(models) != len(self._model_ids):
             raise SemanticViewNotFoundError()
-        for model in self._models:
+        for model in models:
             try:
                 model.raise_for_access()
             except SupersetSecurityException as ex:
@@ -560,3 +567,4 @@ class BulkDeleteSemanticViewCommand(BaseCommand):
                     )
             ex.blocked_view_ids = [view["id"] for view in ex.blocked_views]
             raise
+        return models

@@ -154,7 +154,7 @@ def _select_target(conf: dict[str, Any], context: _Discovery) -> _Target:
         conf.get("filterType") != "filter_select"
         or not isinstance(controls, dict)
         or controls.get("inverseSelection")
-        or controls.get("operatorType", "exact") != "exact"
+        or controls.get("operatorType") not in (None, "exact")
     ):
         raise _DiscoveryUnavailableError("unsupported_filter")
     targets = conf.get("targets")
@@ -603,7 +603,14 @@ def _selected_extra(  # noqa: C901
         raise _DiscoveryUnavailableError("parent_unresolved")
     controls = conf.get("controlValues") or {}
     value = state.get("value")
-    if controls.get("defaultToFirstItem") and "value" not in state:
+    auto_select = (
+        conf.get("filterType") == "filter_select"
+        and controls.get("autoSelectSingleValue")
+        and not controls.get("inverseSelection")
+        and not controls.get("defaultToFirstItem")
+        and controls.get("operatorType") in (None, "exact")
+    )
+    if (controls.get("defaultToFirstItem") or auto_select) and "value" not in state:
         raise _DiscoveryUnavailableError("parent_unresolved")
     kind = conf.get("filterType")
     if kind != "filter_select" and value is None and mask.get("extraFormData"):

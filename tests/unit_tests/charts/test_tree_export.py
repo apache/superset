@@ -414,6 +414,19 @@ def test_xlsx_never_streams(config: None) -> None:
     assert "bounds" in step_options(form)
 
 
+def test_semantic_view_csv_export_keeps_the_step(config: None) -> None:
+    """Semantic views never stream, so their export query keeps the fold."""
+    reader = MagicMock(return_value=5000)
+    form = make_form(row_limit=5000)
+    form["datasource"]["type"] = "semantic_view"
+    query = apply_tree_export(form, reader)["queries"][0]
+    reader.assert_not_called()
+    assert CHILD_FILTERS[0] not in query["filters"]
+    assert step_options({"queries": [query]})["bounds"] == [
+        ["2026-11-08T00:00:00", "2026-11-09T00:00:00"]
+    ]
+
+
 def test_bounds_from_the_filter_values(config: None) -> None:
     options = step_options(apply_tree_export(make_form()))
     assert options == {
@@ -507,3 +520,19 @@ def test_relative_start_and_end_in_extras_are_used(config: None) -> None:
     query["post_processing"][0]["options"]["time_ranges"] = ["Last day"]
     options = step_options(apply_tree_export(make_form(query=query)))
     assert options["bounds"] == [["2020-01-09T00:00:00", "2020-01-10T00:00:00"]]
+
+
+@pytest.mark.parametrize(
+    "time_range",
+    [
+        "2026-11-08T00:00:00Z : 2026-11-09T00:00:00Z",
+        "2026-11-08T05:30:00+05:30 : 2026-11-09T05:30:00+05:30",
+    ],
+)
+def test_tz_aware_range_round_trips_through_tree_export(
+    config: None, time_range: str
+) -> None:
+    query = export_query(time_range="No filter")
+    query["filters"][0]["val"] = time_range
+    query["post_processing"][0]["options"]["time_ranges"] = [time_range]
+    assert exported_steps(make_form(query=query)) == ["b", "c"]

@@ -87,11 +87,9 @@ function isBadgeUrl(url) {
   if (!url) return false;
   try {
     const parsed = new URL(url);
-    // Check if it's from a known badge domain
     if (BADGE_DOMAINS.some(domain => parsed.hostname.includes(domain))) {
       return true;
     }
-    // Check if it matches a badge path pattern
     return BADGE_PATH_PATTERNS.some(pattern => pattern.test(url));
   } catch {
     return false;
@@ -142,7 +140,6 @@ async function fetchWithRetry(url, retries = MAX_RETRIES) {
  * Download a badge and return the local path
  */
 async function downloadBadge(url, staticDir) {
-  // Check memory cache first
   if (badgeCache.has(url)) {
     return badgeCache.get(url);
   }

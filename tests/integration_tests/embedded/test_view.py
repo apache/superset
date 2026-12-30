@@ -60,7 +60,7 @@ def test_get_embedded_dashboard(
     budget: int | None,
 ) -> None:
     dash = db.session.query(Dashboard).filter_by(slug="births").first()
-    embedded = EmbeddedDashboardDAO.upsert(dash, [])
+    embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dash, [])
     db.session.flush()
     uri = f"embedded/{embedded.uuid}"
     # The shell renders for an anonymous user who lacks the realtime permission;
@@ -103,7 +103,9 @@ def test_get_embedded_dashboard_bootstrap_includes_allowed_domains(
     client: FlaskClient[Any],  # noqa: F811
 ):
     dash = db.session.query(Dashboard).filter_by(slug="births").first()
-    embedded = EmbeddedDashboardDAO.upsert(dash, ["https://allowed.example.com"])
+    embedded = EmbeddedDashboardDAO.upsert_for_dashboard(
+        dash, ["https://allowed.example.com"]
+    )
     db.session.flush()
     uri = f"embedded/{embedded.uuid}"
     response = client.get(uri, headers={"Referer": "https://allowed.example.com"})
@@ -126,7 +128,7 @@ def test_get_embedded_dashboard_referrer_not_allowed(
 ) -> None:
     """Reject absent referrers whenever allowed domains restrict embedding."""
     dash = db.session.query(Dashboard).filter_by(slug="births").first()
-    embedded = EmbeddedDashboardDAO.upsert(dash, [allowed_domain])
+    embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dash, [allowed_domain])
     db.session.flush()
     uri = f"embedded/{embedded.uuid}"
     response = client.get(uri)
@@ -152,7 +154,7 @@ def test_get_embedded_dashboard_rejects_bad_sec_fetch_dest(
     client: FlaskClient[Any],  # noqa: F811
 ):
     dash = db.session.query(Dashboard).filter_by(slug="births").first()
-    embedded = EmbeddedDashboardDAO.upsert(dash, [])
+    embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dash, [])
     db.session.flush()
     uri = f"embedded/{embedded.uuid}"
     # A non-embeddable destination (e.g. loaded via <img>/<script>) is rejected.
@@ -169,7 +171,7 @@ def test_get_embedded_dashboard_allows_iframe_sec_fetch_dest(
     client: FlaskClient[Any],  # noqa: F811
 ):
     dash = db.session.query(Dashboard).filter_by(slug="births").first()
-    embedded = EmbeddedDashboardDAO.upsert(dash, [])
+    embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dash, [])
     db.session.flush()
     uri = f"embedded/{embedded.uuid}"
     response = client.get(uri, headers={"Sec-Fetch-Dest": "iframe"})
@@ -191,7 +193,7 @@ def test_get_embedded_dashboard_is_neutral_shell(client: FlaskClient[Any]):  # n
     """
     dash = db.session.query(Dashboard).filter_by(slug="births").first()
     dash.description = "internal-only dashboard description"
-    embedded = EmbeddedDashboardDAO.upsert(dash, [])
+    embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dash, [])
     db.session.flush()
     response = client.get(f"embedded/{embedded.uuid}")
     assert response.status_code == 200

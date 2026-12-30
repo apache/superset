@@ -102,6 +102,13 @@ const ExecutionLogList = lazyWithRetry(
     ),
 );
 
+const ExecutionLogHistory = lazyWithRetry(
+  () =>
+    import(
+      /* webpackChunkName: "ExecutionLogHistory" */ 'src/pages/ExecutionLogList/ExecutionLogHistory'
+    ),
+);
+
 const Chart = lazyWithRetry(
   () => import(/* webpackChunkName: "Chart" */ 'src/pages/Chart'),
 );
@@ -139,6 +146,13 @@ const Extensions = lazyWithRetry(
   () =>
     import(
       /* webpackChunkName: "Extensions" */ 'src/extensions/ExtensionsList'
+    ),
+);
+
+const TimeRangeLimits = lazyWithRetry(
+  () =>
+    import(
+      /* webpackChunkName: "TimeRangeLimits" */ 'src/pages/TimeRangeLimits'
     ),
 );
 
@@ -277,6 +291,7 @@ export const routes: Routes = [
     Component: AlertReportList,
     props: { isReportEnabled: true },
   },
+  { path: RoutePaths.ALERT_LOG_HISTORY, Component: ExecutionLogHistory },
   { path: RoutePaths.ALERT_LOG, Component: ExecutionLogList },
   {
     path: RoutePaths.REPORT_LOG,
@@ -328,6 +343,13 @@ if (isAdmin) {
 
   if (isFeatureEnabled(FeatureFlag.EnableExtensions)) {
     routes.push({ path: RoutePaths.EXTENSIONS, Component: Extensions });
+  }
+
+  if (isFeatureEnabled(FeatureFlag.TimeRangeLimits)) {
+    routes.push({
+      path: RoutePaths.TIME_RANGE_LIMITS,
+      Component: TimeRangeLimits,
+    });
   }
 }
 

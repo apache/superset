@@ -15,8 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import dataclasses
 from typing import Any, cast, Optional, Union
 
+from superset.charts.data.form_data import scoped_query_context_form_data
 from superset.commands.base import BaseCommand
 from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.commands.chart.exceptions import (
@@ -26,14 +28,24 @@ from superset.commands.chart.exceptions import (
 )
 from superset.common.db_query_status import QueryStatus
 from superset.exceptions import SupersetSecurityException
-from superset.extensions import db, security_manager
+from superset.extensions import db, feature_flag_manager, security_manager
 from superset.models.slice import Slice
 from superset.semantic_layers.access import (
     is_semantic_layers_enabled,
     SemanticLayersDisabledError,
 )
+from superset.time_range_limits.enforcement import (
+    dashboard_time_extras,
+    load_dashboard_by_id,
+)
+from superset.time_range_limits.policy import (
+    FEATURE_FLAG,
+    TimeRangeLimitError,
+    TimeRangeLimitsUnavailableError,
+)
 from superset.utils import json
 from superset.utils.core import error_msg_from_exception
+from superset.utils.error_sanitization import sanitize_superset_errors
 from superset.views.utils import get_dashboard_extra_filters_and_overrides
 
 
@@ -69,14 +81,32 @@ class ChartWarmUpCacheCommand(BaseCommand):
 
         return get_dashboard_extra_filters_and_overrides(chart_id, self._dashboard_id)
 
+    def _dashboard_time_extras(self, chart_id: int) -> dict[str, Any]:
+        """The time parts the dashboard's native filters send for the chart, only
+        while the time range limits are on."""
+        if not self._dashboard_id or not feature_flag_manager.is_feature_enabled(
+            FEATURE_FLAG
+        ):
+            return {}
+        if (dashboard := load_dashboard_by_id(self._dashboard_id)) is None:
+            return {}
+        try:
+            security_manager.raise_for_access(dashboard=dashboard)
+        except SupersetSecurityException:
+            return {}
+        return dashboard_time_extras(dashboard, chart_id)
+
     def _warm_up_non_legacy_cache(self, chart: Slice) -> tuple[Any, Any]:
         """Warm up cache for non-legacy visualizations."""
         dashboard_filters, dashboard_overrides = self._get_dashboard_filters(chart.id)
+        time_extras = (
+            self._dashboard_time_extras(chart.id) if not self._extra_filters else {}
+        )
         # Apply the dashboard's filter clauses and its Time Range, Time Grain and
         # Time Column defaults before the factory derives each query's bounds
         # and time column, as the dashboard sends them.
         query_context = chart.get_query_context(
-            dashboard_overrides=dashboard_overrides,
+            dashboard_overrides={**dashboard_overrides, **time_extras},
             dashboard_filters=dashboard_filters,
         )
 
@@ -87,9 +117,28 @@ class ChartWarmUpCacheCommand(BaseCommand):
             )
 
         query_context.force = True
+        query_context.limit_slice_id = chart.id
+        if self._dashboard_id:
+            query_context.limit_dashboard_id = self._dashboard_id
         command = ChartDataCommand(query_context)
-        command.validate()
-        payload = command.run()
+        # The warm-up request carries no ``queries`` body, so Jinja macros that
+        # read only the request's form data, ``get_time_filter()`` and
+        # ``url_param()``, would render without the time range and URL params
+        # of the queries built above. (``filter_values()`` and ``get_filters()``
+        # also read the query's own filters, so they see the filter clauses
+        # either way.) The cache key comes from the query object plus the
+        # values ``url_param()`` records, not the rendered SQL, so SQL rendered
+        # without the time range would store wrong rows under the key the
+        # dashboard reads, and a URL param that is not seen would warm a key
+        # the dashboard never reads. Expose the built queries the way the async
+        # query path does, only while this chart runs.
+        with scoped_query_context_form_data(
+            query_context,
+            query_context.datasource.id,
+            query_context.datasource.type,
+        ):
+            command.validate()
+            payload = command.run()
 
         # Report the first error.
         for query_result in cast(list[dict[str, Any]], payload["queries"]):
@@ -115,13 +164,26 @@ class ChartWarmUpCacheCommand(BaseCommand):
             }
         chart: Slice = cast(Slice, self._chart_or_id)
 
+        errors: list[dict[str, Any]] = []
         try:
             error, status = self._warm_up_non_legacy_cache(chart)
+        except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+            (sanitized,) = sanitize_superset_errors([ex.error])
+            error = sanitized.message
+            status = None
+            errors = [dataclasses.asdict(sanitized)]
         except Exception as ex:  # pylint: disable=broad-except
             error = error_msg_from_exception(ex)
             status = None
 
-        return {"chart_id": chart.id, "viz_error": error, "viz_status": status}
+        result: dict[str, Any] = {
+            "chart_id": chart.id,
+            "viz_error": error,
+            "viz_status": status,
+        }
+        if errors:
+            result["errors"] = errors
+        return result
 
     def validate(self) -> None:
         if isinstance(self._chart_or_id, Slice):

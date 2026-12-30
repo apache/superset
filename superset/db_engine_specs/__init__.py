@@ -36,6 +36,8 @@ from importlib import import_module
 from importlib.metadata import entry_points
 from importlib.util import find_spec
 from pathlib import Path
+from threading import Lock
+from time import monotonic
 from typing import Any, Optional
 
 import sqlalchemy.dialects
@@ -48,6 +50,14 @@ from superset import feature_flag_manager
 from superset.db_engine_specs.base import BaseEngineSpec
 
 logger = logging.getLogger(__name__)
+
+# Malformed declarations cannot become usable without changing the package.
+_failed_dialect_entry_points: set[tuple[str, str]] = set()
+# Import failures can be transient. Throttle retries rather than requiring a
+# worker restart, using a monotonic clock so wall-clock changes cannot delay recovery.
+_DIALECT_ENTRY_POINT_RETRY_SECONDS = 60
+_dialect_entry_point_retry_at: dict[tuple[str, str], float] = {}
+_dialect_entry_point_lock = Lock()
 
 
 def is_engine_spec(obj: Any) -> bool:
@@ -210,61 +220,76 @@ def get_available_engine_specs() -> dict[type[BaseEngineSpec], set[str]]:  # noq
     # its own reserved words. Snapshot/restore around each load so a buggy
     # connector can't leak global compiler state into unrelated dialects just
     # because it was enumerated here.
-    operators_snapshot = dict(sqla_compiler.OPERATORS)
-    preparer_cls = sqla_compiler.IdentifierPreparer
-    reserved_words = preparer_cls.reserved_words
-    reserved_words_snapshot = set(reserved_words)
-    for ep in entry_points(group="sqlalchemy.dialects"):
-        try:
-            dialect = ep.load()
-        except Exception as ex:  # pylint: disable=broad-except
-            logger.debug("Unable to load SQLAlchemy dialect %s: %s", ep.name, ex)
-        else:
-            # A third-party entry point can load successfully yet not resolve to
-            # a usable dialect. Validate the same dialect contract as the native
-            # loop so malformed connectors are neither advertised nor allowed to
-            # abort the whole enumeration.
-            backend = getattr(dialect, "name", None)
-            if (
-                not isinstance(dialect, type)
-                or not issubclass(dialect, DefaultDialect)
-                or not isinstance(backend, (str, bytes))
-                or not hasattr(dialect, "driver")
-                or dialect.driver == "adodbapi"
+    # Check retry deadlines under the same lock as imports and restoration.
+    # Otherwise waiting requests can repeat a failed import or snapshot another
+    # import's temporary changes to the shared compiler state.
+    with _dialect_entry_point_lock:
+        operators_snapshot = dict(sqla_compiler.OPERATORS)
+        preparer_cls = sqla_compiler.IdentifierPreparer
+        reserved_words = preparer_cls.reserved_words
+        reserved_words_snapshot = set(reserved_words)
+        for ep in entry_points(group="sqlalchemy.dialects"):
+            ep_key = (ep.name, ep.value)
+            retry_at = _dialect_entry_point_retry_at.get(ep_key)
+            if ep_key in _failed_dialect_entry_points or (
+                retry_at is not None and monotonic() < retry_at
             ):
-                logger.warning(
-                    "Skipping SQLAlchemy dialect entry point %r: %r did not "
-                    "resolve to a usable dialect (%r)",
-                    ep.name,
-                    ep.value,
-                    dialect,
-                )
                 continue
-            if isinstance(backend, bytes):
-                backend = backend.decode()
-            backend = backend_replacements.get(backend, backend)
-
-            driver = dialect.driver
-            if isinstance(driver, bytes):
-                driver = driver.decode()
-            drivers[backend].add(driver)
-        finally:
-            # Restore without ever emptying the shared objects, so SQL compiled
-            # concurrently on another thread never sees a transiently empty
-            # operator map or reserved-word set: drop only what the dialect
-            # added, then put back what it removed or changed.
-            operators = sqla_compiler.OPERATORS
-            if operators != operators_snapshot:
-                for key in operators.keys() - operators_snapshot.keys():
-                    operators.pop(key, None)
-                operators.update(operators_snapshot)
-            if preparer_cls.reserved_words is not reserved_words:
-                preparer_cls.reserved_words = reserved_words
-            if reserved_words != reserved_words_snapshot:
-                reserved_words.difference_update(
-                    reserved_words - reserved_words_snapshot
+            try:
+                dialect = ep.load()
+            except Exception as ex:  # pylint: disable=broad-except
+                _dialect_entry_point_retry_at[ep_key] = (
+                    monotonic() + _DIALECT_ENTRY_POINT_RETRY_SECONDS
                 )
-                reserved_words.update(reserved_words_snapshot)
+                logger.debug("Unable to load SQLAlchemy dialect %s: %s", ep.name, ex)
+            else:
+                _dialect_entry_point_retry_at.pop(ep_key, None)
+                # A third-party entry point can load successfully yet not resolve to
+                # a usable dialect. Validate the same dialect contract as the native
+                # loop so malformed connectors are neither advertised nor allowed to
+                # abort the whole enumeration.
+                backend = getattr(dialect, "name", None)
+                if (
+                    not isinstance(dialect, type)
+                    or not issubclass(dialect, DefaultDialect)
+                    or not isinstance(backend, (str, bytes))
+                    or not hasattr(dialect, "driver")
+                    or dialect.driver == "adodbapi"
+                ):
+                    _failed_dialect_entry_points.add(ep_key)
+                    logger.warning(
+                        "Skipping SQLAlchemy dialect entry point %r: %r did not "
+                        "resolve to a usable dialect (%r)",
+                        ep.name,
+                        ep.value,
+                        dialect,
+                    )
+                    continue
+                if isinstance(backend, bytes):
+                    backend = backend.decode()
+                backend = backend_replacements.get(backend, backend)
+
+                driver = dialect.driver
+                if isinstance(driver, bytes):
+                    driver = driver.decode()
+                drivers[backend].add(driver)
+            finally:
+                # Restore without ever emptying the shared objects, so SQL compiled
+                # concurrently on another thread never sees a transiently empty
+                # operator map or reserved-word set: drop only what the dialect
+                # added, then put back what it removed or changed.
+                operators = sqla_compiler.OPERATORS
+                if operators != operators_snapshot:
+                    for key in operators.keys() - operators_snapshot.keys():
+                        operators.pop(key, None)
+                    operators.update(operators_snapshot)
+                if preparer_cls.reserved_words is not reserved_words:
+                    preparer_cls.reserved_words = reserved_words
+                if reserved_words != reserved_words_snapshot:
+                    reserved_words.difference_update(
+                        reserved_words - reserved_words_snapshot
+                    )
+                    reserved_words.update(reserved_words_snapshot)
 
     dbs_denylist = app.config["DBS_AVAILABLE_DENYLIST"]
     if not feature_flag_manager.is_feature_enabled("ENABLE_SUPERSET_META_DB"):

@@ -16,17 +16,38 @@
 # under the License.
 
 import logging
+from collections.abc import Iterable, Iterator
+from datetime import datetime
 from typing import Any
 
+from marshmallow import ValidationError
+
 from superset import db, security_manager
-from superset.commands.exceptions import ForbiddenError, ImportFailedError
+from superset.commands.exceptions import (
+    CommandInvalidError,
+    ForbiddenError,
+    ImportFailedError,
+)
 from superset.commands.importers.v1.utils import (
     apply_extra_import_fields,
     find_existing_for_import,
 )
 from superset.daos.dashboard import DashboardDAO
+from superset.dashboards.filter_scope import remap_selected_layers
 from superset.models.dashboard import Dashboard
 from superset.subjects.models import Subject
+from superset.time_range_limits.adjustments import (
+    limit_adjustments,
+    TimeRangeAdjustment,
+    TimeRangeDefaultsInvalidError,
+)
+from superset.time_range_limits.policy import (
+    clamp_imported_dashboard_limits,
+    limits_errors,
+    stored_limits,
+    TIME_RANGE_LIMITS_KEY,
+)
+from superset.time_range_limits.save_check import fit_copy_filter_defaults
 from superset.utils import json
 from superset.utils.core import get_user
 
@@ -36,14 +57,52 @@ logger = logging.getLogger(__name__)
 JSON_KEYS = {"position": "position_json", "metadata": "json_metadata"}
 
 
+def _iter_chart_metas(position: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Yield the ``meta`` dict of every ``CHART`` node that carries a string UUID.
+
+    Nodes with a missing ``type``, a missing or non-dict ``meta``, or a ``uuid``
+    that is not a string are skipped, so a malformed ``position`` entry does not
+    abort the whole import. The exporter is similarly defensive; see
+    ``superset.commands.dashboard.export._stabilize_chart_ids``.
+    """
+    for child in position.values():
+        if not isinstance(child, dict) or child.get("type") != "CHART":
+            continue
+        meta = child.get("meta")
+        if isinstance(meta, dict) and isinstance(meta.get("uuid"), str):
+            yield meta
+
+
+def _log_malformed_chart_nodes(position: dict[str, Any]) -> None:
+    """Log each ``CHART`` node that ``_iter_chart_metas`` skips as malformed.
+
+    A node with no ``uuid``, or a ``None`` one, is not reported: Superset
+    writes those shapes itself, for a chart added in the editor or one that no
+    longer resolves.
+    """
+    for key, child in position.items():
+        if not isinstance(child, dict) or child.get("type") != "CHART":
+            continue
+        meta = child.get("meta")
+        if isinstance(meta, dict) and (
+            meta.get("uuid") is None or isinstance(meta["uuid"], str)
+        ):
+            continue
+        logger.warning(
+            "Skipping position entry %s: CHART node without a dict meta "
+            "holding a string uuid",
+            key,
+        )
+
+
 def find_chart_uuids(position: dict[str, Any]) -> set[str]:
-    return set(build_uuid_to_id_map(position))
+    return {meta["uuid"] for meta in _iter_chart_metas(position)}
 
 
 def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
     uuids: set[str] = set()
-    for native_filter in metadata.get("native_filter_configuration", []):
-        targets = native_filter.get("targets", [])
+    for native_filter in metadata.get("native_filter_configuration") or []:
+        targets = native_filter.get("targets") or []
         for target in targets:
             dataset_uuid = target.get("datasetUuid")
             if dataset_uuid:
@@ -56,16 +115,29 @@ def find_native_filter_datasets(metadata: dict[str, Any]) -> set[str]:
     return uuids
 
 
-def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
+def _is_usable_chart_id(chart_id: Any) -> bool:
+    """
+    Whether a position ``chartId`` can serve as a key in the old => new ID map.
+    Integral floats (``101.0``) count, since they equal and hash like the int;
+    booleans don't.
+    """
+    if isinstance(chart_id, bool):
+        return False
+    if isinstance(chart_id, float):
+        return chart_id.is_integer()
+    return isinstance(chart_id, (int, str))
+
+
+def _uuid_to_id_map(chart_metas: Iterable[dict[str, Any]]) -> dict[str, int]:
     return {
-        child["meta"]["uuid"]: child["meta"]["chartId"]
-        for child in position.values()
-        if (
-            isinstance(child, dict)
-            and child["type"] == "CHART"
-            and "uuid" in child["meta"]
-        )
+        meta["uuid"]: meta["chartId"]
+        for meta in chart_metas
+        if _is_usable_chart_id(meta.get("chartId"))
     }
+
+
+def build_uuid_to_id_map(position: dict[str, Any]) -> dict[str, int]:
+    return _uuid_to_id_map(_iter_chart_metas(position))
 
 
 def _resolve_target_dataset_id(
@@ -99,12 +171,23 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
     """Update dashboard metadata to use new IDs"""
     fixed = config.copy()
 
+    # The chart metas are collected once and shared by every pass below, and
+    # malformed nodes are reported once per import.
+    _log_malformed_chart_nodes(fixed["position"])
+    chart_metas = list(_iter_chart_metas(fixed["position"]))
+
     # build map old_id => new_id and uuid => new_id
-    old_ids = build_uuid_to_id_map(fixed["position"])
+    old_ids = _uuid_to_id_map(chart_metas)
     id_map = {
         old_id: chart_ids[uuid] for uuid, old_id in old_ids.items() if uuid in chart_ids
     }
-    uuid_to_new_id = {uuid: chart_ids[uuid] for uuid in old_ids if uuid in chart_ids}
+    # Built from the position metas rather than ``old_ids``, so a chart whose
+    # ``chartId`` can't key ``id_map`` still resolves by UUID.
+    uuid_to_new_id = {
+        meta["uuid"]: chart_ids[meta["uuid"]]
+        for meta in chart_metas
+        if meta["uuid"] in chart_ids
+    }
 
     # fix metadata
     metadata = fixed.get("metadata", {})
@@ -151,15 +234,9 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
         )
 
     # fix position
-    position = fixed.get("position", {})
-    for child in position.values():
-        if (
-            isinstance(child, dict)
-            and child["type"] == "CHART"
-            and "uuid" in child["meta"]
-            and child["meta"]["uuid"] in chart_ids
-        ):
-            child["meta"]["chartId"] = chart_ids[child["meta"]["uuid"]]
+    for meta in chart_metas:
+        if meta["uuid"] in chart_ids:
+            meta["chartId"] = chart_ids[meta["uuid"]]
 
     # fix native filter references
     for native_filter in (
@@ -170,9 +247,10 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
 
         scope_excluded = native_filter.get("scope", {}).get("excluded", [])
         if scope_excluded:
-            native_filter["scope"]["excluded"] = [
-                id_map[old_id] for old_id in scope_excluded if old_id in id_map
-            ]
+            native_filter["scope"]["excluded"] = _remap_chart_ids(
+                scope_excluded, id_map, uuid_to_new_id
+            )
+        remap_selected_layers(native_filter, id_map)
 
         charts_in_scope = native_filter.get("chartsInScope", [])
         if charts_in_scope:
@@ -180,12 +258,14 @@ def update_id_refs(  # pylint: disable=too-many-locals  # noqa: C901
                 charts_in_scope, id_map, uuid_to_new_id
             )
 
-    # fix display control dataset references
+    # fix display control references
     for customization in (
         fixed.get("metadata", {}).get("chart_customization_config") or []
     ):
         for target in customization.get("targets") or []:
             _resolve_target_dataset_id(target, dataset_info, "Display control target")
+
+        _update_cross_filter_scope(customization, id_map, uuid_to_new_id)
 
     fixed = update_cross_filter_scoping(fixed, id_map, uuid_to_new_id)
     return fixed
@@ -218,16 +298,27 @@ def _remap_chart_ids(
 
     Handles both the standard import format (integer IDs) and the example-export
     format (UUID strings produced by export_example.remap_chart_configuration).
+
+    Each item is looked up in ``id_map`` as it is first, so an ID stored as an
+    integral float (``101.0``), or as a string that matches a string position
+    ``chartId``, resolves like the int does. A string that is not an old ID
+    falls back to the UUID map. Anything else, including a boolean or an
+    unhashable item, is dropped.
     """
     result = []
     for item in id_list:
-        if isinstance(item, int):
-            if item in id_map:
-                result.append(id_map[item])
-        elif isinstance(item, str) and uuid_to_new_id:
+        # True and False hash and compare equal to 1 and 0, so they would
+        # otherwise be read as those chart IDs
+        if isinstance(item, bool):
+            continue
+        try:
+            new_id = id_map.get(item)
+        except TypeError:
+            continue
+        if new_id is None and isinstance(item, str) and uuid_to_new_id:
             new_id = uuid_to_new_id.get(item)
-            if new_id is not None:
-                result.append(new_id)
+        if new_id is not None:
+            result.append(new_id)
     return result
 
 
@@ -236,7 +327,9 @@ def _update_cross_filter_scope(
     id_map: dict[int, int],
     uuid_to_new_id: dict[str, int] | None = None,
 ) -> None:
-    """Update scope.excluded and chartsInScope in a cross-filter configuration.
+    """Update the chart ids held in the scope of a cross-filter configuration.
+
+    Display controls hold their scope in the same fields, so they share this.
 
     Imported dashboard metadata is loosely validated, so malformed payloads may
     supply ``null`` or non-dict values where a cross-filter config is expected.
@@ -249,6 +342,7 @@ def _update_cross_filter_scope(
     if isinstance(scope, dict):
         if excluded := scope.get("excluded", []):
             scope["excluded"] = _remap_chart_ids(excluded, id_map, uuid_to_new_id)
+    remap_selected_layers(cross_filter_config, id_map)
 
     if charts_in_scope := cross_filter_config.get("chartsInScope", []):
         cross_filter_config["chartsInScope"] = _remap_chart_ids(
@@ -303,13 +397,24 @@ def update_cross_filter_scoping(
     return fixed
 
 
+def _stored_metadata(text: str | None) -> dict[str, Any]:
+    """A stored ``json_metadata``, ``{}`` when it isn't a readable JSON object."""
+    try:
+        metadata = json.loads(text or "{}")
+    except (TypeError, ValueError, RecursionError):
+        return {}
+    return metadata if isinstance(metadata, dict) else {}
+
+
 def import_dashboard(  # noqa: C901
     config: dict[str, Any],
     overwrite: bool = False,
     ignore_permissions: bool = False,
     default_viewers: list[Subject] | None = None,
-) -> Dashboard:
+) -> tuple[Dashboard, list[TimeRangeAdjustment]]:
     """Import a dashboard from a config dict, handling existing matches.
+
+    Return the dashboard and the inherited limits it clamped.
 
     Permission model for an existing UUID match:
 
@@ -459,7 +564,7 @@ def import_dashboard(  # noqa: C901
             # write permission, return it unchanged (the pre-soft-delete
             # overwrite-without-permission behaviour).
             if not overwrite or not can_write:
-                return existing
+                return existing, []
             if user and (
                 not security_manager.can_access_dashboard(existing)
                 or (
@@ -484,6 +589,32 @@ def import_dashboard(  # noqa: C901
     # removed in https://github.com/apache/superset/pull/23228
     if "metadata" in config and "show_native_filters" in config["metadata"]:
         del config["metadata"]["show_native_filters"]
+
+    adjustments: list[TimeRangeAdjustment] = []
+    if existing:
+        stored = stored_limits(existing.json_metadata)
+        metadata = config.get("metadata")
+        metadata = (
+            _stored_metadata(existing.json_metadata)
+            if metadata is None
+            else metadata.copy()
+        )
+        raw = metadata.get(TIME_RANGE_LIMITS_KEY)
+        try:
+            clamped = clamp_imported_dashboard_limits(metadata, stored)
+        except ValidationError as ex:
+            errors = limits_errors(TIME_RANGE_LIMITS_KEY, ex.normalized_messages())
+            raise CommandInvalidError(
+                exceptions=[ValidationError({"metadata": errors})]
+            ) from ex
+        if clamped:
+            config["metadata"] = metadata
+            adjustments = limit_adjustments(
+                config.get("dashboard_title") or existing.dashboard_title or "",
+                raw,
+                metadata[TIME_RANGE_LIMITS_KEY],
+                str(config["uuid"]),
+            )
 
     # Note: theme_id handling moved to higher level import logic
 
@@ -522,4 +653,22 @@ def import_dashboard(  # noqa: C901
 
     apply_extra_import_fields(dashboard, "dashboard", extra)
 
-    return dashboard
+    return dashboard, adjustments
+
+
+def fit_imported_dashboard_defaults(
+    dashboard: Dashboard,
+    filter_keys: dict[str, str] | None = None,
+) -> list[TimeRangeAdjustment]:
+    """
+    Fit a clamped dashboard's defaults after its chart membership is set, and
+    return the defaults it changed. ``filter_keys`` maps the ids of filters
+    migrated from filter boxes to identities that stay the same across
+    attempts.
+    """
+    changes: list[TimeRangeAdjustment] = []
+    if errors := fit_copy_filter_defaults(
+        dashboard, datetime.now(), changes, filter_keys=filter_keys
+    ):
+        raise TimeRangeDefaultsInvalidError(exceptions=[ValidationError(errors)])
+    return changes

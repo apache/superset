@@ -281,6 +281,81 @@ test('formats unary filter', () => {
   expect(formattedValue).toEqual(expected);
 });
 
+test.each([0, false])('shows a filter value of %s', comparator => {
+  const filters = [{ subject: 'a', operator: '==', comparator }];
+
+  expect(formatValueHandler(filters, 'adhoc_filters', controlsMap)).toBe(
+    `a == ${comparator}`,
+  );
+});
+
+test.each([undefined, null, ''])('omits a filter value of %p', comparator => {
+  const filters = [{ subject: 'a', operator: 'IS NULL', comparator }];
+
+  expect(formatValueHandler(filters, 'adhoc_filters', controlsMap)).toBe(
+    'a IS NULL',
+  );
+});
+
+test('shows the SQL expression of a custom SQL filter', () => {
+  const filters = [
+    {
+      clause: 'WHERE',
+      comparator: null,
+      expressionType: 'SQL',
+      operator: null,
+      sqlExpression: "name = 'foo'",
+      subject: null,
+    },
+    {
+      clause: 'HAVING',
+      comparator: null,
+      expressionType: 'SQL',
+      operator: null,
+      sqlExpression: 'SUM(num) > 10',
+      subject: null,
+    },
+  ];
+
+  expect(formatValueHandler(filters, 'adhoc_filters', controlsMap)).toBe(
+    "name = 'foo', SUM(num) > 10",
+  );
+});
+
+test('shows the SQL expression of a custom SQL filter that keeps a subject and operator', () => {
+  const sqlExpression = "ds = '{{ presto.latest_partition('schema.table') }}'";
+  const filters = [
+    {
+      clause: 'WHERE',
+      comparator: null,
+      expressionType: 'SQL',
+      operator: 'LATEST PARTITION',
+      sqlExpression,
+      subject: 'ds',
+    },
+  ];
+
+  expect(formatValueHandler(filters, 'adhoc_filters', controlsMap)).toBe(
+    sqlExpression,
+  );
+});
+
+test('falls back to subject and operator for a SQL filter with no expression', () => {
+  const filters = [
+    {
+      expressionType: 'SQL',
+      sqlExpression: null,
+      subject: 'country',
+      operator: '==',
+      comparator: 'US',
+    },
+  ];
+
+  expect(formatValueHandler(filters, 'adhoc_filters', controlsMap)).toBe(
+    'country == US',
+  );
+});
+
 test('returns formatted rows for diffs', () => {
   const diffs = {
     metric: { before: [{ label: 'old' }], after: [{ label: 'new' }] },
