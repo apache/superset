@@ -522,3 +522,64 @@ def test_refresh_interleaving_retains_returned_credential(
         assert execute_with_oauth2_retry(database, operation) == "second"
     assert used == ["first", "second"]
     assert spec.get_oauth2_fresh_token.call_count == 2
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("expired", [False, True])
+def test_commit_inside_operation_keeps_the_rejected_token(
+    mocker: MockerFixture,
+    bounded_token_store: tuple[Engine, type[Any]],
+    deleted: bool,
+    expired: bool,
+) -> None:
+    """A task commit cannot replace the credential rejected by its connection."""
+    engine, token_model = bounded_token_store
+    mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch("superset.utils.oauth2._is_guest_request", return_value=False)
+    mocker.patch("superset.utils.oauth2.g", user=mocker.MagicMock(id=2))
+    spec = mocker.MagicMock()
+    spec.get_oauth2_fresh_token.side_effect = [
+        {"access_token": "first", "expires_in": 3600},
+        {"access_token": "second", "expires_in": 3600},
+    ]
+    database = mocker.MagicMock(id=1, db_engine_spec=spec)
+    sign_in = OAuth2Error("sign in")
+    database.start_oauth2_dance.side_effect = sign_in
+    used: list[str | None] = []
+    if not expired:
+        with sessionmaker(bind=engine)() as setup:
+            setup.query(token_model).update(
+                {
+                    "access_token": "first",
+                    "access_token_expiration": datetime(2099, 1, 1),
+                }
+            )
+            setup.commit()
+
+    def operation() -> str | None:
+        """Commit after connection creation, as the async SQL Lab task does."""
+        used.append(get_oauth2_access_token({}, 1, 2, spec))
+        if len(used) == 1:
+            caller.commit()
+            with sessionmaker(bind=engine)() as other:
+                if deleted:
+                    other.query(token_model).delete()
+                else:
+                    other.query(token_model).update({"access_token": "winner"})
+                other.commit()
+            raise RuntimeError("token rejected")
+        return used[-1]
+
+    with sessionmaker(bind=engine)() as caller:
+        mocker.patch("superset.utils.oauth2.db").session = caller
+        if deleted:
+            with pytest.raises(OAuth2Error) as caught:
+                execute_with_oauth2_retry(database, operation)
+            assert caught.value is sign_in
+            database.start_oauth2_dance.assert_called_once_with()
+            assert used == ["first"]
+        else:
+            assert execute_with_oauth2_retry(database, operation) == "winner"
+            assert used == ["first", "winner"]
+            database.start_oauth2_dance.assert_not_called()
+    assert spec.get_oauth2_fresh_token.call_count == int(expired)

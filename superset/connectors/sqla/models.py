@@ -2312,18 +2312,14 @@ class SqlaTable(
         )
 
     def external_metadata(self) -> list[ResultSetColumnType]:
-        # Loading database relationships can autoflush pending metadata writes.
-        # Keep those writes pending until the source connection has had a chance
-        # to refresh and durably store rotating OAuth2 credentials independently.
-        with db.session.no_autoflush:
-            self.load_database()
-            if self.sql:
-                return get_virtual_table_metadata(dataset=self)
-            return get_physical_table_metadata(
-                database=self.database,
-                table=Table(self.table_name, self.schema or None, self.catalog),
-                normalize_columns=self.normalize_columns,
-            )
+        # todo(yongjie): create a physical table column type in a separate PR
+        if self.sql:
+            return get_virtual_table_metadata(dataset=self)
+        return get_physical_table_metadata(
+            database=self.database,
+            table=Table(self.table_name, self.schema or None, self.catalog),
+            normalize_columns=self.normalize_columns,
+        )
 
     @property
     def time_column_grains(self) -> dict[str, Any]:

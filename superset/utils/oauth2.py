@@ -58,6 +58,9 @@ T = TypeVar("T")
 _oauth2_retry_active: ContextVar[bool] = ContextVar(
     "oauth2_retry_active", default=False
 )
+_oauth2_connection_tokens: ContextVar[dict[tuple[int, int], str | None] | None] = (
+    ContextVar("oauth2_connection_tokens", default=None)
+)
 
 # PKCE code verifier length (RFC 7636 recommends 43-128 characters)
 PKCE_CODE_VERIFIER_LENGTH = 64
@@ -132,10 +135,10 @@ def get_oauth2_access_token(
             .one_or_none()
         )
     if token is None:
-        return None
+        return _record_oauth2_access_token(database_id, user_id, None)
 
     if token.access_token and datetime.now() < token.access_token_expiration:
-        return token.access_token
+        return _record_oauth2_access_token(database_id, user_id, token.access_token)
 
     if token.refresh_token:
         return refresh_oauth2_token(config, database_id, user_id, db_engine_spec)
@@ -143,7 +146,16 @@ def get_oauth2_access_token(
     # since the access token is expired and there's no refresh token, delete the entry
     db.session.delete(token)
 
-    return None
+    return _record_oauth2_access_token(database_id, user_id, None)
+
+
+def _record_oauth2_access_token(
+    database_id: int, user_id: int, access_token: str | None
+) -> str | None:
+    """Remember the returned credential independently of ORM expiration."""
+    if (tokens := _oauth2_connection_tokens.get()) is not None:
+        _oauth2_connection_tokens.set({**tokens, (database_id, user_id): access_token})
+    return access_token
 
 
 @contextmanager
@@ -192,7 +204,7 @@ def refresh_oauth2_token(  # noqa: C901
     # before the distributed lock is released, without committing unrelated work in
     # the caller's scoped session.
     with _oauth2_token_session() as token_session:
-        return _refresh_oauth2_token_locked(
+        access_token = _refresh_oauth2_token_locked(
             config,
             database_id,
             user_id,
@@ -201,6 +213,7 @@ def refresh_oauth2_token(  # noqa: C901
             force=force,
             rejected_access_token=rejected_access_token,
         )
+    return _record_oauth2_access_token(database_id, user_id, access_token)
 
 
 def _refresh_oauth2_token_locked(  # noqa: C901
@@ -437,32 +450,52 @@ def force_refresh_oauth2_token(
         )
 
 
-def execute_with_oauth2_retry(  # noqa: C901
+def execute_with_oauth2_retry(
     database: Database,
     operation: Callable[[], T],
     can_retry: Callable[[], bool] | None = None,
 ) -> T:
     """Refresh a rejected access token and retry an operation once."""
+    connection_context = _oauth2_connection_tokens.set({})
+    try:
+        return _execute_with_oauth2_retry(database, operation, can_retry)
+    finally:
+        _oauth2_connection_tokens.reset(connection_context)
+
+
+def _execute_with_oauth2_retry(  # noqa: C901
+    database: Database,
+    operation: Callable[[], T],
+    can_retry: Callable[[], bool] | None,
+) -> T:
+    """Retry within an operation-local record of connection credentials."""
     # pylint: disable=import-outside-toplevel
     from superset.models.core import DatabaseUserOAuth2Tokens
 
+    database_id = database.id
     user = getattr(g, "user", None)
     user_id = getattr(user, "id", None)
     token = None
     if user_id is not None:
-        # Retain the identity-map entry while operation() refreshes it, even if
-        # the caller's transaction can only reload an older database snapshot.
+        # Retain the identity-map entry for refresh synchronization. Capture its
+        # scalar value before operation() can commit and expire the instance.
         with db.session.no_autoflush:
             token = (
                 db.session.query(DatabaseUserOAuth2Tokens)
-                .filter_by(user_id=user_id, database_id=database.id)
+                .filter_by(user_id=user_id, database_id=database_id)
                 .one_or_none()
             )
+    rejected_access_token = token.access_token if token is not None else None
     retry_context = _oauth2_retry_active.set(True)
     try:
         try:
             return operation()
         finally:
+            connection_tokens = _oauth2_connection_tokens.get() or {}
+            if user_id is not None:
+                rejected_access_token = connection_tokens.get(
+                    (database_id, user_id), rejected_access_token
+                )
             _oauth2_retry_active.reset(retry_context)
     except Exception as ex:
         # A metadata flush failure expires ORM configuration and is not an
@@ -495,22 +528,18 @@ def execute_with_oauth2_retry(  # noqa: C901
             app.config["STATS_LOGGER"].incr("oauth2.forced_refresh.unavailable")
             raise
 
-        # Connection creation can refresh an expired token inside operation().
-        # Capture the credential that failed, not the one preceding that refresh.
-        rejected_access_token = token.access_token if token is not None else None
-
         stats_logger = app.config["STATS_LOGGER"]
         stats_logger.incr("oauth2.forced_refresh.exchange_attempt")
         logger.info(
             "Forcing OAuth2 token refresh after authentication failure: "
             "database_id=%s engine=%s",
-            database.id,
+            database_id,
             database.db_engine_spec.engine,
         )
         try:
             access_token = force_refresh_oauth2_token(
                 config,
-                database.id,
+                database_id,
                 user_id,
                 database.db_engine_spec,
                 rejected_access_token=rejected_access_token,

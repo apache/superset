@@ -349,6 +349,11 @@ def test_execute_with_oauth2_retry_guards_both_attempts(
         "superset.utils.oauth2._oauth2_retry_active",
         ContextVar("test_oauth2_retry_active", default=outer_active),
     )
+    outer_tokens: dict[tuple[int, int], str | None] = {(99, 99): "outer-token"}
+    connection_tokens: ContextVar[dict[tuple[int, int], str | None] | None] = (
+        ContextVar("test_connection_tokens", default=outer_tokens)
+    )
+    mocker.patch("superset.utils.oauth2._oauth2_connection_tokens", connection_tokens)
     database = mocker.MagicMock(id=1)
     database.is_oauth2_enabled.return_value = True
     database.db_engine_spec.needs_oauth2.return_value = True
@@ -366,6 +371,12 @@ def test_execute_with_oauth2_retry_guards_both_attempts(
         nonlocal attempts
         attempts += 1
         assert is_oauth2_retry_active()
+        assert connection_tokens.get() is not outer_tokens
+        assert (
+            get_oauth2_access_token(DUMMY_OAUTH2_CONFIG, 1, 2, database.db_engine_spec)
+            is None
+        )
+        assert connection_tokens.get() == {(1, 2): None}
         if attempts == 1 or retry_fails:
             raise RuntimeError("token rejected")
         return "result"
@@ -386,6 +397,8 @@ def test_execute_with_oauth2_retry_guards_both_attempts(
         rejected_access_token=None,
     )
     assert is_oauth2_retry_active() is outer_active
+
+    assert connection_tokens.get() is outer_tokens
 
 
 def test_execute_with_oauth2_retry_updates_token_from_ambient_session(
