@@ -18,6 +18,7 @@
  */
 
 import { defaultQueryEditor } from 'src/SqlLab/fixtures';
+import { configure } from '@apache-superset/core/translation';
 import { newQueryTabName } from './newQueryTabName';
 
 const emptyEditor = {
@@ -43,4 +44,35 @@ test('should return next available number if there are unsaved editors', () => {
 
   const nextTitle = newQueryTabName(unsavedEditors);
   expect(nextTitle).toEqual(`${untitledQueryText} 3`);
+});
+
+test('should increment localized untitled query names', () => {
+  configure({
+    languagePack: {
+      domain: 'superset',
+      locale_data: {
+        superset: {
+          '': {
+            domain: 'superset',
+            lang: 'es',
+            plural_forms: 'nplurals=2; plural=(n != 1)',
+          },
+          'Untitled Query': ['Consulta sin título'],
+        },
+      },
+    },
+  });
+
+  try {
+    const unsavedEditors = [
+      { ...emptyEditor, name: 'Consulta sin título 1' },
+      { ...emptyEditor, name: 'Consulta sin título 2' },
+      { ...emptyEditor, name: 'Consulta de ventas' },
+    ];
+
+    expect(newQueryTabName([])).toBe('Consulta sin título 1');
+    expect(newQueryTabName(unsavedEditors)).toBe('Consulta sin título 3');
+  } finally {
+    configure();
+  }
 });

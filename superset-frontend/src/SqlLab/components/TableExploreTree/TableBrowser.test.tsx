@@ -29,7 +29,7 @@ import {
 } from 'spec/helpers/testing-library';
 import { TableBrowser } from '.';
 import TreeNodeRenderer from './TreeNodeRenderer';
-import type { TableReference, TreeNodeData } from './types';
+import { getTableKey, type TableReference, type TreeNodeData } from './types';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import type { RootState } from 'src/views/store';
 import { initialState } from 'src/SqlLab/fixtures';
@@ -455,7 +455,9 @@ test('marks tables that already have a dataset when existingTableKeys is provide
           refreshTableSchema={jest.fn()}
           sortedTables={{}}
           toggleSortColumns={jest.fn()}
-          existingTableKeys={new Set(['1::public:orders'])}
+          existingTableKeys={
+            new Set([getTableKey(1, null, 'public', 'orders')])
+          }
         />
       )}
     </Tree>,
