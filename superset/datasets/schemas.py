@@ -489,16 +489,19 @@ def _parse_exported_extra(data: dict[str, Any]) -> None:
     """
     Parse ``extra`` in place if it was exported as a string.
 
-    The API stores any text in this field, and export writes one it cannot parse
-    unchanged. A text that is empty or not JSON is therefore read as no value, so
-    that a dataset can always be imported from its own export.
+    The API stores any text in this field. Export writes a text it cannot parse
+    unchanged, and one that is JSON but not an object as that number, list or
+    other value. Anything that is not a JSON object is therefore read as no
+    value, so that a dataset can always be imported from its own export.
     """
     extra = data.get("extra")
     if isinstance(extra, str):
         try:
-            data["extra"] = json.loads(extra) if extra.strip() else None
+            extra = json.loads(extra) if extra.strip() else None
         except ValueError:
-            data["extra"] = None
+            extra = None
+    if "extra" in data:
+        data["extra"] = extra if isinstance(extra, dict) else None
 
 
 class ImportV1ColumnSchema(Schema):

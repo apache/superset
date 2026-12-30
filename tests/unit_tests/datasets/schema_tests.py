@@ -692,6 +692,11 @@ def test_import_v1_dataset_schema_keeps_a_bad_policy_with_the_flag_off(
         None,
         "",
         "not json",
+        "123",
+        "[]",
+        123,
+        [],
+        True,
     ],
 )
 def test_import_v1_dataset_schema_accepts_valid_extra(extra: Any) -> None:
@@ -713,6 +718,12 @@ def test_import_v1_dataset_schema_accepts_valid_extra(extra: Any) -> None:
         ("", None),
         ("  ", None),
         ("not json", None),
+        ("123", None),
+        ("[]", None),
+        ("true", None),
+        (123, None),
+        ([], None),
+        (True, None),
         ("{}", {}),
         ('{"warning_markdown": "careful"}', {"warning_markdown": "careful"}),
         ({"warning_markdown": "careful"}, {"warning_markdown": "careful"}),
@@ -722,7 +733,7 @@ def test_import_v1_dataset_schema_accepts_valid_extra(extra: Any) -> None:
 def test_import_v1_dataset_schema_reads_child_extra(
     extra: Any, expected: dict[str, Any] | None
 ) -> None:
-    """A column or metric whose extra is empty or not JSON can still be imported."""
+    """A column or metric whose extra is not a JSON object can still be imported."""
     from superset.datasets.schemas import ImportV1DatasetSchema
 
     loaded = ImportV1DatasetSchema().load(
