@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from flask import Flask
+from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
@@ -36,7 +37,10 @@ from superset.common.query_context_processor import (
 from superset.common.query_object import QueryObject
 from superset.common.utils.time_range_utils import get_since_until_from_time_range
 from superset.connectors.sqla.models import SqlaTable
-from superset.exceptions import QueryObjectValidationError
+from superset.exceptions import (
+    QueryObjectValidationError,
+    SupersetGenericDBErrorException,
+)
 from superset.superset_typing import AdhocColumn
 from superset.utils import json as superset_json
 from superset.utils.core import (
@@ -1197,8 +1201,14 @@ def test_processing_time_offsets_date_range_enabled(processor):
                             assert isinstance(result["cache_keys"], list)
 
 
-def test_processing_time_offsets_uses_chart_row_limit(processor):
-    """Offset subquery inherits the chart's row_limit when one is set."""
+def test_processing_time_offsets_keeps_chart_row_limit_without_dimensions(processor):
+    """Offset subquery keeps the chart's row_limit with no dimension to bound it.
+
+    With a dimension, the offset query drops the limit and is bounded by IN
+    filters on the main page's group values instead. This chart has no
+    dimension besides the time axis, so nothing can bound it that way and
+    the previous cap stays rather than pulling every bucket in the period.
+    """
     from superset.common.query_object import QueryObject
     from superset.models.helpers import ExploreMixin
 
@@ -1270,13 +1280,13 @@ def test_processing_time_offsets_uses_chart_row_limit(processor):
     assert captured[0]["row_offset"] == 0
 
 
-def test_processing_time_offsets_row_offset_extends_window(processor):
-    """Offset subquery limit covers the main query's window (row_limit + row_offset).
+def test_processing_time_offsets_widens_row_limit_without_dimensions(processor):
+    """Offset subquery widens row_limit by row_offset with no dimension.
 
-    When the chart has pagination (row_offset > 0), fetching only row_limit rows
-    in the offset period would likely miss the dimensions present in the main
-    query's page, yielding null comparison values. The subquery instead drops
-    row_offset and widens row_limit to cover the full window.
+    A dimension on the main page is kept by IN filters on its group values
+    with no limit at all; with no dimension besides the time axis there is
+    nothing to filter on, so the cap covering the main window
+    (row_limit + row_offset, row_offset dropped) stays as the bound.
     """
     from superset.common.query_object import QueryObject
     from superset.models.helpers import ExploreMixin
@@ -1349,8 +1359,13 @@ def test_processing_time_offsets_row_offset_extends_window(processor):
     assert captured[0]["row_offset"] == 0
 
 
-def test_processing_time_offsets_falls_back_to_config_row_limit(processor):
-    """Offset subquery uses app config ROW_LIMIT when chart has offset but no limit."""
+def test_processing_time_offsets_uses_config_row_limit_without_dimensions(processor):
+    """Offset subquery falls back to the config ROW_LIMIT with no dimension.
+
+    A chart with row_offset but no row_limit is bounded by the main page's
+    group values when it has a dimension; with no dimension besides the
+    time axis, the config ROW_LIMIT cap stays as the bound.
+    """
     from superset.common.query_object import QueryObject
     from superset.models.helpers import ExploreMixin
 
@@ -2899,6 +2914,98 @@ def test_grouping_sets_fallback_limits_every_level_by_series_columns() -> None:
     assert "series_limit_all_levels" not in query_obj.extras
 
 
+@pytest.mark.parametrize(
+    "engine_flags,series_limit,expected",
+    [
+        ({}, 0, (["region", "product"], 1000, None, True)),
+        # An explicit series limit takes precedence, as on the native path.
+        ({}, 2, (["region"], 2, "other_metric", True)),
+        # Engines that cannot run the NULL-safe join stay unlimited.
+        ({"allows_joins": False}, 0, (["region"], 0, "other_metric", None)),
+        ({"allows_subqueries": False}, 0, (["region"], 0, "other_metric", None)),
+        (
+            {"supports_series_limit_null_join": False},
+            0,
+            (["region"], 0, "other_metric", None),
+        ),
+    ],
+)
+def test_grouping_sets_fallback_limits_every_level_by_leaf_groups(
+    engine_flags: dict[str, bool],
+    series_limit: int,
+    expected: tuple[list[str], int, str | None, bool | None],
+) -> None:
+    """
+    A row limit keeps the top leaf groups at every level (#47655), like the
+    native GROUPING SETS query, instead of being ignored or applied per level.
+    """
+    from superset.common.query_object import QueryObject
+
+    mock_datasource = MagicMock()
+    mock_datasource.db_engine_spec.configure_mock(**engine_flags)
+    query_obj = QueryObject(
+        datasource=mock_datasource,
+        columns=["region", "product"],
+        series_columns=["region"],
+        series_limit=series_limit,
+        series_limit_metric="other_metric",
+        metrics=["avg_metric"],
+        row_limit=1000,
+        grouping_sets=[["region", "product"], ["product"], []],
+    )
+    processor = QueryContextProcessor(MagicMock())
+    processor._qc_datasource = mock_datasource
+    mock_datasource.get_query_result.side_effect = lambda _: _stub_result()
+
+    processor._grouping_sets_fallback(query_obj)
+
+    sub_queries = [
+        call.args[0] for call in mock_datasource.get_query_result.call_args_list
+    ]
+    assert [q.columns for q in sub_queries] == [["region", "product"], ["product"], []]
+    assert [q.row_limit for q in sub_queries] == [None, None, None]
+    for q in sub_queries:
+        assert (
+            q.series_columns,
+            q.series_limit,
+            q.series_limit_metric,
+            q.extras.get("series_limit_all_levels"),
+        ) == expected
+    # The original query, whose cache key is already computed, is untouched.
+    assert query_obj.series_columns == ["region"]
+    assert query_obj.series_limit == series_limit
+
+
+def test_grouping_sets_fallback_skips_row_limit_with_time_pseudo_column() -> None:
+    """
+    `__timestamp` is not a real column, so the series-limit join cannot rank by
+    it: the levels stay unlimited instead of failing.
+    """
+    from superset.common.query_object import QueryObject
+
+    mock_datasource = MagicMock()
+    query_obj = QueryObject(
+        datasource=mock_datasource,
+        columns=["__timestamp", "region"],
+        metrics=["avg_metric"],
+        row_limit=1000,
+        grouping_sets=[["__timestamp", "region"], ["region"], []],
+    )
+    processor = QueryContextProcessor(MagicMock())
+    processor._qc_datasource = mock_datasource
+    mock_datasource.get_query_result.side_effect = lambda _: _stub_result()
+
+    processor._grouping_sets_fallback(query_obj)
+
+    sub_queries = [
+        call.args[0] for call in mock_datasource.get_query_result.call_args_list
+    ]
+    assert len(sub_queries) == 3
+    for q in sub_queries:
+        assert not q.series_limit
+        assert "series_limit_all_levels" not in q.extras
+
+
 def test_grouping_sets_fallback_applies_row_offset_once_globally() -> None:
     """
     The native GROUPING SETS path applies `row_offset` exactly once, to the
@@ -3987,6 +4094,42 @@ def test_get_viz_annotation_data_filters_interval_layer_on_overlap(
     assert source.to_dttm is None
 
 
+@pytest.mark.parametrize("interval", [False, True])
+def test_get_viz_annotation_data_resolves_on_the_source_dataset_clock(
+    app_context: Any, interval: bool
+) -> None:
+    """At 00:30 UTC on July 2 a Chicago source's "Current day" is still July 1."""
+    source: QueryObject = _source_query()
+    source.datasource = MagicMock(
+        **{"get_dataset_timezone.return_value": "America/Chicago"}
+    )
+    layer: dict[str, Any] = {"overrides": {"time_range": None}}
+    if interval:
+        layer |= {"annotationType": "INTERVAL", "intervalEndColumn": "end_date"}
+    host = _host_query(
+        filters=[{"col": "order_date", "op": "TEMPORAL_RANGE", "val": "Current day"}]
+    )
+
+    with freeze_time("2026-07-02T00:30:00"):
+        _run_layer(
+            layer,
+            [source],
+            host,
+            column_names=["order_date", "end_date", "status"],
+        )
+
+    if interval:
+        assert [flt["val"] for flt in source.filter] == [
+            " : 2026-07-02 00:00:00",
+            "2026-07-01 00:00:00 : ",
+        ]
+    else:
+        assert (source.from_dttm, source.to_dttm) == (
+            datetime(2026, 7, 1),
+            datetime(2026, 7, 2),
+        )
+
+
 def test_get_viz_annotation_data_interval_keeps_other_temporal_filters(
     app_context: Any,
 ) -> None:
@@ -4898,3 +5041,138 @@ def test_get_query_result_discards_a_result_stopped_mid_statement() -> None:
     mock_datasource.get_query_result.assert_called_once()
     assert result.status == QueryStatus.FAILED
     assert result.df.empty
+
+
+@pytest.mark.parametrize("error", ["warehouse timed out", None])
+def test_failed_offset_is_not_cached_as_empty(
+    processor: QueryContextProcessor, error: str | None
+) -> None:
+    """A failed comparison must not become a cached empty comparison."""
+    from superset.models.helpers import ExploreMixin, QueryResult
+
+    datasource = cast(MagicMock, processor._qc_datasource)
+    query = QueryObject(
+        datasource=datasource,
+        granularity="ds",
+        columns=[],
+        metrics=["sum__num"],
+        is_timeseries=True,
+        time_offsets=["1 year ago"],
+    )
+    datasource.query.return_value = QueryResult(
+        df=pd.DataFrame(),
+        query="SELECT comparison",
+        duration=timedelta(),
+        status=QueryStatus.FAILED,
+        error_message=error,
+    )
+    frame = pd.DataFrame(
+        {"__timestamp": pd.to_datetime(["2026-05-01"]), "sum__num": [10]}
+    )
+    with (
+        patch(
+            "superset.models.helpers.get_since_until_from_query_object",
+            return_value=(datetime(2026, 5, 1), datetime(2026, 5, 2)),
+        ),
+        patch("superset.common.utils.query_cache_manager.QueryCacheManager") as caches,
+        patch.object(datasource, "get_time_grain", return_value=None),
+    ):
+        cache = caches.get.return_value
+        cache.is_loaded = False
+        try:
+            with pytest.raises(
+                SupersetGenericDBErrorException, match=error or "failed"
+            ):
+                ExploreMixin.processing_time_offsets(
+                    datasource,
+                    frame,
+                    query,
+                    cache_key_fn=lambda *_: "comparison-key",
+                    cache_timeout_fn=lambda: 300,
+                )
+        finally:
+            cache.set.assert_not_called()
+
+
+@pytest.mark.parametrize("error", ["warehouse timed out", None])
+def test_failed_totals_stop_payload_before_caching(error: str | None) -> None:
+    """A failed prerequisite cannot supply empty contribution totals."""
+    from superset.commands.chart.data.get_data_command import ChartDataCommand
+    from superset.models.helpers import QueryResult
+
+    datasource = MagicMock()
+    totals_query = QueryObject(datasource=datasource, metrics=["count"])
+    main_query = QueryObject(
+        datasource=datasource,
+        metrics=["count"],
+        post_processing=[{"operation": "contribution", "options": {}}],
+    )
+    context = MagicMock()
+    context.queries = [main_query, totals_query]
+    context.cache_values = {"queries": [{}, {}]}
+    context.prepare_contribution_totals.return_value = ([0], 1)
+    context.client_id = None
+    context.honor_stop_intent = False
+    context.get_query_result.return_value = QueryResult(
+        df=pd.DataFrame(),
+        query="SELECT totals",
+        duration=timedelta(),
+        status=QueryStatus.FAILED,
+        error_message=error,
+    )
+    processor = QueryContextProcessor(context)
+    processor._qc_datasource = datasource
+    context.get_payload.side_effect = processor.get_payload
+    with (
+        patch.object(processor, "get_cache_timeout", return_value=300),
+        patch.object(processor, "query_cache_key", return_value="totals-key"),
+        patch.object(processor, "_resolve_forced_query", return_value=False),
+        patch(
+            "superset.common.query_context_processor.get_query_results_with_timing"
+        ) as payload,
+        patch(
+            "superset.common.utils.query_cache_manager.QueryCacheManager.set"
+        ) as cache_set,
+    ):
+        payload.return_value = QueryDataResult(
+            payload={"status": QueryStatus.SUCCESS, "data": []}, timing=_query_timing()
+        )
+        with pytest.raises(SupersetGenericDBErrorException, match=error or "failed"):
+            ChartDataCommand(context).run()
+        payload.assert_not_called()
+        cache_set.assert_not_called()
+    assert main_query.post_processing[0]["options"] == {}
+
+
+@pytest.mark.parametrize("values, expected", [([], {}), ([2, 3], {"count": 5})])
+def test_successful_totals_preserve_empty_and_populated_results(
+    values: list[int], expected: dict[str, int]
+) -> None:
+    """An empty successful result remains valid, unlike a failed result."""
+    from superset.models.helpers import QueryResult
+
+    datasource = MagicMock()
+    query = QueryObject(
+        datasource=datasource,
+        metrics=["count"],
+        post_processing=[{"operation": "contribution", "options": {}}],
+    )
+    context = MagicMock()
+    context.queries = [query]
+    context.client_id = None
+    context.honor_stop_intent = False
+    context.get_query_result.return_value = QueryResult(
+        df=pd.DataFrame({"count": values}) if values else pd.DataFrame(),
+        query="SELECT totals",
+        duration=timedelta(),
+        status=QueryStatus.SUCCESS,
+    )
+    processor = QueryContextProcessor(context)
+    processor._qc_datasource = datasource
+    with (
+        patch.object(processor, "get_cache_timeout", return_value=300),
+        patch.object(processor, "query_cache_key", return_value="totals-key"),
+        patch.object(processor, "_resolve_forced_query", return_value=False),
+    ):
+        processor.ensure_totals_available([0], 0)
+    assert query.post_processing[0]["options"]["contribution_totals"] == expected

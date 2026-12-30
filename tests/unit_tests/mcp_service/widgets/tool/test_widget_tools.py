@@ -27,7 +27,7 @@ from fastmcp import Client
 from flask import g
 from jsonschema import Draft202012Validator, ValidationError
 from pydantic import BaseModel, Field
-from superset_core.widgets import Widget
+from superset_core.widgets import Widget, WidgetBehavior
 
 from superset.canvas.definition.schemas import DEFINITION_VERSION
 from superset.mcp_service.app import mcp
@@ -36,6 +36,7 @@ from superset.mcp_service.widgets.tool.get_widget_control_schema import (
     _get_widget_control_schema_impl,
 )
 from superset.mcp_service.widgets.tool.list_widget_types import (
+    _canvas_facts,
     _list_widget_types_impl,
 )
 from superset.utils import json
@@ -59,6 +60,15 @@ def test_list_widget_types_names_required_props_and_grid_columns() -> None:
     assert types["markdown"]["requiredProps"] == ["content"]
     assert types["group"]["requiredProps"] is None
     assert types["group"]["canvas"]["gridColumns"] == 12
+
+
+def test_a_type_its_own_tools_create_says_so() -> None:
+    placed_only = type(
+        "PlacedOnly", (Widget,), {"behavior": WidgetBehavior(created_elsewhere=True)}
+    )
+
+    assert _canvas_facts(placed_only)["createdElsewhere"] is True
+    assert "createdElsewhere" not in _canvas_facts(SeriesWidget)
 
 
 def test_get_widget_control_schema_is_minimal() -> None:
@@ -249,8 +259,8 @@ async def test_widget_discovery_requires_canvas_read(app, name, resource) -> Non
     tool = await mcp.get_tool(name)
     assert tool is not None
     security_manager = Mock()
-    security_manager.can_access.side_effect = (
-        lambda permission, view: permission == "can_read" and view == resource
+    security_manager.can_access.side_effect = lambda permission, view: (
+        permission == "can_read" and view == resource
     )
     with (
         app.test_request_context(),

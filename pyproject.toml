@@ -95,7 +95,7 @@ dependencies = [
     "paramiko>=5.1.0, <6.0",
     "Pillow>=13.0.0, <14", # raise floor to match resolved pin
     "pydantic>=2.14.4",
-    "pyparsing>=3.3.3, <4",
+    "pyparsing>=3.3.4, <4",
     "python-dateutil",
     "python-dotenv", # optional dependencies for Flask but required for Superset, see https://flask.palletsprojects.com/en/stable/installation/#optional-dependencies
     "pygeohash",
@@ -109,12 +109,15 @@ dependencies = [
     "sshtunnel>=0.5.1, <0.6",
     "simplejson>=4.3.0",
     "slack_sdk>=3.46.0, <4",
-    "sqlalchemy>=2.0.57, <2.1",
+    "sqlalchemy>=2.0.59, <2.1",
     "sqlalchemy-continuum>=2.0.0, <3.0.0",
     "sqlalchemy-utils>=0.43.0, <0.44", # expanding lowerbound to work with pydoris
     # Dialect-specific gaps/bugs against this pin are worked around in
     # superset/sql/dialects/ (e.g. starrocks.py); check there for anything
-    # that can be cleaned up when bumping
+    # that can be cleaned up when bumping.
+    # superset/sql/parse.py also imports the private `_traverse_scope` and
+    # `_traverse_ctes` from sqlglot.optimizer.scope, which any release may move:
+    # run tests/unit_tests/sql/parse_tests.py when bumping
     "sqlglot>=30.31.0, <31", # 30.16.0 adds Trino inline UDF IF/CASE routine statement parsing
     # newer pandas needs 0.9+
     "tabulate>=0.10.0, <1.0",
@@ -171,7 +174,7 @@ materialize = [
 ]
 databend = ["databend-sqlalchemy>=0.5.5, <1.0"]
 databricks = [
-    "databricks-sql-connector>=4.9.0, <4.10.0",
+    "databricks-sql-connector>=4.11.0, <4.12.0",
     "databricks-sqlalchemy>=2.0.1, <3",
 ]
 datafusion = ["flightsql-dbapi>=0.2.2, <0.3"]
@@ -215,8 +218,9 @@ fastmcp = [
     # authlib from its dependencies (#46566). authlib.jose is deprecated in
     # favour of joserfc, so stay below the next major in case it is removed.
     "authlib>=1.9.5,<2.0",
-    # JWT verification uses httpx directly; fastmcp 4.x depends on httpx2.
+    # JWT verification handles transport errors from both HTTP clients.
     "httpx>=0.28.1,<1.0",
+    "httpx2>=2.5.0,<3.0",
     # fastmcp 3.x requires mcp<2.0 and fastmcp 4.x (via fastmcp-slim[client])
     # requires mcp>=2.0,<3.0, so the mcp ceiling tracks the fastmcp ceiling
     # (#43876, #44200). The floors stay at fastmcp 3.4.7 / mcp 1.29.1 so
@@ -231,9 +235,9 @@ fastmcp = [
     "joserfc>=1.8.0",
     # Security: CVE-2026-53537, CVE-2026-53538, CVE-2026-53539, CVE-2026-53540
     # - python-multipart (pulled in transitively via fastmcp-slim and mcp).
-    "python-multipart>=0.0.33",
+    "python-multipart>=0.0.37",
     # The PNG chart preview kills a timed-out capture's browser process tree.
-    "psutil>=5.9.0,<8.0",
+    "psutil>=7.2.2,<8.0",
 ]
 # sqlalchemy-firebird >=2.0.0 unconditionally requires SQLAlchemy 2.0 on
 # Python >=3.8 (which covers Superset's >=3.11 floor), with no dual-compat
@@ -326,7 +330,7 @@ teradata = ["teradatasql>=20.0.0.76"]
 timescaledb = ["apache-superset[postgres]"]
 thumbnails = [] # deprecated, will be removed in 7.0
 vertica = ["sqlalchemy-vertica-python>= 0.6.3, < 0.7"]
-netezza = ["nzalchemy>= 11.1.2, < 11.2"]
+netezza = ["nzalchemy>= 11.1.3, < 11.2"]
 starrocks = ["starrocks>=1.3.4, <2"]
 doris = ["pydoris>=1.2.0, <2.0.0"]
 # No `oceanbase` extra is published here: oceanbase_py pins
@@ -584,6 +588,9 @@ section-order = [
 banned-api = { json = { msg = "Use superset.utils.json instead" }, simplejson = { msg = "Use superset.utils.json instead" } }
 
 [tool.ruff.format]
+# Skip formatting in frozen doc snapshot, generated for each release.
+exclude = ["docs/*_versioned_docs/**"]
+
 # Like Black, use double quotes for strings.
 quote-style = "double"
 

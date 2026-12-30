@@ -786,7 +786,7 @@ export function saveDashboardRequest(
               ...(cleanedData.viewers != null && {
                 viewers: cleanedData.viewers,
               }),
-              tags: cleanedData.tags || [],
+              tags: cleanedData.tags,
               theme_id: cleanedData.theme_id,
               json_metadata: safeStringify({
                 ...(cleanedData?.metadata as JsonObject),
@@ -1082,7 +1082,9 @@ export function addSliceToDashboard(
     if (!selectedSlice) {
       return dispatch(
         addWarningToast(
-          'Sorry, there is no chart definition associated with the chart trying to be added.',
+          t(
+            'Sorry, there is no chart definition associated with the chart trying to be added.',
+          ),
         ),
       );
     }

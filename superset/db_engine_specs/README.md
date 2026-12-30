@@ -565,6 +565,7 @@ Adding a new database to Superset involves creating a DB engine spec file with a
 ```python
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
 
+
 class MyDatabaseEngineSpec(BaseEngineSpec):
     engine = "mydatabase"
     engine_name = "My Database"
@@ -575,7 +576,6 @@ class MyDatabaseEngineSpec(BaseEngineSpec):
         "category": DatabaseCategory.TRADITIONAL_RDBMS,
         "pypi_packages": ["my-database-driver"],
         "connection_string": "mydatabase://{username}:{password}@{host}:{port}/{database}",
-
         # Recommended fields
         "logo": "mydatabase.svg",
         "homepage_url": "https://mydatabase.example.com/",
@@ -588,6 +588,7 @@ class MyDatabaseEngineSpec(BaseEngineSpec):
 ```python
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
 
+
 class MyDatabaseEngineSpec(BaseEngineSpec):
     engine = "mydatabase"
     engine_name = "My Database"
@@ -598,13 +599,11 @@ class MyDatabaseEngineSpec(BaseEngineSpec):
         "category": DatabaseCategory.TRADITIONAL_RDBMS,
         "pypi_packages": ["my-database-driver"],
         "connection_string": "mydatabase://{username}:{password}@{host}:{port}/{database}",
-
         # Recommended fields
         "logo": "mydatabase.svg",  # Logo file in docs/static/img/databases/
         "logo_dark": "mydatabase-dark.svg",  # Optional variant for dark theme
         "homepage_url": "https://mydatabase.example.com/",
         "default_port": 5432,
-
         # Optional fields
         "docs_url": "https://mydatabase.example.com/docs",
         "notes": "Any special notes about configuration or usage.",
@@ -690,6 +689,7 @@ If your database is PostgreSQL-compatible, inherit from `PostgresBaseEngineSpec`
 
 ```python
 from superset.db_engine_specs.postgres import PostgresBaseEngineSpec
+
 
 class MyPostgresCompatibleEngineSpec(PostgresBaseEngineSpec):
     engine = "mydb"
@@ -978,7 +978,7 @@ _default_column_type_mappings: tuple[ColumnTypeMapping, ...] = (
         types.Boolean(),
         GenericDataType.BOOLEAN,
     ),
-    ...
+    ...,
 )
 ```
 
@@ -986,6 +986,7 @@ But you might want to implement more specific types in the DB engine spec, or co
 
 ```python
 from sqlalchemy.dialects.mssql.base import SMALLDATETIME
+
 
 class MssqlEngineSpec(BaseEngineSpec):
     ...
@@ -1050,7 +1051,6 @@ from superset.constants import PASSWORD_MASK
 
 
 class BigQueryEngineSpec(BaseEngineSpec):
-
     @classmethod
     def mask_encrypted_extra(cls, encrypted_extra: str | None) -> str | None:
         if encrypted_extra is None:
@@ -1069,11 +1069,7 @@ class BigQueryEngineSpec(BaseEngineSpec):
         return json.dumps(config)
 
     @classmethod
-    def unmask_encrypted_extra(
-        cls,
-        old: str | None,
-        new: str | None
-    ) -> str | None:
+    def unmask_encrypted_extra(cls, old: str | None, new: str | None) -> str | None:
         if old is None or new is None:
             return new
 
@@ -1115,7 +1111,6 @@ For example, the Google Sheets DB engine spec implements this via the `get_url_f
 
 ```python
 class GSheetsEngineSpec(ShillelaghEngineSpec):
-
     @classmethod
     def get_url_for_impersonation(
         cls,
@@ -1144,14 +1139,15 @@ Note that this API is still experimental and evolving quickly, subject to breaki
 
 ```python
 class BaseEngineSpec:
-
     supports_oauth2 = True
     oauth2_exception = OAuth2RedirectError
 
-    oauth2_scope = " ".join([
-        "https://example.org/scope1",
-        "https://example.org/scope2",
-    ])
+    oauth2_scope = " ".join(
+        [
+            "https://example.org/scope1",
+            "https://example.org/scope2",
+        ]
+    )
     oauth2_authorization_request_uri = "https://example.org/authorize"
     oauth2_token_request_uri = "https://example.org/token"
 ```
@@ -1211,7 +1207,6 @@ from superset.db_engine_specs.exceptions import SupersetDBAPIDatabaseError
 
 
 class ClickHouseEngineSpec(ClickHouseBaseEngineSpec):
-
     @classmethod
     def get_dbapi_exception_mapping(cls) -> dict[type[Exception], type[Exception]]:
         return {NewConnectionError: SupersetDBAPIDatabaseError}

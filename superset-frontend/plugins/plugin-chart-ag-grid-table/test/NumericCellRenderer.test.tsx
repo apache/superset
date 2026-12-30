@@ -108,6 +108,7 @@ const renderComparisonCell = (
 const renderBarCell = (
   value: number,
   wrapper?: ComponentType<{ children: ReactNode }>,
+  colorPositiveNegative = true,
 ) => {
   const params = {
     value,
@@ -118,7 +119,7 @@ const renderBarCell = (
     col: { isNumeric: true, config: {} },
     valueRange: [-100, 100],
     alignPositiveNegative: false,
-    colorPositiveNegative: true,
+    colorPositiveNegative,
   } as unknown as Parameters<typeof NumericCellRenderer>[0];
   return wrapper
     ? rtlRender(<NumericCellRenderer {...params} />, { wrapper })
@@ -164,6 +165,25 @@ test('positive/negative bars use theme colors, not hardcoded rgba', () => {
     backgroundColor: barTint(darkThemeObject.theme.colorError),
   });
 });
+
+test.each([10, -10])(
+  'the bar of %s is a neutral theme color with "Color +/-" off',
+  value => {
+    const { container: light } = renderBarCell(value, undefined, false);
+    const { container: dark } = renderBarCell(
+      value,
+      darkThemeObject.SupersetThemeProvider,
+      false,
+    );
+
+    expect(light.firstElementChild?.firstElementChild).toHaveStyle({
+      backgroundColor: supersetTheme.colorFill,
+    });
+    expect(dark.firstElementChild?.firstElementChild).toHaveStyle({
+      backgroundColor: darkThemeObject.theme.colorFill,
+    });
+  },
+);
 
 test('positive/negative bars keep their tint for non-hex theme colors', () => {
   const customTheme = {

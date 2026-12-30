@@ -383,6 +383,22 @@ async def test_compatibility_mode_lists_search_interface_and_keeps_names() -> No
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("unprivileged_user")
+@pytest.mark.parametrize("mode", OUTPUT_MODES)
+async def test_search_finds_execute_sql_for_query_database(mode: str) -> None:
+    """A natural-language search should find SQL execution without its tool name."""
+    server = await build_server(
+        structured_output_enabled=OUTPUT_MODES[mode], compatibility=True
+    )
+    async with Client(server) as client:
+        result = await client.call_tool(SEARCH_TOOL, {"query": "query database"})
+    text = result.content[0]
+    assert isinstance(text, mt.TextContent)
+    names = [entry["name"] for entry in json.loads(text.text)]
+    assert "execute_sql" in names[:5]
+
+
+@pytest.mark.asyncio
 async def test_native_mode_does_not_serve_compatibility_tools() -> None:
     """Clients that only know search_tools need compatibility mode enabled."""
     server = await build_server(structured_output_enabled=False, compatibility=False)
