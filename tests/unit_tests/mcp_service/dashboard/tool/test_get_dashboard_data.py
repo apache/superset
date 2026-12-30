@@ -1654,6 +1654,9 @@ def test_collapsing_summary_uses_raw_input_coverage(
     )
     assert summary.truncated is (raw_count != 3)
     assert summary.total_rows == (1 if raw_count == 3 else None)
+    assert ("input coverage is unverified" in (summary.completeness_note or "")) is (
+        raw_count != 3
+    )
     for layer in summary.queries or []:
         assert layer.truncated is (raw_count != 3)
         assert layer.total_rows == (1 if raw_count == 3 else None)

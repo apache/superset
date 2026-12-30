@@ -191,7 +191,7 @@ def _summarize_chart_data(
         completeness_note=(
             "After post-processing, input coverage is unverified; "
             "check fetch_row_limit and dashboard completeness_note."
-            if has_collapsing_operations
+            if has_collapsing_operations and truncated
             else "sample_data contains example rows only; use row_count, total_rows "
             "and truncated to assess retrieval coverage."
         ),

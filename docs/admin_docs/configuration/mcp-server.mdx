@@ -2265,6 +2265,8 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
   chart after rendering its dashboard can trigger a fresh warehouse query.
 - `get_dashboard_data` reports `fetch_row_limit` and `sample_rows_limit` per
   chart. Its `truncated` flag is also true when input coverage is unverified.
+  Collapsing operations can still have verified coverage when the engine reports
+  a raw input count below the cap; the completeness note reflects that evidence.
 - `get_chart_preview` does not report `truncated`, `row_limit` or `total_rows`.
   Use `get_chart_data` to check whether a chart result is complete.
 - `execute_sql` probes past an explicit `limit` and
