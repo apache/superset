@@ -32,6 +32,7 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.chart_data_timing import QueryDataResult, QueryTiming
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_context_processor import (
+    _apply_host_filters,
     _matches_dimensions,
     normalize_contribution_totals,
     QueryContextProcessor,
@@ -4326,6 +4327,50 @@ def test_get_viz_annotation_data_filters_override_without_host(
     source: QueryObject = _source_query(filters=[])
     _run_layer({"overrides": {"filters": None}}, [source], None, SOURCE_COLUMNS)
     assert source.filter == []
+
+
+def _datasource(type_: str, id_: int) -> MagicMock:
+    """A datasource with the columns of the source chart's dataset."""
+    return MagicMock(type=type_, id=id_, column_names=SOURCE_COLUMNS)
+
+
+@pytest.mark.parametrize(
+    "host_datasource",
+    [
+        None,
+        _datasource(DatasourceType.TABLE, 7),
+        _datasource(DatasourceType.SEMANTIC_VIEW, 8),
+    ],
+    ids=["no-host-datasource", "dataset-host", "other-view-host"],
+)
+def test_semantic_view_source_skips_foreign_dashboard_filters(
+    host_datasource: MagicMock | None,
+) -> None:
+    """A semantic view source skips the filters a host on another source received.
+
+    A matching column name does not show the value was selected against the
+    view's members, so every filter is reported as rejected instead.
+    """
+    source: QueryObject = _source_query(filters=[])
+    query_context: MagicMock = MagicMock(queries=[source])
+    query_context.datasource = _datasource(DatasourceType.SEMANTIC_VIEW, 7)
+    host: QueryObject = _host_query_with_dashboard_filters()
+    host.datasource = host_datasource
+    rejected: list[str] = _apply_host_filters(query_context, host)
+    assert source.filter == []
+    assert rejected == ["country", "region", "count"]
+
+
+def test_semantic_view_source_inherits_filters_from_the_same_view() -> None:
+    """A host on the same semantic view passes its dashboard filters on."""
+    source: QueryObject = _source_query(filters=[])
+    query_context: MagicMock = MagicMock(queries=[source])
+    query_context.datasource = _datasource(DatasourceType.SEMANTIC_VIEW, 7)
+    host: QueryObject = _host_query_with_dashboard_filters()
+    host.datasource = _datasource(DatasourceType.SEMANTIC_VIEW, 7)
+    rejected: list[str] = _apply_host_filters(query_context, host)
+    assert source.filter == [COUNTRY_FILTER]
+    assert rejected == ["region", "count"]
 
 
 def _layer_result(layer: dict[str, Any]) -> dict[str, Any]:

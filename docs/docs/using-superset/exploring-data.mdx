@@ -467,7 +467,10 @@ applied, and the dashboard time range is not part of this option.
 
 **Layers that read another chart** (Annotation Source **Table** or **Line**): the filters are also
 applied to the chart the layer reads from. A filter on a column that chart's dataset does not have
-is skipped. Use **Override time range** to also follow the dashboard time range.
+is skipped. A source chart on a semantic view takes the filters only when the chart drawing the
+layer uses the same view; otherwise every filter is skipped, as a semantic view on a dashboard
+ignores filters selected against a dataset or another view. Use **Override time range** to also
+follow the dashboard time range.
 
 **Superset annotation layers**: each annotation can be tagged with the dimension values it applies
 to. Edit the annotation in the Annotation Layers list and fill in **Dimensions** with a JSON object

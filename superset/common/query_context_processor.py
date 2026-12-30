@@ -589,9 +589,21 @@ def _apply_host_filters(
     Only filters on a column of the source dataset are added, matched on the
     exact column name. Leaving the others to the source query would let one
     resolve to a metric or a column label that happens to share its name.
+
+    A semantic view source takes the filters only from a host on the same
+    view. On a dashboard, a semantic view ignores filters selected against a
+    dataset or another view (``getIgnoredDashboardFilterIds``), and a matching
+    column name does not show that a value was selected against its members.
+
     Returns the columns of the filters left out.
     """
-    column_names = set(query_context.datasource.column_names)
+    source = query_context.datasource
+    host_source = host_query.datasource if host_query else None
+    foreign_view = source.type == DatasourceType.SEMANTIC_VIEW and (
+        host_source is None
+        or (host_source.type, host_source.id) != (source.type, source.id)
+    )
+    column_names = set() if foreign_view else set(source.column_names)
     applicable: list[QueryObjectFilterClause] = []
     rejected: list[str] = []
     for flt in _host_dashboard_filters(host_query):
