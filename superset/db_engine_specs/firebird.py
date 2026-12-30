@@ -30,6 +30,9 @@ class FirebirdEngineSpec(BaseEngineSpec):
     engine = "firebird"
     engine_name = "Firebird"
 
+    # Firebird has no schemas, and the SQLAlchemy dialect doesn't list any
+    supports_schemas = False
+
     metadata = {
         "description": "Firebird is an open-source relational database.",
         "logo": "firebird.png",

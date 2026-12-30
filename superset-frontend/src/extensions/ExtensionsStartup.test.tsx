@@ -29,7 +29,6 @@ import { ToastType } from 'src/components/MessageToasts/types';
 import ExtensionsStartup from './ExtensionsStartup';
 import ExtensionsLoader from './ExtensionsLoader';
 
-// Mock the isFeatureEnabled function
 jest.mock('@superset-ui/core', () => ({
   ...jest.requireActual('@superset-ui/core'),
   isFeatureEnabled: jest.fn(),
@@ -192,7 +191,6 @@ test('initializes ExtensionsLoader when user is logged in', async () => {
   });
 
   await waitFor(() => {
-    // Verify ExtensionsLoader initialization was called
     expect(initializeSpy).toHaveBeenCalledTimes(1);
     // The loader should exist and be ready to use
     expect(loader).toBeDefined();
@@ -272,7 +270,6 @@ test('initializes ExtensionsLoader when EnableExtensions feature flag is enabled
   });
 
   await waitFor(() => {
-    // Verify feature flag was checked
     expect(mockIsFeatureEnabled).toHaveBeenCalledWith(
       FeatureFlag.EnableExtensions,
     );
@@ -299,7 +296,6 @@ test('does not initialize ExtensionsLoader when EnableExtensions feature flag is
   });
 
   await waitFor(() => {
-    // Verify feature flag was checked
     expect(mockIsFeatureEnabled).toHaveBeenCalledWith(
       FeatureFlag.EnableExtensions,
     );

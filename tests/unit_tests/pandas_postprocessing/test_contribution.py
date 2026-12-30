@@ -22,10 +22,58 @@ import pytest
 from numpy import inf, nan
 from numpy.testing import assert_array_equal
 from pandas import DataFrame, NA, Series
+from pandas.testing import assert_frame_equal
 
+from superset.common.query_object import QueryObject
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.core import DTTM_ALIAS, PostProcessingContributionOrientation
 from superset.utils.pandas_postprocessing import contribution
+
+
+@pytest.mark.parametrize(
+    "dtype,maximum",
+    [
+        ("int64", 2**63 - 1),
+        ("uint64", 2**64 - 1),
+        ("Int64", 2**63 - 1),
+        ("UInt64", 2**64 - 1),
+    ],
+)
+@pytest.mark.parametrize(
+    "orientation",
+    [
+        PostProcessingContributionOrientation.COLUMN,
+        PostProcessingContributionOrientation.ROW,
+    ],
+)
+@pytest.mark.parametrize("via_query", [False, True])
+def test_contribution_large_integer_totals_do_not_overflow(
+    dtype: str,
+    maximum: int,
+    orientation: PostProcessingContributionOrientation,
+    via_query: bool,
+) -> None:
+    df = DataFrame({"a": Series([maximum, 1], dtype=dtype)})
+    if orientation == PostProcessingContributionOrientation.ROW:
+        df["b"] = Series([1, maximum], dtype=dtype)
+    original = df.copy()
+    result = (
+        QueryObject(
+            post_processing=[
+                {
+                    "operation": "contribution",
+                    "options": {"orientation": orientation.value},
+                }
+            ]
+        ).exec_post_processing(df)
+        if via_query
+        else contribution(df, orientation=orientation)
+    )
+    assert result["a"].tolist() == pytest.approx([1.0, 1 / (maximum + 1)], abs=0)
+    if orientation == PostProcessingContributionOrientation.ROW:
+        assert result["b"].tolist() == pytest.approx([1 / (maximum + 1), 1.0], abs=0)
+    assert_frame_equal(df, original)
+
 
 df_template = DataFrame(
     {
@@ -306,6 +354,20 @@ def test_contribution_over_a_window_divides_by_its_totals():
     )
 
     assert result["%a"].tolist() == [0.125, 0.375]
+
+
+def test_contribution_over_a_window_refuses_a_column_without_a_total():
+    """The window left the column out of its totals: it is not divided by
+    nothing, it is refused."""
+    df = DataFrame({"a": [1, 3], "b": [2, 2]})
+
+    with pytest.raises(InvalidPostProcessingError, match="b is not numeric"):
+        contribution(
+            df,
+            columns=["a", "b"],
+            contribution_totals={"a": 8},
+            window_row_limit=10,
+        )
 
 
 def test_contribution_across_row_on_decimal_columns() -> None:

@@ -24,7 +24,15 @@ import { styled, css, useTheme } from '@apache-superset/core/theme';
 import { Constants, Form, Icons, Flex } from '@superset-ui/core/components';
 import { ErrorBoundary } from 'src/components';
 import { testWithId } from 'src/utils/testUtils';
-import useEffectEvent from 'src/hooks/useEffectEvent';
+import { useDispatch, useSelector } from 'react-redux';
+import { RootState } from 'src/dashboard/types';
+import { openPropertiesModal } from 'src/dashboard/actions/dashboardState';
+import { useCanEditDashboardProperties } from 'src/dashboard/util/useCanEditDashboardProperties';
+import { dashboardFilterLimits, hasLimits } from 'src/utils/timeRangeLimits';
+import {
+  scopeDatasetIds,
+  useChartDatasetIds,
+} from 'src/dashboard/components/nativeFilters/FilterBar/utils';
 import {
   BaseModalWrapper,
   BaseModalBody,
@@ -52,6 +60,7 @@ import {
   filterSupportsDependencies,
 } from './hooks';
 import {
+  checkTimeRangeDefaults,
   getFilterIds,
   getChartCustomizationIds,
   isFilterId,
@@ -61,6 +70,7 @@ import {
 } from './utils';
 import { ConfigModalContent } from './ConfigModalContent';
 import ConfigModalSidebar from './ConfigModalSidebar';
+import useDashboardTimeRangeLimits from './useDashboardTimeRangeLimits';
 
 export { filterSupportsDependencies };
 
@@ -105,6 +115,9 @@ function FiltersConfigModal({
   const theme = useTheme();
   const [form] = Form.useForm<NativeFiltersForm>();
   const configFormRef = useRef<FiltersConfigFormHandle>(null);
+  const dispatch = useDispatch();
+  const canEditProperties = useCanEditDashboardProperties();
+  const openPropertiesAfterCancel = useRef(false);
 
   const filterConfig = useFilterConfiguration();
   const filterConfigMap = useFilterConfigMap();
@@ -121,6 +134,45 @@ function FiltersConfigModal({
   );
 
   const filterState = useItemStateManager(initialFilterOrder, filterConfigMap);
+  const dashboardId = useSelector<RootState, number>(
+    state => state.dashboardInfo.id,
+  );
+  const timeRangeLimits = useDashboardTimeRangeLimits(dashboardId);
+  const limitsPayload = useSelector(
+    (state: RootState) => state.timeRangeLimits.payload,
+  );
+  const chartDatasetIds = useChartDatasetIds();
+  const [timeRangeDefaultsCheck, setTimeRangeDefaultsCheck] =
+    useState<Promise<Record<string, string | undefined>>>();
+
+  useEffect(() => {
+    const { status } = timeRangeLimits;
+    const levels =
+      timeRangeLimits.status === 'loaded' ? timeRangeLimits.limits.levels : [];
+    if (status === 'failed') {
+      setTimeRangeDefaultsCheck(checkTimeRangeDefaults(filterConfigMap, null));
+    } else if (status === 'loaded' && hasLimits(levels)) {
+      setTimeRangeDefaultsCheck(
+        checkTimeRangeDefaults(filterConfigMap, filter =>
+          limitsPayload
+            ? dashboardFilterLimits(
+                limitsPayload,
+                dashboardId,
+                scopeDatasetIds(chartDatasetIds, filter.chartsInScope),
+              ).levels
+            : levels,
+        ),
+      );
+    } else {
+      setTimeRangeDefaultsCheck(undefined);
+    }
+  }, [
+    filterConfigMap,
+    timeRangeLimits,
+    limitsPayload,
+    chartDatasetIds,
+    dashboardId,
+  ]);
   const customizationState = useItemStateManager(
     initialCustomizationOrder,
     chartCustomizationConfigMap,
@@ -276,6 +328,8 @@ function FiltersConfigModal({
     onSave,
     canBeUsedAsDependency: filterOperations.canBeUsedAsDependency,
     resetForm,
+    timeRangeLimitsLoading: timeRangeLimits.status === 'loading',
+    timeRangeDefaultsCheck,
   });
 
   const customizationOperations = useCustomizationOperations({
@@ -429,23 +483,45 @@ function FiltersConfigModal({
     ],
   );
 
-  const handleCancel = useCallback(() => {
-    if (modalSaveLogic.hasUnsavedChanges) {
-      setSaveAlertVisible(true);
-    } else {
-      resetForm();
-      onCancel();
-    }
-  }, [modalSaveLogic.hasUnsavedChanges, resetForm, onCancel]);
-
-  const handleConfirmCancel = useCallback(() => {
+  const closeModal = useCallback(() => {
     resetForm();
     onCancel();
-  }, [resetForm, onCancel]);
+    if (openPropertiesAfterCancel.current) {
+      openPropertiesAfterCancel.current = false;
+      dispatch(openPropertiesModal('timeRangeLimits'));
+    }
+  }, [resetForm, onCancel, dispatch]);
 
-  const toggleExpand = useEffectEvent(() => {
-    setExpanded(!expanded);
-  });
+  const requestCancel = useCallback(
+    (thenOpenProperties: boolean) => {
+      openPropertiesAfterCancel.current = thenOpenProperties;
+      if (modalSaveLogic.hasUnsavedChanges) {
+        setSaveAlertVisible(true);
+      } else {
+        closeModal();
+      }
+    },
+    [modalSaveLogic.hasUnsavedChanges, closeModal],
+  );
+
+  const handleCancel = useCallback(() => requestCancel(false), [requestCancel]);
+
+  const editProperties = useCallback(
+    () => requestCancel(true),
+    [requestCancel],
+  );
+
+  const formTimeRangeLimits = useMemo(
+    () =>
+      canEditProperties
+        ? { ...timeRangeLimits, editProperties }
+        : timeRangeLimits,
+    [canEditProperties, timeRangeLimits, editProperties],
+  );
+
+  const toggleExpand = useCallback(() => {
+    setExpanded(prev => !prev);
+  }, []);
 
   const ToggleIcon = expanded
     ? Icons.FullscreenExitOutlined
@@ -531,7 +607,7 @@ function FiltersConfigModal({
     <BaseModalWrapper
       open={isOpen}
       maskClosable={false}
-      title={t('Add or edit display controls')}
+      title={t('Add or edit filters and controls')}
       expanded={expanded}
       destroyOnHidden
       onCancel={handleCancel}
@@ -553,7 +629,7 @@ function FiltersConfigModal({
             canSave={modalSaveLogic.canSave}
             isSaving={modalSaveLogic.isSaving}
             saveAlertVisible={saveAlertVisible}
-            onConfirmCancel={handleConfirmCancel}
+            onConfirmCancel={closeModal}
           />
           <BaseExpandButtonWrapper>
             <ToggleIcon
@@ -630,6 +706,7 @@ function FiltersConfigModal({
                   filterOperations.getDependencySuggestion
                 }
                 handleModifyItem={handleModifyItem}
+                timeRangeLimits={formTimeRangeLimits}
               />
             </StyledMainFlex>
           </BaseForm>

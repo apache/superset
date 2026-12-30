@@ -20,11 +20,11 @@ from __future__ import annotations
 import builtins
 import logging
 from collections import defaultdict
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cache
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING, Union
+from typing import Any, cast, Optional, TYPE_CHECKING, Union
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
@@ -113,6 +113,12 @@ from superset.exceptions import (
     SupersetTemplateException,
 )
 from superset.explorables.base import TimeGrainDict
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    project_operation_flags,
+    sql_capabilities,
+)
 from superset.jinja_context import (
     BaseTemplateProcessor,
     DEFAULT_PROCESSORS,
@@ -132,6 +138,7 @@ from superset.models.helpers import (
     grouped_literal_column,
     ImportExportMixin,
     QueryResult,
+    resolve_python_date_format,
     SoftDeleteMixin,
     SQLA_QUERY_KEYS,
     validate_adhoc_subquery,
@@ -152,6 +159,7 @@ from superset.superset_typing import (
     Metric,
     QueryObjectDict,
     ResultSetColumnType,
+    TimeWindow,
 )
 from superset.utils import core as utils, json
 from superset.utils.backports import StrEnum
@@ -678,6 +686,11 @@ class BaseDatasource(
     @property
     def data(self) -> ExplorableData:
         """Data representation of the datasource sent to the frontend"""
+        flags: dict[str, Any] = {
+            "supports_samples": self.supports_samples,
+            "supports_drill_to_detail": self.supports_drill_to_detail,
+        }
+        project_operation_flags(flags, declared_capabilities(self))
         database_data = self.database.data  # pylint: disable=no-member
         return {
             # simple fields
@@ -711,8 +724,8 @@ class BaseDatasource(
             "order_by_choices": self.order_by_choices,
             "verbose_map": self.verbose_map,
             "select_star": self.select_star,
-            "supports_samples": self.supports_samples,
-            "supports_drill_to_detail": self.supports_drill_to_detail,
+            "supports_samples": flags["supports_samples"],
+            "supports_drill_to_detail": flags["supports_drill_to_detail"],
         }
 
     @staticmethod
@@ -966,7 +979,7 @@ class BaseDatasource(
             # pull out all required metrics from the form_data
             for metric_param in METRIC_FORM_DATA_PARAMS:
                 for metric in utils.as_list(form_data.get(metric_param) or []):
-                    metric_names.add(utils.get_metric_name(metric, self.verbose_map))
+                    metric_names.add(utils.get_metric_name(metric, data["verbose_map"]))
                     if utils.is_adhoc_metric(metric):
                         column_ = metric.get("column") or {}
                         if column_name := column_.get("column_name"):
@@ -1252,7 +1265,7 @@ class BaseDatasource(
     ) -> BaseDatasource | None:
         raise NotImplementedError()
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
         raise NotImplementedError()
 
     def text(self, clause: str) -> TextClause:
@@ -1367,6 +1380,7 @@ class AnnotationDatasource(BaseDatasource):
         denormalize_column: bool = False,
         array_elements: bool = False,
         search: str | None = None,
+        time_window: TimeWindow | None = None,
     ) -> list[Any]:
         raise NotImplementedError()
 
@@ -1710,7 +1724,24 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
         is_epoch = pdf in EPOCH_FORMATS
         db_engine_spec = self.db_engine_spec
         column_spec = db_engine_spec.get_column_spec(self.type, db_extra=self.db_extra)
-        type_ = column_spec.sqla_type if column_spec else DateTime
+        # An unrecognized native type is not evidence of a native timestamp.
+        # For a bare-year (``%Y``) column on an engine that implements the
+        # bare-year conversion, the ``DateTime`` fallback would make the
+        # column look temporal and skip that conversion in
+        # ``get_timestamp_expr``, handing the raw year to the grain function.
+        # Engines without the conversion keep the fallback: there the bare
+        # year already works as-is (e.g. BigQuery truncates it through
+        # ``DATETIME_TRUNC``), and dropping the type would leave the grain
+        # template's ``{func}`` placeholder unsubstituted.
+        type_ = (
+            column_spec.sqla_type
+            if column_spec
+            else (
+                None
+                if pdf == "%Y" and db_engine_spec.supports_year_to_dttm()
+                else DateTime
+            )
+        )
         if not self.expression and not time_grain and not is_epoch:
             sqla_col = column(
                 db_engine_spec.prepare_identifier(
@@ -1788,12 +1819,20 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
                 self.type,
                 offset_hours,
                 db_extra=self.db_extra,
+                python_date_format=resolve_python_date_format(
+                    self.column_name, pdf, self.db_extra
+                ),
             )
             if effective_offset_hours:
+                # Text and epochs are converted before the shift; the grain then
+                # truncates the shifted timestamp.
                 col = self.db_engine_spec.get_temporal_column_shift_expr(
-                    col,
+                    self.db_engine_spec.get_parsed_temporal_column_expr(col, pdf),
                     effective_offset_hours,
                 )
+                if is_epoch:
+                    # Already converted; the grain must not convert it again.
+                    pdf = None
             if sql_shifted_temporal_labels is not None:
                 sql_shifted_temporal_labels.add(label)
         time_expr = self.db_engine_spec.get_timestamp_expr(col, pdf, time_grain)
@@ -1968,6 +2007,12 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
         return {s: getattr(self, s) for s in attrs}
 
 
+# Key in `SqlaTable.extra` set when an owner explicitly clears the default
+# datetime column, so metadata syncs don't pick a new one. Setting a column
+# again removes it.
+MAIN_DTTM_COL_CLEARED_KEY = "main_dttm_col_cleared"
+
+
 class SqlaTable(
     CoreDataset,
     SoftDeleteMixin,
@@ -2116,6 +2161,14 @@ class SqlaTable(
         "MIN": sa.func.MIN,
         "MAX": sa.func.MAX,
     }
+
+    @property
+    def explorable_capabilities(self) -> ExplorableCapabilities:
+        """Describe operations without changing source-owned access checks."""
+        return sql_capabilities(
+            samples=self.supports_samples,
+            drill_to_detail=self.supports_drill_to_detail,
+        )
 
     def __repr__(self) -> str:  # pylint: disable=invalid-repr-returned
         return self.name
@@ -2561,8 +2614,8 @@ class SqlaTable(
                 )
             ) from ex
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
-        return get_template_processor(table=self, database=self.database, **kwargs)
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
+        return get_template_processor(self.database, self, None, **kwargs)
 
     def get_sqla_table(self) -> TableClause:
         # For databases that support cross-catalog queries (like BigQuery),
@@ -2733,14 +2786,23 @@ class SqlaTable(
         self,
         sqla_column: ColumnClause,
         effective_offset_hours: float,
-    ) -> ColumnClause:
-        """Apply a nonzero effective dataset offset to a temporal expression."""
+        pdf: str | None = None,
+    ) -> tuple[ColumnClause, str | None]:
+        """
+        Apply a nonzero effective dataset offset to a temporal expression,
+        converting text or an epoch stored in the ``pdf`` format first.
+
+        :returns: The expression and the format the time grain still has to
+            read it with: ``None`` for an epoch converted here, so that it isn't
+            converted twice.
+        """
         if not effective_offset_hours:
-            return sqla_column
-        return self.db_engine_spec.get_temporal_column_shift_expr(
-            sqla_column,
+            return sqla_column, pdf
+        shifted = self.db_engine_spec.get_temporal_column_shift_expr(
+            self.db_engine_spec.get_parsed_temporal_column_expr(sqla_column, pdf),
             effective_offset_hours,
         )
+        return shifted, None if pdf in EPOCH_FORMATS else pdf
 
     def _probe_adhoc_column(
         self, sql: str, sql_expression: str
@@ -2780,13 +2842,14 @@ class SqlaTable(
         """
         Build the column for an adhoc expression whose type came from the probe.
 
-        A probed TIME expression reports a STRING generic type, but engines such
-        as PostgreSQL reject LIKE/ILIKE on it without a string cast. The TIME
-        type is carried on the expression, which is what the filter loop checks
-        for that cast. Other types keep an untyped column.
+        A probed TIME or INTERVAL expression reports a STRING generic type, but
+        engines such as PostgreSQL and DuckDB reject LIKE/ILIKE on it without
+        a string cast. That type is carried on the expression, which is what
+        the filter loop checks for the cast. Other types keep an untyped
+        column.
         """
         spec = self.db_engine_spec.get_column_spec(native_type) if native_type else None
-        if spec and isinstance(spec.sqla_type, sa.types.Time):
+        if spec and isinstance(spec.sqla_type, (sa.types.Time, sa.types.Interval)):
             return literal_column(expression, type_=spec.sqla_type)
         return literal_column(expression)
 
@@ -2914,10 +2977,16 @@ class SqlaTable(
                     native_type,
                     offset_hours,
                     db_extra=self.db_extra,
+                    python_date_format=resolve_python_date_format(
+                        col_in_metadata.column_name, pdf, self.db_extra
+                    )
+                    if col_in_metadata
+                    else None,
                 )
-                sqla_column = self._shift_temporal_column_if_needed(
+                sqla_column, pdf = self._shift_temporal_column_if_needed(
                     sqla_column,
                     effective_offset_hours,
+                    pdf,
                 )
                 if sql_shifted_temporal_labels is not None:
                     sql_shifted_temporal_labels.add(label)
@@ -2954,28 +3023,6 @@ class SqlaTable(
                 _("Metric '%(metric)s' does not exist", metric=series_limit_metric)
             )
         return ob
-
-    def _get_top_groups(
-        self,
-        df: pd.DataFrame,
-        dimensions: list[str],
-        groupby_exprs: dict[str, Any],
-        columns_by_name: dict[str, TableColumn],
-    ) -> ColumnElement:
-        groups = []
-        for _unused, row in df.iterrows():
-            group = []
-            for dimension in dimensions:
-                value = self._normalize_prequery_result_type(
-                    row,
-                    dimension,
-                    columns_by_name,
-                )
-
-                group.append(groupby_exprs[dimension] == value)
-            groups.append(and_(*group))
-
-        return or_(*groups)
 
     def query(self, query_obj: QueryObjectDict) -> QueryResult:
         """
@@ -3047,12 +3094,9 @@ class SqlaTable(
             col.column_name: col for col in old_columns
         }
         new_columns = _without_shadowed_nested_fields(new_columns, old_columns_by_name)
+        new_column_names = {col["column_name"] for col in new_columns}
         results = MetadataResult(
-            removed=[
-                col
-                for col in old_columns_by_name
-                if col not in {col["column_name"] for col in new_columns}
-            ]
+            removed=[col for col in old_columns_by_name if col not in new_column_names]
         )
 
         # clear old columns before adding modified columns back
@@ -3123,7 +3167,13 @@ class SqlaTable(
         columns.extend(col for col in leftover_columns if _is_calculated_column(col))
         self.columns = columns
 
-        if not self.main_dttm_col:
+        # A default the owner cleared stays cleared: NULL alone can't tell
+        # "cleared" from "never set", so the dataset update marks the clear
+        # in `extra`.
+        extra = self.extra_dict
+        if not self.main_dttm_col and not (
+            isinstance(extra, dict) and extra.get(MAIN_DTTM_COL_CLEARED_KEY)
+        ):
             self.main_dttm_col = any_date_col
         self.add_missing_metrics(metrics)
 
@@ -3584,6 +3634,7 @@ class SqlaTable(
             include_global_guest_rls=False,
             resolve_catalog=resolve_catalog,
             resolve_schema=resolve_schema or self._get_rls_schema,
+            key_resolved_schema=True,
         )
 
     @property

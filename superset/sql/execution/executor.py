@@ -79,6 +79,7 @@ from superset.exceptions import (
     OAuth2Error,
     OAuth2RedirectError,
     QueryStoppedException,
+    SupersetDMLNotAllowedException,
     SupersetErrorException,
     SupersetParseError,
     SupersetSecurityException,
@@ -146,10 +147,37 @@ def _has_executable_statements(sql: str, engine: str) -> bool:
         return True
 
 
+def _check_regenerated_blocks(
+    blocks: list[str],
+    engine: str,
+    validated_mutation_count: int,
+) -> None:
+    """
+    Reject blocks that re-parse into more mutating statements than validated.
+
+    The blocks are always text Superset itself regenerated with ``format()``
+    (never raw ``SQL_QUERY_MUTATOR`` output), so a block that cannot be
+    re-parsed is a real problem and fails closed, surfaced as the parse error
+    it is.
+
+    :raises SupersetDMLNotAllowedException: if the blocks hold more mutating
+        statements than ``validated_mutation_count``
+    :raises SupersetParseError: if a block cannot be re-parsed (fail closed)
+    """
+    regenerated_mutation_count = 0
+    for block in blocks:
+        # Text we regenerated ourselves must re-parse; fail closed if it does not.
+        reparsed = SQLScript(block, engine=engine)
+        regenerated_mutation_count += reparsed.mutation_count()
+    if regenerated_mutation_count > validated_mutation_count:
+        raise SupersetDMLNotAllowedException()
+
+
 def build_statement_blocks(
     parsed_script: SQLScript,
     db_engine_spec: type[BaseEngineSpec],
     database: Database,
+    validated_mutation_count: int | None = None,
 ) -> tuple[SQLScript, list[str]]:
     """
     Build the SQL blocks to execute from a parsed script, applying
@@ -165,12 +193,54 @@ def build_statement_blocks(
 
     Returns the (possibly re-parsed) script and the blocks to execute.
 
+    :param validated_mutation_count: how many mutating statements the up-front
+        gate actually validated. The async path parses this function's
+        ``parsed_script`` from text it already regenerated with ``format()``,
+        so a statement that regeneration surfaced is already in
+        ``parsed_script`` and recomputing the baseline here would miss it.
+        Callers that ran the gate on the pre-regeneration script pass the count
+        it saw so the re-check compares against that honest baseline; when
+        ``None`` the baseline is taken from ``parsed_script`` (the caller parsed
+        it straight from the rendered query, with no regeneration in between).
     :raises SupersetErrorException: if the query has no executable
         statements, or if the mutator strips the query down to nothing
         executable (e.g. only comments/whitespace)
+    :raises SupersetDMLNotAllowedException: if regenerating the parsed script
+        into the text that will actually be executed introduces a mutating
+        statement that the up-front statement-type gate never saw, while the
+        database does not allow DML
+    :raises SupersetParseError: if a regenerated block cannot be re-parsed for
+        that check (fail closed)
     """
     if not parsed_script.statements:
         _raise_no_executable_statements()
+
+    # The caller's statement-type gate validated the pre-regeneration script,
+    # but the engine executes the regenerated blocks built below. Record how
+    # many statements were validated as mutating (an approved CTAS legitimately
+    # has one) so the re-check only rejects regeneration that *adds* a mutating
+    # statement.
+    if validated_mutation_count is None:
+        validated_mutation_count = parsed_script.mutation_count()
+
+    # Re-check the text Superset itself regenerates, before `SQL_QUERY_MUTATOR`
+    # is applied below: `format()` can turn a validated statement into text that
+    # re-parses into additional mutating statements (e.g. `SELECT ... INTO t`
+    # round-tripping into `CREATE TABLE t AS ...`, or a collapsed doubled quote
+    # re-opening a literal). Checking our own per-statement regeneration keeps
+    # this strict and gives the same result across the whole
+    # `run_multiple_statements_as_one` x `MUTATE_AFTER_SPLIT` matrix, and leaves
+    # statements the mutator legitimately adds (e.g. a prepended `SET ROLE`,
+    # #47339) untouched. Skipped when the database allows DML.
+    if not database.allow_dml:
+        _check_regenerated_blocks(
+            [
+                statement.format(comments=db_engine_spec.allows_sql_comments)
+                for statement in parsed_script.statements
+            ],
+            db_engine_spec.engine,
+            validated_mutation_count,
+        )
 
     blocks: list[str]
     if db_engine_spec.run_multiple_statements_as_one:
@@ -621,7 +691,10 @@ class SQLExecutor:
         )
 
         from superset.sql.execution.cancellation import report_query_recorded
-        from superset.sql.execution.utils import commit_query_unless_stopped
+        from superset.sql.execution.utils import (
+            commit_query_unless_stopped,
+            executed_sql_has_mutation,
+        )
 
         opts: QueryOptionsType = options or QueryOptionsType()
         start_time = time.time()
@@ -646,6 +719,9 @@ class SQLExecutor:
             has_mutation = transformed_script.has_mutation()
             final_sql = transformed_script.format()
 
+            # 3b. Re-check the regenerated text that is actually executed.
+            self._reject_added_mutations(transformed_script, final_sql)
+
             # DRY RUN: Return transformed SQL without execution
             if opts.dry_run:
                 return self._dry_run_result(
@@ -653,11 +729,11 @@ class SQLExecutor:
                 )
 
             # 4. Check cache
-            cached_result = self._try_get_cached_result(has_mutation, final_sql, opts)
-            if cached_result:
+            if cached := self._try_get_cached_result(has_mutation, final_sql, opts):
                 # A cached answer is still a query the user ran: record it.
+                cached_result, executed_sql = cached
                 return self._record_cached_result(
-                    cached_result, final_sql, opts, catalog, schema
+                    cached_result, executed_sql, final_sql, opts, catalog, schema
                 )
 
             # 5. Create Query model for audit
@@ -707,8 +783,12 @@ class SQLExecutor:
             # The outcome is committed: a later interruption must not rewrite it.
             query = None
 
-            # Store in cache (if SELECT and caching enabled)
-            if not has_mutation:
+            # Store in cache (if SELECT and caching enabled). The executed
+            # text decides too: a mutator may have turned the read into a write.
+            if not has_mutation and not executed_sql_has_mutation(
+                (statement.executed_sql for statement in result.statements),
+                self.database.db_engine_spec.engine,
+            ):
                 self._try_store_in_cache(result, final_sql, opts)
 
             return result
@@ -828,7 +908,15 @@ class SQLExecutor:
 
         # 3. Get mutation status and format SQL
         has_mutation = transformed_script.has_mutation()
+        # The worker re-parses the regenerated `final_sql`, so carry the count
+        # the gate validated (see `build_statement_blocks`).
+        validated_mutation_count = transformed_script.mutation_count()
         final_sql = transformed_script.format()
+
+        # Re-check the regenerated text that is actually executed, before the
+        # dry-run branch, so the async path rejects an added mutation exactly
+        # like `execute()` does (the worker also re-checks on real runs).
+        self._reject_added_mutations(transformed_script, final_sql)
 
         # DRY RUN: Return transformed SQL as completed async handle
         if opts.dry_run:
@@ -858,8 +946,8 @@ class SQLExecutor:
             return self._create_cached_handle(dry_run_result)
 
         # 4. Check cache
-        if cached_result := self._try_get_cached_result(has_mutation, final_sql, opts):
-            return self._create_cached_handle(cached_result)
+        if cached := self._try_get_cached_result(has_mutation, final_sql, opts):
+            return self._create_cached_handle(cached[0])
 
         # 5. Create Query model for audit
         query = self._create_query_record(
@@ -867,7 +955,7 @@ class SQLExecutor:
         )
 
         # 6. Submit to Celery
-        self._submit_query_to_celery(query, final_sql)
+        self._submit_query_to_celery(query, final_sql, validated_mutation_count)
 
         # 7. Create and return handle with bound methods
         return self._create_async_handle(query.id)
@@ -947,6 +1035,29 @@ class SQLExecutor:
             self._apply_limit_to_script(transformed_script, opts)
 
         return original_script, transformed_script, catalog, schema, table_schemas
+
+    def _reject_added_mutations(
+        self, transformed_script: SQLScript, final_sql: str
+    ) -> None:
+        """
+        Apply ``build_statement_blocks``' executed-text re-check to the sync
+        path, which runs the regenerated SQL without building blocks. No-op when
+        the database allows DML.
+
+        :param transformed_script: the gate-validated script, before regeneration
+        :param final_sql: the regenerated text that will be executed
+        :raises SupersetDMLNotAllowedException: if the regenerated text holds
+            more mutating statements than the gate validated
+        :raises SupersetParseError: if the regenerated text cannot be re-parsed
+            (fail closed, surfaced as the parse error it is)
+        """
+        if self.database.allow_dml:
+            return
+        _check_regenerated_blocks(
+            [final_sql],
+            self.database.db_engine_spec.engine,
+            transformed_script.mutation_count(),
+        )
 
     def _check_security(
         self,
@@ -1033,7 +1144,10 @@ class SQLExecutor:
         :param query: Query model for progress tracking
         :returns: List of StatementResult objects
         """
-        from superset_core.queries.types import StatementResult
+        from superset.sql.execution.utils import (
+            commit_target_transaction,
+            executed_sql_has_mutation,
+        )
 
         # Get original statement strings
         original_sqls = [stmt.format() for stmt in original_script.statements]
@@ -1050,13 +1164,11 @@ class SQLExecutor:
         # `MUTATE_AFTER_SPLIT=False` config, and ran as-one engines'
         # scripts as separate statements.
         db_engine_spec = self.database.db_engine_spec
-        _, blocks = build_statement_blocks(
+        execution_script, blocks = build_statement_blocks(
             transformed_script, db_engine_spec, self.database
         )
 
-        results_list = []
-
-        def execute() -> list[tuple[str, SupersetResultSet | None, float, int]]:
+        def execute() -> list[StatementResult]:
             with self.database.get_raw_connection(
                 catalog=catalog, schema=schema
             ) as conn:
@@ -1067,7 +1179,7 @@ class SQLExecutor:
                     self.database.db_engine_spec.cursor_context(cursor),
                     cancellable_cursor(self.database, cursor, catalog, schema),
                 ):
-                    return execute_sql_with_cursor(
+                    execution_results = execute_sql_with_cursor(
                         database=self.database,
                         cursor=cursor,
                         statements=blocks,
@@ -1079,15 +1191,57 @@ class SQLExecutor:
                         is_split=not db_engine_spec.run_multiple_statements_as_one,
                     )
 
+                # A Stop ends execution early, before every block has a result
+                if len(execution_results) < len(blocks):
+                    return []
+
+                # Build the response before committing: a conversion failure
+                # rolls back only uncommitted writes when the connection closes.
+                # Autocommit or implicit commits can leave changes in place,
+                # so retrying a FAILED run can duplicate those writes.
+                statement_results = self._build_statement_results(
+                    original_script, original_sqls, execution_results
+                )
+
+                # A non-autocommit DBAPI connection rolls back an open
+                # transaction when closed. Commit mutations,
+                # as the SQL Lab sync and async paths do, so the reported
+                # outcome matches the target database. The executed text is
+                # checked as well, since a per-statement `SQL_QUERY_MUTATOR`
+                # can turn a read into a write. A recorded Stop declines the
+                # commit and discards the results.
+                if (
+                    execution_script.has_mutation()
+                    or executed_sql_has_mutation(
+                        (exec_sql for exec_sql, *_rest in execution_results),
+                        db_engine_spec.engine,
+                    )
+                ) and not commit_target_transaction(query, conn.commit):
+                    return []
+                return statement_results
+
         from superset.utils.oauth2 import execute_with_oauth2_retry
 
-        execution_results = execute_with_oauth2_retry(
+        return execute_with_oauth2_retry(
             self.database, execute, can_retry=lambda: not query.progress
         )
 
-        # A Stop ends execution early, before every block has a result
-        if len(execution_results) < len(blocks):
-            return []
+    @staticmethod
+    def _build_statement_results(
+        original_script: SQLScript,
+        original_sqls: list[str],
+        execution_results: list[tuple[str, SupersetResultSet | None, float, int]],
+    ) -> list[StatementResult]:
+        """
+        Pair executed blocks with the user's statements and convert their rows.
+
+        :param original_script: SQLScript with original SQL
+        :param original_sqls: Formatted original statements
+        :param execution_results: (executed_sql, result_set, time_ms, rowcount)
+            for every executed block
+        :returns: List of StatementResult objects
+        """
+        from superset_core.queries.types import StatementResult
 
         # Pair executed blocks back to the user's statements. Counts match
         # in the common case; they diverge when the engine runs everything
@@ -1107,8 +1261,7 @@ class SQLExecutor:
                 for i, (exec_sql, *_rest) in enumerate(execution_results)
             ]
 
-        # Build StatementResult for each executed statement
-        # with both original and executed SQL
+        results_list = []
         for orig_sql, (exec_sql, result_set, exec_time, rowcount) in zip(
             paired_originals, execution_results, strict=True
         ):
@@ -1304,6 +1457,7 @@ class SQLExecutor:
     def _record_cached_result(
         self,
         cached_result: QueryResult,
+        executed_sql: str,
         sql: str,
         opts: QueryOptions,
         catalog: str | None,
@@ -1313,6 +1467,9 @@ class SQLExecutor:
         Record a run answered from the results cache in query history.
 
         :param cached_result: QueryResult read from the cache
+        :param executed_sql: Last block this run would have sent to the
+            database, mutated for the current user (see
+            ``_executed_sql_for_cache_hit``)
         :param sql: SQL the run would execute
         :param opts: Query options
         :param catalog: Catalog name
@@ -1326,24 +1483,7 @@ class SQLExecutor:
             query = self._create_query_record(
                 sql, opts, catalog, schema, status=QueryStatus.SUCCESS, commit=False
             )
-            # Mutate for this user: the cached statement carries the mutator
-            # output of whichever run populated the cache. Build the blocks
-            # through the shared builder (which applies the mutator per
-            # `MUTATE_AFTER_SPLIT`) and mutate the last block the same way
-            # execution would, so the recorded `executed_sql` matches what
-            # this run would have sent to the database.
-            db_engine_spec = self.database.db_engine_spec
-            script = SQLScript(sql, db_engine_spec.engine)
-            if script.statements:
-                _, blocks = build_statement_blocks(
-                    script, db_engine_spec, self.database
-                )
-                query.executed_sql = self.database.mutate_sql_based_on_config(
-                    blocks[-1],
-                    is_split=not db_engine_spec.run_multiple_statements_as_one,
-                )
-            else:
-                query.executed_sql = sql
+            query.executed_sql = executed_sql
             query.rows = sum(stmt.row_count for stmt in cached_result.statements)
             query.progress = 100
             query.end_time = now_as_float()
@@ -1400,7 +1540,7 @@ class SQLExecutor:
 
         from superset.jinja_context import get_template_processor
 
-        tp = get_template_processor(database=self.database)
+        tp = get_template_processor(self.database)
         tp.set_default_location(opts.catalog, opts.schema)
         try:
             return tp.process_template(sql, **opts.template_params)
@@ -1435,19 +1575,63 @@ class SQLExecutor:
         has_mutation: bool,
         sql: str,
         opts: QueryOptions,
-    ) -> QueryResult | None:
+    ) -> tuple[QueryResult, str] | None:
         """
         Try to get a cached result if conditions allow.
 
         :param has_mutation: Whether the query contains mutations (DML)
         :param sql: SQL query
         :param opts: Query options
-        :returns: Cached QueryResult or None
+        :returns: The cached QueryResult and the last block this run would
+            have executed (see ``_executed_sql_for_cache_hit``), or None
         """
         if has_mutation or (opts.cache and opts.cache.force_refresh):
             return None
 
-        return self._get_from_cache(sql, opts)
+        cached = self._get_from_cache(sql, opts)
+        if cached is None:
+            return None
+        # A cached answer would skip a write `SQL_QUERY_MUTATOR` adds to the
+        # executed text, so a run that writes is never served from the cache.
+        # Checked on a hit only: a miss executes, and its executed text
+        # decides whether the result is stored.
+        executed_sql = self._executed_sql_for_cache_hit(sql)
+        if executed_sql is None:
+            return None
+        return cached, executed_sql
+
+    def _executed_sql_for_cache_hit(self, sql: str) -> str | None:
+        """
+        The last block a run of ``sql`` would send, unless the run would write.
+
+        Builds the blocks through the shared builder and applies the
+        per-block mutator exactly as execution does, so both
+        ``MUTATE_AFTER_SPLIT`` settings are covered and the recorded
+        ``executed_sql`` matches what this user's run would have sent.
+        Anything that stops the blocks from being built counts as a write:
+        the run then executes and reports its own outcome.
+
+        :param sql: Transformed SQL the run would execute
+        :returns: The last executed block, ``sql`` itself when it has no
+            statements, or ``None`` if the executed text would mutate data
+        """
+        from superset.sql.execution.utils import executed_sql_has_mutation
+
+        db_engine_spec = self.database.db_engine_spec
+        try:
+            script = SQLScript(sql, db_engine_spec.engine)
+            if not script.statements:
+                return sql
+            _, blocks = build_statement_blocks(script, db_engine_spec, self.database)
+            is_split = not db_engine_spec.run_multiple_statements_as_one
+            executed = [
+                _mutate_statement(self.database, block, is_split) for block in blocks
+            ]
+        except Exception:  # pylint: disable=broad-except
+            return None
+        if executed_sql_has_mutation(executed, db_engine_spec.engine):
+            return None
+        return executed[-1]
 
     def _check_disallowed_functions(self, script: SQLScript) -> set[str] | None:
         """
@@ -1785,12 +1969,14 @@ class SQLExecutor:
         self,
         query: Any,
         rendered_sql: str,
+        validated_mutation_count: int | None = None,
     ) -> None:
         """
         Submit query to Celery for async execution.
 
         :param query: Query model instance
         :param rendered_sql: Rendered SQL to execute
+        :param validated_mutation_count: see ``build_statement_blocks``
         :raises: Re-raises any exception after marking query as failed
         """
         from superset.sql.execution.celery_task import execute_sql_task
@@ -1803,6 +1989,7 @@ class SQLExecutor:
                 rendered_sql,
                 username=get_username(),
                 start_time=now_as_float(),
+                validated_mutation_count=validated_mutation_count,
             )
             task.forget()  # Don't track task result in Celery backend
         except Exception as ex:

@@ -37,9 +37,10 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from collections.abc import Iterable
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
-from typing import Any, Iterable
+from typing import Any
 
 from babel.numbers import format_currency, get_currency_symbol
 from flask import current_app
@@ -125,6 +126,9 @@ SI_PREFIXES: dict[int, str] = {
     7: "Z",
     8: "Y",
 }
+
+# Types d3-format knows, from ``d3-format/src/formatTypes.js``
+D3_FORMAT_TYPES: frozenset[str] = frozenset("%bcdefgoprsXx")
 
 # d3-format specifier grammar:
 # [[fill]align][sign][symbol][0][width][,][.precision][~][type]
@@ -295,11 +299,14 @@ def format_d3(d3_format: str, value: float) -> str:
     comma = "," if match.group(7) else ""
     precision = int(match.group(8)) if match.group(8) is not None else None
     trim = bool(match.group(9))
-    type_ = (match.group(10) or "").lower()
+    type_ = match.group(10) or ""
 
     if type_ == "n":
         comma = ","
         type_ = "g"
+    elif type_ not in D3_FORMAT_TYPES:
+        # d3 formats an unknown type, uppercase letters included, as no type
+        type_ = ""
 
     formatted = format_d3_magnitude(
         type_, abs(value), precision, trim, comma, d3_format
@@ -442,7 +449,8 @@ def format_smart_number(value: float, signed: bool = False) -> str:
     Format ``value`` the way the frontend ``SMART_NUMBER`` formatter does.
 
     The notation is chosen by magnitude: SI prefixes (with ``G`` shown as ``B``)
-    for ``abs(value) >= 1000``, two decimals down to ``1``, four decimals down to
+    for values that round to ``1000`` at two decimal places (starting at
+    ``abs(value) >= 999.995``), two decimals down to ``1``, four decimals down to
     ``0.001`` (and for values that would round to ``1000µ``), a micro (``µ``)
     suffix down to ``1e-6``, and SI prefixes again
     below that. When ``signed`` is set, positive values are prefixed with ``+``.
@@ -454,7 +462,7 @@ def format_smart_number(value: float, signed: bool = False) -> str:
         body = "0"
     else:
         absolute = abs(value)
-        if absolute >= 1000:
+        if absolute >= 999.995:
             body = format_si(value, 3, trim=True, billions=True)
         elif absolute >= 1:
             body = trim_trailing_zeros(format(quantize_half_up(value, 2), ".2f"))

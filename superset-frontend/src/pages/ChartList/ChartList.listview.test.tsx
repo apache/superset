@@ -82,6 +82,9 @@ afterEach(() => {
   fetchMock.clearHistory().removeRoutes();
   fetchMock.removeRoutes();
   mockIsFeatureEnabled.mockReset();
+  // BrowserRouter keeps the URL between tests; a view toggle writes viewMode
+  // to it, so start each test from a bare URL.
+  window.history.replaceState(null, '', '/');
 });
 
 test('renders table in list view', async () => {
@@ -222,7 +225,6 @@ test('renders all required column headers', async () => {
   // Add one extra column header for favorite stars
   expect(columnHeaders).toHaveLength(expectedHeaders.length + 1);
 
-  // Verify all expected headers are present
   expectedHeaders.forEach(headerText => {
     expect(within(table).getByTitle(headerText)).toBeInTheDocument();
   });
@@ -450,14 +452,12 @@ test('displays chart data correctly in table rows', async () => {
   expect(favoriteButton).toBeInTheDocument();
   expect(favoriteButton.tagName).toBe('BUTTON');
 
-  // Check chart name link within the specific row
   const chartLink = within(chartRow).getByTestId(
     `${testChart.slice_name}-list-chart-title`,
   );
   expect(chartLink).toBeInTheDocument();
   expect(chartLink).toHaveAttribute('href', testChart.url);
 
-  // Check viz type within the specific row
   expect(within(chartRow).getByText(testChart.viz_type)).toBeInTheDocument();
 
   // Check dataset name and link within the specific row
@@ -508,7 +508,6 @@ test('calls export API when export button is clicked', async () => {
     expect(screen.getByText(mockCharts[1].slice_name)).toBeInTheDocument();
   });
 
-  // Click first export button
   const table = screen.getByTestId('listview-table');
   const exportButtons = within(table).getAllByTestId('download');
   await userEvent.click(exportButtons[0]);
@@ -539,7 +538,6 @@ test('opens edit properties modal on edit button click', async () => {
   const editButtons = within(table).getAllByTestId('edit-alt');
   await userEvent.click(editButtons[0]);
 
-  // Verify edit modal opens
   await waitFor(() => {
     const editModal = screen.getByRole('dialog');
     expect(editModal).toBeInTheDocument();
@@ -920,14 +918,12 @@ test('supports bulk export of selected charts', async () => {
     );
   });
 
-  // Click bulk export button
   const bulkActions = screen.getAllByTestId('bulk-select-action');
   const exportButton = bulkActions.find(btn => btn.textContent === 'Export');
   expect(exportButton).toBeInTheDocument();
 
   await userEvent.click(exportButton!);
 
-  // Verify export function was called with all chart IDs
   await waitFor(() => {
     expect(mockHandleResourceExport).toHaveBeenCalledWith(
       'chart',
@@ -967,7 +963,6 @@ test('supports bulk delete of selected charts', async () => {
     );
   });
 
-  // Click bulk delete button
   const bulkActions = screen.getAllByTestId('bulk-select-action');
   const deleteButton = bulkActions.find(btn => btn.textContent === 'Delete');
   expect(deleteButton).toBeInTheDocument();

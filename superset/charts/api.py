@@ -16,10 +16,11 @@
 # under the License.
 # pylint: disable=too-many-lines
 import logging
+from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, cast, ClassVar, Optional
+from typing import Any, cast, ClassVar, Optional
 from zipfile import is_zipfile, ZipFile
 
 from flask import current_app, redirect, request, Response, url_for
@@ -86,9 +87,11 @@ from superset.commands.chart.exceptions import (
     ChartAccessDeniedError,
     ChartCreateFailedError,
     ChartDeleteFailedError,
+    ChartDeleteFailedReportsExistError,
     ChartForbiddenError,
     ChartInvalidError,
     ChartNotFoundError,
+    ChartQueryContextBasisChangedError,
     ChartRestoreFailedError,
     ChartUpdateFailedError,
     DashboardsForbiddenError,
@@ -360,7 +363,14 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "tags.type",
         "uuid",
     ]
-    list_select_columns = list_columns + ["changed_by_fk", "changed_on"]
+    list_select_columns = list_columns + [
+        "changed_by_fk",
+        "changed_on",
+        "created_on",
+        "table.schema",
+        "table.database_id",
+        "table.catalog",
+    ]
     order_columns = [
         "changed_by.first_name",
         "changed_on_delta_humanized",
@@ -1042,6 +1052,13 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             response = self.response(403, message=str(ex))
         except ChartInvalidError as ex:
             response = self.response_422(message=ex.normalized_messages())
+        except ChartQueryContextBasisChangedError as ex:
+            # Expected when sessions race to save a chart's query context, so it
+            # isn't logged as an error. ``reason`` tells the client which 422 it is.
+            logger.info("Refused a query context built from an older chart %s", pk)
+            response = self.response(
+                422, message=str(ex), reason="query_context_basis_changed"
+            )
         except ChartUpdateFailedError as ex:
             logger.error(
                 "Error updating model %s: %s",
@@ -1107,6 +1124,11 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             return self.response_404()
         except ChartForbiddenError:
             return self.response_403()
+        except ChartDeleteFailedReportsExistError as ex:
+            # Expected when a user tries to delete a chart that's still attached
+            # to an alert/report, so it isn't logged as an error.
+            logger.info("Refused to delete chart %s: alerts or reports exist", pk)
+            return self.response_422(message=str(ex))
         except ChartDeleteFailedError as ex:
             logger.error(
                 "Error deleting model %s: %s",
@@ -1344,6 +1366,18 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         image_url = get_url_path(
             "ChartRestApi.screenshot", pk=chart.id, digest=cache_key
         )
+
+        # The screenshot endpoint only serves an entry whose stored digest
+        # matches the chart's current digest, and entries written before the
+        # digest was recorded have none. Re-render such a finished entry instead
+        # of returning an image_url that cannot be served. In-progress entries
+        # are not forced, so polling does not restart a render that is already
+        # running; the worker stamps the current digest when it renders.
+        if (
+            not cache_payload.is_in_progress()
+            and cache_payload.get_digest() != screenshot_obj.digest
+        ):
+            force = True
 
         def build_response(status_code: int) -> WerkzeugResponse:
             return self.response(

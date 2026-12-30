@@ -196,13 +196,15 @@ def resolve_grid(
     return rects, stored
 
 
-def compact(rects: list[Rect]) -> list[Rect]:
+def compact(rects: list[Rect], keep_gaps: bool = False) -> list[Rect]:
     """
     ``rects`` with each moved up as far as it goes, settled by (row, col):
     react-grid-layout's vertical compaction.
 
     Everything settled before a rectangle and sharing a column with it ends
-    above it, so it lands right under the lowest of those.
+    above it, so it lands right under the lowest of those. With ``keep_gaps``
+    nothing moves up: a rectangle only moves down, out from under one that
+    grew into it.
     """
     settled: list[Rect] = []
     out = list(rects)
@@ -212,6 +214,8 @@ def compact(rects: list[Rect]) -> list[Rect]:
             (o.bottom for o in settled if o.col < rect.right and rect.col < o.right),
             default=1,
         )
+        if keep_gaps:
+            row = max(row, rect.row)
         out[index] = Rect(rect.col, row, rect.col_span, rect.row_span)
         settled.append(out[index])
     return out
@@ -229,19 +233,55 @@ def compact_grid(
     """
     rects, stored = resolve_grid(layouts, columns)
     compacted = compact(rects)
+    return compacted, _pinned(stored, rects, compacted, columns)
+
+
+def grown_grid(
+    layouts: list[dict[str, Any]], columns: int, row_spans: dict[int, int]
+) -> tuple[list[Rect], list[dict[str, Any]]]:
+    """
+    ``resolve_grid``, then the children at the indexes in ``row_spans`` grown
+    to those row spans in place.
+
+    What a grown child now overlaps is pushed straight down, as a tidy pushes
+    it, rather than slid aside as a drop is; no gap closes. The layouts to
+    store pin the children that moved, as ``compact_grid``'s do.
+    """
+    rects, stored = resolve_grid(layouts, columns)
+    taller = [
+        Rect(rect.col, rect.row, rect.col_span, row_spans.get(index, rect.row_span))
+        for index, rect in enumerate(rects)
+    ]
+    pushed = compact(taller, keep_gaps=True)
+    stored = [
+        {**layout, "rowSpan": row_spans[index]} if index in row_spans else layout
+        for index, layout in enumerate(stored)
+    ]
+    return pushed, _pinned(stored, taller, pushed, columns)
+
+
+def _pinned(
+    stored: list[dict[str, Any]],
+    before: list[Rect],
+    after: list[Rect],
+    columns: int,
+) -> list[dict[str, Any]]:
+    """
+    ``stored`` with the children that moved from ``before`` to ``after``
+    pinned where they settled. Should the grid then resolve elsewhere -- an
+    auto-placed child reflowing into a gap above it -- every child is pinned.
+    """
 
     def pin(layout: dict[str, Any], rect: Rect) -> dict[str, Any]:
         return {**layout, "col": rect.col, "row": rect.row}
 
     pinned = [
-        pin(layout, after) if before != after else layout
-        for layout, before, after in zip(stored, rects, compacted, strict=True)
+        pin(layout, moved) if was != moved else layout
+        for layout, was, moved in zip(stored, before, after, strict=True)
     ]
-    if resolve_grid(pinned, columns)[0] != compacted:
-        pinned = [
-            pin(layout, rect) for layout, rect in zip(stored, compacted, strict=True)
-        ]
-    return compacted, pinned
+    if resolve_grid(pinned, columns)[0] != after:
+        pinned = [pin(layout, rect) for layout, rect in zip(stored, after, strict=True)]
+    return pinned
 
 
 def equalized(rects: list[Rect], limits: list[SpanLimits]) -> list[int]:

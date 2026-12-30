@@ -451,6 +451,7 @@ def test_grain_edit_executes_built_time_comparisons(
 ) -> None:
     """Exercise post-factory bounds, SQL, offset joins and percentage output."""
     import sqlite3
+    from datetime import timedelta
     from types import SimpleNamespace
 
     import pandas as pd
@@ -460,6 +461,7 @@ def test_grain_edit_executes_built_time_comparisons(
     from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
     from superset.mcp_service.chart.schemas import XYChartConfig
     from superset.models.core import Database
+    from superset.models.helpers import QueryResult
     from superset.superset_typing import QueryObjectDict
 
     original = mixed_yoy_percentage_form_data()
@@ -539,13 +541,13 @@ def test_grain_edit_executes_built_time_comparisons(
             ],
         )
 
-        def execute(request: QueryObjectDict) -> SimpleNamespace:
+        def execute(request: QueryObjectDict) -> QueryResult:
             """Execute the actual generated SQL, not a compile-result stub."""
             sql = dataset.get_query_str(request)
-            return SimpleNamespace(
+            return QueryResult(
                 df=pd.read_sql_query(sql, connection),
                 query=sql,
-                sql_shifted_temporal_labels=set(),
+                duration=timedelta(),
             )
 
         for query in context.queries:

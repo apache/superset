@@ -419,7 +419,7 @@ test('Export Data to Excel reports progress while the export is running', async 
     expect(screen.getByText('Preparing export…')).toBeInTheDocument();
     expect(mockAddInfoToast).toHaveBeenCalledWith(
       'Preparing dashboard Excel export…',
-      { duration: -1 },
+      { duration: -1, loading: true },
     );
   });
   expect(screen.queryByText('Export Data to Excel')).not.toBeInTheDocument();
@@ -775,6 +775,8 @@ test('Export as Example calls SupersetClient.get with correct endpoint', async (
       endpoint: '/api/v1/dashboard/123/export_as_example/',
       headers: { Accept: 'application/zip' },
       parseMethod: 'raw',
+      // Each retry would rerun the dataset queries for the Parquet files.
+      fetchRetryOptions: { retries: 0 },
     });
     expect(mockAddSuccessToast).toHaveBeenCalledWith(
       'Dashboard exported as example successfully',

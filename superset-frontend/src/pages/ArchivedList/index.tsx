@@ -172,6 +172,53 @@ function ArchivedRowActions({
   );
 }
 
+// Defined at module scope so the cell keeps a stable component type across
+// renders; a nested definition would remount the cell on every render
+// (see #45312).
+function ArchivedNameCell({
+  item,
+  name,
+  canWrite,
+  type,
+}: {
+  item: ArchivedItem;
+  name: string;
+  canWrite: boolean;
+  type: ArchivedType;
+}) {
+  // Archived objects are not viewable in place. Verified against a
+  // running instance: an archived dashboard's page 404s, and an
+  // archived chart's explore page answers 200 with no chart and no
+  // error — the reader is shown what looks like an empty new chart
+  // rather than told anything. Neither is a preview, and the silent
+  // one is the worse of the two, so no row links out until the object
+  // is recovered. Both audiences get told why: editors are prompted
+  // to recover; readers, who cannot recover, learn the precondition.
+  return (
+    <>
+      <Tooltip
+        title={
+          canWrite
+            ? t('Recover this item to open it')
+            : t('Archived items must be recovered before they can be opened.')
+        }
+      >
+        <span>{name}</span>
+      </Tooltip>
+      {/* The live list's own location, so an extension marking up
+          asset rows need not register twice. `archived` is the only
+          way the component can tell the two lists apart. Semantic
+          views have no list-view location yet, so they get no slot. */}
+      {type !== 'semantic_view' && (
+        <ViewListExtension
+          viewId={ViewLocations.listView[type].nameCell}
+          viewProps={{ assetId: item.id, archived: true }}
+        />
+      )}
+    </>
+  );
+}
+
 /**
  * The per-type table body. Mounted with `key={type}` by the parent so the
  * `useListViewResource` state and derived columns reset cleanly on a type
@@ -438,45 +485,43 @@ function ArchivedListBody({
     refreshData,
   ]);
 
+  const renderNameCell = useCallback(
+    ({ row: { original } }: ArchivedCell) => (
+      <ArchivedNameCell
+        item={original}
+        name={String(original[config.nameField] ?? '')}
+        canWrite={canWrite}
+        type={type}
+      />
+    ),
+    [config.nameField, canWrite, type],
+  );
+
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: ArchivedCell) => (
+      <ArchivedRowActions
+        item={original}
+        name={String(original[config.nameField] ?? '')}
+        onRestore={handleRestore}
+        onPurge={type === 'dataset' ? loadDatasetPurgeImpact : handlePurge}
+        previewBeforePurge={type === 'dataset'}
+        busy={inFlight.includes(original.uuid)}
+      />
+    ),
+    [
+      config.nameField,
+      type,
+      handleRestore,
+      handlePurge,
+      loadDatasetPurgeImpact,
+      inFlight,
+    ],
+  );
+
   const columns = useMemo<ListViewProps['columns']>(
     () => [
       {
-        Cell: ({ row: { original } }: ArchivedCell) => {
-          const name = String(original[config.nameField] ?? '');
-          // Archived objects are not viewable in place. Verified against a
-          // running instance: an archived dashboard's page 404s, and an
-          // archived chart's explore page answers 200 with no chart and no
-          // error — the reader is shown what looks like an empty new chart
-          // rather than told anything. Neither is a preview, and the silent
-          // one is the worse of the two, so no row links out until the object
-          // is recovered. Both audiences get told why: editors are prompted
-          // to recover; readers, who cannot recover, learn the precondition.
-          return (
-            <>
-              <Tooltip
-                title={
-                  canWrite
-                    ? t('Recover this item to open it')
-                    : t(
-                        'Archived items must be recovered before they can be opened.',
-                      )
-                }
-              >
-                <span>{name}</span>
-              </Tooltip>
-              {/* The live list's own location, so an extension marking up
-                  asset rows need not register twice. `archived` is the only
-                  way the component can tell the two lists apart. Semantic
-                  views have no list-view location yet, so they get no slot. */}
-              {type !== 'semantic_view' && (
-                <ViewListExtension
-                  viewId={ViewLocations.listView[type].nameCell}
-                  viewProps={{ assetId: original.id, archived: true }}
-                />
-              )}
-            </>
-          );
-        },
+        Cell: renderNameCell,
         accessor: config.nameField,
         Header: t('Name'),
         id: config.nameField,
@@ -521,16 +566,7 @@ function ArchivedListBody({
         disableSortBy: true,
       },
       {
-        Cell: ({ row: { original } }: ArchivedCell) => (
-          <ArchivedRowActions
-            item={original}
-            name={String(original[config.nameField] ?? '')}
-            onRestore={handleRestore}
-            onPurge={type === 'dataset' ? loadDatasetPurgeImpact : handlePurge}
-            previewBeforePurge={type === 'dataset'}
-            busy={inFlight.includes(original.uuid)}
-          />
-        ),
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         hidden: !canWrite,
@@ -538,15 +574,7 @@ function ArchivedListBody({
         layout: 'actions',
       },
     ],
-    [
-      config.nameField,
-      canWrite,
-      type,
-      handleRestore,
-      handlePurge,
-      loadDatasetPurgeImpact,
-      inFlight,
-    ],
+    [config.nameField, canWrite, type, renderNameCell, renderActionsCell],
   );
 
   // Default to most-recently-archived first. `deleted_at` is orderable on all

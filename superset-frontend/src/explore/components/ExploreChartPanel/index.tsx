@@ -42,13 +42,14 @@ import {
 import { logging } from '@apache-superset/core/utils';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
-import useEffectEvent from 'src/hooks/useEffectEvent';
+import useEventCallback from 'src/hooks/useEventCallback';
 import { ExploreStandaloneMode } from 'src/explore/constants';
+import { Loading } from '@superset-ui/core/components';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import ChartContainer from 'src/components/Chart/ChartContainer';
 import { updateExploreChartState } from 'src/explore/actions/exploreActions';
 import {
-  convertChartStateToOwnState,
+  createOwnStateWithChartState,
   hasChartStateConverter,
 } from 'src/dashboard/util/chartStateConverter';
 import {
@@ -65,6 +66,7 @@ import LastQueriedLabel from 'src/components/LastQueriedLabel';
 import { DataTablesPane } from '../DataTablesPane';
 import { ChartPills } from '../ChartPills';
 import { ExploreAlert } from '../ExploreAlert';
+import useTimeRangeAlert, { TIME_RANGE_REASON_ID } from './useTimeRangeAlert';
 import { LegacyAggregationAlert } from '../LegacyAggregationAlert';
 import useResizeDetectorByObserver from './useResizeDetectorByObserver';
 import StandaloneDownloadControl from './StandaloneDownloadControl';
@@ -111,6 +113,19 @@ export interface ExploreChartPanelProps {
   triggerRender?: boolean;
   chartAlert?: string;
   exploreState?: JsonObject;
+  // The form data the chart request sends, when it differs from `form_data`.
+  queryFormData?: QueryFormData;
+  // With time range limits on: whether a chart request may run now.
+  isQueryAllowed?: () => boolean;
+  timeRangeBusy?: boolean;
+  timeRangeFailed?: boolean;
+  timeRangeRetrying?: boolean;
+  onTimeRangeRetry?: () => void;
+  // Offered with the reason when the server refused a range the check let through.
+  onTimeRangeReasonRetry?: () => void;
+  // The time range reason a blocked run gets, shown in the chart area.
+  timeRangeReason?: string;
+  samplesDashboardId?: number;
 }
 
 type PanelSizes = [number, number];
@@ -149,26 +164,6 @@ const Styles = styled.div<{ showSplite: boolean }>`
 
 const EMPTY_OBJECT: Record<string, never> = {};
 
-const createOwnStateWithChartState = (
-  baseOwnState: JsonObject,
-  chartState: { state?: JsonObject } | undefined,
-  vizTypeArg: string,
-): JsonObject => {
-  if (!hasChartStateConverter(vizTypeArg)) {
-    return baseOwnState;
-  }
-  const state = chartState?.state;
-  if (!state) {
-    return baseOwnState;
-  }
-  const convertedState = convertChartStateToOwnState(vizTypeArg, state);
-  return {
-    ...baseOwnState,
-    ...convertedState,
-    chartState: state,
-  };
-};
-
 const ExploreChartPanel = ({
   chart,
   slice,
@@ -187,7 +182,33 @@ const ExploreChartPanel = ({
   chartIsStale,
   chartAlert,
   can_download: canDownload,
+  queryFormData: requestFormData,
+  isQueryAllowed,
+  timeRangeBusy,
+  timeRangeFailed,
+  timeRangeRetrying,
+  onTimeRangeRetry,
+  onTimeRangeReasonRetry,
+  timeRangeReason,
+  samplesDashboardId,
 }: ExploreChartPanelProps) => {
+  const incomingFormData = requestFormData ?? formData;
+  // form_data is rebuilt on every store update. Keep the previous object while
+  // its contents are unchanged, so an unrelated update leaves the chart alone.
+  // Each incoming object is compared once.
+  const chartFormDataRef = useRef({
+    incoming: incomingFormData,
+    stable: incomingFormData,
+  });
+  if (chartFormDataRef.current.incoming !== incomingFormData) {
+    const { stable } = chartFormDataRef.current;
+    chartFormDataRef.current = {
+      incoming: incomingFormData,
+      stable: isEqual(stable, incomingFormData) ? stable : incomingFormData,
+    };
+  }
+  const chartFormData = chartFormDataRef.current.stable;
+
   const theme = useTheme();
   const dispatch = useDispatch();
   const showDownload = getUrlParam(URL_PARAMS.showDownload);
@@ -262,6 +283,12 @@ const ExploreChartPanel = ({
           body: JSON.stringify({
             query_context: JSON.stringify(queryContext),
             query_context_generation: true,
+            // The chart state this context was built from: the server refuses
+            // the save if the chart changed since (for example, a version
+            // restore), so a context built from older settings is not stored.
+            ...(slice.changed_on && {
+              query_context_basis_changed_on: slice.changed_on,
+            }),
           }),
         });
       }
@@ -270,11 +297,23 @@ const ExploreChartPanel = ({
   );
 
   useEffect(() => {
-    updateQueryContext().catch(error => {
-      // Best-effort backfill; the chart renders either way. A 403 is expected
-      // (no write access, or a managed chart), so it stays at debug.
+    updateQueryContext().catch(async error => {
+      // Best-effort backfill; the chart renders either way. A 403 (no write
+      // access, or a managed chart) and a chart that changed after this
+      // context was built are expected, so they stay at debug. Any other 422
+      // means the context itself was rejected.
       const message = 'Skipped background query context backfill';
-      if (error?.status === 403) {
+      const body =
+        error?.status === 422 && typeof error.clone === 'function'
+          ? await error
+              .clone()
+              .json()
+              .catch(() => undefined)
+          : undefined;
+      if (
+        error?.status === 403 ||
+        body?.reason === 'query_context_basis_changed'
+      ) {
         logging.debug(message, error);
       } else {
         logging.warn(message, error);
@@ -291,17 +330,28 @@ const ExploreChartPanel = ({
   }, []);
 
   const refreshCachedQuery = useCallback(() => {
+    if (isQueryAllowed && !isQueryAllowed()) {
+      return;
+    }
     actions.setForceQuery(true);
     actions.postChartFormData(
-      formData,
+      chartFormData,
       true,
       timeout ?? 0,
       chart.id,
       undefined,
       ownState,
     );
-    actions.updateQueryFormData(formData, chart.id);
-  }, [actions, chart.id, formData, ownState, timeout]);
+    actions.updateQueryFormData(chartFormData, chart.id);
+  }, [actions, chart.id, chartFormData, isQueryAllowed, ownState, timeout]);
+
+  const nothingRendered = ensureIsArray(chart.queriesResponse).length === 0;
+  const chartShown = !(timeRangeFailed && nothingRendered);
+  const withTimeRangeAlert = useTimeRangeAlert({
+    failed: timeRangeFailed,
+    retrying: timeRangeRetrying,
+    onRetry: onTimeRangeRetry,
+  });
 
   const onCollapseChange = useCallback((isOpen: boolean) => {
     let splitSizes: PanelSizes;
@@ -319,23 +369,11 @@ const ExploreChartPanel = ({
 
   // Both are rebuilt by the parent along with form_data. Stable wrappers keep
   // them from redrawing the chart, and always call the latest version.
-  const setChartControlValue = useEffectEvent((name: string, value: unknown) =>
-    actions.setControlValue(name, value, chart.id),
+  const setChartControlValue = useEventCallback(
+    (name: string, value: unknown) =>
+      actions.setControlValue(name, value, chart.id),
   );
-  const handleQuery = useEffectEvent(() => onQuery?.());
-
-  // form_data is rebuilt on every store update. Keep the previous object while
-  // its contents are unchanged, so an unrelated update leaves the chart alone.
-  // Each incoming object is compared once.
-  const chartFormDataRef = useRef({ incoming: formData, stable: formData });
-  if (chartFormDataRef.current.incoming !== formData) {
-    const { stable } = chartFormDataRef.current;
-    chartFormDataRef.current = {
-      incoming: formData,
-      stable: isEqual(stable, formData) ? stable : formData,
-    };
-  }
-  const chartFormData = chartFormDataRef.current.stable;
+  const handleQuery = useEventCallback(() => onQuery?.());
 
   // Everything the chart is drawn from. A control change re-renders this whole
   // page, and the chart is the expensive part: the plugin transforms its data
@@ -443,19 +481,26 @@ const ExploreChartPanel = ({
           };
         `}
         ref={chartPanelRef}
-        aria-busy={isChartUpdatePending}
+        aria-busy={timeRangeBusy || isChartUpdatePending}
         data-test="explore-chart-panel-body"
       >
-        {width && height && (
+        {timeRangeBusy &&
+          nothingRendered &&
+          chart.chartStatus !== 'loading' && <Loading />}
+        {chartShown && width && height && (
           <ChartContainer {...rest} width={Math.floor(width)} height={height} />
         )}
       </div>
     );
   }, [
+    chart.chartStatus,
     chartPanelRef,
+    chartShown,
     isChartUpdatePending,
+    nothingRendered,
     renderedChartProps,
     theme.motionDurationMid,
+    timeRangeBusy,
   ]);
 
   const panelBody = useMemo(
@@ -471,77 +516,92 @@ const ExploreChartPanel = ({
         {vizType === 'pivot_table_v2' && (
           <LegacyAggregationAlert sliceId={slice?.slice_id} />
         )}
-        {showAlertBanner && (
-          <ExploreAlert
-            title={
-              errorMessage
-                ? t('Required control values have been removed')
-                : t('Your chart is not up to date')
-            }
-            bodyText={
-              errorMessage ? (
-                getChartRequiredFieldsMissingMessage(false)
-              ) : (
-                <span>
-                  {t(
-                    'You updated the values in the control panel, but the chart was not updated automatically. Run the query by clicking on the "Update chart" button or',
-                  )}{' '}
-                  <button
-                    type="button"
-                    onClick={onQuery}
-                    css={css`
-                      appearance: none;
-                      border: none;
-                      background: none;
-                      padding: 0;
-                      font: inherit;
-                      color: inherit;
-                      cursor: pointer;
-                    `}
-                  >
-                    {t('click here')}
-                  </button>
-                  .
-                </span>
-              )
-            }
-            type="warning"
-            css={theme => css`
-              margin: 0 0 ${theme.sizeUnit * 4}px 0;
-            `}
-          />
+        {withTimeRangeAlert(
+          <>
+            {(timeRangeReason || showAlertBanner) && (
+              <ExploreAlert
+                title={
+                  timeRangeReason
+                    ? t('Time range not allowed')
+                    : errorMessage
+                      ? t('Required control values have been removed')
+                      : t('Your chart is not up to date')
+                }
+                bodyText={
+                  timeRangeReason ? (
+                    <span id={TIME_RANGE_REASON_ID}>{timeRangeReason}</span>
+                  ) : errorMessage ? (
+                    getChartRequiredFieldsMissingMessage(false)
+                  ) : (
+                    <span>
+                      {t(
+                        'You updated the values in the control panel, but the chart was not updated automatically. Run the query by clicking on the "Update chart" button or',
+                      )}{' '}
+                      <button
+                        type="button"
+                        onClick={onQuery}
+                        css={css`
+                          appearance: none;
+                          border: none;
+                          background: none;
+                          padding: 0;
+                          font: inherit;
+                          color: inherit;
+                          cursor: pointer;
+                        `}
+                      >
+                        {t('click here')}
+                      </button>
+                      .
+                    </span>
+                  )
+                }
+                primaryButtonText={
+                  timeRangeReason && onTimeRangeReasonRetry
+                    ? t('Retry')
+                    : undefined
+                }
+                primaryButtonAction={onTimeRangeReasonRetry}
+                primaryButtonLoading={timeRangeRetrying}
+                type="warning"
+                css={theme => css`
+                  margin: 0 0 ${theme.sizeUnit * 4}px 0;
+                `}
+              />
+            )}
+            <ChartHeaderExtension
+              chartId={chart.id}
+              queriesResponse={chart.queriesResponse}
+              sliceFormData={slice?.form_data ?? null}
+              queryFormData={formData}
+              lastRendered={chart.lastRendered}
+              latestQueryFormData={chart.latestQueryFormData}
+              chartUpdateEndTime={chart.chartUpdateEndTime ?? 0}
+              chartUpdateStartTime={chart.chartUpdateStartTime}
+              queryController={chart.queryController}
+              triggerQuery={chart.triggerQuery}
+            >
+              <ChartPills
+                chartUpdateStartTime={chart.chartUpdateStartTime}
+                chartUpdateEndTime={chart.chartUpdateEndTime ?? 0}
+                refreshCachedQuery={refreshCachedQuery}
+                rowLimit={formData?.row_limit ?? 0}
+                {...(chart.queriesResponse && {
+                  queriesResponse: chart.queriesResponse,
+                })}
+                {...(chart.chartStatus && { chartStatus: chart.chartStatus })}
+                hideRowCount={
+                  formData?.matrixify_enable === true &&
+                  ((formData?.matrixify_mode_rows !== undefined &&
+                    formData?.matrixify_mode_rows !== 'disabled') ||
+                    (formData?.matrixify_mode_columns !== undefined &&
+                      formData?.matrixify_mode_columns !== 'disabled'))
+                }
+                formData={formData}
+              />
+            </ChartHeaderExtension>
+          </>,
         )}
-        <ChartHeaderExtension
-          chartId={chart.id}
-          queriesResponse={chart.queriesResponse}
-          sliceFormData={slice?.form_data ?? null}
-          queryFormData={formData}
-          lastRendered={chart.lastRendered}
-          latestQueryFormData={chart.latestQueryFormData}
-          chartUpdateEndTime={chart.chartUpdateEndTime ?? 0}
-          chartUpdateStartTime={chart.chartUpdateStartTime}
-          queryController={chart.queryController}
-          triggerQuery={chart.triggerQuery}
-        >
-          <ChartPills
-            chartUpdateStartTime={chart.chartUpdateStartTime}
-            chartUpdateEndTime={chart.chartUpdateEndTime ?? 0}
-            refreshCachedQuery={refreshCachedQuery}
-            rowLimit={formData?.row_limit ?? 0}
-            {...(chart.queriesResponse && {
-              queriesResponse: chart.queriesResponse,
-            })}
-            {...(chart.chartStatus && { chartStatus: chart.chartStatus })}
-            hideRowCount={
-              formData?.matrixify_enable === true &&
-              ((formData?.matrixify_mode_rows !== undefined &&
-                formData?.matrixify_mode_rows !== 'disabled') ||
-                (formData?.matrixify_mode_columns !== undefined &&
-                  formData?.matrixify_mode_columns !== 'disabled'))
-            }
-            formData={formData}
-          />
-        </ChartHeaderExtension>
         {renderChart()}
         {!chart.chartStatus || chart.chartStatus !== 'loading' ? (
           <div
@@ -574,6 +634,10 @@ const ExploreChartPanel = ({
       formData?.matrixify_mode_columns,
       renderChart,
       theme.sizeUnit,
+      timeRangeReason,
+      timeRangeRetrying,
+      onTimeRangeReasonRetry,
+      withTimeRangeAlert,
     ],
   );
 
@@ -586,8 +650,9 @@ const ExploreChartPanel = ({
     // is false. No update should be done when only `triggerRender` changes,
     // as this can trigger a query downstream based on incomplete form data.
     // (`latestQueryFormData` is only updated when a a valid request has been
-    // triggered).
-    if (!triggerRender) {
+    // triggered). A query that was just started always counts: `triggerRender`
+    // is still true then if the last changed control only affects the display.
+    if (!triggerRender || chart.chartStatus === 'loading') {
       setQueryFormData(chart.latestQueryFormData);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -629,7 +694,7 @@ const ExploreChartPanel = ({
           />
         )}
 
-        {standaloneChartBody}
+        {withTimeRangeAlert(standaloneChartBody)}
       </div>
     );
   }
@@ -647,7 +712,7 @@ const ExploreChartPanel = ({
       >
         {panelBody}
         <DataTablesPane
-          ownState={ownState}
+          ownState={mergedOwnState}
           queryFormData={queryFormData}
           datasource={datasource}
           queryForce={Boolean(force)}
@@ -657,6 +722,7 @@ const ExploreChartPanel = ({
           setForceQuery={actions.setForceQuery}
           canDownload={canDownload}
           queriesResponse={chart.queriesResponse}
+          dashboardId={samplesDashboardId}
         />
       </Split>
     </Styles>

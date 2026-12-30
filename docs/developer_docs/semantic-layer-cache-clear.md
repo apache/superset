@@ -51,11 +51,14 @@ Providers implement one factory, invoked before eager discovery:
 ```python
 @classmethod
 def from_configuration(
-    cls, configuration: dict[str, Any], *, cache_token: str,
-    context: SemanticExecutionContext, transport: ProviderTransport,
+    cls,
+    configuration: dict[str, Any],
+    *,
+    cache_token: str,
+    context: SemanticExecutionContext,
+    transport: ProviderTransport,
     credentials: SemanticCredentials | None = None,
-) -> SemanticLayer:
-    ...
+) -> SemanticLayer: ...
 ```
 
 The context and reserved credentials channel are described in the

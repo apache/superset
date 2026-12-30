@@ -15,12 +15,11 @@
 
 import copy
 import logging
-import lzma
-import zlib
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, IO, Iterator, Optional, Type, Union
-from zipfile import BadZipFile, ZipFile
+from typing import Any, IO, Optional, Union
+from zipfile import ZipFile
 
 import yaml
 from flask import current_app
@@ -34,12 +33,12 @@ from sqlalchemy.orm import Session
 from werkzeug.datastructures import FileStorage
 
 from superset import db
+from superset.commands.database.utils import connection_identity_changed
 from superset.commands.importers.exceptions import (
     IncorrectFormatError,
     IncorrectVersionError,
 )
 from superset.databases.ssh_tunnel.models import SSHTunnel
-from superset.databases.utils import make_url_safe
 from superset.exceptions import SupersetException
 from superset.extensions import feature_flag_manager
 from superset.models.core import Database
@@ -47,7 +46,7 @@ from superset.models.dashboard import dashboard_slices
 from superset.models.helpers import SKIP_VISIBILITY_FILTER_CLASSES
 from superset.tags.models import Tag, TaggedObject
 from superset.utils import json
-from superset.utils.core import check_is_safe_zip
+from superset.utils.core import check_is_safe_zip, ZIP_READ_ERRORS
 from superset.utils.decorators import transaction
 
 METADATA_FILE_NAME = "metadata.yaml"
@@ -292,34 +291,6 @@ def validate_metadata_type(
             exceptions.append(exc)
 
 
-def database_connection_identity_unchanged(
-    stored_uri: Optional[str], incoming_uri: Optional[str]
-) -> bool:
-    """
-    Whether an incoming database config still points at the same connection
-    (driver, host, port -- everything except the credential) as the stored one.
-
-    Stored secrets may only be re-attached to an import when this holds:
-    database UUIDs are not secrets (they appear in every exported bundle and
-    in API responses), so re-attaching secrets on a UUID match alone would
-    let a hostile bundle repoint an existing connection at an
-    attacker-controlled server that then receives the victim's real
-    credentials.
-    """
-    if not stored_uri or not incoming_uri:
-        return False
-    try:
-        stored = make_url_safe(stored_uri)._replace(password=None)
-        incoming = make_url_safe(incoming_uri)._replace(password=None)
-    except Exception:  # pylint: disable=broad-except
-        # An unparseable URI cannot be compared; never attach secrets to it.
-        return False
-    # Compare the full URL minus the credential, not just host/port: query
-    # arguments become driver connect args and can themselves redirect the
-    # connection (e.g. ``?host=`` for postgres drivers).
-    return stored == incoming
-
-
 # pylint: disable=too-many-locals,too-many-arguments
 # ruff: noqa: C901
 def load_configs(
@@ -372,11 +343,11 @@ def load_configs(
     }
     # load connection endpoints so stored secrets are only re-attached to a
     # config that still points at the same endpoint (see
-    # database_connection_identity_unchanged)
-    db_sqlalchemy_uris: dict[str, str] = {
-        str(uuid): sqlalchemy_uri
-        for uuid, sqlalchemy_uri in db.session.query(
-            Database.uuid, Database.sqlalchemy_uri
+    # connection_identity_changed)
+    db_connections: dict[str, tuple[str | None, str | None]] = {
+        str(uuid): (sqlalchemy_uri, extra)
+        for uuid, sqlalchemy_uri, extra in db.session.query(
+            Database.uuid, Database.sqlalchemy_uri, Database.extra
         ).all()
     }
     db_ssh_tunnel_servers: dict[str, tuple[Any, Any]] = {
@@ -412,14 +383,40 @@ def load_configs(
                 # Stored secrets are only reusable when the incoming config
                 # still points at the same endpoint as the stored one; a UUID
                 # match alone must never rebind stored credentials to a new
-                # host (see database_connection_identity_unchanged).
+                # host. This is the comparison ``import_database`` makes, so
+                # the two cannot disagree about a file that keeps the URI and
+                # changes ``extra.engine_params``.
+                stored_connection = db_connections.get(str(config.get("uuid")))
                 db_secrets_reusable = (
                     prefix == "databases"
-                    and database_connection_identity_unchanged(
-                        db_sqlalchemy_uris.get(str(config.get("uuid"))),
+                    and stored_connection is not None
+                    and not connection_identity_changed(
+                        *stored_connection,
                         config.get("sqlalchemy_uri"),
+                        config.get("extra"),
                     )
                 )
+                # The tunnel credentials below are written into ``ssh_tunnel``
+                # and its endpoint is compared with the stored one, both before
+                # schema validation, so it has to be a mapping by then. A null
+                # tunnel is fine unless a credential for it was supplied. In
+                # files other than databases, a key with no credential supplied
+                # is left to the schema's unknown-field handling.
+                if "ssh_tunnel" in config and not isinstance(
+                    config["ssh_tunnel"], dict
+                ):
+                    tunnel_credential_supplied = any(
+                        file_name in supplied
+                        for supplied in (
+                            ssh_tunnel_passwords,
+                            ssh_tunnel_private_keys,
+                            ssh_tunnel_priv_key_passwords,
+                        )
+                    )
+                    if tunnel_credential_supplied or (
+                        prefix == "databases" and config["ssh_tunnel"] is not None
+                    ):
+                        raise ValidationError({"ssh_tunnel": ["Must be a mapping."]})
                 incoming_tunnel = config.get("ssh_tunnel") or {}
                 stored_tunnel_server = db_ssh_tunnel_servers.get(
                     str(config.get("uuid"))
@@ -503,8 +500,30 @@ def load_configs(
                         else value
                         for path, value in file_secrets.items()
                     }
+                    # YAML can parse the field into a list, mapping or number,
+                    # which json.loads rejects with a TypeError; report it as a
+                    # validation failure instead.
+                    if not isinstance(config["masked_encrypted_extra"], str):
+                        raise ValidationError(
+                            {"masked_encrypted_extra": ["Must be a JSON string."]}
+                        )
                     temp_dict = json.loads(config["masked_encrypted_extra"])
-                    temp_dict = json.set_masked_fields(temp_dict, normalized_secrets)
+                    try:
+                        temp_dict = json.set_masked_fields(
+                            temp_dict, normalized_secrets
+                        )
+                    except json.JSONPathFieldError as ex:
+                        # A key that doesn't parse as JSONPath, one with a
+                        # step other than a field name or a single list
+                        # position (``$.*``, ``$..foo``, ``$.a[0:2].b``), or
+                        # one that resolves to something other than an object
+                        # field (``$``, ``$.foo[0]``) can't be written to. The
+                        # helper's messages are fixed text that never holds a
+                        # key or a value, so they are passed through to say
+                        # what is wrong. No other error type is caught here.
+                        raise ValidationError(
+                            {"encrypted_extra_secrets": [str(ex)]}
+                        ) from ex
                     config["masked_encrypted_extra"] = json.dumps(temp_dict)
 
                 # Normalize example data URLs before schema validation
@@ -619,33 +638,17 @@ def open_import_bundle(upload: Union[IO[bytes], FileStorage]) -> Iterator[ZipFil
     Open an uploaded import bundle as a ZIP file.
 
     ``zipfile.is_zipfile`` only validates the end-of-central-directory record,
-    so a corrupt or truncated archive can pass it and still fail when opened
-    or when a member is read. Depending on the damage, ``zipfile`` raises:
-
-    - ``BadZipFile`` for a corrupt central directory, header, or CRC;
-    - ``zlib.error`` for a corrupt deflate stream;
-    - ``NotImplementedError`` for an unsupported compression method;
-    - ``RuntimeError`` for an encrypted member (password required);
-    - ``EOFError`` for a truncated member;
-    - ``OSError`` for a corrupt bzip2 stream;
-    - ``lzma.LZMAError`` for a corrupt LZMA stream.
-
-    Convert those errors into ``IncorrectFormatError`` so the API returns a 422
-    instead of a 500. Because some of these exception types are broad, the
-    body of the ``with`` block should be limited to reading the bundle.
+    so a damaged archive can pass it and still fail when opened or when a
+    member is read. Convert the errors ``zipfile`` raises then (listed in
+    ``ZIP_READ_ERRORS``, which includes ``ValueError``) into
+    ``IncorrectFormatError`` so the API returns a 422 instead of a 500. Because
+    some of these exception types are broad, the body of the ``with`` block
+    should be limited to reading the bundle.
     """
     try:
         with ZipFile(upload) as bundle:
             yield bundle
-    except (
-        BadZipFile,
-        zlib.error,
-        NotImplementedError,
-        RuntimeError,
-        EOFError,
-        OSError,
-        lzma.LZMAError,
-    ) as ex:
+    except ZIP_READ_ERRORS as ex:
         raise IncorrectFormatError("Invalid or corrupted ZIP file") from ex
 
 
@@ -869,10 +872,10 @@ def _prime_versioning_unit_of_work() -> None:
 
 
 def get_resource_mappings_batched(
-    model_class: Type[Any],
+    model_class: type[Any],
     batch_size: int = 1000,
     value_func: Callable[[Any], Any] = lambda x: x.id,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     offset = 0
     mapping = {}
     while True:

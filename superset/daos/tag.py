@@ -36,7 +36,7 @@ from superset.extensions import db
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.tags.models import (
-    get_tag,
+    get_or_create_tag,
     ObjectType,
     Tag,
     TaggedObject,
@@ -100,23 +100,19 @@ class TagDAO(BaseDAO[Tag]):
         """
         deletes a tagged object by the object_id, object_type, and tag_name
         """
-        tag = TagDAO.find_by_name(tag_name.strip())
+        tag = TagDAO.find_by_name(tag_name)
         if not tag:
-            raise NoResultFound(message=f"Tag with name {tag_name} does not exist.")
+            raise NoResultFound(f"Tag with name {tag_name} does not exist.")
 
-        tagged_object = db.session.query(TaggedObject).filter(
-            TaggedObject.tag_id == tag.id,
-            TaggedObject.object_type == object_type,
-            TaggedObject.object_id == object_id,
-        )
-        if not tagged_object:
+        tagged_object = TagDAO.find_tagged_object(object_type, object_id, tag.id)
+        if tagged_object is None:
             raise NoResultFound(
-                message=f'Tagged object with object_id: {object_id} \
-                    object_type: {object_type} \
-                    and tag name: "{tag_name}" could not be found'
+                f"Tagged object with object_id: {object_id} "
+                f"object_type: {object_type} "
+                f'and tag name: "{tag_name}" could not be found'
             )
 
-        db.session.delete(tagged_object.one())
+        db.session.delete(tagged_object)
 
     @staticmethod
     def delete_tags(tag_names: list[str]) -> None:
@@ -127,7 +123,7 @@ class TagDAO(BaseDAO[Tag]):
         for name in tag_names:
             tag_name = name.strip()
             if not TagDAO.find_by_name(tag_name):
-                raise NoResultFound(message=f"Tag with name {tag_name} does not exist.")
+                raise NoResultFound(f"Tag with name {tag_name} does not exist.")
             tags_to_delete.append(tag_name)
         tag_objects = db.session.query(Tag).filter(Tag.name.in_(tags_to_delete))
 
@@ -140,14 +136,18 @@ class TagDAO(BaseDAO[Tag]):
         returns a tag if one exists by that name, none otherwise.
         important!: Creates a tag by that name if the tag is not found.
         """
-        tag = (
-            db.session.query(Tag)
-            .filter(Tag.name == name, Tag.type == type_.name)
-            .first()
-        )
-        if not tag:
-            tag = get_tag(name, db.session, type_)
-        return tag
+        return TagDAO.get_or_create_by_name(name, type_)[0]
+
+    @staticmethod
+    def get_or_create_by_name(
+        name: str, type_: TagType = TagType.custom
+    ) -> tuple[Tag, bool]:
+        """
+        Returns the tag by that name, creating it if it is not found, and
+        whether this call created it. A tag that already existed, or that a
+        concurrent request created first, is not new.
+        """
+        return get_or_create_tag(name, db.session, type_)
 
     @staticmethod
     def find_by_name(name: str) -> Tag:
@@ -218,6 +218,7 @@ class TagDAO(BaseDAO[Tag]):
                         "tags": obj.tags,
                         "editors": obj.editors,
                         "viewers": obj.viewers,
+                        "published": obj.published,
                     }
                     for obj in dashboards
                 )
