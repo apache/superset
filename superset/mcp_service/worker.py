@@ -836,11 +836,15 @@ class QueryCancellation:
         republishing a stale handle for a statement that has already
         finished.
         """
+        from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
+        from superset.exceptions import QueryStoppedException
         from superset.tasks.query_cancel import capture_cancel_query_id
 
         self.cancel_id = None
         try:
             self.cancel_id = capture_cancel_query_id(self.database, self.cursor)
+        except (*TIME_LIMIT_EXCEPTIONS, QueryStoppedException):
+            raise
         except Exception:
             logger.warning(
                 "MCP call %s: cancel-id capture failed",
