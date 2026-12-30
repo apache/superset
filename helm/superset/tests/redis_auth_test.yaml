@@ -247,3 +247,11 @@ tests:
       - equal:
           path: spec.ingress[1].ports[1].port
           value: 6390
+  - it: renders an empty REDIS_PASSWORD so a previous one does not stay in the live Secret
+    template: secret-env.yaml
+    set:
+      redis.auth.enabled: false
+    asserts:
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: ""

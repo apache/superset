@@ -44,7 +44,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.metadata.annotations["checksum/redis"]
-          value: &authDisabled d062f0b501dcbf55e6fb348b27f30a03dbccafbbe38c78a4fe7d72ff75c163a5
+          value: &authDisabled 1d75ee113631480f6e78bda34c4e775655f6856a9350392fcf1daf3e607ed0ca
   - it: checksum changes when Redis auth is enabled
     set:
       redis.auth.password: pw-a

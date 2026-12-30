@@ -60,6 +60,9 @@ connections automatically. No action is needed for the default setup.
   your own Secret (key `redis-password`, or the one named by
   `redis.auth.existingSecretPasswordKey`) and set `cache.password` so Superset
   can authenticate.
+- The name `<release>-redis-auth` is reserved for the managed Secret. If you
+  already have your own Secret with that name, rename it and point
+  `redis.auth.existingSecret` at the new name before upgrading.
 - To rename the key in the managed Secret on an existing release, set
   `redis.auth.password` together with `redis.auth.existingSecretPasswordKey`.
   Without it the Redis subchart looks up the new key in the stored Secret and
@@ -76,6 +79,11 @@ connections automatically. No action is needed for the default setup.
   the bundled Redis, set `cache.password` and add the same password
   (URL-encoded) to both URLs before upgrading, e.g.
   `redis://:<password>@<release>-redis-headless:6379/1`.
+- `configOverrides` that build their own Redis URLs from `REDIS_HOST` and
+  `REDIS_PORT` (for example a `CeleryConfig` with
+  `broker_url = f"redis://{env('REDIS_HOST')}:{env('REDIS_PORT')}/0"`) need the
+  password as well. Use the chart's `CELERY_REDIS_URL` there, or add
+  `:{quote(env('REDIS_PASSWORD'), safe='')}@` before the host in the URL.
 - With `redis.sentinel.enabled: true`, the bundled sentinels require the same
   password. If `cache.sentinel` points at them, set `cache.password` and
   `cache.sentinel.password` to the same value.
@@ -95,6 +103,11 @@ connections automatically. No action is needed for the default setup.
 > `cache.password` on an existing release, restart Redis as well, e.g.
 > `kubectl rollout restart statefulset/<release>-redis-master`. The Superset
 > pods, including the WebSocket server, roll on their own.
+
+> **Rolling back to an earlier chart:** the earlier chart does not remove
+> `REDIS_PASSWORD` from the live `<fullname>-env` Secret, so Superset would keep
+> sending it to a Redis without a password. Delete that Secret right before
+> `helm rollback`, which creates it again.
 
 ### 2. Pods run as a non-root user by default (breaking for some bootstrap scripts)
 

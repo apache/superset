@@ -22,7 +22,13 @@ Skipped when the Redis subchart renders its own NetworkPolicy
 */}}
 {{- if and .Values.redis.enabled (.Values.networkPolicies).enabled (not (.Values.redis.networkPolicy).enabled) }}
 {{- $redisLabels := include "common.labels.matchLabels" .Subcharts.redis }}
-{{- $masterPort := ((.Values.redis.master).containerPorts).redis | default 6379 }}
+{{- $ports := list (((.Values.redis.master).containerPorts).redis | default 6379 | int) }}
+{{- if eq (.Values.redis.architecture | default "") "replication" }}
+{{- $ports = append $ports (((.Values.redis.replica).containerPorts).redis | default 6379 | int) }}
+{{- end }}
+{{- if (.Values.redis.sentinel).enabled }}
+{{- $ports = append $ports (((.Values.redis.sentinel).containerPorts).sentinel | default 26379 | int) }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -48,15 +54,8 @@ spec:
               {{- include "superset.selectorLabels" . | nindent 14 }}
       ports:
         # NetworkPolicy matches the destination pod port, not the Service port.
+        {{- range uniq $ports }}
         - protocol: TCP
-          port: {{ $masterPort }}
-        {{- $replicaPort := ((.Values.redis.replica).containerPorts).redis | default 6379 }}
-        {{- if and (eq (.Values.redis.architecture | default "") "replication") (ne (int $replicaPort) (int $masterPort)) }}
-        - protocol: TCP
-          port: {{ $replicaPort }}
-        {{- end }}
-        {{- if (.Values.redis.sentinel).enabled }}
-        - protocol: TCP
-          port: {{ ((.Values.redis.sentinel).containerPorts).sentinel | default 26379 }}
+          port: {{ . }}
         {{- end }}
 {{- end }}
