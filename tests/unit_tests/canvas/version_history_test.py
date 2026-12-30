@@ -39,7 +39,7 @@ from superset.extensions import db
 from superset.models.canvas import Canvas, CanvasOp
 from superset.models.core import Database
 from superset.utils import json
-from tests.unit_tests.canvas.fixtures import FakeResolver, ops
+from tests.unit_tests.canvas.fixtures import FakeResolver, ops, unavailable
 
 pytestmark = pytest.mark.parametrize(
     "app",
@@ -261,6 +261,30 @@ def test_restore_leaves_out_widgets_that_are_gone_or_not_placeable(
 
     assert response.status_code == 200
     assert response.json["result"]["skippedPlacements"] == ["deleted", "hidden"]
+    assert list(json.loads(canvas.definition)["nodes"]) == ["kept"]
+
+
+def test_restore_leaves_out_widgets_whose_type_is_unavailable(
+    client: Any,
+    full_api_access: None,
+    canvas: Canvas,
+    widget_types: FakeResolver,
+) -> None:
+    save(
+        canvas,
+        {"op": "add", "id": "kept", "widgetId": "chart-1"},
+        {"op": "add", "id": "back", "widgetId": "chart-2"},
+    )
+    first = versions(client, canvas)[1]["version_uuid"]
+    save(canvas, {"op": "remove", "id": "back"})
+
+    # Coming back places the widget again, which an add refuses for this
+    # type; a placement the canvas still has keeps its place.
+    with unavailable("chart"):
+        response = client.post(f"{BASE}/{canvas.uuid}/versions/{first}/restore")
+
+    assert response.status_code == 200
+    assert response.json["result"]["skippedPlacements"] == ["back"]
     assert list(json.loads(canvas.definition)["nodes"]) == ["kept"]
 
 

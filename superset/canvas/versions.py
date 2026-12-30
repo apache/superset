@@ -22,7 +22,10 @@ from typing import Any
 from uuid import UUID
 
 from superset import is_feature_enabled, security_manager
-from superset.canvas.definition.registry import get_widget_resolver
+from superset.canvas.definition.registry import (
+    get_widget_resolver,
+    unavailable_widgets,
+)
 from superset.canvas.definition.schemas import RemoveOp
 from superset.commands.canvas.apply_ops import apply_or_raise
 from superset.commands.canvas.exceptions import (
@@ -41,8 +44,9 @@ def version_definition(canvas: Canvas, raw: str) -> tuple[dict[str, Any], list[s
     placements left out of it.
 
     A canvas grants read access to the widgets it places, but not to widgets
-    only an earlier version placed: those must still exist and be placeable by
-    the user, as if they were added again.
+    only an earlier version placed: those must still exist, be placeable by
+    the user and be of a type the request may use, as if they were added
+    again.
     """
     definition = CanvasDAO.parse(raw)
     placed = {
@@ -59,6 +63,7 @@ def version_definition(canvas: Canvas, raw: str) -> tuple[dict[str, Any], list[s
     existing = set(resolver.widget_types(set(wanted.values())))
     returning = set(wanted.values()) - placed
     allowed = resolver.placeable(returning) if returning else set()
+    allowed -= unavailable_widgets(resolver, allowed)
     skipped = sorted(
         node_id
         for node_id, widget_id in wanted.items()
