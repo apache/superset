@@ -43,8 +43,7 @@ def test_dissociate_dashboards_takes_key_share_lock(
     mocker.patch.object(Query, "all", autospec=True, side_effect=fake_all)
 
     command = DeleteThemeCommand([1])
-    command._models = [MagicMock(id=1)]
-    command._dissociate_dashboards()
+    command._dissociate_dashboards([MagicMock(id=1)])
 
     assert len(captured) == 1
     sql = str(captured[0].statement.compile(dialect=postgresql.dialect()))

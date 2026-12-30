@@ -608,7 +608,7 @@ function FiltersConfigModal({
     <BaseModalWrapper
       open={isOpen}
       maskClosable={false}
-      title={t('Add or edit display controls')}
+      title={t('Add or edit filters and controls')}
       expanded={expanded}
       destroyOnHidden
       onCancel={handleCancel}
