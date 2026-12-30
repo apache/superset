@@ -455,9 +455,7 @@ export function useExploreTimeRangeStatus({
     }
     retryFocus.current = false;
     if (!document.activeElement || document.activeElement === document.body) {
-      document
-        .querySelector<HTMLElement>('[data-test="run-query-button"]')
-        ?.focus();
+      document.querySelector<HTMLElement>('.run-query-button')?.focus();
     }
   });
 

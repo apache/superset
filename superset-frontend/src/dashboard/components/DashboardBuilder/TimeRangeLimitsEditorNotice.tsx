@@ -40,13 +40,11 @@ const FOCUSABLE =
  */
 export function noticeFocusTarget(): HTMLElement | null {
   return (
-    document.querySelector<HTMLElement>(
-      '[data-test="time-range-limits-alert"] button',
-    ) ??
+    document.querySelector<HTMLElement>('.time-range-limits-alert button') ??
     document
       .querySelector('.dashboard-content')
       ?.querySelector<HTMLElement>(FOCUSABLE) ??
-    document.querySelector<HTMLElement>('[data-test="edit-dashboard-button"]')
+    document.querySelector<HTMLElement>('.edit-dashboard-button')
   );
 }
 

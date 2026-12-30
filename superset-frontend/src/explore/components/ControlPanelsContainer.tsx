@@ -712,7 +712,7 @@ export const ControlPanelsContainer = (props: ControlPanelsContainerProps) => {
       return;
     }
     const control = sectionNode.querySelector(
-      `.Control[data-test="${focusControl}"]`,
+      `.Control[data-control-name="${focusControl}"]`,
     );
     const target =
       control &&

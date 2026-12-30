@@ -94,7 +94,11 @@ export default function FilterField({
           {label}
         </Label>
         {mark && mark !== 'removed' && (
-          <ChangeTag kind={mark} data-test="canvas-widget-mark" />
+          <ChangeTag
+            kind={mark}
+            className="canvas-widget-mark"
+            data-test="canvas-widget-mark"
+          />
         )}
       </LabelRow>
       {children}

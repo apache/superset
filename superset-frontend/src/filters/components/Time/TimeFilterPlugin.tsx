@@ -204,7 +204,7 @@ export default function TimeFilterPlugin(props: PluginFilterTimeProps) {
       return;
     }
     const trigger = event.currentTarget.querySelector<HTMLElement>(
-      '[data-test="time-range-trigger"] button',
+      '.time-range-trigger button',
     );
     if (trigger && trigger.getAttribute('aria-expanded') !== 'true') {
       trigger.focus();

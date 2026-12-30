@@ -17,25 +17,51 @@
  * under the License.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
+const FRONTEND_ROOT = path.resolve(__dirname, '../..');
+const SCRIPT = path.join(FRONTEND_ROOT, 'scripts/check-custom-rules.js');
+const TEMPLATE_SELECTOR =
+  'export const find = (id: string) => `[data-test="${id}"]`;\n';
+const QUERY_SELECTOR =
+  'export const find = () => document.querySelector(\'[data-test="x"]\');\n';
+
+const tempDirs: string[] = [];
+
 function runCustomRules(source: string) {
-  const directory = mkdtempSync(path.join(tmpdir(), 'custom-rules-'));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'custom-rules-'));
   try {
     const file = path.join(directory, 'Example.tsx');
-    writeFileSync(file, source);
-    const result = spawnSync(
-      process.execPath,
-      [path.resolve(__dirname, '../../scripts/check-custom-rules.js'), file],
-      { encoding: 'utf8' },
-    );
+    fs.writeFileSync(file, source);
+    const result = spawnSync(process.execPath, [SCRIPT, file], {
+      encoding: 'utf8',
+    });
     return { status: result.status, output: result.stdout + result.stderr };
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    fs.rmSync(directory, { recursive: true, force: true });
   }
 }
+
+function checkFile(parentDir: string, filename: string, source: string) {
+  const dir = fs.mkdtempSync(path.join(parentDir, 'custom-rules-'));
+  tempDirs.push(dir);
+  const file = path.join(dir, filename);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, source);
+  const { status, stderr } = spawnSync(process.execPath, [SCRIPT, file], {
+    cwd: FRONTEND_ROOT,
+    encoding: 'utf8',
+  });
+  return { status, stderr };
+}
+
+afterEach(() => {
+  tempDirs
+    .splice(0)
+    .forEach(dir => fs.rmSync(dir, { recursive: true, force: true }));
+});
 
 test.each([
   ['a direct argument', "t('%s Error', name || t('DB engine'));"],
@@ -71,4 +97,50 @@ test.each([
     status: 0,
     output: expect.stringContaining('0 errors, 0 warnings'),
   });
+});
+
+test.each([
+  ['a template literal', TEMPLATE_SELECTOR],
+  ['a DOM query', QUERY_SELECTOR],
+])('flags a data-test selector in %s of app code', (_, source) => {
+  const { status, stderr } = checkFile(os.tmpdir(), 'Widget.ts', source);
+
+  expect(stderr).toContain('data-test attribute selector detected');
+  expect(status).toBe(1);
+});
+
+test.each(['playwright', 'spec'])(
+  'allows data-test selectors in test-support code under %s/',
+  dir => {
+    const { status, stderr } = checkFile(
+      path.join(FRONTEND_ROOT, dir),
+      'HomePage.ts',
+      TEMPLATE_SELECTOR + QUERY_SELECTOR.replace('find', 'findOne'),
+    );
+
+    expect(stderr).toBe('');
+    expect(status).toBe(0);
+  },
+);
+
+test('allows data-test selectors in *.testHelpers files', () => {
+  const { status, stderr } = checkFile(
+    os.tmpdir(),
+    'Widget.testHelpers.tsx',
+    TEMPLATE_SELECTOR,
+  );
+
+  expect(stderr).toBe('');
+  expect(status).toBe(0);
+});
+
+test('only skips playwright/ and spec/ at the frontend root', () => {
+  const { status, stderr } = checkFile(
+    os.tmpdir(),
+    'playwright/HomePage.ts',
+    TEMPLATE_SELECTOR,
+  );
+
+  expect(stderr).toContain('data-test attribute selector detected');
+  expect(status).toBe(1);
 });

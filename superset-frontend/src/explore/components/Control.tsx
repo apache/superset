@@ -127,6 +127,7 @@ export default function Control(props: ControlProps) {
   return (
     <StyledControl
       className="Control"
+      data-control-name={name}
       data-test={name}
       style={hidden ? { display: 'none' } : undefined}
       onMouseEnter={() => setHovered(true)}

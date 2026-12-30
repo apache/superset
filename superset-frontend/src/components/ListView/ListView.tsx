@@ -80,7 +80,7 @@ const ListViewStyles = styled.div`
           row-gap: ${theme.sizeUnit * 2}px;
 
           /* Search input — fixed width/height matching pill height, label hidden */
-          [data-test='search-filter-container'] {
+          .search-filter-container {
             width: ${theme.sizeUnit * 44}px;
             flex-shrink: 0;
             height: ${theme.controlHeight}px;
@@ -101,7 +101,7 @@ const ListViewStyles = styled.div`
 
           /* Select filter pill wrappers — make them proper flex items so the
              inline-flex button inside doesn't introduce line-box quirks. */
-          [data-test='select-filter-container'] {
+          .select-filter-container {
             display: flex;
             align-items: center;
             align-self: center;

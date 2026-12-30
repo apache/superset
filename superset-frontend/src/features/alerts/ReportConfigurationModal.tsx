@@ -74,7 +74,7 @@ const StyledInstruction = styled.span`
 
 const StyledDomainField = styled.div`
   ${({ theme }) => css`
-    .control-label [data-test='info-tooltip-icon'] {
+    .control-label .info-tooltip-icon {
       margin-left: ${theme.sizeUnit}px;
     }
   `}

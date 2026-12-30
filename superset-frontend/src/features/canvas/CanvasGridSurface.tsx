@@ -1231,7 +1231,7 @@ export default function CanvasGridSurface({
   const snapshot = useCallback(() => contents.current, []);
   useEffect(() => {
     if (!gridNode) return undefined;
-    const node = gridNode.closest<HTMLElement>('[data-test="canvas-node"]');
+    const node = gridNode.closest<HTMLElement>('.canvas-node');
     // A tab has no grid item: its box is its pane, not the whole Tabs widget,
     // and a hidden pane measures as nothing so drops land in the visible one.
     const pane = gridNode.closest<HTMLElement>('[role="tabpanel"]');
@@ -2232,6 +2232,7 @@ export default function CanvasGridSurface({
             data-dragging={inHand ? 'true' : undefined}
             offset={inHand ? { x: gesture.dx, y: gesture.dy } : undefined}
             data-flip-id={childId}
+            className="canvas-node"
             data-test="canvas-node"
             data-node-id={childId}
           >
@@ -2270,7 +2271,11 @@ export default function CanvasGridSurface({
               </WidgetBody>
               {mark && mark !== 'removed' && !titlesOwnMark(childId) && (
                 <Mark depth={depth} shift={handleShift} rowTop={handlesTop}>
-                  <ChangeTag kind={mark} data-test="canvas-widget-mark" />
+                  <ChangeTag
+                    kind={mark}
+                    className="canvas-widget-mark"
+                    data-test="canvas-widget-mark"
+                  />
                 </Mark>
               )}
               {editable && placements[childId] && (

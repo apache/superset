@@ -127,7 +127,7 @@ const GridRoot = styled.div`
     }
 
     @media (prefers-reduced-motion: no-preference) {
-      [data-test='canvas-widget-mark'] {
+      .canvas-widget-mark {
         animation: canvas-fade-in ${theme.motionDurationMid} ease-out;
       }
     }

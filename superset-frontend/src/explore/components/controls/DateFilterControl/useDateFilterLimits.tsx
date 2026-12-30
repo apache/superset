@@ -45,7 +45,6 @@ import {
   COMMON_RANGE_OPTIONS,
   COMMON_RANGE_VALUES_SET,
   CURRENT_RANGE_OPTIONS,
-  DateFilterTestKey,
 } from './utils';
 
 export const PRESET_FRAMES: FrameType[] = ['Common', 'Calendar', 'Current'];
@@ -160,6 +159,8 @@ export function useDateFilterLimitsState({
   const [, setFocusRequest] = useState(0);
   const rangeTypeRef = useRef<RefSelectProps>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const applyButtonRef = useRef<HTMLElement>(null);
+  const cancelButtonRef = useRef<HTMLElement>(null);
 
   function checkDraft(timeRange: string) {
     const request = { timeRange };
@@ -234,6 +235,8 @@ export function useDateFilterLimitsState({
     focusOnCheckRef,
     rangeTypeRef,
     triggerRef,
+    applyButtonRef,
+    cancelButtonRef,
     checkDraft,
     checkOnOpen,
     focusAfterCheck,
@@ -377,6 +380,8 @@ export function useDateFilterLimitsView({
     focusOnCheckRef,
     rangeTypeRef,
     triggerRef,
+    applyButtonRef,
+    cancelButtonRef,
     levelsKey,
     recheckDraft,
   } = picker;
@@ -507,15 +512,8 @@ export function useDateFilterLimitsView({
       return;
     }
     if (limitsOn && event.key === 'Tab') {
-      const content = contentRef.current;
-      const first = content?.querySelector('input[role="combobox"]');
-      const last = content?.querySelector(
-        `[data-test="${
-          draftValid
-            ? DateFilterTestKey.ApplyButton
-            : DateFilterTestKey.CancelButton
-        }"]`,
-      );
+      const first = contentRef.current?.querySelector('input[role="combobox"]');
+      const last = (draftValid ? applyButtonRef : cancelButtonRef).current;
       if (event.target === (event.shiftKey ? first : last)) {
         event.preventDefault();
         onHide();

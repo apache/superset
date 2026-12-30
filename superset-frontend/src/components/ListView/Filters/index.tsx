@@ -212,7 +212,11 @@ function UIFilters(
         ? cachedLabel || staticLabel || undefined
         : t('Choose...');
       return (
-        <span key={key} data-test="select-filter-container">
+        <span
+          key={key}
+          className="select-filter-container"
+          data-test="select-filter-container"
+        >
           <CompactFilterTrigger
             label={Header}
             hasValue={hasSelectValue}

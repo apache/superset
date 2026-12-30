@@ -203,6 +203,7 @@ export default function WidgetTitleRow({
               // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
               role="img"
               aria-label={MARKS[mark].label()}
+              className="canvas-widget-mark"
               data-test="canvas-widget-mark"
               data-collapsed="true"
             >
@@ -211,7 +212,11 @@ export default function WidgetTitleRow({
           </Tooltip>
         ) : (
           <span ref={tag} style={{ display: 'inline-flex', flex: 'none' }}>
-            <ChangeTag kind={mark} data-test="canvas-widget-mark" />
+            <ChangeTag
+              kind={mark}
+              className="canvas-widget-mark"
+              data-test="canvas-widget-mark"
+            />
           </span>
         ))}
     </Row>

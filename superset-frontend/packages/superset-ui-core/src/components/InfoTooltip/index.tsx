@@ -84,7 +84,7 @@ export const InfoTooltip = ({
       variant="text"
       data-test="info-tooltip-icon"
       aria-label={t('Show info tooltip')}
-      className={className}
+      className={['info-tooltip-icon', className].filter(Boolean).join(' ')}
       css={[
         theme => css`
           vertical-align: text-bottom;

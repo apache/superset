@@ -333,7 +333,7 @@ const noMarginBottom = css`
 // StyledModal replaced with StandardModal from shared components
 // Additional styles for inline containers
 const AdditionalStyles = (theme: SupersetTheme) => css`
-  [data-test='info-tooltip-icon'] {
+  .info-tooltip-icon {
     margin-left: ${theme.sizeUnit}px;
   }
 
