@@ -1913,14 +1913,16 @@ class ChartDataQueryContextSchema(Schema):
 class AnnotationDataSchema(Schema):
     columns = fields.List(
         fields.String(),
-        metadata={"description": "columns available in the annotation result"},
-        required=True,
+        metadata={
+            "description": "Columns available in the annotation result. Only "
+            "present on a native (Superset) annotation layer."
+        },
     )
     records = fields.List(
         fields.Dict(
             keys=fields.String(),
         ),
-        metadata={"description": "records mapping the column name to it's value"},
+        metadata={"description": "Records mapping each column name to its value"},
         required=True,
     )
     rejected_filter_columns = fields.List(
@@ -1955,12 +1957,10 @@ class ChartDataTimingSchema(Schema):
 
 
 class ChartDataResponseResult(Schema):
-    annotation_data = fields.List(
-        fields.Dict(
-            keys=fields.String(metadata={"description": "Annotation layer name"}),
-            values=fields.String(),
-        ),
-        metadata={"description": "All requested annotation data"},
+    annotation_data = fields.Dict(
+        keys=fields.String(metadata={"description": "Annotation layer name"}),
+        values=fields.Nested(AnnotationDataSchema),
+        metadata={"description": "All requested annotation data, by layer name"},
         allow_none=True,
     )
     cache_key = fields.String(

@@ -468,6 +468,35 @@
         },
         "type": "object"
       },
+      "AnnotationData": {
+        "properties": {
+          "columns": {
+            "description": "Columns available in the annotation result. Only present on a native (Superset) annotation layer.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "records": {
+            "description": "Records mapping each column name to its value",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "rejected_filter_columns": {
+            "description": "Columns of filters the layer's source chart could not apply because its dataset lacks them. Only present on a chart-sourced layer whose `overrides` inherit the dashboard filters of the chart drawing it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "type": "object"
+      },
       "AnnotationLayer": {
         "properties": {
           "annotationType": {
@@ -2463,15 +2492,12 @@
       "ChartDataResponseResult": {
         "properties": {
           "annotation_data": {
-            "description": "All requested annotation data",
-            "items": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AnnotationData"
             },
+            "description": "All requested annotation data, by layer name",
             "nullable": true,
-            "type": "array"
+            "type": "object"
           },
           "applied_filters": {
             "description": "A list with applied filters",
