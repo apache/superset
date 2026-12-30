@@ -272,8 +272,8 @@ class DatasetInfo(BaseModel):
     timezone: str | None = Field(
         None,
         description=(
-            "IANA time zone of the dataset; null means the deployment default, "
-            "an empty string none"
+            "IANA time zone of the dataset; null means the timezone in extra, or "
+            "else the deployment default, an empty string none"
         ),
     )
     cache_timeout: int | None = Field(None, description="Cache timeout")

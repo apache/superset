@@ -2004,9 +2004,16 @@ These changes apply with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
 - Datasets have a `timezone` field, in the API and in exports. The `"timezone"`
   key in a dataset's extra settings still works while the field is empty. Either one
   applies to time ranges and labels, also with the flag off, as the key already did.
+- Servers on an earlier version do not read the `timezone` field, and saving or importing
+  a dataset moves its zone there from the extra settings. Until every web server and
+  worker is upgraded, do not edit or import datasets that have a time zone. To go back
+  to an earlier version, stop all servers and run the downgrade of the metadata database
+  before starting them. It moves each time zone back to the extra settings.
 - A dataset with a time zone exports a `timezone` key. Earlier versions of Superset
-  reject that file with `Unknown field`. Remove the key from the YAML file to import
-  it there. Exports of datasets without a time zone do not change.
+  reject that file with `Unknown field`. To import it there, move the value to `timezone`
+  under `extra` in the YAML file. A version without support for that setting ignores it,
+  and the dataset has no time zone there. Exports of datasets without a time zone do not
+  change.
 - An unusable timezone name, such as `America`, no longer breaks the charts of a
   dataset. It is ignored, like any other unknown name. The Hours offset of the dataset
   applies instead, to time buckets as well as filters, and results that were cached
@@ -2026,7 +2033,8 @@ With the feature flag on:
   `posix/` or `right/`, which work on some systems, are ignored, and so are `Factory`,
   `localtime` and `posixrules`.
   Older names, such as `US/Eastern`, are used as the current one, `America/New_York`.
-  They are also saved that way in the `timezone` field, with the flag off too.
+  They are also saved that way in the `timezone` field, with the flag off too. A name is
+  kept when the time zone data of the server gives the two names different clocks.
 - Samples and "Drill to detail" show the time columns of a dataset in its time zone.
   Metrics, such as `MAX(ts)`, and columns under a custom label keep the stored value.
 - Filters on a time column with a time grain, such as a drill or a cross-filter on a time

@@ -441,7 +441,7 @@ def _zone_of_listed_buckets(datasource: Any, query_obj: QueryObject) -> str | No
         if isinstance(column, dict):
             grain = column.get("timeGrain")
         else:
-            grain = grains.get(column)
+            grain = grains.get(str(column))
         listed = str(flt.get("op")).upper() in {
             FilterOperator.IN.value,
             FilterOperator.NOT_IN.value,

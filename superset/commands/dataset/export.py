@@ -52,7 +52,7 @@ def add_rls_filter_names(payload: dict[str, Any], model: SqlaTable) -> None:
         payload["rls_filters"] = rls_filters
 
 
-def _omit_unset_fields(payload: dict[str, Any]) -> None:
+def omit_unset_fields(payload: dict[str, Any]) -> None:
     """
     Leave the partition mapping fields and the time zone out while they hold
     their defaults.
@@ -146,7 +146,7 @@ class ExportDatasetsCommand(ExportModelsCommand):
                             "Unable to decode `extra` field: %s", attributes["extra"]
                         )
 
-        _omit_unset_fields(payload)
+        omit_unset_fields(payload)
 
         payload["version"] = EXPORT_VERSION
         payload["database_uuid"] = str(model.database.uuid)
