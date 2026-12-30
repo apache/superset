@@ -150,7 +150,7 @@ def test_slack_channels_client_error_logs_warning(
 ) -> None:
     # A permanent token/client-setup failure (e.g. a revoked bot token) is
     # expected, already-handled noise, so it must be logged at WARNING, not
-    # ERROR, to avoid polluting Sentry with an actionable-looking signal.
+    # ERROR, to avoid polluting error monitoring with an actionable-looking signal.
     mock_search.side_effect = SlackChannelListingClientError("Slack API error")
     params = rison.dumps({})
     rv = client.get(f"/api/v1/report/slack_channels/?q={params}")

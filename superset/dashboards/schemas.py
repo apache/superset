@@ -15,7 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 import re
-from typing import Any, Mapping, Union
+from collections.abc import Mapping
+from typing import Any, Union
 
 from marshmallow import (
     fields,
@@ -49,6 +50,7 @@ from superset.utils.i18n import is_asset_translation_enabled, translate_many
 from superset.utils.schema import (
     DiscardIsManagedExternallyMixin,
     validate_external_url,
+    validate_not_whitespace_only,
 )
 
 get_delete_ids_schema = {
@@ -923,7 +925,7 @@ class DashboardPostSchema(TimeRangeLimitsMixin, BaseDashboardSchema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
-        validate=Length(0, 500),
+        validate=[Length(0, 500), validate_not_whitespace_only],
     )
     slug = fields.String(
         metadata={"description": slug_description},
@@ -970,7 +972,7 @@ class DashboardCopySchema(TimeRangeLimitsMixin, Schema):
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
-        validate=Length(0, 500),
+        validate=[Length(0, 500), validate_not_whitespace_only],
     )
     css = fields.String(
         metadata={"description": css_description}, validate=validate_css
@@ -1093,6 +1095,8 @@ class TimeRangeAdjustmentsImportErrorSchema(Schema):
 class DashboardPutSchema(
     TimeRangeLimitsMixin, DiscardIsManagedExternallyMixin, BaseDashboardSchema
 ):
+    # Whitespace-only titles are not rejected here, for the same reason as css
+    # below: UpdateDashboardCommand checks the title only when it changes.
     dashboard_title = fields.String(
         metadata={"description": dashboard_title_description},
         allow_none=True,
@@ -1245,7 +1249,7 @@ class GetFavStarIdsSchema(Schema):
 
 
 class ImportV1DashboardSchema(Schema):
-    dashboard_title = fields.String(required=True)
+    dashboard_title = fields.String(required=True, allow_none=True)
     description = fields.String(allow_none=True)
     # Unlike DashboardPutSchema, this is validated unconditionally, even for
     # a value that matches what's already stored under the same uuid. A ZIP

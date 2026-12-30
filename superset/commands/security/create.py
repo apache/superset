@@ -39,56 +39,58 @@ logger = logging.getLogger(__name__)
 class CreateRLSRuleCommand(BaseCommand):
     def __init__(self, data: dict[str, Any]):
         self._properties = data.copy()
-        self._tables = self._properties.get("tables", [])
-        self._subjects = self._properties.get("subjects", [])
 
     @transaction()
     def run(self) -> Any:
-        self.validate()
+        properties = self._validated_properties()
         try:
-            new_model = RLSDAO.create(attributes=self._properties)
+            new_model = RLSDAO.create(attributes=properties)
             db.session.flush()
         except IntegrityError as ex:
-            # The preflight uniqueness check in ``validate`` isn't atomic with
-            # this insert, so fall back to the database's unique constraint
-            # and translate it into the same descriptive validation error.
+            # Name uniqueness is enforced by the database's unique constraint.
+            # The violation surfaces at flush, after ``validate`` has run the
+            # datasource access checks, so an unauthorized caller can't use
+            # this error to learn whether a rule name is taken.
             raise ValidationError(
                 {"name": [_("A rule with this name already exists.")]}
             ) from ex
         return new_model
 
     def validate(self) -> None:
-        # Datasource existence/access is validated before revealing whether
-        # the requested name is already in use, so an unauthorized caller
-        # can't use the duplicate-name response to enumerate rule names.
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:
+        """
+        Return the RLS rule attributes to persist.
+
+        Tables and subjects are resolved on a copy. ``self._properties`` stays
+        the submitted payload.
+        """
+        properties = dict(self._properties)
+        table_ids = properties.get("tables", [])
+        subject_ids = properties.get("subjects", [])
+
         tables = (
             db.session.query(SqlaTable)
-            .filter(SqlaTable.id.in_(self._tables))  # type: ignore[attr-defined]
+            .filter(SqlaTable.id.in_(table_ids))  # type: ignore[attr-defined]
             .all()
         )
-        if len(tables) != len(self._tables):
+        if len(tables) != len(table_ids):
             raise DatasourceNotFoundValidationError()
         raise_for_datasource_access(tables)
-        self._properties["tables"] = tables
-
-        name = self._properties.get("name")
-        if name and not RLSDAO.validate_uniqueness(name):
-            raise ValidationError(
-                {"name": [_("A rule with this name already exists.")]}
-            )
+        properties["tables"] = tables
 
         if (
-            self._properties.get("filter_type")
-            == RowLevelSecurityFilterType.REGULAR.value
-            and not self._subjects
+            properties.get("filter_type") == RowLevelSecurityFilterType.REGULAR.value
+            and not subject_ids
         ):
             raise ValidationError(
                 {"subjects": ["Regular RLS filters require at least one subject."]}
             )
 
-        if self._subjects:
-            subjects = populate_subject_list(
-                self._subjects,
+        if subject_ids:
+            properties["subjects"] = populate_subject_list(
+                subject_ids,
                 default_to_user=False,
             )
-            self._properties["subjects"] = subjects
+        return properties

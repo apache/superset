@@ -26,7 +26,9 @@ from superset.common.form_data_query_context import (
     build_query_objects_from_form_data,
     columns_from_form_data,
     FORM_DATA_QUERY_FIELD_ALIASES,
+    orderby_from_form_data,
     query_fields_from_form_data,
+    retain_mixed_timeseries_secondary_form_data,
 )
 from superset.utils.core import get_column_name, QueryObjectFilterClause
 
@@ -261,6 +263,153 @@ def test_big_number_total_does_not_promote_granularity_sqla_column() -> None:
     )["queries"][0]
 
     assert query["columns"] == []
+
+
+def test_timeseries_includes_tooltip_metrics_in_query_and_pivot() -> None:
+    form_data = {
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+        "tooltip_metrics": ["orders"],
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE)["queries"][0]
+
+    assert query["metrics"] == ["revenue", "orders"]
+    pivot = next(
+        operation
+        for operation in query["post_processing"]
+        if operation["operation"] == "pivot"
+    )
+    assert pivot["options"]["aggregates"] == {
+        "revenue": {"operator": "mean"},
+        "orders": {"operator": "mean"},
+    }
+
+
+def test_timeseries_time_comparison_keeps_shifted_tooltip_metrics() -> None:
+    form_data = {
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+        "tooltip_metrics": ["orders"],
+        "comparison_type": "values",
+        "time_compare": ["1 year ago"],
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE)["queries"][0]
+
+    pivot = next(
+        operation
+        for operation in query["post_processing"]
+        if operation["operation"] == "pivot"
+    )
+    assert pivot["options"]["aggregates"] == {
+        "revenue": {"operator": "mean"},
+        "revenue__1 year ago": {"operator": "mean"},
+        "orders": {"operator": "mean"},
+        "orders__1 year ago": {"operator": "mean"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_columns"),
+    [
+        ({}, ["revenue"]),
+        (
+            {"comparison_type": "values", "time_compare": ["1 year ago"]},
+            ["revenue", "revenue__1 year ago"],
+        ),
+        (
+            {"comparison_type": "difference", "time_compare": ["1 year ago"]},
+            ["difference__revenue__revenue__1 year ago"],
+        ),
+        # Nothing is hidden when the tooltip metric is also plotted.
+        ({"tooltip_metrics": ["revenue"]}, None),
+    ],
+    ids=["no-comparison", "values", "difference", "already-plotted"],
+)
+def test_timeseries_row_contribution_leaves_out_tooltip_only_metrics(
+    overrides: dict[str, Any], expected_columns: list[str] | None
+) -> None:
+    form_data = {
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "groupby": ["region"],
+        "metrics": ["revenue"],
+        "tooltip_metrics": ["orders"],
+        "contributionMode": "row",
+        **overrides,
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE)["queries"][0]
+
+    contribution = next(
+        operation
+        for operation in query["post_processing"]
+        if operation["operation"] == "contribution"
+    )
+    assert contribution["options"].get("columns") == expected_columns
+
+
+@pytest.mark.parametrize(
+    ("metrics", "tooltip_metrics"),
+    [(["revenue"], ["1 year ago"]), (["1 year ago"], [])],
+    ids=["tooltip-metric", "plotted-metric"],
+)
+@pytest.mark.parametrize(
+    "comparison_type", ["values", "difference", "percentage", "ratio"]
+)
+def test_timeseries_skips_rename_to_an_existing_metric_label(
+    comparison_type: str, metrics: list[str], tooltip_metrics: list[str]
+) -> None:
+    """A metric labeled like a time offset doesn't cause a duplicate rename."""
+    form_data = {
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": "ds",
+        "metrics": metrics,
+        "tooltip_metrics": tooltip_metrics,
+        "comparison_type": comparison_type,
+        "time_compare": ["1 year ago"],
+    }
+
+    query = build_query_context_from_form_data(form_data, DATASOURCE)["queries"][0]
+
+    operations = [operation["operation"] for operation in query["post_processing"]]
+    assert "pivot" in operations
+    assert "rename" not in operations
+
+
+@pytest.mark.parametrize(
+    ("saved_viz_type", "viz_type"),
+    [
+        ({"viz_type": "mixed_timeseries"}, None),
+        ({}, "mixed_timeseries"),
+    ],
+    ids=["in-form-data", "passed-separately"],
+)
+def test_mixed_timeseries_ignores_tooltip_metrics(
+    saved_viz_type: dict[str, str], viz_type: str | None
+) -> None:
+    """Neither mixed query uses a leftover tooltip setting, as in the frontend."""
+    form_data = {
+        **saved_viz_type,
+        "x_axis": "ds",
+        "metrics": ["revenue"],
+        "metrics_b": ["cost"],
+        "tooltip_metrics": ["orders"],
+    }
+
+    queries = build_query_context_from_form_data(form_data, DATASOURCE, viz_type)[
+        "queries"
+    ]
+
+    assert [query["metrics"] for query in queries] == [["revenue"], ["cost"]]
+    assert [
+        list(query["post_processing"][0]["options"]["aggregates"]) for query in queries
+    ] == [["revenue"], ["cost"]]
 
 
 def test_build_context_sets_granularity_for_time_filtering() -> None:
@@ -642,18 +791,198 @@ def test_raw_mode_inferred_from_all_columns_without_query_mode() -> None:
     assert "metrics" not in query
 
 
-def test_orderby_table_sort_metric_defaults_ascending() -> None:
-    # Table defaults order_desc to False → ascending (matching the chart), so a row
-    # limit keeps the chart's bottom-N rather than flipping it to top-N.
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table"])
+def test_orderby_table_sort_metric_defaults_descending(viz_type: str) -> None:
+    # The control panels default ``order_desc`` to True and the frontend fills a
+    # missing value from that default before building the query, so a chart
+    # with no saved direction sorts descending: a row limit keeps its top-N.
     form_data = {
         "metrics": ["count"],
         "groupby": ["c"],
         "timeseries_limit_metric": "revenue",
     }
-    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type="table")[
-        "queries"
-    ][0]
-    assert query["orderby"] == [["revenue", True]]
+    query = build_query_context_from_form_data(
+        form_data, DATASOURCE, viz_type=viz_type
+    )["queries"][0]
+    assert query["orderby"] == [["revenue", False]]
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table", "para", None])
+def test_orderby_sort_metric_default_direction_is_the_same_for_every_viz_type(
+    viz_type: str | None,
+) -> None:
+    form_data = {"timeseries_limit_metric": "revenue"}
+    assert orderby_from_form_data(form_data, ["count"], viz_type) == [
+        ["revenue", False]
+    ]
+
+
+@pytest.mark.parametrize("viz_type", ["table", "ag-grid-table", "para", None])
+@pytest.mark.parametrize("saved", [None, False, 0, ""])
+def test_orderby_sort_metric_saved_falsy_direction_ascending(
+    viz_type: str | None, saved: Any
+) -> None:
+    # Only a missing key takes the default. The frontend fills ``undefined``
+    # alone, so a saved null, 0 or empty string stays falsy and sorts ascending.
+    form_data = {"timeseries_limit_metric": "revenue", "order_desc": saved}
+    assert orderby_from_form_data(form_data, ["count"], viz_type) == [["revenue", True]]
+
+
+# Charts whose adapters build the sort-metric ordering from ``order_desc``
+# themselves, with the form data each needs and the metric it orders by.
+_ORDER_DESC_ADAPTER_CASES = [
+    pytest.param(
+        "pivot_table_v2",
+        {"groupbyRows": ["a"], "groupbyColumns": [], "metrics": ["count"]},
+        "count",
+        id="pivot_table_v2",
+    ),
+    pytest.param(
+        "handlebars",
+        {"query_mode": "aggregate", "groupby": ["a"], "metrics": ["count"]},
+        "count",
+        id="handlebars",
+    ),
+    pytest.param(
+        "echarts_timeseries_line",
+        {"x_axis": "ds", "groupby": ["a"], "metrics": ["count"]},
+        "count",
+        id="echarts_timeseries_line",
+    ),
+    pytest.param(
+        "bubble_v2",
+        {"entity": "a", "series": "b", "orderby": ["count"]},
+        "count",
+        id="bubble_v2",
+    ),
+]
+
+
+@pytest.mark.parametrize(("viz_type", "form_data", "metric"), _ORDER_DESC_ADAPTER_CASES)
+@pytest.mark.parametrize("saved", [None, False, 0, ""])
+def test_adapter_sort_metric_saved_falsy_direction_ascending(
+    viz_type: str, form_data: dict[str, Any], metric: str, saved: Any
+) -> None:
+    # The frontend ``buildQuery`` of each of these charts orders by
+    # ``!order_desc``, so a saved null sorts ascending there, like a saved False.
+    [query] = build_query_objects_from_form_data(
+        {**form_data, "order_desc": saved}, viz_type=viz_type
+    )
+    assert query["orderby"] == [[metric, True]]
+    # ``QueryObject`` reads a missing ``order_desc`` as True, so the falsy value
+    # has to reach it too: the series-limit ranking uses it.
+    assert "order_desc" in query
+    assert not query["order_desc"]
+
+
+@pytest.mark.parametrize("order_desc", [None, False, True])
+def test_mixed_timeseries_secondary_form_data_keeps_its_own_direction(
+    order_desc: bool | None,
+) -> None:
+    # The MCP Mixed Chart plugin builds query B's form data with this helper.
+    secondary = retain_mixed_timeseries_secondary_form_data(
+        {"order_desc": order_desc, "metrics_b": ["sum"]}
+    )
+    assert "order_desc" not in secondary
+    assert (
+        retain_mixed_timeseries_secondary_form_data(
+            {"order_desc": True, "order_desc_b": order_desc}
+        )["order_desc"]
+        is order_desc
+    )
+
+
+@pytest.mark.parametrize("saved", [None, False])
+def test_timeseries_series_limit_saved_falsy_direction_ranks_ascending(
+    saved: bool | None,
+) -> None:
+    # With a series limit, the ranking subquery reads ``order_desc`` itself,
+    # so it must agree with the ascending ``orderby``.
+    [query] = build_query_objects_from_form_data(
+        {
+            "x_axis": "ds",
+            "groupby": ["a"],
+            "metrics": ["count"],
+            "limit": 1,
+            "order_desc": saved,
+        },
+        viz_type="echarts_timeseries_line",
+    )
+    assert query["orderby"] == [["count", True]]
+    assert query["order_desc"] is False
+
+
+@pytest.mark.parametrize(("viz_type", "form_data", "metric"), _ORDER_DESC_ADAPTER_CASES)
+@pytest.mark.parametrize("saved", ["missing", True])
+def test_adapter_sort_metric_missing_or_true_direction_descending(
+    viz_type: str, form_data: dict[str, Any], metric: str, saved: Any
+) -> None:
+    # A missing key takes the control panels' default, descending.
+    if saved != "missing":
+        form_data = {**form_data, "order_desc": saved}
+    [query] = build_query_objects_from_form_data(form_data, viz_type=viz_type)
+    assert query["orderby"] == [[metric, False]]
+
+
+@pytest.mark.parametrize(("viz_type", "form_data", "metric"), _ORDER_DESC_ADAPTER_CASES)
+@pytest.mark.parametrize("explicit", [True, False])
+def test_adapter_sort_metric_explicit_order_desc_wins_over_saved_null(
+    viz_type: str, form_data: dict[str, Any], metric: str, explicit: bool
+) -> None:
+    # A caller's ``order_desc`` argument overrides whatever the form data holds.
+    [query] = build_query_objects_from_form_data(
+        {**form_data, "order_desc": None}, viz_type=viz_type, order_desc=explicit
+    )
+    assert query["orderby"] == [[metric, not explicit]]
+
+
+_MISSING = object()
+
+
+@pytest.mark.parametrize(
+    ("order_desc", "order_desc_b", "expected"),
+    [
+        (None, None, (True, True)),
+        (None, True, (True, False)),
+        (True, None, (False, True)),
+        # An unsaved ``order_desc_b`` takes its own control's default,
+        # descending, rather than query A's direction.
+        (None, _MISSING, (True, False)),
+        (False, _MISSING, (True, False)),
+        (_MISSING, None, (False, True)),
+    ],
+)
+def test_mixed_timeseries_saved_null_direction_ascending_per_query(
+    order_desc: Any, order_desc_b: Any, expected: tuple[bool, bool]
+) -> None:
+    # Each Mixed Chart query orders by its own ``!order_desc``/``!order_desc_b``.
+    form_data: dict[str, Any] = {
+        "viz_type": "mixed_timeseries",
+        "x_axis": "ds",
+        "groupby": ["a"],
+        "metrics": ["count"],
+        "groupby_b": ["b"],
+        "metrics_b": ["sum"],
+    }
+    if order_desc is not _MISSING:
+        form_data["order_desc"] = order_desc
+    if order_desc_b is not _MISSING:
+        form_data["order_desc_b"] = order_desc_b
+    queries = build_query_objects_from_form_data(form_data)
+    assert [query["orderby"] for query in queries] == [
+        [["count", expected[0]]],
+        [["sum", expected[1]]],
+    ]
+
+
+@pytest.mark.parametrize(("viz_type", "form_data", "metric"), _ORDER_DESC_ADAPTER_CASES)
+def test_adapter_saved_null_direction_through_query_context(
+    viz_type: str, form_data: dict[str, Any], metric: str
+) -> None:
+    query = build_query_context_from_form_data(
+        {**form_data, "order_desc": None}, DATASOURCE, viz_type=viz_type
+    )["queries"][0]
+    assert query["orderby"] == [[metric, True]]
 
 
 def test_orderby_unwraps_list_valued_sort_metric() -> None:
@@ -669,7 +998,7 @@ def test_orderby_unwraps_list_valued_sort_metric() -> None:
     query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type="table")[
         "queries"
     ][0]
-    assert query["orderby"] == [["revenue", True]]
+    assert query["orderby"] == [["revenue", False]]
 
 
 def test_orderby_empty_list_sort_metric_falls_back_to_first_metric() -> None:
@@ -698,7 +1027,7 @@ def test_orderby_adhoc_sort_metric_is_not_unwrapped() -> None:
     query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type="table")[
         "queries"
     ][0]
-    assert query["orderby"] == [[adhoc_metric, True]]
+    assert query["orderby"] == [[adhoc_metric, False]]
 
 
 def test_raw_mode_order_by_cols_drops_non_pair_entries() -> None:
@@ -1043,6 +1372,61 @@ def test_temporal_lookup_non_mapping_on_pivot_siblings(viz_type: str) -> None:
     assert query["columns"] == ["ts"]
 
 
+def test_pivot_series_limit_names_row_dimensions_as_series_columns() -> None:
+    """The backend only applies series_limit to named series_columns.
+
+    The frontend Pivot buildQuery sends the (post-transpose) row dimensions;
+    a server-side rebuild must do the same or the limit is silently ignored
+    and every row group comes back.
+    """
+    base = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": ["revenue"],
+        "series_limit": 2,
+        "series_limit_metric": "revenue",
+    }
+    [query] = build_query_objects_from_form_data(base)
+    assert query["series_columns"] == ["region"]
+
+    [query] = build_query_objects_from_form_data({**base, "transposePivot": True})
+    assert query["series_columns"] == ["year"]
+
+    # A limit saved as text still applies, like the frontend's Number() check.
+    [query] = build_query_objects_from_form_data({**base, "series_limit": "2"})
+    assert query["series_columns"] == ["region"]
+
+    # No limit set: leave series_columns unset, like the frontend.
+    [query] = build_query_objects_from_form_data(
+        {**base, "series_limit": 0},
+    )
+    assert "series_columns" not in query
+
+    # Semantic views hide the control and drop a saved limit.
+    [query] = build_query_objects_from_form_data(
+        {**base, "datasource": "7__semantic_view"},
+    )
+    assert "series_columns" not in query
+
+
+def test_pivot_series_limit_temporal_row_matches_column_handling() -> None:
+    """A grained temporal row dimension is named the same way in both lists."""
+    [query] = build_query_objects_from_form_data(
+        {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": ["ds"],
+            "groupbyColumns": ["region"],
+            "metrics": ["revenue"],
+            "series_limit": 2,
+            "time_grain_sqla": "P1M",
+            "temporal_columns_lookup": {"ds": True},
+        }
+    )
+    assert query["series_columns"] == [query["columns"][0]]
+    assert query["series_columns"][0]["columnType"] == "BASE_AXIS"
+
+
 @pytest.mark.parametrize("entry_point", ["common", "mcp-normalizer", "legacy-to-adhoc"])
 def test_temporal_drill_grain_survives_adhoc_adapters(entry_point: str) -> None:
     """A modal filter retains its grain through every server filter adapter."""
@@ -1321,6 +1705,87 @@ def test_waterfall_sort_by_adhoc_axis_matches_by_label() -> None:
     assert [entry[0] for entry in query["orderby"][1:]] == ["region"]
 
 
+def test_funnel_orders_by_its_metric_only_when_sort_by_metric() -> None:
+    """Mirror Funnel buildQuery, which ignores stale sort-direction controls."""
+    form_data = {
+        "groupby": ["status"],
+        "metric": "count",
+        "row_limit": 10,
+        "series_limit_metric": "revenue",
+        "order_desc": False,
+    }
+    query = build_query_objects_from_form_data(
+        {**form_data, "sort_by_metric": True}, viz_type="funnel"
+    )[0]
+    assert query["columns"] == ["status"]
+    assert query["metrics"] == ["count"]
+    assert query["orderby"] == [["count", False]]
+
+    query = build_query_objects_from_form_data(
+        {**form_data, "sort_by_metric": False}, viz_type="funnel"
+    )[0]
+    assert "orderby" not in query
+
+    # a saved ordering is kept when ``sort_by_metric`` is off, as in buildQuery
+    query = build_query_objects_from_form_data(
+        {**form_data, "sort_by_metric": False, "orderby": [["status", True]]},
+        viz_type="funnel",
+    )[0]
+    assert query["orderby"] == [["status", True]]
+
+
+@pytest.mark.parametrize(
+    "sort_controls,sort_metric",
+    [
+        ({"series_limit_metric": "revenue"}, "revenue"),
+        ({"series_limit_metric": ["revenue"]}, "revenue"),
+        ({"timeseries_limit_metric": "revenue"}, "count"),
+    ],
+)
+def test_radar_always_orders_descending(
+    sort_controls: dict[str, Any], sort_metric: str
+) -> None:
+    """Mirror Radar buildQuery: ``series_limit_metric`` or the first metric, DESC."""
+    form_data = {
+        "groupby": ["product_line"],
+        "metrics": ["count", "avg_sales"],
+        "row_limit": 10,
+        "order_desc": False,
+        **sort_controls,
+    }
+    query = build_query_objects_from_form_data(form_data, viz_type="radar")[0]
+    assert query["columns"] == ["product_line"]
+    assert query["metrics"] == ["count", "avg_sales"]
+    assert query["orderby"] == [[sort_metric, False]]
+
+
+@pytest.mark.parametrize(
+    "controls,orderby",
+    [
+        ({}, [["name", True]]),
+        ({"sort_by_metric": True}, [["sum__num", False], ["name", True]]),
+        (
+            {"sort_by_metric": True, "sort_by_series": False, "order_desc": False},
+            [["sum__num", False]],
+        ),
+        ({"sort_by_series": False}, None),
+        ({"row_limit": 0}, None),
+        ({"row_limit": None}, None),
+    ],
+)
+def test_word_cloud_groups_by_series_and_orders_like_frontend(
+    controls: dict[str, Any], orderby: list[list[Any]] | None
+) -> None:
+    """Mirror Word Cloud buildQuery, which orders only under a row limit."""
+    form_data = {"series": "name", "metric": "sum__num", "row_limit": 50000}
+    query = build_query_objects_from_form_data(
+        {**form_data, **controls}, viz_type="word_cloud"
+    )[0]
+    assert query["columns"] == ["name"]
+    assert query["metrics"] == ["sum__num"]
+    assert query.get("orderby") == orderby
+
+
 RAW_TABLE_FORM_DATA = {
     "query_mode": "raw",
     "all_columns": ["name"],
@@ -1369,6 +1834,39 @@ def test_raw_mode_box_plot_without_metrics(raw_trigger: dict[str, Any]) -> None:
     ][0]
     assert "metrics" not in query
     assert query["post_processing"][0]["options"]["metrics"] == []
+
+
+@pytest.mark.parametrize(
+    "controls,expected",
+    [
+        ({}, {}),
+        ({"distribution_style": "box", "density_bandwidth": 1.5}, {}),
+        (
+            {"distribution_style": "violin"},
+            {"density_points": 100, "density_bandwidth": 1},
+        ),
+        (
+            {"distribution_style": "ridgeline", "density_bandwidth": 1.5},
+            {"density_points": 100, "density_bandwidth": 1.5},
+        ),
+    ],
+)
+def test_box_plot_rebuild_keeps_the_density_options(
+    controls: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    # Mirrors boxplotOperator.ts; without them the curves come back empty.
+    form_data = {
+        "columns": ["name"],
+        "groupby": ["region"],
+        "metrics": ["count"],
+        "whiskerOptions": "Tukey",
+        **controls,
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "box_plot")[
+        "queries"
+    ][0]
+    options = query["post_processing"][0]["options"]
+    assert {k: v for k, v in options.items() if k.startswith("density")} == expected
 
 
 def test_histogram_with_having_filter_keeps_count_metric() -> None:

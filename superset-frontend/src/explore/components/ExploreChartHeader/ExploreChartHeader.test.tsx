@@ -183,17 +183,34 @@ const PERMALINK_URL = 'http://localhost/superset/explore/p/k1/';
 const CHART_DATA_ENDPOINT = 'glob:*/api/v1/chart/data*';
 const SHARE_ERROR_TEXT = 'Sorry, something went wrong. Try again later.';
 const SEEDED_CHART_STATE = { sorting: [{ id: 'age', desc: true }] };
+// The Share submenu is only offered to users holding can_share_chart.
+const SHARE_USER = {
+  userId: 1,
+  username: 'sharer',
+  permissions: {},
+  roles: { Gamma: [['can_share_chart', 'Superset']] },
+};
+// Holds both permissions, for tests that need Share and "View query" offered.
+const SHARE_AND_VIEW_QUERY_USER = {
+  ...SHARE_USER,
+  roles: {
+    Gamma: [
+      ['can_share_chart', 'Superset'],
+      ['can_view_query', 'Dashboard'],
+    ],
+  },
+};
 
 // Redux store whose explore slice carries a persisted chart state for the
 // chart the header renders, so the permalink payload has a chartState to send.
 const createShareStore = () =>
   createStore(
     {
+      user: SHARE_AND_VIEW_QUERY_USER,
       explore: {
         slice: { slice_id: 318 },
         chartStates: { 318: { state: SEEDED_CHART_STATE } },
       },
-      user: VIEW_QUERY_USER,
     },
     reducerIndex,
   );
@@ -971,7 +988,10 @@ test('Should open a menu', async () => {
     const props = createProps();
     render(<ExploreHeader {...props} />, {
       useRedux: true,
-      initialState: { ...EDIT_PROPERTIES_INITIAL_STATE, user: VIEW_QUERY_USER },
+      initialState: {
+        ...EDIT_PROPERTIES_INITIAL_STATE,
+        user: SHARE_AND_VIEW_QUERY_USER,
+      },
     });
 
     await userEvent.click(screen.getByLabelText('Menu actions trigger'));
@@ -1058,6 +1078,7 @@ test('Should open share submenu', async () => {
     const props = createProps();
     render(<ExploreHeader {...props} />, {
       useRedux: true,
+      initialState: { user: SHARE_USER },
     });
 
     await userEvent.click(screen.getByLabelText('Menu actions trigger'));
@@ -1643,82 +1664,50 @@ test('Should export to Excel if canDownload=true', async () => {
   }
 });
 
-describe('Current View', () => {
-  beforeEach(() => {
-    setupAdditionalActions();
-  });
+// Stubs shared by every "Current View" test: installed by the first of
+// those tests to run and restored once by the afterAll below. These tests
+// are the last in the file, so the afterAll runs right after them.
+let currentViewStubs: jest.SpyInstance[] | undefined;
 
-  afterEach(() => {
-    if (originalClipboard) {
-      Object.defineProperty(navigator, 'clipboard', originalClipboard);
-    } else {
-      Reflect.deleteProperty(navigator, 'clipboard');
-    }
-    window.featureFlags = originalFeatureFlags;
-    fetchMock.removeRoutes({
-      names: ['permalink-create', 'chart-data-query'],
-    });
-    fetchMock.clearHistory();
-  });
+const installCurrentViewStubsOnce = () => {
+  if (currentViewStubs) {
+    return;
+  }
+  // jsdom does not define URL.createObjectURL / URL.revokeObjectURL, so we
+  // stub them before spying so that jest.spyOn finds a real property to wrap.
+  if (!URL.createObjectURL) {
+    URL.createObjectURL = () => '';
+  }
+  if (!URL.revokeObjectURL) {
+    URL.revokeObjectURL = () => {};
+  }
+  // Spy on static URL methods rather than replacing the constructor so that
+  // code paths calling `new URL(...)` (e.g. @braintree/sanitize-url) keep
+  // working while tests can assert on blob URL creation/revocation.
+  const createObjectURLSpy = jest
+    .spyOn(URL, 'createObjectURL')
+    .mockReturnValue('blob:mock-url');
+  const revokeObjectURLSpy = jest
+    .spyOn(URL, 'revokeObjectURL')
+    .mockImplementation(() => {});
 
-  let spyDownloadAsImage: jest.SpyInstance;
-  let spyExportChart: jest.SpyInstance;
+  // Avoid jsdom navigation side-effects on <a>.click()
+  const anchorClickSpy = jest
+    .spyOn(HTMLAnchorElement.prototype, 'click')
+    .mockImplementation(() => {});
+  currentViewStubs = [createObjectURLSpy, revokeObjectURLSpy, anchorClickSpy];
+};
 
-  let anchorClickSpy: jest.SpyInstance;
-  let createObjectURLSpy: jest.SpyInstance;
-  let revokeObjectURLSpy: jest.SpyInstance;
+afterAll(() => {
+  currentViewStubs?.forEach(spy => spy.mockRestore());
+  currentViewStubs = undefined;
+});
 
-  beforeAll(() => {
-    // jsdom does not define URL.createObjectURL / URL.revokeObjectURL, so we
-    // stub them before spying so that jest.spyOn finds a real property to wrap.
-    if (!URL.createObjectURL) {
-      URL.createObjectURL = () => '';
-    }
-    if (!URL.revokeObjectURL) {
-      URL.revokeObjectURL = () => {};
-    }
-    // Spy on static URL methods rather than replacing the constructor so that
-    // code paths calling `new URL(...)` (e.g. @braintree/sanitize-url) keep
-    // working while tests can assert on blob URL creation/revocation.
-    createObjectURLSpy = jest
-      .spyOn(URL, 'createObjectURL')
-      .mockReturnValue('blob:mock-url');
-    revokeObjectURLSpy = jest
-      .spyOn(URL, 'revokeObjectURL')
-      .mockImplementation(() => {});
-
-    // Avoid jsdom navigation side-effects on <a>.click()
-    anchorClickSpy = jest
-      .spyOn(HTMLAnchorElement.prototype, 'click')
-      .mockImplementation(() => {});
-  });
-
-  afterAll(() => {
-    createObjectURLSpy.mockRestore();
-    revokeObjectURLSpy.mockRestore();
-    anchorClickSpy.mockRestore();
-  });
-
-  beforeEach(() => {
-    spyDownloadAsImage = jest.spyOn(downloadAsImage, 'default');
-    spyExportChart = jest.spyOn(exploreUtils, 'exportChart');
-
-    (useUnsavedChangesPrompt as jest.Mock).mockReturnValue({
-      showModal: false,
-      setShowModal: jest.fn(),
-      handleConfirmNavigation: jest.fn(),
-      handleSaveAndCloseModal: jest.fn(),
-      triggerManualSave: jest.fn(),
-    });
-  });
-
-  afterEach(async () => {
-    spyDownloadAsImage.mockRestore();
-    spyExportChart.mockRestore();
-    await new Promise(r => setTimeout(r, 0));
-  });
-
-  test('Screenshot (Current View) calls downloadAsImage', async () => {
+test('Current View Screenshot (Current View) calls downloadAsImage', async () => {
+  installCurrentViewStubsOnce();
+  const restoreAdditionalActions = setupAdditionalActions();
+  const restoreExportSpies = setupExportSpies();
+  try {
     const props = createProps();
     props.chart.latestQueryFormData.viz_type = VizType.Table;
 
@@ -1733,7 +1722,7 @@ describe('Current View', () => {
     await userEvent.hover(await screen.findByText('Data Export Options'));
     await userEvent.hover(await screen.findByText('Export Current View'));
 
-    // clear previous calls on the jest spy created in beforeEach
+    // clear previous calls on the jest spy created by setupExportSpies
     spyDownloadAsImage.mockClear();
 
     const item = await screen.findByText('Export screenshot (jpeg)');
@@ -1744,9 +1733,20 @@ describe('Current View', () => {
     });
 
     getSpy.mockRestore();
-  });
+  } finally {
+    try {
+      restoreAdditionalActions();
+    } finally {
+      await restoreExportSpies();
+    }
+  }
+});
 
-  test('CSV (Current View) uses client-side export when pagination disabled & clientView present', async () => {
+test('Current View CSV (Current View) uses client-side export when pagination disabled & clientView present', async () => {
+  installCurrentViewStubsOnce();
+  const restoreAdditionalActions = setupAdditionalActions();
+  const restoreExportSpies = setupExportSpies();
+  try {
     const props = createProps({
       ownState: {
         clientView: {
@@ -1780,9 +1780,20 @@ describe('Current View', () => {
     expect(spyExportChart).not.toHaveBeenCalled();
 
     getSpy.mockRestore();
-  });
+  } finally {
+    try {
+      restoreAdditionalActions();
+    } finally {
+      await restoreExportSpies();
+    }
+  }
+});
 
-  test('JSON (Current View) uses client-side export when pagination disabled & clientView present', async () => {
+test('Current View JSON (Current View) uses client-side export when pagination disabled & clientView present', async () => {
+  installCurrentViewStubsOnce();
+  const restoreAdditionalActions = setupAdditionalActions();
+  const restoreExportSpies = setupExportSpies();
+  try {
     const props = createProps({
       ownState: {
         clientView: {
@@ -1809,9 +1820,20 @@ describe('Current View', () => {
     expect(spyExportChart).not.toHaveBeenCalled();
 
     getSpy.mockRestore();
-  });
+  } finally {
+    try {
+      restoreAdditionalActions();
+    } finally {
+      await restoreExportSpies();
+    }
+  }
+});
 
-  test('CSV (Current View) falls back to server export when server_pagination is true', async () => {
+test('Current View CSV (Current View) falls back to server export when server_pagination is true', async () => {
+  installCurrentViewStubsOnce();
+  const restoreAdditionalActions = setupAdditionalActions();
+  const restoreExportSpies = setupExportSpies();
+  try {
     const props = createProps();
     props.canDownload = true;
     props.chart.latestQueryFormData.viz_type = VizType.Table;
@@ -1834,9 +1856,20 @@ describe('Current View', () => {
     expect(args.resultFormat).toBe('csv');
 
     getSpy.mockRestore();
-  });
+  } finally {
+    try {
+      restoreAdditionalActions();
+    } finally {
+      await restoreExportSpies();
+    }
+  }
+});
 
-  test('Excel (Current View) uses client-side export when pagination disabled & clientView present', async () => {
+test('Current View Excel (Current View) uses client-side export when pagination disabled & clientView present', async () => {
+  installCurrentViewStubsOnce();
+  const restoreAdditionalActions = setupAdditionalActions();
+  const restoreExportSpies = setupExportSpies();
+  try {
     const props = createProps({
       ownState: {
         clientView: {
@@ -1861,9 +1894,20 @@ describe('Current View', () => {
 
     expect(spyExportChart).not.toHaveBeenCalled();
     getSpy.mockRestore();
-  });
+  } finally {
+    try {
+      restoreAdditionalActions();
+    } finally {
+      await restoreExportSpies();
+    }
+  }
+});
 
-  test('Excel (Current View) falls back to server export when server_pagination is true', async () => {
+test('Current View Excel (Current View) falls back to server export when server_pagination is true', async () => {
+  installCurrentViewStubsOnce();
+  const restoreAdditionalActions = setupAdditionalActions();
+  const restoreExportSpies = setupExportSpies();
+  try {
     const props = createProps();
     props.canDownload = true;
     props.chart.latestQueryFormData.viz_type = VizType.Table;
@@ -1892,9 +1936,20 @@ describe('Current View', () => {
         fs.unlinkSync(path.join(cwd, file));
       }
     }
-  });
+  } finally {
+    try {
+      restoreAdditionalActions();
+    } finally {
+      await restoreExportSpies();
+    }
+  }
+});
 
-  test('JSON (Current View) falls back to server export when server_pagination is true', async () => {
+test('Current View JSON (Current View) falls back to server export when server_pagination is true', async () => {
+  installCurrentViewStubsOnce();
+  const restoreAdditionalActions = setupAdditionalActions();
+  const restoreExportSpies = setupExportSpies();
+  try {
     const props = createProps();
     props.canDownload = true;
     props.chart.latestQueryFormData.viz_type = VizType.Table;
@@ -1923,7 +1978,13 @@ describe('Current View', () => {
     expect(args.resultFormat).toBe('json');
 
     getSpy.mockRestore();
-  });
+  } finally {
+    try {
+      restoreAdditionalActions();
+    } finally {
+      await restoreExportSpies();
+    }
+  }
 });
 
 const mockUnsavedChangesPrompt = () =>
