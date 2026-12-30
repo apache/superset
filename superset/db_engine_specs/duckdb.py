@@ -39,7 +39,11 @@ from superset.constants import TimeGrain
 from superset.databases.utils import (
     make_url_safe,
 )
-from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
+from superset.db_engine_specs.base import (
+    BaseEngineSpec,
+    BasicParametersMixin,
+    DatabaseCategory,
+)
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.utils.core import GenericDataType, get_user_agent, QuerySource
 
@@ -510,13 +514,14 @@ class QuackParametersType(TypedDict, total=False):
     query: dict[str, Any]
 
 
-class QuackEngineSpec(DuckDBEngineSpec):
+class QuackEngineSpec(BasicParametersMixin, DuckDBEngineSpec):  # type: ignore[misc]
     """
     Picks up `duckdb+quack://` URIs, which handle proxied Quack sessions to a
     remote DuckDB Quack server.
     """
 
     parameters_schema = QuackParametersSchema()
+    required_parameters = {"host", "port", "password"}
 
     @classmethod
     def build_sqlalchemy_uri(  # type: ignore[override]  # pylint: disable=unused-argument
@@ -556,30 +561,6 @@ class QuackEngineSpec(DuckDBEngineSpec):
             "database": url.database,
             "query": dict(url.query),
         }
-
-    @classmethod
-    def validate_parameters(  # type: ignore[override]
-        cls, properties: dict[str, Any]
-    ) -> list[SupersetError]:
-        """
-        Report the required fields (`host`, `port` and `password`) still missing, for
-        progressive validation as the form is filled in.
-        """
-        parameters = properties.get("parameters", {})
-        required = {"host", "port", "password"}
-        present = {key for key in parameters if parameters.get(key, ())}
-
-        if missing := sorted(required - present):
-            return [
-                SupersetError(
-                    message=f"One or more parameters are missing: {', '.join(missing)}",
-                    error_type=SupersetErrorType.CONNECTION_MISSING_PARAMETERS_ERROR,
-                    level=ErrorLevel.WARNING,
-                    extra={"missing": missing},
-                )
-            ]
-
-        return []
 
     engine_name = "DuckDB (Quack)"
     drivers = {"quack": "DuckDB over the Quack protocol"}

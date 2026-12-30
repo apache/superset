@@ -1620,18 +1620,24 @@ def test_quack_get_parameters_from_uri() -> None:
     }
 
 
-def test_quack_validate_parameters_reports_missing_fields() -> None:
+def test_quack_validate_parameters(mocker: MockerFixture) -> None:
     """
-    `host`, `port` and `password` are required; the others are optional.
+    `host`, `port` and `password` are required; the others are optional. A
+    non-numeric port is reported as an error instead of failing the request.
     """
     from superset.db_engine_specs.duckdb import QuackEngineSpec
+    from superset.errors import SupersetErrorType
+
+    mocker.patch("superset.db_engine_specs.base.is_hostname_valid", return_value=True)
+    mocker.patch("superset.db_engine_specs.base.is_port_open", return_value=True)
 
     errors = QuackEngineSpec.validate_parameters(
         {"parameters": {"host": "localhost", "database": "tpch"}}
     )
 
     assert len(errors) == 1
-    assert errors[0].extra == {"missing": ["password", "port"]}
+    assert errors[0].extra is not None
+    assert errors[0].extra["missing"] == ["password", "port"]
 
     assert (
         QuackEngineSpec.validate_parameters(
@@ -1639,6 +1645,15 @@ def test_quack_validate_parameters_reports_missing_fields() -> None:
         )
         == []
     )
+
+    errors = QuackEngineSpec.validate_parameters(
+        {"parameters": {"host": "localhost", "port": "abc", "password": "secret"}}  # type: ignore[typeddict-item]
+    )
+
+    assert [error.error_type for error in errors] == [
+        SupersetErrorType.CONNECTION_INVALID_PORT_ERROR,
+        SupersetErrorType.CONNECTION_INVALID_PORT_ERROR,
+    ]
 
 
 def test_quack_get_default_catalog_asks_server_without_url_path(
