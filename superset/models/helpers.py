@@ -6225,6 +6225,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         Returns:
             Tuple of (modified_select_exprs, modified_groupby_all_columns)
         """
+
         def others_value(expr: Any) -> Any:
             # The CASE mixes the kept series values with the text literal
             # "Others", so a non-string dimension (numeric, boolean, date,
