@@ -530,16 +530,24 @@ def test_real_chart_validation_wrapper_keeps_rest_and_preview_repairable(
     render.assert_not_called()
 
 
-def test_a_draft_token_previews_only_the_canvas_it_belongs_to(
+@pytest.mark.parametrize("tool", ["preview_widget", "get_canvas_data"])
+def test_a_draft_token_reads_only_the_canvas_it_belongs_to(
     app: SupersetApp,
     session: Any,
     aggregate_canvas: Canvas,
-    mocker: MockerFixture,
+    tool: str,
 ) -> None:
     """Naming another canvas with this canvas's draft token is refused, as the
-    REST placement-data route refuses it, rather than previewing the draft."""
+    REST placement-data route refuses it, rather than reading the draft.
+
+    The draft still works, so the refusal names its canvas to call again with,
+    not the answer for a token that can't be used.
+    """
     from superset.canvas.definition.schemas import empty_definition
     from superset.commands.canvas.draft import CreateCanvasDraftCommand
+    from superset.mcp_service.canvas.tool.get_canvas_data import (
+        _get_canvas_data_impl,
+    )
     from superset.utils import json
 
     g.user = User(id=701, username="canvas-editor", roles=[])
@@ -554,13 +562,24 @@ def test_a_draft_token_previews_only_the_canvas_it_belongs_to(
     session.commit()
     draft = CreateCanvasDraftCommand(aggregate_canvas.id).run()
 
-    result, image = _preview_widget_impl(
-        other.id, "amounts", False, draft_token=draft.token
-    )
+    if tool == "preview_widget":
+        refused, image = _preview_widget_impl(
+            other.id, "amounts", False, draft_token=draft.token
+        )
+        own, _ = _preview_widget_impl(
+            aggregate_canvas.id, "amounts", False, draft_token=draft.token
+        )
+        assert image is None
+        assert refused.pop("error_type") == "ValidationError"
+    else:
+        refused = _get_canvas_data_impl(other.id, draft.token, None, 15, 10, None)
+        own = _get_canvas_data_impl(
+            aggregate_canvas.id, draft.token, None, 15, 10, None
+        )
 
-    assert image is None
-    assert result["error_type"] == "DraftUnavailable"
-    own, _ = _preview_widget_impl(
-        aggregate_canvas.id, "amounts", False, draft_token=draft.token
-    )
+    assert refused == {
+        "error": f"This is a draft of canvas {aggregate_canvas.id}, not of the"
+        f" canvas named. Call again with canvas_id {aggregate_canvas.id}."
+    }
     assert own["canvas_id"] == aggregate_canvas.id
+    assert "error" not in own
