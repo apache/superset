@@ -51,7 +51,10 @@ from superset.common.utils.time_range_utils import (
     get_since_until_from_time_range,
     get_time_range_from_filters,
 )
-from superset.connectors.sqla.models import SqlaTable
+from superset.connectors.sqla.models import (
+    FETCH_VALUES_PREDICATE_QUERY_TIME_CACHE_KEY,
+    SqlaTable,
+)
 from superset.constants import (
     CACHE_DISABLED_TIMEOUT,
     CacheRegion,
@@ -1148,6 +1151,7 @@ class QueryContextProcessor:
         source_inner_rls: dict[str, list[str]] = {}
         source_rendered_rls: dict[str, list[str]] = {}
         source_embedded_identity: dict[str, dict[str, Any]] = {}
+        source_fetch_values_predicate: dict[str, str] = {}
         source_versions: dict[str, tuple[str, str]] = {}
         metadata_versions: dict[str, str] = {}
         for layer in query_obj.annotation_layers:
@@ -1183,6 +1187,12 @@ class QueryContextProcessor:
                 )
             ):
                 source_embedded_identity[str(layer_value)] = embedded_identity
+            if isinstance(annotation_datasource, SqlaTable) and (
+                predicate_key := self._annotation_source_predicate_key(
+                    layer, annotation_datasource, query_obj
+                )
+            ):
+                source_fetch_values_predicate[str(layer_value)] = predicate_key
             if isinstance(annotation_datasource, SemanticView):
                 discriminator: tuple[str, str] | None = (
                     annotation_datasource.result_cache_discriminator
@@ -1205,10 +1215,44 @@ class QueryContextProcessor:
             ("source_rendered_rls", source_rendered_rls),
             ("source_inner_rls", source_inner_rls),
             ("source_embedded_identity", source_embedded_identity),
+            ("source_fetch_values_predicate", source_fetch_values_predicate),
         ):
             if component:
                 context[key] = component
         return context
+
+    @staticmethod
+    def _annotation_source_predicate_key(
+        layer: dict[str, Any], source: SqlaTable, host_query: QueryObject
+    ) -> str | None:
+        """
+        The fetch values predicate marker of the queries a chart-backed
+        annotation layer runs on ``source``, or ``None`` when none of them
+        embeds a rewritten predicate.
+
+        The layer runs the source chart's saved query context with the layer's
+        overrides applied, so the marker is looked up for those queries. The
+        chart is only loaded and its queries only built for a dataset that has
+        a predicate. A chart without a usable saved query context fetches no
+        rows, so it has no result to mark.
+        """
+        if not source.fetch_values_predicate:
+            return None
+        if not (chart := ChartDAO.find_by_id(layer["value"])):
+            return None
+        try:
+            if not (query_context := chart.get_query_context()):
+                return None
+            _apply_annotation_overrides(query_context, layer, host_query)
+            predicate_keys = [
+                source.get_fetch_values_predicate_cache_key(query_object.to_dict())
+                for query_object in query_context.queries
+            ]
+        except SupersetException:
+            # The layer's fetch builds the same queries. Key with the marked
+            # results, apart from rows computed from the stored text.
+            return FETCH_VALUES_PREDICATE_QUERY_TIME_CACHE_KEY
+        return next(filter(None, predicate_keys), None)
 
     @staticmethod
     def _annotation_source_datasource(layer_value: Any) -> Datasource | None:

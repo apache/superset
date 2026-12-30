@@ -928,3 +928,281 @@ def test_chart_cache_key_of_another_datasource_type_has_no_marker(
 
     assert context.query_cache_key(query) == "hash"
     assert "fetch_values_predicate" not in hashed.call_args.args[0]
+
+
+SOURCE_CHART_ID = 7
+BASE_ANNOTATION_CONTEXT: dict[str, Any] = {
+    "user_id": None,
+    "source_rls": {str(SOURCE_CHART_ID): []},
+    "semantic_filter_protocol": "semantic-null-filters-v2",
+    "source_versions": {},
+}
+
+
+def _layer(value: int = SOURCE_CHART_ID, **kwargs: Any) -> dict[str, Any]:
+    return {
+        "name": f"layer {value}",
+        "sourceType": "line",
+        "annotationType": "EVENT",
+        "value": value,
+        **kwargs,
+    }
+
+
+def _source_chart(
+    orders: SqlaTable, *queries: dict[str, Any], chart_id: int = SOURCE_CHART_ID
+) -> Any:
+    """A chart on ``orders`` whose saved query context holds ``queries``."""
+    from superset.models.slice import Slice
+    from superset.utils import json
+
+    return Slice(
+        id=chart_id,
+        datasource_type="table",
+        datasource_id=orders.id,
+        query_context=json.dumps(
+            {
+                "datasource": {"id": orders.id, "type": "table"},
+                "queries": [_chart_query(**query) for query in queries],
+            }
+        ),
+    )
+
+
+def _use_charts(mocker: Any, *charts: Any) -> MagicMock:
+    by_id = {chart.id: chart for chart in charts}
+    return mocker.patch(
+        "superset.common.query_context_processor.ChartDAO.find_by_id",
+        side_effect=by_id.get,
+    )
+
+
+def _annotation_material(orders: SqlaTable, *layers: dict[str, Any]) -> dict[str, Any]:
+    """The annotation part of what a host chart on ``orders`` hashes for its key.
+
+    The host query does not apply the predicate itself.
+    """
+    from unittest.mock import patch
+
+    with patch(
+        "superset.common.query_object.hash_from_dict", return_value="hash"
+    ) as hashed:
+        _chart_cache_key(orders, annotation_layers=list(layers))
+    material = dict(hashed.call_args.args[0])
+    assert "fetch_values_predicate" not in material
+    return material["annotation_context"]
+
+
+@pytest.mark.parametrize("source_type", ["line", "table"])
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_host_cache_key_changes_when_only_the_annotation_source_applies_the_predicate(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any, source_type: str
+) -> None:
+    """Annotation rows are stored on the host chart's entry, so the host key
+    follows the marker of the source chart's queries, through the chart key."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+    _use_charts(mocker, _source_chart(orders, {"apply_fetch_values_predicate": True}))
+    layer = _layer(sourceType=source_type)
+
+    marked = _chart_cache_key(orders, annotation_layers=[layer])
+    assert _annotation_material(orders, layer) == BASE_ANNOTATION_CONTEXT | {
+        "source_fetch_values_predicate": {str(SOURCE_CHART_ID): MARKER}
+    }
+
+    mocker.patch.object(
+        SqlaTable, "get_fetch_values_predicate_cache_key", return_value=None
+    )
+    assert marked
+    assert _chart_cache_key(orders, annotation_layers=[layer]) != marked
+    assert _annotation_material(orders, layer) == BASE_ANNOTATION_CONTEXT
+
+
+@pytest.mark.parametrize(
+    "predicate, saved_queries",
+    [
+        # the source chart does not apply the predicate
+        (PREDICATE, [{}]),
+        (PREDICATE, [{"apply_fetch_values_predicate": False}]),
+        (PREDICATE, [{"extras": {"where": PREDICATE}}]),
+        # applied, without a sub-query to rewrite
+        ("amount   >=  10", [{"apply_fetch_values_predicate": True}]),
+        # no predicate to apply
+        (None, [{"apply_fetch_values_predicate": True}]),
+        ("", [{"apply_fetch_values_predicate": True}]),
+    ],
+)
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_host_cache_key_material_is_unchanged_for_an_unmarked_annotation_source(
+    orders_dataset: tuple[SqlaTable, list[str]],
+    mocker: Any,
+    predicate: str | None,
+    saved_queries: list[dict[str, Any]],
+) -> None:
+    """A host whose annotation source embeds no rewritten predicate hashes
+    exactly what it hashed before, and so keeps its key."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = predicate
+    _use_charts(mocker, _source_chart(orders, *saved_queries))
+
+    assert _annotation_material(orders, _layer()) == BASE_ANNOTATION_CONTEXT
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_annotation_source_chart_is_only_loaded_again_for_a_dataset_with_a_predicate(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    orders, _ = orders_dataset
+    chart = _source_chart(orders, {"apply_fetch_values_predicate": True})
+    built = mocker.spy(type(chart), "get_query_context")
+
+    orders.fetch_values_predicate = None
+    find = _use_charts(mocker, chart)
+    assert _annotation_material(orders, _layer()) == BASE_ANNOTATION_CONTEXT
+    assert find.call_count == 1
+    assert built.call_count == 0
+
+    orders.fetch_values_predicate = PREDICATE
+    find.reset_mock()
+    assert _annotation_material(orders, _layer()) != BASE_ANNOTATION_CONTEXT
+    assert find.call_count == 2
+    assert built.call_count == 1
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_host_cache_key_marks_each_annotation_source_on_its_own(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """Of several layers, only the ones whose source applies the predicate are
+    marked, in any query of the source chart, and a deleted chart is not."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+    _use_charts(
+        mocker,
+        _source_chart(orders, {}, {"apply_fetch_values_predicate": True}),
+        _source_chart(orders, {}, chart_id=8),
+    )
+
+    material = _annotation_material(
+        orders,
+        _layer(8),
+        _layer(),
+        _layer(9),
+        _layer(sourceType="NATIVE"),
+    )
+
+    assert material == BASE_ANNOTATION_CONTEXT | {
+        "source_rls": {"8": [], "7": [], "9": None},
+        "source_fetch_values_predicate": {"7": MARKER},
+    }
+
+
+@pytest.mark.parametrize(
+    "query_context",
+    [
+        None,
+        "",
+        '{"datasource": {"id": 2, "type": "table"}}',
+        '{"datasource": {"id": 2, "type": "table"}, "queries": "none"',
+    ],
+)
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_annotation_source_without_a_usable_query_context_is_not_marked(
+    orders_dataset: tuple[SqlaTable, list[str]],
+    mocker: Any,
+    query_context: str | None,
+) -> None:
+    """Such a layer fetches nothing, so there is no result to mark."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+    chart = _source_chart(orders, {"apply_fetch_values_predicate": True})
+    chart.query_context = query_context
+    chart.table = orders
+    _use_charts(mocker, chart)
+
+    material = _annotation_material(orders, _layer())
+
+    assert "source_fetch_values_predicate" not in material
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_annotation_source_marker_reads_the_query_the_layer_runs(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """The layer's overrides are applied before the marker is looked up, as
+    they are before the source chart's queries run."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = (
+        "amount = (SELECT MAX(amount) FROM "
+        "{{ 'ruled_sales' if time_grain == 'P1D' else 'orders' }})"
+    )
+    _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
+    _use_charts(mocker, _source_chart(orders, {"apply_fetch_values_predicate": True}))
+
+    assert _annotation_material(orders, _layer()) == BASE_ANNOTATION_CONTEXT
+    assert _annotation_material(
+        orders, _layer(overrides={"time_grain_sqla": "P1D"})
+    ) == BASE_ANNOTATION_CONTEXT | {
+        "source_fetch_values_predicate": {str(SOURCE_CHART_ID): MARKER}
+    }
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_annotation_source_is_marked_when_its_queries_cannot_be_built(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """A source that applies the predicate and whose queries cannot be read
+    is keyed with the marked results."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+    chart = _source_chart(orders, {"apply_fetch_values_predicate": True})
+    _use_charts(mocker, chart)
+    mocker.patch.object(
+        type(chart),
+        "get_query_context",
+        side_effect=QueryObjectValidationError("unreadable"),
+    )
+
+    assert _annotation_material(orders, _layer()) == BASE_ANNOTATION_CONTEXT | {
+        "source_fetch_values_predicate": {str(SOURCE_CHART_ID): MARKER}
+    }
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_annotation_source_chart_removed_between_reads_is_not_marked(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+    chart = _source_chart(orders, {"apply_fetch_values_predicate": True})
+    mocker.patch(
+        "superset.common.query_context_processor.ChartDAO.find_by_id",
+        side_effect=[chart, None],
+    )
+
+    assert _annotation_material(orders, _layer()) == BASE_ANNOTATION_CONTEXT
+
+
+def test_annotation_source_of_another_datasource_type_is_not_looked_up(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """Only a dataset has a fetch values predicate marker to look up."""
+    from superset.common.query_context_processor import QueryContextProcessor
+    from superset.models.sql_lab import Query
+
+    orders, _ = orders_dataset
+    source = MagicMock(spec=Query, fetch_values_predicate=PREDICATE)
+    source.get_inner_rls_cache_key.return_value = []
+    mocker.patch.object(
+        QueryContextProcessor, "_annotation_source_datasource", return_value=source
+    )
+    mocker.patch(
+        "superset.common.query_context_processor.security_manager.get_rls_cache_key",
+        return_value=[],
+    )
+    find = _use_charts(mocker)
+
+    material = _annotation_material(orders, _layer())
+
+    assert "source_fetch_values_predicate" not in material
+    find.assert_not_called()
