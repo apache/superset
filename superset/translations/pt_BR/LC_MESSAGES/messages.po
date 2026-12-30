@@ -16506,10 +16506,10 @@ msgstr "Pausar a atualização automática se a guia estiver inativa"
 msgid "Pause auto-refresh"
 msgstr "Pausar atualização automática"
 
-#, fuzzy
 msgid "Paused: unit no longer available"
 msgstr ""
 
+#, fuzzy
 msgid "Pending"
 msgstr "Pendente"
 

@@ -16334,10 +16334,10 @@ msgstr "اگر برگه غیرفعال است، بروزرسانی خودکار 
 msgid "Pause auto-refresh"
 msgstr "فواصل تازه‌سازی خودکار را تنظیم کنید"
 
-#, fuzzy
 msgid "Paused: unit no longer available"
 msgstr ""
 
+#, fuzzy
 msgid "Pending"
 msgstr "در حال انتظار"
 

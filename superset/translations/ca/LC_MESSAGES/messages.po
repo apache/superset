@@ -16329,10 +16329,10 @@ msgstr "Posa en pausa l'actualització automàtica si la pestanya està inactiva
 msgid "Pause auto-refresh"
 msgstr "Establir interval d'actualització automàtica"
 
-#, fuzzy
 msgid "Paused: unit no longer available"
 msgstr ""
 
+#, fuzzy
 msgid "Pending"
 msgstr "pendent"
 

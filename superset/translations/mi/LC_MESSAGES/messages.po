@@ -16223,10 +16223,10 @@ msgstr "Tūāhi i te whakahōu aunoa mēnā kāore te tāpiri e aho ana"
 msgid "Pause auto-refresh"
 msgstr "Tautuhi wā whakahou-aunoa"
 
-#, fuzzy
 msgid "Paused: unit no longer available"
 msgstr ""
 
+#, fuzzy
 msgid "Pending"
 msgstr "e tatari ana"
 

@@ -15840,10 +15840,10 @@ msgstr "Pozastavit automatické obnovování, pokud je záložka neaktivní"
 msgid "Pause auto-refresh"
 msgstr "Nastavit interval automatického obnovení"
 
-#, fuzzy
 msgid "Paused: unit no longer available"
 msgstr ""
 
+#, fuzzy
 msgid "Pending"
 msgstr "čeká"
 
