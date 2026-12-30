@@ -118,7 +118,6 @@ def test_adhoc_avg_metric_casts_on_mssql_dataset() -> None:
     assert "avg(cast(rating as numeric(38, 6)))" in rendered
 
 
-
 @pytest.mark.parametrize("dataset_type", [None, "", "   "])
 def test_adhoc_avg_metric_falls_back_to_metric_type(dataset_type) -> None:
     """A dataset column without a type must not hide the metric's type.
