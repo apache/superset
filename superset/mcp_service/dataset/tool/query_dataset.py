@@ -64,6 +64,7 @@ from superset.mcp_service.common.result_evidence import (
     drop_probe_row,
     exclusive_end_warning,
     filter_statuses,
+    NON_DATETIME_TIME_COLUMN_REASON,
     probe_limits,
     resolve_truncation,
     strict_filter_error,
@@ -374,24 +375,18 @@ async def _query_dataset(  # noqa: C901
             dttm_cols = _dttm_cols(dataset)
             if temporal_col not in dttm_cols:
                 main_dttm_col = _effective_time_column(temporal_col, dataset)
-                if main_dttm_col == temporal_col:
+                if main_dttm_col is None:
                     warnings.append(
                         f"Column '{temporal_col}' is not marked as a datetime "
-                        "column. The engine uses this configured main datetime "
-                        "column for time filtering."
+                        "column and no main datetime column is configured."
                     )
-                elif main_dttm_col is not None:
+                elif main_dttm_col != temporal_col:
                     warnings.append(
                         f"Column '{temporal_col}' is not marked as a datetime "
                         f"column. The engine uses the main datetime column "
                         f"'{main_dttm_col}' for time filtering instead."
                     )
                     temporal_col = main_dttm_col
-                else:
-                    warnings.append(
-                        f"Column '{temporal_col}' is not marked as a datetime "
-                        "column and no main datetime column is configured."
-                    )
 
             query_filters.append(
                 {
@@ -585,7 +580,21 @@ async def _query_dataset(  # noqa: C901
             [query_result],
             time_column=granularity,
             effective_time_column=_effective_time_column(granularity, dataset),
+            datetime_columns=_dttm_cols(dataset),
         )
+        # Derive this warning from the status so template-consumed and
+        # unbounded ranges cannot claim that SQL compared the bounds.
+        for status in filter_status:
+            if status.reason == NON_DATETIME_TIME_COLUMN_REASON:
+                warnings.append(
+                    f"Column '{status.col}' is not marked as a datetime "
+                    "column, so the time range bounds are compared as the "
+                    "column's stored type (for example as text). Values in "
+                    "another format can fall outside the window, and the "
+                    "range cannot be confirmed. Mark the column as datetime "
+                    "in the dataset settings, and set its date format if it "
+                    "is stored as text or a number."
+                )
         main_dttm_col = getattr(dataset, "main_dttm_col", None)
         if (
             getattr(dataset, "always_filter_main_dttm", False) is True

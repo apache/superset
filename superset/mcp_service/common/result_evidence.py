@@ -44,6 +44,11 @@ TEMPLATE_CONSUMED_REASON = (
     "consumed by the dataset's Jinja template; the engine does not report "
     "how the template used it"
 )
+NON_DATETIME_TIME_COLUMN_REASON = (
+    "the time column is not marked as a datetime column, so the engine compares "
+    "the range bounds as the column's stored type and cannot confirm the rows "
+    "were constrained"
+)
 NOT_REPORTED_REASON = "the query engine did not report this filter as applied"
 NO_TIME_BOUNDS_REASON = "the engine reported no time bounds for this range"
 
@@ -211,6 +216,7 @@ def time_range_status(
     report: EngineFilterReport,
     *,
     column_report_suffices: bool = False,
+    datetime_columns: set[str] | None = None,
 ) -> tuple[FilterState, str | None]:
     """Status of the primary time range applied on ``column``.
 
@@ -228,6 +234,8 @@ def time_range_status(
         )
     if column in report.template:
         return FILTER_UNRESOLVED, TEMPLATE_CONSUMED_REASON
+    if datetime_columns is not None and column not in datetime_columns:
+        return FILTER_UNRESOLVED, NON_DATETIME_TIME_COLUMN_REASON
     if not report.has_time_bounds:
         # A semantic view's one-sided range is rewritten to >= / < filters on
         # the column, which the engine reports by column instead of as bounds.
@@ -263,6 +271,7 @@ def filter_statuses(
     time_column: str | None = None,
     effective_time_column: str | None = None,
     column_report_suffices: bool = False,
+    datetime_columns: set[str] | None = None,
 ) -> list[FilterStatus]:
     """Classify each requested filter from the engines' own filter reports.
 
@@ -293,9 +302,18 @@ def filter_statuses(
                         else effective_time_column or time_column,
                         report,
                         column_report_suffices=column_report_suffices,
+                        datetime_columns=datetime_columns,
                     )
             else:
                 current = column_filter_status(col, report)
+                if (
+                    current[0] == FILTER_APPLIED
+                    and op == "TEMPORAL_RANGE"
+                    and datetime_columns is not None
+                    and col not in datetime_columns
+                    and not _is_no_time_range(val)
+                ):
+                    current = FILTER_UNRESOLVED, NON_DATETIME_TIME_COLUMN_REASON
             if _SEVERITY[current[0]] > _SEVERITY[worst[0]]:
                 worst = current
         statuses.append(
