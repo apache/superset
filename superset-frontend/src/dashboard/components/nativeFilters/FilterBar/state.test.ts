@@ -21,6 +21,7 @@ import { useSelector } from 'react-redux';
 import { DataMaskState, DataMaskStateWithId } from '@superset-ui/core';
 import {
   useAllAppliedDataMask,
+  useFilters,
   useFilterUpdates,
   useInitialization,
   useNativeFiltersDataMask,
@@ -43,6 +44,63 @@ afterEach(() => {
   document
     .querySelectorAll('[data-ui-anchor="chart"]')
     .forEach(node => node.remove());
+});
+
+// SIP-161: useFilters is the seam the filter bar and filter cards render from.
+// It overlays the API's localized_native_filter_names (keyed by filter id) onto
+// a display-only `localizedName`, leaving the canonical `name` untouched.
+const filterConfigState = (
+  nativeFilterConfiguration: object[],
+  localizedNativeFilterNames?: Record<string, string> | null,
+) => ({
+  dashboardState: { preselectNativeFilters: {} },
+  dashboardInfo: {
+    metadata: { native_filter_configuration: nativeFilterConfiguration },
+    localized_native_filter_names: localizedNativeFilterNames,
+  },
+});
+
+test('useFilters overlays localized names by id without touching the canonical name', () => {
+  mockUseSelector(
+    filterConfigState(
+      [
+        { id: 'NATIVE_FILTER-1', name: 'Region', filterType: 'filter_select' },
+        { id: 'NATIVE_FILTER-2', name: 'Sales', filterType: 'filter_select' },
+      ],
+      { 'NATIVE_FILTER-1': 'Région' },
+    ),
+  );
+
+  const { result } = renderHook(() => useFilters());
+
+  // Translated filter: display name overlaid, canonical name preserved.
+  expect(
+    (result.current['NATIVE_FILTER-1'] as { localizedName?: string | null })
+      .localizedName,
+  ).toBe('Région');
+  expect(result.current['NATIVE_FILTER-1'].name).toBe('Region');
+  // Untranslated filter: no localizedName, canonical name intact.
+  expect(
+    (result.current['NATIVE_FILTER-2'] as { localizedName?: string | null })
+      .localizedName,
+  ).toBeUndefined();
+  expect(result.current['NATIVE_FILTER-2'].name).toBe('Sales');
+});
+
+test('useFilters leaves filters canonical when no localized map is present', () => {
+  mockUseSelector(
+    filterConfigState([
+      { id: 'NATIVE_FILTER-1', name: 'Region', filterType: 'filter_select' },
+    ]),
+  );
+
+  const { result } = renderHook(() => useFilters());
+
+  expect(
+    (result.current['NATIVE_FILTER-1'] as { localizedName?: string | null })
+      .localizedName,
+  ).toBeUndefined();
+  expect(result.current['NATIVE_FILTER-1'].name).toBe('Region');
 });
 
 test('useNativeFiltersDataMask keeps only entries whose id carries the native filter prefix', () => {

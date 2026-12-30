@@ -20,7 +20,7 @@ import fetchMock from 'fetch-mock';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
-import { render, screen } from 'spec/helpers/testing-library';
+import { fireEvent, render, screen } from 'spec/helpers/testing-library';
 import { expectTruncatingTitle } from 'spec/helpers/listViewTitleCell';
 import {
   LAPTOP_CONTAINER_WIDTH,
@@ -75,14 +75,16 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-const renderList = () =>
+const sqlLabUser = { roles: { sql_lab: [['can_sqllab', 'Superset']] } };
+
+const renderList = (user: object = sqlLabUser) =>
   render(
     <MemoryRouter>
       <QueryParamProvider adapter={ReactRouter5Adapter}>
         <QueryHistoryList />
       </QueryParamProvider>
     </MemoryRouter>,
-    { useRedux: true },
+    { useRedux: true, initialState: { user } },
   );
 
 test('the first table name ellipsizes while the table count stays visible', async () => {
@@ -102,4 +104,26 @@ test('keeps Actions in view at a 1440px viewport', async () => {
   const table = screen.getByTestId('listview-table').querySelector('table')!;
   expect(getColumnWidthTotal(table)).toBeGreaterThan(LAPTOP_CONTAINER_WIDTH);
   expect(getPinnedEndHeaders(table)).toEqual(['Actions']);
+});
+
+test('offers Open in SQL Lab only to a user with SQL Lab access', async () => {
+  const { container } = renderList();
+  await screen.findByText(longTable);
+  expect(container.querySelector('a[href="/sqllab?queryId=1"]')).not.toBeNull();
+
+  fireEvent.click(screen.getByTestId('open-sql-preview-0'));
+  expect(await screen.findByTestId('open-in-sql-lab')).toBeInTheDocument();
+});
+
+test('hides Open in SQL Lab from a user without SQL Lab access', async () => {
+  const { container } = renderList({
+    roles: { Custom: [['can_read', 'Query']] },
+  });
+  await screen.findByText(longTable);
+  expect(container.querySelector('a[href^="/sqllab?"]')).toBeNull();
+  expect(screen.queryByRole('columnheader', { name: 'Actions' })).toBeNull();
+
+  fireEvent.click(screen.getByTestId('open-sql-preview-0'));
+  expect(await screen.findByTestId('toggle-user-sql')).toBeInTheDocument();
+  expect(screen.queryByTestId('open-in-sql-lab')).not.toBeInTheDocument();
 });

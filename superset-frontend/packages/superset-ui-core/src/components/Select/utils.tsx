@@ -21,8 +21,21 @@ import { ensureIsArray } from '@superset-ui/core';
 import { ReactElement, RefObject } from 'react';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { LabeledValue as AntdLabeledValue, SELECT_ALL_VALUE } from '.';
-import { StyledHelperText, StyledLoadingText, StyledSpin } from './styles';
-import { CustomLabeledValue, RawValue, SelectOptionsType, V } from './types';
+import {
+  StyledBulkActionsContainer,
+  StyledHelperText,
+  StyledLoadingText,
+  StyledNewOptionBadge,
+  StyledSpin,
+} from './styles';
+import { Button } from '../Button';
+import {
+  AntdProps,
+  CustomLabeledValue,
+  RawValue,
+  SelectOptionsType,
+  V,
+} from './types';
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return (
@@ -231,6 +244,19 @@ export const getSuffixIcon = (
   return <Icons.DownOutlined iconSize="s" aria-label="down" />;
 };
 
+/** Renders a dropdown option, with a badge on the ones typed in by the user. */
+export const renderOption: NonNullable<AntdProps['optionRender']> = option =>
+  isNewOption(option.data) || isNewOption(option) ? (
+    <>
+      {option.label || option.value}
+      <StyledNewOptionBadge data-test="new-option-badge">
+        {t('New')}
+      </StyledNewOptionBadge>
+    </>
+  ) : (
+    option.label || option.value
+  );
+
 export const dropDownRenderHelper = (
   originNode: ReactElement & { ref?: RefObject<HTMLElement> },
   isDropdownVisible: boolean,
@@ -239,6 +265,7 @@ export const dropDownRenderHelper = (
   helperText: string | undefined,
   errorComponent?: JSX.Element,
   bulkSelectComponents?: JSX.Element,
+  onDone?: () => void,
 ) => {
   if (!isDropdownVisible) {
     originNode.ref?.current?.scrollTo({ top: 0 });
@@ -274,7 +301,26 @@ export const dropDownRenderHelper = (
         <StyledHelperText role="note">{helperText}</StyledHelperText>
       )}
       {accessibilityNode}
-      {bulkSelectComponents}
+      {(bulkSelectComponents || onDone) && (
+        <StyledBulkActionsContainer justify="center" gap="small" wrap>
+          {bulkSelectComponents}
+          {onDone && (
+            <Button
+              type="link"
+              buttonStyle="link"
+              buttonSize="xsmall"
+              // Keep focus on the select input while clicking.
+              onMouseDown={e => e.preventDefault()}
+              onClick={e => {
+                e.stopPropagation();
+                onDone();
+              }}
+            >
+              {t('Done')}
+            </Button>
+          )}
+        </StyledBulkActionsContainer>
+      )}
     </>
   );
 };

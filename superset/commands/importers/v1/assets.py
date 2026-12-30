@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from dataclasses import replace
 from typing import Any, Optional
 
 from marshmallow import Schema
@@ -29,6 +30,7 @@ from superset.commands.base import BaseCommand
 from superset.commands.chart.importers.v1.utils import import_charts
 from superset.commands.dashboard.importers.v1.utils import (
     find_chart_uuids,
+    fit_imported_dashboard_defaults,
     import_dashboard,
     update_id_refs,
 )
@@ -40,11 +42,13 @@ from superset.commands.exceptions import (
     ImportFailedError,
 )
 from superset.commands.importers.exceptions import IncorrectVersionError
+from superset.commands.importers.v1.data_loads import deferred_data_loads
 from superset.commands.importers.v1.utils import (
     get_resource_mappings_batched,
     import_tag,
     load_configs,
     load_metadata,
+    summarize_validation_errors,
     validate_metadata_type,
 )
 from superset.commands.query.importers.v1.utils import import_saved_query
@@ -67,6 +71,12 @@ from superset.semantic_layers.import_export import (
     SemanticReferenceError,
 )
 from superset.subjects.utils import get_default_viewers_for_current_user
+from superset.time_range_limits.adjustments import (
+    check_consent,
+    TimeRangeAdjustment,
+    TimeRangeAdjustmentsRequiredError,
+    TimeRangeDefaultsInvalidError,
+)
 from superset.utils.core import get_user
 from superset.utils.decorators import on_error, transaction
 
@@ -92,6 +102,8 @@ def _on_import_error(ex: Exception) -> None:
             ForbiddenError,
             CommandInvalidError,
             IncorrectVersionError,
+            TimeRangeAdjustmentsRequiredError,
+            TimeRangeDefaultsInvalidError,
         ),
     ):
         raise ex
@@ -151,13 +163,16 @@ class ImportAssetsCommand(BaseCommand):
         self.encrypted_extra_secrets: dict[str, dict[str, str]] = (
             kwargs.get("encrypted_extra_secrets") or {}
         )
-        self._configs: dict[str, Any] = {}
         self.sparse = kwargs.get("sparse", False)
         self.ignore_unknown_fields: bool = kwargs.get("ignore_unknown_fields", False)
         self.warnings: list[str] = []
         # Defaults to ``True`` for backwards compatibility: historically this
         # command always overwrote existing assets.
         self.overwrite: bool = kwargs.get("overwrite", True)
+        self.adjust_time_ranges: bool = kwargs.get("adjust_time_ranges", False)
+        self.time_range_adjustments_fingerprint: Optional[str] = kwargs.get(
+            "time_range_adjustments_fingerprint"
+        )
 
     # pylint: disable=too-many-locals
     @staticmethod
@@ -166,6 +181,8 @@ class ImportAssetsCommand(BaseCommand):
         sparse: bool = False,
         contents: Optional[dict[str, Any]] = None,
         overwrite: bool = True,
+        adjust_time_ranges: bool = False,
+        fingerprint: Optional[str] = None,
     ) -> None:
         contents = {} if contents is None else contents
         semantic_info: dict[str, dict[str, Any]] = resolve_bundle_references(configs)
@@ -248,15 +265,21 @@ class ImportAssetsCommand(BaseCommand):
                     import_tag(config["tags"], contents, chart.id, "chart", db.session)
 
         # import dashboards
+        adjustments: list[TimeRangeAdjustment] = []
         for file_name, config in configs.items():
             if file_name.startswith("dashboards/"):
                 restore_dashboard_references(
                     config.get("metadata") or {}, semantic_info
                 )
                 config = update_id_refs(config, chart_ids, dataset_info)
-                dashboard = import_dashboard(
-                    config, overwrite=overwrite, default_viewers=default_viewers
-                )
+                try:
+                    dashboard, changes = import_dashboard(
+                        config, overwrite=overwrite, default_viewers=default_viewers
+                    )
+                except CommandInvalidError as ex:
+                    raise ImportFailedError(
+                        f"{file_name}: {ex.normalized_messages()}"
+                    ) from ex
 
                 # set ref in the dashboard_slices table
                 #
@@ -317,7 +340,22 @@ class ImportAssetsCommand(BaseCommand):
                         )
 
                 # Migrate any filter-box charts to native dashboard filters.
-                migrate_dashboard(dashboard)
+                migrated: dict[str, str] = {}
+                migrate_dashboard(dashboard, migrated)
+                if changes:
+                    try:
+                        changes += fit_imported_dashboard_defaults(dashboard, migrated)
+                    except TimeRangeDefaultsInvalidError as ex:
+                        raise TimeRangeDefaultsInvalidError(
+                            f"Error importing dashboard: {file_name}: "
+                            f"{ex.normalized_messages()}",
+                            [ValidationError({file_name: ex.normalized_messages()})],
+                        ) from ex
+                adjustments.extend(
+                    replace(item, file_name=file_name) for item in changes
+                )
+
+        check_consent(adjustments, adjust_time_ranges, fingerprint)
 
         # Remove all obsolete filter-box charts.
         for chart in charts:
@@ -326,8 +364,18 @@ class ImportAssetsCommand(BaseCommand):
 
     @transaction(on_error=_on_import_error)
     def run(self) -> None:
-        self.validate()
-        self._import(self._configs, self.sparse, self.contents, self.overwrite)
+        configs, warnings = self._configs_from_validate()
+        # Callers read ``command.warnings`` after ``run()``.
+        self.warnings = warnings
+        with deferred_data_loads():
+            self._import(
+                configs,
+                self.sparse,
+                self.contents,
+                self.overwrite,
+                self.adjust_time_ranges,
+                self.time_range_adjustments_fingerprint,
+            )
 
     # Maps asset file prefixes to the model class used to look up UUIDs for
     # the "already exists" validation check when ``overwrite`` is ``False``.
@@ -339,12 +387,14 @@ class ImportAssetsCommand(BaseCommand):
         "queries/": SavedQuery,
     }
 
-    def _bundle_entries_by_prefix(self) -> dict[str, list[tuple[str, str]]]:
+    def _bundle_entries_by_prefix(
+        self, configs: dict[str, Any]
+    ) -> dict[str, list[tuple[str, str]]]:
         """Group ``(file_name, uuid)`` pairs from the bundle by asset prefix."""
         bundle_by_prefix: dict[str, list[tuple[str, str]]] = {
             prefix: [] for prefix in self._MODEL_BY_PREFIX
         }
-        for file_name, config in self._configs.items():
+        for file_name, config in configs.items():
             uuid = config.get("uuid")
             if not uuid:
                 continue
@@ -355,7 +405,7 @@ class ImportAssetsCommand(BaseCommand):
         return bundle_by_prefix
 
     def _prevent_overwrite_existing_assets(
-        self, exceptions: list[ValidationError]
+        self, exceptions: list[ValidationError], configs: dict[str, Any]
     ) -> None:
         """
         When ``overwrite`` is ``False``, raise a clear validation error for any
@@ -368,7 +418,7 @@ class ImportAssetsCommand(BaseCommand):
         if self.overwrite:
             return
 
-        for prefix, entries in self._bundle_entries_by_prefix().items():
+        for prefix, entries in self._bundle_entries_by_prefix(configs).items():
             if not entries:
                 continue
             model_cls = self._MODEL_BY_PREFIX[prefix]
@@ -395,9 +445,110 @@ class ImportAssetsCommand(BaseCommand):
                         )
                     )
 
-    def validate(self) -> None:
+    # Cross-references between bundle assets, as ``(referencing prefix,
+    # reference field, referenced prefix, referenced model, referenced
+    # asset name)``. ``_import`` resolves each reference against the
+    # referenced assets included in the bundle -- plus, for sparse
+    # imports, the ones already in the database -- so a reference that
+    # resolves nowhere raises an unhandled ``KeyError`` partway through
+    # the import.
+    _REFERENCES: list[tuple[str, str, str, Any, str]] = [
+        ("charts/", "dataset_uuid", "datasets/", SqlaTable, "Dataset"),
+        ("datasets/", "database_uuid", "databases/", Database, "Database"),
+        ("queries/", "database_uuid", "databases/", Database, "Database"),
+    ]
+
+    def _validate_bundle_references(
+        self, exceptions: list[ValidationError], configs: dict[str, Any]
+    ) -> None:
+        """
+        Collect a validation error for every bundle cross-reference that
+        ``_import`` cannot resolve (see ``_REFERENCES``), naming the file
+        that carries the reference and the asset it points to.
+
+        Only the referenced UUIDs that are missing from the bundle are
+        looked up in the database, so the cost scales with the number of
+        unresolved references rather than with the total number of stored
+        assets.
+        """
+        bundle_uuids = {
+            prefix: {uuid for _, uuid in entries}
+            for prefix, entries in self._bundle_entries_by_prefix(configs).items()
+        }
+        for prefix, field, target_prefix, model, target_name in self._REFERENCES:
+            unresolved: dict[str, list[str]] = {}
+            for file_name, config in configs.items():
+                if not file_name.startswith(prefix):
+                    continue
+                target = config.get(field)
+                if not target:
+                    continue
+                target = str(target)
+                if target not in bundle_uuids[target_prefix]:
+                    unresolved.setdefault(target, []).append(file_name)
+            if unresolved:
+                self._flag_unresolved_references(
+                    unresolved, model, target_name, exceptions
+                )
+
+    def _flag_unresolved_references(
+        self,
+        unresolved: dict[str, list[str]],
+        model: Any,
+        target_name: str,
+        exceptions: list[ValidationError],
+    ) -> None:
+        """
+        Append a validation error for each reference in ``unresolved``
+        (referenced UUID -> files carrying the reference) that the
+        database cannot resolve either. Sparse imports resolve references
+        against the database, so only non-sparse imports flag a reference
+        to an asset that exists there but is not in the bundle.
+        """
+        existing = {
+            str(uuid)
+            for (uuid,) in db.session.query(model.uuid)
+            .filter(model.uuid.in_(list(unresolved)))
+            .all()
+        }
+        for target, file_names in unresolved.items():
+            if target in existing and self.sparse:
+                continue
+            if target in existing:
+                message = (
+                    f"{target_name} {target} exists in the database but "
+                    "is not included in the bundle; include it in the "
+                    "bundle or import with sparse=true"
+                )
+            else:
+                message = (
+                    f"{target_name} {target} is not included in the "
+                    "bundle and does not exist in the database"
+                )
+            for file_name in file_names:
+                exceptions.append(ValidationError({file_name: message}))
+
+    def validate(  # type: ignore[override]
+        self,
+    ) -> tuple[dict[str, Any], list[str]]:
+        return self._validated_configs()
+
+    def _configs_from_validate(self) -> tuple[dict[str, Any], list[str]]:
+        """Run ``validate()`` and return the configs and warnings it checked.
+
+        ``validate()`` stays the extension point, so a subclass that only
+        overrides it still has those checks run. The built-in ``validate()``
+        returns the checked pair, and ``run()`` uses that pair.
+        """
+        validated = self.validate()
+        if validated is None:
+            return self._validated_configs()
+        return validated
+
+    def _validated_configs(self) -> tuple[dict[str, Any], list[str]]:
+        """Parse and check the assets bundle without storing command state."""
         exceptions: list[ValidationError] = []
-        self.warnings.clear()
+        warnings: list[str] = []
 
         # verify that the metadata file is present and valid
         try:
@@ -407,7 +558,7 @@ class ImportAssetsCommand(BaseCommand):
             metadata = None
         validate_metadata_type(metadata, "assets", exceptions)
 
-        self._configs = load_configs(
+        configs = load_configs(
             self.contents,
             self.schemas,
             self.passwords,
@@ -417,12 +568,13 @@ class ImportAssetsCommand(BaseCommand):
             self.ssh_tunnel_priv_key_passwords,
             self.encrypted_extra_secrets,
             ignore_unknown_fields=self.ignore_unknown_fields,
-            warnings=self.warnings,
+            warnings=warnings,
         )
-        self._prevent_overwrite_existing_assets(exceptions)
+        self._prevent_overwrite_existing_assets(exceptions, configs)
+        self._validate_bundle_references(exceptions, configs)
 
         if exceptions:
             raise CommandInvalidError(
-                "Error importing assets",
-                exceptions,
+                summarize_validation_errors("assets", exceptions), exceptions
             )
+        return configs, warnings

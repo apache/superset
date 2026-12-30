@@ -99,6 +99,7 @@ test('validates a category-axis x instead of coercing it to a number', () => {
 });
 
 test('rebaseSeriesData locates a category baseline by displayed position, not string order', () => {
+  // '10' follows '2' on screen but would qualify as an earlier baseline as text.
   const displayed: SeriesDataPoint[] = [
     ['1', 0],
     ['2', 1],

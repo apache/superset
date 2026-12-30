@@ -384,3 +384,49 @@ def test_semantic_setup_documentation_drops_unsafe_url(
         and "SEMANTIC_LAYER_DOCUMENTATION_URL" in record.getMessage()
     ] == ["Dropped invalid SEMANTIC_LAYER_DOCUMENTATION_URL"]
     assert "secret" not in caplog.text
+
+
+def test_theme_is_resolved_per_request_not_from_the_cached_payload(
+    app_context: None,
+) -> None:
+    """The theme slice is built from config values a deployment may compute per
+    request, so it must not be served from a payload memoized on user and
+    locale alone."""
+    themes = [
+        {
+            "theme": {
+                "default": {},
+                "dark": {"algorithm": "dark"},
+                "defaultMode": "dark",
+            }
+        },
+        {"theme": {"default": {}, "dark": {}, "defaultMode": "default"}},
+    ]
+
+    with (
+        patch("superset.views.base.menu_data", return_value={}),
+        patch(
+            "superset.views.base.cached_common_bootstrap_data",
+            return_value={"conf": {}},
+        ) as cached,
+        patch(
+            "superset.views.base.get_theme_bootstrap_data",
+            side_effect=themes,
+        ) as theme_data,
+    ):
+        first = common_bootstrap_payload()
+        second = common_bootstrap_payload()
+
+    assert cached.call_count == 2
+    assert theme_data.call_count == 2
+    assert first["theme"]["dark"] == {"algorithm": "dark"}
+    assert second["theme"]["dark"] == {}
+
+
+def test_cached_payload_carries_no_theme(app_context: None) -> None:
+    """The structural half of the rule above: whatever the memoized payload
+    holds is reused for 60 seconds, so the theme must not be in it."""
+    with patch("superset.views.base.menu_data", return_value={}):
+        payload = cached_common_bootstrap_data.uncached(user_id=1, locale=None)
+
+    assert "theme" not in payload

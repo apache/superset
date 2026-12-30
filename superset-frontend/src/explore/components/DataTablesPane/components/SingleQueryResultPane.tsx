@@ -16,11 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { styled } from '@apache-superset/core/theme';
 import { GridTable } from 'src/components/GridTable';
 import { GridSize } from 'src/components/GridTable/constants';
 import {
+  getResultColumnHeader,
   useGridColumns,
   useKeywordFilter,
   useGridHeight,
@@ -50,10 +51,12 @@ export const SingleQueryResultPane = ({
   data,
   colnames,
   coltypes,
+  collabels,
   rowcount,
   datasourceId,
   canDownload,
   columnDisplayNames,
+  labelMap,
   rowLimit,
   rowLimitOptions,
   effectiveRowLimit,
@@ -68,8 +71,28 @@ export const SingleQueryResultPane = ({
   const [filterText, setFilterText] = useState('');
   const { gridHeight, measuredRef } = useGridHeight();
 
-  const columns = useGridColumns(colnames, coltypes, data, columnDisplayNames);
-  const keywordFilter = useKeywordFilter(filterText);
+  const columns = useGridColumns(
+    colnames,
+    coltypes,
+    collabels,
+    data,
+    columnDisplayNames,
+    labelMap,
+  );
+  const columnLabels = useMemo(
+    () =>
+      colnames.map((colname, index) =>
+        getResultColumnHeader(
+          colname,
+          index,
+          collabels,
+          columnDisplayNames,
+          labelMap,
+        ),
+      ),
+    [colnames, collabels, columnDisplayNames, labelMap],
+  );
+  const keywordFilter = useKeywordFilter(filterText, colnames, coltypes);
 
   const handleInputChange = useCallback(
     (input: string) => setFilterText(input),
@@ -81,6 +104,7 @@ export const SingleQueryResultPane = ({
       <TableControls
         data={data}
         columnNames={colnames}
+        columnLabels={columnLabels}
         columnTypes={coltypes}
         rowcount={rowcount}
         datasourceId={datasourceId}

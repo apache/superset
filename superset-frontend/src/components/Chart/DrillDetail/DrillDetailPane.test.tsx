@@ -443,7 +443,7 @@ test('should use verbose_map for column headers when available', async () => {
 });
 
 /**
- * sc-111089 T013: given a semantic-view-shaped resource, the pane shows the
+ * Given a semantic-view-shaped resource, the pane shows the
  * view's name and renders the metadata rows the structure payload cannot fill
  * in their explicit "Not available" state — an accepted, pinned degradation,
  * never another object's values.

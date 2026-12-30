@@ -37,9 +37,6 @@ const REACT_DND_SETTLE_MS = 50;
  * the native drag sequence ourselves, threading a single shared `DataTransfer`
  * object through every event so react-dnd's monitor sees a consistent payload.
  *
- * Mirrors the synthetic-event sequence used by the deprecated Cypress `drag`
- * helper (cypress-base/cypress/utils/index.ts).
- *
  * @param page - Playwright page (used to mint the shared DataTransfer)
  * @param source - The draggable element (or a descendant; drag events bubble)
  * @param target - The drop target element
@@ -53,9 +50,6 @@ export async function html5DragAndDrop(
   // is virtualized, so a separate scroll action can detach the element between
   // resolution and use; dispatchEvent only requires the node to be attached.
 
-  // A single DataTransfer shared across every event in the sequence: react-dnd's
-  // HTML5 backend reads/writes drag state through it, so reusing one handle is
-  // what makes the monitor treat this as one coherent drag.
   const dataTransfer = await page.evaluateHandle(() => new DataTransfer());
 
   await source.dispatchEvent('dragstart', { dataTransfer });

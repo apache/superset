@@ -23,11 +23,13 @@ RBAC logic is tested directly in test_auth_rbac.py.
 """
 
 import copy
+import os
+import time
 from collections.abc import Iterator
 from contextvars import Token
 from dataclasses import dataclass
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 from fastmcp.server.middleware import dereference
@@ -35,6 +37,17 @@ from fastmcp.tools.base import Tool
 from flask_appbuilder.security.sqla.models import User
 
 from superset.mcp_service.auth import _mcp_guest_var, _mcp_user_id_var
+
+
+@pytest.fixture
+def utc_timezone() -> Iterator[None]:
+    """Keep parsedatetime's local clock aligned with UTC-frozen test instants."""
+    try:
+        with patch.dict(os.environ, {"TZ": "UTC"}):
+            time.tzset()
+            yield
+    finally:
+        time.tzset()
 
 
 @dataclass(frozen=True)

@@ -535,16 +535,13 @@ def execute_task(  # noqa: C901
         )
         return {"status": status, "task_uuid": task_uuid}
 
-    # Prerequisites satisfied → claim the task and run it under the heartbeat.
-    # Claim first so a redelivered duplicate that loses the claim never records
-    # its Celery id or refreshes the heartbeat of a task another worker holds.
+    # Only the claim winner records its Celery ID and starts the heartbeat.
     if (rejected := _claim_task(native_uuid, task_type)) is not None:
         return rejected
     _persist_celery_task_id(task, self.request.id)
     app = current_app._get_current_object()  # noqa: SLF001
     with task_heartbeat(task.id, app) as heartbeat:
-        # The heartbeat thread only starts now. If recording the Celery id stalled
-        # past the orphan window, the reaper may already have finalized the task.
+        # The reaper may finalize the task while the Celery ID is being recorded.
         current = TaskDAO.find_one_or_none(uuid=native_uuid, skip_base_filter=True)
         if current is None or current.status in TERMINAL_STATES:
             logger.warning(
@@ -563,10 +560,6 @@ def execute_task(  # noqa: C901
 
 def _claim_task(native_uuid: UUID, task_type: str) -> dict[str, Any] | None:
     """Atomically claim PENDING -> IN_PROGRESS, stamping the first heartbeat.
-
-    The heartbeat is stamped in the same UPDATE as the claim, so only the copy
-    that owns the task ever writes it, and a worker that dies right after the
-    claim still leaves a heartbeat for the reaper to find.
 
     :returns: None if claimed, else the result dict for the caller to return
     """

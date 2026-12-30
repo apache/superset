@@ -27,6 +27,7 @@ from superset.commands.explore.form_data.parameters import CommandParameters
 from superset.commands.explore.form_data.update import UpdateFormDataCommand
 from superset.commands.temporary_cache.exceptions import (
     TemporaryCacheAccessDeniedError,
+    TemporaryCacheDatabaseTimeoutError,
     TemporaryCacheResourceNotFoundError,
 )
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP
@@ -34,6 +35,7 @@ from superset.exceptions import SupersetTemplateException
 from superset.explore.form_data.schemas import FormDataPostSchema, FormDataPutSchema
 from superset.extensions import event_logger
 from superset.semantic_layers.access import SemanticLayersDisabledError
+from superset.temporary_cache.utils import valid_tab_id
 from superset.views.base_api import BaseSupersetApi, requires_json, statsd_metrics
 
 logger = logging.getLogger(__name__)
@@ -93,10 +95,12 @@ class ExploreFormDataRestApi(BaseSupersetApi):
               $ref: '#/components/responses/422'
             500:
               $ref: '#/components/responses/500'
+            503:
+              description: Metadata database temporarily unavailable
         """
         try:
             item = self.add_model_schema.load(request.json)
-            tab_id = request.args.get("tab_id")
+            tab_id = valid_tab_id(request.args.get("tab_id"))
             args = CommandParameters(
                 datasource_id=item["datasource_id"],
                 datasource_type=item["datasource_type"],
@@ -112,6 +116,8 @@ class ExploreFormDataRestApi(BaseSupersetApi):
             return self.response(403, message=str(ex))
         except TemporaryCacheResourceNotFoundError as ex:
             return self.response(404, message=str(ex))
+        except TemporaryCacheDatabaseTimeoutError as ex:
+            return self.response(ex.status, message=str(ex))
         except (SupersetTemplateException, SemanticLayersDisabledError) as ex:
             return self.response(ex.status, message=str(ex))
 
@@ -168,7 +174,7 @@ class ExploreFormDataRestApi(BaseSupersetApi):
         """
         try:
             item = self.edit_model_schema.load(request.json)
-            tab_id = request.args.get("tab_id")
+            tab_id = valid_tab_id(request.args.get("tab_id"))
             args = CommandParameters(
                 datasource_id=item["datasource_id"],
                 datasource_type=item["datasource_type"],
@@ -289,7 +295,7 @@ class ExploreFormDataRestApi(BaseSupersetApi):
               $ref: '#/components/responses/500'
         """
         try:
-            tab_id = request.args.get("tab_id")
+            tab_id = valid_tab_id(request.args.get("tab_id"))
             args = CommandParameters(key=key, tab_id=tab_id)
             result = DeleteFormDataCommand(args).run()
             if not result:

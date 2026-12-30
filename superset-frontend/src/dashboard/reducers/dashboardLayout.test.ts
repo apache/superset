@@ -16,18 +16,27 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { createStore } from 'redux';
+import undoableLayoutReducer from './undoableDashboardLayout';
 import layoutReducer, {
   recursivelyDeleteChildren,
 } from 'src/dashboard/reducers/dashboardLayout';
 
 import {
   UPDATE_COMPONENTS,
+  UPDATE_COMPONENTS_PARENTS_LIST,
   DELETE_COMPONENT,
   CREATE_COMPONENT,
   MOVE_COMPONENT,
   CREATE_TOP_LEVEL_TABS,
   DELETE_TOP_LEVEL_TABS,
 } from 'src/dashboard/actions/dashboardLayout';
+
+import {
+  fillTabUrlNames,
+  getTabUrlNames,
+  resolveActiveTabs,
+} from 'src/dashboard/util/tabUrlNames';
 
 import type { DashboardLayout } from 'src/dashboard/types';
 
@@ -577,6 +586,8 @@ test('should update parents array when creating top-level tabs', () => {
     component => component.type === TAB_TYPE,
   )!;
 
+  expect(tabComponent.meta.urlName).toBeUndefined();
+
   // Verify parents are updated for moved components
   expect(result.row1.parents).toContain(tabComponent.id);
   expect(result.chart1.parents).toContain(tabComponent.id);
@@ -657,4 +668,440 @@ test('recursivelyDeleteChildren should be error proof with bad inputs', () => {
       null as unknown as Parameters<typeof recursivelyDeleteChildren>[2],
     );
   }).not.toThrow();
+});
+
+test('new tabs derive their URL names from the title at save time', () => {
+  const layout = {
+    [DASHBOARD_ROOT_ID]: {
+      id: DASHBOARD_ROOT_ID,
+      type: DASHBOARD_ROOT_TYPE,
+      children: ['TABS-root'],
+    },
+    'TABS-root': { id: 'TABS-root', type: TABS_TYPE, children: ['TAB-first'] },
+    'TAB-first': {
+      id: 'TAB-first',
+      type: TAB_TYPE,
+      children: [],
+      meta: { text: 'Sales', urlName: 'sales' },
+    },
+  };
+  const result = testReducer(layout, {
+    type: CREATE_COMPONENT,
+    payload: {
+      dropResult: {
+        source: { id: NEW_COMPONENTS_SOURCE_ID, type: '' },
+        destination: { id: 'TABS-root', type: TABS_TYPE, index: 1 },
+        dragging: { id: 'NEW_TAB', type: TAB_TYPE },
+      },
+    },
+  });
+  const [, newTabId] = result['TABS-root'].children;
+  expect(result[newTabId].meta.urlName).toBeUndefined();
+  const titled = testReducer(result, {
+    type: UPDATE_COMPONENTS,
+    payload: {
+      nextComponents: {
+        [newTabId]: {
+          ...result[newTabId],
+          meta: { ...result[newTabId].meta, text: 'EMEA' },
+        },
+      },
+    },
+  });
+  expect(getTabUrlNames(titled)[newTabId]).toBe('emea');
+  const saved = testReducer(titled, { type: UPDATE_COMPONENTS_PARENTS_LIST });
+  expect(saved[newTabId].meta.urlName).toBe('emea');
+  expect(titled[newTabId].meta.urlName).toBeUndefined();
+  expect(result['TAB-first'].meta.urlName).toBe('sales');
+  expect(layout['TAB-first'].meta).toEqual({ text: 'Sales', urlName: 'sales' });
+});
+
+test.each([false, true])(
+  'moving a tab group does not claim destination history (existing alias: %s)',
+  existingAlias => {
+    const node = (
+      id: string,
+      type: string,
+      children: string[] = [],
+      meta = {},
+    ): DashboardLayout[string] => ({ id, type, children, meta });
+    const layout = {
+      ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['GRID_ID']),
+      GRID_ID: node('GRID_ID', DASHBOARD_GRID_TYPE, ['TABS-root']),
+      'TABS-root': node('TABS-root', TABS_TYPE, ['TAB-parent', 'TAB-existing']),
+      'TAB-parent': node('TAB-parent', TAB_TYPE, ['TABS-moved'], {
+        text: 'Regions',
+        urlName: 'regions',
+      }),
+      'TAB-existing': node('TAB-existing', TAB_TYPE, [], {
+        text: 'Sales',
+        urlName: existingAlias ? 'income' : 'sales',
+        previousUrlNames: existingAlias ? ['sales'] : [],
+      }),
+      'TABS-moved': node('TABS-moved', TABS_TYPE, ['TAB-moved']),
+      'TAB-moved': node('TAB-moved', TAB_TYPE, [], {
+        text: 'Sales',
+        urlName: existingAlias ? 'revenue' : 'sales',
+        previousUrlNames: existingAlias ? ['sales', 'old-name'] : ['revenue'],
+      }),
+    };
+    const moved = testReducer(layout, {
+      type: MOVE_COMPONENT,
+      payload: {
+        dropResult: {
+          source: { id: 'TAB-parent', type: TAB_TYPE, index: 0 },
+          destination: { id: 'GRID_ID', type: DASHBOARD_GRID_TYPE, index: 0 },
+          dragging: { id: 'TABS-moved', type: TABS_TYPE },
+        },
+      },
+    });
+    expect(getTabUrlNames(moved)['TAB-existing']).toBe(
+      existingAlias ? 'income' : 'sales',
+    );
+    expect(getTabUrlNames(moved)['TAB-moved']).toBe(
+      existingAlias ? 'revenue' : 'sales-2',
+    );
+    expect(resolveActiveTabs(moved, ['sales']).tabIds).toEqual([
+      'TAB-existing',
+    ]);
+    expect(moved['TAB-moved'].meta.previousUrlNames).toEqual(
+      existingAlias ? ['old-name'] : ['revenue'],
+    );
+    const renamed = testReducer(moved, {
+      type: UPDATE_COMPONENTS,
+      payload: {
+        nextComponents: {
+          'TAB-existing': {
+            ...moved['TAB-existing'],
+            meta: {
+              text: 'Sales',
+              urlName: 'income',
+              previousUrlNames: ['sales'],
+            },
+          },
+        },
+      },
+    });
+    expect(resolveActiveTabs(renamed, ['sales']).tabIds).toEqual([
+      'TAB-existing',
+    ]);
+    expect(resolveActiveTabs(moved, ['sales']).tabIds).toEqual([
+      'TAB-existing',
+    ]);
+    fillTabUrlNames(moved);
+    expect(moved['TAB-existing'].meta.urlName).toBe(
+      existingAlias ? 'income' : 'sales',
+    );
+    expect(layout['TAB-moved'].meta.urlName).toBe(
+      existingAlias ? 'revenue' : 'sales',
+    );
+  },
+);
+
+test('the real store freezes new tab URL names on save before a later title edit', () => {
+  const node = (
+    id: string,
+    type: string,
+    children: string[] = [],
+    meta = {},
+  ): DashboardLayout[string] => ({ id, type, children, meta });
+  const layout: DashboardLayout = {
+    ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['TABS-root']),
+    'TABS-root': node('TABS-root', TABS_TYPE, ['TAB-new']),
+    'TAB-new': node('TAB-new', TAB_TYPE, [], { text: 'Tab' }),
+  };
+  const store = createStore(undoableLayoutReducer, {
+    past: [],
+    present: layout,
+    future: [],
+  });
+  const editTitle = (text: string) =>
+    store.dispatch({
+      type: UPDATE_COMPONENTS,
+      payload: {
+        nextComponents: {
+          'TAB-new': {
+            ...store.getState().present['TAB-new'],
+            meta: {
+              ...store.getState().present['TAB-new'].meta,
+              text,
+            },
+          },
+        },
+      },
+    });
+  editTitle('EMEA');
+  store.dispatch({ type: UPDATE_COMPONENTS_PARENTS_LIST });
+  expect(store.getState().present['TAB-new'].meta.urlName).toBe('emea');
+  editTitle('Europe');
+  expect(getTabUrlNames(store.getState().present)['TAB-new']).toBe('emea');
+  expect(layout['TAB-new'].meta).toEqual({ text: 'Tab' });
+});
+
+test('save-time layout normalization does not add undo steps on repeated saves', () => {
+  const store = createStore(undoableLayoutReducer);
+  store.dispatch({
+    type: 'HYDRATE_DASHBOARD',
+    data: {
+      dashboardLayout: {
+        present: {
+          ROOT_ID: {
+            id: 'ROOT_ID',
+            type: DASHBOARD_ROOT_TYPE,
+            children: ['TAB-new'],
+            meta: {},
+          },
+          'TAB-new': {
+            id: 'TAB-new',
+            type: TAB_TYPE,
+            children: [],
+            meta: { text: 'EMEA' },
+          },
+        },
+      },
+    },
+  });
+  store.dispatch({ type: UPDATE_COMPONENTS_PARENTS_LIST });
+  expect(store.getState().present['TAB-new'].meta.urlName).toBe('emea');
+  expect(store.getState().past).toHaveLength(0);
+  store.dispatch({ type: UPDATE_COMPONENTS_PARENTS_LIST });
+  expect(store.getState().past).toHaveLength(0);
+});
+
+test('moving an unsaved tab does not take the derived name of a resident tab', () => {
+  const node = (
+    id: string,
+    type: string,
+    children: string[] = [],
+    meta = {},
+  ): DashboardLayout[string] => ({ id, type, children, meta });
+  const layout = {
+    ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['GRID_ID']),
+    GRID_ID: node('GRID_ID', DASHBOARD_GRID_TYPE, ['TABS-root']),
+    'TABS-root': node('TABS-root', TABS_TYPE, ['TAB-parent', 'TAB-existing']),
+    'TAB-parent': node('TAB-parent', TAB_TYPE, ['TABS-moved'], {
+      text: 'Regions',
+    }),
+    'TAB-existing': node('TAB-existing', TAB_TYPE, [], { text: 'Sales' }),
+    'TABS-moved': node('TABS-moved', TABS_TYPE, ['TAB-moved', 'TAB-other']),
+    'TAB-moved': node('TAB-moved', TAB_TYPE, [], { text: 'Sales' }),
+    'TAB-other': node('TAB-other', TAB_TYPE, [], { text: 'Other' }),
+  };
+  expect(getTabUrlNames(layout)['TAB-existing']).toBe('sales');
+  expect(getTabUrlNames(layout)['TAB-moved']).toBe('sales');
+
+  // The moved group lands ahead of the resident tab in layout order.
+  const moved = testReducer(layout, {
+    type: MOVE_COMPONENT,
+    payload: {
+      dropResult: {
+        source: { id: 'TAB-parent', type: TAB_TYPE, index: 0 },
+        destination: { id: 'GRID_ID', type: DASHBOARD_GRID_TYPE, index: 0 },
+        dragging: { id: 'TABS-moved', type: TABS_TYPE },
+      },
+    },
+  });
+
+  expect(getTabUrlNames(moved)['TAB-existing']).toBe('sales');
+  expect(getTabUrlNames(moved)['TAB-moved']).toBe('sales-2');
+  // A tab whose derived name is free in its new scope stays title-derived.
+  expect(moved['TAB-other'].meta.urlName).toBeUndefined();
+  expect(moved['TAB-existing'].meta.urlName).toBeUndefined();
+  fillTabUrlNames(moved);
+  expect(moved['TAB-existing'].meta.urlName).toBe('sales');
+  expect(moved['TAB-moved'].meta.urlName).toBe('sales-2');
+});
+
+test('moving a group keeps stored names ahead of unsaved siblings', () => {
+  const node = (
+    id: string,
+    type: string,
+    children: string[] = [],
+    meta = {},
+  ): DashboardLayout[string] => ({ id, type, children, meta });
+  const layout = {
+    ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['GRID_ID']),
+    GRID_ID: node('GRID_ID', DASHBOARD_GRID_TYPE, ['TABS-root']),
+    'TABS-root': node('TABS-root', TABS_TYPE, ['TAB-parent']),
+    'TAB-parent': node('TAB-parent', TAB_TYPE, ['TABS-moved'], {
+      text: 'Regions',
+    }),
+    'TABS-moved': node('TABS-moved', TABS_TYPE, ['TAB-unsaved', 'TAB-saved']),
+    'TAB-unsaved': node('TAB-unsaved', TAB_TYPE, [], { text: 'Sales' }),
+    'TAB-saved': node('TAB-saved', TAB_TYPE, [], {
+      text: 'Sales',
+      urlName: 'sales',
+    }),
+  };
+  expect(getTabUrlNames(layout)['TAB-unsaved']).toBe('sales-2');
+
+  const moved = testReducer(layout, {
+    type: MOVE_COMPONENT,
+    payload: {
+      dropResult: {
+        source: { id: 'TAB-parent', type: TAB_TYPE, index: 0 },
+        destination: { id: 'GRID_ID', type: DASHBOARD_GRID_TYPE, index: 0 },
+        dragging: { id: 'TABS-moved', type: TABS_TYPE },
+      },
+    },
+  });
+
+  expect(moved['TAB-saved'].meta.urlName).toBe('sales');
+  expect(getTabUrlNames(moved)['TAB-saved']).toBe('sales');
+  expect(getTabUrlNames(moved)['TAB-unsaved']).toBe('sales-2');
+  // No resident needed protecting, so the unsaved tab still follows its title.
+  expect(moved['TAB-unsaved'].meta.urlName).toBeUndefined();
+  const renamed = testReducer(moved, {
+    type: UPDATE_COMPONENTS,
+    payload: {
+      nextComponents: {
+        'TAB-unsaved': {
+          ...moved['TAB-unsaved'],
+          meta: { ...moved['TAB-unsaved'].meta, text: 'Forecast' },
+        },
+      },
+    },
+  });
+  expect(getTabUrlNames(renamed)['TAB-unsaved']).toBe('forecast');
+});
+
+test.each([
+  [
+    'duplicate stored names',
+    { text: 'Sales', urlName: 'sales' },
+    { text: 'Revenue', urlName: 'sales' },
+  ],
+  [
+    'a derived suffix that a resident uses',
+    { text: 'Sales', urlName: 'sales' },
+    { text: 'Sales 2' },
+  ],
+])('moving an unsaved tab keeps resident names with %s', (_, first, second) => {
+  const node = (
+    id: string,
+    type: string,
+    children: string[] = [],
+    meta = {},
+  ): DashboardLayout[string] => ({ id, type, children, meta });
+  const layout = {
+    ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['GRID_ID']),
+    GRID_ID: node('GRID_ID', DASHBOARD_GRID_TYPE, ['TABS-root']),
+    'TABS-root': node('TABS-root', TABS_TYPE, [
+      'TAB-parent',
+      'TAB-first',
+      'TAB-second',
+    ]),
+    'TAB-parent': node('TAB-parent', TAB_TYPE, ['TABS-moved'], {
+      text: 'Regions',
+    }),
+    'TAB-first': node('TAB-first', TAB_TYPE, [], first),
+    'TAB-second': node('TAB-second', TAB_TYPE, [], second),
+    'TABS-moved': node('TABS-moved', TABS_TYPE, ['TAB-moved', 'TAB-other']),
+    'TAB-moved': node('TAB-moved', TAB_TYPE, [], { text: 'Sales' }),
+    'TAB-other': node('TAB-other', TAB_TYPE, [], { text: 'Other' }),
+  };
+  const before = getTabUrlNames(layout);
+
+  const moved = testReducer(layout, {
+    type: MOVE_COMPONENT,
+    payload: {
+      dropResult: {
+        source: { id: 'TAB-parent', type: TAB_TYPE, index: 0 },
+        destination: { id: 'GRID_ID', type: DASHBOARD_GRID_TYPE, index: 0 },
+        dragging: { id: 'TABS-moved', type: TABS_TYPE },
+      },
+    },
+  });
+
+  const after = getTabUrlNames(moved);
+  expect(after['TAB-first']).toBe(before['TAB-first']);
+  expect(after['TAB-second']).toBe(before['TAB-second']);
+  expect(after['TAB-moved']).toBe('sales-3');
+});
+
+test('an unsaved tab moved ahead of a stored name still follows its title', () => {
+  const node = (
+    id: string,
+    type: string,
+    children: string[] = [],
+    meta = {},
+  ): DashboardLayout[string] => ({ id, type, children, meta });
+  const layout = {
+    ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['GRID_ID']),
+    GRID_ID: node('GRID_ID', DASHBOARD_GRID_TYPE, ['TABS-root']),
+    'TABS-root': node('TABS-root', TABS_TYPE, ['TAB-parent', 'TAB-existing']),
+    'TAB-parent': node('TAB-parent', TAB_TYPE, ['TABS-moved'], {
+      text: 'Regions',
+    }),
+    'TAB-existing': node('TAB-existing', TAB_TYPE, [], {
+      text: 'Sales',
+      urlName: 'sales',
+    }),
+    'TABS-moved': node('TABS-moved', TABS_TYPE, ['TAB-moved', 'TAB-other']),
+    'TAB-moved': node('TAB-moved', TAB_TYPE, [], { text: 'Sales' }),
+    'TAB-other': node('TAB-other', TAB_TYPE, [], { text: 'Other' }),
+  };
+  const moved = testReducer(layout, {
+    type: MOVE_COMPONENT,
+    payload: {
+      dropResult: {
+        source: { id: 'TAB-parent', type: TAB_TYPE, index: 0 },
+        destination: { id: 'GRID_ID', type: DASHBOARD_GRID_TYPE, index: 0 },
+        dragging: { id: 'TABS-moved', type: TABS_TYPE },
+      },
+    },
+  });
+  expect(getTabUrlNames(moved)['TAB-existing']).toBe('sales');
+  expect(getTabUrlNames(moved)['TAB-moved']).toBe('sales-2');
+  expect(moved['TAB-moved'].meta.urlName).toBeUndefined();
+
+  const renamed = testReducer(moved, {
+    type: UPDATE_COMPONENTS,
+    payload: {
+      nextComponents: {
+        'TAB-moved': {
+          ...moved['TAB-moved'],
+          meta: { ...moved['TAB-moved'].meta, text: 'Forecast' },
+        },
+      },
+    },
+  });
+  expect(getTabUrlNames(renamed)['TAB-moved']).toBe('forecast');
+  expect(getTabUrlNames(renamed)['TAB-existing']).toBe('sales');
+});
+
+test('an unsaved tab moved after a same-named unsaved tab still follows its title', () => {
+  const node = (
+    id: string,
+    type: string,
+    children: string[] = [],
+    meta = {},
+  ): DashboardLayout[string] => ({ id, type, children, meta });
+  const layout = {
+    ROOT_ID: node('ROOT_ID', DASHBOARD_ROOT_TYPE, ['GRID_ID']),
+    GRID_ID: node('GRID_ID', DASHBOARD_GRID_TYPE, ['TABS-root']),
+    'TABS-root': node('TABS-root', TABS_TYPE, ['TAB-existing', 'TAB-parent']),
+    'TAB-existing': node('TAB-existing', TAB_TYPE, [], { text: 'Sales' }),
+    'TAB-parent': node('TAB-parent', TAB_TYPE, ['TABS-moved'], {
+      text: 'Regions',
+    }),
+    'TABS-moved': node('TABS-moved', TABS_TYPE, ['TAB-moved', 'TAB-other']),
+    'TAB-moved': node('TAB-moved', TAB_TYPE, [], { text: 'Sales' }),
+    'TAB-other': node('TAB-other', TAB_TYPE, [], { text: 'Other' }),
+  };
+  // The moved group lands after the resident tab in layout order.
+  const moved = testReducer(layout, {
+    type: MOVE_COMPONENT,
+    payload: {
+      dropResult: {
+        source: { id: 'TAB-parent', type: TAB_TYPE, index: 0 },
+        destination: { id: 'GRID_ID', type: DASHBOARD_GRID_TYPE, index: 1 },
+        dragging: { id: 'TABS-moved', type: TABS_TYPE },
+      },
+    },
+  });
+  expect(getTabUrlNames(moved)['TAB-existing']).toBe('sales');
+  expect(getTabUrlNames(moved)['TAB-moved']).toBe('sales-2');
+  // The resident claims its derived name first, so nothing needs storing.
+  expect(moved['TAB-moved'].meta.urlName).toBeUndefined();
 });

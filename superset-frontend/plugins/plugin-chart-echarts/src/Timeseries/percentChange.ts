@@ -73,11 +73,8 @@ export function rebaseSeriesData(
   data: SeriesDataPoint[],
   baselineX: number | string,
 ): SeriesDataPoint[] {
-  // the non-null point with the largest x at or before the baseline,
-  // falling back to the first non-null point
-  // `data` is already in displayed order, which for a naturally sorted
-  // category axis differs from string order ('10' < '2'), so an exact match
-  // locates the baseline by position instead of comparing x values.
+  // When the baseline x matches a point, use its displayed position.
+  // See docs/decisions/echarts-category-axis-ordering.md.
   const baselineIndex = data.findIndex(([x]) => x === baselineX);
   let baselineValue: number | null = null;
   data.forEach(([x, y], index) => {

@@ -16,7 +16,14 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useCallback, useState, useMemo, useEffect, useRef } from 'react';
+import {
+  type ComponentProps,
+  useCallback,
+  useState,
+  useMemo,
+  useEffect,
+  useRef,
+} from 'react';
 import rison from 'rison';
 import { uniq, uniqBy } from 'lodash-es';
 import { t } from '@apache-superset/core/translation';
@@ -267,6 +274,30 @@ export function ColumnSelect({
     }
   });
 
+  const optionRender = useCallback<
+    NonNullable<ComponentProps<typeof Select>['optionRender']>
+  >(
+    option => {
+      const label = memberLabels?.get(String(option.value));
+      return label ? <SemanticMemberLabel label={label} /> : option.label;
+    },
+    [memberLabels],
+  );
+
+  const labelRender = useCallback<
+    NonNullable<ComponentProps<typeof Select>['labelRender']>
+  >(
+    selected => {
+      const label = memberLabels?.get(String(selected.value));
+      return label ? (
+        <SemanticMemberLabel label={label} showTitle />
+      ) : (
+        selected.label
+      );
+    },
+    [memberLabels],
+  );
+
   return (
     <Select
       css={
@@ -288,18 +319,8 @@ export function ColumnSelect({
       loading={loading}
       onChange={onChange}
       options={options}
-      optionRender={option => {
-        const label = memberLabels?.get(String(option.value));
-        return label ? <SemanticMemberLabel label={label} /> : option.label;
-      }}
-      labelRender={selected => {
-        const label = memberLabels?.get(String(selected.value));
-        return label ? (
-          <SemanticMemberLabel label={label} showTitle />
-        ) : (
-          selected.label
-        );
-      }}
+      optionRender={optionRender}
+      labelRender={labelRender}
       placeholder={placeholder}
       notFoundContent={t('No compatible columns found')}
       showSearch

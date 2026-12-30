@@ -99,6 +99,7 @@ export const BasicCountryMapStory = ({
         linear_color_scheme: colorSchema,
         number_format: '.3s',
         select_country: country,
+        metric: 'metric',
       }}
     />
   );
@@ -117,6 +118,5 @@ BasicCountryMapStory.argTypes = {
     control: 'select',
     options: SequentialD3.map(x => x.id),
     description: 'Choose a color schema',
-    defaultValue: 'schemeOranges',
   },
 };

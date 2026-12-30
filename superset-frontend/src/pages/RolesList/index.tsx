@@ -17,13 +17,14 @@
  * under the License.
  */
 
-import { useMemo, useState } from 'react';
-import { t } from '@apache-superset/core/translation';
-import { SupersetClient } from '@superset-ui/core';
+import { useCallback, useMemo, useState } from 'react';
+import { t, tn } from '@apache-superset/core/translation';
+import { SupersetClient, getClientErrorObject } from '@superset-ui/core';
 import { useListViewResource } from 'src/views/CRUD/hooks';
 import RoleListAddModal from 'src/features/roles/RoleListAddModal';
 import RoleListEditModal from 'src/features/roles/RoleListEditModal';
 import RoleListDuplicateModal from 'src/features/roles/RoleListDuplicateModal';
+import RoleListImportModal from 'src/features/roles/RoleListImportModal';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import { ConfirmStatusChange, DeleteModal } from '@superset-ui/core/components';
@@ -36,11 +37,13 @@ import {
   type ListViewActionProps,
   type ListViewFilters,
 } from 'src/components';
-import { UserObject } from 'src/features/roles/types';
+import { RolesExportResponse, UserObject } from 'src/features/roles/types';
 import { isUserAdmin } from 'src/dashboard/util/permissionUtils';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { fetchUserOptions } from 'src/features/groups/utils';
+import { downloadBlob } from 'src/utils/export';
 import {
+  exportRoles,
   fetchGroupOptions,
   fetchPermissionOptions,
 } from 'src/features/roles/utils';
@@ -72,6 +75,62 @@ enum ModalType {
   ADD = 'add',
   EDIT = 'edit',
   DUPLICATE = 'duplicate',
+  IMPORT = 'import',
+}
+
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function RoleNameCell({
+  row: {
+    original: { name },
+  },
+}: {
+  row: { original: RoleObject };
+}) {
+  return <span>{name}</span>;
+}
+
+function RoleActionsCell({
+  role,
+  isAdmin,
+  onEdit,
+  onDuplicate,
+  onDelete,
+}: {
+  role: RoleObject;
+  isAdmin: boolean;
+  onEdit: (role: RoleObject) => void;
+  onDuplicate: (role: RoleObject) => void;
+  onDelete: (role: RoleObject) => void;
+}) {
+  const actions = isAdmin
+    ? [
+        {
+          label: 'role-list-edit-action',
+          tooltip: t('Edit role'),
+          placement: 'bottom',
+          icon: 'EditOutlined',
+          onClick: () => onEdit(role),
+        },
+        {
+          label: 'role-list-duplicate-action',
+          tooltip: t('Duplicate role'),
+          placement: 'bottom',
+          icon: 'CopyOutlined',
+          onClick: () => onDuplicate(role),
+        },
+        {
+          label: 'role-list-delete-action',
+          tooltip: t('Delete role'),
+          placement: 'bottom',
+          icon: 'DeleteOutlined',
+          onClick: () => onDelete(role),
+        },
+      ]
+    : [];
+
+  return <ListViewActionsBar actions={actions as ListViewActionProps[]} />;
 }
 
 function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
@@ -95,9 +154,12 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
     edit: false,
     add: false,
     duplicate: false,
+    import: false,
   });
-  const openModal = (type: ModalType) =>
-    setModalState(prev => ({ ...prev, [type]: true }));
+  const openModal = useCallback(
+    (type: ModalType) => setModalState(prev => ({ ...prev, [type]: true })),
+    [],
+  );
   const closeModal = (type: ModalType) =>
     setModalState(prev => ({ ...prev, [type]: false }));
 
@@ -118,6 +180,41 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
       addSuccessToast(t('Deleted role: %s', name));
     } catch (error) {
       addDangerToast(t('There was an issue deleting %s', name));
+    }
+  };
+
+  const handleExport = async (rolesToExport: RoleObject[] = []) => {
+    try {
+      const { json } = await exportRoles(rolesToExport.map(role => role.id));
+      const exportedRoles = (json as RolesExportResponse | undefined)?.result;
+      // A success status with an unexpected body would otherwise save an
+      // empty file while reporting success.
+      if (!Array.isArray(exportedRoles)) {
+        throw new Error(t('Invalid response from the server'));
+      }
+      const [timestamp] = new Date()
+        .toISOString()
+        .replace(/[-:]/g, '')
+        .split('.');
+      downloadBlob(
+        new Blob([JSON.stringify(exportedRoles, null, 2)], {
+          type: 'application/json',
+        }),
+        `roles_export_${timestamp}.json`,
+      );
+      addSuccessToast(
+        tn(
+          'Exported %s role(s)',
+          'Exported %s role(s)',
+          exportedRoles.length,
+          exportedRoles.length,
+        ),
+      );
+    } catch (error) {
+      // A 403 here usually means can_export_roles has not been registered yet
+      // (`superset init`), so surface the server's message.
+      const { error: errorMessage } = await getClientErrorObject(error);
+      addDangerToast(t('There was an issue exporting roles: %s', errorMessage));
     }
   };
 
@@ -146,6 +243,36 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
   };
 
   const initialSort = [{ id: 'name', desc: true }];
+
+  const handleEditRole = useCallback(
+    (role: RoleObject) => {
+      setCurrentRole(role);
+      openModal(ModalType.EDIT);
+    },
+    [openModal],
+  );
+  const handleDuplicateRole = useCallback(
+    (role: RoleObject) => {
+      setCurrentRole(role);
+      openModal(ModalType.DUPLICATE);
+    },
+    [openModal],
+  );
+
+  // Stable across renders so the actions cell is not recreated (see #45312).
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: { row: { original: RoleObject } }) => (
+      <RoleActionsCell
+        role={original}
+        isAdmin={isAdmin}
+        onEdit={handleEditRole}
+        onDuplicate={handleDuplicateRole}
+        onDelete={setRoleCurrentlyDeleting}
+      />
+    ),
+    [isAdmin, handleEditRole, handleDuplicateRole],
+  );
+
   const columns = useMemo<ListViewColumn<RoleObject>[]>(
     () => [
       {
@@ -153,11 +280,7 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
         id: 'name',
         Header: t('Name'),
         layout: 'title',
-        Cell: ({
-          row: {
-            original: { name },
-          },
-        }: any) => <span>{name}</span>,
+        Cell: RoleNameCell,
       },
       {
         accessor: 'user_ids',
@@ -185,47 +308,7 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
           original.permission_ids.join(', '),
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const handleEdit = () => {
-            setCurrentRole(original);
-            openModal(ModalType.EDIT);
-          };
-          const handleDelete = () => setRoleCurrentlyDeleting(original);
-          const handleDuplicate = () => {
-            setCurrentRole(original);
-            openModal(ModalType.DUPLICATE);
-          };
-
-          const actions = isAdmin
-            ? [
-                {
-                  label: 'role-list-edit-action',
-                  tooltip: t('Edit role'),
-                  placement: 'bottom',
-                  icon: 'EditOutlined',
-                  onClick: handleEdit,
-                },
-                {
-                  label: 'role-list-duplicate-action',
-                  tooltip: t('Duplicate role'),
-                  placement: 'bottom',
-                  icon: 'CopyOutlined',
-                  onClick: handleDuplicate,
-                },
-                {
-                  label: 'role-list-delete-action',
-                  tooltip: t('Delete role'),
-                  placement: 'bottom',
-                  icon: 'DeleteOutlined',
-                  onClick: handleDelete,
-                },
-              ]
-            : [];
-
-          return (
-            <ListViewActionsBar actions={actions as ListViewActionProps[]} />
-          );
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         disableSortBy: true,
@@ -233,7 +316,7 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
         layout: 'actions',
       },
     ],
-    [isAdmin],
+    [isAdmin, renderActionsCell],
   );
 
   const subMenuButtons: SubMenuProps['buttons'] = [];
@@ -244,6 +327,22 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
         name: t('Bulk select'),
         onClick: toggleBulkSelect,
         buttonStyle: 'secondary',
+      },
+      {
+        icon: <Icons.UploadOutlined iconSize="m" />,
+        name: t('Import'),
+        buttonStyle: 'secondary',
+        onClick: () => {
+          openModal(ModalType.IMPORT);
+        },
+        'data-test': 'import-roles-button',
+      },
+      {
+        icon: <Icons.DownloadOutlined iconSize="m" />,
+        name: t('Export all'),
+        buttonStyle: 'secondary',
+        onClick: () => handleExport(),
+        'data-test': 'export-all-roles-button',
       },
       {
         icon: <Icons.PlusOutlined iconSize="m" />,
@@ -331,6 +430,11 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
           closeModal(ModalType.ADD);
         }}
       />
+      <RoleListImportModal
+        onHide={() => closeModal(ModalType.IMPORT)}
+        show={modalState.import}
+        onSave={refreshData}
+      />
       {modalState.edit && currentRole && (
         <RoleListEditModal
           role={currentRole}
@@ -374,6 +478,12 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
         {confirmDelete => {
           const bulkActions: ListViewProps['bulkActions'] = isAdmin
             ? [
+                {
+                  key: 'export',
+                  name: t('Export'),
+                  onSelect: handleExport,
+                  type: 'secondary',
+                },
                 {
                   key: 'delete',
                   name: t('Delete'),

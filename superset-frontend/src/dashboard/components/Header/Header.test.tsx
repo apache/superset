@@ -19,7 +19,11 @@
 // Imported first: loading this before 'spec/helpers/testing-library' or
 // '@superset-ui/core' ensures mockAntdWithDesktopBreakpoint is defined
 // before anything transitively requires (and thus mocks) 'antd'.
-import { mockAntdWithDesktopBreakpoint } from 'spec/helpers/mobileTestUtils';
+import {
+  enableMobileConsumptionFlag,
+  mockAntdWithDesktopBreakpoint,
+  mockMobileMatchMedia,
+} from 'spec/helpers/mobileTestUtils';
 import * as redux from 'redux';
 import { useUnsavedChangesPrompt } from 'src/hooks/useUnsavedChangesPrompt';
 import { screen, userEvent, within, waitFor } from '@superset-ui/core/spec';
@@ -882,7 +886,7 @@ test('shows Excel export progress after the header menu closes', async () => {
   await waitFor(() => {
     expect(addInfoToast).toHaveBeenCalledWith(
       'Preparing dashboard Excel export…',
-      { duration: -1 },
+      { duration: -1, loading: true },
     );
   });
   expect(screen.getByTestId('header-actions-menu')).not.toBeVisible();
@@ -1403,6 +1407,36 @@ const headerActionsMenuVisibilityCases = [
     hidden: ['Edit properties'],
   },
   {
+    name: 'view mode with the canvas flag on and canvas write permission',
+    stateOverrides: {
+      user: {
+        ...initialState.user,
+        roles: { Admin: [['can_write', 'Canvas']] },
+      },
+    },
+    featureFlags: { CANVAS: true },
+    visible: ['Create canvas from dashboard'],
+    hidden: ['Edit properties'],
+  },
+  {
+    name: 'view mode with the canvas flag on but no canvas write permission',
+    stateOverrides: {},
+    featureFlags: { CANVAS: true },
+    visible: ['Refresh dashboard'],
+    hidden: ['Create canvas from dashboard'],
+  },
+  {
+    name: 'view mode with canvas write permission but the flag off',
+    stateOverrides: {
+      user: {
+        ...initialState.user,
+        roles: { Admin: [['can_write', 'Canvas']] },
+      },
+    },
+    visible: ['Refresh dashboard'],
+    hidden: ['Create canvas from dashboard'],
+  },
+  {
     name: 'edit mode with edit and save permission',
     stateOverrides: {
       dashboardState: { ...initialState.dashboardState, editMode: true },
@@ -1411,13 +1445,24 @@ const headerActionsMenuVisibilityCases = [
         dash_edit_perm: true,
         dash_save_perm: true,
       },
+      user: {
+        ...initialState.user,
+        roles: { Admin: [['can_write', 'Canvas']] },
+      },
     },
-    featureFlags: { VERSION_HISTORY: true },
+    // The canvas flag and permission are on, so only edit mode hides the
+    // convert item.
+    featureFlags: { VERSION_HISTORY: true, CANVAS: true },
     // Edit properties and Save as are authoring actions available in edit
     // mode; Refresh dashboard, auto-refresh, and version history are
     // consumption-only actions hidden while editing.
     visible: ['Edit properties', 'Save as'],
-    hidden: ['Refresh dashboard', 'Set auto-refresh', 'View version history'],
+    hidden: [
+      'Refresh dashboard',
+      'Set auto-refresh',
+      'View version history',
+      'Create canvas from dashboard',
+    ],
   },
 ];
 
@@ -1527,4 +1572,91 @@ test('edits target the canonical title, not the localized one', () => {
 
   expect(screen.getByDisplayValue('Dashboard Title')).toBeInTheDocument();
   expect(screen.queryByDisplayValue('Tableau de bord')).not.toBeInTheDocument();
+});
+
+const cachedChartState = {
+  charts: {
+    1: {
+      chartStatus: 'rendered',
+      queriesResponse: [
+        {
+          is_cached: true,
+          cached_dttm: new Date().toISOString().split('.')[0],
+          cache_timeout: 300,
+        },
+      ],
+    },
+  },
+  dashboardState: { ...initialState.dashboardState, sliceIds: [1] },
+  dashboardInfo: {
+    ...initialState.dashboardInfo,
+    metadata: { show_chart_timestamps: true },
+  },
+};
+
+test('shows cached data age when chart query timestamps are on', () => {
+  setup(cachedChartState);
+  expect(screen.getByTestId('cache-freshness-indicator')).toBeInTheDocument();
+});
+
+test('hides cached data age when chart query timestamps are off', () => {
+  setup({
+    ...cachedChartState,
+    dashboardInfo: { ...initialState.dashboardInfo, metadata: {} },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age when no chart is cached', () => {
+  setup({
+    ...cachedChartState,
+    charts: {
+      1: {
+        chartStatus: 'rendered',
+        queriesResponse: [
+          { is_cached: false, cached_dttm: null, cache_timeout: 300 },
+        ],
+      },
+    },
+    dashboardState: { ...initialState.dashboardState, sliceIds: [1] },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age in edit mode', () => {
+  setup({
+    ...cachedChartState,
+    dashboardState: { ...cachedChartState.dashboardState, editMode: true },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age when embedded', () => {
+  setup({
+    ...cachedChartState,
+    dashboardInfo: { ...cachedChartState.dashboardInfo, userId: undefined },
+  });
+  expect(
+    screen.queryByTestId('cache-freshness-indicator'),
+  ).not.toBeInTheDocument();
+});
+
+test('hides cached data age on mobile', () => {
+  const restoreMatchMedia = mockMobileMatchMedia();
+  const restoreFlags = enableMobileConsumptionFlag();
+  try {
+    setup(cachedChartState);
+    expect(
+      screen.queryByTestId('cache-freshness-indicator'),
+    ).not.toBeInTheDocument();
+  } finally {
+    restoreFlags();
+    restoreMatchMedia();
+  }
 });

@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import errno
 import importlib.util
 import ipaddress
 import os
@@ -33,11 +34,11 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from importlib.machinery import ModuleSpec
 from io import BytesIO
 from pathlib import Path
-from threading import Event, get_ident, Lock, Thread
+from threading import BoundedSemaphore, Event, get_ident, Lock, Thread, Timer
 from types import ModuleType
 from typing import Any, cast, TypeAlias
 from unittest.mock import Mock, patch
@@ -58,6 +59,8 @@ from superset_core.semantic_layers.transport import (
     ProviderTransport,
     RequestBudget,
 )
+from urllib3.connectionpool import HTTPConnectionPool
+from urllib3.exceptions import MaxRetryError, ProtocolError
 from urllib3.response import HTTPResponse
 
 from superset.semantic_layers import transport as semantic_layer_http
@@ -65,6 +68,13 @@ from superset.utils import network
 
 # All tests run in their own pytest process; unrelated background traffic is
 # explicitly exercised by the reference cases below.
+
+# The background helpers finish in milliseconds and no test measures them. Their
+# timeouts only end a hung helper, so they are sized to outlast a CI worker that
+# stalls for seconds. The socket timeout stays under the wait so that a hung
+# socket reports its own error.
+BACKGROUND_SOCKET_SECONDS: float = 10
+BACKGROUND_WAIT_SECONDS: float = 30
 
 
 def provider_request(
@@ -181,8 +191,10 @@ def _background_connection() -> None:
     """Complete real loopback traffic while a test's network patches are live."""
     with _server() as (port, _), ThreadPoolExecutor(1) as worker:
         connection: socket.socket = worker.submit(
-            urllib3.util.connection.create_connection, ("127.0.0.1", port), timeout=1
-        ).result(timeout=2)
+            urllib3.util.connection.create_connection,
+            ("127.0.0.1", port),
+            timeout=BACKGROUND_SOCKET_SECONDS,
+        ).result(timeout=BACKGROUND_WAIT_SECONDS)
         connection.close()
 
 
@@ -191,8 +203,10 @@ def _background_request() -> None:
         with requests.Session() as session:
             session.trust_env = False
             response: requests.Response = worker.submit(
-                session.get, f"http://127.0.0.1:{port}/background", timeout=1
-            ).result(timeout=2)
+                session.get,
+                f"http://127.0.0.1:{port}/background",
+                timeout=BACKGROUND_SOCKET_SECONDS,
+            ).result(timeout=BACKGROUND_WAIT_SECONDS)
         assert response.status_code == 200
     assert seen == [f"GET /background 127.0.0.1:{port}"]
 
@@ -377,7 +391,9 @@ def test_public_tls_ignores_background_loopback_lookups(
     resolved: list[str] = public_tls[1]
     assert socket.getaddrinfo("localhost", 443)
     with ThreadPoolExecutor(1) as worker:
-        assert worker.submit(socket.getaddrinfo, "127.0.0.1", 443).result(timeout=2)
+        assert worker.submit(socket.getaddrinfo, "127.0.0.1", 443).result(
+            timeout=BACKGROUND_WAIT_SECONDS
+        )
     assert resolved == []
     assert socket.getaddrinfo("public.example.test", 443)
     assert socket.getaddrinfo("public.example.test", 443)
@@ -1890,3 +1906,165 @@ def test_registered_fork_hook_resets_only_child_scheduler_state(
         assert not inherited_scheduler.mock_calls
     finally:
         inherited_lock.release()
+
+
+def _held_resolver_slots(monkeypatch: pytest.MonkeyPatch) -> BoundedSemaphore:
+    slots: BoundedSemaphore = BoundedSemaphore(1)
+    assert slots.acquire(blocking=False)  # Every resolver slot is busy.
+    monkeypatch.setattr(network, "_RESOLVER_SLOTS", slots)
+    return slots
+
+
+def test_full_resolver_pool_fails_as_timeout_at_the_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lookups queued behind a full resolver pool are slow, not unreachable."""
+    _held_resolver_slots(monkeypatch)
+    start: float = time.monotonic()
+    raised: pytest.ExceptionInfo[ProviderRequestError]
+    with pytest.raises(ProviderRequestError) as raised:
+        semantic_layer_http.HostProviderTransport(allow_internal_hosts=True).request(
+            "fixture",
+            "GET",
+            "http://127.0.0.1:9/",
+            budget=RequestBudget(start + 0.2, 100),
+        )
+    assert raised.value.failure == ProviderRequestFailure.TIMEOUT
+    assert 0.15 <= time.monotonic() - start < 2.0
+
+
+def test_caller_handled_timeout_does_not_relabel_a_refused_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An exception the caller is already handling is not this request's cause."""
+
+    def refuse(*args: Any) -> socket.socket:
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "refused")
+
+    monkeypatch.setattr(network, "_connect_address", refuse)
+    raised: pytest.ExceptionInfo[ProviderRequestError]
+    try:
+        raise TimeoutError("caller's own earlier timeout")
+    except TimeoutError:
+        with pytest.raises(ProviderRequestError) as raised:
+            semantic_layer_http.HostProviderTransport(
+                allow_internal_hosts=True
+            ).request(
+                "fixture",
+                "GET",
+                "http://127.0.0.1:9/",
+                budget=RequestBudget(time.monotonic() + 30, 100),
+            )
+    assert raised.value.failure == ProviderRequestFailure.UNREACHABLE
+
+
+def test_request_proceeds_when_a_resolver_slot_frees_in_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Ok(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    slots: BoundedSemaphore = _held_resolver_slots(monkeypatch)
+    server: ThreadingHTTPServer = ThreadingHTTPServer(("127.0.0.1", 0), Ok)
+    worker: Thread = Thread(
+        target=lambda: server.serve_forever(poll_interval=0.02), daemon=True
+    )
+    worker.start()
+    freed: Timer = Timer(0.1, slots.release)
+    freed.start()
+    try:
+        response: ProviderResponse = semantic_layer_http.HostProviderTransport(
+            allow_internal_hosts=True
+        ).request(
+            "fixture",
+            "GET",
+            f"http://127.0.0.1:{server.server_port}/",
+            budget=RequestBudget(time.monotonic() + 5, 100),
+        )
+        assert response.body == b"ok"
+    finally:
+        freed.join()
+        server.shutdown()
+        server.server_close()
+        worker.join(2)
+
+
+def _wrapped_by_urllib3(error: BaseException) -> requests.ConnectionError:
+    """Mirror how urllib3 and Requests wrap an error raised by ``_new_conn``."""
+    protocol: ProtocolError = ProtocolError("Connection aborted.", error)
+    pool: HTTPConnectionPool = HTTPConnectionPool("fixture.test")
+    return requests.ConnectionError(MaxRetryError(pool, "/", protocol))
+
+
+def _raised_while_handling(context: BaseException, *, suppress: bool) -> OSError:
+    try:
+        try:
+            raise context
+        except BaseException:
+            if suppress:
+                raise OSError("later failure") from None
+            raise OSError("later failure")  # noqa: B904 -- implicit context under test
+    except OSError as exc:
+        return exc
+
+
+@pytest.mark.parametrize(
+    "error,expected",
+    [
+        (
+            _wrapped_by_urllib3(TimeoutError("Provider DNS capacity exhausted")),
+            ProviderRequestFailure.TIMEOUT,
+        ),
+        (
+            _raised_while_handling(TimeoutError(), suppress=False),
+            ProviderRequestFailure.UNREACHABLE,
+        ),
+        (
+            _raised_while_handling(TimeoutError(), suppress=True),
+            ProviderRequestFailure.UNREACHABLE,
+        ),
+        (
+            _wrapped_by_urllib3(ConnectionRefusedError(61, "refused")),
+            ProviderRequestFailure.UNREACHABLE,
+        ),
+        (
+            _wrapped_by_urllib3(socket.gaierror(socket.EAI_NONAME, "no such host")),
+            ProviderRequestFailure.UNREACHABLE,
+        ),
+        (
+            # Python raises a kernel ETIMEDOUT as TimeoutError: a timeout, too.
+            _wrapped_by_urllib3(OSError(errno.ETIMEDOUT, "timed out")),
+            ProviderRequestFailure.TIMEOUT,
+        ),
+        (
+            _wrapped_by_urllib3(network.NonPublicAddressError()),
+            ProviderRequestFailure.REFUSED,
+        ),
+    ],
+)
+def test_failure_category_follows_the_wrapped_cause(
+    error: Exception, expected: ProviderRequestFailure
+) -> None:
+    transport: type[semantic_layer_http.HostProviderTransport] = (
+        semantic_layer_http.HostProviderTransport
+    )
+    failure: ProviderRequestError = transport._failure_for(error, time.monotonic() + 60)
+    assert failure.failure == expected
+
+
+def test_failure_category_ignores_the_ambient_exception() -> None:
+    ambient: TimeoutError = TimeoutError("caller's own earlier timeout")
+    error: OSError = _raised_while_handling(ambient, suppress=False)
+    failure: ProviderRequestError = (
+        semantic_layer_http.HostProviderTransport._failure_for(
+            error, time.monotonic() + 60
+        )
+    )
+    assert failure.failure == ProviderRequestFailure.UNREACHABLE

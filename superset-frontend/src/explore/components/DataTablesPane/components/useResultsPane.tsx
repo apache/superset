@@ -24,6 +24,7 @@ import {
   ReactElement,
   useCallback,
 } from 'react';
+import { isEqual, omit, pick } from 'lodash-es';
 
 import { t } from '@apache-superset/core/translation';
 import {
@@ -37,6 +38,7 @@ import {
 import { styled } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
 import { EmptyState, Loading } from '@superset-ui/core/components';
+import { isTreeQueryMode } from '@superset-ui/plugin-chart-ag-grid-table';
 import { getChartDataRequest } from 'src/components/Chart/chartAction';
 import { PreformattedErrorDescription } from 'src/components/ErrorMessage/PreformattedErrorDescription';
 import { buildV1ChartDataPayload } from 'src/explore/exploreUtils';
@@ -58,6 +60,41 @@ const StyledDiv = styled.div`
 
 const cache = new WeakMap();
 
+// The row limits whose rows were already requested past the server's cache, by
+// the chart data they belong to: the server caches the rows of each limit
+// separately. Kept outside of the pane, because a dashboard mounts a new one
+// every time "View as table" is opened.
+const renewedLimits = new WeakMap<QueryData[], Set<number>>();
+
+type ChartQuery = Pick<ResultsPaneProps, 'queryFormData' | 'ownState'>;
+
+const PAGE_STATE = ['currentPage', 'pageSize'];
+// State that doesn't change which rows the table has
+const VIEW_STATE = [
+  'clientView',
+  'chartState',
+  'columnOrder',
+  'lastFilteredColumn',
+  'lastFilteredInputPosition',
+];
+
+// What decides which rows the table has. Explore can write the same state in
+// two ways: with another `id` for the sorted column, and `{}` for no filters.
+const getRowsQuery = ({ queryFormData, ownState }: ChartQuery) => ({
+  ...omit(ownState, [...PAGE_STATE, ...VIEW_STATE]),
+  queryFormData,
+  sortBy: ensureIsArray(ownState?.sortBy).map(({ key, desc }) => [key, desc]),
+  agGridFilterModel: ownState?.agGridFilterModel ?? {},
+});
+
+const isPageTurn = (previous: ChartQuery, current: ChartQuery) =>
+  !isEqual(
+    pick(previous.ownState, PAGE_STATE),
+    pick(current.ownState, PAGE_STATE),
+  ) && isEqual(getRowsQuery(previous), getRowsQuery(current));
+
+const getRowLimit = (limit: unknown) => Number(limit) || 10000;
+
 // `queriesResponse` is the loose `QueryData`; only reuse it when every entry is
 // a full v1 result (colnames/coltypes/data arrays), else fall back to the API.
 const isV1QueryResult = (query: QueryData): query is ChartDataResponseResult =>
@@ -67,9 +104,10 @@ const isV1QueryResult = (query: QueryData): query is ChartDataResponseResult =>
 
 export const useResultsPane = ({
   isRequest,
-  queryFormData,
+  queryFormData: latestFormData,
   queryForce,
-  ownState,
+  chartStatus,
+  ownState: latestOwnState,
   errorMessage,
   setForceQuery,
   isVisible,
@@ -77,11 +115,23 @@ export const useResultsPane = ({
   columnDisplayNames,
   queriesResponse,
 }: ResultsPaneProps): ReactElement[] => {
+  const lastChartData = useRef<
+    (ChartQuery & Pick<ResultsPaneProps, 'queriesResponse'>) | null
+  >(null);
+  // While a query runs, and after it was stopped, the chart still shows the data
+  // of the query before it. The rows have to match that data.
+  const isDataOfLastQuery =
+    chartStatus === 'loading' || chartStatus === 'stopped';
+  const { queryFormData, ownState } =
+    isDataOfLastQuery && lastChartData.current?.queriesResponse
+      ? lastChartData.current
+      : { queryFormData: latestFormData, ownState: latestOwnState };
+
   const metadata = getChartMetadataRegistry().get(
     queryFormData?.viz_type || queryFormData?.vizType,
   );
 
-  const chartRowLimit = Number(queryFormData?.row_limit) || 10000;
+  const chartRowLimit = getRowLimit(queryFormData?.row_limit);
   const [rowLimit, setRowLimit] = useState(1000);
   const [orderby, setOrderby] = useState<[string, boolean][]>([]);
   // Server-side sort is only valid when the displayed columns map directly to
@@ -96,49 +146,90 @@ export const useResultsPane = ({
   const [hasPostProcessing, setHasPostProcessing] = useState(true);
   const [resultResp, setResultResp] = useState<QueryResultInterface[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  // Whether the running request only re-sorts the rows on screen. Those stay
+  // mounted while it runs, so the grid keeps its sort state; any other request
+  // replaces the pane with a loader.
+  const [isResorting, setIsResorting] = useState(false);
+  const isSortRequested = useRef(false);
   const [responseError, setResponseError] = useState<string>('');
   const queryCount = metadata?.queryObjectCount ?? 1;
   const isQueryCountDynamic = metadata?.dynamicQueryObjectCount;
-  // Guards against an older, slower request resolving after a newer one
-  // (e.g. rapid header-click re-sorts) and clobbering the latest result.
-  const latestRequestId = useRef(0);
+  const latestLoadId = useRef(0);
+  const isForcedQuery = useRef(queryForce);
+  const limitsSinceFreshData = useRef<Set<number>>();
+  // The request for the rows that has not answered yet
+  const runningLoad = useRef<{
+    id: number;
+    formData: typeof queryFormData;
+    rowsQuery: ReturnType<typeof getRowsQuery>;
+    isForced: boolean;
+  } | null>(null);
 
   const noOpInputChange = useCallback(() => {}, []);
 
   // Never exceed the chart's own row_limit
   const effectiveRowLimit = Math.min(rowLimit, chartRowLimit);
 
-  // When this pane's own row-limit selector is stricter than the chart's
-  // row_limit, it - not the chart - is what caps the result, so
-  // RowCountLabel's default "chart" wording would be misleading (the chart's
-  // configured row_limit was never actually reached).
-  const limitReachedMessage =
-    rowLimit < chartRowLimit
-      ? t(
-          'The row limit selected for this pane was reached. There may be more matching rows.',
-        )
-      : undefined;
-
-  const cappedFormData = useMemo(
-    () => ({
+  // Explore can pass a new form data object with the same content, such as after
+  // a control was changed and changed back. Keep the last one then, because the
+  // rows are cached by it.
+  const lastFormData = useRef<typeof queryFormData>();
+  const cappedFormData = useMemo(() => {
+    const formData = {
       ...queryFormData,
       row_limit: effectiveRowLimit,
       // A new `orderby` produces a new object, missing the cache below and
       // triggering a server-side re-query in the sorted order.
       ...(orderby.length > 0 && { orderby }),
-    }),
-    [queryFormData, effectiveRowLimit, orderby],
-  );
+    };
+    if (!isEqual(lastFormData.current, formData)) {
+      lastFormData.current = formData;
+    }
+    return lastFormData.current as typeof formData;
+  }, [queryFormData, effectiveRowLimit, orderby]);
 
-  const handleRowLimitChange = useCallback(
-    (limit: number) => {
-      setRowLimit(limit);
-      cache.delete(cappedFormData);
-    },
-    [cappedFormData],
-  );
+  // Whether the chart's current query is forced. This can't be told when its data
+  // arrives, because Explore clears `queryForce` after the first request of this
+  // pane or of the samples.
+  useEffect(() => {
+    if (chartStatus === 'loading') isForcedQuery.current = queryForce;
+  }, [chartStatus]);
+
+  // When the chart gets new data, the rows requested before are outdated, unless
+  // it only shows another page of them.
+  useEffect(() => {
+    const previous = lastChartData.current;
+    lastChartData.current = { queriesResponse, queryFormData, ownState };
+    if (
+      !isForcedQuery.current &&
+      previous?.queriesResponse &&
+      isPageTurn(previous, { queryFormData, ownState })
+    ) {
+      return;
+    }
+
+    cache.delete(cappedFormData);
+    // Ignore a request for the outdated rows that is still running.
+    latestLoadId.current += 1;
+
+    // The server caches the rows apart from the chart's data, so fresh data
+    // needs a fresh request.
+    const isFresh =
+      isForcedQuery.current ||
+      (!!queriesResponse?.[0]?.data && !queriesResponse[0].is_cached);
+    if (!isFresh) {
+      limitsSinceFreshData.current = undefined;
+      return;
+    }
+    const limits =
+      (queriesResponse && renewedLimits.get(queriesResponse)) ||
+      new Set<number>();
+    if (queriesResponse) renewedLimits.set(queriesResponse, limits);
+    limitsSinceFreshData.current = limits;
+  }, [queriesResponse]);
 
   const handleServerSort = useCallback((nextOrderby: [string, boolean][]) => {
+    isSortRequested.current = true;
     setOrderby(nextOrderby);
   }, []);
 
@@ -147,33 +238,49 @@ export const useResultsPane = ({
     if (errorMessage) return;
     if (!isRequest) return;
 
-    // Tag this run so a stale response (from a request superseded by a
-    // newer sort/row-limit change) can be ignored when it resolves.
-    latestRequestId.current += 1;
-    const requestId = latestRequestId.current;
+    // The rows are already on their way. The chart only turned a page, or the
+    // user came back to this tab, so a second request would bring the same.
+    if (
+      runningLoad.current?.id === latestLoadId.current &&
+      runningLoad.current.formData === cappedFormData
+    ) {
+      return;
+    }
+
+    // Only the latest load may update the pane: a request can finish after the
+    // chart's data or a newer request replaced it. This is not an effect cleanup
+    // because `isRequest` also turns off when the user leaves the Results tab,
+    // and the running request is still wanted then.
+    latestLoadId.current += 1;
+    const loadId = latestLoadId.current;
+    const isSuperseded = () => loadId !== latestLoadId.current;
 
     // The chart query and the results query produce identical SQL, so reuse the
-    // chart's data instead of a second request. The chart always ran with a
-    // row_limit >= effectiveRowLimit, so its first `effectiveRowLimit` rows
-    // match what a dedicated results query would return — slice locally to keep
-    // the row-limit dropdown working without a duplicate query. A server-side
-    // sort needs rows the chart never fetched in that order, so it skips reuse.
+    // chart's data instead of a second request, and slice it locally to keep the
+    // row-limit dropdown working. The chart's own row_limit is already applied to
+    // this data. Don't apply it again: the second query of a mixed chart has a
+    // limit of its own, and resampling adds rows after the limit. With server
+    // pagination the chart holds a single page, so request the rows instead.
+    // Tree mode hides that setting, but a saved chart can still have it, and
+    // its results query returns a single page too.
+    // A server-side sort needs rows the chart never fetched in that order, so
+    // it skips reuse.
     if (
       orderby.length === 0 &&
+      (!queryFormData?.server_pagination || isTreeQueryMode(queryFormData)) &&
       queriesResponse?.length &&
       queriesResponse.every(isV1QueryResult)
     ) {
       const mapped = queriesResponse.map(q => {
         const result = q as ChartDataResponseResult;
-        const limitedData = ensureIsArray(result.data).slice(
-          0,
-          effectiveRowLimit,
-        );
+        const limitedData = ensureIsArray(result.data).slice(0, rowLimit);
         return {
           colnames: result.colnames,
+          collabels: result.collabels,
           coltypes: result.coltypes,
           data: limitedData,
           rowcount: limitedData.length,
+          sql_rowcount: result.sql_rowcount,
         };
       }) as unknown as QueryResultInterface[];
       setResultResp(mapped);
@@ -199,34 +306,65 @@ export const useResultsPane = ({
     }
 
     // Fallback: fetch from API (legacy charts without queriesResponse)
+    const limits = limitsSinceFreshData.current;
+    const isForced = !!limits && !limits.has(effectiveRowLimit);
+    const rowsQuery = getRowsQuery({ queryFormData: cappedFormData, ownState });
+    runningLoad.current = {
+      id: loadId,
+      formData: cappedFormData,
+      rowsQuery,
+      isForced,
+    };
+    setIsResorting(isSortRequested.current);
+    isSortRequested.current = false;
     setIsLoading(true);
     getChartDataRequest({
       formData: cappedFormData,
-      force: queryForce,
+      force: isForced,
       resultFormat: 'json',
       resultType: 'results',
-      ownState,
+      // The grid's own copy of the header filters. The chart's query leaves it
+      // out as well, because the same filters are also in the state as SQL.
+      ownState: omit(ownState, 'agGridFilterModel'),
     })
       .then(({ json }) => {
-        cache.set(cappedFormData, json.result);
-        if (requestId !== latestRequestId.current) return;
+        if (isSuperseded()) {
+          // Show these rows until a newer request for the same ones answers.
+          // With an auto-refresh that is faster than the requests, there is
+          // always a newer one, and the pane would never stop loading. But don't
+          // show rows that can come from the cache if the newer request skips it.
+          const running = runningLoad.current;
+          if (
+            running?.id === latestLoadId.current &&
+            (isForced || !running.isForced) &&
+            isEqual(running.rowsQuery, rowsQuery)
+          ) {
+            setResultResp(ensureIsArray(json.result) as QueryResultInterface[]);
+            setResponseError('');
+            setIsLoading(false);
+          }
+          return;
+        }
         setResultResp(ensureIsArray(json.result) as QueryResultInterface[]);
         setResponseError('');
+        cache.set(cappedFormData, json.result);
+        limits?.add(effectiveRowLimit);
         if (queryForce) {
           setForceQuery?.(false);
         }
       })
       .catch(response => {
         getClientErrorObject(response).then(({ error, message }) => {
-          if (requestId !== latestRequestId.current) return;
+          if (isSuperseded()) return;
           setResponseError(error || message || t('Sorry, an error occurred'));
         });
       })
       .finally(() => {
-        if (requestId !== latestRequestId.current) return;
+        if (runningLoad.current?.id === loadId) runningLoad.current = null;
+        if (isSuperseded()) return;
         setIsLoading(false);
       });
-  }, [cappedFormData, isRequest, queriesResponse, effectiveRowLimit, orderby]);
+  }, [cappedFormData, isRequest, queriesResponse, rowLimit, orderby]);
 
   useEffect(() => {
     if (errorMessage) {
@@ -267,11 +405,9 @@ export const useResultsPane = ({
     };
   }, [queryFormData]);
 
-  // Only replace the whole pane with a loader on the initial fetch. On a
-  // re-sort/refetch we keep the existing pane mounted (with stale rows) so the
-  // grid does not remount and lose its sort state; the loading state is surfaced
-  // in-place instead.
-  if (isLoading && resultResp.length === 0) {
+  // A re-sort keeps the pane mounted (with the old rows) so the grid does not
+  // remount and lose its sort state; the loading state is surfaced in place.
+  if (isLoading && (resultResp.length === 0 || !isResorting)) {
     return Array(queryCount).fill(<Loading />);
   }
 
@@ -322,33 +458,55 @@ export const useResultsPane = ({
     ? resultResp
     : resultResp.slice(0, queryCount);
 
-  return resultRespToDisplay.map((result, idx) => (
-    <StyledDiv key={idx}>
-      <SingleQueryResultPane
-        data={result.data}
-        colnames={result.colnames}
-        coltypes={result.coltypes}
-        rowcount={result.rowcount}
-        datasourceId={queryFormData.datasource}
-        isVisible={isVisible ?? true}
-        canDownload={canDownload}
-        columnDisplayNames={columnDisplayNames}
-        rowLimit={rowLimit}
-        rowLimitOptions={ROW_LIMIT_OPTIONS}
-        effectiveRowLimit={effectiveRowLimit}
-        limitReachedMessage={limitReachedMessage}
-        onRowLimitChange={handleRowLimitChange}
-        isLoading={isLoading}
-        onServerSort={
-          // Client-side sort is exact when the full result fits within the row
-          // limit, so only re-query when the rows were truncated. Post-processed
-          // queries are always sorted client-side, since server-side `orderby`
-          // would change the rows feeding post-processing (see hasPostProcessing).
-          !hasPostProcessing && result.rowcount >= effectiveRowLimit
-            ? handleServerSort
-            : undefined
-        }
-      />
-    </StyledDiv>
-  ));
+  return resultRespToDisplay.map((result, idx) => {
+    // The second query of a mixed chart has a row limit of its own
+    const queryRowLimit =
+      idx === 1 && queryFormData.row_limit_b != null
+        ? getRowLimit(queryFormData.row_limit_b)
+        : chartRowLimit;
+    // Whether the chart's limit is what caps the rows, and not the stricter one
+    // of this pane. Resampling adds rows after the chart's limit, so compare it
+    // with the rows before that.
+    const isCappedByChart =
+      queryRowLimit <= rowLimit &&
+      (result.sql_rowcount ?? result.rowcount) >= queryRowLimit;
+    return (
+      <StyledDiv key={idx}>
+        <SingleQueryResultPane
+          data={result.data}
+          colnames={result.colnames}
+          collabels={result.collabels}
+          coltypes={result.coltypes}
+          rowcount={result.rowcount}
+          datasourceId={queryFormData.datasource}
+          isVisible={isVisible ?? true}
+          canDownload={canDownload}
+          columnDisplayNames={columnDisplayNames}
+          rowLimit={rowLimit}
+          rowLimitOptions={ROW_LIMIT_OPTIONS}
+          effectiveRowLimit={isCappedByChart ? queryRowLimit : rowLimit}
+          // RowCountLabel's default wording is about the chart's limit
+          limitReachedMessage={
+            isCappedByChart
+              ? undefined
+              : t(
+                  'The row limit selected for this pane was reached. There may be more matching rows.',
+                )
+          }
+          onRowLimitChange={setRowLimit}
+          isLoading={isLoading}
+          onServerSort={
+            // Client-side sort is exact when the full result fits within the
+            // row limit, so only re-query when the rows were truncated.
+            // Post-processed queries are always sorted client-side, since a
+            // server-side `orderby` would change the rows feeding
+            // post-processing (see hasPostProcessing).
+            !hasPostProcessing && result.rowcount >= effectiveRowLimit
+              ? handleServerSort
+              : undefined
+          }
+        />
+      </StyledDiv>
+    );
+  });
 };

@@ -53,6 +53,7 @@ interface ColumnSelectPopoverTriggerProps {
   disabledTabs?: Set<string>;
   metrics?: Metric[];
   selectedMetrics?: QueryFormMetric[];
+  popoverTitle?: ReactNode;
 }
 
 interface ColumnSelectPopoverTriggerInnerProps extends ColumnSelectPopoverTriggerProps {
@@ -70,6 +71,7 @@ const ColumnSelectPopoverTriggerInner = ({
   metrics,
   selectedMetrics,
   datasource,
+  popoverTitle: fixedPopoverTitle,
   ...props
 }: ColumnSelectPopoverTriggerInnerProps) => {
   const [popoverLabel, setPopoverLabel] = useState(defaultPopoverLabel);
@@ -163,6 +165,9 @@ const ColumnSelectPopoverTriggerInner = ({
   );
 
   const popoverTitle = useMemo(() => {
+    if (fixedPopoverTitle) {
+      return <span>{fixedPopoverTitle}</span>;
+    }
     if (disabledTabs?.has('saved') && disabledTabs?.has('sqlExpression')) {
       return <span>{t('Tooltip contents')}</span>;
     }
@@ -180,6 +185,7 @@ const ColumnSelectPopoverTriggerInner = ({
     onLabelChange,
     popoverLabel,
     disabledTabs,
+    fixedPopoverTitle,
   ]);
 
   return (
@@ -211,8 +217,7 @@ const ColumnSelectPopoverTriggerInner = ({
             on findDOMNode (deprecated in React 18+). It must be block-level:
             a zero-height placeholder can collapse an inline wrapper to a point.
             Block layout preserves the control width used by right placement,
-            without adding height. Nonempty block children need not collapse
-            (sc-120502). */}
+            without adding height. Nonempty block children need not collapse. */}
         <span style={{ display: 'block' }}>{children}</span>
       </ControlPopover>
     </>

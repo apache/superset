@@ -246,11 +246,7 @@ def test_persist_celery_task_id_is_noop_without_an_id() -> None:
 def _run_execute_task(
     *, claim_succeeds: bool, status_after_claim: str = TaskStatus.IN_PROGRESS.value
 ):
-    """Drive execute_task for a PENDING-or-claimed task whose prerequisites are met.
-
-    Returns ``(result, events, transition_mock)`` where ``events`` records, in
-    order, the claim, the Celery id write and the heartbeat start.
-    """
+    """Run a ready task and record its claim, job ID, heartbeat, and body calls."""
     from superset.tasks import scheduler
 
     native = uuid4()
@@ -272,6 +268,11 @@ def _run_execute_task(
     heartbeat = MagicMock()
     heartbeat.return_value.__enter__.side_effect = lambda: events.append("heartbeat")
 
+    def run_body(*_args: object, **_kwargs: object) -> dict[str, str]:
+        """Record that task execution reached the body."""
+        events.append("body")
+        return {"status": TaskStatus.SUCCESS.value}
+
     fake_self = MagicMock()
     fake_self.request.id = "celery-dup"
     fake_self.request.retries = 0
@@ -289,7 +290,7 @@ def _run_execute_task(
         patch("superset.tasks.scheduler.task_heartbeat", heartbeat),
         patch(
             "superset.tasks.scheduler._execute_task_body",
-            return_value={"status": TaskStatus.SUCCESS.value},
+            side_effect=run_body,
         ),
         patch("superset.tasks.scheduler.current_app"),
         patch("superset.tasks.scheduler.db"),
@@ -300,35 +301,30 @@ def _run_execute_task(
 
 
 def test_duplicate_execute_job_leaves_heartbeat_and_celery_id_alone() -> None:
-    """A redelivered job for a task another worker already claimed loses the
-    claim and returns before it records its Celery id or touches the heartbeat,
-    so it can't keep a task alive after the owning worker dies."""
     result, events, _ = _run_execute_task(claim_succeeds=False)
 
+    # Refreshing a dead owner's heartbeat here would delay orphan reaping.
     assert events == ["claim"]
     assert result["status"] == TaskStatus.IN_PROGRESS.value
 
 
 def test_execute_task_claims_with_heartbeat_before_recording_celery_id() -> None:
-    """The winning job claims the task (stamping the first heartbeat in the same
-    update) before it records its Celery id and starts the heartbeat thread."""
     result, events, transition = _run_execute_task(claim_succeeds=True)
 
-    assert events == ["claim", "celery_id", "heartbeat"]
+    assert events == ["claim", "celery_id", "heartbeat", "body"]
     assert transition.call_args.kwargs["expected_status"] == TaskStatus.PENDING
+    # The reaper needs a timestamp even if the worker dies before the thread starts.
     assert transition.call_args.kwargs["set_heartbeat"] is True
     assert result["status"] == TaskStatus.SUCCESS.value
 
 
 def test_execute_task_skips_body_when_finalized_before_heartbeat_starts() -> None:
-    """If the task was finalized (e.g. reaped as orphaned) between the claim and
-    the start of the heartbeat thread, the task body is not run."""
+    # A slow Celery ID write leaves time for the reaper to finalize the task.
     result, events, _ = _run_execute_task(
         claim_succeeds=True, status_after_claim=TaskStatus.FAILURE.value
     )
 
     assert events == ["claim", "celery_id", "heartbeat"]
-    # The patched body would have returned SUCCESS.
     assert result["status"] == TaskStatus.FAILURE.value
 
 

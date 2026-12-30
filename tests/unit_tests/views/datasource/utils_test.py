@@ -16,6 +16,7 @@
 # under the License.
 """Tests for superset.views.datasource.utils module."""
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -342,6 +343,35 @@ def test_get_limit_clause_caps_per_page_at_sql_max_row(
         }
 
 
+@patch("superset.views.datasource.utils.extract_dataframe_dtypes")
+def test_fetch_samples_via_cursor_returns_column_labels(
+    mock_dtypes: MagicMock,
+) -> None:
+    """Cursor-paged samples carry the same display labels as page 1."""
+    from superset.views.datasource.utils import _fetch_samples_via_cursor
+
+    mock_dtypes.return_value = []
+    datasource = MagicMock()
+    datasource.columns = [
+        {"column_name": "rev", "verbose_name": "Revenue"},
+        {"column_name": "region", "verbose_name": None},
+    ]
+    datasource.metrics = []
+    datasource.database.db_engine_spec.fetch_data_with_cursor.return_value = (
+        [(1, "east")],
+        ["rev", "region"],
+    )
+    samples_instance = MagicMock()
+    samples_instance.datasource.get_query_str.return_value = "SELECT rev, region"
+
+    result = _fetch_samples_via_cursor(
+        datasource, samples_instance, {}, page_index=1, page_size=10
+    )
+
+    assert result["colnames"] == ["rev", "region"]
+    assert result["collabels"] == ["Revenue", "region"]
+
+
 @patch("superset.views.datasource.utils.get_limit_clause")
 def test_get_samples_exposes_url_params_to_jinja(mock_get_limit_clause: MagicMock):
     """
@@ -403,3 +433,73 @@ def test_get_samples_exposes_url_params_to_jinja(mock_get_limit_clause: MagicMoc
             }
             assert "url_params" not in call.kwargs["queries"][0]
         mock_set_form_data.assert_called_once_with(mock_samples_context, 1, "table")
+
+
+@patch("superset.views.datasource.utils.get_limit_clause")
+def test_get_samples_gives_each_query_its_own_extras(
+    mock_get_limit_clause: MagicMock,
+):
+    """
+    The samples query and the count query must not share one ``extras`` dict.
+
+    ``QueryObject`` keeps the ``extras`` mapping it is handed rather than
+    copying it, and ``QueryObject._sanitize_filters`` rewrites ``extras`` in
+    place (Jinja rendering, comment normalization) while the samples context is
+    validated - which happens before the count context is access-checked. A
+    shared dict therefore hands the count query a rewritten clause in place of
+    the one the request actually sent.
+    """
+    mock_get_limit_clause.return_value = {"row_offset": 0, "row_limit": 100}
+
+    mock_datasource = MagicMock()
+    mock_datasource.type = "table"
+    mock_datasource.id = 1
+    mock_datasource.columns = []
+
+    with (
+        patch(
+            "superset.views.datasource.utils.DatasourceDAO.get_datasource",
+            return_value=mock_datasource,
+        ),
+        patch(
+            "superset.views.datasource.utils.QueryContextFactory"
+        ) as mock_factory_class,
+    ):
+        mock_factory = MagicMock()
+        mock_factory_class.return_value = mock_factory
+
+        events: list[str] = []
+
+        def _create(**kwargs: Any) -> MagicMock:
+            events.append("create")
+            context = MagicMock()
+            context.raise_for_access.side_effect = lambda: events.append(
+                "raise_for_access"
+            )
+            return context
+
+        mock_factory.create.side_effect = _create
+
+        from superset.views.datasource.utils import get_samples
+
+        get_samples(
+            datasource_type="table",
+            datasource_id=1,
+            force=False,
+            page=1,
+            per_page=100,
+            payload={"filters": [], "extras": {"where": "(num > 1)"}},
+            dashboard_id=10,
+        )
+
+    extras = [
+        call.kwargs["queries"][0]["extras"]
+        for call in mock_factory.create.call_args_list
+    ]
+    assert len(extras) == 2
+    assert extras[0] == extras[1] == {"where": "(num > 1)"}
+    assert extras[0] is not extras[1]
+    # The copy only helps while both query objects are built before anything is
+    # validated: a context constructed after the samples query was sanitized
+    # would faithfully copy the already-rewritten clause.
+    assert events[: events.index("raise_for_access")] == ["create", "create"]

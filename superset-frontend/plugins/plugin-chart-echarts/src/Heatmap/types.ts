@@ -50,9 +50,14 @@ export interface HeatmapFormData extends QueryFormData {
   timeFormat?: string;
   xAxis: QueryFormColumn;
   xAxisLabelRotation: number;
+  xAxisTitle?: string;
+  xAxisTitleMargin?: string | number;
   xscaleInterval: number;
   valueBounds: [number | undefined | null, number | undefined | null];
   yAxisFormat?: string;
+  yAxisTitle?: string;
+  yAxisTitleMargin?: string | number;
+  yAxisTitlePosition?: string;
   yscaleInterval: number;
 }
 

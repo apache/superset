@@ -33,6 +33,11 @@ import { RootState } from 'src/dashboard/types';
 import { cloneDeep, omit } from 'lodash-es';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
 import { setDataMaskForFilterChangesComplete } from 'src/dataMask/actions';
+import { logEvent } from 'src/logger/actions';
+import {
+  LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_DISABLED,
+  LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_ENABLED,
+} from 'src/logger/LogUtils';
 import { HYDRATE_DASHBOARD } from './hydrate';
 import {
   dashboardInfoChanged,
@@ -73,6 +78,31 @@ const isFilterChangesEmpty = (filterChanges: SaveFilterChangesType) =>
     array => Array.isArray(array) && !array.length,
   );
 
+const isAutoSelectOn = (filter?: Filters[string]) =>
+  !!filter &&
+  'controlValues' in filter &&
+  !!filter.controlValues?.autoSelectSingleValue;
+
+/** Records every saved filter whose "Auto-select" setting was switched. */
+const logAutoSelectSettingChanges = (
+  dispatch: Dispatch,
+  modified: (Filter | Divider)[],
+  oldFilters: Filters | undefined,
+) => {
+  modified.forEach(filter => {
+    const wasOn = isAutoSelectOn(oldFilters?.[filter.id]);
+    const isOn = isAutoSelectOn(filter);
+    if (wasOn !== isOn) {
+      logEvent(
+        isOn
+          ? LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_ENABLED
+          : LOG_ACTIONS_NATIVE_FILTER_AUTO_SELECT_DISABLED,
+        { filter_id: filter.id },
+      )(dispatch);
+    }
+  });
+};
+
 export const setFilterConfiguration =
   (filterChanges: SaveFilterChangesType) =>
   async (dispatch: Dispatch, getState: () => RootState) => {
@@ -109,6 +139,7 @@ export const setFilterConfiguration =
       });
       dispatch(nativeFiltersConfigChanged(savedFilters));
       dispatch(setDataMaskForFilterChangesComplete(filterChanges, oldFilters));
+      logAutoSelectSettingChanges(dispatch, filterChanges.modified, oldFilters);
     } catch (err) {
       dispatch({
         type: SET_NATIVE_FILTERS_CONFIG_FAIL,
