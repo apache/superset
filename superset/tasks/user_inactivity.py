@@ -94,6 +94,11 @@ class InactivityPlan:
     abort: str | None = None
 
 
+def _inactive(user: UserRecord, now: datetime, days: int) -> bool:
+    last = user["last_activity"]
+    return user["active"] and last is not None and now - last >= timedelta(days=days)
+
+
 def plan(
     users: Collection[UserRecord],
     *,
@@ -123,7 +128,7 @@ def plan(
 
     for user in users:
         last = user["last_activity"]
-        if not user["active"] or last is None or now - last < timedelta(days=days):
+        if last is None or not _inactive(user, now, days):
             continue
         held = {role.lower() for role in user["roles"]}
         if kept_role is not None and held <= {kept_role.lower()}:
@@ -216,7 +221,8 @@ def _latest(column: Any, key: Any, *criteria: Any) -> dict[int, datetime]:
 def _load_users(
     now: datetime, days: int, user_ids: Collection[int] | None = None
 ) -> list[UserRecord]:
-    """Read users with their latest activity and notice.
+    """Read users with their latest activity and notice. Takes no locks, so
+    ``protected`` is left to ``_check_protected``.
 
     :param user_ids: limit the read to these users; all users when ``None``.
     """
@@ -274,25 +280,46 @@ def _load_users(
         ]
         if user.id in used:
             seen.append(used[user.id])
-        last_activity = max(seen) if seen else None
         records.append(
             {
                 "id": user.id,
                 "email": user.email or "",
                 "active": bool(user.active),
-                # Only matters for, and is only checked for, inactive users.
-                "protected": bool(user.active)
-                and last_activity is not None
-                and last_activity <= cutoff
-                and _is_protected(user),
+                "protected": False,
                 # Includes roles granted through groups, as
                 # UserDAO.check_can_delete.
                 "roles": [role.name for role in security_manager.get_user_roles(user)],
-                "last_activity": last_activity,
+                "last_activity": max(seen) if seen else None,
                 "notices": notices.get(user.id, []),
             }
         )
     return records
+
+
+def _check_protected(record: UserRecord, now: datetime, days: int) -> None:
+    """Fill in ``protected``, which only matters for an inactive user.
+
+    For an administrator this locks the admin role row and the row of another
+    active administrator, whose login then waits: end the transaction soon.
+    """
+    from superset import db
+
+    if _inactive(record, now, days):
+        user = db.session.get(security_manager.user_model, record["id"])
+        record["protected"] = user is not None and _is_protected(user)
+
+
+def _read_users(now: datetime, days: int) -> list[UserRecord]:
+    """Read all users for the plan, leaving no transaction open."""
+    from superset import db
+
+    users = _load_users(now, days)
+    db.session.commit()  # pylint: disable=consider-using-transaction
+    for user in users:
+        _check_protected(user, now, days)
+        # Release the locks of the check before the next user.
+        db.session.rollback()  # pylint: disable=consider-using-transaction
+    return users
 
 
 def _action_log_covers(now: datetime, days: int) -> bool:
@@ -340,6 +367,8 @@ def _still(
     if user is None:
         return None
     records = _load_users(now, options["days"], [user_id])
+    for record in records:
+        _check_protected(record, now, options["days"])
     if user_id not in getattr(plan(records, now=now, **options), decision):
         logger.warning(
             "user_inactivity: user id=%s changed during the run, skipped", user_id
@@ -473,7 +502,6 @@ def _aborted(reason: str) -> dict[str, Any]:
 def review_inactive_users() -> dict[str, Any]:
     """Celery entry point. Returns counts; never raises so beat keeps firing."""
     try:
-        from superset import db
 
         config = current_app.config
         if config.get("USER_INACTIVITY_DAYS") is None:
@@ -485,9 +513,7 @@ def review_inactive_users() -> dict[str, Any]:
 
         # Naive UTC, as the Action Log.
         now = naive_utcnow()
-        decision = plan(_load_users(now, options["days"]), now=now, **options)
-        # End the read transaction before the slower steps.
-        db.session.commit()  # pylint: disable=consider-using-transaction
+        decision = plan(_read_users(now, options["days"]), now=now, **options)
         if (decision.notify or decision.remove) and not _action_log_covers(
             now, options["days"]
         ):

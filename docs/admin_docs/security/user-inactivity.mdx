@@ -112,7 +112,7 @@ Users who are already inactive on the first run are emailed first, like everyone
 
 - **Email first.** A notice is recorded only after its email was sent. If the first email fails, the user is not changed and the email is retried on the next run. The grace period is counted in elapsed time from the first email, so it is the same on any schedule (a run may be up to 2 hours early); a reminder that fails does not move the removal.
 - **One email per run.** Reminders missed because a run was skipped are not sent late; the next email states the days actually left.
-- **Protected accounts.** The accounts Superset runs work as and the last active administrator are never emailed or changed, the same rule as deleting a user. They are reported and do not count toward the cap.
+- **Protected accounts.** The accounts Superset runs work as and the last active administrator are never changed, the same rule as deleting a user. They are reported and do not count toward the cap. When several inactive administrators are the only active ones, each is emailed, and the last one left is refused at removal.
 - **Users without an email** cannot be warned, so they are reported and never changed.
 - **Fresh decision per user.** Each user is checked again, with the row locked, right before the email and right before the removal.
 - **One run at a time.** A distributed lock keeps overlapping runs from emailing the same user twice.

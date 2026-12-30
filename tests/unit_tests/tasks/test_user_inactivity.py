@@ -26,6 +26,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.orm.session import Session
 
 from superset.tasks import user_inactivity as module
@@ -550,6 +551,61 @@ def test_last_administrator_is_left_alone(users: dict[str, Any]) -> None:
     session.expire_all()
     assert session.get(users["model"], 1).active is True
     assert session.get(users["model"], 2).active is False
+
+
+def test_one_of_two_inactive_administrators_is_kept(users: dict[str, Any]) -> None:
+    """Both are planned: only the check right before the removal keeps the last."""
+    from flask import current_app
+
+    from superset import security_manager
+
+    _warn(users, 14)
+    session = users["session"]
+    for uid in (1, 2):
+        session.get(users["model"], uid).roles = [security_manager.find_role("Admin")]
+    session.commit()
+
+    with (
+        patch.dict(current_app.config, {"USER_INACTIVITY_EXCLUDED_ROLES": []}),
+        patch("superset.utils.core.send_email_smtp"),
+    ):
+        result = module.review_inactive_users()
+
+    assert (result["to_remove"], result["removed"]) == (2, 1)
+    session.expire_all()
+    assert session.get(users["model"], 1).active is False
+    assert session.get(users["model"], 2).active is True
+
+
+def test_protection_is_checked_in_one_transaction_per_user(
+    users: dict[str, Any],
+) -> None:
+    """The check locks rows of other administrators, so it must not add up."""
+    from flask import current_app
+
+    steps: list[Any] = []
+
+    def protected(user: Any) -> bool:
+        steps.append(user.id)
+        return False
+
+    def ended(_: Any) -> None:
+        steps.append("end")
+
+    session = users["session"]
+    event.listen(session, "after_commit", ended)
+    event.listen(session, "after_rollback", ended)
+    try:
+        with (
+            patch.dict(current_app.config, {"USER_INACTIVITY_DRY_RUN": True}),
+            patch.object(module, "_is_protected", side_effect=protected),
+        ):
+            module.review_inactive_users()
+    finally:
+        event.remove(session, "after_commit", ended)
+        event.remove(session, "after_rollback", ended)
+
+    assert steps[:5] == ["end", 1, "end", 2, "end"]
 
 
 def test_dry_run_changes_nothing(users: dict[str, Any]) -> None:
