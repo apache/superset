@@ -1853,3 +1853,81 @@ test.each([
     addWarningToast.mockRestore();
   },
 );
+
+test.each([
+  [false, 0],
+  [true, 1],
+])(
+  'header filters in the file but not in the count skip the row limit warning: paginated %s',
+  async (serverPagination, warnings) => {
+    // earlier tests in this file leave these mocked
+    jest.spyOn(redux, 'bindActionCreators').mockRestore();
+    jest
+      .spyOn(chartStateConverter, 'convertChartStateToOwnState')
+      .mockRestore();
+    chartStateConverter.registerChartStateConverter(
+      VizType.TableAgGrid,
+      convertAgGridStateToOwnState,
+    );
+    const exportChart = jest
+      .spyOn(exploreUtils, 'exportChart')
+      .mockImplementation(async ({ onDownloadStart }) => onDownloadStart?.());
+    const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
+    const removeToast = jest.spyOn(toasts, 'removeToast');
+    const filterModel = {
+      name: { filterType: 'text', type: 'equals', filter: 'a' },
+    };
+    const formData = {
+      ...chartQueries[queryId].form_data,
+      viz_type: VizType.TableAgGrid,
+      server_pagination: serverPagination,
+      row_limit: 10,
+    };
+    const { findByText, getByRole } = setup(
+      {},
+      {
+        charts: {
+          [queryId]: {
+            ...chartQueries[queryId],
+            form_data: formData,
+            queriesResponse: [{ data: [], rowcount: 10 }],
+          },
+        },
+        sliceEntities: {
+          ...sliceEntities,
+          slices: {
+            [queryId]: {
+              ...sliceEntities.slices[queryId],
+              viz_type: VizType.TableAgGrid,
+              form_data: formData,
+            },
+          },
+        },
+        dashboardState: {
+          ...defaultState.dashboardState,
+          chartStates: {
+            [queryId]: { state: { serverPagination, filterModel } },
+          },
+        },
+        dashboardInfo: {
+          ...defaultState.dashboardInfo,
+          superset_can_download: true,
+        },
+      },
+    );
+    fireEvent.click(getByRole('button', { name: 'More Options' }));
+    fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+    fireEvent.click(await findByText('Export to .CSV', {}, { timeout: 5000 }));
+    // both progress notices are gone, so any warning has been shown
+    await waitFor(() => expect(removeToast).toHaveBeenCalledTimes(2));
+    expect(exportChart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownState: expect.objectContaining({ agGridFilterModel: filterModel }),
+      }),
+    );
+    expect(addWarningToast).toHaveBeenCalledTimes(warnings);
+    exportChart.mockRestore();
+    addWarningToast.mockRestore();
+    removeToast.mockRestore();
+  },
+);

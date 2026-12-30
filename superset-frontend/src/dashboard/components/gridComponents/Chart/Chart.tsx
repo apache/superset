@@ -755,6 +755,15 @@ const Chart = (props: ChartProps) => {
           }
         : baseOwnState;
 
+      // header filters narrow the file, but only a paginated count includes them
+      const { agGridFilterModel } = exportOwnState as JsonObject;
+      if (
+        !(formData as JsonObject).server_pagination &&
+        Object.keys(agGridFilterModel ?? {}).length
+      ) {
+        limitWarning = undefined;
+      }
+
       // one spinner message at a time: fetching, then downloading
       let progressId: string | undefined;
       // stays false when the download reason dialog is canceled
