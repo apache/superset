@@ -37,6 +37,8 @@ concurrency:
 
 jobs:
   unit-tests:
+    # notify-on-failure matches on this name; keep the two in sync.
+    name: unit-tests (${{ matrix.python-version }}, ${{ matrix.shard }})
     # The nightly run reports to the upstream issue tracker; forks and
     # mirrors can still start it manually.
     if: github.event_name != 'schedule' || github.repository == 'apache/superset'
@@ -45,6 +47,8 @@ jobs:
       matrix:
         # "next" is the upcoming minor; "3.11" is the `requires-python` floor.
         python-version: ["next", "3.11"]
+        # Each leg runs in two shards (see the "Python unit tests" step).
+        shard: [1, 2]
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
@@ -73,6 +77,11 @@ jobs:
       # measured by Python-Unit; this canary only checks compatibility on the
       # Pythons in the matrix. Otherwise the same settings as Python-Unit's "Python unit
       # tests" step (superset-python-unittest.yml), which explains each flag.
+      # Split across two shards per Python: `-n auto` starts only 2 xdist
+      # workers on this runner (psutil counts physical cores), and the suite's
+      # growth pushed one job to within minutes of its timeouts. Shard 1 runs
+      # the directories below (about half the suite's time); shard 2 runs
+      # everything else, so a new test directory lands in shard 2 on its own.
       - name: Python unit tests
         # Under the job's 45 minutes on purpose: a step timeout fails the
         # job, so notify-on-failure fires; a job timeout only cancels it.
@@ -80,8 +89,23 @@ jobs:
         env:
           SUPERSET_TESTENV: true
           SUPERSET_SECRET_KEY: not-a-secret
+          SHARD: ${{ matrix.shard }}
         run: |
-          pytest -n auto --dist loadfile --durations=0 --durations-min=0.5 ./tests/common ./tests/unit_tests --cache-clear --maxfail=50
+          shard1=(
+            ./tests/unit_tests/mcp_service
+            ./tests/unit_tests/utils
+            ./tests/unit_tests/commands
+            ./tests/unit_tests/db_engine_specs
+          )
+          if [ "$SHARD" = 1 ]; then
+            targets=("${shard1[@]}")
+          else
+            targets=(./tests/common ./tests/unit_tests)
+            for dir in "${shard1[@]}"; do
+              targets+=("--ignore=$dir")
+            done
+          fi
+          pytest -n auto --dist loadfile --durations=0 --durations-min=0.5 "${targets[@]}" --cache-clear --maxfail=50
 
   # The PostgreSQL leg of Python-Integration on "next". Otherwise the same
   # settings as `test-postgres` in superset-python-integrationtest.yml, minus
@@ -223,12 +247,14 @@ jobs:
             fi
           }
 
-          # Every "next" job reports to the one 3.13 issue.
-          if grep -Fq "(next)" <<<"$FAILED_JOBS"; then
+          # Every "next" job reports to the one 3.13 issue: "test-postgres
+          # (next)", "extensions-cli (next)" and the "unit-tests (next, N)"
+          # shards.
+          if grep -Eq '\(next(, [0-9]+)?\)' <<<"$FAILED_JOBS"; then
             notify "Python nightly canary (3.13) is failing" \
               "The nightly Python-next (3.13) canary is failing against \`master\`. This tracks compatibility work ahead of bumping the base image's PY_VER off the 3.12 line. Further failures get commented here rather than filing new issues."
           fi
-          if grep -Fq "unit-tests (3.11)" <<<"$FAILED_JOBS"; then
+          if grep -Eq 'unit-tests \(3\.11(, [0-9]+)?\)' <<<"$FAILED_JOBS"; then
             notify "Python nightly canary (3.11) is failing" \
               "The nightly unit-test run on Python 3.11, the oldest version \`requires-python\` supports, is failing against \`master\`. Something on \`master\` probably needs a newer Python than the supported floor. Further failures get commented here rather than filing new issues."
           fi
