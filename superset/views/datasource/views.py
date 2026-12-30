@@ -33,6 +33,7 @@ from superset.commands.dataset.exceptions import (
     get_template_render_error_msg,
     TEMPLATE_RENDER_ERRORS,
 )
+from superset.commands.utils import compute_subject_list
 from superset.connectors.sqla.models import SqlaTable
 from superset.connectors.sqla.partition_mapping import (
     drop_unmapped_value_transforms,
@@ -508,6 +509,28 @@ class Datasource(BaseSupersetView):
         except SupersetSecurityException as ex:
             raise DatasetForbiddenError() from ex
 
+        if "editors" in datasource_dict:
+            editors = datasource_dict["editors"]
+            try:
+                datasource_dict["editors"] = compute_subject_list(
+                    orm_datasource.editors,
+                    None
+                    if editors is None
+                    else [
+                        editor["id"]
+                        if isinstance(editor, dict)
+                        and not isinstance(editor.get("type"), str)
+                        else editor
+                        for editor in editors
+                    ],
+                    ensure_no_lockout=True,
+                    field_name="editors",
+                )
+            except ValidationError as ex:
+                return self.json_response(
+                    {"message": ex.normalized_messages()}, status=422
+                )
+
         database_changed = database_id != orm_datasource.database_id
         try:
             requested_sql, requested_table, raw_template_params = _requested_target(
@@ -624,9 +647,13 @@ class Datasource(BaseSupersetView):
             status, messages = limits_error
             return self.json_response({"message": messages}, status=status)
 
-        orm_datasource.update_from_object(datasource_dict)
-        data = orm_datasource.data
-        db.session.commit()  # pylint: disable=consider-using-transaction
+        try:
+            orm_datasource.update_from_object(datasource_dict)
+            data = orm_datasource.data
+            db.session.commit()  # pylint: disable=consider-using-transaction
+        except Exception:
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            raise
 
         return self.json_response(sanitize_datasource_data(data))
 

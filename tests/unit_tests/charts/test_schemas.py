@@ -188,6 +188,17 @@ def test_chart_data_timing_schema_validates_version(app_context: None) -> None:
     assert "version" in exc_info.value.messages
 
 
+def test_chart_data_response_is_cached_is_required_and_nullable() -> None:
+    """Cache misses, including forced refreshes, return null in the response."""
+    schema: ChartDataResponseResult = ChartDataResponseResult(only=("is_cached",))
+
+    assert schema.load({"is_cached": None})["is_cached"] is None
+    assert schema.load({"is_cached": True})["is_cached"] is True
+    assert schema.load({"is_cached": False})["is_cached"] is False
+    with pytest.raises(ValidationError):
+        schema.load({})
+
+
 def test_chart_data_response_timing_is_optional_but_never_null(
     app_context: None,
 ) -> None:

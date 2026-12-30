@@ -119,6 +119,23 @@ class ImpalaEngineSpec(BaseEngineSpec):
         return "from_unixtime({col})"
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # Impala's ``/`` always returns DOUBLE, which ``from_unixtime(BIGINT)``
+        # rejects, so convert the whole seconds with ``DIV`` and add the rest back.
+        return (
+            "MILLISECONDS_ADD(CAST(from_unixtime(({col}) DIV 1000) AS TIMESTAMP),"
+            " MOD(({col}), 1000))"
+        )
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        # See ``epoch_ms_to_dttm``.
+        return (
+            "MICROSECONDS_ADD(CAST(from_unixtime(({col}) DIV 1000000) AS TIMESTAMP),"
+            " MOD(({col}), 1000000))"
+        )
+
+    @classmethod
     def convert_dttm(
         cls, target_type: str, dttm: datetime, db_extra: dict[str, Any] | None = None
     ) -> str | None:
