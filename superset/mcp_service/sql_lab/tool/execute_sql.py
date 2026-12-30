@@ -289,7 +289,7 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
     database: Any = None
     try:
         # Import inside function to avoid initialization issues
-        from superset import db, is_feature_enabled
+        from superset import db
         from superset.models.core import Database
         from superset.sqllab.utils import render_and_authorize_sql
 
@@ -387,21 +387,7 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
                     template_rendered=rendered_sql != request.sql
                 )
 
-        # Surface a warning when template_params is supplied but Jinja
-        # rendering is disabled — otherwise the params are silently dropped.
-        if request.template_params and not is_feature_enabled(
-            "ENABLE_TEMPLATE_PROCESSING"
-        ):
-            response.template_warning = (
-                "template_params was supplied but Jinja2 rendering is "
-                "disabled on this Superset instance "
-                "(ENABLE_TEMPLATE_PROCESSING feature flag is off). "
-                "Template variables in the SQL were NOT substituted; "
-                "the query was executed with literal '{{ var }}' placeholders."
-            )
-            await ctx.warning(
-                "template_params supplied but ENABLE_TEMPLATE_PROCESSING is off"
-            )
+        await _add_template_warning(request, response, ctx)
 
         await _log_execution_result(response, ctx)
 
@@ -455,6 +441,28 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
             database_id=request.database_id,
         )
         raise
+
+
+async def _add_template_warning(
+    request: ExecuteSqlRequest, response: ExecuteSqlResponse, ctx: Context
+) -> None:
+    """Warn when template_params is supplied but Jinja rendering is disabled.
+
+    Without the warning the params are silently dropped.
+    """
+    from superset import is_feature_enabled
+
+    if request.template_params and not is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
+        response.template_warning = (
+            "template_params was supplied but Jinja2 rendering is "
+            "disabled on this Superset instance "
+            "(ENABLE_TEMPLATE_PROCESSING feature flag is off). "
+            "Template variables in the SQL were NOT substituted; "
+            "the query was executed with literal '{{ var }}' placeholders."
+        )
+        await ctx.warning(
+            "template_params supplied but ENABLE_TEMPLATE_PROCESSING is off"
+        )
 
 
 async def _log_execution_result(
