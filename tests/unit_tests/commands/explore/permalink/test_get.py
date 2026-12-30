@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from unittest.mock import patch
+from unittest.mock import patch, PropertyMock
 
 import pytest
 from jinja2.exceptions import TemplateError, TemplateSyntaxError
@@ -24,6 +24,7 @@ from superset.commands.explore.permalink.get import GetExplorePermalinkCommand
 from superset.exceptions import SupersetTemplateException
 from superset.explore.permalink.exceptions import (
     ExplorePermalinkGetFailedError,
+    ExplorePermalinkInvalidKeyError,
     ExplorePermalinkNotFoundError,
 )
 from superset.utils.core import DatasourceType
@@ -82,3 +83,17 @@ def test_get_permalink_missing_dataset_raises_not_found() -> None:
     assert isinstance(excinfo.value, ExplorePermalinkGetFailedError)
     assert excinfo.value.status == 404
     assert str(excinfo.value) == "Dataset does not exist"
+
+
+def test_get_permalink_invalid_key_raises_invalid_key_error() -> None:
+    with (
+        patch.object(
+            GetExplorePermalinkCommand,
+            "salt",
+            new_callable=PropertyMock,
+            return_value="salt",
+        ),
+        pytest.raises(ExplorePermalinkInvalidKeyError) as excinfo,
+    ):
+        GetExplorePermalinkCommand("undefined").run()
+    assert excinfo.value.status == 404

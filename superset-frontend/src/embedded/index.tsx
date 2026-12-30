@@ -44,13 +44,27 @@ import { ErrorBoundary } from 'src/components';
 import { addDangerToast } from 'src/components/MessageToasts/actions';
 import ToastContainer from 'src/components/MessageToasts/ToastContainer';
 import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
+import { URL_PARAMS } from 'src/constants';
+import { getUrlParam } from 'src/utils/urlUtils';
 import {
   EmbeddedContextProviders,
   getThemeController,
 } from './EmbeddedContextProviders';
-import { embeddedApi } from './api';
+import {
+  clearDashboardLoadFailed,
+  embeddedApi,
+  getLoadTrackerInput,
+  markDashboardLoadFailed,
+  subscribeDashboardLoadFailed,
+} from './api';
 import { getDataMaskChangeTrigger } from './utils';
+import {
+  advanceTracker,
+  type LoadTrackerInput,
+  type TrackerState,
+} from './loadTracker';
 import { validateMessageEvent } from './originValidation';
+import { subscribeNativeFilterLoadErrors } from 'src/dashboard/util/nativeFilterLoadErrors';
 import {
   measureGuestToken,
   guestAuthenticationMessage,
@@ -110,9 +124,10 @@ const LazyDashboardPage = lazyWithRetry(
     ),
 );
 
-const EmbeddedLazyDashboardPage = () => {
+export const EmbeddedLazyDashboardPage = () => {
   const uiConfig = useUiConfig();
   const emitDataMasks = uiConfig?.emitDataMasks;
+  const emitLoadEvents = uiConfig?.emitLoadEvents;
 
   // Emit data mask changes to the parent window. Subscribing inside an effect
   // (rather than during render) ensures the unsubscribe runs on unmount,
@@ -135,7 +150,70 @@ const EmbeddedLazyDashboardPage = () => {
     });
   }, [emitDataMasks]);
 
-  return <LazyDashboardPage idOrSlug={bootstrapData.embedded!.dashboard_id} />;
+  // Emit dashboard load status changes and chart failures to the parent window.
+  useEffect(() => {
+    if (!emitLoadEvents) return undefined;
+    log('setting up Switchboard load event emitter');
+
+    let tracker: TrackerState | undefined;
+    let previousState: LoadTrackerInput | undefined;
+
+    const emitLoadChanges = () => {
+      const state = getLoadTrackerInput();
+      // Skip store changes that cannot affect the load state.
+      if (
+        previousState &&
+        previousState.charts === state.charts &&
+        previousState.dashboardLayout === state.dashboardLayout &&
+        previousState.dashboardState?.activeTabs ===
+          state.dashboardState?.activeTabs &&
+        previousState.dashboardInfo?.id === state.dashboardInfo?.id &&
+        previousState.nativeFilters === state.nativeFilters &&
+        previousState.dataMask === state.dataMask &&
+        previousState.dashboardLoadFailed === state.dashboardLoadFailed &&
+        previousState.failedNativeFilterIds === state.failedNativeFilterIds
+      ) {
+        return;
+      }
+      previousState = state;
+
+      const { next, loadEvent, failures } = advanceTracker(tracker, state);
+      tracker = next;
+      if (loadEvent) {
+        Switchboard.emit('observeDashboardLoad', loadEvent);
+      }
+      failures.forEach(failure => {
+        Switchboard.emit('observeChartFailure', failure);
+      });
+    };
+
+    // Send the starting status right away, then follow the store, the
+    // dashboard load failure and native filter query failures, which are
+    // kept outside the store.
+    emitLoadChanges();
+    const unsubscribeStore = store.subscribe(emitLoadChanges);
+    const unsubscribeLoadFailed = subscribeDashboardLoadFailed(emitLoadChanges);
+    const unsubscribeFilterErrors =
+      subscribeNativeFilterLoadErrors(emitLoadChanges);
+    return () => {
+      unsubscribeStore();
+      unsubscribeLoadFailed();
+      unsubscribeFilterErrors();
+    };
+  }, [emitLoadEvents]);
+
+  // A dashboard that fails to load reports 'failed' instead of 'loading'
+  // forever. This boundary sits inside this component so the load event
+  // subscription above outlives a dashboard that throws; EmbeddedRoute keeps
+  // an outer one for errors in this component itself.
+  return (
+    <ErrorBoundary onError={markDashboardLoadFailed}>
+      <LazyDashboardPage
+        idOrSlug={bootstrapData.embedded!.dashboard_id}
+        onLoadError={markDashboardLoadFailed}
+      />
+    </ErrorBoundary>
+  );
 };
 
 const EmbeddedRoute = () => (
@@ -151,7 +229,9 @@ const EmbeddedRoute = () => (
       `}
     />
     <Suspense fallback={<Loading />}>
-      <ErrorBoundary>
+      {/* Catches errors in EmbeddedLazyDashboardPage itself; the inner
+          boundary keeps the load events running when the dashboard throws. */}
+      <ErrorBoundary onError={markDashboardLoadFailed}>
         <EmbeddedLazyDashboardPage />
       </ErrorBoundary>
       <ToastContainer position="top" />
@@ -209,9 +289,27 @@ function guestUnauthorizedHandler() {
   );
 }
 
+// The page could not start (guest authentication or plugin setup failed),
+// so the dashboard, and the load-event emitter inside it, never mounts. Tell
+// the host directly instead of leaving it at 'loading'.
+function reportStartFailure() {
+  markDashboardLoadFailed();
+  // 64 is the emitLoadEvents bit, read outside React here.
+  if (((getUrlParam(URL_PARAMS.uiConfig) ?? 0) & 64) !== 0) {
+    Switchboard.emit('observeDashboardLoad', {
+      status: 'failed',
+      totalCharts: 0,
+      loadedCharts: 0,
+      failedCharts: 0,
+    });
+  }
+}
+
 function start() {
   if (started) return undefined;
   started = true;
+  // A retry with a new guest token may succeed where the last one failed.
+  clearDashboardLoadFailed();
   const getMeWithRole = makeApi<void, { result: UserWithPermissionsAndRoles }>({
     method: 'GET',
     endpoint: '/api/v1/me/roles/',
@@ -243,6 +341,7 @@ function start() {
             requestTokenSize === guestTokenSize ? requestTokenSize : undefined;
           logging.error('Embedded authentication failed', size);
           showFailureMessage(guestAuthenticationMessage(size, error));
+          reportStartFailure();
           started = false;
         },
       );
@@ -259,6 +358,7 @@ function start() {
         ),
       );
       pluginsReady = schedulePlugins();
+      reportStartFailure();
       started = false;
     },
   );
@@ -324,6 +424,10 @@ window.addEventListener('message', function embeddedPageInitializer(event) {
     Switchboard.defineMethod('getActiveTabs', embeddedApi.getActiveTabs);
     Switchboard.defineMethod('getDataMask', embeddedApi.getDataMask);
     Switchboard.defineMethod('getChartStates', embeddedApi.getChartStates);
+    Switchboard.defineMethod(
+      'getDashboardLoadState',
+      embeddedApi.getDashboardLoadState,
+    );
     Switchboard.defineMethod('setDataMask', embeddedApi.setDataMask);
     Switchboard.defineMethod(
       'getChartDataPayloads',

@@ -284,6 +284,7 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
   );
   const { groupby, enableSingleValue, enableEmptyFilter, defaultValue } =
     formData;
+  const { cascadeReinitTrigger, onCascadeReinitComplete } = props;
 
   // Get the display mode from formData
   const rangeDisplayMode =
@@ -366,6 +367,14 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
   );
 
   useEffect(() => {
+    // Report back before anything else. The two branches below return early --
+    // a semantic range and a non-numeric column -- and a latch nobody drops is
+    // one that never fires again, so the next parent change would leave this
+    // filter untouched.
+    if (cascadeReinitTrigger) {
+      onCascadeReinitComplete?.(formData.nativeFilterId ?? '');
+    }
+
     if (nonNumericColumn) {
       return;
     }
@@ -389,6 +398,42 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
       if (isValid) updateDataMaskValue(value);
       else updateDataMaskError(errorMessage);
       return;
+    }
+
+    // A parent change re-initializes this filter: its configured default comes
+    // back when the re-scoped domain still admits it, and otherwise it falls
+    // through to the clear sentinel below and settles empty. The latch is only
+    // handed over once min/max belong to the parent's new value, so they can
+    // be taken at face value here.
+    if (cascadeReinitTrigger) {
+      // The control stays usable while its domain reloads, so a range picked
+      // in that window is the answer and the branches below handle it. An
+      // empty range is not one: that is this cascade's own staging.
+      const settledMeanwhile =
+        filterState.value != null &&
+        !isEqualArray(filterState.value, [null, null]);
+      // A default can only be judged against a domain that is known. Null
+      // min/max aggregates mean the parent's new value scopes no rows at all,
+      // and `validateRange` skips every bound check when they are undefined --
+      // so without this the default would come back as "still valid" into an
+      // empty domain, where a dependent Select settles empty.
+      const hasKnownDomain = min !== undefined && max !== undefined;
+      const defaultIsStillValid =
+        !!defaultValue &&
+        hasKnownDomain &&
+        validateRange(
+          defaultValue,
+          min,
+          max,
+          enableEmptyFilter,
+          enableSingleValue,
+        ).isValid;
+      if (defaultIsStillValid && !settledMeanwhile) {
+        setInputValue(defaultValue);
+        setError(null);
+        updateDataMaskValue(defaultValue);
+        return;
+      }
     }
 
     // Clear sentinel takes priority over the error revalidation below. The
@@ -453,12 +498,16 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
       setInputValue(filterState.value);
       updateDataMaskValue(filterState.value);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     JSON.stringify(filterState.value),
     manualBounds,
     enableEmptyFilter,
     enableSingleValue,
     col,
+    cascadeReinitTrigger,
+    min,
+    max,
   ]);
 
   // Get just the filter behavior text without the range information (which is shown in the tooltip)

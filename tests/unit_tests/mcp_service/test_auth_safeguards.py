@@ -27,8 +27,9 @@ enforce that invariant:
 """
 
 import logging
+from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -132,9 +133,8 @@ def test_create_tool_decorator_fails_fast_on_registration_error() -> None:
     def sample_tool() -> None:
         pass
 
-    # Make Tool.from_function raise — simulates any registration-time failure
-    # in the path after mcp_auth_hook returns. Previously this would log an
-    # error and return ``func`` unwrapped; now it must re-raise.
+    # A registration failure after mcp_auth_hook must propagate: returning the
+    # unwrapped function bypasses the hook.
     decorator: Callable[..., Any] = create_tool_decorator()
     with patch("fastmcp.tools.Tool.from_function", side_effect=RuntimeError("boom")):
         with pytest.raises(RuntimeError, match="boom"):

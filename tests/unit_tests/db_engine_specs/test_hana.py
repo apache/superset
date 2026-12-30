@@ -54,5 +54,5 @@ def test_epoch_to_dttm() -> None:
     )
     assert (
         spec.epoch_ms_to_dttm().format(col="ts")
-        == "ADD_SECONDS(TO_TIMESTAMP('1970-01-01 00:00:00'), (ts/1000))"
+        == "ADD_SECONDS(TO_TIMESTAMP('1970-01-01 00:00:00'), ((ts)/1000))"
     )

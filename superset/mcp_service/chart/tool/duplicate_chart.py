@@ -285,7 +285,7 @@ async def duplicate_chart(  # noqa: C901
                     replace_metrics=request.replace_metrics,
                 )
                 resolved = _resolve_and_normalize_update_config(
-                    internal, source, None, source_type, False
+                    internal, source, None, source_type, False, target
                 )
                 if isinstance(resolved, GenerateChartResponse):
                     return finalize_generate_chart_response(resolved)

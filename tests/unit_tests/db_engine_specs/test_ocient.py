@@ -62,14 +62,15 @@ def test_ocient_epoch_to_dttm() -> None:
     "time_grain,expected",
     [
         (None, "ts"),
-        (TimeGrain.SECOND, "ROUND(ts, 'SECOND')"),
-        (TimeGrain.MINUTE, "ROUND(ts, 'MINUTE')"),
-        (TimeGrain.HOUR, "ROUND(ts, 'HOUR')"),
-        (TimeGrain.DAY, "ROUND(ts, 'DAY')"),
-        (TimeGrain.WEEK, "ROUND(ts, 'WEEK')"),
-        (TimeGrain.MONTH, "ROUND(ts, 'MONTH')"),
-        (TimeGrain.QUARTER_YEAR, "ROUND(ts, 'QUARTER')"),
-        (TimeGrain.YEAR, "ROUND(ts, 'YEAR')"),
+        (TimeGrain.SECOND, "DATE_TRUNC('SECOND', ts)"),
+        (TimeGrain.MINUTE, "DATE_TRUNC('MINUTE', ts)"),
+        (TimeGrain.HOUR, "DATE_TRUNC('HOUR', ts)"),
+        (TimeGrain.DAY, "DATE_TRUNC('DAY', ts)"),
+        (TimeGrain.WEEK, "DATE_TRUNC('WEEK', ts)"),
+        (TimeGrain.MONTH, "DATE_TRUNC('MONTH', ts)"),
+        (TimeGrain.QUARTER, "DATE_TRUNC('QUARTER', ts)"),
+        (TimeGrain.QUARTER_YEAR, "DATE_TRUNC('QUARTER', ts)"),
+        (TimeGrain.YEAR, "DATE_TRUNC('YEAR', ts)"),
     ],
 )
 def test_time_grain_expressions(time_grain: str | None, expected: str) -> None:

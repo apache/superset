@@ -27,6 +27,7 @@ import {
   useFavoriteStatus,
   useChartEditModal,
   useImportResource,
+  useAvailableDatabases,
   REALTIME_REFETCH_DEBOUNCE_MS,
 } from './hooks';
 import type Chart from 'src/types/Chart';
@@ -1527,4 +1528,69 @@ test('useImportResource: resetImportState clears unknown fields and warnings', a
     result.current.resetImportState();
   });
   expect(result.current.state.importWarnings).toEqual([]);
+});
+
+test('useAvailableDatabases: a failed request reports an error, not an empty list of engines', async () => {
+  jest
+    .spyOn(SupersetClient, 'get')
+    .mockRejectedValueOnce(new Error('boom'))
+    .mockResolvedValueOnce({
+      json: { databases: [{ name: 'PostgreSQL' }] },
+    } as unknown as JsonResponse);
+  const { result } = renderHook(() => useAvailableDatabases());
+  act(() => result.current[1]());
+  await waitFor(() => expect(result.current[2]).toBe(true));
+  expect(result.current[0]).toEqual({ databases: [] });
+  act(() => result.current[1]());
+  await waitFor(() =>
+    expect(result.current[0]).toEqual({ databases: [{ name: 'PostgreSQL' }] }),
+  );
+  expect(result.current[2]).toBe(false);
+});
+
+test('useAvailableDatabases: an older request that fails late does not replace a newer result', async () => {
+  let failFirst!: (error: Error) => void;
+  jest
+    .spyOn(SupersetClient, 'get')
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          failFirst = reject;
+        }),
+    )
+    .mockResolvedValueOnce({
+      json: { databases: [{ name: 'PostgreSQL' }] },
+    } as unknown as JsonResponse);
+  const { result } = renderHook(() => useAvailableDatabases());
+  act(() => result.current[1]());
+  act(() => result.current[1]());
+  await waitFor(() =>
+    expect(result.current[0]).toEqual({ databases: [{ name: 'PostgreSQL' }] }),
+  );
+  await act(async () => failFirst(new Error('late')));
+  expect(result.current[0]).toEqual({ databases: [{ name: 'PostgreSQL' }] });
+  expect(result.current[2]).toBe(false);
+});
+
+test('useAvailableDatabases: an older request that succeeds late does not replace a newer result', async () => {
+  let finishFirst!: (value: unknown) => void;
+  jest
+    .spyOn(SupersetClient, 'get')
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishFirst = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({
+      json: { databases: [{ name: 'PostgreSQL' }] },
+    } as unknown as JsonResponse);
+  const { result } = renderHook(() => useAvailableDatabases());
+  act(() => result.current[1]());
+  act(() => result.current[1]());
+  await waitFor(() =>
+    expect(result.current[0]).toEqual({ databases: [{ name: 'PostgreSQL' }] }),
+  );
+  await act(async () => finishFirst({ json: { databases: [] } }));
+  expect(result.current[0]).toEqual({ databases: [{ name: 'PostgreSQL' }] });
 });

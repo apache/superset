@@ -17,6 +17,7 @@
  * under the License.
  */
 import type { EChartsCoreOption } from 'echarts/core';
+import { init } from 'echarts/core';
 import { supersetTheme } from '@apache-superset/core/theme';
 import { AntdThemeProvider } from '@superset-ui/core/components';
 import { render, waitFor } from '../../../../spec/helpers/testing-library';
@@ -26,6 +27,7 @@ import Echart, {
   isReportScreenshotMode,
 } from './Echart';
 import type { EchartsProps } from '../types';
+import { ChartLegendNamesContext } from './ChartLegendNamesContext';
 
 type Handler = (params: unknown) => void;
 type Listener = {
@@ -38,6 +40,7 @@ const listeners: Record<string, Listener[]> = {};
 const mockChart = {
   dispatchAction: jest.fn(),
   dispose: jest.fn(),
+  isDisposed: jest.fn(() => false),
   getOption: jest.fn(() => ({})),
   getZr: jest.fn(() => ({
     off: jest.fn(),
@@ -99,6 +102,7 @@ jest.mock('echarts/components', () => ({
   LegendComponent: 'LegendComponent',
   MarkAreaComponent: 'MarkAreaComponent',
   MarkLineComponent: 'MarkLineComponent',
+  MarkPointComponent: 'MarkPointComponent',
   TitleComponent: 'TitleComponent',
   ToolboxComponent: 'ToolboxComponent',
   TooltipComponent: 'TooltipComponent',
@@ -111,6 +115,7 @@ jest.mock('echarts/features', () => ({
 
 jest.mock('echarts/renderers', () => ({
   CanvasRenderer: 'CanvasRenderer',
+  SVGRenderer: 'SVGRenderer',
 }));
 
 const initialState = {
@@ -147,19 +152,100 @@ const setStandalone = (standalone?: string) => {
   );
 };
 
+const originalFeatureFlags = window.featureFlags;
+
 afterEach(() => {
   window.history.replaceState({}, '', originalLocation);
+  window.featureFlags = originalFeatureFlags;
 });
 
 beforeEach(() => {
   Object.keys(listeners).forEach(name => {
     delete listeners[name];
   });
+  (init as jest.Mock).mockClear();
   Object.values(mockChart).forEach(value => {
     if (jest.isMockFunction(value)) {
       value.mockClear();
     }
   });
+});
+
+test('reports distinct legend names even when the native legend is hidden', () => {
+  const reportLegendNames = jest.fn();
+
+  render(
+    <ChartLegendNamesContext.Provider value={reportLegendNames}>
+      {renderEchart({
+        echartOptions: {
+          legend: { show: false, data: ['West', { name: 'East' }, 'West'] },
+        },
+      })}
+    </ChartLegendNamesContext.Provider>,
+    { useRedux: true, initialState },
+  );
+
+  expect(reportLegendNames).toHaveBeenLastCalledWith(['West', 'East']);
+});
+
+test('restores chart graphics after each options update and cleans up on unmount', async () => {
+  const cleanup = jest.fn();
+  const onOptionsApplied = jest.fn(() => cleanup);
+  const { rerender, unmount } = render(renderEchart({ onOptionsApplied }), {
+    initialState,
+    useRedux: true,
+  });
+  await waitFor(() => expect(onOptionsApplied).toHaveBeenCalledTimes(1));
+  expect(mockChart.setOption.mock.invocationCallOrder[0]).toBeLessThan(
+    onOptionsApplied.mock.invocationCallOrder[0],
+  );
+  rerender(renderEchart({ onOptionsApplied, echartOptions: { xAxis: {} } }));
+  expect(cleanup).toHaveBeenCalledTimes(1);
+  expect(onOptionsApplied).toHaveBeenCalledTimes(2);
+  unmount();
+  expect(cleanup).toHaveBeenCalledTimes(2);
+});
+
+test('removes the Plain legend rendered handler when switching to Scroll and back', async () => {
+  const rendered = jest.fn();
+  const plain = () => renderEchart({ eventHandlers: { rendered } });
+  const { rerender, unmount } = render(plain(), {
+    initialState,
+    useRedux: true,
+  });
+  await waitFor(() =>
+    expect(mockChart.on).toHaveBeenCalledWith('rendered', rendered),
+  );
+
+  rerender(renderEchart({ eventHandlers: {} }));
+  trigger('rendered');
+  expect(rendered).not.toHaveBeenCalled();
+
+  rerender(plain());
+  trigger('rendered');
+  expect(rendered).toHaveBeenCalledTimes(1);
+  expect(mockChart.dispose).not.toHaveBeenCalled();
+
+  mockChart.off.mockClear();
+  unmount();
+  expect(mockChart.off).toHaveBeenCalledWith('rendered', rendered);
+  expect(mockChart.off.mock.invocationCallOrder[0]).toBeLessThan(
+    mockChart.dispose.mock.invocationCallOrder[0],
+  );
+});
+
+test('skips listener cleanup if the chart was already disposed', async () => {
+  const rendered = jest.fn();
+  const { unmount } = render(renderEchart({ eventHandlers: { rendered } }), {
+    initialState,
+    useRedux: true,
+  });
+  await waitFor(() =>
+    expect(mockChart.on).toHaveBeenCalledWith('rendered', rendered),
+  );
+  mockChart.isDisposed.mockReturnValueOnce(true);
+  unmount();
+  expect(mockChart.off).not.toHaveBeenCalled();
 });
 
 test('replaces stale query event handlers without clearing regular event handlers', async () => {
@@ -307,6 +393,34 @@ test('marks the host painted only on the ECharts `finished` event', async () => 
   // Simulate ECharts completing its draw -> the host is flagged painted.
   trigger('finished');
   expect(host).toHaveClass(ECHARTS_RENDER_FINISHED_CLASS);
+});
+
+test.each([
+  [true, 'svg'],
+  [false, 'canvas'],
+  [undefined, 'canvas'],
+])(
+  'initializes ECharts with the %p ACCESSIBLE_CHART_RENDERING flag using the %s renderer',
+  async (flag, renderer) => {
+    window.featureFlags =
+      flag === undefined
+        ? {}
+        : { ...originalFeatureFlags, ACCESSIBLE_CHART_RENDERING: flag };
+    render(renderEchart(), { initialState, useRedux: true });
+
+    await waitFor(() => expect(init).toHaveBeenCalledTimes(1));
+    expect(init).toHaveBeenCalledWith(
+      expect.any(HTMLElement),
+      null,
+      expect.objectContaining({ renderer }),
+    );
+  },
+);
+
+test('registers the SVG renderer so the flag cannot silently fall back to canvas', () => {
+  expect(jest.requireMock('echarts/core').use).toHaveBeenCalledWith(
+    expect.arrayContaining(['SVGRenderer']),
+  );
 });
 
 test('draws axis and split lines with 3:1 non-text contrast', async () => {

@@ -27,6 +27,7 @@ from cachelib import SimpleCache
 from flask import Flask
 
 from superset.common.chart_data import ChartDataResultType
+from superset.common.query_context_factory import QueryContextFactory
 from superset.common.query_object import QueryObject
 from superset.common.query_object_factory import QueryObjectFactory
 from superset.common.utils.time_range_utils import get_since_until_from_query_object
@@ -39,6 +40,7 @@ from superset.mcp_service.dashboard_scope import (
     intersect_time_ranges,
 )
 from superset.models.core import Database
+from superset.models.helpers import QueryResult
 from superset.models.sql_lab import Query
 from superset.superset_typing import QueryObjectDict
 from superset.utils.core import (
@@ -382,11 +384,24 @@ def test_review_native_timestamp_precedes_date_string_format(app: Flask) -> None
 
 
 @pytest.mark.parametrize("from_db_extra", [False, True])
-@pytest.mark.parametrize("timezone_setting,offset", [("Asia/Shanghai", 0), (None, 8)])
+@pytest.mark.parametrize(
+    "timezone_setting,offset,expected_start,expected_end",
+    [
+        ("Asia/Shanghai", 0, "2024-04-30", "2024-05-31"),
+        (None, 8, "2024-05-01", "2024-06-01"),
+        (None, 32, "2024-04-30", "2024-05-31"),
+    ],
+)
 def test_review_naive_date_strings_keep_dataset_timezone(
-    app: Flask, from_db_extra: bool, timezone_setting: str | None, offset: int
+    app: Flask,
+    from_db_extra: bool,
+    timezone_setting: str | None,
+    offset: int,
+    expected_start: str,
+    expected_end: str,
 ) -> None:
-    """Naive date strings use the same dataset adjustments as naive timestamps."""
+    """Naive date strings follow the dataset timezone, and only the whole days of
+    an Hours offset, as a ``DATE`` column does."""
     extra = '{"timezone": "' + timezone_setting + '"}' if timezone_setting else None
     table, col = _dataset(
         extra, offset=offset, column_type="VARCHAR", uri="postgresql://"
@@ -401,8 +416,8 @@ def test_review_naive_date_strings_keep_dataset_timezone(
         sql = str(
             table.get_time_filter(col, datetime(2024, 5, 1), datetime(2024, 6, 1))
         )
-    assert "'2024-04-30'" in sql
-    assert "'2024-05-31'" in sql
+    assert f"'{expected_start}'" in sql
+    assert f"'{expected_end}'" in sql
 
 
 @pytest.mark.parametrize(
@@ -529,7 +544,9 @@ def test_review_inherit_sql_periods_are_adjacent(
             patch.object(
                 table,
                 "query",
-                return_value=SimpleNamespace(df=pd.DataFrame(), query="comparison"),
+                return_value=QueryResult(
+                    df=pd.DataFrame(), query="comparison", duration=timedelta()
+                ),
             ) as run_query,
         ):
             table.processing_time_offsets(frame, query)
@@ -668,10 +685,11 @@ def test_review_inherit_joins_actual_grouped_rows(
         )
         requests = []
 
-        def execute(request):
+        def execute(request: QueryObjectDict) -> QueryResult:
             sql = table.get_query_str(request)
             requests.append(request)
-            return SimpleNamespace(
+            return QueryResult(
+                duration=timedelta(),
                 df=pd.read_sql_query(sql, connection),
                 query=sql,
                 sql_shifted_temporal_labels=set(),
@@ -909,13 +927,16 @@ def test_review_inherited_pairs_sql_buckets_exactly(
         )
         raw_frames: list[pd.DataFrame] = []
 
-        def execute(request: QueryObjectDict) -> SimpleNamespace:
+        def execute(request: QueryObjectDict) -> QueryResult:
             sql = table.get_query_str(request)
             frame = pd.read_sql_query(sql, connection)
             frame["__timestamp"] = pd.to_datetime(frame["__timestamp"])
             raw_frames.append(frame.copy())
-            return SimpleNamespace(
-                df=frame, query=sql, sql_shifted_temporal_labels=set()
+            return QueryResult(
+                duration=timedelta(),
+                df=frame,
+                query=sql,
+                sql_shifted_temporal_labels=set(),
             )
 
         main = table.normalize_df(execute(query.to_dict()).df, query)
@@ -1140,12 +1161,13 @@ def _execute_review_time_comparison(
         )
         raw_frames: list[pd.DataFrame] = []
 
-        def execute(request: QueryObjectDict) -> SimpleNamespace:
+        def execute(request: QueryObjectDict) -> QueryResult:
             generated = table.get_query_str_extended(request)
             frame = pd.read_sql_query(generated.sql, connection)
             frame[axis] = pd.to_datetime(frame[axis])
             raw_frames.append(frame.copy())
-            return SimpleNamespace(
+            return QueryResult(
+                duration=timedelta(),
                 df=frame,
                 query=generated.sql,
                 sql_shifted_temporal_labels=generated.sql_shifted_temporal_labels,
@@ -1281,7 +1303,9 @@ def test_review_empty_day_comparison_uses_cached_placeholder(
         table, "P1D", "2024-04-01 : 2024-04-04", ["1 week ago"]
     )
     main = pd.DataFrame({"__timestamp": pd.to_datetime(["2024-04-01"]), "value": [1.0]})
-    empty = SimpleNamespace(df=main.iloc[:0].copy(), query="SELECT no rows")
+    empty = QueryResult(
+        df=main.iloc[:0].copy(), query="SELECT no rows", duration=timedelta()
+    )
     backend = SimpleCache()
     cache = SimpleNamespace(cache=backend, get=backend.get, set=backend.set)
     with (
@@ -1552,3 +1576,82 @@ def test_review_inherited_temporal_filter_uses_dataset_sql_bounds(app: Flask) ->
         )
     assert "2024-03-31 22:00:00" in sql
     assert "2024-04-01 00:00:00" not in sql
+
+
+_EXPRESSION_AXIS = {
+    "columnType": "BASE_AXIS",
+    "expressionType": "SQL",
+    "label": "DATE_TRUNC('day', event_date)",
+    "sqlExpression": "DATE_TRUNC('day', event_date)",
+    "timeGrain": "P1D",
+}
+
+
+@pytest.mark.parametrize(
+    "time_range", ["2026-12-01 : 2026-12-12", "2026-12-01 : tomorrow"]
+)
+@pytest.mark.parametrize(
+    "x_axis,main_dttm_col",
+    [
+        pytest.param(_EXPRESSION_AXIS, "event_date", id="expression-axis-main-column"),
+        pytest.param(_EXPRESSION_AXIS, "other_date", id="expression-axis-other-column"),
+        pytest.param("event_date", "event_date", id="physical-axis"),
+    ],
+)
+def test_comparison_keeps_closed_range_through_query_context_factory(
+    app: Flask,
+    x_axis: object,
+    main_dttm_col: str,
+    time_range: str,
+) -> None:
+    """A closed range on the time column survives the context factory's rewrites.
+
+    The factory moves a bounded expression axis's range onto the dataset's main
+    datetime column; the comparison must still find both bounds afterwards.
+    """
+    table = SqlaTable(
+        table_name="events",
+        columns=[
+            TableColumn(column_name="event_date", type="TIMESTAMP", is_dttm=True),
+            TableColumn(column_name="other_date", type="TIMESTAMP", is_dttm=True),
+        ],
+        main_dttm_col=main_dttm_col,
+        database=Database(database_name="test", sqlalchemy_uri="sqlite://"),
+    )
+    with app.app_context():
+        query = QueryObjectFactory(app.config, Mock()).create(
+            ChartDataResultType.FULL,
+            datasource_model_instance=table,
+            columns=[x_axis],
+            filters=[{"col": "event_date", "op": "TEMPORAL_RANGE", "val": time_range}],
+            extras={"time_grain_sqla": "P1D"},
+            time_offsets=["1 year ago"],
+            metrics=[
+                {
+                    "expressionType": "SQL",
+                    "sqlExpression": "SUM(value)",
+                    "label": "total",
+                }
+            ],
+        )
+        QueryContextFactory()._process_query_object(table, {"x_axis": x_axis}, query)
+        main = pd.DataFrame({"total": [1]})
+        with (
+            patch(
+                "superset.common.utils.query_cache_manager.QueryCacheManager.get",
+                return_value=SimpleNamespace(is_loaded=False),
+            ),
+            patch.object(table, "join_offset_dfs", return_value=main),
+            patch.object(
+                table,
+                "query",
+                return_value=QueryResult(
+                    df=pd.DataFrame(), query="comparison", duration=timedelta()
+                ),
+            ) as run_query,
+        ):
+            table.processing_time_offsets(main, query)
+
+    request = run_query.call_args.args[0]
+    assert request["from_dttm"] == datetime(2025, 12, 1)
+    assert request["to_dttm"] is not None

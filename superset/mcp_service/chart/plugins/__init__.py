@@ -31,6 +31,7 @@ from superset.mcp_service.chart.plugins.big_number import BigNumberChartPlugin
 from superset.mcp_service.chart.plugins.box_plot import BoxPlotChartPlugin
 from superset.mcp_service.chart.plugins.bubble import BubbleChartPlugin
 from superset.mcp_service.chart.plugins.bullet import BulletChartPlugin
+from superset.mcp_service.chart.plugins.funnel import FunnelChartPlugin
 from superset.mcp_service.chart.plugins.gantt import GanttChartPlugin
 from superset.mcp_service.chart.plugins.gauge import GaugeChartPlugin
 from superset.mcp_service.chart.plugins.geographic import (
@@ -50,6 +51,7 @@ from superset.mcp_service.chart.plugins.mixed_timeseries import (
 from superset.mcp_service.chart.plugins.pie import PieChartPlugin
 from superset.mcp_service.chart.plugins.pivot_table import PivotTableChartPlugin
 from superset.mcp_service.chart.plugins.radar import RadarChartPlugin
+from superset.mcp_service.chart.plugins.sankey import SankeyChartPlugin
 from superset.mcp_service.chart.plugins.sunburst import SunburstChartPlugin
 from superset.mcp_service.chart.plugins.table import TableChartPlugin
 from superset.mcp_service.chart.plugins.treemap import TreemapChartPlugin
@@ -64,7 +66,9 @@ register(TableChartPlugin())
 register(PieChartPlugin())
 register(SunburstChartPlugin())
 register(GaugeChartPlugin())
+register(FunnelChartPlugin())
 register(RadarChartPlugin())
+register(SankeyChartPlugin())
 register(TreemapChartPlugin())
 register(BubbleChartPlugin())
 register(PivotTableChartPlugin())
@@ -94,7 +98,9 @@ __all__ = [
     "InteractivePivotChartPlugin",
     "MixedTimeseriesChartPlugin",
     "PieChartPlugin",
+    "FunnelChartPlugin",
     "RadarChartPlugin",
+    "SankeyChartPlugin",
     "PivotTableChartPlugin",
     "SunburstChartPlugin",
     "TableChartPlugin",

@@ -28,7 +28,11 @@ from superset_core.tasks.types import TaskStatus
 
 from superset.common.db_query_status import QueryStatus
 from superset.common.query_serialization import SerializedQuery
-from superset.exceptions import QueryObjectValidationError, QueryObjectValidationMessage
+from superset.exceptions import (
+    InvalidPostProcessingError,
+    QueryObjectValidationError,
+    QueryObjectValidationMessage,
+)
 from superset.tasks.utils import error_update
 from tests.conftest import with_config
 
@@ -866,9 +870,8 @@ def test_completeness_failure_does_not_publish_task_success(
         ({"region (adhoc)": ["A"], "revenue": [40]}, False),
         ({"__timestamp": ["2024-01-01"], "revenue": [40]}, False),
         ({"revenue": [40, 30]}, False),
-        ({"other": [1]}, False),
     ],
-    ids=["window-totals", "adhoc-group", "temporal-group", "rows", "missing"],
+    ids=["window-totals", "adhoc-group", "temporal-group", "rows"],
 )
 def test_window_pages_accept_only_window_totals(
     mocker: MockerFixture, frame: dict[str, list[Any]], accepted: bool
@@ -900,6 +903,40 @@ def test_window_pages_accept_only_window_totals(
     else:
         with pytest.raises(SupersetException, match="Window totals"):
             _inject_contribution_totals(page, "window-key")
+
+
+def test_window_page_refuses_a_percentage_the_window_left_out(
+    mocker: MockerFixture,
+) -> None:
+    """A semantic view's window sums only its numeric metrics. When it leaves
+    out the page's percentage metric, the page is refused as on the
+    synchronous path, naming the metric, rather than divided by nothing."""
+    from superset.tasks.async_queries import _inject_contribution_totals
+    from superset.utils.pandas_postprocessing import contribution
+
+    cache = mocker.MagicMock()
+    cache.is_loaded = True
+    cache.df = pd.DataFrame({"other": [1]})
+    mocker.patch(
+        "superset.common.utils.query_cache_manager.QueryCacheManager.get",
+        return_value=cache,
+    )
+    page = mocker.MagicMock()
+    page.metric_names = ["revenue", "other"]
+    page.post_processing = [
+        {
+            "operation": "contribution",
+            "options": {"columns": ["revenue"], "window_row_limit": 6},
+        }
+    ]
+
+    _inject_contribution_totals(page, "window-key")
+
+    with pytest.raises(InvalidPostProcessingError, match="revenue is not numeric"):
+        contribution(
+            pd.DataFrame({"revenue": [1, 2], "other": [1, 1]}),
+            **page.post_processing[0]["options"],
+        )
 
 
 def _miss_result(**payload: Any) -> Any:

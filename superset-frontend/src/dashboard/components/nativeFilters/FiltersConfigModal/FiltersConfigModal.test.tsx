@@ -259,6 +259,28 @@ test('renders a value filter type', () => {
   expect(getCheckbox(MULTIPLE_REGEX)).toBeChecked();
 });
 
+test('expands and collapses the modal with the button in the footer', async () => {
+  defaultRender();
+
+  await userEvent.click(screen.getByRole('button', { name: 'fullscreen' }));
+  expect(
+    screen.getByRole('button', { name: 'fullscreen-exit' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'fullscreen' }),
+  ).not.toBeInTheDocument();
+
+  await userEvent.click(
+    screen.getByRole('button', { name: 'fullscreen-exit' }),
+  );
+  expect(
+    screen.getByRole('button', { name: 'fullscreen' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'fullscreen-exit' }),
+  ).not.toBeInTheDocument();
+});
+
 test('renders a numerical range filter type', async () => {
   defaultRender();
 
@@ -1405,7 +1427,7 @@ const servePartitionedDataset = (evaluable: boolean | null) => {
 };
 
 test('a new filter on a partition-mapped dataset defaults to Last week only on a confirmed verdict', async () => {
-  // SC-130302. `evaluable: null` -- never probed, or the verdict expired -- used
+  // `evaluable: null` -- never probed, or the verdict expired -- used
   // to get the default, and for a transform that emits no predicate the value
   // list was then narrowed to last week while still scanning every partition.
   servePartitionedDataset(null);

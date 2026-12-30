@@ -245,6 +245,13 @@ export class DashboardPage {
   }
 
   /**
+   * Returns the label of the active top-level dashboard tab.
+   */
+  async getActiveDashboardTabName(): Promise<string> {
+    return this.dashboardTabs.getActiveTabName();
+  }
+
+  /**
    * Wait for a non-empty `native_filters_key` query param in the URL and return
    * it. The filter bar stamps the key via `history.replace` once its data mask
    * has been published to the backend `filter_state` store; Playwright treats

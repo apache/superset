@@ -22,6 +22,7 @@ import { logging as logger } from '@apache-superset/core/utils';
 // check into source control. We're hardcoding the supported flags for now.
 export enum FeatureFlag {
   // PLEASE KEEP THE LIST SORTED ALPHABETICALLY
+  AccessibleChartRendering = 'ACCESSIBLE_CHART_RENDERING',
   AlertsAttachReports = 'ALERTS_ATTACH_REPORTS',
   AlertReports = 'ALERT_REPORTS',
   AlertReportDynamicExecutor = 'ALERT_REPORT_DYNAMIC_EXECUTOR',
@@ -70,6 +71,7 @@ export enum FeatureFlag {
   SshTunneling = 'SSH_TUNNELING',
   TaggingSystem = 'TAGGING_SYSTEM',
   Thumbnails = 'THUMBNAILS',
+  TimeRangeLimits = 'TIME_RANGE_LIMITS',
   UseAnalogousColors = 'USE_ANALOGOUS_COLORS',
   VersionHistory = 'VERSION_HISTORY',
   ForceSqlLabRunAsync = 'SQLLAB_FORCE_RUN_ASYNC',
