@@ -395,7 +395,8 @@ def _view_engine() -> Iterator[list[int | None]]:
 
 
 @pytest.mark.asyncio
-async def test_external_view_probes_through_the_mapper() -> None:
+@pytest.mark.parametrize("row_limit", [4, TABLE_ROWS, TABLE_ROWS + 1])
+async def test_external_view_probes_through_the_mapper(row_limit: int) -> None:
     """A view query asks the provider for one probe row and reports its metric."""
     with _view_engine() as provider_limits:
         async with Client(mcp) as client:
@@ -406,17 +407,17 @@ async def test_external_view_probes_through_the_mapper() -> None:
                         "view_id": 5,
                         "metrics": ["revenue"],
                         "dimensions": ["region"],
-                        "row_limit": 4,
+                        "row_limit": row_limit,
                     }
                 },
             )
         data = json.loads(result.content[0].text)
 
-    assert provider_limits == [5]
+    assert provider_limits == [row_limit + 1]
     assert data["source"] == "external"
-    assert data["row_count"] == 4
-    assert data["truncated"] is True
-    assert data["total_rows"] is None
+    assert data["row_count"] == len(data["data"]) == min(row_limit, TABLE_ROWS)
+    assert data["truncated"] is (row_limit < TABLE_ROWS)
+    assert data["total_rows"] == (None if row_limit < TABLE_ROWS else TABLE_ROWS)
     assert data["metric_definitions"] == [
         {
             "name": "revenue",
