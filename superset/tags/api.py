@@ -52,6 +52,7 @@ from superset.tags.schemas import (
     TagPostSchema,
     TagPutSchema,
 )
+from superset.utils.decorators import transaction
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
     RelatedFieldFilter,
@@ -751,6 +752,7 @@ class TagRestApi(BaseSupersetModelRestApi):
         action=lambda self, *args, **kwargs: f"{self.__class__.__name__}.add_favorite",
         log_to_statsd=False,
     )
+    @transaction()
     def add_favorite(self, pk: int) -> Response:
         """Marks the tag as favorite
         ---
@@ -799,6 +801,7 @@ class TagRestApi(BaseSupersetModelRestApi):
         ),
         log_to_statsd=False,
     )
+    @transaction()
     def remove_favorite(self, pk: int) -> Response:
         """Remove the tag from the user favorite list
         ---

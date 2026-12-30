@@ -325,7 +325,12 @@ class TagDAO(BaseDAO[Tag]):
         if not tag:
             raise TagNotFoundError()
 
-        tag.users_favorited.remove(user)
+        db.session.execute(
+            user_favorite_tag_table.delete().where(
+                user_favorite_tag_table.c.tag_id == tag.id,
+                user_favorite_tag_table.c.user_id == user.id,
+            )
+        )
 
     @staticmethod
     def favorited_ids(tags: list[Tag]) -> list[int]:

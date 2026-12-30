@@ -17,7 +17,9 @@
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy.orm import Session
 
 
 def test_delete_tag_by_pk_routes_through_delete_tags_command(
@@ -251,3 +253,29 @@ def test_put_passes_the_loaded_payload_to_the_command(
         "id": 1,
         "result": {"name": "renamed", "objects_to_tag": [["chart", 7]]},
     }
+
+
+@pytest.mark.parametrize(
+    ("method", "dao_method"),
+    [
+        ("post", "favorite_tag_by_id_for_current_user"),
+        ("delete", "remove_user_favorite_tag"),
+    ],
+)
+def test_favorite_endpoints_commit_without_db_event_logger(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    mocker: MockerFixture,
+    method: str,
+    dao_method: str,
+) -> None:
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    mock_dao = mocker.patch(f"superset.tags.api.TagDAO.{dao_method}")
+    commit = mocker.spy(session, "commit")
+
+    response = getattr(client, method)("/api/v1/tag/1/favorites/")
+
+    assert response.status_code == 200
+    mock_dao.assert_called_once_with("1")
+    commit.assert_called_once()
