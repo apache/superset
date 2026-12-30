@@ -99,6 +99,7 @@ export const DEFAULT_FORM_DATA: EchartsTimeseriesFormData = {
   valueLabelPosition: BarValueLabelPosition.OutsideEnd,
   labelPosition: 'auto',
   onlyTotal: false,
+  showAverageLine: false,
   percentageThreshold: 0,
   orientation: OrientationType.Vertical,
   sort_series_type: 'sum',

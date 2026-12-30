@@ -115,11 +115,8 @@ jest.mock('@superset-ui/core/components/DropdownContainer', () => {
   const { DropdownContainer: RealDropdownContainer } = jest.requireActual(
     '@superset-ui/core/components/DropdownContainer',
   );
-  const MockDropdownContainer = React.forwardRef(
+  const FakeDropdownContainer = React.forwardRef(
     (props: DropdownContainerProps, ref: React.Ref<unknown>) => {
-      if (mockUseRealDropdownContainer) {
-        return <RealDropdownContainer {...props} ref={ref} />;
-      }
       dropdownContainerProps.push(props);
       callbackRef.current = props.onOverflowingStateChange ?? null;
       React.useImperativeHandle(ref, () => ({
@@ -157,6 +154,16 @@ jest.mock('@superset-ui/core/components/DropdownContainer', () => {
         </div>
       );
     },
+  );
+  // A component of its own, so that the fake container's hook is never
+  // called conditionally.
+  const MockDropdownContainer = React.forwardRef(
+    (props: DropdownContainerProps, ref: React.Ref<unknown>) =>
+      mockUseRealDropdownContainer ? (
+        <RealDropdownContainer {...props} ref={ref} />
+      ) : (
+        <FakeDropdownContainer {...props} ref={ref} />
+      ),
   );
   return { __esModule: true, DropdownContainer: MockDropdownContainer };
 });

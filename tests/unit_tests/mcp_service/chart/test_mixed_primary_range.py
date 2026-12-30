@@ -179,12 +179,14 @@ def test_primary_range_executes_a_and_b_comparisons(
 ) -> None:
     """The comparator edit executes A's requested bounds without moving B's window."""
     import sqlite3
+    from datetime import timedelta
     from types import SimpleNamespace
 
     import pandas as pd
 
     from superset.connectors.sqla.models import SqlMetric
     from superset.exceptions import QueryObjectValidationError
+    from superset.models.helpers import QueryResult
     from superset.superset_typing import QueryObjectDict
 
     source = mixed_yoy_percentage_form_data()
@@ -226,10 +228,11 @@ def test_primary_range_executes_a_and_b_comparisons(
             ],
         )
 
-        def execute(request: QueryObjectDict) -> SimpleNamespace:
+        def execute(request: QueryObjectDict) -> QueryResult:
             """Execute generated SQL against deterministic rows."""
             sql = dataset.get_query_str(request)
-            return SimpleNamespace(
+            return QueryResult(
+                duration=timedelta(),
                 df=pd.read_sql_query(sql, connection),
                 query=sql,
                 sql_shifted_temporal_labels=set(),

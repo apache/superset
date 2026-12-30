@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen, fireEvent } from '../../spec';
+import { render, screen, fireEvent } from '../../testing';
 import { CodeSyntaxHighlighter } from './index';
 
 // Simple mock that just returns the content
@@ -159,6 +159,7 @@ test('CodeSyntaxHighlighter shows copy button by default', () => {
   );
 
   expect(screen.getByTitle('Copy to clipboard')).toBeInTheDocument();
+  expect(screen.getByTestId('copy')).toBeInTheDocument();
 });
 
 test('CodeSyntaxHighlighter hides copy button when showCopyButton is false', () => {

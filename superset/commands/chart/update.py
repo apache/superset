@@ -64,6 +64,7 @@ from superset.models.slice import Slice
 from superset.tags.models import ObjectType
 from superset.utils.core import DatasourceType
 from superset.utils.decorators import on_error, transaction
+from superset.utils.schema import validate_not_whitespace_only
 from superset.versioning.changes.normalization import (
     register_matching_normalization_context,
 )
@@ -122,6 +123,10 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         self._basis_changed_on: datetime | None = self._properties.pop(
             "query_context_basis_changed_on", None
         )
+        # Set by ``validate`` when a query-context-only update fills in a missing
+        # stored context (the case that needs no editorship): the empty value it
+        # was validated against, which the write fence requires to still be there.
+        self._backfill_of: dict[str, object] | None = None
 
     @transaction(on_error=partial(on_error, reraise=ChartUpdateFailedError))
     def run(self) -> Model:
@@ -203,11 +208,20 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         as a version restore) cannot land after it.
         See docs/decisions/chart-query-write-consistency.md.
         """
+        # A backfill accepted without editorship also requires the stored query
+        # context to still be the empty one it was validated against, so it
+        # cannot replace a context saved in the meantime.
+        expected: dict[str, object] = {**loaded_datasource, **(self._backfill_of or {})}
         if self._basis_changed_on is None:
-            self._fence_values(loaded_datasource)
+            # Losing that race is as expected as a stale basis, and is reported
+            # the same way.
+            self._fence_values(
+                expected,
+                ChartQueryContextBasisChangedError() if self._backfill_of else None,
+            )
         else:
             self._fence_values(
-                {**loaded_datasource, "changed_on": self._basis_changed_on},
+                {**expected, "changed_on": self._basis_changed_on},
                 ChartQueryContextBasisChangedError(),
             )
 
@@ -300,6 +314,20 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
                 if dash.is_managed_externally or not security_manager.is_editor(dash):
                     raise DashboardsForbiddenError()
 
+    def _validate_name(self, exceptions: list[ValidationError]) -> None:
+        # Checked only when changing, as for dashboard titles: clients that
+        # resend the whole chart send the stored name back, which can be blank.
+        if "slice_name" not in self._properties:
+            return
+        assert self._model is not None
+        new_name = self._properties["slice_name"]
+        if new_name == self._model.slice_name:
+            return
+        try:
+            validate_not_whitespace_only(new_name)
+        except ValidationError as ex:
+            exceptions.append(ValidationError(ex.messages, field_name="slice_name"))
+
     def _validate_query_context_datasource(
         self, exceptions: list[ValidationError]
     ) -> None:
@@ -338,9 +366,11 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
             raise ChartNotFoundError()
 
         # Check and update editorship; when only updating query context we relax
-        # editorship so background workers can save context. Report and thumbnail
-        # executors resolve against the schedule or the requesting user, not the
-        # chart, so they are frequently not chart editors. Access is still required.
+        # editorship so background workers can save a missing context. Report
+        # and thumbnail executors resolve against the schedule or the requesting
+        # user, not the chart, so they are frequently not chart editors. Access
+        # is still required, and replacing a context the chart already has
+        # needs editorship like any other edit.
         if not is_query_context_update(self._properties):
             try:
                 security_manager.raise_for_editorship(self._model)
@@ -359,6 +389,12 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
                 raise ChartForbiddenError()
             try:
                 security_manager.raise_for_access(chart=self._model)
+                if self._model.query_context:
+                    # Explore and reports only send this update when the chart
+                    # has no stored context; replacing one is an edit.
+                    security_manager.raise_for_editorship(self._model)
+                else:
+                    self._backfill_of = {"query_context": self._model.query_context}
             except SupersetSecurityException as ex:
                 raise ChartForbiddenError() from ex
             # The relaxed-editorship branch refuses externally managed
@@ -374,6 +410,7 @@ class UpdateChartCommand(UpdateMixin, BaseCommand):
         # Keep any submitted query context bound to the chart's datasource on
         # both paths, so a saved context cannot target an unrelated one.
         self._validate_query_context_datasource(exceptions)
+        self._validate_name(exceptions)
 
         if (
             not datasource_type

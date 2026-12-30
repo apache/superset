@@ -275,3 +275,78 @@ def test_schema_resolution_failure_rolls_back_and_scopes_the_key(
         ) == ["rls-predicate-parse-failed-for-user-42"]
         mock_database.get_default_schema.assert_called_once_with(None)
         mock_db.session.rollback.assert_called_once()
+
+
+@pytest.mark.parametrize("schemas", [None, [], ["one"], ["one", "two"], ["two", "one"]])
+@pytest.mark.parametrize("qualified", [False, True])
+def test_resolved_search_path_cache_key_without_rules(
+    mock_database: MagicMock, schemas: list[str] | None, qualified: bool
+) -> None:
+    """Key only a discovered search path used by an unqualified table."""
+    from superset.utils import json
+    from superset.utils.rls import SearchPath
+
+    path = SearchPath(mock_database, None, schemas)
+    with patch("superset.utils.rls.get_rls_predicates", return_value=({}, {})):
+        result = collect_rls_predicates_for_sql(
+            "SELECT * FROM explicit.t" if qualified else "SELECT * FROM t",
+            mock_database,
+            catalog=None,
+            schema=None,
+            resolve_schema=lambda: path,
+            key_resolved_schema=True,
+        )
+
+    expected = (
+        [json.dumps(["resolved-schema", None, schemas])]
+        if schemas and not qualified
+        else []
+    )
+    assert result == expected
+    mock_database.get_search_path.assert_not_called()
+
+
+@pytest.mark.parametrize("subquery", [False, True])
+@pytest.mark.parametrize("rule_schema", ["public", "other"])
+def test_resolved_schema_is_independent_of_predicate_key_layout(
+    mock_database: MagicMock, subquery: bool, rule_schema: str
+) -> None:
+    """Schema deduplication uses rule tables, not serialized key positions."""
+    from superset.sql.parse import Table
+    from superset.utils import json
+
+    rules = {
+        Table("t", schema=rule_schema): ["tenant_id = 1"],
+        Table("empty", schema="unused"): [],
+    }
+    tag = "rls-subquery" if subquery else "rls"
+    dumps = json.dumps
+
+    def serialize_key(value: list[object]) -> str:
+        """Wrap predicate keys to make their positional layout opaque."""
+        return dumps(
+            {"predicate": value} if value[0] in {"rls", "rls-subquery"} else value
+        )
+
+    with (
+        patch(
+            "superset.utils.rls.get_rls_predicates",
+            return_value=({}, rules) if subquery else (rules, {}),
+        ),
+        patch("superset.utils.rls.json.dumps", side_effect=serialize_key),
+        patch("superset.utils.rls.db"),
+        patch("superset.utils.rls._get_cache_identity", return_value="42"),
+    ):
+        result = collect_rls_predicates_for_sql(
+            "SELECT * FROM t",
+            mock_database,
+            catalog=None,
+            schema=None,
+            resolve_schema=lambda: "public",
+            key_resolved_schema=True,
+        )
+
+    expected = [dumps({"predicate": [tag, None, rule_schema, "t", "tenant_id = 1"]})]
+    if rule_schema != "public":
+        expected.append(dumps(["resolved-schema", None, ["public"]]))
+    assert result == sorted(expected)

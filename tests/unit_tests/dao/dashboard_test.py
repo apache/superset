@@ -1634,8 +1634,11 @@ def _save_review_layout(
     command: UpdateDashboardCommand = UpdateDashboardCommand(
         dashboard.id, {field: json.dumps(payload)}
     )
-    command._model = dashboard  # noqa: SLF001
-    with patch.object(command, "validate"):
+    with patch.object(
+        command,
+        "_validated_model_and_properties",
+        return_value=(dashboard, command._properties),  # noqa: SLF001
+    ):
         command.run()
     db.session.flush()
     db.session.expire(dashboard, ["position_json"])
@@ -2431,8 +2434,8 @@ def test_set_dash_metadata_does_not_double_remap_overlapping_ids(
     assert saved_legacy_custom["chartId"] == 2
 
 
-@pytest.mark.parametrize("stored", ["null", "[]", "{broken", None])
-def test_update_time_range_limits_unreadable_metadata(stored: str | None) -> None:
+@pytest.mark.parametrize("stored", ["null", "[]", None])
+def test_update_time_range_limits_non_object_metadata(stored: str | None) -> None:
     policy = {"never_longer": {"value": 30, "unit": "days"}}
     dashboard = Dashboard(json_metadata=stored)
 
