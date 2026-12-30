@@ -23,7 +23,6 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import webpack from 'webpack';
 import * as webpackBundleAnalyzer from 'webpack-bundle-analyzer';
-import HtmlWebpackPlugin from 'html-webpack-plugin';
 import MiniCssExtractPlugin from 'mini-css-extract-plugin';
 import MinimizerPlugin from 'minimizer-webpack-plugin';
 import * as LightningCSS from 'lightningcss';
@@ -43,8 +42,6 @@ const { BundleAnalyzerPlugin } = webpackBundleAnalyzer;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const resolveEsmModule = specifier =>
-  fileURLToPath(import.meta.resolve(specifier));
 
 const packageConfig = JSON.parse(
   fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
@@ -126,7 +123,6 @@ if (!isDevMode) {
 const plugins = [
   new webpack.ProvidePlugin({
     process: 'process/browser.js',
-    ...(isDevMode ? { Buffer: ['buffer', 'Buffer'] } : {}), // Fix plugin-chart-paired-t-test broken Story
   }),
 
   // creates a manifest.json mapping of name to hashed output used in template files
@@ -171,19 +167,6 @@ const plugins = [
     'process.env.SCARF_ANALYTICS': JSON.stringify(process.env.SCARF_ANALYTICS),
   }),
 
-  // static pages
-  new HtmlWebpackPlugin({
-    template: './src/assets/staticPages/404.html',
-    inject: true,
-    chunks: [],
-    filename: '404.html',
-  }),
-  new HtmlWebpackPlugin({
-    template: './src/assets/staticPages/500.html',
-    inject: true,
-    chunks: [],
-    filename: '500.html',
-  }),
   new ModuleFederationPlugin({
     name: 'superset',
     filename: 'remoteEntry.js',
@@ -313,11 +296,6 @@ function createSwcLoader(syntax = 'typescript', tsx = true) {
             [
               '@swc/plugin-transform-imports',
               {
-                lodash: {
-                  transform: 'lodash/{{member}}',
-                  preventFullImport: true,
-                  skipDefaultConversion: false,
-                },
                 'lodash-es': {
                   transform: 'lodash-es/{{member}}',
                   preventFullImport: true,
@@ -336,6 +314,7 @@ function createSwcLoader(syntax = 'typescript', tsx = true) {
 }
 
 const config = {
+  experiments: { html: true },
   entry: {
     preamble: PREAMBLE,
     // In dev mode, theme is included in preamble to avoid separate chunk HMR issues
@@ -344,6 +323,9 @@ const config = {
     spa: addPreamble('src/views/index.tsx'),
     embedded: addPreamble('src/embedded/index.tsx'),
     'service-worker': path.join(APP_DIR, 'src/service-worker.ts'),
+    // static pages
+    404: './src/assets/staticPages/404.html',
+    500: './src/assets/staticPages/500.html',
   },
   cache: {
     type: 'filesystem',
@@ -364,22 +346,7 @@ const config = {
   },
   output,
   stats: 'minimal',
-  /*
-   Silence warning for missing export in @data-ui's internal structure. This
-   issue arises from an internal implementation detail of @data-ui. As it's
-   non-critical, we suppress it to prevent unnecessary clutter in the build
-   output. For more context, refer to:
-   https://github.com/williaster/data-ui/issues/208#issuecomment-946966712
-   */
-  ignoreWarnings: [
-    {
-      message:
-        /export 'withTooltipPropTypes' \(imported as 'vxTooltipPropTypes'\) was not found/,
-    },
-    {
-      message: /Can't resolve.*superset_text/,
-    },
-  ],
+  ignoreWarnings: [{ message: /Can't resolve.*superset_text/ }],
   performance: {
     assetFilter(assetFilename) {
       // don't throw size limit warning on geojson and font files
@@ -467,8 +434,6 @@ const config = {
       path.resolve(APP_DIR, 'plugins'),
     ],
     alias: {
-      '@storybook-shared': path.resolve(APP_DIR, '.storybook/shared'),
-      react: path.resolve(path.join(APP_DIR, './node_modules/react')),
       // TODO: remove Handlebars alias once Handlebars NPM package has been updated to
       // correctly support webpack import (https://github.com/handlebars-lang/handlebars.js/issues/953)
       handlebars: 'handlebars/dist/handlebars.js',
@@ -484,8 +449,6 @@ const config = {
       fs: false,
       vm: false,
       path: false,
-      stream: resolveEsmModule('stream-browserify'),
-      ...(isDevMode ? { buffer: resolveEsmModule('buffer/') } : {}), // Fix plugin-chart-paired-t-test broken Story
     },
   },
   context: APP_DIR, // to automatically find tsconfig.json
@@ -511,7 +474,6 @@ const config = {
           ...['./src', './.storybook', './plugins', './packages'].map(p =>
             path.resolve(__dirname, p),
           ), // redundant but required for windows
-          /@encodable/,
         ],
         use: [createSwcLoader('ecmascript')],
       },
@@ -595,7 +557,6 @@ const config = {
     ],
   },
   externals: {
-    cheerio: 'window',
     'react/lib/ExecutionEnvironment': true,
     'react/lib/ReactContext': true,
   },

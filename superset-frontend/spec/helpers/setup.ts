@@ -49,3 +49,10 @@ jest.mock('ace-builds/src-min-noconflict/mode-handlebars', () => ({}));
 jest.mock('ace-builds/src-min-noconflict/mode-css', () => ({}));
 jest.mock('ace-builds/src-noconflict/theme-github', () => ({}));
 jest.mock('ace-builds/src-noconflict/theme-monokai', () => ({}));
+
+// sessionStorage is per browser tab, and each test is a fresh visit. Clear it
+// so state a page remembers there (e.g. ListView filters, see
+// useListViewStatePersistence) doesn't carry into the next test.
+afterEach(() => {
+  window.sessionStorage.clear();
+});

@@ -64,6 +64,126 @@ const isActiveOptions = [
   },
 ];
 
+// Defined at module scope so the cells keep a stable component type across
+// renders; nested definitions would remount the cells on every render
+// (see #45312).
+function UserFirstNameCell({
+  row: {
+    original: { first_name },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return <span>{first_name}</span>;
+}
+
+function UserLastNameCell({
+  row: {
+    original: { last_name },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return <span>{last_name}</span>;
+}
+
+function UserUsernameCell({
+  row: {
+    original: { username },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return <span>{username}</span>;
+}
+
+function UserEmailCell({
+  row: {
+    original: { email },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return <span>{email}</span>;
+}
+
+function UserActiveCell({
+  row: {
+    original: { active },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return <span>{active ? 'Yes' : 'No'}</span>;
+}
+
+function UserRolesCell({
+  row: {
+    original: { roles },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return (
+    <Tooltip
+      title={roles?.map((role: Role) => role.name).join(', ') || t('No roles')}
+    >
+      <span>{roles?.map((role: Role) => role.name).join(', ')}</span>
+    </Tooltip>
+  );
+}
+
+function UserGroupsCell({
+  row: {
+    original: { groups },
+  },
+}: {
+  row: { original: UserObject };
+}) {
+  return (
+    <Tooltip
+      title={
+        groups?.map((group: Group) => group.name).join(', ') || t('No groups')
+      }
+    >
+      <span>{groups?.map((group: Group) => group.name).join(', ')}</span>
+    </Tooltip>
+  );
+}
+
+function UserActionsCell({
+  user,
+  isAdmin,
+  onEdit,
+  onDelete,
+}: {
+  user: UserObject;
+  isAdmin: boolean;
+  onEdit: (user: UserObject) => void;
+  onDelete: (user: UserObject) => void;
+}) {
+  const actions = isAdmin
+    ? [
+        {
+          label: 'user-list-edit-action',
+          tooltip: t('Edit user'),
+          placement: 'bottom',
+          icon: 'EditOutlined',
+          onClick: () => onEdit(user),
+        },
+        {
+          label: 'role-list-delete-action',
+          tooltip: t('Delete user'),
+          placement: 'bottom',
+          icon: 'DeleteOutlined',
+          onClick: () => onDelete(user),
+        },
+      ]
+    : [];
+
+  return <ActionsBar actions={actions as ActionProps[]} />;
+}
+
 function UsersList({ user }: UsersListProps) {
   const { addDangerToast, addSuccessToast } = useToasts();
   const {
@@ -85,14 +205,17 @@ function UsersList({ user }: UsersListProps) {
     edit: false,
     add: false,
   });
-  const openModal = (type: ModalType) =>
+  const openModal = useCallback((type: ModalType) => {
     setModalState(prev => ({ ...prev, [type]: true }));
-  const closeModal = (type: ModalType) =>
+  }, []);
+  const closeModal = useCallback((type: ModalType) => {
     setModalState(prev => ({ ...prev, [type]: false }));
+  }, []);
 
   const [currentUser, setCurrentUser] = useState<UserObject | null>(null);
   const [userCurrentlyDeleting, setUserCurrentlyDeleting] =
     useState<UserObject | null>(null);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [loadingState, setLoadingState] = useState({
     roles: true,
     groups: true,
@@ -162,34 +285,58 @@ function UsersList({ user }: UsersListProps) {
     }
   };
 
-  const handleBulkUsersDelete = (usersToDelete: UserObject[]) => {
+  const handleBulkUsersDelete = async (usersToDelete: UserObject[]) => {
     const deletedUserNames: string[] = [];
 
-    Promise.all(
-      usersToDelete.map(user =>
-        deleteUser(user.id)
-          .then(() => {
-            deletedUserNames.push(user.username);
-          })
-          .catch(async error => {
-            const { error: errMsg } = await getClientErrorObject(error);
-            addDangerToast(
-              t('There was an issue deleting %s: %s', user.username, errMsg),
-            );
-          }),
-      ),
-    )
-      .then(() => {
-        if (deletedUserNames.length > 0) {
-          addSuccessToast(t('Deleted users: %s', deletedUserNames.join(', ')));
+    // One at a time: deletes of users who reference each other lock the same
+    // rows in opposite order when they run in parallel. The list stays in its
+    // loading state until the last one is done.
+    setBulkDeleting(true);
+    try {
+      for (const user of usersToDelete) {
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await deleteUser(user.id);
+          deletedUserNames.push(user.username);
+        } catch (error) {
+          // eslint-disable-next-line no-await-in-loop
+          const { error: errMsg } = await getClientErrorObject(error);
+          addDangerToast(
+            t('There was an issue deleting %s: %s', user.username, errMsg),
+          );
         }
-      })
-      .finally(() => {
-        refreshData();
-      });
+      }
+      if (deletedUserNames.length > 0) {
+        addSuccessToast(t('Deleted users: %s', deletedUserNames.join(', ')));
+      }
+    } finally {
+      setBulkDeleting(false);
+      refreshData();
+    }
   };
 
   const initialSort = [{ id: 'username', desc: true }];
+
+  const handleEditUser = useCallback(
+    (user: UserObject) => {
+      setCurrentUser(user);
+      openModal(ModalType.EDIT);
+    },
+    [openModal],
+  );
+
+  const renderActionsCell = useCallback(
+    ({ row: { original } }: { row: { original: UserObject } }) => (
+      <UserActionsCell
+        user={original}
+        isAdmin={isAdmin}
+        onEdit={handleEditUser}
+        onDelete={setUserCurrentlyDeleting}
+      />
+    ),
+    [isAdmin, handleEditUser],
+  );
+
   const columns = useMemo<ListViewColumn<UserObject>[]>(
     () => [
       {
@@ -197,74 +344,42 @@ function UsersList({ user }: UsersListProps) {
         id: 'first_name',
         Header: t('First name'),
         layout: 'text',
-        Cell: ({
-          row: {
-            original: { first_name },
-          },
-        }: any) => <span>{first_name}</span>,
+        Cell: UserFirstNameCell,
       },
       {
         accessor: 'last_name',
         id: 'last_name',
         Header: t('Last name'),
         layout: 'text',
-        Cell: ({
-          row: {
-            original: { last_name },
-          },
-        }: any) => <span>{last_name}</span>,
+        Cell: UserLastNameCell,
       },
       {
         accessor: 'username',
         id: 'username',
         Header: t('Username'),
         layout: 'title',
-        Cell: ({
-          row: {
-            original: { username },
-          },
-        }: any) => <span>{username}</span>,
+        Cell: UserUsernameCell,
       },
       {
         accessor: 'email',
         id: 'email',
         Header: t('Email'),
         layout: 'text',
-        Cell: ({
-          row: {
-            original: { email },
-          },
-        }: any) => <span>{email}</span>,
+        Cell: UserEmailCell,
       },
       {
         accessor: 'active',
         id: 'active',
         Header: t('Is active?'),
         layout: 'flag',
-        Cell: ({
-          row: {
-            original: { active },
-          },
-        }: any) => <span>{active ? 'Yes' : 'No'}</span>,
+        Cell: UserActiveCell,
       },
       {
         accessor: 'roles',
         id: 'roles',
         Header: t('Roles'),
         layout: 'tags',
-        Cell: ({
-          row: {
-            original: { roles },
-          },
-        }: any) => (
-          <Tooltip
-            title={
-              roles?.map((role: Role) => role.name).join(', ') || t('No roles')
-            }
-          >
-            <span>{roles?.map((role: Role) => role.name).join(', ')}</span>
-          </Tooltip>
-        ),
+        Cell: UserRolesCell,
         disableSortBy: true,
       },
       {
@@ -272,20 +387,7 @@ function UsersList({ user }: UsersListProps) {
         Header: t('Groups'),
         id: 'groups',
         layout: 'tags',
-        Cell: ({
-          row: {
-            original: { groups },
-          },
-        }: any) => (
-          <Tooltip
-            title={
-              groups?.map((group: Group) => group.name).join(', ') ||
-              t('No groups')
-            }
-          >
-            <span>{groups?.map((group: Group) => group.name).join(', ')}</span>
-          </Tooltip>
-        ),
+        Cell: UserGroupsCell,
         disableSortBy: true,
       },
       {
@@ -341,33 +443,7 @@ function UsersList({ user }: UsersListProps) {
         }: any) => last_login,
       },
       {
-        Cell: ({ row: { original } }: any) => {
-          const handleEdit = () => {
-            setCurrentUser(original);
-            openModal(ModalType.EDIT);
-          };
-          const handleDelete = () => setUserCurrentlyDeleting(original);
-          const actions = isAdmin
-            ? [
-                {
-                  label: 'user-list-edit-action',
-                  tooltip: t('Edit user'),
-                  placement: 'bottom',
-                  icon: 'EditOutlined',
-                  onClick: handleEdit,
-                },
-                {
-                  label: 'role-list-delete-action',
-                  tooltip: t('Delete user'),
-                  placement: 'bottom',
-                  icon: 'DeleteOutlined',
-                  onClick: handleDelete,
-                },
-              ]
-            : [];
-
-          return <ActionsBar actions={actions as ActionProps[]} />;
-        },
+        Cell: renderActionsCell,
         Header: t('Actions'),
         id: 'actions',
         disableSortBy: true,
@@ -375,7 +451,7 @@ function UsersList({ user }: UsersListProps) {
         layout: 'actions',
       },
     ],
-    [isAdmin],
+    [isAdmin, renderActionsCell],
   );
 
   const subMenuButtons: SubMenuProps['buttons'] = [];
@@ -584,7 +660,7 @@ function UsersList({ user }: UsersListProps) {
               fetchData={fetchData}
               filters={filters}
               initialSort={initialSort}
-              loading={loading}
+              loading={loading || bulkDeleting}
               pageSize={PAGE_SIZE}
               bulkActions={bulkActions}
               bulkSelectEnabled={bulkSelectEnabled}

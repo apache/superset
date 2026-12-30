@@ -25,11 +25,16 @@ from flask_appbuilder import Model
 from sqlalchemy import (
     Column,
     DateTime,
+    event,
+    inspect,
     Integer,
+    select,
     String,
     Text,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import Mapper, object_session, relationship
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy_utils import UUIDType
 from superset_core.tasks.models import Task as CoreTask
 from superset_core.tasks.types import TaskProperties, TaskStatus
@@ -39,6 +44,7 @@ from superset.models.task_dependencies import TaskDependency
 from superset.models.task_subscribers import TaskSubscriber
 from superset.tasks.constants import TERMINAL_STATES
 from superset.tasks.utils import (
+    changed_on_now,
     error_update,
     get_finished_dedup_key,
     merge_properties,
@@ -85,6 +91,15 @@ class Task(CoreTask, AuditMixinNullable, Model):
     )  # Hashed deduplication key (SHA-256 = 64 chars, UUID = 36 chars)
 
     # Timestamps
+    # Naive UTC, unlike the AuditMixin's naive-local default: ``changed_on`` is
+    # compared with the ``status_changes`` poll cursor, which a web host stamps
+    # while a worker stamps ``changed_on``, so it must not depend on either
+    # host's time zone (see ``floored_status_cursor``). ORM writes and the bulk
+    # updates stamp it from the database clock; these defaults only cover a
+    # writer that bypasses both.
+    changed_on = Column(
+        DateTime, default=naive_utcnow, onupdate=naive_utcnow, nullable=True
+    )
     started_at = Column(DateTime, nullable=True)
     ended_at = Column(DateTime, nullable=True)
 
@@ -273,12 +288,23 @@ class Task(CoreTask, AuditMixinNullable, Model):
         """
         if isinstance(status, TaskStatus):
             status = status.value
+        # Stamp changed_on from the database clock before touching any attribute
+        # (the read can autoflush), so it shares a clock with the
+        # ``status_changes`` poll cursor whichever host makes the transition (see
+        # ``floored_status_cursor``). An explicit value wins over the
+        # column's host-clock ``onupdate``.
+        changed_on = changed_on_now()
         self.status = status
+        self.changed_on = changed_on
+        # Force it into the UPDATE even when equal to the loaded value (a second
+        # transition in the same database second): an unchanged attribute is
+        # left out, and the host-clock ``onupdate`` would fire instead.
+        flag_modified(self, "changed_on")
 
         # Update timestamps and is_abortable based on status. started_at/ended_at
-        # are stored as naive UTC (created_on/changed_on from FAB remain naive
-        # local, but nothing computes a delta across the two conventions); see
-        # ``naive_utcnow``.
+        # are stored as naive UTC like changed_on (created_on from the AuditMixin
+        # remains naive local, but nothing computes a delta across the two
+        # conventions); see ``naive_utcnow``.
         now = naive_utcnow()
         if status == TaskStatus.IN_PROGRESS.value and not self.started_at:
             self.started_at = now
@@ -423,3 +449,64 @@ class Task(CoreTask, AuditMixinNullable, Model):
             "subscriber_count": self.subscriber_count,
             "subscriber_ids": self.get_subscriber_ids(),
         }
+
+
+def _lock_task_row(connection: Connection, task_id: int) -> None:
+    """Lock the task row on the flush's connection.
+
+    ``key_share=True`` renders ``FOR NO KEY UPDATE`` on PostgreSQL, which still
+    serializes writers of the row but doesn't wait on the ``FOR KEY SHARE`` locks
+    prerequisite lookups and subscriber or dependency inserts take. Other
+    backends render plain ``FOR UPDATE``.
+    """
+    connection.execute(
+        select(Task.id).where(Task.id == task_id).with_for_update(key_share=True)
+    )
+
+
+@event.listens_for(Task, "before_update")
+def _stamp_changed_on_from_database_clock(
+    mapper: Mapper, connection: Connection, target: Task
+) -> None:
+    """Stamp ``changed_on`` from the database clock on every ORM task update.
+
+    The ``status_changes`` poll cursor is read from the database clock (see
+    ``floored_status_cursor``), so a ``changed_on`` left to the column's
+    host-clock ``onupdate`` could land under a cursor already handed out when
+    the writing host's clock trails the database, and every later poll would
+    skip that change. This covers the ORM writers (``update_properties``,
+    ``set_payload``, ``merge_subscription_state``, UpdateTaskCommand) in one
+    place. Bulk ``Query.update`` calls bypass this event and stamp explicitly
+    (``conditional_status_update``, ``set_properties_and_payload``).
+
+    A ``changed_on`` the caller already set (``set_status``, whose callers lock
+    the row first) is kept. The row is locked before the clock is read, so a
+    wait on a concurrent writer can't leave the stamp behind a cursor handed out
+    during that wait.
+    """
+    session = object_session(target)
+    if session is None or not session.is_modified(target, include_collections=False):
+        return
+    if inspect(target).attrs.changed_on.history.has_changes():
+        return
+    # The identity key gives the id without refreshing an expired instance
+    # mid-flush.
+    _lock_task_row(connection, inspect(target).identity[0])
+    target.changed_on = changed_on_now(connection)
+    # Force it into the UPDATE even when equal to the loaded value, so the
+    # host-clock ``onupdate`` can't fire instead.
+    flag_modified(target, "changed_on")
+
+
+@event.listens_for(Task, "before_insert")
+def _stamp_inserted_changed_on_from_database_clock(
+    mapper: Mapper, connection: Connection, target: Task
+) -> None:
+    """Stamp a new task's ``changed_on`` from the database clock (naive UTC).
+
+    A task created after a poll cursor was handed out must land at or above it,
+    whichever host creates it, so creation shares the cursor's clock too. An
+    explicit value is kept.
+    """
+    if target.changed_on is None:
+        target.changed_on = changed_on_now(connection)

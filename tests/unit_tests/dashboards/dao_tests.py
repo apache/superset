@@ -21,7 +21,17 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
+
+from superset.utils import json
+
+LIMITS = {
+    "schema_version": 1,
+    "max_span": {"quantity": 90, "time_grain": "P1D"},
+    "max_look_back": {"quantity": 13, "time_grain": "P1M"},
+    "max_look_forward": {"quantity": 0, "time_grain": "P1D"},
+}
 
 
 @pytest.fixture
@@ -46,7 +56,14 @@ def session_with_data(session: Session) -> Iterator[Session]:
     session.rollback()
 
 
-def test_add_favorite(session_with_data: Session) -> None:
+@pytest.fixture
+def current_user_id(mocker: MockerFixture) -> int:
+    """Patch the current user, since favorites belong to a user."""
+    mocker.patch("superset.daos.dashboard.get_user_id", return_value=1)
+    return 1
+
+
+def test_add_favorite(session_with_data: Session, current_user_id: int) -> None:
     from superset.daos.dashboard import DashboardDAO
 
     dashboard = DashboardDAO.find_by_id(100, skip_base_filter=True)
@@ -60,7 +77,7 @@ def test_add_favorite(session_with_data: Session) -> None:
     assert len(DashboardDAO.favorited_ids([dashboard])) == 1
 
 
-def test_remove_favorite(session_with_data: Session) -> None:
+def test_remove_favorite(session_with_data: Session, current_user_id: int) -> None:
     from superset.daos.dashboard import DashboardDAO
 
     dashboard = DashboardDAO.find_by_id(100, skip_base_filter=True)
@@ -75,6 +92,206 @@ def test_remove_favorite(session_with_data: Session) -> None:
 
     DashboardDAO.remove_favorite(dashboard)
     assert len(DashboardDAO.favorited_ids([dashboard])) == 0
+
+
+def _favstar_rows(session: Session) -> int:
+    from superset.models.core import FavStar, FavStarClassName
+
+    return (
+        session.query(FavStar)
+        .filter(FavStar.class_name == FavStarClassName.DASHBOARD)
+        .count()
+    )
+
+
+def test_add_favorite_twice_keeps_one_row(
+    session_with_data: Session, current_user_id: int
+) -> None:
+    """
+    Favoriting twice stores one row, does not raise, and leaves the session
+    usable with earlier pending changes intact.
+    """
+    from superset.daos.dashboard import DashboardDAO
+
+    dashboard = DashboardDAO.find_by_id(100, skip_base_filter=True)
+    assert dashboard is not None
+    dashboard.dashboard_title = "renamed"
+
+    DashboardDAO.add_favorite(dashboard)
+    DashboardDAO.add_favorite(dashboard)
+    session_with_data.commit()
+
+    assert _favstar_rows(session_with_data) == 1
+    reloaded = DashboardDAO.find_by_id(100, skip_base_filter=True)
+    assert reloaded is not None
+    assert reloaded.dashboard_title == "renamed"
+
+
+def test_add_favorite_without_user_is_a_noop(session_with_data: Session) -> None:
+    """
+    With no user id nothing is stored: NULL user ids never collide in the
+    unique constraint, so they would pile up.
+    """
+    from superset.daos.dashboard import DashboardDAO
+
+    dashboard = DashboardDAO.find_by_id(100, skip_base_filter=True)
+    assert dashboard is not None
+
+    DashboardDAO.add_favorite(dashboard)
+    DashboardDAO.add_favorite(dashboard)
+
+    assert _favstar_rows(session_with_data) == 0
+
+
+def test_remove_favorite_removes_duplicate_rows(
+    session_with_data: Session, current_user_id: int
+) -> None:
+    """
+    remove_favorite deletes every matching row, so duplicates left on a
+    database without the unique constraint do not make it raise.
+    """
+    from sqlalchemy import Column, MetaData, Table
+
+    from superset.daos.dashboard import DashboardDAO
+    from superset.models.core import FavStar, FavStarClassName
+
+    # Rebuild favstar without the unique constraint, as on a database that has
+    # not run the migration adding it.
+    engine = session_with_data.get_bind()
+    FavStar.__table__.drop(engine)  # pylint: disable=no-member
+    unconstrained = MetaData()
+    Table(
+        "favstar",
+        unconstrained,
+        *(
+            Column(c.name, c.type, primary_key=c.primary_key)
+            for c in FavStar.__table__.columns  # pylint: disable=no-member
+        ),
+    )
+    unconstrained.create_all(engine)
+
+    dashboard = DashboardDAO.find_by_id(100, skip_base_filter=True)
+    assert dashboard is not None
+    for _ in range(2):
+        session_with_data.add(
+            FavStar(
+                class_name=FavStarClassName.DASHBOARD,
+                obj_id=dashboard.id,
+                user_id=current_user_id,
+            )
+        )
+    session_with_data.commit()
+    assert _favstar_rows(session_with_data) == 2
+
+    DashboardDAO.remove_favorite(dashboard)
+
+    assert _favstar_rows(session_with_data) == 0
+
+
+def dashboard_with_time_range_limits() -> Any:
+    from superset.models.dashboard import Dashboard
+
+    return Dashboard(
+        json_metadata=json.dumps(
+            {"time_range_limits": LIMITS, "native_filter_configuration": []}
+        )
+    )
+
+
+def test_set_dash_metadata_keeps_time_range_limits() -> None:
+    from superset.daos.dashboard import DashboardDAO
+
+    dashboard = dashboard_with_time_range_limits()
+
+    DashboardDAO.set_dash_metadata(dashboard, data={"color_scheme": "supersetColors"})
+
+    metadata = json.loads(dashboard.json_metadata)
+    assert metadata["time_range_limits"] == LIMITS
+    assert metadata["color_scheme"] == "supersetColors"
+
+
+def test_update_native_filters_config_keeps_time_range_limits() -> None:
+    from superset.daos.dashboard import DashboardDAO
+
+    dashboard = dashboard_with_time_range_limits()
+
+    DashboardDAO.update_native_filters_config(
+        dashboard, {"modified": [{"id": "NATIVE_FILTER-1", "name": "Filter"}]}
+    )
+
+    metadata = json.loads(dashboard.json_metadata)
+    assert metadata["time_range_limits"] == LIMITS
+    assert metadata["native_filter_configuration"] == [
+        {"id": "NATIVE_FILTER-1", "name": "Filter"}
+    ]
+
+
+def test_update_chart_customizations_config_keeps_time_range_limits() -> None:
+    from superset.daos.dashboard import DashboardDAO
+
+    dashboard = dashboard_with_time_range_limits()
+
+    DashboardDAO.update_chart_customizations_config(
+        dashboard, {"modified": [{"id": "CHART_CUSTOMIZATION-1"}]}
+    )
+
+    metadata = json.loads(dashboard.json_metadata)
+    assert metadata["time_range_limits"] == LIMITS
+    assert metadata["chart_customization_config"] == [{"id": "CHART_CUSTOMIZATION-1"}]
+
+
+def test_update_colors_config_keeps_time_range_limits() -> None:
+    from superset.daos.dashboard import DashboardDAO
+
+    dashboard = dashboard_with_time_range_limits()
+
+    DashboardDAO.update_colors_config(dashboard, {"color_scheme": "supersetColors"})
+
+    metadata = json.loads(dashboard.json_metadata)
+    assert metadata["time_range_limits"] == LIMITS
+    assert metadata["color_scheme"] == "supersetColors"
+
+
+def span(quantity: int) -> dict[str, Any]:
+    return {**LIMITS, "max_span": {"quantity": quantity, "time_grain": "P1W"}}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"time_range_limits": span(5)}, span(5)),
+        ({}, span(20)),
+        ({"time_range_limits": None}, None),
+    ],
+    ids=["body-override", "no-key", "null"],
+)
+def test_copy_dashboard_takes_the_limits_from_the_body(
+    session: Session, mocker: MockerFixture, body: dict[str, Any], expected: Any
+) -> None:
+    from superset.daos.dashboard import DashboardDAO
+    from superset.models.dashboard import Dashboard
+
+    Dashboard.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mocker.patch("superset.daos.dashboard.g", user=None)
+    mocker.patch(
+        "superset.daos.dashboard.security_manager.is_editor", return_value=True
+    )
+    original = Dashboard(
+        dashboard_title="original",
+        json_metadata=json.dumps(
+            {"time_range_limits": span(20), "color_scheme": "supersetColors"}
+        ),
+    )
+
+    copied = DashboardDAO.copy_dashboard(
+        original,
+        {"dashboard_title": "copy", "json_metadata": json.dumps(body)},
+    )
+
+    metadata = json.loads(copied.json_metadata)
+    assert metadata.get("time_range_limits") == expected
+    assert ("time_range_limits" in metadata) is (expected is not None)
+    assert json.loads(original.json_metadata)["time_range_limits"] == span(20)
 
 
 @pytest.mark.parametrize(
@@ -159,8 +376,11 @@ def test_managed_color_validation_uses_the_locked_metadata(
     command: UpdateDashboardColorsConfigCommand = UpdateDashboardColorsConfigCommand(
         100, {"label_colors": {"East": "#111111"}}
     )
-    command._model = stale  # noqa: SLF001
-    with patch.object(UpdateDashboardCommand, "validate"):
+    with patch.object(
+        UpdateDashboardCommand,
+        "_validated_model_and_properties",
+        lambda self: (stale, self._properties),  # noqa: SLF001
+    ):
         with pytest.raises(DashboardForbiddenError):
             command.validate()
 
@@ -246,10 +466,13 @@ def test_color_command_takes_one_metadata_lock(session_with_data: Session) -> No
     command: UpdateDashboardColorsConfigCommand = UpdateDashboardColorsConfigCommand(
         100, {"color_scheme": "supersetColors"}
     )
-    command._model = dashboard  # noqa: SLF001
     lock: MagicMock
     with (
-        patch.object(UpdateDashboardCommand, "validate"),
+        patch.object(
+            UpdateDashboardCommand,
+            "_validated_model_and_properties",
+            lambda self: (dashboard, self._properties),  # noqa: SLF001
+        ),
         patch.object(
             DashboardDAO, "lock_metadata", wraps=DashboardDAO.lock_metadata
         ) as lock,

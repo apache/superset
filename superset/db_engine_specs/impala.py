@@ -30,6 +30,7 @@ from flask import current_app as app
 from sqlalchemy import text, types
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.reflection import Inspector
+from sqlalchemy.exc import InvalidRequestError
 
 from superset import db
 from superset.constants import QUERY_EARLY_CANCEL_KEY, TimeGrain
@@ -116,6 +117,23 @@ class ImpalaEngineSpec(BaseEngineSpec):
     @classmethod
     def epoch_to_dttm(cls) -> str:
         return "from_unixtime({col})"
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # Impala's ``/`` always returns DOUBLE, which ``from_unixtime(BIGINT)``
+        # rejects, so convert the whole seconds with ``DIV`` and add the rest back.
+        return (
+            "MILLISECONDS_ADD(CAST(from_unixtime(({col}) DIV 1000) AS TIMESTAMP),"
+            " MOD(({col}), 1000))"
+        )
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        # See ``epoch_ms_to_dttm``.
+        return (
+            "MICROSECONDS_ADD(CAST(from_unixtime(({col}) DIV 1000000) AS TIMESTAMP),"
+            " MOD(({col}), 1000000))"
+        )
 
     @classmethod
     def convert_dttm(
@@ -240,7 +258,7 @@ class ImpalaEngineSpec(BaseEngineSpec):
             if checking and (last_check is None or now - last_check >= interval):
                 last_check = now
                 try:
-                    stopped = cls._stop_requested(query)
+                    stopped = cls._stop_requested(query, query_id)
                 except TIME_LIMIT_EXCEPTIONS:
                     raise
                 except Exception:  # pylint: disable=broad-except
@@ -270,13 +288,22 @@ class ImpalaEngineSpec(BaseEngineSpec):
                 del operation.fetch
 
     @classmethod
-    def _stop_requested(cls, query: Query) -> bool:
+    def _stop_requested(cls, query: Query, query_id: int) -> bool:
         """
         Read whether a stop was committed for the query.
 
         A failed read rolls the session back before it propagates, so the
         failed transaction does not outlive the check and the rest of the run
         can still use the session.
+
+        Removing a running query from SQL Lab stops it, then deletes its row. If
+        the delete lands before the next check, the missing row is the only stop
+        signal left, so it counts as a stop. ``_execute_query`` treats a missing
+        row the same way, so the run still ends as stopped.
+
+        :param query_id: The query's ID, read by the caller before polling. Any
+            commit expires the query, including the one that records progress,
+            and once the row is deleted, even ``query.id`` can't be loaded.
         """
         try:
             # End the read transaction first. Under REPEATABLE READ, refreshing
@@ -286,11 +313,17 @@ class ImpalaEngineSpec(BaseEngineSpec):
             db.session.refresh(query)
         except TIME_LIMIT_EXCEPTIONS:
             raise
-        except Exception:
+        except Exception as ex:
             try:
                 db.session.rollback()  # pylint: disable=consider-using-transaction
             except Exception:  # pylint: disable=broad-except
                 logger.debug("Rollback after a failed stop check failed")
+            if (
+                isinstance(ex, InvalidRequestError)
+                and db.session.query(Query.id).filter_by(id=query_id).one_or_none()
+                is None
+            ):
+                return True
             raise
         # Stop was requested: either before a cancel handle was published
         # (early-cancel flag) or through SQL Lab's stop, which persists STOPPED
@@ -596,7 +629,7 @@ class ImpalaEngineSpec(BaseEngineSpec):
             # poll, so a stop committed during the last poll interval, or before
             # an operation that is finished at its first poll, is caught before
             # the fetch.
-            while not (stopped := cls._stop_requested(query)) and (
+            while not (stopped := cls._stop_requested(query, query_id)) and (
                 status in unfinished_states
             ):
                 sleep_interval = app.config["DB_POLL_INTERVAL_SECONDS"].get(

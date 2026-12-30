@@ -341,6 +341,8 @@ def _occurred_predicate(
             [expression.value]
             if expression.operator == Operator.EQUALS
             else list(expression.value)
+            if isinstance(expression.value, (tuple, frozenset))
+            else []
         )
         values: list[date] = sorted(value for value in raw if isinstance(value, date))
         if not values or len(values) != len(raw):

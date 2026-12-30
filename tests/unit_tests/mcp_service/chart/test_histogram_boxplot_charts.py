@@ -469,7 +469,7 @@ class TestBoxPlotNativeVocabulary:
 @pytest.mark.parametrize(
     ("adhoc_filters", "expected_metrics"),
     [
-        ([], []),
+        ([], None),
         (
             [
                 {
@@ -489,7 +489,8 @@ class TestBoxPlotNativeVocabulary:
     ],
 )
 def test_histogram_query_matches_frontend_build_query(
-    adhoc_filters: list[dict[str, str]], expected_metrics: list[dict[str, str]]
+    adhoc_filters: list[dict[str, str]],
+    expected_metrics: list[dict[str, str]] | None,
 ) -> None:
     """Histogram queries select the binned column and apply histogramOperator."""
 
@@ -510,7 +511,7 @@ def test_histogram_query_matches_frontend_build_query(
     assert len(queries) == 1
     query = queries[0]
     assert query["columns"] == ["region", "trip_duration"]
-    assert query["metrics"] == expected_metrics
+    assert query.get("metrics") == expected_metrics
     assert query["post_processing"] == [
         {
             "operation": "histogram",

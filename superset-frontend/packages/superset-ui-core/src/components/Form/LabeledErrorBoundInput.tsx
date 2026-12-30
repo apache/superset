@@ -53,6 +53,17 @@ const StyledFormLabel = styled(FormLabel)`
   margin-bottom: 0;
 `;
 
+const renderVisibilityIcon = (visible: boolean) =>
+  visible ? (
+    <Tooltip title={t('Hide password.')}>
+      <Icons.EyeInvisibleOutlined iconSize="m" />
+    </Tooltip>
+  ) : (
+    <Tooltip title={t('Show password.')}>
+      <Icons.EyeOutlined iconSize="m" data-test="icon-eye" />
+    </Tooltip>
+  );
+
 export const LabeledErrorBoundInput = ({
   label,
   validationMethods,
@@ -105,17 +116,7 @@ export const LabeledErrorBoundInput = ({
             {...props}
             {...validationMethods}
             {...errorProps}
-            iconRender={visible =>
-              visible ? (
-                <Tooltip title={t('Hide password.')}>
-                  <Icons.EyeInvisibleOutlined iconSize="m" />
-                </Tooltip>
-              ) : (
-                <Tooltip title={t('Show password.')}>
-                  <Icons.EyeOutlined iconSize="m" data-test="icon-eye" />
-                </Tooltip>
-              )
-            }
+            iconRender={renderVisibilityIcon}
             // input[type=password] doesn't get an implicit "textbox" role
             // (unlike other text inputs), so this explicit override is
             // needed for it to be discoverable via role-based queries/AT.

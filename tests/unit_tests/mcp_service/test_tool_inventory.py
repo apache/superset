@@ -59,6 +59,7 @@ TOOL_BUDGETS = {
     # Grew by the `swap` operation, which exchanges two siblings' places.
     "apply_canvas_draft_ops": 6_800,
     "commit_canvas_draft": 800,
+    "convert_dashboard_to_canvas": 1_600,
     "create_canvas_draft": 800,
     "delete_canvas_draft": 600,
     "get_canvas_draft": 700,
@@ -66,18 +67,25 @@ TOOL_BUDGETS = {
     # 6,336 bytes, rounded up plus the standard 100-byte headroom.
     "create_canvas": 6_800,
     "get_canvas": 700,
-    "get_canvas_data": 1_600,
+    # Runtime filters carry the semantic view selection version their column
+    # was picked under: 1,817 bytes, rounded up plus the standard headroom.
+    "get_canvas_data": 2_000,
     "get_widget_control_schema": 1_100,
+    "list_canvas_versions": 1_300,
     "list_canvases": 800,
     "list_widget_types": 700,
-    "preview_widget": 1_600,
+    # Same runtime filter shape as get_canvas_data, plus the include_outline
+    # and include_image layer switches: 1,879 bytes, rounded up plus the
+    # standard 100-byte headroom.
+    "preview_widget": 2_000,
+    "restore_canvas_version": 1_300,
     "update_canvas": 900,
     "apply_dashboard_filters": 4_100,
     "create_dataset": 1_800,
     "create_dataset_column": 2_400,
     "create_dataset_metric": 2_800,
     "create_theme": 1_200,
-    "create_virtual_dataset": 3_700,
+    "create_virtual_dataset": 4_000,
     "delete_chart": 1_100,
     "delete_dashboard": 1_100,
     "delete_dataset": 1_100,
@@ -85,7 +93,8 @@ TOOL_BUDGETS = {
     "delete_dataset_metric": 1_300,
     "duplicate_dashboard": 1_900,
     "duplicate_chart": 4_800,
-    "execute_sql": 2_100,
+    # 2,130 bytes including the SQL search terms and request example.
+    "execute_sql": 2_300,
     "find_users": 1_500,
     "generate_bug_report": 2_600,
     "generate_chart": 2_800,
@@ -93,7 +102,7 @@ TOOL_BUDGETS = {
     "generate_explore_link": 2_100,
     "get_annotation_layer_info": 1_000,
     "get_catalog": 1_600,
-    "get_chart_data": 2_900,
+    "get_chart_data": 3_200,
     "get_chart_info": 3_600,
     "get_chart_performance": 2_100,
     "get_chart_preview": 3_400,
@@ -161,12 +170,12 @@ TOOL_BUDGETS = {
     "move_dashboard_component": 3_000,
     "manage_dashboard_owners": 2_200,
     "manage_dashboard_roles": 1_900,
-    # Includes filter-bar dividers, select-filter default values, time-column
-    # filters, and filter dependencies: 12,311 bytes, rounded up plus the standard
-    # 100-byte headroom.
-    "manage_native_filters": 12_500,
+    # Includes filter-bar dividers, select-filter default values and sort metric,
+    # time-column filters, and filter dependencies: 12,805 bytes, rounded up plus
+    # the standard 100-byte headroom.
+    "manage_native_filters": 13_000,
     "open_sql_lab_with_context": 1_800,
-    "query_dataset": 3_700,
+    "query_dataset": 4_100,
     "remove_chart_from_dashboard": 1_300,
     "restore_chart": 1_100,
     "restore_chart_version": 1_300,
@@ -177,7 +186,7 @@ TOOL_BUDGETS = {
     "update_chart": 5_500,
     "update_chart_preview": 2_200,
     "update_dashboard": 4_200,
-    "update_dataset": 2_300,
+    "update_dataset": 2_500,
     "update_dataset_column": 2_900,
     "update_dataset_metric": 3_100,
 }

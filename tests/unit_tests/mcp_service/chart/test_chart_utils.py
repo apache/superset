@@ -317,6 +317,78 @@ def test_merge_radar_preserves_omitted_defaults(
     assert {key: merged[key] for key in expected} == expected
 
 
+@pytest.mark.parametrize(
+    "updates,expected",
+    [
+        (
+            {},
+            {"color_scheme": "bnbColors", "row_limit": 50, "sort_by_metric": False},
+        ),
+        (
+            {"color_scheme": "googleCategory10c", "row_limit": 200},
+            {
+                "color_scheme": "googleCategory10c",
+                "row_limit": 200,
+                "sort_by_metric": False,
+            },
+        ),
+        (
+            {"sort_by_metric": True},
+            {"color_scheme": "bnbColors", "row_limit": 50, "sort_by_metric": True},
+        ),
+    ],
+)
+def test_merge_sankey_preserves_omitted_defaults(
+    updates: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """A metric-only sankey update must keep the saved sankey controls.
+
+    ``update_chart`` merges through ``merge_form_data_for_update``, which keeps
+    an omitted control only when ``SankeyChartConfig`` registers it in
+    ``_MODELED_UPDATE_CONTROL_PATHS`` and the field is absent from
+    ``model_fields_set``. Normalizing the config must therefore not mark unsent
+    fields as set either, or a update that mentions none of them resets the
+    row limit, sort flag and color scheme to the schema defaults.
+    """
+    from superset.mcp_service.chart.chart_utils import map_sankey_config
+    from superset.mcp_service.chart.schemas import SankeyChartConfig
+
+    config = SankeyChartConfig(
+        chart_type="sankey_v2",
+        source=ColumnRef(name="product"),
+        target=ColumnRef(name="revenue"),
+        metric=ColumnRef(name="revenue", aggregate="SUM"),
+        **updates,
+    )
+    config = DatasetValidator.normalize_column_names(
+        config,
+        dataset_id=1,
+        dataset_context=DatasetContext(
+            id=1,
+            table_name="sales",
+            database_name="db",
+            available_columns=[{"name": "Product"}, {"name": "Revenue"}],
+            available_metrics=[],
+        ),
+    )
+    new_form_data = map_sankey_config(config)
+    existing = {
+        "viz_type": new_form_data["viz_type"],
+        "source": "Product",
+        "target": "Revenue",
+        "groupby": ["Product", "Revenue"],
+        "metric": "count",
+        "color_scheme": "bnbColors",
+        "row_limit": 50,
+        "sort_by_metric": False,
+    }
+
+    merged = merge_form_data_for_update(existing, new_form_data, config)
+
+    assert {key: merged[key] for key in expected} == expected
+    assert merged["metric"] == new_form_data["metric"]
+
+
 @pytest.mark.parametrize("dataset_rebind", [False, True])
 def test_merge_chart_defaults_on_viz_change_or_dataset_rebind(
     dataset_rebind: bool,
@@ -450,6 +522,23 @@ class TestMapFilterOperator:
 
 
 class TestMergeTableColumnConfig:
+    def test_currency_update_keeps_the_number_format(self) -> None:
+        currency = {"symbol": "AUTO", "symbolPosition": "prefix"}
+        existing = {
+            "viz_type": "table",
+            "column_config": {"Revenue": {"d3NumberFormat": ",.2f"}},
+        }
+        updated = {
+            "viz_type": "table",
+            "column_config": {"Revenue": {"currencyFormat": currency}},
+        }
+
+        merge_table_column_config(existing, updated)
+
+        assert updated["column_config"] == {
+            "Revenue": {"d3NumberFormat": ",.2f", "currencyFormat": currency}
+        }
+
     def test_partial_update_preserves_other_labels_and_settings(self) -> None:
         existing = {
             "viz_type": "table",

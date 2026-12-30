@@ -63,7 +63,7 @@ class SqlJsonExecutionContext:  # pylint: disable=too-many-instance-attributes
     database: Database | None
     query: Query
     # Tables partition macros may read while the query renders; ``None`` leaves
-    # them unrestricted (see ``superset.sqllab.utils.get_allowed_partition_tables``)
+    # them unrestricted (see ``superset.sqllab.utils.scan_partition_macros``)
     allowed_partition_tables: set[Table] | None
     _sql_result: SqlResults | None
 
