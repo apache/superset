@@ -128,7 +128,7 @@ def test_unique_filter_name_per_dataset_and_cascade_on_delete() -> None:
     engine = create_engine("sqlite:///:memory:", future=True)
 
     @event.listens_for(engine, "connect")
-    def _enable_foreign_keys(dbapi_conn, _record) -> None:  # type: ignore[no-untyped-def]
+    def _enable_foreign_keys(dbapi_conn, _record) -> None:
         dbapi_conn.execute("PRAGMA foreign_keys=ON")
 
     md = MetaData()
