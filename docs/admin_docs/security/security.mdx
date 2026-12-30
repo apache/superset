@@ -644,9 +644,15 @@ operations for that resource; `superset:sqllab:write` covers SQL execution.
 user's own saved dashboard views and follow the permissions of
 `DashboardSavedView`, not those of `Dashboard`.
 
-Keys created without scopes retain legacy RBAC-only behavior. The scoped-key
-restrictions described here are enforced by the MCP server; regular REST API
-routes continue to apply their existing Superset RBAC checks.
+Leaving scopes empty adds no per-tool scope restrictions. MCP checks role
+permissions unless `MCP_RBAC_ENABLED` is off. With the default auth factory,
+`MCP_AUTH_ENABLED = True` and a nonempty
+[`MCP_REQUIRED_SCOPES`](../configuration/mcp-server.mdx#scoped-access), the
+MCP server rejects any key missing a required scope (HTTP 403), including a
+key without scopes. For example, select `superset:dashboard:read` if the
+server requires that scope. The dialog does not offer general scopes such
+as `superset:read`. REST API routes continue to apply Superset RBAC and
+ignore MCP scopes.
 
 #### Use Cases
 
