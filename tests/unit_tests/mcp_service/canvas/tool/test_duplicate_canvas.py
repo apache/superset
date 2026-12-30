@@ -24,6 +24,7 @@ from marshmallow import ValidationError
 
 from superset.app import SupersetApp
 from superset.commands.canvas.exceptions import (
+    CanvasForbiddenError,
     CanvasInvalidError,
     CanvasNotFoundError,
 )
@@ -93,4 +94,16 @@ def test_a_duplicate_the_canvas_refuses_names_the_issues() -> None:
         "errors": {
             "definition": {"/nodes/a/widgetId": ["unknown widget, or no access to it"]}
         },
+    }
+
+
+def test_a_viewer_is_refused() -> None:
+    """Duplicating is editors-only, so a viewer gets a refusal, not a copy."""
+    with patch(COMMAND) as command:
+        command.return_value.run.side_effect = CanvasForbiddenError()
+        result = _duplicate_canvas_impl(7, None)
+
+    assert result == {
+        "error": "Only the canvas' editors can duplicate it",
+        "error_type": "CanvasForbiddenError",
     }

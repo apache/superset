@@ -26,6 +26,7 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 from superset.canvas.schemas import CanvasDuplicateSchema
 from superset.commands.canvas.duplicate import DuplicateCanvasCommand
 from superset.commands.canvas.exceptions import (
+    CanvasForbiddenError,
     CanvasInvalidError,
     CanvasNotFoundError,
 )
@@ -52,6 +53,11 @@ def _duplicate_canvas_impl(canvas_id: int | str, title: str | None) -> dict[str,
         return {
             "error": f"Canvas {canvas_id} not found, or no access to it",
             "error_type": "CanvasNotFoundError",
+        }
+    except CanvasForbiddenError:
+        return {
+            "error": "Only the canvas' editors can duplicate it",
+            "error_type": "CanvasForbiddenError",
         }
     except CanvasInvalidError as ex:
         return {
@@ -85,10 +91,10 @@ def duplicate_canvas(
     """Duplicate a canvas (by id or UUID) into a new canvas you own and return
     its id, URL and revision. The source canvas is not changed.
 
-    The copy carries the definition, description, CSS and theme. Placed
-    widgets you may place stay the same saved widgets; one shared only
-    through this canvas is copied into a new widget you edit. It does not
-    carry the source's slug,
+    Only an editor of the canvas may duplicate it, as with dashboard
+    copy; a viewer is refused. The copy carries the definition,
+    description, CSS and theme, and placed widgets stay the same saved
+    widgets. It does not carry the source's slug,
     certification, external management, editors or viewers, so nobody gains
     access through the copy; share it afterwards if needed. ``title`` names
     the copy ('Copy of <title>' by default). Edit the result with

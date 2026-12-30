@@ -115,23 +115,22 @@ function CanvasActionsCell({
   onShare: (canvas: CanvasObject) => void;
   onDelete: (canvas: CanvasObject) => void;
 }) {
-  // Duplicating only reads this canvas and creates the caller's own copy, so
-  // it is offered to viewers too (the column itself needs can_write). Share
-  // and Delete change the canvas, so they're offered on the terms its page
-  // offers Share: the row says whether this user may change it.
-  const actions: ListViewActionProps[] = [
-    {
-      label: 'duplicate-action',
-      tooltip: t('Duplicate canvas'),
-      placement: 'bottom',
-      icon: 'CopyOutlined',
-      // One copy per click: disabled while its request is in flight.
-      disabled: duplicating,
-      onClick: () => onDuplicate(original),
-    },
-  ];
+  // Duplicate, Share and Delete are all editors-only: a copy would make
+  // a viewer the editor of widgets shared with them only through this
+  // canvas, so they could reshare them. The row says whether this user
+  // may change the canvas, on the terms its page offers Share.
+  const actions: ListViewActionProps[] = [];
   if (original.can_edit) {
     actions.push(
+      {
+        label: 'duplicate-action',
+        tooltip: t('Duplicate canvas'),
+        placement: 'bottom',
+        icon: 'CopyOutlined',
+        // One copy per click: disabled while its request is in flight.
+        disabled: duplicating,
+        onClick: () => onDuplicate(original),
+      },
       {
         label: 'share-action',
         tooltip: t('Share canvas'),

@@ -1611,7 +1611,7 @@ def test_table_legacy_column_formats_survive_unrelated_draft_saves(
             ]
 
 
-def test_a_canvas_viewer_duplicates_widgets_shared_only_through_the_canvas(
+def test_a_canvas_viewer_cannot_duplicate_widgets_shared_only_through_the_canvas(
     client: Any,
     full_api_access: None,
     canvas: Any,
@@ -1620,9 +1620,11 @@ def test_a_canvas_viewer_duplicates_widgets_shared_only_through_the_canvas(
 ) -> None:
     """The typical shared canvas: viewer of the canvas, not of its widgets.
 
-    The definition read presents the widget through the canvas, so the
-    duplicate copies it into a widget the viewer edits rather than
-    refusing, and the original keeps its own sharing.
+    The definition read presents the widget through the canvas, but
+    duplicating is editors-only, as dashboard copy is: a copy would make
+    the viewer the editor of the placed widgets (or of copies of them),
+    so they could reshare widgets that were only shared with them
+    through this canvas. The duplicate is refused and nothing is made.
     """
     from uuid import uuid4
 
@@ -1659,7 +1661,8 @@ def test_a_canvas_viewer_duplicates_widgets_shared_only_through_the_canvas(
     session.add(widget)
     session.commit()
 
-    # The caller is the canvas viewer: no direct access to the widget.
+    # The caller is the canvas viewer: no direct access to the widget,
+    # and not an editor of the canvas (its editor is subject 5).
     mocker.patch(
         "superset.widgets.filters.security_manager.is_admin", return_value=False
     )
@@ -1669,28 +1672,34 @@ def test_a_canvas_viewer_duplicates_widgets_shared_only_through_the_canvas(
         "superset.subjects.utils.get_user_subject_ids_subquery",
         return_value=select(Subject.id).where(Subject.id == viewer.id),
     )
+    mocker.patch(
+        "superset.security_manager.is_admin",
+        return_value=False,
+    )
+    mocker.patch(
+        "superset.subjects.utils.get_user_subject_ids", return_value=[viewer.id]
+    )
+    # The fixture stubs the editorship check out; restore the real one so
+    # the viewer's subjects are what refuse the duplicate.
+    from superset import security_manager
+    from superset.security.manager import SupersetSecurityManager
 
-    def caller_owns(properties: dict[str, Any], exceptions: Any, **_: Any) -> None:
-        properties["editors"] = [viewer]
-
-    mocker.patch("superset.commands.canvas.create.populate_subjects", caller_owns)
-    mocker.patch("superset.commands.canvas.duplicate.populate_subjects", caller_owns)
+    mocker.patch.object(
+        security_manager,
+        "raise_for_editorship",
+        lambda resource: SupersetSecurityManager.raise_for_editorship(
+            security_manager,
+            resource,
+        ),
+    )
 
     definition_response = client.get(URL)
     assert definition_response.status_code == 200, definition_response.json
     response = client.post("/api/v1/canvas/100/duplicate", json={})
 
-    assert response.status_code == 201
-    duplicate = session.get(Canvas, response.json["id"])
-    assert duplicate is not None
-    placed = json.loads(duplicate.definition)["nodes"]["a"]["widgetId"]
-    assert placed != str(widget.uuid)
-    clone = saved_widget(session, placed)
-    assert clone.widget_type == "chart"
-    assert clone.name == "Sales"
-    assert clone.description == "Quarterly sales"
-    assert clone.props == {"title": "Sales"}
-    assert [subject.id for subject in clone.editors] == [viewer.id]
-    assert clone.viewers == []
+    assert response.status_code == 403, response.json
+    # Nothing was copied: no new canvas, and no widget clone either.
+    assert session.query(Canvas).count() == 1
+    assert session.query(Widget).count() == 1
     session.refresh(widget)
     assert [subject.id for subject in widget.editors] == [owner.id]

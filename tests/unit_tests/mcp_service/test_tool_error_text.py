@@ -330,7 +330,7 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "canvas/tool/duplicate_canvas.py",
         "_duplicate_canvas_impl",
         "CanvasInvalidError",
-        3,
+        4,
     ): "CreateCanvasCommand validation messages about the caller's canvas",
     (
         "chart/chart_utils.py",
