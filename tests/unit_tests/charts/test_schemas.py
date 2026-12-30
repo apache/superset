@@ -1032,3 +1032,14 @@ def test_put_schema_takes_only_a_naive_basis_changed_on(app_context: None) -> No
                 {"query_context_basis_changed_on": f"{changed_on}{offset}"}
             )
         assert "query_context_basis_changed_on" in error.value.messages
+
+
+def test_chart_data_response_documents_annotation_data_by_layer() -> None:
+    """Annotation data is keyed by layer name; only native layers carry columns."""
+    annotation_data = ChartDataResponseResult().fields["annotation_data"]
+    assert isinstance(annotation_data, marshmallow_fields.Dict)
+    assert isinstance(annotation_data.value_field, marshmallow_fields.Nested)
+    layer_schema = annotation_data.value_field.schema
+    assert layer_schema.validate({"records": [], "rejected_filter_columns": []}) == {}
+    assert layer_schema.validate({"columns": ["start_dttm"], "records": []}) == {}
+    assert "records" in layer_schema.validate({"columns": []})
