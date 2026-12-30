@@ -354,11 +354,10 @@ def test_get_since_until_include_today_last(time_range: str) -> None:
 
 @freezegun.freeze_time("2023-06-15")
 def test_get_since_until_include_today_marker_is_stripped() -> None:
-    """The marker is removed before parsing, regardless of surrounding spaces."""
+    """The trailing marker is removed before parsing, ignoring outer whitespace."""
     expected = get_since_until("Last week (include today)")
 
-    assert get_since_until("Last week(include today)") == expected
-    assert get_since_until("Last week  (include today) ") == expected
+    assert get_since_until("  Last week (include today) ") == expected
     # Without the marker nothing changes.
     assert get_since_until("Last week") == (
         datetime(2023, 6, 8),
@@ -367,8 +366,43 @@ def test_get_since_until_include_today_marker_is_stripped() -> None:
 
 
 @freezegun.freeze_time("2023-06-15")
-def test_get_since_until_include_today_keeps_no_filter() -> None:
-    assert get_since_until("No filter (include today)") == (None, None)
+def test_get_since_until_include_today_keeps_open_ended_until() -> None:
+    """
+    With a separator the marker is dropped from the since part only, so an empty
+    until stays open-ended, exactly as for the unmarked range.
+    """
+    assert get_since_until("Last week : ") == (datetime(2023, 6, 8), None)
+    assert get_since_until("Last week (include today) : ") == (
+        datetime(2023, 6, 8),
+        None,
+    )
+
+
+@freezegun.freeze_time("2023-06-15")
+def test_get_since_until_include_today_keeps_explicit_until() -> None:
+    """An explicit until is preserved rather than moved to tomorrow."""
+    assert get_since_until("Last week (include today) : 2023-06-20") == (
+        datetime(2023, 6, 8),
+        datetime(2023, 6, 20),
+    )
+
+
+@freezegun.freeze_time("2023-06-15")
+@pytest.mark.parametrize(
+    "time_range",
+    [
+        "No filter (include today)",
+        "No (include today)filter",
+        "(include today)Last week",
+        "Last 3 days (include today)",
+    ],
+)
+def test_get_since_until_include_today_rejects_unsupported_marker(
+    time_range: str,
+) -> None:
+    """Only a trailing marker on a common range is understood; the rest errors."""
+    with pytest.raises(ValueError):  # noqa: PT011
+        get_since_until(time_range)
 
 
 def test_get_since_until_malformed_time_range_raises_clean_error() -> None:

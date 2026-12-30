@@ -740,9 +740,44 @@ _shorthand_unit_pattern = re.compile(
     re.IGNORECASE,
 )
 
-# Appended to a time range by the Explore time range control (see
-# `CommonFrame.tsx`) to make a relative range cover the current day as well.
-INCLUDE_TODAY_MARKER = "(include today)"
+# Appended to a common "Last ..." range by the Explore time range control (see
+# `CommonFrame.tsx`) to make the range cover the current day as well.
+INCLUDE_TODAY_MARKER = " (include today)"
+_INCLUDE_TODAY_RANGES = frozenset(
+    {"Last day", "Last week", "Last month", "Last quarter", "Last year"}
+)
+
+
+def strip_include_today(time_range: str) -> tuple[str, bool]:
+    """
+    Removes a trailing ``(include today)`` marker from a common "Last ..." range.
+
+    The marker counts only as the exact trailing suffix of one of the five common
+    ranges (``_INCLUDE_TODAY_RANGES``); any other text, including a marker embedded
+    elsewhere, is left untouched so that it fails to parse.
+
+    When the range has a `` : `` separator, the marker is stripped from the since
+    part only and the until part is kept exactly as written, so an empty until
+    stays open-ended.
+
+    Args:
+        time_range (str): The time range, e.g. "Last week (include today)".
+
+    Returns:
+        tuple[str, bool]: The range without the marker, and whether a separator-less
+            range carried the marker (and so must end tomorrow instead of today).
+    """
+    separator = " : "
+    since_part, has_separator, rest = time_range.partition(separator)
+    candidate = since_part.strip()
+    if not candidate.endswith(INCLUDE_TODAY_MARKER):
+        return time_range, False
+    base = candidate[: -len(INCLUDE_TODAY_MARKER)]
+    if base not in _INCLUDE_TODAY_RANGES:
+        return time_range, False
+    if has_separator:
+        return base + separator + rest, False
+    return base, True
 
 
 def get_default_bound_for_shorthand(time_range: str) -> str:
@@ -827,10 +862,10 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     # of a "Last ..." range from today to tomorrow so the current day is covered.
     # It takes precedence over `relative_end`, which chart queries always pass (as
     # the configured "today" default). The marker is stripped before the range is
-    # parsed.
-    include_today = time_range is not None and INCLUDE_TODAY_MARKER in time_range
-    if time_range is not None and include_today:
-        time_range = time_range.replace(INCLUDE_TODAY_MARKER, "").strip()
+    # parsed; with an explicit separator it only drops out of the since part.
+    include_today = False
+    if time_range is not None:
+        time_range, include_today = strip_include_today(time_range)
 
     if is_no_time_range(time_range):
         return None, None
