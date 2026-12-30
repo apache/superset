@@ -15,18 +15,194 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import base64
+import pickle
 from dataclasses import FrozenInstanceError, replace
 from datetime import date
+from unittest.mock import MagicMock
 
 import pyarrow as pa
 import pytest
-from superset_core.semantic_layers import types
+from superset_core.semantic_layers import testing, types
 from superset_core.semantic_layers.errors import (
     SemanticQueryErrorCode,
     SemanticQueryRejectedError,
 )
 
 pytest_plugins: list[str] = ["superset_core.semantic_layers.testing"]
+
+
+def test_pre_calendar_selection_pickle() -> None:
+    """Load a protocol-4 selection made with the two-field Grain class."""
+    saved: bytes = base64.b64decode(
+        "gASVngEAAAAAAACMI3N1cGVyc2V0X2NvcmUuc2VtYW50aWNfbGF5ZXJzLnR5cGVzlIwSRGlt"
+        "ZW5zaW9uU2VsZWN0aW9ulJOUKYGUfZQojAlkaW1lbnNpb26UaACMCURpbWVuc2lvbpSTlCmB"
+        "lH2UKIwCaWSUjAR3aGVulIwEbmFtZZSMA2RheZSMBHR5cGWUjAtweWFycm93LmxpYpSMDnR5"
+        "cGVfZm9yX2FsaWFzlJOUjAtkYXRlMzJbZGF5XZSFlFKUjApkZWZpbml0aW9ulE6MC2Rlc2Ny"
+        "aXB0aW9ulE6MBmdyYWluc5QoaACMBUdyYWlulJOUKYGUfZQoaAyMBFdlZWuUjA5yZXByZXNl"
+        "bnRhdGlvbpSMA1AxV5R1YpGUjBRhbGxvd3NfZGVmYXVsdF9ncmFpbpSIjA1vbWl0dGVkX2dy"
+        "YWlulGgAjAxHcmFpbkRlZmF1bHSUk5SMBm5hdGl2ZZSFlFKUjBB1bmdyYWluZWRfZmlsdGVy"
+        "lGgmjAx2ZXJib3NlX25hbWWUTowIbWV0YWRhdGGUfZR1YowFZ3JhaW6UaBp1Yi4="
+    )
+    selection: types.DimensionSelection = pickle.loads(saved)  # noqa: S301
+    assert selection.grain == types.Grains.WEEK
+    assert selection.grain is not None
+    assert selection.grain.definition is None
+    assert selection.dimension.grain_options == [
+        {"id": "P1W", "kind": "standard", "label": "Week", "duration": "P1W"}
+    ]
+
+
+def test_standard_keys_remain_literal() -> None:
+    """No normalization, even where the nominal durations coincide."""
+    key: bytes
+    for key in (
+        b"PT1S",
+        b"PT1M",
+        b"PT1H",
+        b"P1D",
+        b"P1W",
+        b"P1M",
+        b"P3M",
+        b"P1Y",
+        b"P7D",
+    ):
+        grain: types.Grain = types.Grains.get(key.decode())
+        assert grain.representation.encode() == key
+        assert grain.kind == "standard"
+        assert grain.calendar_name is None
+    assert types.Grains.get("P7D") != types.Grains.WEEK
+
+
+def test_calendar_codec() -> None:
+    """Preserve the exact model name; escape percent signs only once."""
+    key: str = "calendar:FY%3A%2F%25%202%2B%C3%A9"
+    grain: types.Grain = types.Grain.calendar("FY:/% 2+é", label="Fiscal")
+    assert grain.representation == key
+    assert grain.kind == "calendar"
+    assert types.Grains.get(key).calendar_name == "FY:/% 2+é"
+    assert types.Grains.get(key) == grain
+    assert types.Grain.calendar("fy:/% 2+é") != grain
+    assert types.Grain.calendar("P1W") != types.Grains.WEEK
+    assert types.Grain.calendar("%2F") != types.Grain.calendar("/")
+    assert types.Grain.calendar("a" * 255).calendar_name == "a" * 255
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "calendar:",
+        "other:month",
+        "calendar:%61",
+        "calendar:a/b",
+        "calendar:%2f",
+        "calendar:%FF",
+        "calendar:%",
+        "calendar:a:b",
+        "calendar:" + "a" * 256,
+        "native",
+        "reject",
+    ],
+)
+def test_invalid_grain_id(key: str) -> None:
+    """Reject ambiguous or unknown spellings on input."""
+    with pytest.raises(ValueError, match="(?i)calendar|duration|decode"):
+        types.Grains.get(key)
+
+
+def test_calendar_declaration() -> None:
+    """Validate provider declarations before collapsing them to a set."""
+    with pytest.raises(ValueError, match="255"):
+        types.Grain.calendar("é" * 128)
+    with pytest.raises(ValueError, match="duration"):
+        types.Grain.calendar("retail", nominal_duration="month")
+    with pytest.raises(ValueError, match="Only calendar"):
+        types.Grain("Year", "P1Y", definition="start=April")
+    with pytest.raises(ValueError, match="Duplicate"):
+        types.Grains.declare(
+            [
+                types.Grain.calendar("retail"),
+                types.Grain.calendar("retail", label="Period"),
+            ]
+        )
+    with pytest.raises(ValueError, match="date or timestamp"):
+        types.Dimension(
+            "d", "d", pa.string(), grains=frozenset({types.Grain.calendar("retail")})
+        )
+
+
+def test_calendar_options_and_current_definition() -> None:
+    """Labels and provider revisions are neither identifiers nor client inputs."""
+    sunday: types.Grain = types.Grain.calendar(
+        "sunday", label="Week", nominal_duration="P1W", definition="v2"
+    )
+    old: types.Grain = types.Grain.calendar("sunday", definition="v1")
+    retail: types.Grain = types.Grain.calendar("retail")
+    assert sunday == old
+    assert hash(sunday) == hash(old)
+    field: types.Dimension = types.Dimension(
+        "t",
+        "t",
+        pa.date32(),
+        grains=types.Grains.declare(
+            [retail, types.Grains.MONTH, sunday, types.Grains.WEEK]
+        ),
+    )
+    assert field.grain_options == [
+        {"id": "P1W", "kind": "standard", "label": "Week", "duration": "P1W"},
+        {
+            "id": "calendar:sunday",
+            "kind": "calendar",
+            "label": "Week (sunday)",
+            "nominal_duration": "P1W",
+        },
+        {"id": "P1M", "kind": "standard", "label": "Month", "duration": "P1M"},
+        {"id": "calendar:retail", "kind": "calendar", "label": "retail"},
+    ]
+    bound: types.DimensionSelection = types.catalog_selection(
+        types.DimensionSelection(field, old), [field]
+    )
+    assert bound.grain is sunday
+    with pytest.raises(SemanticQueryRejectedError):
+        types.catalog_selection(
+            bound, [replace(field, grains=frozenset({types.Grains.WEEK}))]
+        )
+
+
+def test_calendar_bucket_contract() -> None:
+    """Irregular periods return native starts, never labels, ordinals or ends."""
+    period: types.Grain = types.Grain.calendar("retail", nominal_duration="P1M")
+    member: types.Dimension = types.Dimension(
+        "d", "d", pa.date32(), grains=frozenset({period})
+    )
+    selected: types.DimensionSelection = types.DimensionSelection(member, period)
+    query: types.SemanticQuery = types.SemanticQuery(
+        [], [selected], order=[(selected, types.OrderDirection.ASC)]
+    )
+    view: MagicMock = MagicMock()
+    view.get_dimensions.return_value = {member}
+    view.get_metrics.return_value = set()
+    starts: pa.Table = pa.table(
+        {"d": [date(2026, 1, 4), date(2026, 2, 1), date(2026, 3, 8)]}
+    )
+    suite: testing.SemanticProviderConformance = testing.SemanticProviderConformance()
+    view.get_table.return_value = types.SemanticResult([], starts)
+    suite.test_query_outputs("grain", view, {"grain": (query, starts)})
+    view.get_compatible_dimensions.return_value = set()
+    with pytest.raises(pytest.skip.Exception, match="native reference"):
+        suite.test_grained_filter_semantics(
+            "range_raw", view, {"grain": (query, starts)}
+        )
+    view.get_table.return_value = types.SemanticResult(
+        [], pa.table({"d": [date(2026, 1, 31), date(2026, 3, 7), date(2026, 4, 4)]})
+    )
+    with pytest.raises(AssertionError):
+        suite.test_query_outputs("grain", view, {"grain": (query, starts)})
+    invalid: pa.Table
+    for invalid in (pa.table({"d": ["A", "B", "C"]}), pa.table({"d": [1, 2, 3]})):
+        view.get_table.return_value = types.SemanticResult([], invalid)
+        with pytest.raises(AssertionError, match="bucket type"):
+            suite.test_query_outputs("grain", view, {"grain": (query, invalid)})
 
 
 def test_catalog_support_is_separate_from_selected_grain() -> None:

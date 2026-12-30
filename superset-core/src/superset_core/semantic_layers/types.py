@@ -18,10 +18,12 @@
 from __future__ import annotations
 
 import enum
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from typing import Any, TypeAlias
+from typing import Any, Literal, NotRequired, TypeAlias, TypedDict
+from urllib.parse import quote, unquote
 
 import isodate
 import pyarrow as pa
@@ -30,6 +32,36 @@ from superset_core.semantic_layers.errors import (
     SemanticQueryErrorCode,
     SemanticQueryRejectedError,
 )
+
+
+class StandardGrainOption(TypedDict):
+    """A duration offered on one dimension."""
+
+    id: str
+    kind: Literal["standard"]
+    label: str
+    duration: str
+
+
+class CalendarGrainOption(TypedDict):
+    """A governed calendar choice, without provider definition material."""
+
+    id: str
+    kind: Literal["calendar"]
+    label: str
+    nominal_duration: NotRequired[str]
+
+
+GrainOption: TypeAlias = StandardGrainOption | CalendarGrainOption
+_CALENDAR: str = "calendar:"
+_MAX_NAME_BYTES: int = 255
+
+
+def _calendar_id(name: str) -> str:
+    """Escape the exact UTF-8 name once, leaving only URI unreserved bytes."""
+    if not isinstance(name, str) or not 0 < len(name.encode()) <= _MAX_NAME_BYTES:
+        raise ValueError("Calendar names must occupy 1 to 255 UTF-8 bytes")
+    return _CALENDAR + quote(name, safe="")
 
 
 @dataclass(frozen=True)
@@ -45,17 +77,10 @@ class Grain:
 
     * An unprefixed representation is an ISO 8601 duration (``"P1D"``,
       ``"P1M"``). It means the provider's calendar bucket of that length.
-    * A prefixed form ``<kind>:<name>`` (for example ``calendar:fiscal_year``)
-      is reserved for named calendars and other bucket kinds. It is not valid
-      yet: providers must not emit it, and the constructor rejects it.
+    * ``calendar:<name>`` selects a provider-defined calendar on this member.
+      Use ``Grain.calendar`` with the unescaped, case-sensitive model name.
     * ``native`` and ``reject`` are never grain representations; they are the
       ``GrainDefault`` values.
-
-    The constructor parses every representation as an ISO duration, so the
-    reserved prefixed form cannot be constructed until it is defined. Superset's
-    week-start time grain keys (for example ``1969-12-28T00:00:00Z/P1W``) are
-    not plain durations and are not accepted here; how they map onto this
-    grammar is still open.
 
     Calendar semantics: a bucket's value (its label in results and in equality
     filters) is the period start, in the dimension's type. The week anchor is
@@ -69,15 +94,64 @@ class Grain:
 
     Attributes:
         name: Human-readable name of the grain (e.g., "Second")
-        representation: The grain identity, an ISO 8601 duration
-            (e.g., "PT1S", "P1D", "P1M")
+        representation: The sole selection ID, e.g. "P1D" or "calendar:retail".
+        nominal_duration: Optional ISO display ordering hint, never a boundary.
+        definition: Provider-only canonical boundary definition or revision.
+            Absence means freshness is unknown, not that the ID is a cache key.
     """
 
     name: str
     representation: str
+    nominal_duration: str | None = field(default=None, kw_only=True)
+    definition: str | None = field(default=None, kw_only=True, repr=False)
 
     def __post_init__(self) -> None:
-        isodate.parse_duration(self.representation)
+        """Reject aliases, unknown kinds and mixed standard/calendar metadata."""
+        if self.kind == "standard":
+            isodate.parse_duration(self.representation)
+            if self.nominal_duration is not None or self.definition is not None:
+                raise ValueError("Only calendar grains have calendar metadata")
+            return
+        name: str | None = self.calendar_name
+        if name is None or self.representation != _calendar_id(name):
+            raise ValueError("Noncanonical calendar ID")
+        if self.nominal_duration is not None:
+            isodate.parse_duration(self.nominal_duration)
+        if self.definition is not None and (
+            not isinstance(self.definition, str) or not self.definition
+        ):
+            raise ValueError("Calendar definition must be a nonempty string")
+
+    @classmethod
+    def calendar(
+        cls,
+        name: str,
+        *,
+        label: str | None = None,
+        nominal_duration: str | None = None,
+        definition: str | None = None,
+    ) -> Grain:
+        """Declare a calendar using its native name, not its display title."""
+        return cls(
+            label or name,
+            _calendar_id(name),
+            nominal_duration=nominal_duration,
+            definition=definition,
+        )
+
+    @property
+    def kind(self) -> Literal["standard", "calendar"]:
+        """Discriminate the two kinds without a second stored identity."""
+        return "calendar" if self.representation.startswith(_CALENDAR) else "standard"
+
+    @property
+    def calendar_name(self) -> str | None:
+        """Return the exact model keyword for provider dispatch."""
+        if self.kind == "standard":
+            return None
+        if len(self.representation) > len(_CALENDAR) + 3 * _MAX_NAME_BYTES:
+            raise ValueError("Calendar ID too long")
+        return unquote(self.representation[len(_CALENDAR) :], errors="strict")
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, Grain):
@@ -118,10 +192,31 @@ class Grains:
 
     @classmethod
     def get(cls, representation: str, name: str | None = None) -> Grain:
-        """Return a pre-defined grain or create a custom one."""
+        """Decode a canonical ID, never deriving provider metadata from input."""
         if grain := cls._REGISTRY.get(representation):
             return grain
         return Grain(name or representation, representation)
+
+    @staticmethod
+    def declare(grains: Iterable[Grain]) -> frozenset[Grain]:
+        """Reject duplicate IDs before a dimension's frozen set can hide them."""
+        declared: set[Grain] = set()
+        for grain in grains:
+            if grain in declared:
+                raise ValueError("Duplicate grain ID on one dimension")
+            declared.add(grain)
+        return frozenset(declared)
+
+    @classmethod
+    def _display_order(cls, grain: Grain) -> tuple[int, str, bool, str]:
+        """Group named peers after their standard, with irregular choices last."""
+        named: bool = grain.kind == "calendar"
+        duration: str | None = grain.nominal_duration if named else grain.representation
+        order: list[str] = list(cls._REGISTRY)
+        if duration is None:
+            return len(order) + 1, "", named, grain.representation
+        rank: int = order.index(duration) if duration in order else len(order)
+        return rank, duration, named, grain.representation
 
 
 class GrainDefault(enum.Enum):
@@ -210,6 +305,10 @@ class Dimension:
             isinstance(grain, Grain) for grain in self.grains
         ):
             raise ValueError("Dimension grains must be a frozenset of Grain values")
+        if any(g.kind == "calendar" for g in self.grains) and not (
+            pa.types.is_date(self.type) or pa.types.is_timestamp(self.type)
+        ):
+            raise ValueError("Calendar grains require a date or timestamp dimension")
         default: Grain | GrainDefault
         for default in (self.omitted_grain, self.ungrained_filter):
             if default is GrainDefault.REJECT:
@@ -219,6 +318,32 @@ class Dimension:
             if isinstance(default, Grain) and default in self.grains:
                 continue
             raise ValueError("Dimension default is outside its declared support")
+
+    @property
+    def grain_options(self) -> list[GrainOption]:
+        """Project this member's supported choices without provider definitions."""
+        labels: Counter[str] = Counter(g.name for g in self.grains)
+        options: list[GrainOption] = []
+        grain: Grain
+        for grain in sorted(self.grains, key=Grains._display_order):
+            key: str = grain.representation
+            label: str = grain.name
+            if grain.kind == "standard":
+                options.append(
+                    {"id": key, "kind": "standard", "label": label, "duration": key}
+                )
+                continue
+            if labels[label] > 1:
+                label = f"{label} ({grain.calendar_name})"
+            option: CalendarGrainOption = {
+                "id": key,
+                "kind": "calendar",
+                "label": label,
+            }
+            if grain.nominal_duration is not None:
+                option["nominal_duration"] = grain.nominal_duration
+            options.append(option)
+        return options
 
 
 @dataclass(frozen=True)
@@ -293,7 +418,11 @@ def catalog_selection(
         selection.grain is not None and selection.grain not in dimension.grains
     ):
         raise SemanticQueryRejectedError(SemanticQueryErrorCode.INVALID_QUERY)
-    return DimensionSelection(dimension, selection.grain)
+    # An ID survives a definition change. Only the catalog owns its revision.
+    grain: Grain | None = selection.grain
+    if grain is not None and grain.kind == "calendar":
+        grain = next(candidate for candidate in dimension.grains if candidate == grain)
+    return DimensionSelection(dimension, grain)
 
 
 class AggregationType(str, enum.Enum):
