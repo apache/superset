@@ -30,7 +30,7 @@ Each extension receives its own isolated storage namespace. When Superset loads 
 
 Storage is always accessed through the extension context via `getContext()`. This binding to the context is what ties every operation to the current extension's namespace.
 
-On the backend, the context is set while your extension's entry point loads, and again each time Superset calls an MCP tool or prompt your extension registered then, so `get_context()` and storage work inside them as they do while loading.
+On the backend, the context is set while your extension's entry point loads, and again each time Superset calls an MCP tool or prompt your extension registered then, so `get_context()` and storage work inside them as they do while loading. Superset's MCP authentication wrapper sets it, so a prompt registered with `protect=False`, which skips that wrapper, runs without it.
 
 The frontend accessors for Tiers 2 and 3 are backed by host REST routes under `/api/v1/extensions/<publisher>/<name>/storage/`. Those routes take the extension from the URL, so what they serve is limited to what is safe for any signed-in user to request directly: their own user-scoped entries, and only those shared entries the extension's backend has marked for the frontend (see [Shared Storage from the Frontend](#shared-storage-from-the-frontend)).
 
