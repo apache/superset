@@ -17,8 +17,8 @@
 """add dashboard saved views and personal default pointers
 
 Revision ID: 1cff7a42f8c9
-Revises: 2b6281b2a760
-Create Date: 2026-12-08 12:00:00.000000
+Revises: 5cbb7533c185
+Create Date: 2026-12-30 12:00:00.000000
 
 """
 
@@ -41,7 +41,7 @@ from superset.utils.core import MediumText
 
 # revision identifiers, used by Alembic.
 revision = "1cff7a42f8c9"
-down_revision = "2b6281b2a760"
+down_revision = "5cbb7533c185"
 
 TABLE_NAME = "dashboard_saved_views"
 

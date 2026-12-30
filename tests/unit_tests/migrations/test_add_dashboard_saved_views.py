@@ -23,14 +23,14 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
 migration = import_module(
-    "superset.migrations.versions.2026-12-08_12-00_1cff7a42f8c9_add_dashboard_saved_views"
+    "superset.migrations.versions.2026-12-30_12-00_1cff7a42f8c9_add_dashboard_saved_views"
 )
 
 
 def test_saved_views_follow_favstar_migration() -> None:
     """Saved views must extend master's favstar migration, not branch beside it."""
     assert migration.revision == "1cff7a42f8c9"
-    assert migration.down_revision == "2b6281b2a760"
+    assert migration.down_revision == "5cbb7533c185"
 
 
 def test_saved_views_schema_round_trip() -> None:
