@@ -1225,6 +1225,61 @@ def test_temporal_lookup_non_mapping_on_pivot_siblings(viz_type: str) -> None:
     assert query["columns"] == ["ts"]
 
 
+def test_pivot_series_limit_names_row_dimensions_as_series_columns() -> None:
+    """The backend only applies series_limit to named series_columns.
+
+    The frontend Pivot buildQuery sends the (post-transpose) row dimensions;
+    a server-side rebuild must do the same or the limit is silently ignored
+    and every row group comes back.
+    """
+    base = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": ["revenue"],
+        "series_limit": 2,
+        "series_limit_metric": "revenue",
+    }
+    [query] = build_query_objects_from_form_data(base)
+    assert query["series_columns"] == ["region"]
+
+    [query] = build_query_objects_from_form_data({**base, "transposePivot": True})
+    assert query["series_columns"] == ["year"]
+
+    # A limit saved as text still applies, like the frontend's Number() check.
+    [query] = build_query_objects_from_form_data({**base, "series_limit": "2"})
+    assert query["series_columns"] == ["region"]
+
+    # No limit set: leave series_columns unset, like the frontend.
+    [query] = build_query_objects_from_form_data(
+        {**base, "series_limit": 0},
+    )
+    assert "series_columns" not in query
+
+    # Semantic views hide the control and drop a saved limit.
+    [query] = build_query_objects_from_form_data(
+        {**base, "datasource": "7__semantic_view"},
+    )
+    assert "series_columns" not in query
+
+
+def test_pivot_series_limit_temporal_row_matches_column_handling() -> None:
+    """A grained temporal row dimension is named the same way in both lists."""
+    [query] = build_query_objects_from_form_data(
+        {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": ["ds"],
+            "groupbyColumns": ["region"],
+            "metrics": ["revenue"],
+            "series_limit": 2,
+            "time_grain_sqla": "P1M",
+            "temporal_columns_lookup": {"ds": True},
+        }
+    )
+    assert query["series_columns"] == [query["columns"][0]]
+    assert query["series_columns"][0]["columnType"] == "BASE_AXIS"
+
+
 @pytest.mark.parametrize("entry_point", ["common", "mcp-normalizer", "legacy-to-adhoc"])
 def test_temporal_drill_grain_survives_adhoc_adapters(entry_point: str) -> None:
     """A modal filter retains its grain through every server filter adapter."""
@@ -1501,6 +1556,87 @@ def test_waterfall_sort_by_adhoc_axis_matches_by_label() -> None:
     )[0]
     assert query["orderby"][0] == ["derived", True]
     assert [entry[0] for entry in query["orderby"][1:]] == ["region"]
+
+
+def test_funnel_orders_by_its_metric_only_when_sort_by_metric() -> None:
+    """Mirror Funnel buildQuery, which ignores stale sort-direction controls."""
+    form_data = {
+        "groupby": ["status"],
+        "metric": "count",
+        "row_limit": 10,
+        "series_limit_metric": "revenue",
+        "order_desc": False,
+    }
+    query = build_query_objects_from_form_data(
+        {**form_data, "sort_by_metric": True}, viz_type="funnel"
+    )[0]
+    assert query["columns"] == ["status"]
+    assert query["metrics"] == ["count"]
+    assert query["orderby"] == [["count", False]]
+
+    query = build_query_objects_from_form_data(
+        {**form_data, "sort_by_metric": False}, viz_type="funnel"
+    )[0]
+    assert "orderby" not in query
+
+    # a saved ordering is kept when ``sort_by_metric`` is off, as in buildQuery
+    query = build_query_objects_from_form_data(
+        {**form_data, "sort_by_metric": False, "orderby": [["status", True]]},
+        viz_type="funnel",
+    )[0]
+    assert query["orderby"] == [["status", True]]
+
+
+@pytest.mark.parametrize(
+    "sort_controls,sort_metric",
+    [
+        ({"series_limit_metric": "revenue"}, "revenue"),
+        ({"series_limit_metric": ["revenue"]}, "revenue"),
+        ({"timeseries_limit_metric": "revenue"}, "count"),
+    ],
+)
+def test_radar_always_orders_descending(
+    sort_controls: dict[str, Any], sort_metric: str
+) -> None:
+    """Mirror Radar buildQuery: ``series_limit_metric`` or the first metric, DESC."""
+    form_data = {
+        "groupby": ["product_line"],
+        "metrics": ["count", "avg_sales"],
+        "row_limit": 10,
+        "order_desc": False,
+        **sort_controls,
+    }
+    query = build_query_objects_from_form_data(form_data, viz_type="radar")[0]
+    assert query["columns"] == ["product_line"]
+    assert query["metrics"] == ["count", "avg_sales"]
+    assert query["orderby"] == [[sort_metric, False]]
+
+
+@pytest.mark.parametrize(
+    "controls,orderby",
+    [
+        ({}, [["name", True]]),
+        ({"sort_by_metric": True}, [["sum__num", False], ["name", True]]),
+        (
+            {"sort_by_metric": True, "sort_by_series": False, "order_desc": False},
+            [["sum__num", False]],
+        ),
+        ({"sort_by_series": False}, None),
+        ({"row_limit": 0}, None),
+        ({"row_limit": None}, None),
+    ],
+)
+def test_word_cloud_groups_by_series_and_orders_like_frontend(
+    controls: dict[str, Any], orderby: list[list[Any]] | None
+) -> None:
+    """Mirror Word Cloud buildQuery, which orders only under a row limit."""
+    form_data = {"series": "name", "metric": "sum__num", "row_limit": 50000}
+    query = build_query_objects_from_form_data(
+        {**form_data, **controls}, viz_type="word_cloud"
+    )[0]
+    assert query["columns"] == ["name"]
+    assert query["metrics"] == ["sum__num"]
+    assert query.get("orderby") == orderby
 
 
 RAW_TABLE_FORM_DATA = {

@@ -91,10 +91,13 @@ const DND_ACCEPTED_TYPES = [
   DndItemType.Folder,
 ];
 
+type MetricItem = { item_type: 'metric'; metric_name: string; label: string };
+
 type ColumnMetricValue =
   | string
   | AdhocColumn
   | AdhocMetric
+  | MetricItem
   | { metric_name: string; error_text: string; uuid: string };
 
 export type DndColumnMetricSelectProps = DndControlProps<ColumnMetricValue> & {
@@ -115,6 +118,21 @@ const isDictionaryForAdhocMetric = (
   !(value instanceof AdhocMetric) &&
   typeof value === 'object' &&
   'expressionType' in value;
+
+// A plain string in this control's value is read as a column by the chart's
+// query, so a saved metric has to say that it is a metric.
+const toMetricItem = (metricName: string): MetricItem => ({
+  item_type: 'metric',
+  metric_name: metricName,
+  // Shown in the list of altered chart settings
+  label: metricName,
+});
+
+const isMetricItem = (item: unknown): item is MetricItem =>
+  typeof item === 'object' &&
+  item !== null &&
+  'item_type' in item &&
+  item.item_type === 'metric';
 
 function DndColumnMetricSelect(props: DndColumnMetricSelectProps) {
   const {
@@ -184,8 +202,9 @@ function DndColumnMetricSelect(props: DndColumnMetricSelectProps) {
         return item;
       }
 
+      // Older charts stored saved metrics as plain strings
       if (isString(item) && savedMetrics.some(m => m.metric_name === item)) {
-        return item;
+        return toMetricItem(item);
       }
 
       if (isAdhocColumn(item)) {
@@ -204,6 +223,18 @@ function DndColumnMetricSelect(props: DndColumnMetricSelectProps) {
     });
   }, [value, combinedOptionsMap, savedMetrics]);
 
+  // Tooltip templates refer to columns and metrics by name alone, so a name can
+  // only be used once.
+  const selectedNames = useMemo(
+    () =>
+      new Set(
+        coercedValue
+          .map(item => (isMetricItem(item) ? item.metric_name : item))
+          .filter(isString),
+      ),
+    [coercedValue],
+  );
+
   const onDrop = useCallback(
     (item: DatasourcePanelDndItem) => {
       const newValues = [...coercedValue];
@@ -218,12 +249,12 @@ function DndColumnMetricSelect(props: DndColumnMetricSelectProps) {
         }
       }
       if (item.type === DndItemType.Metric) {
-        const metric = item.value as Metric;
+        const metricItem = toMetricItem((item.value as Metric).metric_name);
 
         if (!multi && newValues.length > 0) {
-          newValues[0] = metric.metric_name;
+          newValues[0] = metricItem;
         } else {
-          newValues.push(metric.metric_name);
+          newValues.push(metricItem);
         }
       }
 
@@ -237,31 +268,27 @@ function DndColumnMetricSelect(props: DndColumnMetricSelectProps) {
       if (item.type === DndItemType.Column) {
         const columnName = (item.value as ColumnMeta).column_name;
         return (
-          columnName in combinedOptionsMap &&
-          !coercedValue.some(v => v === columnName)
+          columnName in combinedOptionsMap && !selectedNames.has(columnName)
         );
       }
       if (item.type === DndItemType.Metric) {
         const metric = item.value as Metric;
         const metricName = metric.metric_name;
 
-        return (
-          isMetricSelected(metricName) &&
-          !coercedValue.some(v => v === metricName)
-        );
+        return isMetricSelected(metricName) && !selectedNames.has(metricName);
       }
       return false;
     },
-    [combinedOptionsMap, coercedValue, isMetricSelected],
+    [combinedOptionsMap, selectedNames, isMetricSelected],
   );
 
   const onDropFolder = useCallback(
     (items: DatasourcePanelDndItem[]) => {
       // Items are gated against `canDrop` before the whole batch is added, so
       // a column and a same-named metric can both pass individually. Track
-      // names added so far in this batch to avoid adding the same string twice.
-      const seen = new Set(coercedValue.filter(isString));
-      const additions: string[] = [];
+      // names added so far in this batch to avoid adding the same name twice.
+      const seen = new Set(selectedNames);
+      const additions: (string | MetricItem)[] = [];
       items.forEach(item => {
         let itemName: string | undefined;
         if (item.type === DndItemType.Column) {
@@ -271,7 +298,11 @@ function DndColumnMetricSelect(props: DndColumnMetricSelectProps) {
         }
         if (itemName && !seen.has(itemName)) {
           seen.add(itemName);
-          additions.push(itemName);
+          additions.push(
+            item.type === DndItemType.Metric
+              ? toMetricItem(itemName)
+              : itemName,
+          );
         }
       });
       if (additions.length === 0) {
@@ -279,7 +310,7 @@ function DndColumnMetricSelect(props: DndColumnMetricSelectProps) {
       }
       onChange(multi ? [...coercedValue, ...additions] : additions[0]);
     },
-    [onChange, coercedValue, multi],
+    [onChange, coercedValue, selectedNames, multi],
   );
 
   const onClickClose = useCallback(
@@ -370,14 +401,17 @@ function DndColumnMetricSelect(props: DndColumnMetricSelectProps) {
           <MetricDefinitionValue
             key={`metric-${idx}`}
             index={idx}
+            // Pass the name, so the metric is shown the way the dataset has it
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            option={item as any}
+            option={isMetricItem(item) ? item.metric_name : (item as any)}
             onMetricEdit={(changedMetric: Metric | AdhocMetric) => {
               const newValues = [...coercedValue];
               if (changedMetric instanceof AdhocMetric) {
                 newValues[idx] = changedMetric;
               } else {
-                newValues[idx] = (changedMetric as Metric).metric_name;
+                newValues[idx] = toMetricItem(
+                  (changedMetric as Metric).metric_name,
+                );
               }
               onChange(multi ? newValues : newValues[0]);
             }}
@@ -448,7 +482,7 @@ function DndColumnMetricSelect(props: DndColumnMetricSelectProps) {
       } else if (isAdhocColumn(newItem)) {
         newValues.push(newItem);
       } else if ('metric_name' in newItem && newItem.metric_name) {
-        newValues.push(newItem.metric_name);
+        newValues.push(toMetricItem(newItem.metric_name));
       } else if (newItem instanceof AdhocMetric) {
         newValues.push(newItem);
       }

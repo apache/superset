@@ -2540,7 +2540,8 @@
             "type": "integer"
           },
           "is_cached": {
-            "description": "Is the result cached",
+            "description": "True for a result cache hit. A miss or forced refresh can return null.",
+            "nullable": true,
             "type": "boolean"
           },
           "queried_dttm": {
@@ -2607,7 +2608,7 @@
             "type": "integer"
           },
           "warning": {
-            "description": "Warning message when results were truncated",
+            "description": "Advisory warning about the query result, including truncation or NULL metrics",
             "nullable": true,
             "type": "string"
           }
