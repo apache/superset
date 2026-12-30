@@ -10250,6 +10250,9 @@ msgstr ""
 msgid "Loading %s"
 msgstr ""
 
+msgid "Loading charts…"
+msgstr ""
+
 msgid "Loading dependent semantic views"
 msgstr ""
 
