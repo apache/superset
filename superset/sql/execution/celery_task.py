@@ -67,6 +67,7 @@ from superset.sql.execution.utils import (
     _extract_errors,
     commit_query_unless_stopped as _commit_query_unless_stopped,
     commit_target_transaction,
+    executed_sql_has_mutation,
     set_query_stopped,
     stop_seen_during_execution,
 )
@@ -697,7 +698,12 @@ def _execute_sql_statements(
         # expired the worker's copy, so keep that observation as well.
         stopped = stop_tracker.seen or not execution_results or check_stopped()
 
-        # Commit for mutations
+        # Commit for mutations, including a write a per-statement
+        # `SQL_QUERY_MUTATOR` put into the executed text.
+        writes = writes or executed_sql_has_mutation(
+            (exec_sql for exec_sql, *_rest in execution_results),
+            db_engine_spec.engine,
+        )
         if not stopped and writes:
             stopped = not commit_target_transaction(query, conn.commit)
 

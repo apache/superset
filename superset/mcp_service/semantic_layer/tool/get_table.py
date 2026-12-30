@@ -745,6 +745,7 @@ def _refuse_unapplied_scope(
     request: GetTableRequest,
     query_result: dict[str, Any],
     time_col: str | None,
+    datetime_columns: set[str],
 ) -> None:
     """Refuse rows when the engine did not apply a dashboard-scope filter.
 
@@ -770,6 +771,7 @@ def _refuse_unapplied_scope(
             query_result,
             time_column=time_col,
             effective_time_column=time_col,
+            datetime_columns=datetime_columns,
         ),
         request=request,
         time_column=time_col,
@@ -880,7 +882,9 @@ async def _run_get_table_query(
     await ctx.report_progress(5, 5, "Formatting results")
     query_result = result["queries"][0]
     if is_builtin:
-        _refuse_unapplied_scope(request, query_result, resolved.time_col)
+        _refuse_unapplied_scope(
+            request, query_result, resolved.time_col, resolved.temporal_columns
+        )
     response = _build_response(
         request,
         is_builtin,
