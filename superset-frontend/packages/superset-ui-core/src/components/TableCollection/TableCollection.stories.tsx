@@ -315,6 +315,43 @@ LoadingState.parameters = {
 };
 
 // Different sizes
+const SizedTable = ({
+  size,
+  columns,
+  data,
+}: {
+  size: TableSize;
+  columns: Column<SampleData>[];
+  data: SampleData[];
+}) => {
+  const {
+    getTableProps,
+    getTableBodyProps,
+    headerGroups,
+    rows,
+    prepareRow,
+    columns: tableColumns,
+  } = useTable<SampleData>({ columns, data }, useSortBy);
+
+  return (
+    <div>
+      <h4 style={{ marginBottom: 8 }}>Size: {size}</h4>
+      <TableCollection
+        getTableProps={getTableProps as AnyProps}
+        getTableBodyProps={getTableBodyProps as AnyBodyProps}
+        headerGroups={headerGroups as AnyHeaders}
+        rows={rows as AnyRows}
+        columns={tableColumns}
+        prepareRow={prepareRow as AnyPrepareRow}
+        loading={false}
+        size={size}
+        totalCount={rows.length}
+        pageSize={10}
+      />
+    </div>
+  );
+};
+
 export const TableSizes: StoryFn = () => {
   const data = useMemo(() => generateSampleData(5), []);
 
@@ -336,34 +373,9 @@ export const TableSizes: StoryFn = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
-      {sizes.map(size => {
-        const {
-          getTableProps,
-          getTableBodyProps,
-          headerGroups,
-          rows,
-          prepareRow,
-          columns: tableColumns,
-        } = useTable<SampleData>({ columns, data }, useSortBy);
-
-        return (
-          <div key={size}>
-            <h4 style={{ marginBottom: 8 }}>Size: {size}</h4>
-            <TableCollection
-              getTableProps={getTableProps as AnyProps}
-              getTableBodyProps={getTableBodyProps as AnyBodyProps}
-              headerGroups={headerGroups as AnyHeaders}
-              rows={rows as AnyRows}
-              columns={tableColumns}
-              prepareRow={prepareRow as AnyPrepareRow}
-              loading={false}
-              size={size}
-              totalCount={rows.length}
-              pageSize={10}
-            />
-          </div>
-        );
-      })}
+      {sizes.map(size => (
+        <SizedTable key={size} size={size} columns={columns} data={data} />
+      ))}
     </div>
   );
 };

@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 18:53-0800\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1970,9 +1970,6 @@ msgid "Add new formatter"
 msgstr ""
 
 msgid "Add numbered column"
-msgstr ""
-
-msgid "Add or edit display controls"
 msgstr ""
 
 msgid "Add or edit filters and controls"
@@ -11607,6 +11604,9 @@ msgstr ""
 msgid "No native filters affect this chart."
 msgstr ""
 
+msgid "No numeric metric values returned for this range."
+msgstr ""
+
 msgid "No partition column is set."
 msgstr ""
 
@@ -16811,6 +16811,10 @@ msgstr ""
 msgid "The canvas could not be created."
 msgstr ""
 
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
 msgid "The canvas is ready. Everything on the dashboard was carried over."
 msgstr ""
 
@@ -16821,10 +16825,6 @@ msgid "The canvas was replaced since this draft started, so all your changes wer
 msgstr ""
 
 msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
-msgstr ""
-
-#, python-format
-msgid "The canvas could not be renamed: %s"
 msgstr ""
 
 #, python-format
@@ -22595,10 +22595,6 @@ msgid "№"
 msgstr ""
 
 msgid "★ = opens by default for you. Only you see your views."
-msgstr ""
-
-#: superset/common/query_actions.py
-msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "⌘ + click"
