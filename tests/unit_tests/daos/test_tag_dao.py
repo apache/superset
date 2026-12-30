@@ -17,8 +17,10 @@
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy import event
+from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm.session import Session
 
 
@@ -177,3 +179,81 @@ def test_get_tagged_objects_by_tag_ids_does_no_per_asset_work(
     assert {obj["editors"][0].label for obj in large} == {"editor-large"}
     assert {obj["tags"][0].name for obj in large} == {"large"}
     assert small_statements == large_statements
+
+
+def test_delete_tagged_object_missing_tag_raises_no_result_found(
+    session: Session,
+) -> None:
+    """Missing tags raise NoResultFound with the tag name message."""
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType, Tag
+
+    Tag.metadata.create_all(session.get_bind())
+
+    with pytest.raises(
+        NoResultFound, match=r"Tag with name missing_tag does not exist\."
+    ):
+        TagDAO.delete_tagged_object(ObjectType.dashboard, 1, "missing_tag")
+
+
+def test_delete_tagged_object_missing_association_raises_no_result_found(
+    session: Session,
+) -> None:
+    """Existing tag without a matching association raises descriptive NoResultFound."""
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType, Tag, TagType
+
+    Tag.metadata.create_all(session.get_bind())
+    session.add(Tag(name="existing_tag", type=TagType.custom))
+    session.flush()
+
+    with pytest.raises(NoResultFound) as exc_info:
+        TagDAO.delete_tagged_object(ObjectType.dashboard, 999, "existing_tag")
+
+    assert str(exc_info.value) == (
+        "Tagged object with object_id: 999 "
+        f"object_type: {ObjectType.dashboard} "
+        'and tag name: "existing_tag" could not be found'
+    )
+
+
+def test_delete_tagged_object_preserves_spaces_in_tag_name(session: Session) -> None:
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import ObjectType, Tag, TaggedObject, TagType
+
+    Tag.metadata.create_all(session.get_bind())
+    padded = Tag(name=" legacy ", type=TagType.custom)
+    unpadded = Tag(name="legacy", type=TagType.custom)
+    session.add_all([padded, unpadded])
+    session.flush()
+    associations = [
+        TaggedObject(tag_id=tag.id, object_id=1, object_type=ObjectType.dashboard)
+        for tag in [padded, unpadded]
+    ]
+    session.add_all(associations)
+    session.flush()
+
+    TagDAO.delete_tagged_object(ObjectType.dashboard, 1, padded.name)
+    session.flush()
+
+    assert TagDAO.find_tagged_object(ObjectType.dashboard, 1, padded.id) is None
+    assert (
+        TagDAO.find_tagged_object(ObjectType.dashboard, 1, unpadded.id)
+        is associations[1]
+    )
+    assert TagDAO.find_by_name(padded.name) is padded
+
+
+def test_delete_tags_missing_tag_raises_no_result_found(
+    session: Session,
+) -> None:
+    """Deleting a nonexistent tag raises NoResultFound with the tag name message."""
+    from superset.daos.tag import TagDAO
+    from superset.tags.models import Tag
+
+    Tag.metadata.create_all(session.get_bind())
+
+    with pytest.raises(
+        NoResultFound, match=r"Tag with name missing_tag does not exist\."
+    ):
+        TagDAO.delete_tags(["missing_tag"])

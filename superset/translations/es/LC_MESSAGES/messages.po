@@ -3419,8 +3419,6 @@ msgstr ""
 msgid "Another tab at this level already uses this URL name."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Ant Design Theme Editor"
 msgstr "Editor de temas Ant Design"
 
@@ -3439,15 +3437,11 @@ msgstr ""
 "Cualquier paleta de colores seleccionada aquí anulará los colores "
 "aplicados a los gráficos individuales de este panel"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Any dashboards using these themes will be automatically dissociated from "
 "them."
 msgstr "Cualquier panel que use estos temas se disociará automáticamente de ellos."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Any dashboards using this theme will be automatically dissociated from it."
 msgstr "Cualquier panel que use este tema se disociará automáticamente de él."
 
@@ -3678,8 +3672,6 @@ msgstr "¿Seguro que quieres eliminar los usuarios seleccionados?"
 msgid "Are you sure you want to overwrite this dataset?"
 msgstr "¿Seguro que quieres sobrescribir este conjunto de datos?"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Are you sure you want to remove the system dark theme? The application "
 "will fall back to the configuration file dark theme."
@@ -3687,8 +3679,6 @@ msgstr ""
 "¿Seguro que quieres eliminar el tema oscuro del sistema? La aplicación "
 "volverá al tema oscuro del archivo de configuración."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Are you sure you want to remove the system default theme? The application"
 " will fall back to the configuration file default."
@@ -3706,8 +3696,7 @@ msgstr ""
 msgid "Are you sure you want to save and apply changes?"
 msgstr "¿Seguro que quieres guardar y aplicar los cambios?"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Are you sure you want to set \"%s\" as the system dark theme? This will "
 "apply to all users who haven't set a personal preference."
@@ -3716,8 +3705,7 @@ msgstr ""
 "Esto se aplicará a todos los usuarios que no hayan configurado una "
 "preferencia personal."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Are you sure you want to set \"%s\" as the system default theme? This "
 "will apply to all users who haven't set a personal preference."
@@ -4525,19 +4513,15 @@ msgstr ""
 msgid "Cannot delete system themes"
 msgstr "No se pueden eliminar los temas del sistema"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Cannot delete theme that is set as system default or dark theme"
 msgstr ""
-"No se puede eliminar el tema establecido como predeterminado del sistema "
-"o tema oscuro"
+"No se puede eliminar un tema establecido como predeterminado u oscuro del "
+"sistema"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Cannot delete theme that is set as system default or dark theme."
 msgstr ""
-"No se puede eliminar el tema establecido como predeterminado del sistema "
-"o tema oscuro."
+"No se puede eliminar un tema establecido como predeterminado u oscuro del "
+"sistema."
 
 #, python-format
 msgid "Cannot find the table (%s) metadata."
@@ -4556,8 +4540,6 @@ msgstr "No puede haber varias credenciales para el túnel SSH"
 msgid "Cannot load filter"
 msgstr "No se puede cargar el filtro"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Cannot modify system themes."
 msgstr "No se pueden modificar los temas del sistema."
 
@@ -5344,8 +5326,6 @@ msgstr ""
 msgid "Clear default dark theme"
 msgstr "Borrar tema oscuro predeterminado"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Clear default light theme"
 msgstr "Borrar tema claro predeterminado"
 
@@ -9865,8 +9845,6 @@ msgstr "No se han podido recuperar los resultados"
 msgid "Failed to add %s: %s"
 msgstr "Error al añadir %s: %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Failed to apply theme: Invalid JSON"
 msgstr "Error al aplicar el tema: JSON no válido"
 
@@ -9989,8 +9967,7 @@ msgstr "Error al abrir el archivo. Inténtalo de nuevo."
 msgid "Failed to reload the restored version"
 msgstr "Error al recargar la versión restaurada"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr]
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to remove system dark theme: %s"
 msgstr "Error al eliminar el tema oscuro del sistema: %s"
 
@@ -10030,13 +10007,10 @@ msgstr "No se ha podido guardar el alcance del filtro cruzado"
 msgid "Failed to save cross-filters setting"
 msgstr "No se ha podido guardar el ajuste de los filtros cruzados"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Failed to set local theme: Invalid JSON configuration"
 msgstr "Error al establecer el tema local: configuración JSON no válida"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to set system dark theme: %s"
 msgstr "Error al establecer el tema oscuro del sistema: %s"
 
@@ -12552,8 +12526,6 @@ msgstr "Cargando..."
 msgid "Local"
 msgstr "Local"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Local theme set for preview"
 msgstr "Tema local establecido para vista previa"
 
@@ -12852,10 +12824,8 @@ msgstr ""
 msgid "Markup type"
 msgstr "Tipo de marcado"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Match system"
-msgstr "Seguir el sistema"
+msgstr "Igual que el sistema"
 
 msgid "Match time shift color with original series"
 msgstr "Hacer coincidir el color del cambio de tiempo con la serie original"
@@ -16192,8 +16162,6 @@ msgstr "Recarga la página e inténtalo de nuevo para continuar."
 msgid "Remove"
 msgstr "Eliminar"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Remove System Dark Theme"
 msgstr "Eliminar tema oscuro del sistema"
 
@@ -18472,8 +18440,6 @@ msgstr "Versión del servicio"
 msgid "Set '%s'"
 msgstr "Se estableció '%s'"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Set System Dark Theme"
 msgstr "Establecer tema oscuro del sistema"
 
@@ -18512,8 +18478,6 @@ msgstr ""
 msgid "Set local theme for testing"
 msgstr "Establecer tema local para pruebas"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Set local theme for testing (preview only)"
 msgstr "Establecer tema local para pruebas (solo vista previa)"
 
@@ -19043,8 +19007,7 @@ msgstr ""
 msgid "Skipped"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid "Skipped %d system themes that cannot be deleted"
 msgstr "Se omitieron %d temas del sistema que no se pueden eliminar"
 
@@ -19837,18 +19800,12 @@ msgstr ""
 msgid "System"
 msgstr "Sistema"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "System Theme - Read Only"
-msgstr "Tema del sistema - Solo lectura"
+msgstr "Tema del sistema: solo lectura"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "System dark theme removed"
 msgstr "Tema oscuro del sistema eliminado"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "System default theme removed"
 msgstr "Tema predeterminado del sistema eliminado"
 
@@ -23245,8 +23202,6 @@ msgstr ""
 msgid "This is the default folder"
 msgstr "Esta es la carpeta predeterminada"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "This is the default light theme"
 msgstr "Este es el tema claro predeterminado"
 
@@ -23589,13 +23544,9 @@ msgstr ""
 "Esta tabla ya tiene un conjunto de datos asociado. Solo puedes asociar un"
 " conjunto de datos a una tabla.\n"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "This theme is set locally"
 msgstr "Este tema está configurado localmente"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "This theme is set locally for your session"
 msgstr "Este tema está configurado localmente para tu sesión"
 
@@ -24411,8 +24362,6 @@ msgstr "Escribe para buscar entre todos los valores."
 msgid "UI Configuration"
 msgstr "Configuración de la IU"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "UI theme administration is not enabled."
 msgstr "La administración de temas de la interfaz de usuario no está habilitada."
 
@@ -24746,9 +24695,7 @@ msgstr "Formato de entrada desconocido"
 msgid "Unknown time range limits key(s): %(keys)s"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Unknown tokens will be highlighted as warnings."
 msgstr "Los tokens desconocidos se resaltarán como advertencias."
 
