@@ -60,5 +60,5 @@ def diff(
         df_diff = df_diff.infer_objects()
         for column in unsigned_columns:
             if df_diff[column].dtype == object:
-                df_diff[column] = to_numeric(df_diff[column])
+                df_diff[column] = to_numeric(df_diff[column]).astype("float64")
     return _append_columns(df, df_diff, columns)
