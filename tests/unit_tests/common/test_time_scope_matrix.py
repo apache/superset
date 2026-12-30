@@ -38,6 +38,7 @@ import pandas as pd
 import pytest
 
 from superset.common.chart_data import ChartDataResultType
+from superset.common.db_query_status import QueryStatus
 from superset.common.query_context import QueryContext
 from superset.common.query_context_factory import QueryContextFactory
 from superset.common.query_object import QueryObject
@@ -1244,6 +1245,8 @@ def test_comparison_without_a_time_range_queries_what_master_does(  # noqa: PLR0
             df=pd.DataFrame({label: pd.to_datetime(["2003-01-01"]), "count": [1]}),
             query="SELECT 1",
             sql_shifted_temporal_labels=None,
+            status=QueryStatus.SUCCESS,
+            error_message=None,
         )
 
     with (
