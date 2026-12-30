@@ -38,6 +38,7 @@ from superset.commands.database.test_connection import TestConnectionDatabaseCom
 from superset.commands.database.validate import ValidateDatabaseParametersCommand
 from superset.commands.exceptions import CommandInvalidError
 from superset.commands.importers.exceptions import IncorrectVersionError
+from superset.commands.importers.v1.errors import ImportAssetError
 from superset.connectors.sqla.models import SqlaTable
 from superset.databases.schemas import DatabaseTestConnectionSchema  # noqa: F401
 from superset.databases.ssh_tunnel.models import SSHTunnel
@@ -931,10 +932,16 @@ class TestImportDatabasesCommand(SupersetTestCase):
             }
         }
 
+    @patch("superset.security.manager.g")
     @patch("superset.commands.database.importers.v1.import_dataset")
     @patch("superset.commands.database.importers.v1.utils.add_permissions")
-    def test_import_v1_rollback(self, mock_add_permissions, mock_import_dataset):
+    def test_import_v1_rollback(
+        self, mock_add_permissions, mock_import_dataset, mock_g
+    ):
         """Test than on an exception everything is rolled back"""
+        # The database import checks permissions, so it needs a user to reach
+        # the dataset import below.
+        mock_g.user = security_manager.find_user("admin")
         num_databases = db.session.query(Database).count()
 
         # raise an exception when importing the dataset, after the database has
@@ -947,9 +954,18 @@ class TestImportDatabasesCommand(SupersetTestCase):
             "metadata.yaml": yaml.safe_dump(database_metadata_config),
         }
         command = ImportDatabasesCommand(contents)
-        with pytest.raises(Exception) as excinfo:  # noqa: PT011
+        with pytest.raises(ImportAssetError) as excinfo:
             command.run()
-        assert str(excinfo.value) == "Import database failed for an unknown reason"
+        # The unexpected failure names the dataset file and gives a log reference.
+        assert excinfo.value.status == 500
+        message = str(excinfo.value)
+        assert message.startswith(
+            "Could not import datasets/imported_dataset.yaml "
+            '(database "imported_database"). An unexpected error occurred.'
+        )
+        assert "A wild exception appears!" not in message
+        assert "Reference: " in message
+        mock_import_dataset.assert_called_once()
 
         # verify that the database was not added
         new_num_databases = db.session.query(Database).count()

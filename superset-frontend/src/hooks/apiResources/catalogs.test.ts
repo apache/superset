@@ -126,7 +126,7 @@ test('fires onSuccess when the subscribed query refetches after invalidateTags',
     expect(fetchMock.callHistory.calls(catalogApiRoute).length).toBe(2),
   );
   await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(2));
-  // isRefetched must be false so the selectors don't emit a "List refreshed"
+  // isRefetched must be false so the selectors don't emit a "List updated"
   // toast for an automatic refetch the user did not request.
   expect(onSuccess).toHaveBeenLastCalledWith(expectedResult, false);
 });

@@ -15,9 +15,17 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from flask import g, has_request_context
+from flask_appbuilder.security.sqla.models import Role
+from sqlalchemy import event
+from sqlalchemy.orm.session import Session
 
 from superset.commands.utils import (
     compute_subject_list,
@@ -25,6 +33,7 @@ from superset.commands.utils import (
     populate_subject_list,
     populate_subjects,
 )
+from superset.security.guest_token import GuestUser
 from superset.subjects.exceptions import (
     SubjectsNotFoundValidationError,
     ViewersDisabledValidationError,
@@ -34,12 +43,15 @@ from superset.subjects.types import SubjectType
 from superset.subjects.utils import (
     get_current_user_subject_ids,
     get_default_viewers_for_groups,
+    get_guest_subject_ids,
     get_or_create_group_subject,
     get_or_create_role_subject,
     get_user_group_subjects,
     get_user_subject_ids,
     get_user_subject_ids_subquery,
 )
+from superset.utils.core import override_user
+from tests.unit_tests.conftest import with_feature_flags
 
 
 def _make_subject(
@@ -696,6 +708,181 @@ def test_get_user_subject_ids_serves_a_stale_set_within_the_request(app) -> None
             "superset.subjects.utils._query_user_subject_ids", return_value=[7, 99]
         ):
             assert get_user_subject_ids(1) == [7]
+
+
+@pytest.fixture
+def guest_roles(session: Session) -> tuple[list[Role], list[int]]:
+    """Two persisted roles and the ids of their subjects."""
+    Subject.metadata.create_all(session.get_bind())
+    roles = [Role(name="guest_a"), Role(name="guest_b")]
+    session.add_all(roles)
+    session.flush()
+    subject_ids = []
+    for role in roles:
+        subject = session.query(Subject).filter_by(role_id=role.id).one_or_none()
+        if subject is None:
+            subject = Subject(label=role.name, type=SubjectType.ROLE, role_id=role.id)
+            session.add(subject)
+            session.flush()
+        subject_ids.append(subject.id)
+    return roles, subject_ids
+
+
+@contextmanager
+def _count_subject_queries(session: Session) -> Iterator[list[str]]:
+    """Collect the SELECTs that read the ``subjects`` table."""
+    statements: list[str] = []
+
+    def record(
+        conn: Any, cursor: Any, statement: str, params: Any, ctx: Any, many: bool
+    ) -> None:
+        if "FROM subjects" in statement:
+            statements.append(statement)
+
+    engine = session.get_bind()
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
+def _guest(roles: list[Role]) -> GuestUser:
+    return GuestUser(
+        token={
+            "user": {"username": "guest"},
+            "resources": [],
+            "rls_rules": [],
+            "iat": 0,
+            "exp": 0,
+        },
+        roles=roles,
+    )
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_guest_viewer_checks_query_subjects_once_per_request(
+    app: Any, session: Session, guest_roles: tuple[list[Role], list[int]]
+) -> None:
+    """Checking many charts for a guest reads the role's subjects once."""
+    from superset import security_manager
+
+    roles, subject_ids = guest_roles
+    charts = [
+        SimpleNamespace(
+            editors=[], viewers=[SimpleNamespace(id=subject_ids[index % 2])]
+        )
+        for index in range(20)
+    ]
+    with app.test_request_context("/"):
+        g.user = _guest(roles[:1])
+        with _count_subject_queries(session) as statements:
+            allowed = [security_manager.is_viewer(chart) for chart in charts]
+
+    assert allowed == [True, False] * 10
+    assert len(statements) == 1
+
+
+@with_feature_flags(EMBEDDED_SUPERSET=True)
+def test_guests_with_different_roles_do_not_share_subjects(
+    app: Any, guest_roles: tuple[list[Role], list[int]]
+) -> None:
+    """Swapping the principal mid-request must not reuse the other's subjects."""
+    from superset import security_manager
+
+    roles, (subject_a, subject_b) = guest_roles
+    chart = SimpleNamespace(editors=[], viewers=[SimpleNamespace(id=subject_a)])
+    with app.test_request_context("/"):
+        g.user = guest_a = _guest(roles[:1])
+        assert security_manager.is_viewer(chart)
+
+        # Same username, different role.
+        with override_user(_guest(roles[1:])):
+            assert not security_manager.is_viewer(chart)
+            assert security_manager._current_subject_ids() == {subject_b}
+        with override_user(_guest([])):
+            assert not security_manager.is_viewer(chart)
+        with override_user(_guest(roles)):
+            assert security_manager._current_subject_ids() == {subject_a, subject_b}
+        with override_user(None):
+            assert security_manager._current_subject_ids() == set()
+        assert security_manager.is_viewer(chart)
+
+        # The roles of the same guest object change.
+        guest_a.roles = roles[1:]
+        assert not security_manager.is_viewer(chart)
+
+
+def test_guest_and_user_caches_are_separate(app: Any) -> None:
+    """A user id equal to a guest's role id must not cross over."""
+    with (
+        patch("superset.subjects.utils._query_user_subject_ids", return_value=[7]),
+        patch(
+            "superset.subjects.utils.subjects_from_roles",
+            return_value=[_make_subject(8, SubjectType.ROLE)],
+        ),
+        app.test_request_context("/"),
+    ):
+        assert get_user_subject_ids(1) == [7]
+        assert get_guest_subject_ids([1]) == [8]
+        assert get_user_subject_ids(1) == [7]
+
+
+def test_get_guest_subject_ids_unsaved_role_is_not_reused_once_saved(
+    app: Any, session: Session, guest_roles: tuple[list[Role], list[int]]
+) -> None:
+    """A result for a role without an id does not stick once it gets one."""
+    roles, subject_ids = guest_roles
+    role = Role(name="unsaved")
+    with app.test_request_context("/"):
+        assert get_guest_subject_ids([role]) == []
+        role.id = roles[0].id
+        assert get_guest_subject_ids([role]) == subject_ids[:1]
+
+
+def test_get_guest_subject_ids_missing_role_still_raises(app: Any) -> None:
+    """An unresolved guest role keeps failing instead of caching an answer."""
+    with app.test_request_context("/"):
+        for _ in range(2):
+            with pytest.raises(AttributeError):
+                get_guest_subject_ids([None])
+
+
+def test_get_guest_subject_ids_cache_does_not_leak_across_requests(
+    app: Any, session: Session, guest_roles: tuple[list[Role], list[int]]
+) -> None:
+    """A revoked subject is gone in the next request of the same app context."""
+    roles, subject_ids = guest_roles
+    with app.app_context():
+        with app.test_request_context("/"):
+            assert get_guest_subject_ids(roles[:1]) == subject_ids[:1]
+            session.query(Subject).filter_by(id=subject_ids[0]).delete()
+            # The staleness window ends with the request.
+            assert get_guest_subject_ids(roles[:1]) == subject_ids[:1]
+        with app.test_request_context("/"):
+            assert get_guest_subject_ids(roles[:1]) == []
+
+
+def test_get_guest_subject_ids_not_cached_outside_a_request(
+    app_context: None, session: Session, guest_roles: tuple[list[Role], list[int]]
+) -> None:
+    """Background tasks and CLI commands keep the uncached behaviour."""
+    roles, subject_ids = guest_roles
+    assert not has_request_context()
+    with _count_subject_queries(session) as statements:
+        assert get_guest_subject_ids(roles[:1]) == subject_ids[:1]
+        assert get_guest_subject_ids(roles[:1]) == subject_ids[:1]
+    assert len(statements) == 2
+
+
+def test_get_guest_subject_ids_returns_a_copy(
+    app: Any, guest_roles: tuple[list[Role], list[int]]
+) -> None:
+    """Mutating a result must not add subjects to the cached one."""
+    roles, subject_ids = guest_roles
+    with app.test_request_context("/"):
+        get_guest_subject_ids(roles[:1]).append(subject_ids[1])
+        assert get_guest_subject_ids(roles[:1]) == subject_ids[:1]
 
 
 # --------------------------------------------------------------------------

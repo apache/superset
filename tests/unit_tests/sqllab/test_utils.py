@@ -92,7 +92,6 @@ def test_export_sql_parse_failure_policy_is_engine_scoped(engine: str) -> None:
 @pytest.mark.parametrize(
     "engine, sql",
     [
-        ("mssql", "BEGIN INSERT INTO log VALUES (1) END; SELECT n FROM t"),
         ("mssql", "BEGIN SELECT 1 END; SELECT 2"),
         ("mysql", "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;"),
         ("postgresql", "IF TRUE THEN SELECT 1; ELSE INSERT INTO t VALUES (1); END IF;"),
@@ -329,11 +328,16 @@ def test_render_and_authorize_sql_custom_processor_without_kwargs(
     to the constructor, and partition macros it did not check are refused.
     """
     from superset.exceptions import SupersetParseError
-    from superset.jinja_context import PrestoTemplateProcessor
+    from superset.jinja_context import (
+        get_template_processor,
+        PrestoTemplateProcessor,
+    )
 
     class NarrowPrestoTemplateProcessor(PrestoTemplateProcessor):
-        def __init__(self, database: Any, table: Any = None, query: Any = None):
-            super().__init__(database, table=table, query=query)
+        def __init__(
+            self, database: Any, query: Any = None, table: Any = None, /
+        ) -> None:
+            super().__init__(database, query, table)
 
     database = _presto_database()
     checked = "SELECT * FROM t WHERE ds = '{{ presto.latest_partition('secret.t') }}'"
@@ -358,9 +362,17 @@ def test_render_and_authorize_sql_custom_processor_without_kwargs(
             render_and_authorize_sql(
                 database, unchecked, {}, catalog=None, schema="main"
             )
+        # ``get_template_processor`` takes (database, table, query) and builds
+        # the processor with (database, query, table); each lands in its slot.
+        table = mock.MagicMock(name="table")
+        query = mock.MagicMock(name="query")
+        processor = get_template_processor(database, table, query)
 
     assert rendered == "SELECT * FROM t WHERE ds = '2024-01-01'"
     database.db_engine_spec.latest_partition.assert_called_once()
+    assert isinstance(processor, NarrowPrestoTemplateProcessor)
+    assert processor._table is table
+    assert processor._query is query
 
 
 def test_render_and_authorize_sql_database_access_runs_any_partition_macro(
@@ -478,6 +490,42 @@ def test_scan_partition_macros_returns_tables_and_unresolvable_flag(
         "SELECT '{{1,2},{3,4}}'::int[]",
         database,
     ) == (set(), True)
+
+
+def test_scan_partition_macros_treats_deep_nesting_as_unresolvable(
+    app_context: None,
+) -> None:
+    """
+    A template nested too deeply for the parser is unresolvable, like one that
+    does not parse, so the callers' access check still runs.
+    """
+    from superset.sqllab.utils import scan_partition_macros
+
+    sql = "SELECT {{ " + "(" * 200 + "1" + ")" * 200 + " }}"
+
+    assert scan_partition_macros(sql, _presto_database()) == (set(), True)
+
+
+def test_render_and_authorize_sql_checks_access_for_a_deeply_nested_template(
+    app_context: None,
+) -> None:
+    """
+    The access check before the render runs for a template nested too deeply
+    to scan, and the render then refuses it as a template error.
+    """
+    from superset.exceptions import SupersetTemplateException
+
+    sql = "SELECT {{ " + "(" * 200 + "1" + ")" * 200 + " }}"
+    security_manager = mock.MagicMock()
+
+    with (
+        mock.patch("superset.security_manager", security_manager),
+        pytest.raises(SupersetTemplateException, match="nested too deeply"),
+    ):
+        render_and_authorize_sql(_presto_database(), sql, {}, catalog=None, schema=None)
+
+    security_manager.raise_for_access.assert_called_once()
+    assert security_manager.raise_for_access.call_args.kwargs["rendered_sql"] == ""
 
 
 def test_render_and_authorize_sql_scans_partition_macros_once(

@@ -38,19 +38,22 @@ class DeleteCanvasCommand(BaseCommand):
 
     def __init__(self, model_ids: list[int]) -> None:
         self._model_ids = model_ids
-        self._models: list[Canvas] = []
 
     @transaction(on_error=partial(on_error, reraise=CanvasDeleteFailedError))
     def run(self) -> None:
-        self.validate()
-        CanvasDAO.delete(self._models)
+        CanvasDAO.delete(self._validated_models())
 
     def validate(self) -> None:
-        self._models = CanvasDAO.find_by_ids(self._model_ids)
-        if len(self._models) != len(set(self._model_ids)):
+        self._validated_models()
+
+    def _validated_models(self) -> list[Canvas]:
+        """Load every selected canvas and refuse a blocked delete."""
+        models = CanvasDAO.find_by_ids(self._model_ids)
+        if len(models) != len(set(self._model_ids)):
             raise CanvasNotFoundError()
-        for canvas in self._models:
+        for canvas in models:
             try:
                 security_manager.raise_for_editorship(canvas)
             except SupersetSecurityException as ex:
                 raise CanvasForbiddenError() from ex
+        return models

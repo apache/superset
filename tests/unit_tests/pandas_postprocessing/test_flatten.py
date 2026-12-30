@@ -15,7 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 import pandas as pd
+import pytest
 
+from superset.dataframe import df_to_records
+from superset.exceptions import InvalidPostProcessingError
 from superset.utils import pandas_postprocessing as pp
 from superset.utils.pandas_postprocessing.utils import FLAT_COLUMN_SEPARATOR
 from tests.unit_tests.fixtures.dataframes import timeseries_df
@@ -197,3 +200,39 @@ def test_flat_should_reset_every_index_level():
             }
         )
     )
+
+
+def test_flat_should_raise_on_index_column_name_collision():
+    index = pd.Index(["a", "b", "c"], name="planned")
+    df = pd.DataFrame(index=index, data={"planned": [1, 2, 3], "metric": [4, 5, 6]})
+    with pytest.raises(InvalidPostProcessingError, match='"planned"'):
+        pp.flatten(df)
+
+
+@pytest.mark.parametrize(
+    ("labels", "drop_levels", "expected"),
+    [
+        ([("sales", 1), ("sales", "1")], (), ["sales, 1", "sales, 1__1"]),
+        (
+            [("sales", None, "x"), ("sales", "x", None)],
+            (),
+            ["sales, x", "sales, x__1"],
+        ),
+        ([("sales", "a"), ("sales", "b")], (1,), ["sales", "sales__1"]),
+        (
+            [("sales", 1), ("sales", "1"), ("sales", "1__1")],
+            (),
+            ["sales, 1", "sales, 1__2", "sales, 1__1"],
+        ),
+    ],
+)
+def test_flat_preserves_values_with_duplicate_flattened_labels(
+    labels: list[tuple[object, ...]],
+    drop_levels: tuple[int, ...],
+    expected: list[str],
+) -> None:
+    values = list(range(10, 10 + len(labels)))
+    df = pd.DataFrame([values], columns=pd.MultiIndex.from_tuples(labels))
+    result = pp.flatten(df, drop_levels=drop_levels)
+    assert result.columns.tolist() == expected
+    assert df_to_records(result) == [dict(zip(expected, values, strict=True))]

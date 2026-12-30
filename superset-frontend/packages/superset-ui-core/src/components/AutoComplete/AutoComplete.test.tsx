@@ -43,36 +43,32 @@ const AutoCompleteTest = () => {
   );
 };
 
-describe('AutoComplete Component', () => {
-  test('renders input field', () => {
-    render(<AutoCompleteTest />);
-    expect(
-      screen.getByPlaceholderText('Type to search...'),
-    ).toBeInTheDocument();
+test('AutoComplete Component renders input field', () => {
+  render(<AutoCompleteTest />);
+  expect(screen.getByPlaceholderText('Type to search...')).toBeInTheDocument();
+});
+
+test('AutoComplete Component shows options when user types', async () => {
+  render(<AutoCompleteTest />);
+  const input = screen.getByPlaceholderText('Type to search...');
+  await userEvent.type(input, 'test');
+
+  await waitFor(() => {
+    expect(screen.getByText('test result 0')).toBeInTheDocument();
+    expect(screen.getByText('test result 1')).toBeInTheDocument();
+    expect(screen.getByText('test result 2')).toBeInTheDocument();
+  });
+});
+
+test('AutoComplete Component selecting an option updates input value', async () => {
+  render(<AutoCompleteTest />);
+  const input = screen.getByPlaceholderText('Type to search...');
+  await userEvent.type(input, 'test');
+
+  await waitFor(() => {
+    expect(screen.getByText('test result 0')).toBeInTheDocument();
   });
 
-  test('shows options when user types', async () => {
-    render(<AutoCompleteTest />);
-    const input = screen.getByPlaceholderText('Type to search...');
-    await userEvent.type(input, 'test');
-
-    await waitFor(() => {
-      expect(screen.getByText('test result 0')).toBeInTheDocument();
-      expect(screen.getByText('test result 1')).toBeInTheDocument();
-      expect(screen.getByText('test result 2')).toBeInTheDocument();
-    });
-  });
-
-  test('selecting an option updates input value', async () => {
-    render(<AutoCompleteTest />);
-    const input = screen.getByPlaceholderText('Type to search...');
-    await userEvent.type(input, 'test');
-
-    await waitFor(() => {
-      expect(screen.getByText('test result 0')).toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByText('test result 0'));
-    expect(input).toHaveValue('test0');
-  });
+  await userEvent.click(screen.getByText('test result 0'));
+  expect(input).toHaveValue('test0');
 });

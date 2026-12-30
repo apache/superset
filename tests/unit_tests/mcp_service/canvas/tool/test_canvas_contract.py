@@ -307,8 +307,8 @@ DRAFT_RECOVERY_GUIDANCE = {
     "commit_canvas_draft": (
         "Publish a canvas draft and delete it",
         "only when the person asks to publish",
-        "On ``CanvasRevisionConflict`` or ``WidgetRevisionConflict``, "
-        "start a fresh draft",
+        "On ``CanvasRevisionConflict`` or ``WidgetRevisionConflict``",
+        "call ``create_canvas_draft`` to rebase the draft",
         "``DraftRevisionConflict``, reload the draft",
     ),
 }
@@ -820,6 +820,67 @@ async def test_real_draft_lifecycle_keeps_published_state_until_commit(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("structured", [False, True])
 @pytest.mark.parametrize("proxy", [False, True])
+async def test_a_discarded_draft_sends_the_next_edit_to_a_new_draft(
+    structured: bool,
+    proxy: bool,
+    draft_state: Session,
+) -> None:
+    """A discarded token refuses with its recovery named, and that recovery works.
+
+    An agent keeps the token it was handed for the rest of the conversation, so
+    the edit asked of it after a discard still carries the discarded token. The
+    refusal is the only place that can tell it to start a new draft; without
+    that, the conversation stalls on a token that can never work again.
+    """
+    server = await _server(structured=structured, proxy=proxy)
+    async with Client(server) as client:
+
+        async def invoke(name: str, **arguments: Any) -> dict[str, Any]:
+            return _data(
+                await _call(client, name, arguments, proxy=proxy), structured=structured
+            )
+
+        canvas_id = (await invoke("create_canvas", title="Discarded then asked"))["id"]
+        draft = await invoke("create_canvas_draft", canvas_id=canvas_id)
+        discarded = draft["token"]
+        await invoke(
+            "apply_canvas_draft_ops",
+            token=discarded,
+            revision=0,
+            ops=[{"op": "add", "id": "sales", "widgetType": "chart"}],
+        )
+        await invoke("delete_canvas_draft", token=discarded)
+
+        refused = await invoke(
+            "apply_canvas_draft_ops",
+            token=discarded,
+            revision=1,
+            ops=[{"op": "add", "id": "later", "widgetType": "markdown"}],
+        )
+        assert refused["error_type"] == "DraftUnavailable"
+        # The cause stays, and the way out is named with it.
+        assert "discarded" in refused["error"]
+        assert "create_canvas_draft" in refused["error"]
+
+        # The named recovery has to work on the same canvas, or naming it lies.
+        resumed = await invoke("create_canvas_draft", canvas_id=canvas_id)
+        assert resumed["token"] != discarded
+        applied = await invoke(
+            "apply_canvas_draft_ops",
+            token=resumed["token"],
+            revision=resumed["draft_revision"],
+            ops=[{"op": "add", "id": "later", "widgetType": "markdown"}],
+        )
+        assert "error" not in applied
+        assert applied["draft_revision"] == resumed["draft_revision"] + 1
+        # The discard stays a discard: the thrown-away widget is not back.
+        fresh = await invoke("get_canvas_draft", token=resumed["token"])
+        assert "sales" not in fresh["definition"]["nodes"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("structured", [False, True])
+@pytest.mark.parametrize("proxy", [False, True])
 async def test_initial_operations_wait_in_a_draft(
     structured: bool,
     proxy: bool,
@@ -871,7 +932,9 @@ async def test_empty_draft_close_reports_the_revision_published_since_the_fork(
         empty = await invoke("create_canvas_draft", canvas_id=created["id"])
         assert (empty["base_revision"], empty["draft_revision"]) == (1, 0)
         for note in range(3):
-            other = await invoke("create_canvas_draft", canvas_id=created["id"])
+            # Drafts beside the open one, as another editor's would be.
+            with patch("superset.commands.canvas.draft._open_draft", return_value=None):
+                other = await invoke("create_canvas_draft", canvas_id=created["id"])
             await invoke(
                 "apply_canvas_draft_ops",
                 token=other["token"],
@@ -1131,7 +1194,8 @@ async def test_absolute_links_cover_the_canvas_and_draft_lifecycle(
             draft_token=draft["token"],
             placement_id="note",
         )
-        assert elsewhere["error_type"] == "DraftUnavailable"
+        assert elsewhere["error_type"] == "ValidationError"
+        assert f"canvas_id {canvas_id}" in elsewhere["error"]
         committed = await invoke(
             "commit_canvas_draft", token=draft["token"], revision=1
         )

@@ -44,12 +44,12 @@ from superset.commands.dashboard.importers.v1.utils import (
     import_dashboard,
     update_id_refs,
 )
-from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.exceptions import CommandInvalidError
 from superset.commands.importers.v1 import import_validation_error, ImportModelsCommand
 from superset.commands.importers.v1.data_loads import deferred_data_loads
 from superset.commands.importers.v1.errors import (
+    import_databases,
     import_error_context,
     ImportBundleError,
 )
@@ -122,7 +122,7 @@ class ImportDashboardsCommand(ImportModelsCommand):
         return self.overwrite and self.overwrite_all
 
     def _prevent_overwrite_existing_model(  # pylint: disable=invalid-name
-        self, exceptions: list[ValidationError]
+        self, exceptions: list[ValidationError], configs: dict[str, Any]
     ) -> None:
         """Dashboards are also identified by ``slug`` on import.
 
@@ -143,10 +143,10 @@ class ImportDashboardsCommand(ImportModelsCommand):
         Flagging it here would only send the user through an OVERWRITE prompt
         that dead-ends on that restore error.
         """
-        super()._prevent_overwrite_existing_model(exceptions)
+        super()._prevent_overwrite_existing_model(exceptions, configs)
         if self.overwrite:
             return
-        for file_name, config in self._configs.items():
+        for file_name, config in configs.items():
             slug = config.get("slug")
             # ``slug is None`` rather than ``not slug``: ``import_dashboard()``
             # resolves a slug collision with ``is not None``, so an empty-string
@@ -180,11 +180,12 @@ class ImportDashboardsCommand(ImportModelsCommand):
     # open to suggestions
     @transaction()
     def run(self) -> None:
-        self.validate()
+        configs, warnings = self._configs_from_validate()
+        self.warnings = warnings
 
         with import_error_context("dashboard bundle"), deferred_data_loads():
             self._import(
-                self._configs,
+                configs,
                 self.overwrite,
                 self.contents,
                 overwrite_all=self.overwrite_all,
@@ -294,21 +295,13 @@ class ImportDashboardsCommand(ImportModelsCommand):
                     theme_ids[str(theme.uuid)] = theme.id
 
         # import related databases
-        database_ids: dict[str, int] = {}
-        database_configs: dict[str, dict[str, Any]] = {}
-        for file_name, config in configs.items():
-            if file_name.startswith("databases/") and config["uuid"] in database_uuids:
-                # Keep engine metadata after import_database consumes the config.
-                database_config = config.copy()
-                # Dashboard bundles carry only some Secure Extra blocks.
-                with import_error_context(
-                    file_name, database_config, use_existing=not overwrite_assets
-                ):
-                    database = import_database(
-                        config, overwrite=overwrite_assets, partial_secure_extra=True
-                    )
-                database_ids[str(database.uuid)] = database.id
-                database_configs[str(database.uuid)] = database_config
+        # Dashboard bundles carry only some Secure Extra blocks.
+        database_ids, database_configs = import_databases(
+            configs,
+            database_uuids,
+            overwrite=overwrite_assets,
+            partial_secure_extra=True,
+        )
 
         # import datasets with the correct parent ref
         dataset_info: dict[str, dict[str, Any]] = {}

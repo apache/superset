@@ -25,13 +25,19 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastmcp import Client, FastMCP
 
-from superset.mcp_service.app import get_default_instructions, init_fastmcp_server, mcp
+from superset.mcp_service.app import (
+    get_default_instructions,
+    get_disabled_tool_reasons,
+    init_fastmcp_server,
+    mcp,
+)
 from superset.mcp_service.utils.response_size_utils import COMMITTED_WRITE_SPECS
 from superset.mcp_service.utils.schema_utils import OmittedMeansUnchanged
 from superset.utils import json
 
-# Patch target for the feature_flag_manager imported inside _apply_config_guards
+# Patch target for the feature_flag_manager imported inside get_disabled_tool_reasons
 _FFM_PATH = "superset.extensions.feature_flag_manager"
 
 
@@ -42,14 +48,17 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "add_chart_to_existing_dashboard": "dashboard_url",
     "apply_canvas_draft_ops": "revision",
     "commit_canvas_draft": "canvas_revision",
+    "convert_dashboard_to_canvas": "report",
     "create_canvas_draft": "token",
     "delete_canvas_draft": "error",
     "get_canvas_draft": "definition",
     "create_canvas": "revision",
     "get_canvas": "definition",
+    "list_canvas_versions": "versions",
     "list_canvases": "canvases",
     "preview_widget": "sample_rows",
     "get_canvas_data": "widgets",
+    "restore_canvas_version": "restored_to",
     "update_canvas": "revision",
     "get_widget_control_schema": "control_schema",
     "list_widget_types": "widget_types",
@@ -162,6 +171,7 @@ MUTATING_TOOLS = {
     "apply_canvas_draft_ops",
     "apply_dashboard_filters",
     "commit_canvas_draft",
+    "convert_dashboard_to_canvas",
     "create_canvas",
     "create_canvas_draft",
     "create_dataset",
@@ -189,6 +199,7 @@ MUTATING_TOOLS = {
     "manage_native_filters",
     "remove_chart_from_dashboard",
     "restore_chart",
+    "restore_canvas_version",
     "restore_chart_version",
     "restore_dashboard",
     "restore_dashboard_version",
@@ -230,6 +241,7 @@ DESTRUCTIVE_TOOLS = {
     "manage_dashboard_roles",
     "manage_native_filters",
     "remove_chart_from_dashboard",
+    "restore_canvas_version",
     "restore_chart_version",
     "restore_dashboard_version",
     "update_chart",
@@ -791,6 +803,7 @@ def test_canvas_tools_removed_when_canvas_disabled(gtf_ffm: MagicMock) -> None:
         "get_canvas",
         "create_canvas",
         "update_canvas",
+        "convert_dashboard_to_canvas",
         "create_canvas_draft",
         "get_canvas_draft",
         "apply_canvas_draft_ops",
@@ -823,8 +836,46 @@ def test_commit_canvas_draft_removed_when_agents_may_not_publish(
         init_fastmcp_server()
 
     removed = {call.args[0] for call in mock_remove.call_args_list}
-    assert "commit_canvas_draft" in removed
+    # Every tool that publishes a canvas goes; the draft tools stay.
+    assert {"commit_canvas_draft", "convert_dashboard_to_canvas"} <= removed
     assert "apply_canvas_draft_ops" not in removed
+    assert "create_canvas" not in removed
+
+
+@pytest.mark.asyncio
+async def test_disabled_tools_match_discovery_without_mutating_registry() -> None:
+    """A configured name can also be disabled by the publication flag."""
+    configured = {"commit_canvas_draft", "list_charts"}
+    flask_app = MagicMock(
+        config={"MCP_DISABLED_TOOLS": configured, "MCP_CANVAS_AGENT_PUBLISH": False}
+    )
+    server = FastMCP("isolated")
+    tools = await mcp.list_tools(run_middleware=False)
+    for tool in tools:
+        server.add_tool(tool)
+    original = {tool.name for tool in tools}
+    disabled = configured | {"convert_dashboard_to_canvas", "restore_canvas_version"}
+    assert disabled <= original
+    with (
+        patch("superset.mcp_service.flask_singleton.app", flask_app),
+        patch("superset.mcp_service.app.mcp", server),
+        patch.object(
+            server.local_provider,
+            "remove_tool",
+            wraps=server.local_provider.remove_tool,
+        ) as remove,
+    ):
+        assert set(get_disabled_tool_reasons(flask_app)) == disabled
+        remove.assert_not_called()
+        init_fastmcp_server()
+        assert remove.call_count == len(disabled)
+        async with Client(server) as client:
+            names = {tool.name for tool in (await client.list_tools_mcp()).tools}
+        assert names == original - disabled
+        assert "apply_canvas_draft_ops" in names
+        assert await server.get_tool("convert_dashboard_to_canvas") is None
+        assert server.instructions
+        assert not any(name in server.instructions for name in disabled)
 
 
 def test_config_guard_tools_excluded_from_instructions(
@@ -979,8 +1030,10 @@ async def test_deleted_state_documentation_matches_list_schemas() -> None:
 
 
 VERSION_HISTORY_TOOLS: set[str] = {
+    "list_canvas_versions",
     "list_chart_versions",
     "list_dashboard_versions",
+    "restore_canvas_version",
     "restore_chart_version",
     "restore_dashboard_version",
 }

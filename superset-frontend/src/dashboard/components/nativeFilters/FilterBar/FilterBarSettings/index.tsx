@@ -70,10 +70,14 @@ const renderSettingsPopup = (menu: ReactNode) => (
   </div>
 );
 
-const FilterBarSettings = () => {
+const FilterBarSettings = ({
+  onRestoreDefaults,
+}: {
+  onRestoreDefaults?: () => void;
+}) => {
   const theme = useTheme();
   const dispatch = useDispatch<AppDispatch>();
-  const isCrossFiltersEnabled = useSelector<RootState, boolean>(
+  const crossFiltersEnabled = useSelector<RootState, boolean>(
     ({ dashboardInfo }) => dashboardInfo.crossFiltersEnabled,
   );
   const filterBarOrientation = useSelector<RootState, FilterBarOrientation>(
@@ -81,10 +85,6 @@ const FilterBarSettings = () => {
   );
   const [selectedFilterBarOrientation, setSelectedFilterBarOrientation] =
     useState(filterBarOrientation);
-
-  const [crossFiltersEnabled, setCrossFiltersEnabled] = useState<boolean>(
-    isCrossFiltersEnabled,
-  );
   const canEdit = useSelector<RootState, boolean>(
     ({ dashboardInfo }) => dashboardInfo.dash_edit_perm,
   );
@@ -107,13 +107,16 @@ const FilterBarSettings = () => {
       if (!isEnabled) {
         dispatch(clearDataMaskState());
       }
-      await dispatch(saveCrossFiltersSetting(isEnabled));
+      try {
+        await dispatch(saveCrossFiltersSetting(isEnabled));
+      } catch {
+        // saveCrossFiltersSetting reverts the store and shows a toast
+      }
     },
     [dispatch],
   );
 
   const toggleCrossFiltering = useCallback(() => {
-    setCrossFiltersEnabled(!crossFiltersEnabled);
     updateCrossFiltersSetting(!crossFiltersEnabled);
   }, [crossFiltersEnabled, updateCrossFiltersSetting]);
 
@@ -165,11 +168,7 @@ const FilterBarSettings = () => {
   const crossFiltersMenuItem = useMemo(
     () => (
       <StyledMenuLabel>
-        <Checkbox
-          name="enable-cross-filters"
-          checked={crossFiltersEnabled}
-          onChange={e => setCrossFiltersEnabled(e.target.checked)}
-        >
+        <Checkbox name="enable-cross-filters" checked={crossFiltersEnabled}>
           {t('Enable cross-filtering')}
         </Checkbox>
       </StyledMenuLabel>
@@ -247,16 +246,24 @@ const FilterBarSettings = () => {
         ],
       });
     }
+    if (onRestoreDefaults) {
+      items.push({
+        key: 'restore-default-values',
+        label: t('Restore default values'),
+        onClick: onRestoreDefaults,
+      });
+    }
     return items;
   }, [
     selectedFilterBarOrientation,
+    onRestoreDefaults,
     canEdit,
     crossFiltersMenuItem,
     dashboardId,
     filterValues,
   ]);
 
-  if (!menuItems.length || !canEdit) {
+  if (!menuItems.length) {
     return null;
   }
 

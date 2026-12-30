@@ -1971,9 +1971,9 @@ def test_cross_dataset_parent_retains_native_numeric_coercion(
     mocker.patch.object(
         choices.DatasetDAO,
         "find_by_id",
-        side_effect=lambda dataset_id, **kwargs: parent_dataset
-        if dataset_id == 5
-        else child_dataset,
+        side_effect=lambda dataset_id, **kwargs: (
+            parent_dataset if dataset_id == 5 else child_dataset
+        ),
     )
     mocker.patch(
         "superset.daos.datasource.DatasourceDAO.get_datasource",
@@ -4383,8 +4383,9 @@ def restricted_parent_query(
     mocker.patch.object(
         security,
         "can_access",
-        side_effect=lambda permission, resource: permission == "datasource_access"
-        and (guest or resource == "child-dataset"),
+        side_effect=lambda permission, resource: (
+            permission == "datasource_access" and (guest or resource == "child-dataset")
+        ),
     )
     for method in ("can_access_schema", "_semantic_layer_grant_allows", "is_editor"):
         mocker.patch.object(security, method, return_value=False)

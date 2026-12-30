@@ -16,23 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { Menu } from '@superset-ui/core/components/Menu';
 import { DropdownButton } from '.';
 import type { DropdownButtonProps } from './types';
 
 export default {
   title: 'Components/DropdownButton',
 };
-
-const menu = (
-  <Menu
-    items={[
-      { label: '1st menu item', key: '1' },
-      { label: '2nd menu item', key: '2' },
-      { label: '3rd menu item', key: '3' },
-    ]}
-  />
-);
 
 const PLACEMENTS = [
   'bottom',
@@ -57,6 +46,13 @@ export const InteractiveDropdownButton = (args: DropdownButtonProps) => (
 
 InteractiveDropdownButton.args = {
   tooltip: 'Tooltip',
+  menu: {
+    items: [
+      { label: '1st menu item', key: '1' },
+      { label: '2nd menu item', key: '2' },
+      { label: '3rd menu item', key: '3' },
+    ],
+  },
 };
 
 InteractiveDropdownButton.argTypes = {
@@ -66,12 +62,10 @@ InteractiveDropdownButton.argTypes = {
     control: { type: 'object' },
   },
   placement: {
-    defaultValue: 'top',
     control: { type: 'select' },
     options: PLACEMENTS,
   },
-  overlay: {
-    defaultValue: menu,
+  menu: {
     table: {
       disable: true,
     },

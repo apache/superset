@@ -104,6 +104,9 @@ class DeleteFailedError(CommandException):
 class ForbiddenError(CommandException):
     status = 403
     message = "Action is forbidden"
+    # Set on a refusal whose message already ends with its own recovery step,
+    # so that import error reporting does not append a second one.
+    includes_recovery = False
 
 
 class ImportFailedError(CommandException):
@@ -115,6 +118,12 @@ class ImportRefusedError(ImportFailedError):
     """An import refused because of what the bundle contains, not a server fault."""
 
     status = 400
+
+
+class ImportDatasetConflictError(ImportFailedError):
+    """An import's target table collides with another (often soft-deleted) dataset."""
+
+    status = 409
 
 
 class DatasourceTypeInvalidError(ValidationError):

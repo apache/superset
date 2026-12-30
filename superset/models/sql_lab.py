@@ -20,10 +20,10 @@ import builtins
 import inspect
 import logging
 import re
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from datetime import datetime
 from functools import cache
-from typing import Any, Callable, cast, Optional, TYPE_CHECKING
+from typing import Any, cast, Optional, TYPE_CHECKING
 
 import sqlalchemy as sqla
 from flask import current_app as app
@@ -229,8 +229,8 @@ class Query(
 
     __table_args__ = (sqla.Index("ti_user_id_changed_on", user_id, changed_on),)
 
-    def get_template_processor(self, **kwargs: Any) -> BaseTemplateProcessor:
-        return get_template_processor(query=self, database=self.database, **kwargs)
+    def get_template_processor(self, /, **kwargs: Any) -> BaseTemplateProcessor:
+        return get_template_processor(self.database, None, self, **kwargs)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -498,6 +498,7 @@ class Query(
             include_global_guest_rls=True,
             resolve_catalog=resolve_catalog,
             resolve_schema=resolve_schema or self._get_rls_schema,
+            key_resolved_schema=True,
         )
 
     def get_time_grains(self) -> list[TimeGrainDict]:
@@ -583,16 +584,19 @@ class Query(
         if col_in_metadata := self.get_column(sql_expression):
             is_dttm = col_in_metadata.is_temporal
             pdf = col_in_metadata.python_date_format
-            # A TIME result column reports a STRING generic type, but engines
-            # such as PostgreSQL reject LIKE/ILIKE on it without a string cast.
-            # Carrying the TIME type on the expression lets the filter loop
-            # apply that cast; other types keep an untyped column.
+            # A TIME or INTERVAL result column reports a STRING generic type,
+            # but engines such as PostgreSQL and DuckDB reject LIKE/ILIKE on
+            # it without a string cast. Carrying that type on the expression
+            # lets the filter loop apply the cast; other types keep an
+            # untyped column.
             spec = (
                 self.db_engine_spec.get_column_spec(col_in_metadata.type)
                 if col_in_metadata.type
                 else None
             )
-            if spec and isinstance(spec.sqla_type, sqla.types.Time):
+            if spec and isinstance(
+                spec.sqla_type, (sqla.types.Time, sqla.types.Interval)
+            ):
                 sqla_type = spec.sqla_type
 
         expression = self._process_sql_expression(
@@ -684,6 +688,7 @@ class SavedQuery(
         "label",
         "description",
         "sql",
+        "template_parameters",
     ]
 
     def __repr__(self) -> str:
@@ -778,12 +783,12 @@ class SavedQuery(
     @property
     def pop_tab_link(self) -> Markup:
         return Markup(
-            f"""
-            <a href="/sqllab?savedQueryId={self.id}">
+            """
+            <a href="/sqllab?savedQueryId={}">
                 <i class="fa fa-link"></i>
             </a>
         """
-        )
+        ).format(self.id)
 
     @property
     def user_email(self) -> str:

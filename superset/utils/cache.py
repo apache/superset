@@ -19,10 +19,11 @@ from __future__ import annotations
 import inspect
 import logging
 import pickle
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, timedelta
 from functools import wraps
-from typing import Any, Callable
+from typing import Any
 
 from flask import current_app as app, request
 from flask_caching import Cache
@@ -238,11 +239,13 @@ def set_and_log_cache(
             )
             db.session.add(ck)
         return True
-    except Exception as ex:  # pylint: disable=broad-except
+    except Exception:  # pylint: disable=broad-except
         # cache.set call can fail if the backend is down or if
-        # the key is too large or whatever other reasons
-        logger.warning("Could not cache key %s", cache_key)
-        logger.exception(ex)
+        # the key is too large or whatever other reasons. This is a
+        # best-effort write: log with the traceback at warning level so it
+        # doesn't get reported to Sentry as an unhandled error (the Sentry
+        # logging integration only captures ERROR+ as events).
+        logger.warning("Could not cache key %s", cache_key, exc_info=True)
         return False
 
 

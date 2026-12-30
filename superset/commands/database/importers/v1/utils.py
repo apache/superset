@@ -25,7 +25,9 @@ from superset import db, is_feature_enabled, security_manager
 from superset.commands.database.exceptions import DatabaseInvalidError
 from superset.commands.database.utils import (
     add_permissions,
+    encrypted_extra_secrets_reused,
     import_connection_identity_changed,
+    oauth2_endpoint_rebind_unsafe,
     rename_database_in_permissions,
     ssh_tunnel_rebind_unsafe,
 )
@@ -56,6 +58,26 @@ from superset.utils import json
 
 logger = logging.getLogger(__name__)
 
+CONNECTION_CHANGE_REFUSED = (
+    "Import would change the connection of database '{database_name}' without "
+    "providing new credentials. Re-enter the database password to confirm the "
+    "change."
+)
+SECURE_EXTRA_REUSE_REFUSED = (
+    "Import would change the connection of database '{database_name}' while "
+    "keeping its stored Secure Extra. Include the Secure Extra in the file, or "
+    "update the connection first."
+)
+SSH_TUNNEL_CHANGE_REFUSED = (
+    "Import would change the SSH tunnel endpoint of database '{database_name}' "
+    "without providing new tunnel credentials. Re-enter them to confirm the "
+    "change."
+)
+OAUTH2_ENDPOINT_CHANGE_REFUSED = (
+    "Import would change the OAuth2 endpoints of database '{database_name}' "
+    "without providing a new client secret. Re-enter it to confirm the change."
+)
+
 
 def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> None:
     """
@@ -76,19 +98,37 @@ def _refuse_stored_secret_reuse(existing: Database, config: dict[str, Any]) -> N
             None,
             PASSWORD_MASK,
         ):
-            raise ImportFailedError(
-                f"Import would change the connection of database "
-                f"'{existing.database_name}' without providing new "
-                "credentials. Re-enter the database password for the new "
-                "connection to confirm the change."
+            raise ImportRefusedError(
+                CONNECTION_CHANGE_REFUSED.format(database_name=existing.database_name)
+            )
+        # Same rule as the update command: a file without Secure Extra leaves
+        # the stored one attached, so a connection change needs it supplied.
+        if (
+            not config.get("masked_encrypted_extra")
+            and "encrypted_extra" not in config
+            and encrypted_extra_secrets_reused(
+                existing.db_engine_spec.encrypted_extra_sensitive_field_paths(),
+                existing.encrypted_extra,
+                None,
+                submitted=False,
+            )
+        ):
+            raise ImportRefusedError(
+                SECURE_EXTRA_REUSE_REFUSED.format(database_name=existing.database_name)
             )
 
     if ssh_tunnel_rebind_unsafe(existing.ssh_tunnel, config.get("ssh_tunnel")):
-        raise ImportFailedError(
-            f"Import would change the SSH tunnel endpoint of database "
-            f"'{existing.database_name}' without providing new tunnel "
-            "credentials. Re-enter the SSH tunnel credentials to "
-            "confirm the change."
+        raise ImportRefusedError(
+            SSH_TUNNEL_CHANGE_REFUSED.format(database_name=existing.database_name)
+        )
+
+    # Same rule as the update command: an OAuth2 endpoint change needs a newly
+    # supplied client secret rather than the stored one.
+    if oauth2_endpoint_rebind_unsafe(
+        existing.encrypted_extra, config.get("masked_encrypted_extra")
+    ):
+        raise ImportRefusedError(
+            OAUTH2_ENDPOINT_CHANGE_REFUSED.format(database_name=existing.database_name)
         )
 
 
@@ -376,7 +416,7 @@ def import_database(  # noqa: C901
             payload,
             engine_spec.encrypted_extra_sensitive_field_paths(),
         ):
-            raise ImportFailedError(
+            raise ImportRefusedError(
                 "Must provide value for masked_encrypted_extra field: "
                 + ", ".join(still_masked)
             )

@@ -46,6 +46,7 @@ from superset.semantic_layers.models import SemanticLayer, SemanticView
 from superset.subjects.models import Subject
 from superset.subjects.types import SubjectType
 from superset.tags.models import ObjectType, Tag, TaggedObject, TagType
+from superset.tasks.utils import naive_utcnow
 from superset.utils import json
 from superset.utils.core import get_example_default_schema, override_user
 from superset.utils.database import get_example_database
@@ -412,7 +413,8 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             .one_or_none()
         )
         uri = f"api/v1/chart/{chart.id}"
-        rv = self.client.delete(uri)
+        with patch("superset.charts.api.logger") as mock_logger:
+            rv = self.client.delete(uri)
         response = json.loads(rv.data.decode("utf-8"))
         assert rv.status_code == 422
         expected_response = {
@@ -422,6 +424,11 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             )
         }
         assert response == expected_response
+        # This is an expected, user-caused validation failure, not an unhandled
+        # error, so it should be logged at INFO (not ERROR with a traceback)
+        # to avoid tripping error-alerting/APM capture.
+        mock_logger.error.assert_not_called()
+        mock_logger.info.assert_called_once()
 
     def test_delete_bulk_charts_not_found(self):
         """
@@ -2159,7 +2166,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         `changed_on` timestamps are monotonically non-increasing. The original
         report shows the humanized column visually out of order, suggesting
         the sort key didn't actually reflect the timestamp."""
-        from datetime import datetime, timedelta
+        from datetime import timedelta
 
         admin = self.get_user("admin")
         # Insert two charts with distinct changed_on timestamps. Use raw UPDATE
@@ -2178,7 +2185,7 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
         # accidentally sorts by the humanized text instead of the column,
         # this test fails. (Pairs like "now"/"2 days ago" don't discriminate
         # because 'n' > '2' lexically agrees with newest-first.)
-        now = datetime.utcnow()
+        now = naive_utcnow()
         chart_older.changed_on = now - timedelta(hours=5)
         chart_newer.changed_on = now - timedelta(hours=3)
         db.session.commit()
