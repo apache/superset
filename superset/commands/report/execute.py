@@ -123,6 +123,7 @@ from superset.semantic_layers.chart_types import (
     semantic_chart_refusal,
 )
 from superset.subjects.types import SubjectType
+from superset.subjects.utils import get_user_subject_ids
 from superset.tasks.exceptions import ExecutorNotFoundError
 from superset.tasks.utils import get_executor
 from superset.time_range_limits.enforcement import (
@@ -2068,11 +2069,11 @@ class BaseReportState:
         notification = create_notification(recipient, notification_content)
         if app.config["ALERT_REPORTS_NOTIFICATION_DRY_RUN"]:
             logger.info(
-                "Would send notification for alert %s, to %s. "
+                "Would send %s notification for alert %s. "
                 "ALERT_REPORTS_NOTIFICATION_DRY_RUN is enabled, "
                 "set it to False to send notifications.",
+                recipient.type,
                 self._report_schedule.name,
-                recipient.recipient_config_json,
             )
             return
 
@@ -2185,7 +2186,7 @@ class BaseReportState:
                 # collect errors but keep processing them
                 notification_errors.append(
                     SupersetError(
-                        message=ex.message,
+                        message=str(ex.message) or type(ex).__name__,
                         error_type=SupersetErrorType.REPORT_NOTIFICATION_ERROR,
                         level=(
                             ErrorLevel.ERROR if ex.status >= 500 else ErrorLevel.WARNING
@@ -2564,6 +2565,40 @@ class BaseReportState:
         notification_content = self._get_notification_content()
         self._send(notification_content, self._report_schedule.recipients)
 
+    def _get_editor_recipients(self) -> list[ReportRecipients]:
+        """
+        Email recipients for notices meant for the schedule's editors.
+
+        A group or role editor can have any number of members, so it doesn't fan out
+        to all of them: only the schedule's creator and last modifier are notified,
+        as long as they still belong to it. Deactivated users are always skipped.
+        """
+        editors = self._report_schedule.editors
+        users = {
+            s.user.id: s.user
+            for s in editors
+            if s.type == SubjectType.USER and s.user and s.user.is_active
+        }
+        shared_editor_ids = {s.id for s in editors if s.type != SubjectType.USER}
+        if shared_editor_ids:
+            for user in (
+                self._report_schedule.created_by,
+                self._report_schedule.changed_by,
+            ):
+                if (
+                    user
+                    and user.is_active
+                    and shared_editor_ids.intersection(get_user_subject_ids(user.id))
+                ):
+                    users.setdefault(user.id, user)
+        return [
+            ReportRecipients(
+                type=ReportRecipientType.EMAIL,
+                recipient_config_json=json.dumps({"target": user.email}),
+            )
+            for user in users.values()
+        ]
+
     def send_error(self, name: str, message: str) -> None:
         """
         Creates and sends a notification for an error, to all recipients
@@ -2587,16 +2622,12 @@ class BaseReportState:
             include_cta=self._report_schedule.include_cta is not False and bool(url),
         )
 
-        # filter recipients to recipients who are also editors
-        editor_recipients = [
-            ReportRecipients(
-                type=ReportRecipientType.EMAIL,
-                recipient_config_json=json.dumps({"target": s.user.email}),
+        editor_recipients = self._get_editor_recipients()
+        if not editor_recipients:
+            logger.warning(
+                "No active editor to notify about the failure of report schedule %s",
+                self._report_schedule.id,
             )
-            for s in self._report_schedule.editors
-            if s.type == SubjectType.USER and s.user
-        ]
-
         self._send(notification_content, editor_recipients)
 
     def is_in_grace_period(self) -> bool:
@@ -2701,16 +2732,7 @@ class BaseReportState:
         recipients: list[ReportRecipients] = []
 
         if self._report_schedule.retry_notify_owners:
-            recipients.extend(
-                [
-                    ReportRecipients(
-                        type=ReportRecipientType.EMAIL,
-                        recipient_config_json=json.dumps({"target": s.user.email}),
-                    )
-                    for s in self._report_schedule.editors
-                    if s.type == SubjectType.USER and s.user
-                ]
-            )
+            recipients.extend(self._get_editor_recipients())
 
         if self._report_schedule.retry_notify_recipients:
             try:

@@ -23,7 +23,7 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import copyTextToClipboard from 'src/utils/copy';
-import * as syntaxHighlighter from '@superset-ui/core/components/CodeSyntaxHighlighter';
+import * as syntaxHighlighter from '@apache-superset/core/components/CodeSyntaxHighlighter';
 import SemanticRequestView, {
   REQUEST_KIND_LANGUAGES,
 } from './SemanticRequestView';

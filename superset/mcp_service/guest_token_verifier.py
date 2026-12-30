@@ -187,6 +187,9 @@ class GuestTokenVerifier(TokenVerifier):
         return AccessToken(
             token=token,
             client_id="guest",
+            # Guest tokens carry no scopes, so FastMCP's transport refuses
+            # them (HTTP 403) whenever the enclosing verifier has required
+            # scopes (MCP_REQUIRED_SCOPES with MCP_AUTH_ENABLED).
             scopes=[],
             expires_at=expires_at,
             claims={GUEST_TOKEN_CLAIM: True, **parsed},

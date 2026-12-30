@@ -562,11 +562,15 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
     }
     disallow_uri_query_params = {
         "mysqldb": {"local_infile"},
+        "pymysql": {"local_infile"},
         "mysqlconnector": {"allow_local_infile"},
+        "mariadbconnector": {"local_infile"},
     }
     enforce_uri_query_params = {
         "mysqldb": {"local_infile": 0},
+        "pymysql": {"local_infile": 0},
         "mysqlconnector": {"allow_local_infile": 0},
+        "mariadbconnector": {"local_infile": 0},
     }
 
     # Sensitive fields that should be masked in encrypted_extra.
@@ -695,6 +699,12 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
         if datatype and isinstance(datatype, str) and datatype:
             return datatype
         return None
+
+    @classmethod
+    def get_column_description_limit_size(cls) -> int:
+        # With a `LIMIT 1` the server can still compute the whole result before
+        # returning a row: for a `GROUP BY`, and on MariaDB for a `UNION` too.
+        return 0
 
     @classmethod
     def epoch_to_dttm(cls) -> str:

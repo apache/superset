@@ -55,9 +55,13 @@ NUMPY_FUNCTIONS: dict[str, Callable[..., Any]] = {
 
 # Operators that pandas GroupBy.agg accepts as string names. Passing the string
 # avoids a FutureWarning raised when pandas receives a numpy callable it internally
-# maps to its own method (e.g. np.mean → SeriesGroupBy.mean).
+# maps to its own method (e.g. np.mean → SeriesGroupBy.mean). Only operators whose
+# pandas and numpy results agree belong here: "std" and "var" are excluded because
+# pandas defaults to ddof=1 (sample statistics, NaN for a single observation) while
+# np.std/np.var default to ddof=0, and "count" is excluded because pandas excludes
+# NaN where np.ma.count includes it.
 _PANDAS_STRING_AGGREGATORS: frozenset[str] = frozenset(
-    {"max", "mean", "median", "min", "prod", "std", "sum", "var"}
+    {"max", "mean", "median", "min", "prod", "sum"}
 )
 
 # Reverse lookup from the numpy callables above to their pandas string name, so a
@@ -69,10 +73,13 @@ _STRING_AGGREGATOR_BY_CALLABLE: dict[Callable[..., Any], str] = {
     if name in _PANDAS_STRING_AGGREGATORS
 }
 
-DENYLIST_ROLLING_FUNCTIONS = (
+# The rolling types `rolling` accepts. Every entry reduces each column
+# independently to one value per row, which is what the source-to-target
+# column mapping can express. The pairwise reductions pandas also offers
+# (`corr`, `cov`) return a frame indexed by (row, column) pairs instead, so
+# they cannot be appended column-wise and are not accepted.
+ALLOWLIST_ROLLING_FUNCTIONS = (
     "count",
-    "corr",
-    "cov",
     "kurt",
     "max",
     "mean",

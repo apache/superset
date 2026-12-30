@@ -182,6 +182,25 @@ const DASHBOARD_COLUMNS_TO_FETCH = [
 // Defined at module scope so the cells keep a stable component type across
 // renders; nested definitions would remount the cells on every render
 // (see #45312).
+function DashboardFavoriteCell({
+  row: {
+    original: { id },
+  },
+  user,
+  saveFavoriteStatus,
+  favoriteStatus,
+}: any) {
+  return (
+    user?.userId && (
+      <FaveStar
+        itemId={id}
+        saveFaveStar={saveFavoriteStatus}
+        isStarred={favoriteStatus[id]}
+      />
+    )
+  );
+}
+
 function DashboardNameCell({
   row: {
     original: {
@@ -628,19 +647,15 @@ function DashboardList(props: DashboardListProps) {
     );
   }
 
-  const renderFaveStarCell = useCallback(
-    ({
-      row: {
-        original: { id },
-      },
-    }: CellProps<Dashboard>) =>
-      user?.userId && (
-        <FaveStar
-          itemId={id}
-          saveFaveStar={saveFavoriteStatus}
-          isStarred={favoriteStatus[id]}
-        />
-      ),
+  const renderFavoriteCell = useCallback(
+    (cellProps: any) => (
+      <DashboardFavoriteCell
+        {...cellProps}
+        user={user}
+        saveFavoriteStatus={saveFavoriteStatus}
+        favoriteStatus={favoriteStatus}
+      />
+    ),
     [user, saveFavoriteStatus, favoriteStatus],
   );
 
@@ -677,7 +692,7 @@ function DashboardList(props: DashboardListProps) {
   const columns = useMemo<ListViewColumn<Dashboard>[]>(
     () => [
       {
-        Cell: renderFaveStarCell,
+        Cell: renderFavoriteCell,
         Header: '',
         id: 'id',
         disableSortBy: true,
@@ -754,7 +769,7 @@ function DashboardList(props: DashboardListProps) {
       canEdit,
       canDelete,
       canExport,
-      renderFaveStarCell,
+      renderFavoriteCell,
       renderActionsCell,
     ],
   );
