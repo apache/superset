@@ -344,12 +344,14 @@ def test_get_since_until_include_today_last(time_range: str) -> None:
     # Chart queries always pass the configured relative anchors (the "today"
     # defaults of DEFAULT_RELATIVE_START_TIME / DEFAULT_RELATIVE_END_TIME); the
     # marker must still win over them.
-    anchors = {"relative_start": "today", "relative_end": "today"}
-    assert get_since_until(time_range, **anchors) == (since, until)
-    assert get_since_until(f"{time_range} (include today)", **anchors) == (
-        since,
-        datetime(2023, 6, 16),
-    )
+    assert get_since_until(
+        time_range, relative_start="today", relative_end="today"
+    ) == (since, until)
+    assert get_since_until(
+        f"{time_range} (include today)",
+        relative_start="today",
+        relative_end="today",
+    ) == (since, datetime(2023, 6, 16))
 
 
 @freezegun.freeze_time("2023-06-15")
