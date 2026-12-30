@@ -16,6 +16,8 @@
 # under the License.
 """Tests for server-side sessions set up during app initialization."""
 
+from unittest.mock import patch
+
 import pytest
 from flask import Flask, session
 
@@ -70,3 +72,19 @@ def test_connection_is_released_after_reading_a_session(app: Flask) -> None:
         assert store.registry.has()
         app.preprocess_request()
         assert not store.registry.has()
+
+
+@pytest.mark.parametrize("app", [SQLALCHEMY_SESSIONS], indirect=True)
+def test_celery_workers_do_not_share_session_connections(app: Flask) -> None:
+    # Importing the module creates an app
+    with patch("superset.create_app", return_value=app):
+        from superset.tasks import celery_app
+
+    with app.app_context():
+        engine = app.config["SESSION_SQLALCHEMY"].engine
+        inherited_pool = engine.pool
+
+        with patch.object(celery_app, "flask_app", app):
+            celery_app.reset_db_connection_pool()
+
+        assert engine.pool is not inherited_pool
