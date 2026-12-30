@@ -106,9 +106,11 @@ export function DatabaseErrorMessage({
     </>
   );
 
+  const engineName = extra?.engine_name || t('DB engine');
+
   return (
     <ErrorAlert
-      errorType={t('%s Error', extra?.engine_name || t('DB engine'))}
+      errorType={t('%s Error', engineName)}
       message={alertMessage}
       messagePre
       description={alertDescription}

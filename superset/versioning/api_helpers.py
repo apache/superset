@@ -155,26 +155,49 @@ def current_entity_version_info(
         entity_id = int(entity_id)
     except (TypeError, ValueError):
         return EntityVersionInfo()
-    if entity_uuid is None:
-        entity_uuid = db.session.scalar(
-            sa.select(model_cls.uuid).where(model_cls.id == entity_id)
-        )
-    if entity_uuid is None:
-        return EntityVersionInfo()
-    version: int | None
-    transaction_id: int | None
-    version, transaction_id = VersionDAO.current_version_info(
-        model_cls, entity_id, entity_uuid
-    )
-    if lock_for_stale_check:
-        transaction_id = VersionDAO.current_live_transaction_id_locked(
+    try:
+        if entity_uuid is None:
+            entity_uuid = db.session.scalar(
+                sa.select(model_cls.uuid).where(model_cls.id == entity_id)
+            )
+        if entity_uuid is None:
+            return EntityVersionInfo()
+        version: int | None
+        transaction_id: int | None
+        version, transaction_id = VersionDAO.current_version_info(
             model_cls, entity_id, entity_uuid
         )
-    version_uuid = (
-        VersionDAO.derive_version_uuid(entity_uuid, transaction_id)
-        if transaction_id is not None
-        else None
-    )
+        if lock_for_stale_check:
+            transaction_id = VersionDAO.current_live_transaction_id_locked(
+                model_cls, entity_id, entity_uuid
+            )
+        version_uuid = (
+            VersionDAO.derive_version_uuid(entity_uuid, transaction_id)
+            if transaction_id is not None
+            else None
+        )
+    except sa.exc.SQLAlchemyError:
+        if lock_for_stale_check:
+            # The If-Match path needs the error (e.g. lock contention) to
+            # answer a retryable 409/412; degrading to empty info would
+            # yield a ``None`` token and skip the stale-write check.
+            raise
+        # This is a best-effort response decoration (version numbers/etag),
+        # not the write/read the caller actually asked for -- a transient DB
+        # hiccup here (e.g. a connection timeout) shouldn't turn an
+        # otherwise-successful command into an unhandled 500. Degrade to the
+        # same empty info returned when capture is disabled.
+        logger.warning(
+            "Could not resolve version info for %s id=%s",
+            model_cls.__name__,
+            entity_id,
+            exc_info=True,
+        )
+        # A failed statement leaves the session unusable (e.g. Postgres
+        # "current transaction is aborted"); reset it so later same-request
+        # queries still work.
+        db.session.rollback()  # pylint: disable=consider-using-transaction
+        return EntityVersionInfo()
     return EntityVersionInfo(
         version=version,
         transaction_id=transaction_id,
@@ -607,6 +630,17 @@ def restore_version_endpoint(
         RecycledChildIdentityError,
     )
 
+    # Fail-closed refusals answered 422 with the exception's own message,
+    # including the command's identity-conflict error (dataset physical
+    # table / dashboard slug claimed since the snapshot) when it has one.
+    conflict_exc = getattr(command_cls, "conflict_exc", None)
+    refused_errors: tuple[type[Exception], ...] = (
+        MissingDatasourceError,
+        PrunedChildHistoryError,
+        RecycledChildIdentityError,
+        *((conflict_exc,) if isinstance(conflict_exc, type) else ()),
+    )
+
     try:
         result = command_cls(
             entity_uuid,
@@ -630,18 +664,21 @@ def restore_version_endpoint(
         return api.response_404()
     except command_cls.forbidden_exc:
         return api.response_403()
-    except (
-        MissingDatasourceError,
-        PrunedChildHistoryError,
-        RecycledChildIdentityError,
-    ) as ex:
-        # Fail-closed refusals: a chart snapshot's datasource no longer
+    except refused_errors as ex:
+        # A chart snapshot's datasource no longer
         # exists, needed child history was pruned by retention,
         # or a snapshot child id belongs to a different live
         # child; the entity was left unchanged. The
         # exception's message is user-facing. Passes through the
         # command's @transaction untouched (on_error re-raises
-        # non-SQLAlchemy exceptions as-is).
+        # non-SQLAlchemy exceptions as-is). Log it: a false refusal here
+        # would otherwise be invisible in the field.
+        logger.warning(
+            "Refused %s version restore for %s: %s",
+            model_cls.__name__,
+            entity_uuid,
+            ex,
+        )
         return api.response_422(message=str(ex))
     except ChartPurgedDuringRestoreError as ex:
         # A chart the restore was linking or unlinking was purged concurrently;

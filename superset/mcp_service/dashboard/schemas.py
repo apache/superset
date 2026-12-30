@@ -88,9 +88,11 @@ from pydantic import (
     StrictFloat,
     StrictInt,
     StrictStr,
+    with_config,
 )
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
+from typing_extensions import TypedDict
 
 from superset.dashboards.tab_url_names import (
     build_active_tabs_param,
@@ -1144,6 +1146,11 @@ class RemoveChartFromDashboardResponse(DashboardMutationErrorFields):
     )
 
 
+@with_config(ConfigDict(extra="allow"))
+class DashboardMetadataOverrides(TypedDict, total=False):
+    cross_filters_enabled: StrictBool
+
+
 class GenerateDashboardRequest(BaseModel):
     """Request schema for generating a dashboard."""
 
@@ -1188,7 +1195,7 @@ class GenerateDashboardRequest(BaseModel):
             "before saving; omitted or incomplete parents arrays are fine."
         ),
     )
-    json_metadata_overrides: dict[str, Any] | None = Field(
+    json_metadata_overrides: DashboardMetadataOverrides | None = Field(
         None,
         description=(
             "Optional overrides applied on top of the default "
@@ -2924,6 +2931,7 @@ _TYPE_SPECIFIC_FILTER_FIELDS: dict[str, frozenset[str]] = {
             "default_value",
             "enable_empty_filter",
             "sort_ascending",
+            "sort_metric",
             "search_all_options",
             "cascade_parent_ids",
         }
@@ -3042,6 +3050,11 @@ class FilterSelectSpec(BaseNewFilterSpec):
             "Sort filter values ascending (True) or descending (False). "
             "When omitted, values are not explicitly sorted."
         ),
+    )
+    sort_metric: str | None = Field(
+        None,
+        min_length=1,
+        description="Saved metric to sort values by, instead of by value",
     )
     search_all_options: bool = Field(
         False, description="Query the database on search rather than client-side"
@@ -3204,6 +3217,10 @@ class NativeFilterUpdateSpec(BaseModel):
     )
     sort_ascending: bool | None = Field(
         None, description="Sort values ascending/descending (filter_select only)"
+    )
+    sort_metric: str | None = Field(
+        None,
+        description="Saved metric to sort by (filter_select only); '' clears it",
     )
     search_all_options: bool | None = Field(
         None, description="Search all options in the database (filter_select only)"

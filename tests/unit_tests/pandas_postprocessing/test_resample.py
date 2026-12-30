@@ -23,6 +23,7 @@ import pandas as pd
 import pytest
 from pandas import to_datetime
 
+from superset.common.query_object import QueryObject
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils import pandas_postprocessing as pp
 from superset.utils.pandas_postprocessing.resample import (
@@ -34,6 +35,168 @@ from tests.unit_tests.fixtures.dataframes import (
     timeseries_df,
     timeseries_with_gap_df,
 )
+
+
+@pytest.mark.parametrize(
+    "rule,start,end",
+    [
+        ("1ME", "2024-01-31", "2024-03-31"),
+        ("1QE", "2023-03-31", "2023-09-30"),
+        ("1YE", "2022-12-31", "2024-12-31"),
+    ],
+)
+def test_resample_linear_null_timestamp_keeps_even_spacing(
+    rule: str, start: str, end: str
+) -> None:
+    df = pd.DataFrame({"v": [0.0, 60.0, 9.0]}, index=pd.to_datetime([start, end, None]))
+    result = pp.resample(df, rule=rule, method="linear")
+    assert result["v"].dropna().tolist() == [0.0, 30.0, 60.0]
+
+
+@pytest.mark.parametrize("off_grid", [False, True])
+@pytest.mark.parametrize("via_query", [False, True])
+def test_resample_linear_null_timestamp_is_not_an_anchor(
+    off_grid: bool, via_query: bool
+) -> None:
+    dates = ["2024-03-01", "2024-03-15", None] if off_grid else ["2024-03-01", None]
+    values = [60.0, 70.0, 90.0] if off_grid else [60.0, 90.0]
+    df = pd.DataFrame({"v": values}, index=pd.to_datetime(dates))
+    original = df.copy()
+    result = (
+        QueryObject(
+            from_dttm=datetime(2024, 1, 1),
+            to_dttm=datetime(2024, 4, 1),
+            post_processing=[
+                {
+                    "operation": "resample",
+                    "options": {
+                        "rule": "1MS",
+                        "method": "linear",
+                        "fill_time_range": True,
+                    },
+                }
+            ],
+        ).exec_post_processing(df)
+        if via_query
+        else pp.resample(
+            df,
+            rule="1MS",
+            method="linear",
+            time_range_start="2024-01-01",
+            time_range_end="2024-04-01",
+        )
+    )
+    assert result.loc[["2024-01-01", "2024-02-01"], "v"].isna().all()
+    assert result.loc["2024-03-01", "v"] == 60.0
+    assert result.loc[result.index.isna(), "v"].tolist() == [90.0]
+    pd.testing.assert_frame_equal(df, original)
+
+
+def test_resample_linear_off_grid_duration_does_not_raise() -> None:
+    df = pd.DataFrame(
+        {"v": pd.to_timedelta([10, 30], unit="s"), "n": [1.0, 3.0]},
+        index=pd.to_datetime(["2024-01-01 12:00", "2024-01-03 12:00"]),
+    )
+    result = pp.resample(df, rule="1D", method="linear")
+    assert result["v"].isna().all()
+    assert result.loc["2024-01-02", "n"] == 1.5
+
+
+@pytest.mark.parametrize("with_bounds", [False, True])
+@pytest.mark.parametrize("via_query", [False, True])
+def test_resample_linear_preserves_off_grid_observations(
+    with_bounds: bool, via_query: bool
+) -> None:
+    df = pd.DataFrame(
+        {"v": [1.0, 3.0], "label": ["a", "b"]},
+        index=pd.to_datetime(["2024-01-01 12:00", "2024-01-03 12:00"]),
+    )
+    original = df.copy()
+    bounds = (
+        {"time_range_start": "2024-01-01", "time_range_end": "2024-01-05"}
+        if with_bounds
+        else {}
+    )
+    result = (
+        QueryObject(
+            post_processing=[
+                {
+                    "operation": "resample",
+                    "options": {"rule": "1D", "method": "linear", **bounds},
+                }
+            ]
+        ).exec_post_processing(df)
+        if via_query
+        else pp.resample(
+            df,
+            rule="1D",
+            method="linear",
+            time_range_start=bounds.get("time_range_start"),
+            time_range_end=bounds.get("time_range_end"),
+        )
+    )
+    assert pd.isna(result.loc["2024-01-01", "v"])
+    assert result.loc["2024-01-02", "v"] == 1.5
+    assert result.loc["2024-01-03", "v"] == 2.5
+    if with_bounds:
+        assert pd.isna(result.loc["2024-01-04", "v"])
+    assert result["label"].isna().all()
+    pd.testing.assert_frame_equal(df, original)
+
+
+@pytest.mark.parametrize(
+    "rule,start,end",
+    [
+        ("1MS", "2024-01-01", "2024-03-01"),
+        ("1QS", "2023-01-01", "2023-07-01"),
+        ("1YS", "2023-01-01", "2025-01-01"),
+    ],
+)
+def test_resample_linear_spaces_on_grid_periods_evenly(
+    rule: str, start: str, end: str
+) -> None:
+    df = pd.DataFrame({"v": [0.0, 60.0]}, index=pd.to_datetime([start, end]))
+    result = pp.resample(df, rule=rule, method="linear")
+    assert result["v"].tolist() == [0.0, 30.0, 60.0]
+
+
+@pytest.mark.parametrize(
+    "other_dates,expected_other",
+    [
+        (["2024-01-15", "2024-02-15"], 17.0),
+        (["2024-02-01"], 31.0),
+    ],
+)
+def test_resample_linear_interpolates_each_series_on_its_own(
+    other_dates: list[str], expected_other: float
+) -> None:
+    series_a = pd.Series([0.0, 60.0], index=to_datetime(["2024-01-01", "2024-03-01"]))
+    series_b = pd.Series([0.0, 31.0][-len(other_dates) :], to_datetime(other_dates))
+    df = pd.DataFrame({"a": series_a, "b": series_b}).sort_index()
+
+    result = pp.resample(df, rule="1MS", method="linear")
+
+    assert result.loc["2024-02-01", "a"] == 30.0
+    assert result.loc["2024-02-01", "b"] == expected_other
+
+
+@pytest.mark.parametrize(
+    "dates,expected",
+    [
+        (["2024-01-01", "2024-03-01"], [0.0, 30.0, 60.0]),
+        (["2024-01-01", "2024-02-15", "2024-03-01"], [0.0, 31.0, 60.0]),
+    ],
+)
+def test_resample_linear_keeps_null_timestamp_row(
+    dates: list[str], expected: list[float]
+) -> None:
+    values = [0.0, 45.0, 60.0] if len(dates) == 3 else [0.0, 60.0]
+    df = pd.DataFrame({"v": [*values, 9.0]}, index=pd.to_datetime([*dates, None]))
+
+    result = pp.resample(df, rule="1MS", method="linear")
+
+    assert result.loc[result.index.notna(), "v"].tolist() == expected
+    assert result.loc[result.index.isna(), "v"].tolist() == [9.0]
 
 
 def test_resample_should_not_side_effect():

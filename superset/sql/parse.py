@@ -796,6 +796,12 @@ class RLSAsSubqueryTransformer(RLSTransformer):
         return node
 
 
+_RLS_TRANSFORMERS: dict[RLSMethod, type[RLSTransformer]] = {
+    RLSMethod.AS_PREDICATE: RLSAsPredicateTransformer,
+    RLSMethod.AS_SUBQUERY: RLSAsSubqueryTransformer,
+}
+
+
 @dataclass(eq=True, frozen=True)
 class Table:
     """
@@ -1223,6 +1229,7 @@ class BaseSQLStatement(Generic[InternalRepresentation]):
 
         :param catalog: The default catalog for non-qualified table names
         :param schema: The default schema for non-qualified table names
+        :param predicates: The rules to apply, by table.
         :param method: The method to use for applying the rules.
         :param subquery_predicates: The rules for tables read inside a sub-query
             (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
@@ -4218,12 +4225,55 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # them intact: replacing them could enlarge a smaller result set.
             self.set_limit_value(limit, LimitMethod.WRAP_SQL)
             subquery = self._parsed.args["from_"].this
+            # Oracle requires unquoted identifiers to start with a letter, so
+            # the alias is quoted there (ORA-00911 otherwise).
             subquery.set(
                 "alias",
-                exp.TableAlias(this=exp.to_identifier("__superset_limit")),
+                exp.TableAlias(
+                    this=exp.to_identifier(
+                        "__superset_limit",
+                        quoted=self._dialect == Dialects.ORACLE,
+                    )
+                ),
             )
         else:
             super().cap_limit_value(limit, method)
+
+    def cast_round_arguments_to_numeric(self, *, widen_real: bool = False) -> bool:
+        """Cast one two-argument ROUND for a missing PostgreSQL signature.
+
+        Call only after the server rejects ROUND(real/double precision, integer)
+        and the engine spec opts into unconstrained NUMERIC. A successful query
+        must never be rewritten: other servers can default DECIMAL to scale zero.
+        Multiple ROUND operands are ambiguous without database type information,
+        so leave those queries unchanged. Widen real to double precision first
+        to avoid PostgreSQL's six-significant-digit real-to-numeric conversion.
+
+        :returns: Whether the statement was changed.
+        """
+        rounds = [
+            node
+            for node in self._parsed.find_all(exp.Round)
+            if node.args.get("decimals") is not None
+        ]
+        if len(rounds) != 1 or (value := rounds[0].this) is None:
+            return False
+        unwrapped = value
+        while isinstance(unwrapped, exp.Paren):
+            unwrapped = unwrapped.this
+        if isinstance(unwrapped, exp.Cast) and unwrapped.to.is_type(
+            exp.DataType.Type.DECIMAL
+        ):
+            return False
+        if widen_real:
+            value = exp.Cast(
+                this=value, to=exp.DataType.build(exp.DataType.Type.DOUBLE)
+            )
+        rounds[0].set(
+            "this",
+            exp.Cast(this=value, to=exp.DataType.build(exp.DataType.Type.DECIMAL)),
+        )
+        return True
 
     def set_limit_value(
         self,
@@ -4607,6 +4657,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         :param catalog: The default catalog for non-qualified table names
         :param schema: The default schema for non-qualified table names
+        :param predicates: The rules to apply, by table.
         :param method: The method to use for applying the rules.
         :param subquery_predicates: The rules for tables read inside a sub-query
             (scalar, ``IN`` or ``EXISTS``, correlated or not) or a ``LATERAL``/
@@ -4621,19 +4672,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         if not predicates and not subquery_predicates:
             return False
 
-        transformers = {
-            RLSMethod.AS_PREDICATE: RLSAsPredicateTransformer,
-            RLSMethod.AS_SUBQUERY: RLSAsSubqueryTransformer,
-        }
-        if method not in transformers:
+        if method not in _RLS_TRANSFORMERS:
             raise ValueError(f"Invalid RLS method: {method}")
 
-        transformer = transformers[method](catalog, schema, predicates, catalog_schemas)
+        transformer_class = _RLS_TRANSFORMERS[method]
+        transformer = transformer_class(catalog, schema, predicates, catalog_schemas)
         subquery_transformer = transformer
         scopes = _traverse_statement_scopes(self._parsed)
         subquery_scopes: set[int] = set()
         if subquery_predicates is not None:
-            subquery_transformer = transformers[method](
+            subquery_transformer = transformer_class(
                 catalog, schema, subquery_predicates, catalog_schemas
             )
             subquery_scopes = _find_subquery_scopes(scopes)
@@ -5370,7 +5418,7 @@ def _find_show_statement_tables(statement: exp.Show) -> set[Table]:
     return show_tables
 
 
-def _find_table_sources(
+def _find_table_sources(  # noqa: C901
     statement: exp.Expression,
     dialect: Dialects | None,
     cte_forward_references: bool = False,
@@ -5396,6 +5444,20 @@ def _find_table_sources(
         # target table but builds no SELECT scope for scope traversal to walk,
         # so the target table is read directly off the node.
         return list(statement.find_all(exp.Table))
+    if isinstance(statement, exp.Values):
+        try:
+            return [
+                source
+                for query in statement.find_all(exp.Query)
+                if query.find_ancestor(exp.Query) is None
+                for scope in traverse_scope(query)
+                for source in _find_scope_table_reads(
+                    scope, dialect, cte_forward_references
+                )
+            ]
+        except OptimizeError:
+            # Same flat-scan fallback as the general path below.
+            return list(statement.find_all(exp.Table))
     if isinstance(statement, exp.Export):
         # BigQuery `EXPORT DATA ... AS SELECT` wraps the query it reads in
         # the export node, and scope traversal builds no scope for the
@@ -5459,7 +5521,18 @@ def _traverse_statement_scopes(statement: exp.Expression) -> list[Scope]:
         queries it left out
     """
     scopes = traverse_scope(statement)
-    if not isinstance(statement, (exp.Query, exp.DDL, exp.DML, exp.Values)):
+    if not isinstance(
+        statement,
+        (
+            exp.Query,
+            exp.DDL,
+            exp.DML,
+            exp.Values,
+            exp.IfBlock,
+            exp.WhileBlock,
+            exp.Block,
+        ),
+    ):
         return scopes
 
     traversed = {id(scope.expression): scope for scope in scopes}
