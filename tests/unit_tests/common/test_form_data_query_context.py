@@ -1689,6 +1689,39 @@ def test_raw_mode_box_plot_without_metrics(raw_trigger: dict[str, Any]) -> None:
     assert query["post_processing"][0]["options"]["metrics"] == []
 
 
+@pytest.mark.parametrize(
+    "controls,expected",
+    [
+        ({}, {}),
+        ({"distribution_style": "box", "density_bandwidth": 1.5}, {}),
+        (
+            {"distribution_style": "violin"},
+            {"density_points": 100, "density_bandwidth": 1},
+        ),
+        (
+            {"distribution_style": "ridgeline", "density_bandwidth": 1.5},
+            {"density_points": 100, "density_bandwidth": 1.5},
+        ),
+    ],
+)
+def test_box_plot_rebuild_keeps_the_density_options(
+    controls: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    # Mirrors boxplotOperator.ts; without them the curves come back empty.
+    form_data = {
+        "columns": ["name"],
+        "groupby": ["region"],
+        "metrics": ["count"],
+        "whiskerOptions": "Tukey",
+        **controls,
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, "box_plot")[
+        "queries"
+    ][0]
+    options = query["post_processing"][0]["options"]
+    assert {k: v for k, v in options.items() if k.startswith("density")} == expected
+
+
 def test_histogram_with_having_filter_keeps_count_metric() -> None:
     # A HAVING filter needs an aggregate, so the frontend adds COUNT(*).
     form_data = {
