@@ -17,14 +17,37 @@
 
 # pylint: disable=abstract-method
 import uuid
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from sqlalchemy.engine.interfaces import Dialect
-from sqlalchemy.sql.sqltypes import CHAR
+from sqlalchemy.sql.sqltypes import CHAR, String
 from sqlalchemy.sql.visitors import Visitable
-from sqlalchemy.types import TypeDecorator
+from sqlalchemy.types import TypeDecorator, TypeEngine
 
 # _compiler_dispatch is defined to help with type compilation
+
+
+class GenericString(String):
+    """
+    A string column that may be either VARCHAR or NVARCHAR, for example in a query
+    result.
+
+    Without the N prefix, SQL Server replaces the characters that are not in the
+    database code page with "?". Only values that need the prefix get it, because
+    comparing an indexed VARCHAR column with an NVARCHAR literal can scan the index.
+    """
+
+    def literal_processor(self, dialect: Dialect) -> Callable[[str], str]:
+        process = super().literal_processor(dialect)
+
+        def process_literal(value: str) -> str:
+            return process(value) if value.isascii() else f"N{process(value)}"
+
+        return process_literal
+
+    def adapt(self, cls: type[TypeEngine[Any]], **kw: Any) -> TypeEngine[Any]:
+        # The pyodbc dialect would replace this type with its own string type.
+        return super().adapt(type(self), **kw)
 
 
 class GUID(TypeDecorator):

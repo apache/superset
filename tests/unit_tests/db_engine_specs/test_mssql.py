@@ -22,12 +22,22 @@ from typing import Any, Optional
 import pytest
 from sqlalchemy import column, table
 from sqlalchemy.dialects import mssql
-from sqlalchemy.dialects.mssql import DATE, NTEXT, NVARCHAR, TEXT, VARCHAR
+from sqlalchemy.dialects.mssql import (
+    DATE,
+    NTEXT,
+    NVARCHAR,
+    pymssql,
+    pyodbc,
+    TEXT,
+    VARCHAR,
+)
+from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.sql import select
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.types import DateTime, String, TypeEngine, UnicodeText
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.models.sql_types.mssql_sql_types import GUID
+from superset.models.sql_types.mssql_sql_types import GenericString, GUID
 from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import (
     assert_column_spec,
@@ -58,6 +68,7 @@ from tests.unit_tests.fixtures.common import dttm  # noqa: F401
         # The real T-SQL datetime types stay temporal.
         ("DATETIME2", DateTime, None, GenericDataType.TEMPORAL, True),
         ("DATETIMEOFFSET", DateTime, None, GenericDataType.TEMPORAL, True),
+        ("STRING", GenericString, None, GenericDataType.STRING, False),
     ],
 )
 def test_get_column_spec(
@@ -125,6 +136,28 @@ def test_where_clause_n_prefix() -> None:
         "WHERE col = 'abc' AND unicode_col = N'abc'"
     )
     assert query == query_expected
+
+
+@pytest.mark.parametrize("dialect", [pymssql.dialect(), pyodbc.dialect()])
+def test_where_clause_n_prefix_generic_string(dialect: Dialect) -> None:
+    """
+    The string columns of a virtual dataset can be VARCHAR or NVARCHAR
+    """
+    from superset.db_engine_specs.mssql import MssqlEngineSpec
+
+    sqla_column_type = MssqlEngineSpec.get_column_types("STRING")
+    assert sqla_column_type is not None
+    col = column("col", type_=sqla_column_type[0])
+
+    def compile_(clause: ColumnElement[bool]) -> str:
+        return str(
+            clause.compile(dialect=dialect, compile_kwargs={"literal_binds": True})
+        )
+
+    assert compile_(col == "Paris") == "col = 'Paris'"
+    assert compile_(col == "東京") == "col = N'東京'"
+    assert compile_(col.in_(["O'Hare", "東'京"])) == "col IN ('O''Hare', N'東''京')"
+    assert compile_(col.like("%東京%")).startswith("col LIKE N'%")
 
 
 def test_time_exp_mixed_case_col_1y() -> None:
