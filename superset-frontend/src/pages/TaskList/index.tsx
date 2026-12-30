@@ -413,34 +413,38 @@ function TaskActionsCell({
   );
 }
 
-function TaskList({ addDangerToast, addSuccessToast, user }: TaskListProps) {
+function FeatureNotEnabled() {
   const theme = useTheme();
-  const locale = useSelector((state: RootState) => state.common?.locale);
 
-  // Check if GTF feature flag is enabled
-  if (!isFeatureEnabled(FeatureFlag.GlobalTaskFramework)) {
-    return (
-      <>
-        <SubMenu name={t('Tasks')} />
-        <Flex
-          vertical
-          align="center"
-          justify="center"
-          css={css`
-            height: 50vh;
-            color: ${theme.colorTextSecondary};
-          `}
-        >
-          <h3>{t('Feature Not Enabled')}</h3>
-          <p>
-            {t(
-              'The Global Task Framework is not enabled. Please contact your administrator to enable the GLOBAL_TASK_FRAMEWORK feature flag.',
-            )}
-          </p>
-        </Flex>
-      </>
-    );
-  }
+  return (
+    <>
+      <SubMenu name={t('Tasks')} />
+      <Flex
+        vertical
+        align="center"
+        justify="center"
+        css={css`
+          height: 50vh;
+          color: ${theme.colorTextSecondary};
+        `}
+      >
+        <h3>{t('Feature Not Enabled')}</h3>
+        <p>
+          {t(
+            'The Global Task Framework is not enabled. Please contact your administrator to enable the GLOBAL_TASK_FRAMEWORK feature flag.',
+          )}
+        </p>
+      </Flex>
+    </>
+  );
+}
+
+function TaskListContent({
+  addDangerToast,
+  addSuccessToast,
+  user,
+}: TaskListProps) {
+  const locale = useSelector((state: RootState) => state.common?.locale);
 
   const {
     state: { loading, resourceCount: tasksCount, resourceCollection: tasks },
@@ -843,6 +847,17 @@ function TaskList({ addDangerToast, addSuccessToast, user }: TaskListProps) {
       </Modal>
     </>
   );
+}
+
+// The feature flag is checked in a component of its own, so that the list's
+// hooks are never called conditionally (react-hooks/rules-of-hooks).
+function TaskList(props: TaskListProps) {
+  // Check if GTF feature flag is enabled
+  if (!isFeatureEnabled(FeatureFlag.GlobalTaskFramework)) {
+    return <FeatureNotEnabled />;
+  }
+
+  return <TaskListContent {...props} />;
 }
 
 export default withToasts(TaskList);

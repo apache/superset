@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: 2024-05-14 13:30+0900\n"
 "Last-Translator: Yuri Umezaki <bungoume@gmail.com>\n"
 "Language: ja\n"
@@ -579,6 +579,10 @@ msgid "%s (copy from %s)"
 msgstr "%s（%s からコピー）"
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -726,6 +730,12 @@ msgid "%s column(s)"
 msgstr "%s 個の列"
 
 #, python-format
+msgid ""
+"%s could not be tagged because you don’t have edit permissions to all "
+"selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -797,12 +807,6 @@ msgstr[0] "%s 個の項目"
 #, python-format
 msgid "%s item(s)"
 msgstr "%s 個の項目"
-
-#, python-format
-msgid ""
-"%s items could not be tagged because you don’t have edit permissions to "
-"all selected objects."
-msgstr "選択したすべてのオブジェクトに対する編集権限がないため、%s 個の項目にタグを付けられませんでした。"
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -883,6 +887,11 @@ msgstr[0] "%s 秒前"
 #, python-format
 msgid "%s saved metric(s)"
 msgstr "%s 個の保存済みメトリクス"
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
 
 #, python-format
 msgid "%s second"
@@ -1451,6 +1460,17 @@ msgid ""
 "another semantic view, remove this chart from its scope."
 msgstr "ダッシュボードのフィルターまたは表示コントロールに、互換性のないセマンティック選択が含まれています。バージョン管理されたセマンティックビューでは動的なグループ化はサポートされていません。このチャートをそのコントロールのスコープから削除してください。その他のフィルターやコントロールの場合は、フィールドや保存済みの値をリセットして選択し直してください。別のセマンティックビューを対象としている場合は、このチャートをそのスコープから削除してください。"
 
+msgid ""
+"A dashboard filter this report refers to no longer exists. Update the "
+"report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid ""
+"A dashboard filter this report uses no longer exists: %(filters)s. The "
+"report will not be sent until you remove or replace it."
+msgstr ""
+
 msgid "A database error occurred. Please try again shortly."
 msgstr ""
 
@@ -1545,6 +1565,11 @@ msgid ""
 "A multiplier applied to the point radius. Use this to uniformly scale all"
 " points."
 msgstr "ポイントの半径に適用される倍率です。これを使用すると、すべてのポイントを均一に拡大・縮小できます。"
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "新しいチャートとダッシュボードが作成されます。"
@@ -3640,6 +3665,12 @@ msgstr "棒グラフは、一連の棒としてメトリクスを表示するた
 msgid "Bar orientation"
 msgstr "棒の向き"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "基本"
 
@@ -4172,6 +4203,13 @@ msgstr "システムの既定またはダークテーマに設定されている
 msgid "Cannot find the table (%s) metadata."
 msgstr "テーブル (%s) のメタデータが見つかりません。"
 
+#, python-format
+msgid ""
+"Cannot flatten the result: the column(s) %(names)s are present both as an"
+" index level and as a column. Rename or remove the duplicate column or "
+"dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr "SSHトンネルに複数の認証情報を設定することはできません"
 
@@ -4208,6 +4246,9 @@ msgstr "キャンバスを更新できませんでした。"
 
 msgid "Canvas parameters are invalid."
 msgstr "キャンバスのパラメータが無効です。"
+
+msgid "Canvas title"
+msgstr ""
 
 msgid "Canvases"
 msgstr "キャンバス"
@@ -5278,11 +5319,11 @@ msgid ""
 "table."
 msgstr "テーブル内の地域/州/県などのISO 3166-2コードを含む列。"
 
-msgid "Column containing latitude data"
-msgstr "緯度データを含む列"
+msgid "Column containing latitude data, in decimal degrees"
+msgstr ""
 
-msgid "Column containing longitude data"
-msgstr "経度データを含む列"
+msgid "Column containing longitude data, in decimal degrees"
+msgstr ""
 
 msgid "Column data types"
 msgstr "列のデータ型"
@@ -5705,6 +5746,9 @@ msgstr "続行"
 msgid "Continuous"
 msgstr "連続"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "等高線"
 
@@ -6073,6 +6117,12 @@ msgstr "新しいタグを作成し、チャートやダッシュボードなど
 msgid "Create and explore dataset"
 msgstr "データセットを作成して探索"
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 msgid "Create chart"
 msgstr "チャートを作成"
 
@@ -6357,6 +6407,9 @@ msgstr "日時 (DATETIME)"
 #, python-format
 msgid "DB column %(col_name)s has unknown type: %(value_type)s"
 msgstr "DB列「%(col_name)s」は不明な型です: %(value_type)s"
+
+msgid "DB engine"
+msgstr ""
 
 msgid "DD/MM format dates, international and European format"
 msgstr "DD/MM 形式の日付(国際標準・欧州形式)"
@@ -6841,6 +6894,9 @@ msgstr "データセット名を変更しました"
 msgid "Dataset renamed to '%s'"
 msgstr "データセット名を「%s」に変更しました"
 
+msgid "Dataset saved, columns not refreshed"
+msgstr ""
+
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "データセットスキーマが無効です。原因: %(error)s"
@@ -6902,9 +6958,6 @@ msgstr "データソース"
 
 msgid "Date Time Format"
 msgstr "日時形式"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -7817,6 +7870,9 @@ msgid ""
 " - items will appear in the same order in tooltips. Click the button to "
 "manually select columns and metrics."
 msgstr "列やメトリクスをここにドラッグして、ツールチップの内容をカスタマイズします。配置した順序でツールチップに表示されます。ボタンをクリックして手動で選択することも可能です。"
+
+msgid "Drag to move"
+msgstr ""
 
 msgid "Drag to reorder"
 msgstr "ドラッグして並べ替え"
@@ -9116,6 +9172,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "拡張機能 '%(extension_id)s' が永続ストレージのクォータ %(quota)d バイトを超えました。"
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "拡張機能"
 
@@ -9264,6 +9326,10 @@ msgstr "チャートデータのエクスポートに失敗しました。もう
 
 msgid "Failed to fetch API keys"
 msgstr "APIキーの取得に失敗しました"
+
+#, python-format
+msgid "Failed to fetch user info: %s"
+msgstr ""
 
 msgid "Failed to generate chart edit URL"
 msgstr "チャート編集用URLの生成に失敗しました"
@@ -9792,8 +9858,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "リスト内の最小値に対するフォントサイズ"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -11709,6 +11775,9 @@ msgstr "リンク"
 msgid "Link Copied!"
 msgstr "リンクがコピーされました！"
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr "%(parent)s によってリンク"
@@ -12110,6 +12179,9 @@ msgid ""
 " their validation guards."
 msgstr "MCPの地理空間コントラクトで作成されたチャートに印を付け、Explore がそれらの検証ガードを維持できるようにします。"
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -12391,6 +12463,9 @@ msgstr "メトリクス名 [%s] が重複しています"
 
 msgid "Metric percent change in value from `since` to `until`"
 msgstr "「開始」から「終了」までのメトリクスの変化率 (%)"
+
+msgid "Metric separator"
+msgstr ""
 
 msgid "Metric that defines the size of the bubble"
 msgstr "バブルのサイズを決定するメトリクス"
@@ -12914,6 +12989,9 @@ msgstr "ネットワークスループット (バイト/秒をビットで表示
 msgid "New"
 msgstr "新規"
 
+msgid "New canvas"
+msgstr ""
+
 msgid "New chart"
 msgstr "新しいチャート"
 
@@ -13158,6 +13236,9 @@ msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "このダッシュボードにはマルチレイヤーdeck.glチャートはまだ追加されていません。"
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -13847,6 +13928,9 @@ msgstr "新しいチャートとして開く"
 msgid "Open as new dashboard"
 msgstr "新しいダッシュボードとして開く"
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr "チャートを新しいタブで開く"
 
@@ -13966,6 +14050,9 @@ msgstr "その値でゲージ軸の始端を設定する任意のメトリクス
 msgid "Optional name of the data column."
 msgstr "データ列の任意の名称。"
 
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
+msgstr ""
+
 msgid "Optional warning about use of this metric"
 msgstr "このメトリクスの使用に関する任意の警告メッセージ"
 
@@ -13994,9 +14081,6 @@ msgid "Options"
 msgstr "オプション"
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -14275,6 +14359,9 @@ msgid ""
 "Partitions whose height to parent height proportions are below this value"
 " are pruned"
 msgstr "親に対する高さの割合がこの値以下のパーティションは切り捨てられます"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "パスワード"
@@ -15092,6 +15179,9 @@ msgstr "ランキング"
 
 msgid "Ratio"
 msgstr "比率"
+
+msgid "Ratio (%)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -16156,6 +16246,9 @@ msgstr "1ページあたりの行数(0 はページネーションなし)"
 
 msgid "Rows per page. Viewers can change it under the table."
 msgstr "1 ページあたりの行数。閲覧者はテーブルの下で変更できます。"
+
+msgid "Rows scanned"
+msgstr ""
 
 msgid "Rows shown per parent"
 msgstr "親ごとに表示される行数"
@@ -18854,6 +18947,13 @@ msgstr "テーブルが既に存在します。「テーブルが既に存在す
 msgid "Table cache timeout"
 msgstr "テーブルキャッシュのタイムアウト"
 
+#, python-brace-format
+msgid ""
+"Table chart only. Show cells as links that open in a new tab. {value} is "
+"replaced with the cell value, for example "
+"https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 msgid "Table columns"
 msgstr "テーブルの列"
 
@@ -18923,9 +19023,10 @@ msgstr "タグのパラメーターが無効です。"
 msgid "Tag updated"
 msgstr "タグを更新しました"
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
-msgstr "%s 個の %s にタグを付けました"
+msgid "Tagged %s"
+msgstr ""
 
 msgid "Tagged Object could not be deleted."
 msgstr "タグ付きオブジェクトを削除できませんでした。"
@@ -19078,6 +19179,9 @@ msgstr "テキスト / マークダウン"
 
 msgid "Text align"
 msgstr "テキストの配置"
+
+msgid "Text displayed between the primary and secondary metrics"
+msgstr ""
 
 msgid "Text embedded in email"
 msgstr "メールに埋め込まれるテキスト"
@@ -19331,10 +19435,31 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr "あなたのリビジョン以降にキャンバスが大きく変更されています。再読み込みしてください。"
 
+msgid "The canvas could not be created."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
+msgstr ""
+
 msgid ""
 "The canvas was replaced since this draft started, so all your changes "
 "were reapplied to it without checking what they overwrite. Review them, "
 "then save."
+msgstr ""
+
+msgid ""
+"The canvas was saved after its history loaded, so the restore was "
+"cancelled to keep that save. Reload the history and choose the version to"
+" restore again."
 msgstr ""
 
 #, python-format
@@ -19512,6 +19637,11 @@ msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
 msgid ""
+"The dashboard tab this report was sending no longer exists. Select a tab "
+"before saving, or the report will send the whole dashboard."
+msgstr ""
+
+msgid ""
 "The dashboard this report targets was deleted. Restore the dashboard, or "
 "update the report to point at an active dashboard."
 msgstr "このレポートの対象であるダッシュボードは削除されました。ダッシュボードを復元するか、レポートを更新して有効なダッシュボードを指定してください。"
@@ -19661,6 +19791,15 @@ msgid ""
 "The dataset was changed by another user or browser tab after you opened "
 "it. Reopen it to pick up the latest version, then reapply your changes."
 msgstr "データセットを開いた後に、別のユーザーまたはブラウザタブによって変更されました。再度開いて最新バージョンを読み込み、変更をもう一度適用してください。"
+
+#, python-format
+msgid ""
+"The dataset was saved, but its columns could not be refreshed from its "
+"SQL: %(error)s"
+msgstr ""
+
+msgid "The dataset was saved, but its columns could not be refreshed."
+msgstr ""
 
 msgid "The datasource couldn't be loaded"
 msgstr "データソースを読み込めませんでした"
@@ -20745,6 +20884,9 @@ msgstr "%(mapped)s の値の変換はフィルターをミラーリングして�
 msgid "The values overlap other breakpoint values"
 msgstr "この値は他のブレークポイント値と重複しています"
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 msgid "The version of the service"
 msgstr "サービスのバージョン"
 
@@ -21715,6 +21857,9 @@ msgid "This filter needs a value before the changes can be applied: %s"
 msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
+
 msgid "This folder is currently empty"
 msgstr "このフォルダーは現在空です"
 
@@ -21911,6 +22056,12 @@ msgstr "この配置にはデータバインディングがありません。"
 msgid ""
 "This query asks for more rows than this semantic provider can return. "
 "Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+#, python-format
+msgid ""
+"This report refers to %(missing)s, which no longer exists on the "
+"dashboard. Update the report to refer to active filters."
 msgstr ""
 
 #, python-format
@@ -23154,6 +23305,9 @@ msgstr "不明なユーザー"
 
 msgid "Unknown value"
 msgstr "不明な値"
+
+msgid "Unnamed filter"
+msgstr ""
 
 msgid "Unpin"
 msgstr "固定を解除"
@@ -24635,8 +24789,8 @@ msgid ""
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
-msgstr "%s 個の %s にタグを追加しています"
+msgid "You are adding tags to %s"
+msgstr ""
 
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
@@ -25052,6 +25206,12 @@ msgid ""
 "match this new dataset have been retained."
 msgstr "データセットを変更しました。新しいデータセットと一致するデータ(列、メトリクス)を持つコントロール設定のみ保持されました。"
 
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
+
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr "アカウントが有効化されました。登録済みのアカウント情報でサインインできます。"
 
@@ -25275,6 +25435,9 @@ msgid ""
 msgstr ""
 "[任意] "
 "この第2メトリクスは、第1メトリクスに対する比率として色を定義するために使用されます。省略した場合、色はラベルに基づくカテゴリー別設定になります"
+
+msgid "[unknown error]"
+msgstr ""
 
 msgid "[untitled customization]"
 msgstr "[無題のカスタマイズ]"
@@ -25542,6 +25705,9 @@ msgstr "CSS"
 
 msgid "css_template"
 msgstr "CSSテンプレート"
+
+msgid "ctrl + click"
+msgstr ""
 
 msgid "cumsum"
 msgstr "累計"
@@ -26092,6 +26258,9 @@ msgstr "nativeFilters[%(idx)s].nativeFilterId '%(filter_id)s' はダッシュボ
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr "nativeFilters[%(idx)s].nativeFilterId は空でない文字列である必要があります"
 
+msgid "new label"
+msgstr ""
+
 msgid "no SQL validator is configured"
 msgstr "SQL バリデータが設定されていません"
 
@@ -26565,3 +26734,6 @@ msgstr[0] "…ほか %s 件のチャート"
 
 msgid "№"
 msgstr "№"
+
+msgid "⌘ + click"
+msgstr ""
