@@ -4957,8 +4957,8 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         Dashboard API: re-importing an existing dashboard without
         ``overwrite=true`` is an expected, user-recoverable outcome (the API
         correctly returns a 422), so it must be logged at DEBUG, not at
-        WARNING or above -- a Sentry alert fired in production because this
-        log line was emitted above DEBUG before it was fixed upstream.
+        WARNING or above -- it was once emitted above DEBUG, which raised
+        spurious alerts in production.
         """
         self.login(ADMIN_USERNAME)
         uri = "api/v1/dashboard/import/"
