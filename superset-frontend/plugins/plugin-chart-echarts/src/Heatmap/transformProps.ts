@@ -536,6 +536,8 @@ export default function transformProps(
         // narrow dashboard tiles readable, matching the behaviour that
         // Explore's wider canvas gets from interval skipping alone.
         hideOverlap: true,
+        // Label room is measured with this font rather than the global textStyle.
+        fontFamily: theme.fontFamily,
       },
     },
     yAxis: {
@@ -553,6 +555,7 @@ export default function transformProps(
         formatter: yAxisFormatter,
         interval: yscaleInterval === -1 ? 'auto' : yscaleInterval - 1,
         hideOverlap: true,
+        fontFamily: theme.fontFamily,
       },
     },
   };

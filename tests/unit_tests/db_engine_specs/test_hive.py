@@ -407,6 +407,41 @@ def test_spark_identifier_quote_uses_backticks() -> None:
     }
 
 
+@pytest.mark.parametrize("engine_spec", ["hive", "spark", "databricks"])
+@pytest.mark.parametrize(
+    "method,expected",
+    [
+        ("epoch_to_dttm", "from_unixtime({col})"),
+        (
+            "epoch_ms_to_dttm",
+            "from_unixtime(CAST(FLOOR(({col}) / 1000) AS BIGINT))",
+        ),
+        (
+            "epoch_us_to_dttm",
+            "from_unixtime(CAST(FLOOR(({col}) / 1000000) AS BIGINT))",
+        ),
+    ],
+)
+def test_epoch_to_dttm_passes_whole_seconds(
+    engine_spec: str, method: str, expected: str
+) -> None:
+    """
+    Hive's ``from_unixtime`` rejects anything but INT and BIGINT, and dividing
+    two integers returns a DOUBLE. Spark SQL and Databricks interactive
+    clusters inherit the templates.
+    """
+    from superset.db_engine_specs.databricks import DatabricksHiveEngineSpec
+    from superset.db_engine_specs.hive import HiveEngineSpec
+    from superset.db_engine_specs.spark import SparkEngineSpec
+
+    specs = {
+        "hive": HiveEngineSpec,
+        "spark": SparkEngineSpec,
+        "databricks": DatabricksHiveEngineSpec,
+    }
+    assert getattr(specs[engine_spec], method)() == expected
+
+
 def test_hive_does_not_guess_the_epoch_partition_bucket() -> None:
     """
     `unix_timestamp(:value)` only belongs on engines where it parses. The
