@@ -35,7 +35,9 @@ assists people when migrating to a new version.
   embedded guest token, since guest tokens carry no scopes. The startup log
   lists the required scopes and the credential types they affect. If you run
   with `MCP_AUTH_ENABLED = False` and have `MCP_REQUIRED_SCOPES` set, either
-  switch to API keys that carry every required scope, or set `MCP_REQUIRED_SCOPES = []` to keep accepting unscoped keys
+  switch to API keys that carry every required scope, which is possible only
+  when every required scope starts with `superset:` (the only scopes an API key
+  can store), or set `MCP_REQUIRED_SCOPES = []` to keep accepting unscoped keys
   and guest tokens. In this mode a `MCP_REQUIRED_SCOPES` value that is not a
   list (or set or tuple) of scopes or a comma- or space-separated string stops
   the MCP server from starting. Deployments with `MCP_REQUIRED_SCOPES` empty
