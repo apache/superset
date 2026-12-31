@@ -78,6 +78,13 @@ assists people when migrating to a new version.
   dictionary is an object defined on the ClickHouse server, not a table
   registered as a dataset, so there is no dataset to match it to. It is read
   with the grants of the database connection.
+- [48801](https://github.com/apache/superset/pull/48801): **Breaking:** Integers
+  beyond JavaScript's safe range (`9007199254740991`) nested inside array or JSON
+  column values are sent as strings in chart data and SQL Lab responses, like
+  top-level big integers already were. Previously they were sent as bare JSON
+  numbers, which clients using `JSON.parse` rounded and which SQL Lab failed to
+  display. API clients that read these nested values as numbers should accept
+  strings for out-of-range integers.
 - `INTERVAL` columns on engines that rely on the default column type mappings
   (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
   columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not
@@ -86,6 +93,21 @@ assists people when migrating to a new version.
   Engines with their own interval mapping (ClickHouse, Postgres, Presto/Trino)
   are unaffected.
 
+- Chart data requests made from a dashboard without a chart (`/api/v1/chart/data`
+  with a `dashboardId` but no `slice_id`/`chart_id`, as the drill-to-detail
+  CSV/XLSX download sends) now require the `can samples on Datasource`
+  permission, the same one `/datasource/samples` requires, when the dataset is
+  reachable only through the dashboard (embedded guests, and listed viewers
+  under `ENABLE_VIEWERS` with `VIEWER_PROMISCUOUS_MODE`). Roles without it,
+  including the default embedded guest role (`GUEST_ROLE_NAME`, `Public` by
+  default), get a 403 on these requests; grant `can samples on Datasource` to
+  keep them working. Native filters are not affected, and embedded guests can
+  still load the column and time grain options of display controls (dynamic
+  group by, time column, time grain). For non-guest viewers who reach the
+  dataset only through the dashboard, those display controls now need
+  `can samples on Datasource` as well: without it (`Gamma` does not include
+  it) they show "Cannot load filter". A later change is expected to lift that
+  for column and time grain options.
 - [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
   (embedded) data requests that resolve no saved chart -- a native
   filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
@@ -131,6 +153,11 @@ assists people when migrating to a new version.
   `local_infile` value in `connect_args` is replaced with `0`. Remove the
   parameter from the URI to keep the connection working.
 
+- [48959](https://github.com/apache/superset/pull/48959): **Breaking:** Time
+  comparisons in the Table charts, Big Number with Time Period Comparison and
+  table reports show a change from zero to a negative value as -100%, and from a
+  negative value to zero as 100%. Both signs, and the arrow and color that
+  follow them, were reversed before.
 - `preview_widget` sends every widget type except `chart` to the
   `CANVAS_WIDGET_RENDERER_URL` renderer, not only `echarts`, at
   `<url>/render/<widget type>`, and the
@@ -161,11 +188,35 @@ assists people when migrating to a new version.
   including an `iat` more than 30 seconds ahead of the server clock, is treated
   as unknown and refused for those users.
 
+- Parseable columns whose date format is `epoch_ms` or `epoch_us` now keep their
+  sub-second part when converted to timestamps, and values before 1970 are no
+  longer rounded up to the next second. Existing charts on such columns may show
+  different timestamps or groupings, and cached results may show the old values
+  until they expire.
+
 - Amazon Redshift columns whose date format is `epoch_ms` or `epoch_us` now
   keep their sub-second part when converted to timestamps. Previously an
   integer column was divided by 1000 in integer arithmetic (twice for
   `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
   groupings, and cached results may show the old values until they expire.
+
+- Microsoft SQL Server and Azure Synapse `timestamp`/`rowversion` columns are no
+  longer classified as temporal. In T-SQL, `timestamp` is a synonym for
+  `rowversion`, a binary(8) version stamp with no date or time in it. Existing
+  datasets keep their stored temporal flag, and syncing columns does not clear
+  it. Charts that apply a time range to such a column fail with a SQL Server
+  conversion error, so dataset owners should untick "Is temporal" on the column
+  in the dataset editor, pick a real datetime column as the default if this one
+  was the default, and update any charts that use it. SAP Sybase `timestamp`
+  columns are unchanged, since that spec also serves SQL Anywhere, where
+  `timestamp` is a real datetime.
+
+- IBM Netezza columns whose date format is `epoch_ms` or `epoch_us` now keep
+  their sub-second part when converted to timestamps. Previously an integer
+  column was divided by 1000 in integer arithmetic (twice for `epoch_us`),
+  which kept whole seconds only. Existing charts on such columns may show
+  different timestamps or groupings, and cached results may show the old
+  values until they expire.
 
 - Apache DataFusion columns whose date format is `epoch_ms` or `epoch_us` now
   keep their sub-second part when converted to timestamps, and values before
@@ -418,6 +469,13 @@ assists people when migrating to a new version.
   authorized metadata. This metadata does not grant access or change query
   validation.
 - [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
+- [48353](https://github.com/apache/superset/pull/48353): Saved-query exports now include the database and saved-query IDs in their
+  file names (`queries/<database>_<id>/[<schema>/]<label>_<id>.yaml`), like the
+  other asset exporters. Previously two saved queries whose labels slugified
+  to the same name silently collided and only one was written to the bundle.
+  If managing assets as code, rename existing saved-query YAMLs and folders
+  to match (and avoid duplicated files).
+
 - [47880](https://github.com/apache/superset/pull/47880): Extensions can now
   create at most 1000 shared ephemeral (Tier 2) keys each through the storage
   REST API, which the frontend `ctx.storage.ephemeral.shared` accessor uses. The
@@ -493,6 +551,18 @@ assists people when migrating to a new version.
   support and on engines using the per-level fallback. Druid and engines without
   joins or subqueries (for example Pinot and Elasticsearch) still ignore the row
   limit for these rollups.
+- [48602](https://github.com/apache/superset/pull/48602): In Handlebars charts,
+  `{{formatNumber value}}` without a locale now follows the deployment's
+  `D3_FORMAT` config, which is US style (`1,234.5`) when unset. It used to follow
+  each viewer's browser locale, so existing charts may show different separators.
+  Rounding can also change, even in a US browser: a number with exactly four
+  decimals ending in 5 may round down instead of up, so `1.2345` shows as `1.234`
+  instead of `1.235`. To keep the old rounding or a specific format, pass a
+  locale: `{{formatNumber value 'en-US'}}`.
+- The `TABLE_V2_TIME_COMPARISON_ENABLED` feature flag is removed. Nothing has read it
+  since [#37072](https://github.com/apache/superset/pull/37072) made time comparison
+  in the AG Grid table (`ag-grid-table`) available without it. Remove it from `FEATURE_FLAGS` in
+  `superset_config.py` if you set it; a leftover entry is ignored.
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
   the same rules as tag deletion for a tag's name and description. Only an
   admin or the user who created a custom tag can change them: anyone else
