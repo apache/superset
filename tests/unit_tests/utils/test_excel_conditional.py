@@ -1174,6 +1174,43 @@ def test_write_explore_xlsx_pivot_value_format_skips_dimensions(
     assert sheet["D2"].number_format == "#,##0.00"
 
 
+@pytest.mark.parametrize(
+    "frame,form_data,verbose_map",
+    [
+        # raw rows: a dimension's verbose name is also the metric's label
+        (
+            pd.DataFrame([["a", 1234.5]], columns=["Sales", "Sales"]),
+            {"groupbyRows": ["category"], "metrics": ["Sales"]},
+            {"category": "Sales"},
+        ),
+        # pivoted, metrics on rows: a column value is also a dimension's name
+        (
+            pd.DataFrame({"year": [1234.5]}, index=["sales"]),
+            {"groupbyRows": ["year"], "groupbyColumns": ["attr"], "metrics": ["sales"]},
+            None,
+        ),
+    ],
+)
+def test_write_explore_xlsx_pivot_metric_sharing_a_dimension_name_keeps_format(
+    frame: pd.DataFrame,
+    form_data: dict[str, Any],
+    verbose_map: dict[str, str] | None,
+) -> None:
+    """A metric column keeps the value format when its header matches a dimension."""
+    include_index = not isinstance(frame.index, pd.RangeIndex)
+    payload = write_explore_xlsx(
+        frame,
+        {"viz_type": "pivot_table_v2", "valueFormat": ",.2f", **form_data},
+        include_index=include_index,
+        number_format=None,
+        export_kwargs={"index": include_index},
+        verbose_map=verbose_map,
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["B2"].value == 1234.5
+    assert sheet["B2"].number_format == "#,##0.00"
+
+
 def test_write_explore_xlsx_skips_rules_above_row_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
