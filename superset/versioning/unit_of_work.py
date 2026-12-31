@@ -26,6 +26,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import object_session, Session
+from sqlalchemy.util import IdentitySet
 from sqlalchemy_continuum import version_class, versioning_manager
 from sqlalchemy_continuum.operation import Operation, Operations
 from sqlalchemy_continuum.unit_of_work import UnitOfWork
@@ -104,17 +105,21 @@ def _changed_versioned_rows(session: Session, operations: Operations) -> list[An
     """Persistent versioned objects this flush will version: deletes, and
     updates of versioned columns or relationships (including parents the
     baseline listener queues for child changes). Objects that are merely
-    in ``session.dirty`` with no versioned change are left alone."""
-    deleted: set[Any] = set(session.deleted)
-    pending: set[Any] = {
+    in ``session.dirty`` with no versioned change are left alone.
+
+    The session also holds unversioned objects, and not all of them are
+    hashable (Flask-AppBuilder's ``ViewMenu`` is not), so collect by identity.
+    """
+    deleted: IdentitySet = session.deleted
+    pending: IdentitySet = IdentitySet(
         operation.target
         for _, operation in operations.items()
         if not operation.processed
-    }
+    )
     return sorted(
         (
             obj
-            for obj in set(chain(session.dirty, session.deleted, pending))
+            for obj in IdentitySet(chain(session.dirty, deleted, pending))
             if is_versioned(obj)
             and sa.inspect(obj).identity is not None
             and (obj in deleted or obj in pending or is_modified(obj))
@@ -277,7 +282,7 @@ class CaptureUnitOfWork(UnitOfWork):
         if not targets:
             return
         connection: Connection = session.connection()
-        deleted: set[Any] = set(session.deleted)
+        deleted: IdentitySet = session.deleted
         # One statement per table, rows in key order, so every writer takes
         # locks in the same global order. A table with any delete takes the
         # full lock for all its rows rather than splitting the key order.

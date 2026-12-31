@@ -392,12 +392,13 @@ export default typedMemo(function DataTable<D extends object>({
     const sig = signatureOfRows(rows);
 
     if (sig !== lastSigRef.current) {
-      lastSigRef.current = sig;
       if (rafRef.current != null) {
         cancelAnimationFrame(rafRef.current);
       }
       rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
         if (isMountedRef.current) {
+          lastSigRef.current = sig;
           // Only emit originals when the signature truly changed
           onFilteredRowsChange(rows.map(r => r.original as D));
         }
