@@ -68,6 +68,22 @@ from superset.sql.parse import (
 )
 from tests.integration_tests.conftest import with_feature_flags
 
+_SQLGLOT_VERSION = tuple(int(p) for p in sqlglot.__version__.split(".")[:3])
+_MYSQL_COMMENT_LEXER_FIXED = _SQLGLOT_VERSION >= (30, 22, 0)
+
+_XFAIL_OLD_MYSQL_LEXER = pytest.mark.xfail(
+    not _MYSQL_COMMENT_LEXER_FIXED,
+    reason=(
+        "sqlglot < 30.22.0 treats a bare '--' with no trailing space, and a lone "
+        "\\r, as still ending/opening a MySQL comment; 30.22 corrected both to "
+        "match real MySQL syntax. requirements/base.txt holds sqlglot at "
+        "30.17.0 because >=30.21 breaks DB2 LIMIT/OFFSET parsing "
+        "(Parser._parse_term gained a parse_mod argument DB2's override "
+        "doesn't accept) - see superset/sql/dialects/db2.py."
+        ),
+    strict=True,
+)
+
 
 def test_table() -> None:
     """
@@ -5949,11 +5965,11 @@ def test_sanitize_clause_moves_comments_out_of_adjacent_string_literals(
 @pytest.mark.parametrize(
     "engine, clause, expected",
     [
-        ("mysql", "a = 1--1", "a = 1--1"),
+        pytest.param("mysql", "a = 1--1", "a = 1--1", marks=_XFAIL_OLD_MYSQL_LEXER),
         ("mysql", "a = 1-- c", "a = 1 /* c */"),
         ("mysql", "a = 1--\tc", "a = 1 /*\tc */"),
         ("mysql", "a = 1 # c", "a = 1 /* c */"),
-        ("mysql", "a = 1 --c", "a = 1 --c"),
+        pytest.param("mysql", "a = 1 --c", "a = 1 --c", marks=_XFAIL_OLD_MYSQL_LEXER),
         ("snowflake", "a = 1 // c\n AND b = 2", "a = 1 /* c */\n AND b = 2"),
         ("clickhouse", "a = 1 # c", "a = 1 /* c */"),
         ("clickhouse", "a = 1 #! c", "a = 1 /* c */"),
@@ -6021,7 +6037,10 @@ def test_sanitize_clause_leaves_comment_markers_in_quoted_text_alone(
         ("postgresql", "a/**/=/**/1", "a /* */ = /* */ 1"),
         ("postgresql", "  a = 1 -- c  \n  ", "  a = 1 /* c  */"),
         ("postgresql", "a = 1 -- a\rAND b = 2", "a = 1 /* a */\rAND b = 2"),
-        ("mysql", "a = 1 -- a\rAND b = 2", "a = 1 /* a\rAND b = 2 */"),
+        pytest.param(
+            "mysql", "a = 1 -- a\rAND b = 2", "a = 1 /* a\rAND b = 2 */", 
+            marks=_XFAIL_OLD_MYSQL_LEXER
+            ),
         (
             "postgresql",
             "a = 1 -- a\n-- b\n/* c */ -- d",
