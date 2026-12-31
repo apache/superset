@@ -75,6 +75,11 @@ def _setup(
         columns=[
             TableColumn(column_name="region", type="VARCHAR(10)", groupby=True),
             TableColumn(column_name="tenant", type="VARCHAR(10)"),
+            TableColumn(
+                column_name="stored_amount",
+                type="INTEGER",
+                expression="(SELECT MAX(amount) FROM table_b)",
+            ),
         ],
         metrics=[
             SqlMetric(
@@ -433,12 +438,13 @@ def test_stored_metric_not_checked_per_viewer(
 
 def _cache_keys_per_viewer(
     app: Flask, datasource: Any, query: dict[str, Any]
-) -> list[list[Any]]:
+) -> list[list[str]]:
+    """Collect the extra cache keys for two signed-in viewers."""
     from flask_appbuilder.security.sqla.models import User
 
     from superset.utils.core import override_user
 
-    keys = []
+    keys: list[list[str]] = []
     with app.test_request_context():
         for user_id in (1, 2):
             with override_user(User(id=user_id, username=f"viewer{user_id}")):
@@ -446,16 +452,74 @@ def _cache_keys_per_viewer(
     return keys
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param(_query(metrics=["stored_table_b_max"]), id="metric"),
+        pytest.param(_query(columns=["stored_amount"]), id="column"),
+        pytest.param(
+            _query(filter=[{"col": "stored_amount", "op": ">", "val": 0}]),
+            id="filter-on-column",
+        ),
+        pytest.param(
+            _query(columns=[{"sqlExpression": "stored_amount", "label": "amount"}]),
+            id="column-by-reference",
+        ),
+    ],
+)
+def test_saved_subquery_cache_key_shared_with_same_rls(
+    mocker: MockerFixture, session: Session, app: Flask, query: dict[str, Any]
+) -> None:
+    """Saved SQL contributes its row filters without a viewer access check."""
+    from superset import security_manager
+
+    datasets: dict[str, Any] = _setup(mocker, session, granted=frozenset({"people"}))
+    mocker.patch.object(
+        security_manager,
+        "get_rls_filters",
+        side_effect=lambda table: (
+            [SimpleNamespace(id=1, clause="amount < 100", group_key=None)]
+            if table.table_name == "table_b"
+            else []
+        ),
+    )
+    keys: list[list[str]] = _cache_keys_per_viewer(app, datasets["people"], query)
+    assert any("amount < 100" in key for key in keys[0])
+    assert not any(key.startswith("subquery-tables-read-by-user-") for key in keys[0])
+    assert keys[0] == keys[1]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param(_metric_query(TABLE_B), id="adhoc-metric"),
+        pytest.param(
+            _query(columns=[{"sqlExpression": TABLE_B, "label": "amount"}]),
+            id="adhoc-column",
+        ),
+        pytest.param(
+            _query(extras={"where": "(SELECT MAX(amount) FROM table_b) > 0"}),
+            id="where",
+        ),
+        pytest.param(_query(extras={"having": f"{TABLE_B} > 0"}), id="having"),
+        pytest.param(
+            _query(metrics=["stored_table_b_max", _sql_metric(TABLE_B)]),
+            id="same-sql-saved-and-adhoc",
+        ),
+    ],
+)
 def test_cache_key_scoped_to_viewer_when_subquery_reads_other_table(
-    mocker: MockerFixture, session: Session, app: Flask
+    mocker: MockerFixture, session: Session, app: Flask, query: dict[str, Any]
 ) -> None:
     """The check runs when SQL is built, which a cache hit skips, so a result
     that read another table is not shared between viewers."""
-    datasets = _setup(mocker, session, granted=frozenset({"people", "table_b"}))
-    first, second = _cache_keys_per_viewer(
-        app, datasets["people"], _metric_query(TABLE_B)
+    datasets: dict[str, Any] = _setup(
+        mocker, session, granted=frozenset({"people", "table_b"})
     )
-    assert first != second
+    keys: list[list[str]] = _cache_keys_per_viewer(app, datasets["people"], query)
+    assert keys[0] != keys[1]
+    assert "subquery-tables-read-by-user-1" in keys[0]
+    assert "subquery-tables-read-by-user-2" in keys[1]
 
 
 def test_cache_key_shared_when_subquery_reads_own_table(

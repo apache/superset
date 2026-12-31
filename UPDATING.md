@@ -52,10 +52,10 @@ assists people when migrating to a new version.
   table of its own, so every table its sub-query reads must be an accessible
   physical dataset, and embedded users cannot use a sub-query that reads a table
   there. Calculated columns and metrics saved on a dataset are not checked
-  against the viewer, as before. Charts using such sub-queries are refused, for admins too. Where the
-  table is not registered, registering it as a physical dataset and granting
-  access restores the chart; the other cases need the SQL rewritten as noted
-  above.
+  against the viewer, as before. The refusals listed above apply to admins too.
+  Where the table is not registered, registering it as a physical dataset and
+  granting access restores the chart. The other cases need the SQL rewritten
+  as noted above.
 - On ClickHouse, a table named without a `FROM` in custom SQL now counts as a
   sub-query: `x IN table`, `x IN (table)` with a single name in the parentheses,
   the function spellings of `IN` such as `notIn(x, table)` and

@@ -2148,6 +2148,13 @@ class SqlExpressionContext:
     template_processor: BaseTemplateProcessor | None
 
 
+class CacheKeyExpression(NamedTuple):
+    """Rendered SQL and whether execution checks its tables for the viewer."""
+
+    sql: str
+    request_supplied: bool
+
+
 class SoftDeleteMixin:
     """Mixin that adds soft-delete support to a SQLAlchemy model.
 
@@ -5457,9 +5464,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         col: AdhocColumn,
         rendered_sql: str,
         render: Callable[[str], str | None],
-    ) -> str | None:
+    ) -> CacheKeyExpression | None:
         """Query-backed adhoc columns execute their rendered SQL literally."""
-        return rendered_sql
+        return CacheKeyExpression(rendered_sql, request_supplied=True)
 
     def _get_query_sql_expressions(  # noqa: C901
         self,
@@ -5469,7 +5476,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         removed_filters: list[str],
         opaque_templates: list[str],
         prequery_objs: list[QueryObjectDict],
-    ) -> list[str]:
+    ) -> list[CacheKeyExpression]:
         """Render SQL-bearing chart fields without building a chart or its prequeries.
 
         Render each source expression once, matching execution, but through
@@ -5489,7 +5496,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             if utils.is_adhoc_column(col)
         }
         metric_labels = {utils.get_metric_name(metric) for metric in selected_metrics}
-        expressions: list[str] = []
+        expressions: list[CacheKeyExpression] = []
 
         def render(expression: str) -> str | None:
             """Render like execution without running macros; None when opaque."""
@@ -5508,10 +5515,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             finally:
                 removed_filters[:] = removed
 
-        def add_expression(expression: str) -> None:
+        def add_expression(expression: str, *, request_supplied: bool) -> None:
             """Render source SQL, preserving literal Jinja in its output."""
             if (rendered := render(expression)) is not None:
-                expressions.append(rendered)
+                expressions.append(CacheKeyExpression(rendered, request_supplied))
 
         def add(value: Any, metric: bool = False) -> None:
             """Resolve stored references in the namespace used by the query sink."""
@@ -5520,17 +5527,20 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # Saved columns without expressions are quoted identifiers.
                 # Unknown selection strings have a separate SQL fallback below.
                 if expression := references.get(value):
-                    add_expression(expression)
+                    add_expression(expression, request_supplied=False)
             elif isinstance(value, dict):
                 if (sql := value.get("sqlExpression")) and (
                     sql := render(sql)
                 ) is not None:
-                    if not metric:
-                        sql = self._get_adhoc_column_rls_expression(
+                    source: CacheKeyExpression | None = (
+                        CacheKeyExpression(sql, request_supplied=True)
+                        if metric
+                        else self._get_adhoc_column_rls_expression(
                             cast(AdhocColumn, value), sql, render
                         )
-                    if sql:
-                        expressions.append(sql)
+                    )
+                    if source and source.sql:
+                        expressions.append(source)
                 add(value.get("column"))
                 add(value.get("column_name"))
 
@@ -5560,7 +5570,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     add(granularity)
             elif (col := self._get_filter_column(value, columns_by_name)) is not None:
                 if value not in removed_filters and col.expression:
-                    add_expression(col.expression)
+                    add_expression(col.expression, request_supplied=False)
             elif value in metrics:
                 add(value, metric=True)
             elif value in adhoc_columns_by_label:
@@ -5592,10 +5602,14 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 # GROUP BY executes unknown strings as SQL. Detail selections
                 # quote them before rendering, unlike saved bare column names.
                 if not need_groupby:
-                    add_expression(self.database.quote_identifier(value))
+                    add_expression(
+                        self.database.quote_identifier(value), request_supplied=True
+                    )
                 elif (rendered := render(value)) is not None:
                     rendered_groupby[value] = rendered
-                    expressions.append(rendered)
+                    expressions.append(
+                        CacheKeyExpression(rendered, request_supplied=True)
+                    )
             else:
                 add(value)
         for metric_value in selected_metrics:
@@ -5631,12 +5645,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         extras = query_obj.get("extras") or {}
         for key in ("where", "having"):
             if extras.get(key):
-                add_expression(extras[key])
+                add_expression(extras[key], request_supplied=True)
         if (
             query_obj.get("apply_fetch_values_predicate")
             and self.fetch_values_predicate
         ):
-            add_expression(self.fetch_values_predicate)
+            add_expression(self.fetch_values_predicate, request_supplied=False)
         series_limit = query_obj.get("series_limit") or (
             query_obj.get("timeseries_limit")
             if query_obj.get("is_timeseries", True)
@@ -5804,7 +5818,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             opaque_templates,
             prequery_objs,
         ):
-            sql = f"SELECT {expression}"
+            sql = f"SELECT {expression.sql}"
             try:
                 parsed = SQLStatement(sql, self.db_engine_spec.engine)
             except SupersetParseError:
@@ -5813,9 +5827,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             else:
                 if not parsed.has_subquery():
                     continue
-                reads_other_table = reads_other_table or self._reads_other_table(
-                    parsed, resolve_catalog, resolve_expression_schema
-                )
+                # Saved SQL still contributes RLS predicates below, but only
+                # request SQL gets a per-viewer table access check at execution.
+                if expression.request_supplied and not reads_other_table:
+                    reads_other_table = self._reads_other_table(
+                        parsed, resolve_catalog, resolve_expression_schema
+                    )
             if security_manager.is_guest_user():
                 # What a guest's sub-query may read is checked when the SQL is
                 # built, which a cache hit skips, so a guest is never served a

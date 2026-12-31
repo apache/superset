@@ -132,6 +132,7 @@ from superset.models.core import Database
 from superset.models.helpers import (
     _is_temporal_column,
     AuditMixinNullable,
+    CacheKeyExpression,
     CertificationMixin,
     ExploreMixin,
     get_effective_hours_offset,
@@ -2783,14 +2784,18 @@ class SqlaTable(
         col: AdhocColumn,
         rendered_sql: str,
         render: Callable[[str], str | None],
-    ) -> str | None:
+    ) -> CacheKeyExpression | None:
         """Match adhoc execution's metadata lookup and quoted-reference fallback."""
+        sql: str | None
         if saved_column := self.get_column(rendered_sql.strip()):
-            return render(saved_column.expression) if saved_column.expression else None
+            if saved_column.expression and (sql := render(saved_column.expression)):
+                return CacheKeyExpression(sql, request_supplied=False)
+            return None
         if col.get("isColumnReference"):
             # Render the quoted source, never the already-rendered lookup SQL.
-            return render(self.database.quote_identifier(col["sqlExpression"]))
-        return rendered_sql
+            sql = render(self.database.quote_identifier(col["sqlExpression"]))
+            return CacheKeyExpression(sql, request_supplied=True) if sql else None
+        return CacheKeyExpression(rendered_sql, request_supplied=True)
 
     def _shift_temporal_column_if_needed(
         self,
