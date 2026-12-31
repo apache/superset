@@ -18,8 +18,9 @@
  */
 
 import { useState } from 'react';
-import { fireEvent, render, screen } from '@superset-ui/core/spec';
-import { Input } from '../Input';
+import { fireEvent, render, screen } from '../../testing';
+import { Input } from 'antd';
+import { supersetTheme } from '../../theme';
 import { mergeResizableConfig, Modal } from './Modal';
 
 const drag = (
@@ -227,4 +228,54 @@ test('Modal draggable draggableConfig can still opt a draggable modal out of dra
   drag(trigger, [100, 50], [150, 90]);
 
   expect(isDragged()).toBe(false);
+});
+
+test('Modal keeps its close icon out of the accessible name of the close button', () => {
+  render(
+    <Modal show onHide={() => {}} title="Edit Dataset">
+      content
+    </Modal>,
+  );
+  const icon = screen.getByTestId('close-modal-btn');
+  expect(icon).toHaveAttribute('aria-hidden', 'true');
+  expect(icon).toHaveStyle({ fontSize: `${supersetTheme.fontSizeLG}px` });
+  expect(screen.getByRole('button', { name: 'Close' })).toContainElement(icon);
+});
+
+test.each([{ draggable: false }, { draggable: true }])(
+  'Modal keeps interactive title content mounted across re-renders (draggable: $draggable)',
+  ({ draggable }) => {
+    const renderModal = (content: string) => (
+      <Modal
+        show
+        onHide={() => {}}
+        title={<Input data-test="title-input" defaultValue="" />}
+        draggable={draggable}
+        name="test"
+      >
+        {content}
+      </Modal>
+    );
+    const { rerender } = render(renderModal('before'));
+
+    const input = screen.getByTestId('title-input');
+    input.focus();
+    fireEvent.change(input, { target: { value: 'New name' } });
+    rerender(renderModal('after'));
+
+    expect(screen.getByText('after')).toBeInTheDocument();
+    expect(screen.getByTestId('title-input')).toBe(input);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue('New name');
+  },
+);
+
+test('Modal renders its header when the title is empty', () => {
+  render(
+    <Modal show onHide={() => {}} title="" name="test">
+      content
+    </Modal>,
+  );
+
+  expect(document.querySelector('.ant-modal-header')).toBeInTheDocument();
 });

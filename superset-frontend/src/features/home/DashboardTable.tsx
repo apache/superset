@@ -46,6 +46,7 @@ import { DeleteModal, Loading } from '@superset-ui/core/components';
 import PropertiesModal from 'src/dashboard/components/PropertiesModal';
 import DashboardCard from 'src/features/dashboards/DashboardCard';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { findPermission } from 'src/utils/findPermission';
 import { navigateTo } from 'src/utils/navigationUtils';
 import { SKIP_LIST_VIEW_STATE_RESTORE } from 'src/components/ListView/useListViewStatePersistence';
 import EmptyState from './EmptyState';
@@ -64,6 +65,7 @@ function DashboardTable({
   onActivityRefresh,
 }: DashboardTableProps) {
   const history = useHistory();
+  const canCreate = findPermission('can_write', 'Dashboard', user?.roles);
   const defaultTab = getItem(
     LocalStorageKeys.HomepageDashboardFilter,
     TableTab.Other,
@@ -221,21 +223,25 @@ function DashboardTable({
         backgroundColor="transparent"
         tabs={menuTabs}
         buttons={[
-          {
-            icon: (
-              <Icons.PlusOutlined
-                iconSize="m"
-                data-test="add-annotation-layer-button"
-              />
-            ),
-            name: t('Dashboard'),
-            buttonStyle: 'secondary',
-            loading: creatingDashboard,
-            onClick: () => {
-              setCreatingDashboard(true);
-              navigateTo('/dashboard/new/', { assign: true });
-            },
-          },
+          ...(canCreate
+            ? [
+                {
+                  icon: (
+                    <Icons.PlusOutlined
+                      iconSize="m"
+                      data-test="add-annotation-layer-button"
+                    />
+                  ),
+                  name: t('Dashboard'),
+                  buttonStyle: 'secondary' as const,
+                  loading: creatingDashboard,
+                  onClick: () => {
+                    setCreatingDashboard(true);
+                    navigateTo('/dashboard/new/', { assign: true });
+                  },
+                },
+              ]
+            : []),
           {
             name: t('View All »'),
             buttonStyle: 'link',
@@ -316,7 +322,11 @@ function DashboardTable({
         </CardContainer>
       )}
       {dashboards.length === 0 && (
-        <EmptyState tableName={WelcomeTable.Dashboards} tab={activeTab} />
+        <EmptyState
+          tableName={WelcomeTable.Dashboards}
+          tab={activeTab}
+          canCreate={canCreate}
+        />
       )}
       {preparingExport && <Loading />}
     </>
