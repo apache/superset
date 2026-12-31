@@ -1624,3 +1624,98 @@ def test_pivot_std_var_use_numpy_population_statistics() -> None:
     assert result.loc["a", ("v_var", "x")] == 1.0
     assert result.loc["b", ("v_std", "y")] == 0.0
     assert result.loc["b", ("v_var", "y")] == 0.0
+
+
+def _margins_df() -> DataFrame:
+    return DataFrame(
+        {
+            "row": ["A", "A", "B", "B"],
+            "col": ["X", "Y", "X", "Y"],
+            "m1": [1.0, 2.0, 3.0, 4.0],
+            "m2": [10.0, np.nan, 30.0, 40.0],
+        }
+    )
+
+
+_MARGINS_AGGREGATES = {
+    "m1": {"column": "m1", "operator": "sum"},
+    "m2": {"column": "m2", "operator": "sum"},
+}
+
+
+@pytest.mark.parametrize("drop_missing_columns", [True, False])
+def test_pivot_margins_ignore_other_metrics_nulls(
+    drop_missing_columns: bool,
+) -> None:
+    """A NULL in one metric must not shrink another metric's totals.
+
+    ``m2`` is NaN at (A, Y). The ``m1`` row total for A is 1 + 2 = 3, the
+    ``m1`` column total for Y is 2 + 4 = 6 and the grand total is 10,
+    regardless of ``drop_missing_columns``. The margin column must also
+    survive ``drop_missing_columns=False``, whose Cartesian-product filter
+    previously removed it while keeping the margin row.
+    """
+    result = pivot(
+        df=_margins_df(),
+        index=["row"],
+        columns=["col"],
+        aggregates=_MARGINS_AGGREGATES,
+        marginal_distributions=True,
+        marginal_distribution_name="All",
+        drop_missing_columns=drop_missing_columns,
+    )
+    assert result.loc["A", ("m1", "All")] == 3.0
+    assert result.loc["All", ("m1", "Y")] == 6.0
+    assert result.loc["All", ("m1", "All")] == 10.0
+    assert result.loc["A", ("m2", "All")] == 10.0
+    assert result.loc["All", ("m2", "All")] == 80.0
+
+
+def test_pivot_margins_default_name() -> None:
+    """Omitting the margin name uses the documented ``All`` default instead
+    of passing ``None`` through to pandas, which rejects it."""
+    result = pivot(
+        df=_margins_df(),
+        index=["row"],
+        columns=["col"],
+        aggregates=_MARGINS_AGGREGATES,
+        marginal_distributions=True,
+    )
+    assert result.loc["All", ("m1", "All")] == 10.0
+
+
+def test_pivot_margins_without_columns_grand_total() -> None:
+    """Without column groupings the margin row is the grand total, and a
+    NULL in ``m2`` must not shrink the ``m1`` total from 10 to 8."""
+    result = pivot(
+        df=_margins_df(),
+        index=["row"],
+        aggregates=_MARGINS_AGGREGATES,
+        marginal_distributions=True,
+        marginal_distribution_name="All",
+    )
+    assert result.loc["All", "m1"] == 10.0
+    assert result.loc["All", "m2"] == 80.0
+
+
+def test_pivot_margins_drop_missing_still_drops_all_nan_category() -> None:
+    """``drop_missing_columns=True`` with margins still drops a category
+    whose entries are all missing, while keeping the margin column."""
+    df = DataFrame(
+        {
+            "row": ["A", "A", "B", "B"],
+            "col": ["X", "Y", "X", "Y"],
+            "m": [np.nan, 2.0, np.nan, 4.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["row"],
+        columns=["col"],
+        aggregates={"m": {"column": "m", "operator": "mean"}},
+        marginal_distributions=True,
+        marginal_distribution_name="All",
+        drop_missing_columns=True,
+    )
+    assert result.columns.tolist() == [("m", "Y"), ("m", "All")]
+    assert result.loc["All", ("m", "All")] == 3.0

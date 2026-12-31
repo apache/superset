@@ -444,12 +444,24 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
     # the common case where no metric is entirely all-NaN.
     # https://github.com/apache/superset/issues/15956
     # https://github.com/pandas-dev/pandas/issues/18030
+    # The chart-data schema documents ``All`` as the default margin name,
+    # but pandas rejects ``margins_name=None`` instead of defaulting it.
+    margins_name = (
+        marginal_distribution_name if marginal_distribution_name is not None else "All"
+    )
     pivot_key_set: set[tuple[Any, ...]] = set()
     if not drop_missing_columns and columns:
         # Only the distinct combinations matter, so don't visit every row.
         for row in df[columns].drop_duplicates().itertuples():
             for metric in metric_names:
                 pivot_key_set.add((metric, *row[1:]))
+        if marginal_distributions:
+            # The margin column is not an input combination, so the
+            # Cartesian-product filter below would drop it while keeping
+            # the margin row. pandas places the margin name at the first
+            # column level and pads the remaining levels with empty strings.
+            for metric in metric_names:
+                pivot_key_set.add((metric, margins_name, *[""] * (len(columns) - 1)))
     orig_columns_df = df[columns] if columns else None
 
     df = df.pivot_table(
@@ -458,9 +470,15 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
         columns=columns,
         aggfunc=aggfunc,
         fill_value=metric_fill_value,
-        dropna=drop_missing_columns,
+        # With margins, ``dropna=True`` does more than drop all-NaN output
+        # columns: pandas excludes every input row holding a NaN in any
+        # metric from the margin calculation, so one metric's NULL silently
+        # shrinks the other metrics' row, column and grand totals. Compute
+        # the margins over all rows and apply the missing-column drop to
+        # the result below instead.
+        dropna=False if marginal_distributions else drop_missing_columns,
         margins=marginal_distributions,
-        margins_name=marginal_distribution_name,
+        margins_name=margins_name,
     )
 
     if rename_map:
@@ -472,6 +490,28 @@ def pivot(  # pylint: disable=too-many-arguments  # noqa: C901
             df = df.rename(columns=rename_map)
 
     if drop_missing_columns:
+        if marginal_distributions and not df.empty:
+            # The pivot ran with ``dropna=False`` so the margins are correct
+            # (see above); now drop the all-NaN columns ``dropna=True``
+            # would have removed. The margin column itself is kept even
+            # when it is all-NaN: the caller asked for totals, and dropping
+            # it would leave a margin row with no matching column.
+            def _is_margin_column(column: Any) -> bool:
+                return (
+                    isinstance(column, tuple)
+                    and len(column) > 1
+                    and column[1] == margins_name
+                    and all(level == "" for level in column[2:])
+                )
+
+            all_missing = df.isna().all(axis=PandasAxis.ROW)
+            df = df.drop(
+                columns=[
+                    column
+                    for column in df.columns[all_missing]
+                    if not _is_margin_column(column)
+                ]
+            )
         df = _restore_dropped_metric_columns(df, metric_names, orig_columns_df)
     elif pivot_key_set and not df.empty:
         df = df.drop(df.columns.difference(pivot_key_set), axis=PandasAxis.COLUMN)
