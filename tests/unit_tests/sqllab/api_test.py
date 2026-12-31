@@ -60,6 +60,11 @@ def test_streaming_csv_sanitizes_user_filename() -> None:
         assert bad not in filename
 
 
+def test_streaming_csv_appends_csv_extension_when_missing() -> None:
+    """A client-supplied filename without .csv gets the .csv extension appended."""
+    assert _disposition_filename("my_query_results") == "my_query_results.csv"
+
+
 def test_streaming_csv_preserves_normal_filename() -> None:
     """A normal filename passes through unchanged."""
     assert _disposition_filename("my_results.csv") == "my_results.csv"
