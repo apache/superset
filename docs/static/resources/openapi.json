@@ -32215,7 +32215,7 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "description": "Selected dimension names mapped to ISO durations; null explicitly requests native values.",
+                    "description": "Selected dimensions mapped to grain_options IDs; null explicitly requests native values.",
                     "type": "object"
                   },
                   "selected_dimensions": {
