@@ -14,11 +14,19 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, patch, PropertyMock
 
 import pandas as pd
+import pyarrow as pa
 import pytest
+from superset_core.semantic_layers.errors import SemanticViewConfigurationError
+from superset_core.semantic_layers.transport import (
+    ProviderRequestError,
+    ProviderRequestFailure,
+)
+from superset_core.semantic_layers.types import Metric
 
 from superset.common import query_actions
 from superset.common.chart_data import ChartDataResultType
@@ -34,6 +42,7 @@ from superset.common.query_actions import (
     get_query_results_with_timing,
 )
 from superset.common.query_object import QueryObject
+from superset.connectors.sqla.models import BaseDatasource
 from superset.exceptions import QueryObjectValidationError
 from superset.utils.core import QueryObjectFilterClause
 
@@ -106,6 +115,57 @@ def test_prepare_samples_query_marks_query_as_system_sampling() -> None:
     assert prepared.extras.get("system_sampling") is True
     assert "system_sampling" not in query_obj.extras
     assert query_obj.extras is original_extras
+
+
+@pytest.mark.parametrize("timed", [False, True])
+@pytest.mark.parametrize("query_datasource", [False, True])
+@pytest.mark.parametrize("force_cached", [False, True])
+def test_samples_refuse_unsupported_datasource_before_acquisition(
+    timed: bool, query_datasource: bool, force_cached: bool
+) -> None:
+    """Both result dispatchers refuse samples before cache or provider work."""
+    datasource: SimpleNamespace = SimpleNamespace(supports_samples=False, columns=[])
+    context: MagicMock = MagicMock()
+    context.datasource = (
+        SimpleNamespace(supports_samples=True) if query_datasource else datasource
+    )
+    query: QueryObject = QueryObject(columns=["region"], metrics=["count"])
+    if query_datasource:
+        query.datasource = cast(BaseDatasource, datasource)
+    acquire: MagicMock
+    with patch(
+        "superset.common.query_actions._get_full_with_timing",
+        return_value=({}, QueryAcquisitionTiming(0, 0, 0, 0), 0),
+    ) as acquire:
+        with pytest.raises(
+            QueryObjectValidationError,
+            match=r"^Samples are not available for this datasource type\.$",
+        ):
+            (get_query_results_with_timing if timed else get_query_results)(
+                ChartDataResultType.SAMPLES, context, query, force_cached
+            )
+        acquire.assert_not_called()
+    assert query.columns == ["region"]
+    assert query.metrics == ["count"]
+    assert "system_sampling" not in query.extras
+
+
+@pytest.mark.parametrize("explicit_support", [False, True])
+def test_samples_keep_supported_and_legacy_datasources(explicit_support: bool) -> None:
+    """The optional capability preserves samples for existing dataset classes."""
+    datasource: SimpleNamespace = SimpleNamespace(columns=[{"column_name": "region"}])
+    if explicit_support:
+        datasource.supports_samples = True
+    context: MagicMock = MagicMock(datasource=datasource)
+    query: QueryObject = QueryObject(columns=[], metrics=["count"])
+
+    prepared: QueryObject = _prepare_samples_query(context, query)
+
+    assert prepared.columns == ["region"]
+    assert prepared.metrics is None
+    assert prepared.extras["system_sampling"] is True
+    assert query.columns == []
+    assert query.metrics == ["count"]
 
 
 def test_timed_dataframe_result_uses_sidecar_and_continuous_total() -> None:
@@ -407,3 +467,201 @@ def test_get_query_falls_back_when_datasource_has_no_extended_form() -> None:
 
     assert result["query"] == "SELECT 1;"
     assert "rejected_filters" not in result
+
+
+@pytest.mark.parametrize(
+    "result_type", [ChartDataResultType.FULL, ChartDataResultType.RESULTS]
+)
+@pytest.mark.parametrize("reported_cache_status", ["HIT", "MISS"])
+@pytest.mark.parametrize(
+    "values,metric_type,grouped,expected",
+    [
+        ([None], pa.int64(), False, True),
+        ([None], pa.float64(), False, True),
+        ([None], pa.decimal128(10, 2), False, True),
+        ([None], pa.duration("us"), False, True),
+        ([0], pa.int64(), False, False),
+        ([None, None], pa.int64(), False, False),
+        ([], pa.int64(), False, False),
+        ([None], pa.int64(), True, False),
+        ([None], pa.string(), False, False),
+        ([None], pa.bool_(), False, False),
+    ],
+)
+def test_semantic_null_result_guidance(
+    result_type: ChartDataResultType,
+    reported_cache_status: str,
+    values: list[int | None],
+    metric_type: pa.DataType,
+    grouped: bool,
+    expected: bool,
+) -> None:
+    """Guidance preserves native values and does not infer source-row absence."""
+    from superset.semantic_layers.models import SemanticView
+
+    datasource: SemanticView = SemanticView()
+    query: QueryObject = QueryObject(
+        metrics=["revenue"],
+        columns=["region"] if grouped else [],
+        result_type=result_type,
+    )
+    frame: pd.DataFrame = pd.DataFrame({"revenue": pd.Series(values, dtype=object)})
+    context: MagicMock = MagicMock()
+    context.get_data.return_value = frame.to_dict(orient="records")
+    payload: dict[str, Any] = {
+        "df": frame.copy(),
+        "status": QueryStatus.SUCCESS,
+        "rowcount": len(frame),
+        "semantic_cache_status": reported_cache_status,
+        "applied_filter_columns": [],
+        "rejected_filter_columns": [],
+    }
+    with (
+        patch.object(
+            SemanticView,
+            "_provider_metrics",
+            return_value={
+                Metric(id="revenue", name="revenue", type=metric_type, definition="sum")
+            },
+        ),
+        patch.object(query_actions, "_get_datasource", return_value=datasource),
+        patch.object(query_actions, "_detect_currency", return_value=None),
+        patch.object(query_actions, "_filter_status", return_value={}),
+        patch.object(query_actions, "extract_dataframe_dtypes", return_value=[0]),
+        patch.object(query_actions, "extract_display_labels", return_value={}),
+    ):
+        result: dict[str, Any] = query_actions._materialize_full_payload(
+            context, query, payload
+        )
+    assert bool(result.get("warning")) is expected
+    if expected:
+        assert result["warning"] == "No numeric metric values returned for this range."
+    assert result["data"] == frame.to_dict(orient="records")
+    assert result["rowcount"] == len(frame)
+    assert result["semantic_cache_status"] == reported_cache_status
+
+
+@pytest.mark.parametrize(
+    "case", ["mixed", "timeseries", "unknown", "dataset", "warning"]
+)
+def test_semantic_null_guidance_boundaries(case: str) -> None:
+    """A NULL observation is scoped to declared metrics, not general no-data."""
+    from superset.semantic_layers.models import SemanticView
+
+    datasource: SemanticView | MagicMock = (
+        SemanticView() if case != "dataset" else MagicMock()
+    )
+    query: QueryObject = QueryObject(
+        metrics=["revenue", "orders"], is_timeseries=case == "timeseries"
+    )
+    frame: pd.DataFrame = pd.DataFrame(
+        {"revenue": [None], "orders": [0 if case == "mixed" else None]}
+    )
+    context: MagicMock = MagicMock()
+    context.get_data.return_value = frame.to_dict(orient="records")
+    declared: set[Metric] = {
+        Metric(id="revenue", name="revenue", type=pa.float64(), definition="sum"),
+        *(
+            []
+            if case == "unknown"
+            else [Metric(id="orders", name="orders", type=pa.int64(), definition="sum")]
+        ),
+    }
+    payload: dict[str, Any] = {
+        "df": frame.copy(),
+        "status": QueryStatus.SUCCESS,
+        "warning": "Existing warning",
+        "applied_filter_columns": [],
+        "rejected_filter_columns": [],
+    }
+    discovery: MagicMock
+    with (
+        patch.object(
+            SemanticView, "_provider_metrics", return_value=declared
+        ) as discovery,
+        patch.object(query_actions, "_get_datasource", return_value=datasource),
+        patch.object(query_actions, "_detect_currency", return_value=None),
+        patch.object(query_actions, "_filter_status", return_value={}),
+        patch.object(query_actions, "extract_dataframe_dtypes", return_value=[0, 0]),
+        patch.object(query_actions, "extract_display_labels", return_value={}),
+    ):
+        result: dict[str, Any] = query_actions._materialize_full_payload(
+            context, query, payload
+        )
+    assert result["warning"] == (
+        "Existing warning\nNo numeric metric values returned for this range."
+        if case == "warning"
+        else "Existing warning"
+    )
+    assert result["data"] == frame.to_dict(orient="records")
+    if case in {"mixed", "timeseries", "dataset"}:
+        discovery.assert_not_called()
+
+
+def test_null_guidance_metadata_fault_does_not_discard_successful_result() -> None:
+    """Advisory discovery cannot turn acquired data into a backend failure."""
+    from superset.semantic_layers.exceptions import SemanticLayerExecutionError
+    from superset.semantic_layers.models import SemanticView
+
+    datasource: SemanticView = SemanticView()
+    query: QueryObject = QueryObject(metrics=["revenue"])
+    frame: pd.DataFrame = pd.DataFrame({"revenue": [None]})
+    with patch.object(
+        SemanticView, "_provider_metrics", side_effect=SemanticLayerExecutionError()
+    ):
+        assert (
+            query_actions._semantic_null_metric_warning(datasource, query, frame)
+            is None
+        )
+
+
+@pytest.mark.parametrize("reported_cache_status", ["HIT", "MISS"])
+@pytest.mark.parametrize("configuration_error", [False, True])
+def test_null_guidance_provider_refusal_preserves_successful_payload(
+    reported_cache_status: str, configuration_error: bool
+) -> None:
+    """Advisory metadata refusals retain already-acquired NULL rows."""
+    from superset.semantic_layers.models import SemanticView
+
+    datasource: SemanticView = SemanticView()
+    provider: MagicMock = MagicMock()
+    provider.get_metrics.side_effect = (
+        SemanticViewConfigurationError()
+        if configuration_error
+        else ProviderRequestError(ProviderRequestFailure.UNREACHABLE)
+    )
+    query: QueryObject = QueryObject(metrics=["revenue"])
+    frame: pd.DataFrame = pd.DataFrame({"revenue": [None]})
+    context: MagicMock = MagicMock()
+    context.get_data.return_value = [{"revenue": None}]
+    payload: dict[str, Any] = {
+        "df": frame,
+        "status": QueryStatus.SUCCESS,
+        "rowcount": 1,
+        "semantic_cache_status": reported_cache_status,
+        "warning": "Existing warning",
+        "applied_filter_columns": [],
+        "rejected_filter_columns": [],
+    }
+    with (
+        patch.object(
+            SemanticView,
+            "implementation",
+            new_callable=PropertyMock,
+            return_value=provider,
+        ),
+        patch.object(query_actions, "_get_datasource", return_value=datasource),
+        patch.object(query_actions, "_detect_currency", return_value=None),
+        patch.object(query_actions, "_filter_status", return_value={}),
+        patch.object(query_actions, "extract_dataframe_dtypes", return_value=[0]),
+        patch.object(query_actions, "extract_display_labels", return_value={}),
+    ):
+        result: dict[str, Any] = query_actions._materialize_full_payload(
+            context, query, payload
+        )
+    provider.get_metrics.assert_called_once_with()
+    assert result["data"] == [{"revenue": None}]
+    assert result["rowcount"] == 1
+    assert result["status"] == QueryStatus.SUCCESS
+    assert result["semantic_cache_status"] == reported_cache_status
+    assert result["warning"] == "Existing warning"

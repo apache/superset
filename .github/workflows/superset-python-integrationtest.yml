@@ -37,8 +37,9 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      python: ${{ steps.check.outputs.python }}
+      python-app: ${{ steps.check.outputs.python-app }}
       semantic-layers: ${{ steps.check.outputs.semantic-layers }}
+      db-backends: ${{ steps.check.outputs.db-backends }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,23 +103,34 @@ jobs:
         if: always()
         run: docker rm --force semantic-cache-sentinel || true
 
-  # test-mysql, test-postgres and test-sqlite each report a required
-  # context by their own name; a job skipped by its `if:` still reports it,
+  # test-mysql, test-postgres (as `test-postgres-required`) and test-sqlite
+  # each report a required context; a job skipped by its `if:` still reports it,
   # and GitHub counts a skipped check as passing. The change detector writes
-  # `python=true` only when Python files changed (nothing otherwise), so the
+  # `python-app=true` only when Python files other than unit tests and
+  # translation catalogs changed (nothing otherwise), so the
   # gate runs the tests on `true`, and also when `changes` itself failed: a
   # broken detector runs the suites rather than letting the required checks
   # pass unseen.
+  #
+  # On pull requests, test-mysql and test-sqlite also need `db-backends`:
+  # Postgres runs the full suite on every app-level Python change
+  # (`python-app`), and the other two backends run when the PR touches
+  # backend-sensitive code (the group's comment in scripts/change_detector.py).
+  # Pushes to master and release branches run all three on any app-level Python
+  # change, so a MySQL- or SQLite-only break outside those paths shows up on the
+  # next master run.
   test-mysql:
     needs: changes
     if: >-
       ${{
         !cancelled() &&
         (needs.changes.result == 'failure' ||
-         needs.changes.outputs.python == 'true')
+         (needs.changes.outputs.python-app == 'true' &&
+          (github.event_name != 'pull_request' ||
+           needs.changes.outputs.db-backends == 'true')))
       }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       # Declaring any permission drops the defaults, and checkout and `$/` actions
       # need read access wherever the repository is not public.
@@ -224,10 +236,10 @@ jobs:
       ${{
         !cancelled() &&
         (needs.changes.result == 'failure' ||
-         needs.changes.outputs.python == 'true')
+         needs.changes.outputs.python-app == 'true')
       }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       # Declaring any permission drops the defaults, and checkout and `$/` actions
       # need read access wherever the repository is not public.
@@ -298,11 +310,14 @@ jobs:
 
   test-sqlite:
     needs: changes
+    # See test-mysql.
     if: >-
       ${{
         !cancelled() &&
         (needs.changes.result == 'failure' ||
-         needs.changes.outputs.python == 'true')
+         (needs.changes.outputs.python-app == 'true' &&
+          (github.event_name != 'pull_request' ||
+           needs.changes.outputs.db-backends == 'true')))
       }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45

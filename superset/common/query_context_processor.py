@@ -20,9 +20,10 @@ import copy
 import logging
 import re
 import time
+from collections.abc import Sequence
 from contextlib import nullcontext
 from datetime import timedelta
-from typing import Any, cast, ClassVar, Sequence, TYPE_CHECKING
+from typing import Any, cast, ClassVar, TYPE_CHECKING
 
 import pandas as pd
 import pyarrow as pa
@@ -40,9 +41,13 @@ from superset.common.chart_data_timing import (
 )
 from superset.common.db_query_status import QueryStatus
 from superset.common.grouping_sets import grouping_marker_label
-from superset.common.query_actions import get_query_results_with_timing
+from superset.common.query_actions import (
+    get_query_results_with_timing,
+    validate_raw_row_support,
+)
 from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.common.utils.time_range_utils import (
+    get_dataset_now,
     get_since_until_from_time_range,
     get_time_range_from_filters,
 )
@@ -68,8 +73,10 @@ from superset.exceptions import (
     QueryObjectValidationMessage,
     SemanticResultCompletenessError,
     SupersetException,
+    SupersetGenericDBErrorException,
     SupersetSecurityException,
     SupersetTemplateException,
+    TimeOffsetQueryFailedException,
 )
 from superset.explorables.base import Explorable
 from superset.extensions import cache_manager, feature_flag_manager, security_manager
@@ -184,7 +191,11 @@ def _wire_window_totals(
     (processed) ``row_limit`` on both the ``QueryObject`` and its
     ``cache_values`` entry, so each page's cache key names the window its
     shares were computed over -- also when a caller overrode the limits or the
-    server capped them.
+    server capped them. The window's metrics are set the same way, as
+    ``window_metrics``: the page's shares divide by their sums, so pages over
+    windows with other metrics get other keys. They are stored by definition,
+    in the window's own order, since a series limit without a metric of its own
+    ranks the window's groups by its first metric.
 
     With ``select_page_metrics``, the window also selects its pages' metrics,
     on the ``QueryObject`` and in its ``cache_values`` entry: where the groups
@@ -246,6 +257,18 @@ def _wire_window_totals(
             ]
             if isinstance(raw_window, dict):
                 raw_window["metrics"] = list(window.metrics)
+    # Stamped after the loop: with ``select_page_metrics`` the window's final
+    # metrics are known only once every page has widened it.
+    window_metrics = list(window.metrics or [])
+    for index in pages:
+        raw = raw_queries[index] if index < len(raw_queries) else None
+        for rule in [
+            *_window_rules(queries[index].post_processing),
+            *_window_rules(
+                raw.get("post_processing") if isinstance(raw, dict) else None
+            ),
+        ]:
+            rule["options"]["window_metrics"] = window_metrics
     return pages
 
 
@@ -482,7 +505,10 @@ def _apply_time_range(
                 time_column,
             )
         query_object.from_dttm, query_object.to_dttm = get_since_until_from_time_range(
-            time_range, query_object.time_shift, query_object.extras
+            time_range,
+            query_object.time_shift,
+            query_object.extras,
+            now=get_dataset_now(query_object.datasource),
         )
 
 
@@ -500,7 +526,9 @@ def _apply_interval_overlap(
     on the start column does not drop the intervals again.
     """
     since, until = get_since_until_from_time_range(
-        query_object.time_range, extras=query_object.extras
+        query_object.time_range,
+        extras=query_object.extras,
+        now=get_dataset_now(query_object.datasource),
     )
     query_object.filter = [
         flt
@@ -808,6 +836,7 @@ class QueryContextProcessor:
                 with cancellable_chart_query(
                     self._query_context.client_id,
                     getattr(self._qc_datasource, "database", None),
+                    honor_stop_intent=self._query_context.honor_stop_intent,
                 ):
                     query_result = self.get_query_result(query_obj)
                 with timed("chart_data.query.annotations"):
@@ -1296,16 +1325,53 @@ class QueryContextProcessor:
         is honoured at the next one instead of being lost. Cancelling the
         statement executing right now is ``cancellable_chart_query``'s job.
         """
-        if chart_query_cancel_requested(self._query_context.client_id):
+        if self._stop_requested():
             return self._stopped_query_result()
         with fetch_memory_cap_disabled() if self._is_download() else nullcontext():
-            result = self._qc_datasource.get_query_result(query_object)
+            try:
+                result = self._qc_datasource.get_query_result(query_object)
+            except TimeOffsetQueryFailedException:
+                self._honor_recorded_stop()
+                if self._stop_requested():
+                    return self._stopped_query_result()
+                raise
         # A Stop that kills a statement the datasource ran internally (e.g. a
         # time-offset subquery) leaves a partial frame behind with a SUCCESS
-        # status; recheck so that result is never served or cached.
-        if chart_query_cancel_requested(self._query_context.client_id):
+        # status; recheck so that result is never served or cached. Dashboard
+        # renders recheck only here, where a leave could cache a chart without
+        # its shifted series.
+        if query_object.time_offsets:
+            self._honor_recorded_stop()
+        if self._stop_requested():
             return self._stopped_query_result()
         return result
+
+    def _stop_requested(self) -> bool:
+        """Whether the run's owner asked to stop it, for runs that check.
+
+        Dashboard renders don't: their only Stop is the viewer leaving, which
+        cancels the statement executing through its handle, and nobody is left
+        waiting on whatever the run would still do. The exception is a statement
+        whose empty result would pass for "no data"; see
+        ``_honor_recorded_stop``.
+        """
+        return self._query_context.honor_stop_intent and (
+            chart_query_cancel_requested(self._query_context.client_id)
+        )
+
+    def _honor_recorded_stop(self) -> None:
+        """Make a dashboard render honour a Stop recorded by this point.
+
+        For use after a statement that feeds the chart's query (a time offset,
+        the contribution totals). Cancelling one leaves an empty frame that reads
+        as "no data", so the rest of the run would succeed and cache a chart
+        that is missing it. Costs one registry read, and none for runs that
+        check for a Stop anyway.
+        """
+        if not self._query_context.honor_stop_intent:
+            self._query_context.honor_stop_intent = chart_query_cancel_requested(
+                self._query_context.client_id
+            )
 
     @staticmethod
     def _stopped_query_result() -> QueryResult:
@@ -1328,6 +1394,34 @@ class QueryContextProcessor:
             self._qc_datasource, "db_engine_spec", None
         )
         return bool(engine_spec and engine_spec.supports_grouping_sets)
+
+    def _limit_level_by_rows(self, sub_query: QueryObject) -> None:
+        """
+        Limit a rollup level to the chart's top ``row_limit`` leaf groups, as the
+        native GROUPING SETS query does, by expressing the row limit as a series
+        limit over every dimension. An explicit series limit takes precedence, and
+        semantic views (no engine spec) bound their levels separately.
+        """
+        engine_spec: type[BaseEngineSpec] | None = getattr(
+            self._qc_datasource, "db_engine_spec", None
+        )
+        if (
+            sub_query.row_limit
+            and not sub_query.series_limit
+            and sub_query.columns
+            # The time pseudo-column is not a real column the join can rank by.
+            and DTTM_ALIAS not in sub_query.columns
+            and engine_spec
+            and engine_spec.allows_joins
+            and engine_spec.allows_subqueries
+            # A plain-equality join would drop groups with a NULL dimension.
+            and engine_spec.supports_series_limit_null_join
+        ):
+            sub_query.series_columns = sub_query.columns
+            sub_query.series_limit = sub_query.row_limit
+            # The native path ranks by the main metric and has no "Others" group.
+            sub_query.series_limit_metric = None
+            sub_query.group_others_when_limit_reached = False
 
     @staticmethod
     def _limit_level_by_series(sub_query: QueryObject) -> None:
@@ -1393,14 +1487,15 @@ class QueryContextProcessor:
             level_labels: set[str] = set(level)
             sub_query = copy.copy(query_object)
             sub_query.grouping_sets = []
+            self._limit_level_by_rows(sub_query)
             self._limit_level_by_series(sub_query)
             sub_query.columns = [
                 label_to_column[label] for label in all_labels if label in level_labels
             ]
-            # The SQL native path does not apply row_limit to GROUPING SETS
-            # (see `use_grouping_sets` in models/helpers.py). Semantic pivots
-            # bound every level and refuse a result that reaches the limit;
-            # other datasources retain the unbounded fallback. The native path
+            # Semantic pivots bound every level and refuse a result that reaches
+            # the limit. Other datasources limit the leaf groups instead (see
+            # `_limit_level_by_rows`): a plain LIMIT per level would keep
+            # different groups at each one. The native path
             # applies `row_offset` exactly once,
             # to the combined multi-level result (see the unconditional
             # `qry.offset()` call in models/helpers.py). Applying the same
@@ -1574,8 +1669,14 @@ class QueryContextProcessor:
             with cancellable_chart_query(
                 self._query_context.client_id,
                 getattr(self._qc_datasource, "database", None),
+                honor_stop_intent=self._query_context.honor_stop_intent,
             ):
                 result = self._query_context.get_query_result(totals_query)
+            self._honor_recorded_stop()
+            if result.status == QueryStatus.FAILED and not self._stop_requested():
+                raise SupersetGenericDBErrorException(
+                    result.error_message or _("Totals query failed")
+                )
             df = result.df
 
         totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
@@ -1615,7 +1716,10 @@ class QueryContextProcessor:
         # grouping-sets fallback, one query object after another). Scope the
         # run so a Stop issued before or between them is honoured at the next
         # statement, and the recorded intent is cleared once the run is over.
-        with chart_query_run(self._query_context.client_id):
+        with chart_query_run(
+            self._query_context.client_id,
+            honor_stop_intent=self._query_context.honor_stop_intent,
+        ):
             return self._run_payload_result(cache_query_context, force_cached)
 
     def _run_payload_result(
@@ -2042,6 +2146,11 @@ class QueryContextProcessor:
                 raise SupersetTemplateException(str(ex)) from ex
         else:
             security_manager.raise_for_access(query_context=self._query_context)
+
+        # Refuse raw-row requests the source does not support before validating
+        # the queries, so the caller gets that refusal instead of guidance on
+        # the query's filters or time shift, and after the access decision.
+        validate_raw_row_support(self._query_context)
 
         for query in self._query_context.queries:
             query.validate()

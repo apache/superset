@@ -42,7 +42,7 @@ import {
 import { logging } from '@apache-superset/core/utils';
 import { URL_PARAMS } from 'src/constants';
 import { getUrlParam } from 'src/utils/urlUtils';
-import useEffectEvent from 'src/hooks/useEffectEvent';
+import useEventCallback from 'src/hooks/useEventCallback';
 import { ExploreStandaloneMode } from 'src/explore/constants';
 import { Loading } from '@superset-ui/core/components';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
@@ -283,6 +283,12 @@ const ExploreChartPanel = ({
           body: JSON.stringify({
             query_context: JSON.stringify(queryContext),
             query_context_generation: true,
+            // The chart state this context was built from: the server refuses
+            // the save if the chart changed since (for example, a version
+            // restore), so a context built from older settings is not stored.
+            ...(slice.changed_on && {
+              query_context_basis_changed_on: slice.changed_on,
+            }),
           }),
         });
       }
@@ -291,11 +297,23 @@ const ExploreChartPanel = ({
   );
 
   useEffect(() => {
-    updateQueryContext().catch(error => {
-      // Best-effort backfill; the chart renders either way. A 403 is expected
-      // (no write access, or a managed chart), so it stays at debug.
+    updateQueryContext().catch(async error => {
+      // Best-effort backfill; the chart renders either way. A 403 (no write
+      // access, or a managed chart) and a chart that changed after this
+      // context was built are expected, so they stay at debug. Any other 422
+      // means the context itself was rejected.
       const message = 'Skipped background query context backfill';
-      if (error?.status === 403) {
+      const body =
+        error?.status === 422 && typeof error.clone === 'function'
+          ? await error
+              .clone()
+              .json()
+              .catch(() => undefined)
+          : undefined;
+      if (
+        error?.status === 403 ||
+        body?.reason === 'query_context_basis_changed'
+      ) {
         logging.debug(message, error);
       } else {
         logging.warn(message, error);
@@ -351,10 +369,11 @@ const ExploreChartPanel = ({
 
   // Both are rebuilt by the parent along with form_data. Stable wrappers keep
   // them from redrawing the chart, and always call the latest version.
-  const setChartControlValue = useEffectEvent((name: string, value: unknown) =>
-    actions.setControlValue(name, value, chart.id),
+  const setChartControlValue = useEventCallback(
+    (name: string, value: unknown) =>
+      actions.setControlValue(name, value, chart.id),
   );
-  const handleQuery = useEffectEvent(() => onQuery?.());
+  const handleQuery = useEventCallback(() => onQuery?.());
 
   // Everything the chart is drawn from. A control change re-renders this whole
   // page, and the chart is the expensive part: the plugin transforms its data
@@ -631,8 +650,9 @@ const ExploreChartPanel = ({
     // is false. No update should be done when only `triggerRender` changes,
     // as this can trigger a query downstream based on incomplete form data.
     // (`latestQueryFormData` is only updated when a a valid request has been
-    // triggered).
-    if (!triggerRender) {
+    // triggered). A query that was just started always counts: `triggerRender`
+    // is still true then if the last changed control only affects the display.
+    if (!triggerRender || chart.chartStatus === 'loading') {
       setQueryFormData(chart.latestQueryFormData);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -692,7 +712,7 @@ const ExploreChartPanel = ({
       >
         {panelBody}
         <DataTablesPane
-          ownState={ownState}
+          ownState={mergedOwnState}
           queryFormData={queryFormData}
           datasource={datasource}
           queryForce={Boolean(force)}

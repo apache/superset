@@ -17,6 +17,7 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
 import {
   act,
   render,
@@ -29,6 +30,7 @@ import {
   registerTestView,
   cleanupExtensions,
 } from 'spec/helpers/extensionTestHelpers';
+import { addTranslation } from '@apache-superset/core/translation';
 import { ViewLocations } from 'src/core/viewLocations';
 import RowLevelSecurityModal, {
   RowLevelSecurityModalProps,
@@ -137,9 +139,11 @@ const mockGetTablesResult = {
 
 fetchMock.get(getRuleEndpoint, mockGetRuleResult, { name: 'getRule' });
 fetchMock.get(getRelatedSubjectsEndpoint, mockGetSubjectsResult);
-fetchMock.get(getRelatedTablesEndpoint, mockGetTablesResult);
+fetchMock.get(getRelatedTablesEndpoint, mockGetTablesResult, {
+  name: 'getTables',
+});
 fetchMock.post(postRuleEndpoint, {}, { name: postRuleEndpoint });
-fetchMock.put(putRuleEndpoint, {});
+fetchMock.put(putRuleEndpoint, {}, { name: putRuleEndpoint });
 
 global.URL.createObjectURL = jest.fn();
 
@@ -256,6 +260,29 @@ test('Does not allow to create rule without name, tables and clause', async () =
   expect(addButton).toBeEnabled();
 });
 
+test('keeps special characters in the table search', async () => {
+  // More tables than one page holds, so the search has to reach the API.
+  fetchMock.modifyRoute('getTables', {
+    response: { ...mockGetTablesResult, count: 1000 },
+  });
+  await renderAndWait(addNewRuleDefaultProps);
+
+  await userEvent.type(
+    screen.getByRole('combobox', { name: 'Tables' }),
+    'R&D #1 C++',
+  );
+
+  await waitFor(() => {
+    const searches = fetchMock.callHistory
+      .calls(getRelatedTablesEndpoint)
+      .map(({ url }) => rison.decode(new URL(url).searchParams.get('q')!));
+    expect(searches).toContainEqual(
+      expect.objectContaining({ filter: 'R&D #1 C++' }),
+    );
+  });
+  fetchMock.modifyRoute('getTables', { response: mockGetTablesResult });
+});
+
 test('Creates a new rule', async () => {
   await renderAndWait(addNewRuleDefaultProps);
 
@@ -309,6 +336,34 @@ test('Updates existing rule', async () => {
       expect(body.subjects).toEqual([1]);
     },
     { timeout: 10000 },
+  );
+});
+
+test('shows a translated toast after updating a rule', async () => {
+  addTranslation('Rule updated', ['Règle mise à jour']);
+  fetchMock.removeRoute(putRuleEndpoint);
+  fetchMock.put(
+    putRuleEndpoint,
+    { id: 1, result: { name: 'rls 1' } },
+    { name: putRuleEndpoint },
+  );
+  const addSuccessToast = jest.fn();
+  await renderAndWait({
+    ...addNewRuleDefaultProps,
+    addSuccessToast,
+    rule: {
+      id: 1,
+      name: 'rls 1',
+      filter_type: FilterType.Base,
+    },
+  });
+
+  const saveButton = screen.getByRole('button', { name: /save/i });
+  await waitFor(() => expect(saveButton).toBeEnabled());
+  await userEvent.click(saveButton);
+
+  await waitFor(() =>
+    expect(addSuccessToast).toHaveBeenCalledWith('Règle mise à jour'),
   );
 });
 

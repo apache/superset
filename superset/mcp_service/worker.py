@@ -30,10 +30,12 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Callable, Coroutine, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
-from typing import Any, Callable, Coroutine, Iterator, ParamSpec, TYPE_CHECKING, TypeVar
+from inspect import iscoroutinefunction
+from typing import Any, ParamSpec, TYPE_CHECKING, TypeVar
 from weakref import WeakKeyDictionary
 
 from fastmcp.exceptions import ToolError
@@ -67,6 +69,8 @@ class WorkerDeadlineExceeded(BaseException):
 
 
 BUSY_MESSAGE = "MCP server busy: all tool workers are occupied. Retry later."
+
+ANALYTICS_READ_TOOLS = frozenset({"query_dataset", "get_chart_data"})
 
 # Tools that only read Superset's metadata database. They are admitted under a
 # separate, larger bound so they keep answering while slow warehouse queries
@@ -485,7 +489,7 @@ class TransportContext:
 
     def __getattr__(self, name: str) -> Any:
         value = getattr(self.context, name)
-        if not asyncio.iscoroutinefunction(value):
+        if not iscoroutinefunction(value):
             return value
 
         @functools.wraps(value)
