@@ -225,6 +225,11 @@ row-count completeness checks. Check the saved chart configuration, `fetch_row_l
 full-population claims. Distribution responses without operation metadata also
 report unknown totals and unverified coverage conservatively.
 
+`get_chart_info` returns `dashboards` by default, and `list_charts` returns it when
+`select_columns` includes it. It lists the dashboards that contain the chart and that
+the user can access. It is omitted for a caller without `can_read` on `Dashboard` or
+the matching token scope.
+
 `get_chart_data` reports `row_limit` and `limit_reached`; when `limit_reached` is
 true the result may be cut. `total_rows` is the first query's total when it is known and null when it
 is unknown, for example when the query reached its row limit. `ignored_extra_form_data_keys`
@@ -2452,7 +2457,14 @@ created. Recorded runs include execution timestamps, the executed statement,
 status and row count. A worker deadline or client disconnect finishes the run as
 `timed_out`; a concurrent Stop keeps its `stopped` outcome. A Stop issued while
 the statement is running commits immediately: the run holds no pending metadata
-write while it waits for the warehouse. It does not cancel the warehouse query.
+write while it waits for the warehouse. For engines that provide a cancellation
+handle before execution, Stop also requests warehouse cancellation. ClickHouse
+Connect receives the same query ID stored in query history. A connection retry
+replaces the previous connection's handle; if no new handle is available, Stop
+only marks the run as stopped. Synchronous execution deadlines still apply.
+A timeout during cancellation-handle lookup or ClickHouse metadata refresh
+aborts execution before the statement is sent; ordinary lookup failures remain
+best-effort.
 
 When a worker deadline ends the tool call, the error reply names the run as
 `Query history id: <id>` if the run was recorded before the deadline. A reply
