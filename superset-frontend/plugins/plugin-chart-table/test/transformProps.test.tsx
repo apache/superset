@@ -123,6 +123,33 @@ test('time-comparison cell backgrounds come from the theme', () => {
   );
 });
 
+test.each([
+  ['a loss against zero', -500, 0, -1, '↓'],
+  ['a loss against no value', -500, null, -1, '↓'],
+  ['zero against a loss', 0, -400, 1, '↑'],
+  ['a gain against zero', 500, 0, 1, '↑'],
+  ['zero against a gain', 0, 400, -1, '↓'],
+])(
+  'time comparison of %s takes the direction of the change',
+  (_, current, previous, percent, arrow) => {
+    const [result, totals] = testData.comparisonWithConfig.queriesData;
+    const props = transformProps({
+      ...testData.comparisonWithConfig,
+      queriesData: [
+        {
+          ...result,
+          data: [{ metric_1: current, 'metric_1__1 year ago': previous }],
+        },
+        totals,
+      ],
+    });
+
+    expect(props.data[0]['△ metric_1']).toBe(current - (previous ?? 0));
+    expect(props.data[0]['% metric_1']).toBe(percent);
+    expect(props.basicColorFormatters?.[0]?.metric_1?.mainArrow).toBe(arrow);
+  },
+);
+
 test('shows comparison columns for a chart with only percent metrics', () => {
   const rawFormData = {
     ...testData.comparison.rawFormData,

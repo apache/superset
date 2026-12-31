@@ -43,6 +43,7 @@ from superset.daos.dashboard import (
     reconcile_position_json,
 )
 from superset.dashboards.filter_scope import derive_metadata_scopes
+from superset.dashboards.schemas import DashboardCopySchema
 from superset.models.core import Theme
 from superset.models.dashboard import Dashboard, dashboard_slices
 from superset.models.helpers import skip_visibility_filter
@@ -1280,6 +1281,39 @@ def test_copy_dashboard_keeps_description_and_theme(session: Session) -> None:
     assert copy.slug is None
 
 
+@pytest.mark.parametrize("cleared", [False, True])
+def test_copy_dashboard_prefers_the_submitted_description_and_theme(
+    session: Session, cleared: bool
+) -> None:
+    """Save As keeps unsaved edits, including a cleared description or theme."""
+    Dashboard.metadata.create_all(session.get_bind())
+    edited_theme = Theme(theme_name="edited", json_data="{}")
+    source = _make_dashboard("copy-edited", 1)
+    source.description = "Quarterly revenue"
+    source.theme = Theme(theme_name="brand", json_data="{}")
+    session.add(edited_theme)
+    session.commit()
+    edits = {
+        "description": None if cleared else "Edited",
+        "theme_id": None if cleared else edited_theme.id,
+    }
+
+    with (
+        patch.object(security_manager, "is_editor", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=True),
+        patch.object(dashboard_dao, "g", MagicMock(user=None)),
+    ):
+        copy = DashboardDAO.copy_dashboard(
+            source,
+            DashboardCopySchema().load(
+                {"dashboard_title": "copy", "json_metadata": "{}", **edits}
+            ),
+        )
+
+    assert copy.description == edits["description"]
+    assert copy.theme_id == edits["theme_id"]
+
+
 def test_copy_dashboard_from_a_version_leaves_out_description_and_theme(
     session: Session,
 ) -> None:
@@ -1301,6 +1335,8 @@ def test_copy_dashboard_from_a_version_leaves_out_description_and_theme(
                 "dashboard_title": "copy",
                 "json_metadata": "{}",
                 "replace_metadata": True,
+                "description": "Edited",
+                "theme_id": source.theme_id,
             },
         )
 
