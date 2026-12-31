@@ -364,7 +364,7 @@ export const SaveDatasetModal = ({
       // types a separator; filterAutocompleteOption narrows the qualifiers.
       const { tableSearch } = parseQualifiedSearch(input);
 
-      const queryParams = rison.encode({
+      const queryParams = rison.encode_uri({
         filters: [
           {
             col: 'table_name',

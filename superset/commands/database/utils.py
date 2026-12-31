@@ -152,8 +152,9 @@ def connection_identity_changed(
     Whether a submitted URI and ``extra`` point a stored connection at a
     different endpoint.
 
-    The one comparison every import path uses before it carries a stored
-    secret over onto a submitted config. ``submitted_uri`` and
+    The comparison import paths use before they carry the stored database
+    password or Secure Extra over onto a submitted config. SSH tunnel secrets
+    and the OAuth2 endpoint rule have their own checks. ``submitted_uri`` and
     ``submitted_extra`` may come straight from a YAML file, so neither is
     assumed to have the right type; ``submitted_extra`` may be a mapping or
     its serialized form.

@@ -151,6 +151,7 @@ def contribution(
     rename_columns: list[str] | None = None,
     contribution_totals: dict[str, float] | None = None,
     window_row_limit: int | None = None,
+    window_metrics: list[Any] | None = None,  # pylint: disable=unused-argument
 ) -> DataFrame:
     """
     Calculate cell contribution to row/column total for numeric columns.
@@ -172,6 +173,8 @@ def contribution(
                              this many rows: the shares are of that whole
                              window, so ``contribution_totals`` (the window's
                              sums) are required. Part of the cache key.
+    :param window_metrics: The metrics that window sums. Unused here: set by the
+                           server so the page's cache key names them.
     :return: DataFrame with contributions.
     """
     if window_row_limit is not None and contribution_totals is None:
@@ -228,8 +231,9 @@ def contribution(
                         total, numeric_df_view[col]
                     )
         else:
+            # Sum as floats, since integer totals can overflow their own dtype.
             numeric_df_view = numeric_df_view / numeric_df_view.values.sum(
-                axis=0, keepdims=True
+                axis=0, keepdims=True, dtype=float
             )
             contribution_df[rename_columns] = numeric_df_view
         return contribution_df
@@ -312,7 +316,7 @@ def calculate_row_contribution(
     )
 
     # calculate the row sum considering only the selected columns
-    row_sum_except_selected = source.sum(axis=1)
+    row_sum_except_selected = source.astype(float).sum(axis=1)
 
     # update the dataframe cells with the row contribution percentage
     df[rename_columns] = source.div(row_sum_except_selected, axis=0)

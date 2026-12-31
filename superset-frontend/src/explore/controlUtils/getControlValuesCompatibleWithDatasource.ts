@@ -54,16 +54,18 @@ const isControlValueCompatibleWithDatasource = (
       );
     }
   }
+  // Tooltip contents mixes columns and metrics, so it wraps a saved metric's name
+  const metricName = value?.item_type === 'metric' ? value.metric_name : value;
   if (
     controlState.savedMetrics &&
-    isSavedMetric(value) &&
+    isSavedMetric(metricName) &&
     (controlState.savedMetrics.some(
-      (savedMetric: Metric) => savedMetric.metric_name === value,
+      (savedMetric: Metric) => savedMetric.metric_name === metricName,
     ) ||
       !isEmpty(datasource?.metrics))
   ) {
     return datasource.metrics.some(
-      (metric: Metric) => metric.metric_name === value,
+      (metric: Metric) => metric.metric_name === metricName,
     );
   }
   if (

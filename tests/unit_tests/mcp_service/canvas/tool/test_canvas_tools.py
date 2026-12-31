@@ -28,6 +28,7 @@ from superset.app import SupersetApp
 from superset.canvas.data import PlacementData
 from superset.mcp_service.canvas.tool.get_canvas import _get_canvas_impl
 from superset.models.canvas import Canvas
+from superset.utils import json
 
 DAO = "superset.mcp_service.canvas.tool.get_canvas.CanvasDAO"
 BASE_URL = "https://workspace.example/prefix"
@@ -698,30 +699,43 @@ def test_preview_resolves_the_drafts_authorized_canvas_once() -> None:
     assert result["canvas_id"] == 7
     assert result["url"] == f"{BASE_URL}/canvas/authorized/#draft=tok"
     assert image is None
-    # A token reads only the canvas it belongs to; naming another refuses.
-    assert elsewhere["error_type"] == "DraftUnavailable"
+    # A token reads only the canvas it belongs to; naming another refuses and
+    # names the canvas to call again with.
+    assert elsewhere["error_type"] == "ValidationError"
+    assert "canvas_id 7" in elsewhere["error"]
 
 
 @pytest.mark.parametrize(
-    "exception_name",
+    "exception_name,error_type",
     [
-        "CanvasDraftNotFoundError",
-        "CanvasNotFoundError",
-        "CanvasForbiddenError",
+        ("CanvasDraftNotFoundError", "DraftUnavailable"),
+        ("CanvasNotFoundError", "CanvasNotFoundError"),
+        ("CanvasForbiddenError", "CanvasForbiddenError"),
     ],
 )
 def test_preview_unavailable_drafts_never_return_canvas_identity(
-    exception_name: str,
+    exception_name: str, error_type: str
 ) -> None:
     from superset.commands.canvas import exceptions
-    from superset.mcp_service.canvas.tool.canvas_draft_common import NOT_FOUND
+    from superset.mcp_service.canvas.schemas import PreviewWidgetResponse
+    from superset.mcp_service.canvas.tool.canvas_draft_common import (
+        error_result,
+        NOT_FOUND,
+    )
     from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
 
-    with patch(
-        f"{PREVIEW}.load_draft", side_effect=getattr(exceptions, exception_name)()
-    ):
+    refusal = getattr(exceptions, exception_name)()
+    with patch(f"{PREVIEW}.load_draft", side_effect=refusal):
         result, image = _preview_widget_impl(999, "chart", False, "unknown")
-    assert result == {"error": NOT_FOUND, "error_type": "DraftUnavailable"}
+    # The answer the draft tools give, so a deleted canvas or lost edit access
+    # isn't told a new draft would work.
+    assert result == error_result(refusal)
+    assert result["error_type"] == error_type
+    assert (result["error"] == NOT_FOUND) == (error_type == "DraftUnavailable")
+    assert PreviewWidgetResponse.model_validate(result).model_dump() == {
+        "warnings": [],
+        **result,
+    }
     assert image is None
 
 
@@ -1101,9 +1115,10 @@ def test_preview_sends_field_metadata_to_the_renderer_and_agent(
             "CANVAS_WIDGET_RENDERER_URL": "http://renderer",
             "THEME_DEFAULT": {},
         }
+        post.return_value.status_code = 200
         post.return_value.json.return_value = {"option": {}}
         result, _ = _preview_widget_impl(1, "chart", False)
-    payload = post.call_args.kwargs["json"]
+    payload = json.loads(post.call_args.kwargs["data"])
     response = PreviewWidgetResponse.model_validate(result).model_dump(
         exclude_none=True
     )

@@ -346,7 +346,7 @@ function AnnotationLayer({
       page: number,
       pageSize: number,
     ): Promise<{ data: SelectOption[]; totalCount: number }> => {
-      const queryParams = rison.encode({
+      const queryParams = rison.encode_uri({
         filters: [
           {
             col: 'name',
@@ -384,7 +384,7 @@ function AnnotationLayer({
       page: number,
       pageSize: number,
     ): Promise<{ data: SelectOption[]; totalCount: number }> => {
-      const queryParams = rison.encode({
+      const queryParams = rison.encode_uri({
         filters: [
           { col: 'slice_name', opr: 'chart_all_text', value: search },
           {

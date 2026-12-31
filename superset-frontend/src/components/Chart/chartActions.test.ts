@@ -177,11 +177,11 @@ const teardownChartActionTest = (): void => {
   };
 };
 
-const useV1ChartMetadata = (): void => {
+const setupV1ChartMetadata = (): void => {
   fakeMetadata = { viz_type: 'my_viz' };
 };
 
-const useAsyncChartDataRoute = (): void => {
+const setupAsyncChartDataRoute = (): void => {
   (
     global as unknown as { featureFlags: Record<string, boolean> }
   ).featureFlags = {
@@ -208,10 +208,10 @@ const runChartActionTest = async (
 ): Promise<void> => {
   setupChartActionTest();
   if (options?.v1) {
-    useV1ChartMetadata();
+    setupV1ChartMetadata();
   }
   if (options?.asyncQuery) {
-    useAsyncChartDataRoute();
+    setupAsyncChartDataRoute();
   }
   if (options?.clearMocks) {
     jest.clearAllMocks();

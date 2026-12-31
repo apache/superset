@@ -25,6 +25,7 @@ import {
   getLabelsColorMap,
   isFeatureEnabled,
 } from '@superset-ui/core';
+import { addTranslation } from '@apache-superset/core/translation';
 import { createStore, applyMiddleware } from 'redux';
 import thunk from 'redux-thunk';
 import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
@@ -193,6 +194,27 @@ test('adding a semantic Table chart refreshes its source without reloading the d
     }),
   );
   expect(mockNavigateTo).not.toHaveBeenCalled();
+});
+
+test('adding a chart without a definition shows a translated warning', async () => {
+  addTranslation(
+    'Sorry, there is no chart definition associated with the chart trying to be added.',
+    ['Aucune définition de graphique'],
+  );
+  const { getState, dispatch } = setup();
+
+  await addSliceToDashboard(-1)(dispatch, getState);
+
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: ADD_TOAST,
+      payload: expect.objectContaining({
+        toastType: ToastType.Warning,
+        text: 'Aucune définition de graphique',
+      }),
+    }),
+  );
 });
 
 test('refreshes the proven semantic snapshot after a saved schema change', async () => {
@@ -526,6 +548,43 @@ test('omits viewers on overwrite when not provided', async () => {
   }
 });
 
+test('omits tags on overwrite when tagging is turned off', async () => {
+  disableConfirmDashboardDiff();
+  try {
+    const { getState, dispatch } = setup();
+    saveDashboardRequest(
+      { ...newDashboardData, tags: [{ id: 5 }] },
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+    const body = JSON.parse(putStub.mock.calls[0][0].body);
+    // any array, even an empty one, replaces the stored custom tags
+    expect(body).not.toHaveProperty('tags');
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
+test('sends an empty tags array on overwrite to clear tags', async () => {
+  mockIsFeatureEnabled.mockImplementation(
+    (feature: string) => feature === 'TAGGING_SYSTEM',
+  );
+  try {
+    const { getState, dispatch } = setup();
+    saveDashboardRequest(
+      { ...newDashboardData, tags: [] },
+      192,
+      SAVE_TYPE_OVERWRITE,
+    )(dispatch, getState);
+    await waitFor(() => expect(putStub.mock.calls.length).toBe(1));
+    const body = JSON.parse(putStub.mock.calls[0][0].body);
+    expect(body.tags).toEqual([]);
+  } finally {
+    restoreFeatureFlagMock();
+  }
+});
+
 // An unexpected failure used to reach the overwrite-confirm handler,
 // which reported it as "Please confirm the overwrite values." even with
 // the feature flag off, hiding the real error.
@@ -696,6 +755,30 @@ test('Save As sends the cross-filter config with the copy and leaves the source 
     getChartMetadataRegistry().remove(vizType);
   }
 });
+
+test.each([
+  ['Quarterly sales figures', 7],
+  [null, null],
+])(
+  'Save As sends the description %j and theme id %j',
+  async (description, theme_id) => {
+    const { getState, dispatch } = setup();
+    postStub.mockRestore();
+    postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+      json: { result: { id: 999, last_modified_time: 0 } },
+    } as any);
+
+    await saveDashboardRequest(
+      { ...newDashboardData, description, theme_id },
+      1,
+      SAVE_TYPE_NEWDASHBOARD,
+    )(dispatch, getState);
+
+    expect(postStub.mock.calls[0][0].jsonPayload).toEqual(
+      expect.objectContaining({ description, theme_id }),
+    );
+  },
+);
 
 test('asks before a Save As that would adjust time ranges', async () => {
   const { getState, dispatch } = setup({

@@ -35,8 +35,9 @@ from __future__ import annotations
 import io
 import logging
 import operator
+from collections.abc import Mapping
 from datetime import date, datetime
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
 
 import pandas as pd
 from openpyxl import load_workbook
@@ -47,6 +48,7 @@ from openpyxl.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from superset.constants import SHOW_VALUES_AS_PERCENT_MODES
+from superset.utils.core import get_column_names, get_metric_names
 from superset.utils.excel_display import (
     _header_aliases,
     _sheet_headers_for_column,
@@ -1127,6 +1129,21 @@ def _display_styles(
             detected_currency=detected,
         )
         return _with_chart_date_alignment(df, styles)
+    # The value format is for metrics; the chart leaves dimension values alone.
+    # A pivoted export keeps its dimensions in the index, so only raw rows have them.
+    if isinstance(df.index, pd.RangeIndex):
+        labels = verbose_map or {}
+        dimensions = {
+            labels.get(name, name)
+            for key in ("groupbyRows", "groupbyColumns")
+            for name in get_column_names(form_data.get(key))
+        }
+        # Styles are keyed by header, so a label shared with a metric keeps the format
+        dimensions -= {
+            labels.get(name, name)
+            for name in get_metric_names(form_data.get("metrics"))
+        }
+        headers = [header for header in headers if header not in dimensions]
     return styles_from_pivot_form_data(headers, form_data, detected_currency=detected)
 
 
