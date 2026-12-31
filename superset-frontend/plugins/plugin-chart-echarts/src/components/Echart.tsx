@@ -29,7 +29,11 @@ import {
   useState,
 } from 'react';
 import { useSelector } from 'react-redux';
-import { ensureIsArray } from '@superset-ui/core';
+import {
+  ensureIsArray,
+  FeatureFlag,
+  isFeatureEnabled,
+} from '@superset-ui/core';
 import { useNonTextContrastColor } from '@superset-ui/core/components';
 import type GlobalModel from 'echarts/types/src/model/Global';
 import type CartesianAxisModel from 'echarts/types/src/coord/cartesian/AxisModel';
@@ -54,7 +58,7 @@ import {
   SunburstChart,
   CustomChart,
 } from 'echarts/charts';
-import { CanvasRenderer } from 'echarts/renderers';
+import { CanvasRenderer, SVGRenderer } from 'echarts/renderers';
 import {
   TooltipComponent,
   TitleComponent,
@@ -70,14 +74,10 @@ import {
   MarkAreaComponent,
   MarkLineComponent,
   MarkPointComponent,
+  PolarComponent,
 } from 'echarts/components';
 import { LabelLayout, LegacyGridContainLabel } from 'echarts/features';
-import {
-  EchartsHandler,
-  EchartsProps,
-  EchartsStylesProps,
-  QueryEventHandlers,
-} from '../types';
+import { EchartsHandler, EchartsProps, EchartsStylesProps } from '../types';
 import { DEFAULT_LOCALE } from '../constants';
 import { mergeEchartsThemeOverrides } from '../utils/themeOverrides';
 import { ChartLegendNamesContext } from './ChartLegendNamesContext';
@@ -103,6 +103,7 @@ const Styles = styled.div<EchartsStylesProps>`
 // eslint-disable-next-line react-hooks/rules-of-hooks -- This is ECharts' use function, not a React hook
 use([
   CanvasRenderer,
+  SVGRenderer,
   BarChart,
   BoxplotChart,
   CandlestickChart,
@@ -126,6 +127,7 @@ use([
   MarkAreaComponent,
   MarkLineComponent,
   MarkPointComponent,
+  PolarComponent,
   LegendComponent,
   ToolboxComponent,
   TooltipComponent,
@@ -165,6 +167,7 @@ function Echart(
     width,
     height,
     echartOptions,
+    onOptionsApplied,
     eventHandlers,
     queryEventHandlers,
     zrEventHandlers,
@@ -183,7 +186,6 @@ function Echart(
   }
   const [didMount, setDidMount] = useState(false);
   const chartRef = useRef<EChartsType>();
-  const previousQueryEventHandlers = useRef<QueryEventHandlers>([]);
   const currentSelection = useMemo(
     () => Object.keys(selectedValues) || [],
     [selectedValues],
@@ -235,15 +237,25 @@ function Echart(
       }
       if (!divRef.current) return;
       if (!chartRef.current) {
+        // Accessibility option: when ACCESSIBLE_CHART_RENDERING is enabled, use the
+        // SVG renderer so chart text stays as real text (scalable, recolors
+        // with theme tokens) instead of being rasterized into a canvas
+        // bitmap. Default stays on canvas because SVG can be slower for
+        // very large series; deployments that prioritise a11y opt in via
+        // the feature flag.
+        const renderer = isFeatureEnabled(FeatureFlag.AccessibleChartRendering)
+          ? 'svg'
+          : 'canvas';
         // Pass width and height to init to avoid "Can't get DOM width or height" warning
         // since the DOM element may not have its dimensions yet when init is called
         chartRef.current = init(divRef.current, null, {
           locale,
+          renderer,
           width,
           height,
         });
         // Paint marker for the report-screenshot readiness gate. `finished`
-        // is the only event that guarantees the canvas is fully drawn.
+        // is the only event that guarantees the chart is fully drawn.
         chartRef.current.on('finished', () => {
           divRef.current?.classList.add(ECHARTS_RENDER_FINISHED_CLASS);
         });
@@ -254,21 +266,28 @@ function Echart(
     });
   }, [locale, width, height, handleSizeChange]);
 
+  // Replace listeners before resize can emit 'rendered' for the new layout.
+  useLayoutEffect(() => {
+    const chart = chartRef.current;
+    if (!didMount || !chart) return undefined;
+
+    const handlers = Object.entries(eventHandlers ?? {});
+    handlers.forEach(([name, handler]) => chart.on(name, handler));
+    queryEventHandlers?.forEach(({ name, query, handler }) => {
+      chart.on(name, query, handler);
+    });
+
+    return () => {
+      if (chart.isDisposed?.()) return;
+      handlers.forEach(([name, handler]) => chart.off(name, handler));
+      queryEventHandlers?.forEach(({ name, handler }) => {
+        chart.off(name, handler);
+      });
+    };
+  }, [didMount, eventHandlers, queryEventHandlers]);
+
   useEffect(() => {
     if (didMount) {
-      previousQueryEventHandlers.current.forEach(({ name, handler }) => {
-        chartRef.current?.off(name, handler);
-      });
-      Object.entries(eventHandlers || {}).forEach(([name, handler]) => {
-        chartRef.current?.off(name);
-        chartRef.current?.on(name, handler);
-      });
-
-      (queryEventHandlers || []).forEach(({ name, query, handler }) => {
-        chartRef.current?.on(name, query, handler);
-      });
-      previousQueryEventHandlers.current = queryEventHandlers || [];
-
       Object.entries(zrEventHandlers || {}).forEach(([name, handler]) => {
         chartRef.current?.getZr().off(name);
         chartRef.current?.getZr().on(name, handler);
@@ -456,11 +475,14 @@ function Echart(
           }
         }
       }
+      return onOptionsApplied?.();
     }
+    return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- isDashboardRefreshing intentionally excluded to prevent extra setOption calls
   }, [
     didMount,
     echartOptions,
+    onOptionsApplied,
     eventHandlers,
     queryEventHandlers,
     zrEventHandlers,

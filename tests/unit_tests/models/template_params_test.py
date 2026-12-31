@@ -18,13 +18,18 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 import pytest
 
-from superset.jinja_context import RESERVED_TEMPLATE_PARAM_NAMES
+from superset.jinja_context import (
+    BaseTemplateProcessor,
+    RESERVED_TEMPLATE_PARAM_NAMES,
+)
 from superset.models.helpers import (
     json_to_dict,
+    parse_template_params,
     template_params_equivalent,
     template_params_for_access_check,
 )
@@ -53,23 +58,35 @@ def test_template_params_equivalent_is_type_sensitive() -> None:
 
 def test_template_params_for_access_check_drops_reserved_names() -> None:
     """
-    Names the template processor consumes structurally are never exposed as
-    Jinja variables at execution, so they are dropped before a define/repoint
-    access check renders the SQL -- keeping the authorized render aligned with
-    execution. User params are kept.
+    Names the template processor takes as its own keyword arguments are never
+    exposed as Jinja variables at execution, so they are dropped before a
+    define/repoint access check renders the SQL -- keeping the authorized
+    render aligned with execution. Every other param is kept, including the
+    names of the processor's positional-only arguments, which execution
+    renders like any other template variable.
     """
+    rendered: dict[str, Any] = {
+        "user_var": 1,
+        "database": "d",
+        "query": "q",
+        "table": "t",
+        "self": "s",
+    }
     params: dict[str, Any] = dict.fromkeys(RESERVED_TEMPLATE_PARAM_NAMES, "x")
-    params["user_var"] = 1
-    assert template_params_for_access_check(params) == {"user_var": 1}
-    # The reserved set matches BaseTemplateProcessor's structural arguments.
-    assert {
-        "database",
-        "query",
-        "table",
-        "extra_cache_keys",
-        "removed_filters",
-        "applied_filters",
-    } <= RESERVED_TEMPLATE_PARAM_NAMES
+    params.update(rendered)
+    assert template_params_for_access_check(params) == rendered
+    # The reserved set is exactly BaseTemplateProcessor's own keyword arguments:
+    # the named parameters of its constructor that can be passed by keyword.
+    signature = inspect.signature(BaseTemplateProcessor.__init__)
+    assert RESERVED_TEMPLATE_PARAM_NAMES == {
+        name
+        for name, parameter in signature.parameters.items()
+        if parameter.kind
+        in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        )
+    }
 
 
 @pytest.mark.parametrize(
@@ -94,17 +111,7 @@ def test_template_params_for_access_check_drops_reserved_names() -> None:
         (r'{"p": "x,\t]"}', {"p": "x,\t]"}),
         (r'{"p": "x, \u0022}"}', {"p": 'x, "}'}),
         (r'{"p": "x, \u005d"}', {"p": "x, ]"}),
-        # Trailing commas outside strings are still tolerated, including
-        # when a string value itself contains the same sequence.
-        ('{"a": 1, }', {"a": 1}),
-        ('{"a": [1, 2, ], }', {"a": [1, 2]}),
-        ('{"a": {"b": [1, {"c": 2, }, ], }, }', {"a": {"b": [1, {"c": 2}]}}),
-        ('{"p": "x, }", }', {"p": "x, }"}),
-        ('{"p": ["x, ]", ], }', {"p": ["x, ]"]}),
-        (r'{"p": "a \", }", }', {"p": 'a ", }'}),
-        ('{"a": 1,\n\t}', {"a": 1}),
-        ('{"a": 1,}', {"a": 1}),
-        ('{"a": [1,2,]}', {"a": [1, 2]}),
+        # An empty value reads as no params.
         ("", {}),
     ],
 )
@@ -124,6 +131,39 @@ def test_json_to_dict_preserves_string_values(
         "{'a': 1, }",
     ],
 )
-def test_json_to_dict_still_rejects_invalid_json(json_str: str) -> None:
+def test_json_to_dict_rejects_invalid_json(json_str: str) -> None:
     with pytest.raises(JSONDecodeError):
         json_to_dict(json_str)
+
+
+TRAILING_COMMA_JSON = [
+    '{"a": 1, }',
+    '{"a": 1,}',
+    '{"a": 1,\n\t}',
+    '{"a": [1, 2, ], }',
+    '{"a": [1,2,]}',
+    '{"a": {"b": [1, {"c": 2, }, ], }, }',
+    '{"p": "x, }", }',
+    '{"p": ["x, ]", ], }',
+    r'{"p": "a \", }", }',
+]
+
+
+@pytest.mark.parametrize("json_str", TRAILING_COMMA_JSON)
+def test_json_to_dict_rejects_trailing_commas(json_str: str) -> None:
+    """
+    Trailing commas are not valid JSON and are no longer stripped before
+    parsing, so they raise like any other invalid value.
+    """
+    with pytest.raises(JSONDecodeError):
+        json_to_dict(json_str)
+
+
+@pytest.mark.parametrize("json_str", TRAILING_COMMA_JSON)
+def test_parse_template_params_rejects_trailing_commas(json_str: str) -> None:
+    """
+    The write paths catch ``ValueError`` from ``parse_template_params`` to
+    report invalid template params, which covers ``JSONDecodeError``.
+    """
+    with pytest.raises(ValueError):  # noqa: PT011
+        parse_template_params(json_str)

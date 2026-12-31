@@ -156,6 +156,9 @@ class _Principal:
         patches: list[AbstractContextManager[Any]] = [
             patch.object(cls, "is_admin", lambda *_a, **_k: self.admin),
             patch.object(cls, "can_access_all_datasources", lambda *_a: False),
+            patch.object(cls, "can_view_all_charts", lambda *_a: False),
+            patch.object(cls, "can_view_all_published_dashboards", lambda *_a: False),
+            patch.object(cls, "can_view_all_dashboards", lambda *_a: False),
             patch.object(cls, "get_accessible_databases", lambda *_a: []),
             patch.object(cls, "user_view_menu_names", lambda *_a: set()),
             patch("superset.views.filters.get_user_id", lambda: self.user_id),

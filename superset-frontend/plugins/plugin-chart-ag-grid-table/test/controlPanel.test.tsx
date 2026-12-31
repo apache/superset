@@ -91,11 +91,12 @@ const createMockControlState = (value: string[] | undefined): ControlState => ({
 
 const createMockExplore = (
   timeCompareValue: string[] | undefined,
+  datasourceColumns: Partial<Dataset>['columns'] = [],
 ): ControlPanelState => ({
   slice: { slice_id: 123 },
   datasource: {
     verbose_map: { col1: 'Column 1', col2: 'Column 2' },
-    columns: [],
+    columns: datasourceColumns,
   } as Partial<Dataset> as Dataset,
   controls: {
     time_compare: createMockControlState(timeCompareValue),
@@ -731,4 +732,75 @@ test('row-limit guidance uses the default SQL_MAX_ROW when configuration is abse
   const choices = (mapped?.choices ?? rowLimit.choices) as [number, string][];
   expect(choices.every(([value]) => value <= 100000)).toBe(true);
   expect(mapped).not.toHaveProperty('value');
+});
+
+test('conditional formatting allows a second condition', () => {
+  const controlConfig = findConditionalFormattingControl();
+  const result = controlConfig!.mapStateToProps!(
+    createMockExplore(undefined),
+    createMockControlStateForConditionalFormatting(),
+    createMockChart(),
+  );
+  expect(result.allowAdditionalCondition).toBe(true);
+});
+
+test('conditional formatting columns fall back to dataset columns when there is no query response', () => {
+  const controlConfig = findConditionalFormattingControl();
+  const datasourceColumns = [
+    { column_name: 'revenue', type_generic: GenericDataType.Numeric },
+    { column_name: 'name', type_generic: GenericDataType.String },
+  ] as Dataset['columns'];
+  const result = controlConfig!.mapStateToProps!(
+    createMockExplore(undefined, datasourceColumns),
+    createMockControlStateForConditionalFormatting(),
+    { chartStatus: 'success' as const, queriesResponse: null },
+  );
+  expect(result.columnOptions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ value: 'revenue' }),
+      expect.objectContaining({ value: 'name' }),
+    ]),
+  );
+  expect(result.allColumns).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ value: 'revenue' }),
+      expect.objectContaining({ value: 'name' }),
+    ]),
+  );
+});
+
+test('conditional formatting columns fall back to dataset columns when the query returned no columns', () => {
+  const controlConfig = findConditionalFormattingControl();
+  const datasourceColumns = [
+    { column_name: 'revenue', type_generic: GenericDataType.Numeric },
+  ] as Dataset['columns'];
+  const result = controlConfig!.mapStateToProps!(
+    createMockExplore(undefined, datasourceColumns),
+    createMockControlStateForConditionalFormatting(),
+    {
+      chartStatus: 'success' as const,
+      queriesResponse: [{ colnames: [], coltypes: [] }],
+    },
+  );
+  expect(result.columnOptions).toEqual([
+    expect.objectContaining({
+      value: 'revenue',
+      dataType: GenericDataType.Numeric,
+    }),
+  ]);
+});
+
+test('conditional formatting columns prefer the query response over dataset columns', () => {
+  const controlConfig = findConditionalFormattingControl();
+  const datasourceColumns = [
+    { column_name: 'extra_col', type_generic: GenericDataType.String },
+  ] as Dataset['columns'];
+  const result = controlConfig!.mapStateToProps!(
+    createMockExplore(undefined, datasourceColumns),
+    createMockControlStateForConditionalFormatting(),
+    createMockChart(),
+  );
+  expect(result.columnOptions).not.toEqual(
+    expect.arrayContaining([expect.objectContaining({ value: 'extra_col' })]),
+  );
 });

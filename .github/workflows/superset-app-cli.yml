@@ -63,10 +63,10 @@ jobs:
           # Covers pushes whose queued runs were replaced (see concurrency).
           since-last-run: true
       - name: Setup Python
-        if: steps.check.outputs.python
+        if: steps.check.outputs.python-app == 'true'
         uses: $/.github/actions/setup-backend/
       - name: Setup Postgres
-        if: steps.check.outputs.python
+        if: steps.check.outputs.python-app == 'true'
         # cached-dependencies is a submodule (not a plain directory), and
         # the $/ self-repository syntax resolves action files directly from
         # the repository without performing a real (submodule-aware)
@@ -77,13 +77,13 @@ jobs:
         with:
           run: setup-postgres
       - name: superset init
-        if: steps.check.outputs.python
+        if: steps.check.outputs.python-app == 'true'
         run: |
           uv pip install --system -e .
           superset db upgrade
           superset load_test_users
       - name: superset load_examples
-        if: steps.check.outputs.python
+        if: steps.check.outputs.python-app == 'true'
         run: |
           # load examples without test data
           superset load_examples --load-big-data

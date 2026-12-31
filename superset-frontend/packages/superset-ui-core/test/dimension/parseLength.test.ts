@@ -19,30 +19,28 @@
 
 import { parseLength } from '@superset-ui/core';
 
-describe('parseLength(input)', () => {
-  test('handles string "auto"', () => {
-    expect(parseLength('auto')).toEqual({ isDynamic: true, multiplier: 1 });
-  });
+test('parseLength(input) handles string "auto"', () => {
+  expect(parseLength('auto')).toEqual({ isDynamic: true, multiplier: 1 });
+});
 
-  test('handles strings with % at the end', () => {
-    expect(parseLength('100%')).toEqual({ isDynamic: true, multiplier: 1 });
-    expect(parseLength('50%')).toEqual({ isDynamic: true, multiplier: 0.5 });
-    expect(parseLength('0%')).toEqual({ isDynamic: true, multiplier: 0 });
-  });
+test('parseLength(input) handles strings with % at the end', () => {
+  expect(parseLength('100%')).toEqual({ isDynamic: true, multiplier: 1 });
+  expect(parseLength('50%')).toEqual({ isDynamic: true, multiplier: 0.5 });
+  expect(parseLength('0%')).toEqual({ isDynamic: true, multiplier: 0 });
+});
 
-  test('handles strings that are numbers with px at the end', () => {
-    expect(parseLength('100px')).toEqual({ isDynamic: false, value: 100 });
-    expect(parseLength('20.5px')).toEqual({ isDynamic: false, value: 20.5 });
-  });
+test('parseLength(input) handles strings that are numbers with px at the end', () => {
+  expect(parseLength('100px')).toEqual({ isDynamic: false, value: 100 });
+  expect(parseLength('20.5px')).toEqual({ isDynamic: false, value: 20.5 });
+});
 
-  test('handles strings that are numbers', () => {
-    expect(parseLength('100')).toEqual({ isDynamic: false, value: 100 });
-    expect(parseLength('40.5')).toEqual({ isDynamic: false, value: 40.5 });
-    expect(parseLength('20.0')).toEqual({ isDynamic: false, value: 20 });
-  });
+test('parseLength(input) handles strings that are numbers', () => {
+  expect(parseLength('100')).toEqual({ isDynamic: false, value: 100 });
+  expect(parseLength('40.5')).toEqual({ isDynamic: false, value: 40.5 });
+  expect(parseLength('20.0')).toEqual({ isDynamic: false, value: 20 });
+});
 
-  test('handles numbers', () => {
-    expect(parseLength(100)).toEqual({ isDynamic: false, value: 100 });
-    expect(parseLength(0)).toEqual({ isDynamic: false, value: 0 });
-  });
+test('parseLength(input) handles numbers', () => {
+  expect(parseLength(100)).toEqual({ isDynamic: false, value: 100 });
+  expect(parseLength(0)).toEqual({ isDynamic: false, value: 0 });
 });

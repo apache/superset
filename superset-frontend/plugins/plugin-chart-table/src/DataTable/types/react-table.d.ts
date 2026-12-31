@@ -39,10 +39,11 @@ import {
   UseColumnOrderState,
   UseColumnOrderInstanceProps,
   Renderer,
+  CellProps,
   HeaderProps,
   TableFooterProps,
 } from 'react-table';
-import { DragEvent } from 'react';
+import { DragEvent, ReactElement } from 'react';
 
 import {
   UseStickyState,
@@ -95,14 +96,19 @@ declare module 'react-table' {
     onDrop: (e: DragEvent) => void;
   }
 
+  export type HeaderCellProps<D extends object> = TableSortByToggleProps &
+    HeaderProps<D> &
+    TableRearrangeColumnsProps;
+
   export interface ColumnInterface<D extends object>
     extends UseGlobalFiltersColumnOptions<D>, UseSortByColumnOptions<D> {
     // must define as a new property because it's not possible to override
     // the existing `Header` renderer option
-    Header?: Renderer<
-      TableSortByToggleProps & HeaderProps<D> & TableRearrangeColumnsProps
-    >;
+    Header?: Renderer<HeaderCellProps<D>>;
     Footer?: Renderer<TableFooterProps<D>>;
+    // plain functions, called by components that are shared by all columns
+    renderCell?: (props: CellProps<D>) => ReactElement;
+    renderHeader?: (props: HeaderCellProps<D>) => ReactElement;
   }
 
   export interface ColumnInstance<D extends object>

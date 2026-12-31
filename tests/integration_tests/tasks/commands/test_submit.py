@@ -42,7 +42,6 @@ def test_submit_task_success(app_context, login_as, get_user) -> None:
     try:
         result = command.run()
 
-        # Verify task was created
         assert result.task_type == "test-type"
         assert result.task_key == "test-key"
         assert result.task_name == "Test Task"
@@ -80,7 +79,6 @@ def test_submit_task_with_all_fields(app_context, login_as, get_user) -> None:
     try:
         result = command.run()
 
-        # Verify all fields were set
         assert result.task_type == "test-type"
         assert result.task_key == "test-key-full"
         assert result.task_name == "Test Task Full"

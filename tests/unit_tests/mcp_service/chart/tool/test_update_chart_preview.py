@@ -489,7 +489,9 @@ class TestUpdateChartPreview:
         assert generated["datasource"] == "99__table"
         assert generated["groupby"] == ["region"]
         assert generated["metrics"] == ["revenue"]
-        assert generated["order_by_cols"]
+        assert generated["timeseries_limit_metric"] == "revenue"
+        assert generated["order_desc"] is True
+        assert "order_by_cols" not in generated
         assert generated["column_config"] == {"revenue": {"visible": False}}
         assert generated["adhoc_filters"] == [{"subject": "region"}]
         compile_form_data = mock_validate_and_compile.call_args.args[1]
@@ -901,13 +903,13 @@ class TestUpdateChartPreview:
                 ColumnRef(name="sales", aggregate="SUM"),
                 ColumnRef(name="profit", aggregate="AVG"),
             ],
-            sort_by=["sales", "profit"],
+            sort_by=["profit"],
         )
 
         request = UpdateChartPreviewRequest(
             form_data_key="abc123", dataset_id=1, config=config
         )
-        assert request.config.sort_by == ["sales", "profit"]
+        assert request.config.sort_by == ["profit"]
         assert len(request.config.columns) == 3
 
     @patch("superset.commands.explore.form_data.get.GetFormDataCommand")
