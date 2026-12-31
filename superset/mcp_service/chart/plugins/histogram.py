@@ -26,6 +26,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_histogram_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import (
     ChartError,
@@ -48,6 +49,33 @@ class HistogramChartPlugin(BaseChartPlugin):
     chart_type = "histogram"
     allows_empty_result = True
     display_name = "Histogram"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("distribution",),
+        question=(
+            "How are the values of one numeric column distributed: center, spread, "
+            "skew, separate peaks?"
+        ),
+        data=(
+            "One numeric `column` read from rows, not a metric. Use `groupby` for "
+            "2 or 3 groups. Works best with at least about 50 rows."
+        ),
+        method=(
+            "Values are counted in `bins` intervals of equal width between the "
+            "minimum and the maximum. The default of 5 is usually too coarse: "
+            "start near log2(n) + 1 (Sturges), or a bin width of 2 * IQR / n^(1/3) "
+            "(Freedman-Diaconis) for skewed data. `normalize` divides by the count "
+            "of all groups together. Only `row_limit` rows are read, so a large "
+            "table is a sample, and not a random one."
+        ),
+        avoid=(
+            "Categorical or already aggregated values; identifiers; extreme "
+            "outliers, which push all other rows into one bin unless filtered."
+        ),
+        alternatives={
+            "box_plot": ("many groups are compared"),
+            "xy": ("values belong to categories, not to a numeric range (kind='bar')"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "histogram_v2": "Histogram",
     }

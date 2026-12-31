@@ -977,6 +977,20 @@ class DashboardCopySchema(TimeRangeLimitsMixin, Schema):
     css = fields.String(
         metadata={"description": css_description}, validate=validate_css
     )
+    description = fields.String(
+        metadata={
+            "description": "A description for the copy. Defaults to the source "
+            "dashboard's. Ignored when replace_metadata is true."
+        },
+        allow_none=True,
+    )
+    theme_id = fields.Integer(
+        metadata={
+            "description": "Theme ID for the copy. Defaults to the source "
+            "dashboard's. Ignored when replace_metadata is true."
+        },
+        allow_none=True,
+    )
     json_metadata = fields.String(
         metadata={"description": json_metadata_description},
         validate=validate_json_metadata,
