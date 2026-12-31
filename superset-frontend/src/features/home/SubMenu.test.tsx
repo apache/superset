@@ -101,6 +101,16 @@ test('should render all the tabs links', async () => {
   });
 });
 
+test('should render plain links for router tabs when there is no router', async () => {
+  const { tabs } = mockedProps;
+  render(<SubMenu {...mockedProps} />);
+  expect(await screen.findAllByRole('tab')).toHaveLength(3);
+  tabs.forEach(tab => {
+    const tabItem = screen.getByText(tab.label);
+    expect(tabItem).toHaveAttribute('href', tab.url);
+  });
+});
+
 test('should render dropdownlinks', async () => {
   setup();
   await userEvent.hover(screen.getByText('test an upload'));

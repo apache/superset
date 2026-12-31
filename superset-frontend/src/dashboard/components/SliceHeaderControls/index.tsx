@@ -45,8 +45,12 @@ import {
 } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
 import { css, useTheme, styled } from '@apache-superset/core/theme';
-import { useSelector, useStore } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import getAppliedFilterSummary from 'src/dashboard/util/getAppliedFilterSummary';
+import {
+  addInfoToast,
+  removeToast,
+} from 'src/components/MessageToasts/actions';
 import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import {
   NoAnimationDropdown,
@@ -63,7 +67,6 @@ import isImageOnlyExportViz from 'src/utils/isImageOnlyExportViz';
 import { getSliceHeaderTooltip } from 'src/dashboard/util/getSliceHeaderTooltip';
 import { Icons } from '@superset-ui/core/components/Icons';
 import ViewQueryModal from 'src/explore/components/controls/ViewQueryModal';
-import { ResultsPaneOnDashboard } from 'src/explore/components/DataTablesPane';
 import { useDrillDetailMenuItems } from 'src/components/Chart/useDrillDetailMenuItems';
 import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE,
@@ -78,6 +81,7 @@ import { MenuItemTooltip } from 'src/components/Chart/DisabledMenuItemTooltip';
 import { useDatasetDrillInfo } from 'src/hooks/apiResources/datasets';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import { useCrossFiltersScopingModal } from '../nativeFilters/FilterBar/CrossFilters/ScopingModal/useCrossFiltersScopingModal';
+import { ChartResultsPane } from './ChartResultsPane';
 import { ViewResultsModalTrigger } from './ViewResultsModalTrigger';
 import { Global } from '@emotion/react';
 import { fullscreenStyles } from './Styles';
@@ -279,6 +283,15 @@ const SliceHeaderControls = (
     [],
   );
   const theme = useTheme();
+  const dispatch = useDispatch();
+  // the same waiting notice as the CSV, Excel and table PDF downloads
+  const withProgress = (message: string, work: () => unknown) => {
+    const toast = addInfoToast(message, { duration: 0, loading: true });
+    dispatch(toast);
+    return Promise.resolve(work()).finally(() =>
+      dispatch(removeToast(toast.payload.id)),
+    );
+  };
 
   const canEditCrossFilters =
     useSelector<RootState, boolean>(
@@ -434,7 +447,7 @@ const SliceHeaderControls = (
         if (menu) {
           menu.style.visibility = 'hidden';
         }
-        Promise.resolve(
+        withProgress(t('Creating the screenshot…'), () =>
           downloadAsImage(
             getScreenshotNodeSelector(props.slice.slice_id),
             props.slice.slice_name,
@@ -466,7 +479,7 @@ const SliceHeaderControls = (
         const backgroundType =
           key === MenuKeys.DownloadAsPngTransparent ? 'transparent' : 'solid';
 
-        Promise.resolve(
+        withProgress(t('Creating the screenshot…'), () =>
           downloadAsImage(
             getScreenshotNodeSelector(props.slice.slice_id),
             props.slice.slice_name,
@@ -496,7 +509,7 @@ const SliceHeaderControls = (
           menu.style.visibility = 'hidden';
         }
 
-        Promise.resolve(
+        withProgress(t('Creating the PDF…'), () =>
           downloadAsPdf(
             getScreenshotNodeSelector(props.slice.slice_id),
             props.slice.slice_name,
@@ -780,11 +793,11 @@ const SliceHeaderControls = (
             slice.display_name ?? slice.slice_name,
           )}
           modalBody={
-            <ResultsPaneOnDashboard
+            <ChartResultsPane
+              chartId={slice.slice_id}
               queryFormData={props.formData}
-              queryForce={false}
+              ownState={props.ownState}
               dataSize={20}
-              isRequest
               isVisible
               canDownload={canExportData}
             />

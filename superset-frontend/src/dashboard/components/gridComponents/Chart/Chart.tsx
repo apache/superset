@@ -75,9 +75,12 @@ import MissingChart from '../../MissingChart';
 
 import {
   addDangerToast,
+  addInfoToast,
   addSuccessToast,
   addWarningToast,
+  removeToast,
 } from '../../../../components/MessageToasts/actions';
+import { isTreeQueryMode } from '@superset-ui/plugin-chart-ag-grid-table';
 import {
   setFocusedFilterField,
   toggleExpandSlice,
@@ -196,6 +199,8 @@ const Chart = (props: ChartProps) => {
           addSuccessToast,
           addDangerToast,
           addWarningToast,
+          addInfoToast,
+          removeToast,
           toggleExpandSlice,
           changeFilter,
           setFocusedFilterField,
@@ -309,9 +314,21 @@ const Chart = (props: ChartProps) => {
       },
     });
 
+  // a streamed export warns about the row limit only once its file is saved
+  const streamingLimitWarning = useRef<string>();
+  const addLimitWarning = useCallback(
+    (warning?: string) => {
+      if (warning) {
+        boundActionCreators.addWarningToast(warning, { duration: 15000 });
+      }
+    },
+    [boundActionCreators.addWarningToast],
+  );
+
   const handleDownloadComplete = useCallback(() => {
     boundActionCreators.addSuccessToast(t('CSV file downloaded successfully'));
-  }, [boundActionCreators]);
+    addLimitWarning(streamingLimitWarning.current);
+  }, [boundActionCreators, addLimitWarning]);
   // eslint-disable-next-line react-hooks/exhaustive-deps, react-hooks/use-memo
   const resize = useCallback(
     debounce(() => {
@@ -678,6 +695,38 @@ const Chart = (props: ChartProps) => {
           ((formData as JsonObject).datasource as string).endsWith(
             `__${DatasourceType.SemanticView}`,
           ));
+      // a CSV or Excel file stops at the chart's row limit without saying so
+      const fileKind =
+        (format === 'csv' && 'CSV') || (format === 'xlsx' && 'Excel');
+      let limitWarning: string | undefined;
+      const rowLimit = Number((exportFormData as JsonObject)?.row_limit);
+      // a Tree export has a row per child, so its parent count says nothing here
+      const isFlatTable =
+        isTableViz && !isTreeQueryMode(formData as JsonObject);
+      if (fileKind && isFlatTable && !isPivot && rowLimit) {
+        const counted = (queriesResponse?.[1] as JsonObject)?.data?.[0];
+        // only charts showing total rows know how many there are past the limit
+        const total: number | undefined = counted?.total_rowcount;
+        const loaded: number =
+          counted?.rowcount ??
+          (queriesResponse?.[0] as JsonObject)?.rowcount ??
+          0;
+        if (total === undefined ? loaded >= rowLimit : total > rowLimit) {
+          limitWarning =
+            total === undefined
+              ? t(
+                  '%s limit reached: it has the first %s rows, and there may be more. Narrow the filters to get the rest.',
+                  fileKind,
+                  rowLimit.toLocaleString(),
+                )
+              : t(
+                  '%s limit reached: it has the first %s of %s rows. Narrow the filters to get the rest.',
+                  fileKind,
+                  rowLimit.toLocaleString(),
+                  total.toLocaleString(),
+                );
+        }
+      }
 
       // Handle streaming CSV exports based on row threshold
       const shouldUseStreaming =
@@ -717,6 +766,41 @@ const Chart = (props: ChartProps) => {
           }
         : baseOwnState;
 
+      // header filters narrow the file, but only a paginated count includes them
+      const { agGridFilterModel } = exportOwnState as JsonObject;
+      if (
+        !(formData as JsonObject).server_pagination &&
+        Object.keys(agGridFilterModel ?? {}).length
+      ) {
+        limitWarning = undefined;
+      }
+
+      // one spinner message at a time: fetching, then downloading
+      let progressId: string | undefined;
+      // stays false when the download reason dialog is canceled
+      let exportStarted = false;
+      const showProgress = (message: string) => {
+        if (progressId) boundActionCreators.removeToast(progressId);
+        progressId = boundActionCreators.addInfoToast(message, {
+          duration: 0,
+          loading: true,
+        }).payload.id;
+      };
+      if (fileKind && !shouldUseStreaming) {
+        showProgress(
+          actualRowCount && !isFullCSV
+            ? t(
+                'Fetching %s rows for the %s file…',
+                Math.min(
+                  actualRowCount,
+                  rowLimit || actualRowCount,
+                ).toLocaleString(),
+                fileKind,
+              )
+            : t('Fetching rows for the %s file…', fileKind),
+        );
+      }
+
       try {
         await exportChart({
           formData:
@@ -725,8 +809,15 @@ const Chart = (props: ChartProps) => {
           resultFormat: format,
           ownState: exportOwnState,
           filename,
+          onDownloadStart: fileKind
+            ? () => {
+                exportStarted = true;
+                showProgress(t('Downloading the %s file…', fileKind));
+              }
+            : undefined,
           onStartStreamingExport: shouldUseStreaming
             ? (exportParams: JsonObject) => {
+                streamingLimitWarning.current = limitWarning;
                 setIsStreamingModalVisible(true);
                 startExport({
                   ...(exportParams as Record<string, unknown>),
@@ -736,6 +827,7 @@ const Chart = (props: ChartProps) => {
               }
             : null,
         });
+        if (exportStarted) addLimitWarning(limitWarning);
       } catch (error) {
         const exportError = error as Error & {
           status?: number;
@@ -758,6 +850,8 @@ const Chart = (props: ChartProps) => {
             );
           boundActionCreators.addDangerToast(errorMessage);
         }
+      } finally {
+        if (progressId) boundActionCreators.removeToast(progressId);
       }
     },
     [
@@ -772,6 +866,9 @@ const Chart = (props: ChartProps) => {
       props.id,
       boundActionCreators.logEvent,
       boundActionCreators.addDangerToast,
+      addLimitWarning,
+      boundActionCreators.addInfoToast,
+      boundActionCreators.removeToast,
       queriesResponse,
       startExport,
       resetExport,
@@ -1037,6 +1134,7 @@ const Chart = (props: ChartProps) => {
         visible={isStreamingModalVisible}
         onCancel={() => {
           cancelExport();
+          streamingLimitWarning.current = undefined;
           setIsStreamingModalVisible(false);
           resetExport();
         }}
