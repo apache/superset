@@ -1117,6 +1117,8 @@ class CurrencyFormat(UnknownFieldCheckMixin):
             "Currency code or symbol established by user instructions "
             "or verified source metadata. Do not infer currency from "
             "CPC, sales, revenue or other metric names. "
+            "'AUTO' uses the currency found in the data; it needs the dataset's "
+            "currency_code_column. "
             "Omit currency_format when unknown."
         ),
         max_length=20,
@@ -1498,7 +1500,7 @@ class GaugeChartConfig(BaseChartConfig):
 
     Matches the frontend Gauge buildQuery contract: a single ``metric`` whose
     value the dial displays, plus an optional multi ``groupby`` — with no
-    groupby the chart is one dial; with a groupby it renders one dial per row
+    groupby the dial has one pointer; with a groupby it has one pointer per row
     (capped at the frontend's 10). ``min_val``/``max_val`` fix the dial scale
     (both default to auto).
     """
@@ -1515,15 +1517,15 @@ class GaugeChartConfig(BaseChartConfig):
     )
     groupby: list[ColumnRef] | None = Field(
         None,
-        description="Optional category columns; each row becomes one dial. "
+        description="Optional category columns; each row adds a pointer to the dial. "
         "Omit for a single-value gauge.",
     )
     sort_by_metric: bool = Field(
         True,
-        description="Order the dials by the metric descending, so a row_limit "
-        "keeps the top-N dials deterministically rather than an arbitrary set",
+        description="Order the pointers by the metric descending, so a row_limit "
+        "keeps the top-N pointers deterministically rather than an arbitrary set",
     )
-    row_limit: int = Field(10, description="Max dials", ge=1, le=10)
+    row_limit: int = Field(10, description="Max pointers", ge=1, le=10)
     min_val: float | None = Field(
         None, description="Minimum value of the dial scale (default: auto)"
     )
@@ -2939,7 +2941,7 @@ class BubbleChartConfig(BaseChartConfig):
     )
     size: ColumnRef = Field(
         ...,
-        description="Metric for the bubble's area",
+        description="Metric for the bubble's size (diameter)",
     )
     series: ColumnRef | None = Field(
         None,
@@ -3999,6 +4001,21 @@ class TableColumnConfig(UnknownFieldCheckMixin, OmittedMeansUnchanged):
         min_length=1,
         max_length=100,
     )
+    currency_format: CurrencyFormat | None = Field(
+        None,
+        alias="currencyFormat",
+        description=(
+            "Currency symbol for a numeric column. No effect on percent metrics, "
+            "text or dates."
+        ),
+    )
+
+    def to_form_data(self) -> dict[str, Any]:
+        """Return only the settings that were given, with the frontend's names."""
+        settings = self.model_dump(by_alias=True, exclude_unset=True)
+        if self.currency_format is not None:
+            settings["currencyFormat"] = self.currency_format.to_form_data()
+        return settings
 
 
 class TableChartConfig(BaseChartConfig):
@@ -4035,7 +4052,11 @@ class TableChartConfig(BaseChartConfig):
         description="Columns to sort by. Each entry is either a column-name "
         "string (defaults to descending) or a SortByConfig object with "
         "explicit `ascending`. Descending matches the sort-by-metric "
-        "top-N pattern most common for tables.",
+        "top-N pattern most common for tables. Raw tables accept several "
+        "columns. A table with metrics accepts exactly one metric: name it by "
+        "its label, or set saved_metric=true to rank by a dataset saved metric's "
+        "own name, displayed or not. Without sort_by it ranks by the first metric, "
+        "descending.",
         validation_alias=AliasChoices("sort_by", "order_by_cols", "order_by"),
     )
     row_limit: int = Field(1000, description="Max rows returned", ge=1, le=50000)
@@ -4053,8 +4074,9 @@ class TableChartConfig(BaseChartConfig):
             "Per-column display settings, keyed by the result column label "
             "(for a raw column this is usually its column name; for a metric, use "
             "its label). Use columnWidth for minimum width in pixels, "
-            "d3NumberFormat for D3 number formats such as ',.2f' or '.1%', and "
-            "d3TimeFormat for D3 time formats such as '%Y-%m-%d'. Example: "
+            "d3NumberFormat for D3 number formats such as ',.2f' or '.1%', "
+            "d3TimeFormat for D3 time formats such as '%Y-%m-%d', and "
+            "currencyFormat for a currency symbol. Example: "
             "{'Total Sales': {'columnWidth': 120, 'd3NumberFormat': ',.2f'}, "
             "'Order Date': {'d3TimeFormat': '%Y-%m-%d'}}."
         ),
@@ -4109,6 +4131,108 @@ class TableChartConfig(BaseChartConfig):
             )
 
         return self
+
+    @model_validator(mode="after")
+    def validate_aggregate_sort(self) -> "TableChartConfig":
+        """Reject sorts an aggregate table would silently ignore."""
+        self.resolve_aggregate_sort()
+        return self
+
+    def resolve_aggregate_sort(self) -> tuple[ColumnRef, bool] | None:
+        """Return the ``(metric, ascending)`` an aggregate table ranks by.
+
+        Aggregate tables order their query by one metric only, so any other
+        ``sort_by`` raises. Returns ``None`` for raw tables and without a sort.
+        """
+        metrics = [col for col in self.columns if col.is_metric]
+        if self.query_mode == "raw" or not metrics or not self.sort_by:
+            return None
+        available = ", ".join(repr(_metric_display_label(col)) for col in metrics)
+        if len(self.sort_by) > 1:
+            raise _table_sort_error(
+                "sort_by supports only one metric when the table has metrics. "
+                f"Keep one of: {available}."
+            )
+        entry = self.sort_by[0]
+        sort = entry if isinstance(entry, SortByConfig) else SortByConfig(column=entry)
+        if sort.saved_metric:
+            # The name is the metric's own, never a label: a label may repeat the
+            # name of another saved metric, which this model cannot look up.
+            if any(
+                _metric_display_label(col) == sort.column
+                for col in metrics
+                if not col.saved_metric
+            ):
+                raise _table_sort_error(
+                    f"sort_by saved metric '{sort.column}' has the same name as the "
+                    "label of a different metric in this table. Change that label."
+                )
+            return ColumnRef(name=sort.column, saved_metric=True), sort.ascending
+        dimensions = [col for col in self.columns if not col.is_metric]
+        metric = _match_table_sort_metric(sort.column, metrics, dimensions)
+        if metric is None:
+            raise _table_sort_error(
+                f"sort_by '{sort.column}' is not a metric of this table. "
+                f"Sort by one of: {available}, or set saved_metric=true on the "
+                "sort entry to rank by a saved metric that is not displayed."
+            )
+        return metric, sort.ascending
+
+
+def _table_sort_error(detail: str) -> PydanticCustomError:
+    """Build a sort error whose type has client-safe text in ``_REASONS``."""
+    return PydanticCustomError("table_sort_metric", "{detail}", {"detail": detail})
+
+
+def _match_table_sort_metric(
+    target: str, metrics: list[ColumnRef], dimensions: list[ColumnRef]
+) -> ColumnRef | None:
+    """Find the metric a table sort names, preferring its displayed label."""
+    folded = target.casefold()
+    for matches in (
+        [col for col in metrics if _metric_display_label(col) == target],
+        [col for col in metrics if _metric_display_label(col).casefold() == folded],
+    ):
+        if len(matches) == 1:
+            return matches[0]
+    if any(
+        folded == (name or "").casefold()
+        for d in dimensions
+        for name in (d.name, d.label)
+    ):
+        raise _table_sort_error(
+            f"sort_by '{target}' is a dimension, but a table with metrics can only "
+            "be sorted by a metric. Sort by a metric, or use query_mode='raw' to "
+            "sort individual rows by any column."
+        )
+    matches = [
+        col
+        for col in metrics
+        if folded
+        in {
+            name.casefold()
+            for name in (
+                col.label,
+                col.name,
+                col.sql_expression,
+                *(
+                    (
+                        f"{col.aggregate}({col.name})",
+                        f"{normalize_metric_aggregate(col.aggregate)}({col.name})",
+                    )
+                    if col.aggregate
+                    else ()
+                ),
+            )
+            if name
+        }
+    ]
+    if len(matches) > 1:
+        labels = ", ".join(repr(_metric_display_label(col)) for col in matches)
+        raise _table_sort_error(
+            f"sort_by '{target}' matches several metrics. Use one label: {labels}."
+        )
+    return matches[0] if matches else None
 
 
 def _require_metric_role(col: ColumnRef, position: str) -> None:

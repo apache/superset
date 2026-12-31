@@ -29,6 +29,7 @@ from superset.mcp_service.chart.chart_utils import (
     bullet_groupby_list,
     map_bullet_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import (
     BulletChartConfig,
@@ -139,6 +140,37 @@ class BulletChartPlugin(BaseChartPlugin):
 
     chart_type = "bullet"
     display_name = "Bullet Chart"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=(
+            "target",
+            "comparison",
+        ),
+        question=(
+            "How close is a measure to its target, and which performance band is it in?"
+        ),
+        data=(
+            "One numeric `metric` plus reference values the user or the source "
+            "supplies: `ranges`, `markers` or `marker_lines`. Optional "
+            "`dimensions` add one row per combination; keep to about 15 rows with "
+            "a comparable scale."
+        ),
+        method=(
+            "The measure is a bar length on a linear scale, with `ranges` shaded "
+            "behind it and targets drawn as marks on the same scale. Without "
+            "`ranges` a single band up to 110% of the largest measure is drawn, "
+            "which is not a target. All rows share the same reference values, so "
+            "compare a ratio such as attainment when targets differ by row."
+        ),
+        avoid=(
+            "No real target or threshold is known (do not invent one); rows "
+            "measured in different units."
+        ),
+        alternatives={
+            "gauge": ("one value on a fixed scale should stand out"),
+            "big_number": ("there is no target, only a value"),
+            "xy": ("many categories are compared without a target"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "bullet": "Bullet Chart",
     }

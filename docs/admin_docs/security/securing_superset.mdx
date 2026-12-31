@@ -150,11 +150,11 @@ The policy is Superset's default `FAB_PASSWORD_COMPLEXITY_VALIDATOR`, with
 
 ### **Content Security Policy (CSP) and Other Headers**
 
-Superset can use Flask-Talisman to set security headers. However, it must be explicitly enabled.
+Superset uses Flask-Talisman to set security headers, and it is enabled by default.
 
-> #### ⚠️ Important: Talisman is Disabled by Default
+> #### ⚠️ Important: Check That Talisman Is Still Enabled
 >
-> In Superset 4.0 and later, Talisman is disabled by default (`TALISMAN_ENABLED = False`). You **must** explicitly enable it in your `superset_config.py` for the security headers defined in `TALISMAN_CONFIG` to take effect.
+> `TALISMAN_ENABLED` defaults to `True`, so the security headers defined in `TALISMAN_CONFIG` are sent unless your deployment turns it off. Check that neither your `superset_config.py` nor a `TALISMAN_ENABLED` environment variable sets it to `False`, and review `TALISMAN_CONFIG` against the needs of your deployment.
 
 Here's the documentation section how how to set up Talisman: https://superset.apache.org/admin-docs/security/#content-security-policy-csp
 
@@ -204,6 +204,7 @@ and pass `--engine` as well.
 ### **Additional Security Layers**
 
 - **Web Application Firewall (WAF):** Deploying Superset behind a WAF (e.g., Cloudflare, AWS WAF) is strongly recommended. A WAF with a standard ruleset (like the OWASP Core Rule Set) provides a critical layer of defense against common attacks like SQL Injection, XSS, and remote code execution.
+- **Application-Level Security Rules:** You can also add rules inside Superset with `FLASK_APP_MUTATOR`, for example per route or for clients that keep failing to log in. See [Adding request filtering](/admin-docs/configuration/configuring-superset#adding-request-filtering) for an example and what to leave out. This adds to a WAF and does not replace it.
 
 ### **Monitoring and Logging**
 

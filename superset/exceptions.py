@@ -148,6 +148,10 @@ class SupersetGenericDBErrorException(SupersetErrorFromParamsException):
         )
 
 
+class TimeOffsetQueryFailedException(SupersetGenericDBErrorException):
+    """A failed inner time comparison, eligible for a recorded-stop recheck."""
+
+
 class SupersetVirtualTableParseException(SupersetGenericDBErrorException):
     """Raised when a virtual dataset's SQL cannot be parsed/templated.
 

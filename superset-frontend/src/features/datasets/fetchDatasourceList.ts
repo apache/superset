@@ -66,7 +66,7 @@ export const fetchDatasourceList = (
 ): Promise<DatasourceListPage> => {
   const useCombinedList =
     includeSemanticViews && isFeatureEnabled(FeatureFlag.SemanticLayers);
-  const query = rison.encode({
+  const query = rison.encode_uri({
     ...(useCombinedList ? {} : { columns: DATASET_LIST_COLUMNS }),
     filters: [{ col: 'table_name', opr: 'ct', value: search }],
     page,

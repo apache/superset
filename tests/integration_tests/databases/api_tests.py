@@ -39,6 +39,7 @@ from sqlalchemy.sql import func, text
 
 from superset import db, security_manager
 from superset.commands.database.exceptions import MissingOAuth2TokenError
+from superset.commands.database.utils import add_permissions
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.database import DatabaseUserOAuth2TokensDAO
 from superset.databases.ssh_tunnel.models import SSHTunnel
@@ -1533,6 +1534,52 @@ class TestDatabaseApi(SupersetTestCase):
         model = db.session.query(Database).get(test_database.id)
         db.session.delete(model)
         db.session.commit()
+
+    def test_rename_database_with_dataset(self):
+        """
+        Database API: Test renaming a database that has a dataset
+        """
+        example_db = get_example_database()
+        test_database = self.insert_database(
+            f"rename-{uuid4()}", example_db.sqlalchemy_uri_decrypted
+        )
+        old_name = test_database.database_name
+        new_name = f"{old_name}-updated"
+        catalog = test_database.get_default_catalog()
+        # The dataset's schema comes first, so versioning is already active in
+        # the transaction when the next schema's old view menu is deleted.
+        schemas = mock.patch.object(
+            Database, "get_all_schema_names", return_value=["first", "second"]
+        )
+        with schemas:
+            add_permissions(test_database)
+        dataset = SqlaTable(
+            table_name="rename_test",
+            database=test_database,
+            catalog=catalog,
+            schema="first",
+        )
+        db.session.add(dataset)
+        db.session.commit()
+
+        try:
+            self.login(ADMIN_USERNAME)
+            with schemas:
+                rv = self.client.put(
+                    f"api/v1/database/{test_database.id}",
+                    json={"database_name": new_name},
+                )
+            assert rv.status_code == 200
+            db.session.expire_all()
+            new_perm = security_manager.get_schema_perm(new_name, catalog, "first")
+            assert test_database.database_name == new_name
+            assert dataset.schema_perm == new_perm
+            assert security_manager.find_permission_view_menu("schema_access", new_perm)
+        finally:
+            db.session.rollback()
+            db.session.delete(dataset)
+            db.session.delete(test_database)
+            db.session.commit()
 
     def test_update_database_conn_fail(self):
         """

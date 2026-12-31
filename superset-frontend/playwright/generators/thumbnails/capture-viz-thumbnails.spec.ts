@@ -31,10 +31,11 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { expect, Page, test } from '@playwright/test';
+import { expect, Page, Route, test } from '@playwright/test';
 import {
   canCaptureDark,
   ColorScheme,
+  darkBaseMapUrl,
   discoverExampleCharts,
   ExampleChart,
 } from './captureRules';
@@ -103,6 +104,14 @@ async function readThemeMode(
   return root.getAttribute('data-theme-mode');
 }
 
+const isLightBaseMap = (url: URL) => darkBaseMapUrl(url.href) !== null;
+
+async function serveDarkBaseMap(route: Route) {
+  const url = darkBaseMapUrl(route.request().url());
+  if (!url) return route.continue();
+  return route.fulfill({ response: await route.fetch({ url }) });
+}
+
 async function shoot(
   page: Page,
   chart: ExampleChart,
@@ -110,6 +119,12 @@ async function shoot(
   file: string,
 ): Promise<{ image: Buffer; empty: boolean }> {
   await page.emulateMedia({ colorScheme });
+  // Map charts keep their saved (light) base map in dark mode; show a dark one
+  // in dark images so they sit with the rest of the dark picker.
+  await page.unroute(isLightBaseMap, serveDarkBaseMap);
+  if (colorScheme === 'dark') {
+    await page.route(isLightBaseMap, serveDarkBaseMap);
+  }
   await page.goto(`explore/?slice_id=${chart.id}&standalone=1`, {
     timeout: 60_000,
   });

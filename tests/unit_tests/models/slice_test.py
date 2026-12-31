@@ -709,3 +709,26 @@ def test_get_query_context_skips_override_when_metadata_incomplete(
     mock_apply_overrides.assert_not_called()
     slc.query_context_factory.create.assert_not_called()
     assert "missing required" in caplog.text
+
+
+def test_event_after_chart_changed_swallows_broker_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An unreachable broker must not turn a chart write into an error."""
+    from kombu.exceptions import OperationalError
+
+    from superset.models.slice import event_after_chart_changed
+
+    target = MagicMock(id=7)
+    with (
+        patch("superset.models.slice.get_current_user", return_value="admin"),
+        patch(
+            "superset.models.slice.cache_chart_thumbnail.delay",
+            side_effect=OperationalError("Timeout connecting to server"),
+        ) as delay,
+        caplog.at_level(logging.WARNING),
+    ):
+        event_after_chart_changed(MagicMock(), MagicMock(), target)
+
+    delay.assert_called_once()
+    assert "Could not enqueue thumbnail task for chart 7" in caplog.text

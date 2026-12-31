@@ -1128,6 +1128,89 @@ def test_write_explore_xlsx_applies_column_format_without_rules() -> None:
     assert _cf_rules(sheet) == []
 
 
+@pytest.mark.parametrize("with_rule", [False, True])
+def test_write_explore_xlsx_pivot_value_format_skips_dimensions(
+    with_rule: bool,
+) -> None:
+    """The value format is for metrics, not for the row and column dimensions."""
+    rule = {
+        "column": "sales",
+        "operator": ">",
+        "targetValue": 1,
+        "colorScheme": "#ACE1C4",
+    }
+    frame = pd.DataFrame(
+        {
+            "Order Date": pd.to_datetime(["2024-01-01"]),
+            "year": [2024],
+            "Zone": [7],
+            "sales": [1234.5],
+        }
+    )
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": [
+                "ds",
+                {"label": "year", "sqlExpression": "y", "expressionType": "SQL"},
+            ],
+            "groupbyColumns": [
+                {"label": "zone", "sqlExpression": "z", "expressionType": "SQL"}
+            ],
+            "metrics": ["sales"],
+            "valueFormat": ",.2f",
+            "conditional_formatting": [rule] if with_rule else [],
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+        verbose_map={"ds": "Order Date", "zone": "Zone"},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].number_format == "YYYY-MM-DD HH:MM:SS"
+    assert sheet["B2"].number_format == "General"
+    assert sheet["C2"].number_format == "General"
+    assert sheet["D2"].number_format == "#,##0.00"
+
+
+@pytest.mark.parametrize(
+    "frame,form_data,verbose_map",
+    [
+        # raw rows: a dimension's verbose name is also the metric's label
+        (
+            pd.DataFrame([["a", 1234.5]], columns=["Sales", "Sales"]),
+            {"groupbyRows": ["category"], "metrics": ["Sales"]},
+            {"category": "Sales"},
+        ),
+        # pivoted, metrics on rows: a column value is also a dimension's name
+        (
+            pd.DataFrame({"year": [1234.5]}, index=["sales"]),
+            {"groupbyRows": ["year"], "groupbyColumns": ["attr"], "metrics": ["sales"]},
+            None,
+        ),
+    ],
+)
+def test_write_explore_xlsx_pivot_metric_sharing_a_dimension_name_keeps_format(
+    frame: pd.DataFrame,
+    form_data: dict[str, Any],
+    verbose_map: dict[str, str] | None,
+) -> None:
+    """A metric column keeps the value format when its header matches a dimension."""
+    include_index = not isinstance(frame.index, pd.RangeIndex)
+    payload = write_explore_xlsx(
+        frame,
+        {"viz_type": "pivot_table_v2", "valueFormat": ",.2f", **form_data},
+        include_index=include_index,
+        number_format=None,
+        export_kwargs={"index": include_index},
+        verbose_map=verbose_map,
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["B2"].value == 1234.5
+    assert sheet["B2"].number_format == "#,##0.00"
+
+
 def test_write_explore_xlsx_skips_rules_above_row_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

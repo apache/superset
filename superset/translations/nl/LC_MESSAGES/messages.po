@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version:  superset-ds\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: 2024-05-08 14:41+0000\n"
 "Last-Translator: \n"
 "Language: nl\n"
@@ -655,6 +655,10 @@ msgid "%s (copy from %s)"
 msgstr "%s (kopie van %s)"
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -822,6 +826,12 @@ msgid "%s column(s)"
 msgstr "%s kolom(men)"
 
 #, python-format
+msgid ""
+"%s could not be tagged because you don’t have edit permissions to all "
+"selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -907,14 +917,6 @@ msgstr[1] ""
 #, fuzzy, python-format
 msgid "%s item(s)"
 msgstr "%s optie(s)"
-
-#, python-format
-msgid ""
-"%s items could not be tagged because you don’t have edit permissions to "
-"all selected objects."
-msgstr ""
-"%s items kunnen niet worden getagd omdat u geen bewerkrechten heeft voor "
-"de geselecteerde objecten."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -1015,6 +1017,12 @@ msgstr[1] ""
 #, python-format
 msgid "%s saved metric(s)"
 msgstr "%s opgeslagen metriek(en)"
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
+msgstr[1] ""
 
 #, fuzzy, python-format
 msgid "%s second"
@@ -1640,6 +1648,17 @@ msgstr ""
 "een andere semantische weergave als doel heeft, verwijder deze grafiek "
 "dan uit het bereik ervan."
 
+msgid ""
+"A dashboard filter this report refers to no longer exists. Update the "
+"report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid ""
+"A dashboard filter this report uses no longer exists: %(filters)s. The "
+"report will not be sent until you remove or replace it."
+msgstr ""
+
 msgid "A database error occurred. Please try again shortly."
 msgstr ""
 
@@ -1764,6 +1783,11 @@ msgid ""
 msgstr ""
 "Een vermenigvuldiger die op de puntstraal wordt toegepast. Gebruik dit om"
 " alle punten uniform te schalen."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Een nieuwe grafiek en dashboard zullen worden aangemaakt."
@@ -4235,6 +4259,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Staaf oriëntatie"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Basis"
 
@@ -4870,6 +4900,13 @@ msgstr ""
 msgid "Cannot find the table (%s) metadata."
 msgstr "Kan de metagegevens van de tabel (%s) niet vinden."
 
+#, python-format
+msgid ""
+"Cannot flatten the result: the column(s) %(names)s are present both as an"
+" index level and as a column. Rename or remove the duplicate column or "
+"dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr "Kan niet meerdere inloggegevens hebben voor de SSH tunnel"
 
@@ -4911,6 +4948,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6139,11 +6179,11 @@ msgid ""
 "table."
 msgstr "Kolom met ISO 3166-2 codes regionaal/provincie/afdeling in uw tabel."
 
-msgid "Column containing latitude data"
-msgstr "Kolom met breedtegraad gegevens"
+msgid "Column containing latitude data, in decimal degrees"
+msgstr ""
 
-msgid "Column containing longitude data"
-msgstr "Kolom met lengtegraad gegevens"
+msgid "Column containing longitude data, in decimal degrees"
+msgstr ""
 
 #, fuzzy
 msgid "Column data types"
@@ -6642,6 +6682,9 @@ msgstr "Doorgaan"
 msgid "Continuous"
 msgstr "Doorlopend"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Contours"
 
@@ -7076,6 +7119,12 @@ msgstr ""
 msgid "Create and explore dataset"
 msgstr "Een dataset aanmaken"
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 msgid "Create chart"
 msgstr "Grafiek aanmaken"
 
@@ -7418,6 +7467,9 @@ msgstr "DATUMTIJD"
 #, python-format
 msgid "DB column %(col_name)s has unknown type: %(value_type)s"
 msgstr "DB kolom %(col_name)s heeft onbekend type: %(value_type)s"
+
+msgid "DB engine"
+msgstr ""
 
 msgid "DD/MM format dates, international and European format"
 msgstr "DD/MM opmaak datums, internationaal en Europees formaat"
@@ -7973,6 +8025,9 @@ msgstr "Dataset hernoemd"
 msgid "Dataset renamed to '%s'"
 msgstr "Dataset hernoemd naar '%s'"
 
+msgid "Dataset saved, columns not refreshed"
+msgstr ""
+
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "Dataset schema is ongeldig, veroorzaakt door: %(error)s"
@@ -8040,9 +8095,6 @@ msgstr "Gegevensbron"
 
 msgid "Date Time Format"
 msgstr "Datum Tijd Opmaak"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9181,6 +9233,9 @@ msgstr ""
 "te passen. Volgorde is belangrijk - items verschijnen in dezelfde "
 "volgorde in tooltips. Klik op de knop om handmatig kolommen en "
 "statistieken te selecteren."
+
+msgid "Drag to move"
+msgstr ""
 
 #, fuzzy
 msgid "Drag to reorder"
@@ -10692,6 +10747,12 @@ msgstr ""
 "De extensie '%(extension_id)s' heeft haar quotum voor permanente opslag "
 "van %(quota)d bytes overschreden."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 #, fuzzy
 msgid "Extensions"
 msgstr "Dimensies"
@@ -10863,6 +10924,10 @@ msgstr ""
 #, fuzzy
 msgid "Failed to fetch API keys"
 msgstr "Fout bij het taggen van items"
+
+#, python-format
+msgid "Failed to fetch user info: %s"
+msgstr ""
 
 msgid "Failed to generate chart edit URL"
 msgstr "Kan geen URL voor het bewerken van grafieken genereren"
@@ -11492,8 +11557,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Lettergrootte voor de kleinste waarde in de lijst"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13683,6 +13748,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Link gekopieerd!"
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -14139,6 +14207,9 @@ msgstr ""
 "Markeert grafieken die zijn gemaakt via het geografische MCP-contract, "
 "zodat Explore de validatiecontroles ervan behoudt."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -14466,6 +14537,9 @@ msgstr "Metriek naam [%s] is dubbel"
 
 msgid "Metric percent change in value from `since` to `until`"
 msgstr "Metriek percentage verandering in waarde van `sinds` tot `tot`"
+
+msgid "Metric separator"
+msgstr ""
 
 msgid "Metric that defines the size of the bubble"
 msgstr "Metriek die de grootte van de bubbel definieert"
@@ -15062,6 +15136,9 @@ msgstr "Netwerkdoorvoer in bytes/s als bits (1000000 => 8 Mbps)"
 msgid "New"
 msgstr "Nu"
 
+msgid "New canvas"
+msgstr ""
+
 msgid "New chart"
 msgstr "Nieuwe grafiek"
 
@@ -15335,6 +15412,9 @@ msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "Er zijn momenteel geen filters toegevoegd aan dit dashboard."
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -16127,6 +16207,9 @@ msgstr "Openen als nieuwe grafiek"
 msgid "Open as new dashboard"
 msgstr "Openen als nieuw dashboard"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Open chart in new tab"
@@ -16262,6 +16345,9 @@ msgstr ""
 msgid "Optional name of the data column."
 msgstr "Optionele naam van de gegevenskolom."
 
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
+msgstr ""
+
 msgid "Optional warning about use of this metric"
 msgstr "Optionele waarschuwing voor het gebruik van deze metriek"
 
@@ -16294,9 +16380,6 @@ msgid "Options"
 msgstr "Opties"
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -16615,6 +16698,9 @@ msgid ""
 msgstr ""
 "Partities waarvan de hoogte ten opzichte van bovenliggende hoogte "
 "verhoudingen onder deze waarde liggen, worden verwijderd"
+
+msgid "Parts scanned"
+msgstr ""
 
 msgid "Password"
 msgstr "Wachtwoord"
@@ -17546,6 +17632,9 @@ msgstr "Ranglijst"
 
 msgid "Ratio"
 msgstr "Verhouding"
+
+msgid "Ratio (%)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -18762,6 +18851,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Rijen per pagina, 0 betekent geen paginering"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -22004,6 +22096,13 @@ msgstr ""
 msgid "Table cache timeout"
 msgstr "Tabel cache time-out"
 
+#, python-brace-format
+msgid ""
+"Table chart only. Show cells as links that open in a new tab. {value} is "
+"replaced with the cell value, for example "
+"https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 msgid "Table columns"
 msgstr "Tabel kolommen"
 
@@ -22080,9 +22179,10 @@ msgstr "Tag parameters zijn ongeldig."
 msgid "Tag updated"
 msgstr "Tag bijgewerkt"
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
-msgstr "Getagt %s %ss"
+msgid "Tagged %s"
+msgstr ""
 
 msgid "Tagged Object could not be deleted."
 msgstr "Het getagde object kon niet worden verwijderd."
@@ -22266,6 +22366,9 @@ msgstr "Tekst / Markdown"
 
 msgid "Text align"
 msgstr "Tekst uitlijnen"
+
+msgid "Text displayed between the primary and secondary metrics"
+msgstr ""
 
 msgid "Text embedded in email"
 msgstr "Tekst ingesloten in e-mail"
@@ -22549,10 +22652,31 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
+msgstr ""
+
 msgid ""
 "The canvas was replaced since this draft started, so all your changes "
 "were reapplied to it without checking what they overwrite. Review them, "
 "then save."
+msgstr ""
+
+msgid ""
+"The canvas was saved after its history loaded, so the restore was "
+"cancelled to keep that save. Reload the history and choose the version to"
+" restore again."
 msgstr ""
 
 #, python-format
@@ -22780,6 +22904,11 @@ msgstr "Het dashboard is opgeslagen"
 msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
+msgid ""
+"The dashboard tab this report was sending no longer exists. Select a tab "
+"before saving, or the report will send the whole dashboard."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -22958,6 +23087,15 @@ msgstr ""
 "De dataset is door een andere gebruiker of browsertab gewijzigd nadat u "
 "deze had geopend. Open de dataset opnieuw om de nieuwste versie te laden "
 "en pas uw wijzigingen daarna opnieuw toe."
+
+#, python-format
+msgid ""
+"The dataset was saved, but its columns could not be refreshed from its "
+"SQL: %(error)s"
+msgstr ""
+
+msgid "The dataset was saved, but its columns could not be refreshed."
+msgstr ""
 
 msgid "The datasource couldn't be loaded"
 msgstr "De datasource kon niet geladen worden"
@@ -24303,6 +24441,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr "De waarden overlappen andere breekpuntwaarden"
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 #, fuzzy
 msgid "The version of the service"
 msgstr "Kies de positie van de legende"
@@ -25485,6 +25626,9 @@ msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -25767,6 +25911,12 @@ msgstr ""
 msgid ""
 "This query asks for more rows than this semantic provider can return. "
 "Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+#, python-format
+msgid ""
+"This report refers to %(missing)s, which no longer exists on the "
+"dashboard. Update the report to refer to active filters."
 msgstr ""
 
 #, python-format
@@ -27240,6 +27390,9 @@ msgstr "Onbekende gebruiker"
 
 msgid "Unknown value"
 msgstr "Onbekende waarde"
+
+msgid "Unnamed filter"
+msgstr ""
 
 #, fuzzy
 msgid "Unpin"
@@ -28993,8 +29146,8 @@ msgid ""
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
-msgstr "U voegt labels toe aan %s %ss"
+msgid "You are adding tags to %s"
+msgstr ""
 
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
@@ -29530,6 +29683,12 @@ msgstr ""
 "(kolommen, metrieken) die overeenkomen met deze nieuwe dataset zijn "
 "behouden gebleven."
 
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
+
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
@@ -29778,6 +29937,9 @@ msgstr ""
 "[optioneel] deze secundaire metriek wordt gebruikt om de kleur te "
 "definiëren als een verhouding ten opzichte van de primaire metriek. "
 "Indien weggelaten, is de kleur categorisch en gebaseerd op labels"
+
+msgid "[unknown error]"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -30072,6 +30234,9 @@ msgstr "css"
 
 msgid "css_template"
 msgstr "css_template"
+
+msgid "ctrl + click"
+msgstr ""
 
 msgid "cumsum"
 msgstr "cumsom"
@@ -30688,6 +30853,9 @@ msgstr ""
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr "nativeFilters[%(idx)s].nativeFilterId moet een niet-lege tekenreeks zijn"
 
+msgid "new label"
+msgstr ""
+
 msgid "no SQL validator is configured"
 msgstr "geen SQL validator is geconfigureerd"
 
@@ -31209,3 +31377,6 @@ msgstr[1] "…en nog %s grafieken"
 #, fuzzy
 msgid "№"
 msgstr "№"
+
+msgid "⌘ + click"
+msgstr ""

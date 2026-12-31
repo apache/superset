@@ -26,6 +26,7 @@ import asyncio
 import base64
 import logging
 import threading
+from collections.abc import Iterator
 from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
@@ -2050,3 +2051,297 @@ def test_render_reads_partitions_in_the_selected_schema(app_context) -> None:
 
     assert rendered == "SELECT * FROM t WHERE ds = '2024-01-01'"
     assert latest_partition.call_args.kwargs["table"] == Table("t", "selected", "hive")
+
+
+class TestPostgresRound:
+    """Only a missing floating-point ROUND signature permits a read-only retry."""
+
+    @pytest.fixture
+    def round_mocks(self) -> Iterator[Mock]:
+        """Use the real engine spec with a deterministic execution result."""
+        from superset.db_engine_specs.postgres import PostgresEngineSpec
+
+        with patch("superset.db") as mock_db, patch("superset.security_manager"):
+            database = _mock_database()
+            database.backend = "postgresql"
+            database.db_engine_spec = PostgresEngineSpec
+            database.execute.return_value = _create_select_result(
+                rows=[{"s": 1.5}], columns=["s"]
+            )
+            query_chain = mock_db.session.query.return_value
+            query_chain.filter_by.return_value.first.return_value = database
+            yield database
+
+    def test_round_retry_schema_explains_rendered_values(self) -> None:
+        """The saving guidance in the response schema must preserve templates."""
+        from superset.mcp_service.sql_lab.schemas import ExecuteSqlResponse
+
+        description = ExecuteSqlResponse.model_fields["rewritten_sql"].description
+        assert description is not None
+        assert "Saving freezes template values" in description
+        assert "original template" in description
+
+    @pytest.mark.parametrize("engine", ["postgresql", "greenplum"])
+    async def test_missing_round_retries_postgres_and_greenplum(
+        self, round_mocks: Mock, mcp_server: FastMCP, engine: str
+    ) -> None:
+        """The original query runs first, including on a Greenplum URI."""
+        from superset.db_engine_specs.greenplum import GreenplumEngineSpec
+
+        if engine == "greenplum":
+            round_mocks.backend = engine
+            round_mocks.db_engine_spec = GreenplumEngineSpec
+        sql = "SELECT ROUND(SUM(sales), 2) AS s FROM t"
+        round_mocks.execute.side_effect = [
+            _create_error_result(
+                "function round(double precision, integer) does not exist"
+            ),
+            _create_select_result(rows=[{"s": 1.5}], columns=["s"]),
+        ]
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+        assert result.structured_content["success"] is True
+        assert round_mocks.execute.call_count == 2
+        assert round_mocks.execute.call_args_list[0].args[0] == sql
+        assert (
+            "ROUND(CAST(SUM(sales) AS DECIMAL), 2)"
+            in round_mocks.execute.call_args_list[1].args[0]
+        )
+        assert (
+            round_mocks.execute.call_args_list[0].args[1]
+            == round_mocks.execute.call_args_list[1].args[1]
+        )
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            "SUM(sales)",
+            "(sales::numeric(10,4))",
+            "sales::numeric * 100",
+        ],
+    )
+    async def test_successful_round_is_never_rewritten(
+        self, round_mocks: Mock, mcp_server: FastMCP, expression: str
+    ) -> None:
+        """A scale-zero server reached through PostgreSQL keeps valid SQL."""
+        sql = f"SELECT ROUND({expression}, 2) AS s FROM t"  # noqa: S608
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+        assert result.structured_content["success"] is True
+        round_mocks.execute.assert_called_once()
+        assert round_mocks.execute.call_args.args[0] == sql
+
+    async def test_real_round_retry_widens_before_numeric(
+        self, round_mocks: Mock, mcp_server: FastMCP
+    ) -> None:
+        """A real value must not lose digits in a direct real-to-numeric cast."""
+        sql = "SELECT ROUND(SUM(sales), 2) AS s FROM t"
+        round_mocks.execute.side_effect = [
+            _create_error_result("function round(real, integer) does not exist"),
+            _create_select_result(rows=[{"s": 1234567.88}], columns=["s"]),
+        ]
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+        assert round_mocks.execute.call_count == 2
+        assert (
+            "CAST(CAST(SUM(sales) AS DOUBLE PRECISION) AS DECIMAL)"
+            in round_mocks.execute.call_args.args[0]
+        )
+
+    async def test_round_retry_discloses_original_and_reusable_sql(
+        self, round_mocks: Mock, mcp_server: FastMCP
+    ) -> None:
+        """Keep the submitted SQL and disclose the retry separately from RLS/limits."""
+        sql = "SELECT ROUND(SUM(sales), 2) AS s FROM t"
+        calls = 0
+
+        def execute(query: str, options: Any) -> QueryResult:
+            """Return the SQL that execution received, like the real executor."""
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return _create_error_result(
+                    "function round(double precision, integer) does not exist"
+                )
+            return _create_select_result(
+                rows=[{"s": 1.5}],
+                columns=["s"],
+                original_sql=query,
+                executed_sql=query + " LIMIT 10",
+            )
+
+        round_mocks.execute.side_effect = execute
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+        response = result.structured_content
+        assert calls == 2
+        assert response["statements"][0]["original_sql"] == sql
+        assert "CAST" in response["statements"][0]["executed_sql"]
+        assert response["rewritten_sql"] == round_mocks.execute.call_args.args[0]
+        assert "LIMIT 10" not in response["rewritten_sql"]
+        assert "retry" in response["sql_rewrite_warning"].lower()
+        assert "query history" in response["sql_rewrite_warning"]
+        assert "freezes" not in response["sql_rewrite_warning"]
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "UPDATE t SET sales = ROUND(sales, 2)",
+            "INSERT INTO t SELECT ROUND(sales, 2) FROM t",
+            "SELECT ROUND(sales, 2) INTO new_t FROM t",
+            "WITH changed AS (DELETE FROM t RETURNING sales) "
+            "SELECT ROUND(sales, 2) FROM changed",
+            "SELECT ROUND(sales, 2) FROM t; UPDATE t SET sales = 1",
+            "SELECT 1; SELECT ROUND(sales, 2) FROM t",
+            "SELECT nextval('seq'), ROUND(sales, 2) FROM t",
+            "SELECT ROUND(sales, 2), ROUND(other, 2) FROM t",
+        ],
+    )
+    async def test_round_retry_never_replays_mutations_or_ambiguous_scripts(
+        self, round_mocks: Mock, mcp_server: FastMCP, sql: str
+    ) -> None:
+        """A retry must not replay a write, a script, or guess an operand's type."""
+        round_mocks.allow_dml = True
+        round_mocks.execute.return_value = _create_error_result(
+            "function round(real, integer) does not exist"
+        )
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+        round_mocks.execute.assert_called_once()
+        assert round_mocks.execute.call_args.args[0] == sql
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            "permission denied",
+            "function round(numeric, text) does not exist",
+            "function other(double precision, integer) does not exist",
+        ],
+    )
+    async def test_other_errors_do_not_retry(
+        self, round_mocks: Mock, mcp_server: FastMCP, error: str
+    ) -> None:
+        """Unrelated errors are returned without executing another query."""
+        sql = "SELECT ROUND(SUM(sales), 2) FROM t"
+        round_mocks.execute.return_value = _create_error_result(error)
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+        round_mocks.execute.assert_called_once()
+        assert round_mocks.execute.call_args.args[0] == sql
+
+    @pytest.mark.parametrize("operand_type", ["double precision", "real"])
+    @pytest.mark.parametrize("source", ["function_body", "quoted_error"])
+    async def test_round_error_from_elsewhere_does_not_retry(
+        self, round_mocks: Mock, mcp_server: FastMCP, operand_type: str, source: str
+    ) -> None:
+        """Only a missing signature in the submitted statement permits a retry."""
+        signature = f"function round({operand_type}, integer) does not exist"
+        error = (
+            f"postgresql error: {signature}\n"
+            "QUERY: SELECT round(1.5::float8, 2)\n"
+            "CONTEXT: PL/pgSQL function f() line 2 at PERFORM\n"
+            if source == "function_body"
+            else "postgresql error: invalid input syntax for type integer: "
+            f'"{signature}"'
+        )
+        sql = "SELECT ROUND(amount, 2), f() FROM t"
+        round_mocks.execute.return_value = _create_error_result(error)
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+        round_mocks.execute.assert_called_once()
+        assert result.structured_content["success"] is False
+        assert result.structured_content["rewritten_sql"] is None
+
+    @pytest.mark.parametrize(
+        "sql, template_params",
+        [
+            ("SELECT ROUND({{ amount }}::float8, 2)", {"amount": 1.234}),
+            ("SELECT ROUND({{ 1.234 }}::float8, 2)", None),
+            ("{% set amount = 1.234 %}SELECT ROUND({{ amount }}::float8, 2)", None),
+        ],
+    )
+    async def test_round_retry_warns_before_saving_rendered_templates(
+        self,
+        round_mocks: Mock,
+        mcp_server: FastMCP,
+        sql: str,
+        template_params: dict[str, float] | None,
+    ) -> None:
+        """Saving a retry must disclose that rendered template values are frozen."""
+        round_mocks.execute.side_effect = [
+            _create_error_result(
+                "postgresql error: function round(double precision, integer) "
+                "does not exist"
+            ),
+            _create_select_result(rows=[{"s": 1.23}], columns=["s"]),
+        ]
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "execute_sql",
+                {
+                    "request": {
+                        "database_id": 1,
+                        "sql": sql,
+                        "template_params": template_params,
+                    }
+                },
+            )
+        response = result.structured_content
+        assert response["success"] is True
+        assert round_mocks.execute.call_count == 2
+        assert "1.234" in round_mocks.execute.call_args_list[0].args[0]
+        assert "{{" not in response["rewritten_sql"]
+        assert "1.234" in response["rewritten_sql"]
+        assert response["statements"][0]["original_sql"] == sql
+        warning = response["sql_rewrite_warning"]
+        assert "rendered" in warning
+        assert "freezes" in warning
+        assert "original template" in warning
+
+    async def test_round_retry_failure_is_not_retried_again(
+        self, round_mocks: Mock, mcp_server: FastMCP
+    ) -> None:
+        """The retry is bounded even when the database repeats the same error."""
+        round_mocks.execute.return_value = _create_error_result(
+            "function round(double precision, integer) does not exist"
+        )
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "execute_sql",
+                {"request": {"database_id": 1, "sql": "SELECT ROUND(sales, 2) FROM t"}},
+            )
+        assert result.structured_content["success"] is False
+        assert round_mocks.execute.call_count == 2
+        assert result.structured_content["rewritten_sql"] is not None
+
+    async def test_engine_capability_controls_round_retry(
+        self, round_mocks: Mock, mcp_server: FastMCP
+    ) -> None:
+        """A PostgreSQL URI alone must not enable rewriting for another spec."""
+        from superset.db_engine_specs.redshift import RedshiftEngineSpec
+
+        round_mocks.db_engine_spec = RedshiftEngineSpec
+        round_mocks.execute.return_value = _create_error_result(
+            "function round(double precision, integer) does not exist"
+        )
+        sql = "SELECT ROUND(SUM(sales), 2) FROM t"
+        async with Client(mcp_server) as client:
+            await client.call_tool(
+                "execute_sql", {"request": {"database_id": 1, "sql": sql}}
+            )
+        round_mocks.execute.assert_called_once()
+        assert round_mocks.execute.call_args.args[0] == sql
