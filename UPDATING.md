@@ -32,6 +32,21 @@ assists people when migrating to a new version.
   Engines with their own interval mapping (ClickHouse, Postgres, Presto/Trino)
   are unaffected.
 
+- Chart data requests made from a dashboard without a chart (`/api/v1/chart/data`
+  with a `dashboardId` but no `slice_id`/`chart_id`, as the drill-to-detail
+  CSV/XLSX download sends) now require the `can samples on Datasource`
+  permission, the same one `/datasource/samples` requires, when the dataset is
+  reachable only through the dashboard (embedded guests, and listed viewers
+  under `ENABLE_VIEWERS` with `VIEWER_PROMISCUOUS_MODE`). Roles without it,
+  including the default embedded guest role (`GUEST_ROLE_NAME`, `Public` by
+  default), get a 403 on these requests; grant `can samples on Datasource` to
+  keep them working. Native filters are not affected, and embedded guests can
+  still load the column and time grain options of display controls (dynamic
+  group by, time column, time grain). For non-guest viewers who reach the
+  dataset only through the dashboard, those display controls now need
+  `can samples on Datasource` as well: without it (`Gamma` does not include
+  it) they show "Cannot load filter". A later change is expected to lift that
+  for column and time grain options.
 - [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
   (embedded) data requests that resolve no saved chart -- a native
   filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
@@ -77,6 +92,11 @@ assists people when migrating to a new version.
   `local_infile` value in `connect_args` is replaced with `0`. Remove the
   parameter from the URI to keep the connection working.
 
+- [48959](https://github.com/apache/superset/pull/48959): **Breaking:** Time
+  comparisons in the Table charts, Big Number with Time Period Comparison and
+  table reports show a change from zero to a negative value as -100%, and from a
+  negative value to zero as 100%. Both signs, and the arrow and color that
+  follow them, were reversed before.
 - `preview_widget` sends every widget type except `chart` to the
   `CANVAS_WIDGET_RENDERER_URL` renderer, not only `echarts`, at
   `<url>/render/<widget type>`, and the
@@ -107,11 +127,24 @@ assists people when migrating to a new version.
   including an `iat` more than 30 seconds ahead of the server clock, is treated
   as unknown and refused for those users.
 
+- Parseable columns whose date format is `epoch_ms` or `epoch_us` now keep their
+  sub-second part when converted to timestamps, and values before 1970 are no
+  longer rounded up to the next second. Existing charts on such columns may show
+  different timestamps or groupings, and cached results may show the old values
+  until they expire.
+
 - Amazon Redshift columns whose date format is `epoch_ms` or `epoch_us` now
   keep their sub-second part when converted to timestamps. Previously an
   integer column was divided by 1000 in integer arithmetic (twice for
   `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
   groupings, and cached results may show the old values until they expire.
+
+- IBM Netezza columns whose date format is `epoch_ms` or `epoch_us` now keep
+  their sub-second part when converted to timestamps. Previously an integer
+  column was divided by 1000 in integer arithmetic (twice for `epoch_us`),
+  which kept whole seconds only. Existing charts on such columns may show
+  different timestamps or groupings, and cached results may show the old
+  values until they expire.
 
 - Apache DataFusion columns whose date format is `epoch_ms` or `epoch_us` now
   keep their sub-second part when converted to timestamps, and values before
@@ -180,6 +213,11 @@ assists people when migrating to a new version.
   format applies. Positive KPI decimals and explicit ECharts templates retain
   precedence; nonempty KPI affixes suppress the entire inherited format. No deployment
   currency default or database migration is introduced (CANVAS remains opt-in).
+- Role export and import are new Admin-only permissions, `can_export_roles` and
+  `can_import_roles`, added to the role export and import endpoints. Run
+  `superset init` after upgrading to register them; grant them to a custom role
+  only where an RBAC-write capability is intended, since an import can change
+  the permissions of any non-built-in role.
 - The MCP `get_table` tool, given a time range but no `time_column` on a
   semantic view, applies the range to the one temporal dimension in
   `dimensions`, else the view's default time dimension, else the only temporal
@@ -434,6 +472,18 @@ assists people when migrating to a new version.
   support and on engines using the per-level fallback. Druid and engines without
   joins or subqueries (for example Pinot and Elasticsearch) still ignore the row
   limit for these rollups.
+- [48602](https://github.com/apache/superset/pull/48602): In Handlebars charts,
+  `{{formatNumber value}}` without a locale now follows the deployment's
+  `D3_FORMAT` config, which is US style (`1,234.5`) when unset. It used to follow
+  each viewer's browser locale, so existing charts may show different separators.
+  Rounding can also change, even in a US browser: a number with exactly four
+  decimals ending in 5 may round down instead of up, so `1.2345` shows as `1.234`
+  instead of `1.235`. To keep the old rounding or a specific format, pass a
+  locale: `{{formatNumber value 'en-US'}}`.
+- The `TABLE_V2_TIME_COMPARISON_ENABLED` feature flag is removed. Nothing has read it
+  since [#37072](https://github.com/apache/superset/pull/37072) made time comparison
+  in the AG Grid table (`ag-grid-table`) available without it. Remove it from `FEATURE_FLAGS` in
+  `superset_config.py` if you set it; a leftover entry is ignored.
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
   the same rules as tag deletion for a tag's name and description. Only an
   admin or the user who created a custom tag can change them: anyone else
