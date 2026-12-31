@@ -25,6 +25,7 @@ import {
   userEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
+import { FeatureFlag, SupersetClient } from '@superset-ui/core';
 import SaveQuery from 'src/SqlLab/components/SaveQuery';
 import { initialState, databases } from 'src/SqlLab/fixtures';
 
@@ -855,4 +856,44 @@ test('keeps a newer request pending when an earlier one succeeds, then shows its
   });
   expect(await screen.findByText(DUPLICATE_ERROR)).toBeInTheDocument();
   expect(modalSaveBtn()).toBeEnabled();
+});
+
+test('sends template_params when saving a dataset with "Include Template Parameters" checked', async () => {
+  const originalFeatureFlags = window.featureFlags;
+  window.featureFlags = { [FeatureFlag.EnableTemplateProcessing]: true };
+  // Never settles: only the outgoing dataset request matters here.
+  const postSpy = jest
+    .spyOn(SupersetClient, 'post')
+    .mockReturnValue(new Promise<never>(() => {}));
+  const state = stateWithLatestQuery({ id: 'qid-1', state: 'success' });
+
+  try {
+    render(<SaveQuery {...splitSaveBtnProps} />, {
+      useRedux: true,
+      store: mockStore({
+        ...state,
+        sqlLab: {
+          ...state.sqlLab,
+          unsavedQueryEditor: {
+            id: mockedProps.queryEditorId,
+            templateParams: JSON.stringify({ my_param: 12, _filters: 'foo' }),
+          },
+        },
+      }),
+    });
+
+    await userEvent.click(await screen.findByLabelText(/save dataset/i));
+    await userEvent.click(screen.getByRole('checkbox'));
+    await userEvent.click(
+      screen.getByRole('button', { name: /save & explore/i }),
+    );
+
+    expect(JSON.parse(postSpy.mock.calls[0][0].body as string)).toHaveProperty(
+      'template_params',
+      JSON.stringify({ my_param: 12 }),
+    );
+  } finally {
+    window.featureFlags = originalFeatureFlags;
+    postSpy.mockRestore();
+  }
 });

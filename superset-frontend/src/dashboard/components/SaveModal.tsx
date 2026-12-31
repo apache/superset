@@ -117,6 +117,8 @@ function SaveModal({
       certified_by: dashboardInfo.certified_by,
       certification_details: dashboardInfo.certification_details,
       css: customCss,
+      description: dashboardInfo.description,
+      theme_id: dashboardInfo.theme?.id ?? null,
       dashboard_title:
         saveType === SAVE_TYPE_NEWDASHBOARD
           ? trimmedNewDashName
@@ -135,16 +137,14 @@ function SaveModal({
       data.viewers = dashboardInfo.viewers;
     }
 
-    // Overwriting updates the dashboard in place: an omitted slug, description
-    // or tags is cleared, and an omitted theme change is not persisted. A copy
-    // must not send them, as the slug is unique.
+    // Overwriting updates the dashboard in place, so leaving out the slug or
+    // tags clears them. A copy sends neither: slugs are unique, and tags are
+    // not copied.
     if (saveType === SAVE_TYPE_OVERWRITE) {
       data.slug = dashboardInfo.slug;
-      data.description = dashboardInfo.description;
       data.tags = (dashboardInfo.tags || []).filter(
         (item: TagType) => item.type === TagTypeEnum.Custom || !item.type,
       );
-      data.theme_id = dashboardInfo.theme?.id ?? null;
     }
 
     if (saveType === SAVE_TYPE_NEWDASHBOARD && !trimmedNewDashName) {

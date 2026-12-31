@@ -1477,6 +1477,10 @@ class DashboardDAO(BaseDAO[Dashboard]):
         dash.viewers = creator_viewers
         dash.dashboard_title = data["dashboard_title"]
         dash.css = data.get("css")
+        # A version fork must not mix in the source's live values.
+        if not data.get("replace_metadata", False):
+            dash.description = data.get("description", original_dash.description)
+            dash.theme_id = data.get("theme_id", original_dash.theme_id)
 
         old_to_new_slice_ids: dict[int, int] = {}
         if data.get("duplicate_slices"):
