@@ -30,6 +30,8 @@ from unittest.mock import Mock, patch
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.client.client import CallToolResult
+from jsonschema import Draft202012Validator
+from pydantic import ValidationError
 
 from superset import security_manager
 from superset.mcp_service.app import mcp
@@ -41,6 +43,7 @@ from superset.mcp_service.dashboard.layout_placement import (
     find_next_row_position,
     find_tab_insert_target,
 )
+from superset.mcp_service.dashboard.schemas import GenerateDashboardRequest
 from superset.mcp_service.dashboard.tool.add_chart_to_existing_dashboard import (
     _add_chart_to_layout,
 )
@@ -755,6 +758,7 @@ class TestGenerateDashboard:
             # Verify dashboard was created with default published=False
             created = mock_dashboard_cls.return_value
             assert created.published is False
+            assert json.loads(created.json_metadata)["cross_filters_enabled"] is False
 
     @patch("superset.models.dashboard.Dashboard")
     @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
@@ -1141,6 +1145,36 @@ class TestGenerateDashboard:
             assert stored["GRID_ID"]["parents"] == ["ROOT_ID"]
             assert stored["CHART-1436"]["parents"] == ["GRID_ID"]
 
+    @pytest.mark.asyncio
+    async def test_generate_dashboard_cross_filter_schema(
+        self, mcp_server: FastMCP
+    ) -> None:
+        async with Client(mcp_server) as client:
+            tools = (await client.list_tools_mcp()).tools
+        schema = next(t.inputSchema for t in tools if t.name == "generate_dashboard")
+        fields = schema["properties"]["request"]["properties"]
+        assert "cross_filters_enabled" not in fields
+        variants = fields["json_metadata_overrides"]["anyOf"]
+        metadata = next(item for item in variants if item["type"] == "object")
+        assert metadata["properties"]["cross_filters_enabled"]["type"] == "boolean"
+        validator = Draft202012Validator(schema)
+        for overrides in (None, {}, {"other": [1]}, {"cross_filters_enabled": False}):
+            request = {"chart_ids": [1], "json_metadata_overrides": overrides}
+            validator.validate({"request": request})
+            assert (
+                GenerateDashboardRequest.model_validate(request).json_metadata_overrides
+                == overrides
+            )
+        for invalid in ("false", 1, None):
+            invalid_request = {
+                "chart_ids": [1],
+                "json_metadata_overrides": {"cross_filters_enabled": invalid},
+            }
+            assert not validator.is_valid({"request": invalid_request})
+            with pytest.raises(ValidationError, match="cross_filters_enabled"):
+                GenerateDashboardRequest.model_validate(invalid_request)
+
+    @pytest.mark.parametrize("enabled", [True, False])
     @patch("superset.models.dashboard.Dashboard")
     @patch("superset.daos.dashboard.DashboardDAO.find_by_id")
     @patch("superset.db.session")
@@ -1151,6 +1185,7 @@ class TestGenerateDashboard:
         mock_find_by_id,
         mock_dashboard_cls,
         mcp_server,
+        enabled: bool,
     ) -> None:
         """``json_metadata_overrides`` is shallow-merged on top of the
         defaults: caller-supplied keys win, defaults for keys the caller
@@ -1169,7 +1204,7 @@ class TestGenerateDashboard:
 
         overrides = {
             "label_colors": {"Electronics": "#4C78A8"},
-            "cross_filters_enabled": True,
+            "cross_filters_enabled": enabled,
         }
         request = {
             "chart_ids": [1],
@@ -1185,7 +1220,7 @@ class TestGenerateDashboard:
             merged = json.loads(created.json_metadata)
             # Caller overrides land verbatim
             assert merged["label_colors"] == {"Electronics": "#4C78A8"}
-            assert merged["cross_filters_enabled"] is True
+            assert merged["cross_filters_enabled"] is enabled
             # Defaults for keys the caller did NOT supply must still be
             # present — this is what makes it a *shallow merge* rather
             # than a full replace.

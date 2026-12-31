@@ -406,12 +406,41 @@ def test_image_tag_compose_changes_trigger_python_tests() -> None:
     [
         "superset-frontend/src/features/canvas/gridCases.json",
         "superset-frontend/src/dashboard/util/tabUrlNamesCases.json",
+        "superset-frontend/packages/superset-ui-core/src/chart/types/VizType.ts",
+        "superset-frontend/plugins/preset-chart-deckgl/src/preset.ts",
+        "superset-frontend/src/visualizations/presets/MainPreset.ts",
+        "superset-frontend/src/setup/setupPlugins.ts",
+        "superset-frontend/src/setup/setupPluginsExtra.ts",
     ],
 )
 def test_shared_test_fixtures_trigger_python_tests(path: str) -> None:
     """Python tests read these frontend files, so editing one alone must
     still run them."""
     assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/admin_docs/configuration/mcp-server.mdx",
+        "docs/admin_docs/security/security.mdx",
+        "docs/developer_docs/extensions/mcp.md",
+        "docs/docs/using-superset/using-ai-with-superset.mdx",
+        "docs/scripts/generate-database-docs.mjs",
+        "docs/static/resources/openapi.json",
+    ],
+)
+def test_docs_read_by_python_tests_trigger_python_tests(path: str) -> None:
+    """Docs-only edits must run the Python tests that read those files."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
+def test_unrelated_docs_do_not_trigger_python_tests() -> None:
+    """Keep unrelated prose edits out of the Python test group."""
+    assert not change_detector.detect_changes(
+        ["docs/admin_docs/configuration/cache.mdx"],
+        change_detector.PATTERNS["python"],
+    )
 
 
 def test_docker_workflow_changes_trigger_docker_build() -> None:
@@ -740,6 +769,78 @@ def test_unrelated_python_changes_skip_presto_hive(path: str) -> None:
     assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
     assert not change_detector.detect_changes(
         [path], change_detector.PATTERNS["db-engines"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # Paths touched by pull requests that failed on MySQL or SQLite only
+        # (September to December 2026).
+        "superset/migrations/versions/2026-10-16_00-00_b54f3bd8e69_tag.py",
+        "superset/models/helpers.py",
+        "superset/models/slice.py",
+        "superset/connectors/sqla/models.py",
+        "superset/sql/parse.py",
+        "superset/db_engine_specs/base.py",
+        "superset/daos/report.py",
+        "superset/commands/report/execute.py",
+        "superset/commands/security/import_roles.py",
+        "superset/security/manager.py",
+        "superset/key_value/types.py",
+        "superset/commands/distributed_lock/acquire.py",
+        # Other code that branches on the dialect, or that the legs run
+        # through `superset init` and `load-test-users` before pytest.
+        "superset/commands/database/utils.py",
+        "superset/security/guest_token.py",
+        "superset/tags/models.py",
+        "superset/initialization/__init__.py",
+        "superset/cli/test.py",
+        "superset/versioning/queries.py",
+        "superset/tasks/utils.py",
+        "superset/semantic_layers/execution.py",
+        "superset/integrations/teams/models.py",
+        "superset/utils/database.py",
+        # The integration tests themselves: some run on one backend only.
+        "tests/integration_tests/query_context_tests.py",
+        "tests/integration_tests/dashboards/api_tests.py",
+        # Dependencies and the suite's own setup.
+        "requirements/base.txt",
+        "pyproject.toml",
+        "superset/config.py",
+        "scripts/python_tests.sh",
+        "tests/integration_tests/conftest.py",
+        ".github/workflows/superset-python-integrationtest.yml",
+        ".github/workflows/bashlib.sh",
+    ],
+)
+def test_backend_sensitive_changes_trigger_mysql_sqlite(path: str) -> None:
+    """The MySQL and SQLite legs run on pull requests for these paths."""
+    # Both jobs also need the "python-app" output, so the group has to sit
+    # inside it.
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["python-app"]
+    )
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-backends"]
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "superset/mcp_service/chart/tool/get_chart_info.py",
+        "superset/dashboards/api.py",
+        "superset/charts/schemas.py",
+    ],
+)
+def test_other_python_changes_skip_mysql_sqlite(path: str) -> None:
+    """Other Python changes run Postgres only on pull requests."""
+    assert change_detector.detect_changes(
+        [path], change_detector.PATTERNS["python-app"]
+    )
+    assert not change_detector.detect_changes(
+        [path], change_detector.PATTERNS["db-backends"]
     )
 
 
