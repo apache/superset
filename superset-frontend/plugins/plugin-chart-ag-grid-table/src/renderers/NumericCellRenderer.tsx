@@ -143,7 +143,7 @@ function cellBackground({
   theme: SupersetTheme;
 }) {
   if (!colorPositiveNegative) {
-    return 'transparent'; // Use transparent background when colorPositiveNegative is false
+    return theme.colorFill;
   }
 
   // Same theme colors and tint as the classic table chart's bars. colord

@@ -76,6 +76,7 @@ def _make_mock_dataset(
     dataset.database.database_name = database_name
     dataset.sql = None
     dataset.main_dttm_col = None
+    dataset.currency_code_column = None
     dataset.partition_column = None
     dataset.partition_mapped_column = None
     dataset.offset = 0

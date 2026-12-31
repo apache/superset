@@ -212,6 +212,12 @@ To accelerate builds, we follow Docker best practices and use `apache/superset-c
 
 ## About database drivers
 
+When listing available database connections, Superset retries third-party dialect
+imports that raise an exception on the first request at least 60 seconds after
+the failure. Each worker tracks its own retry delay. Entries that load but do not
+provide a usable dialect are skipped until the worker restarts; correct the
+package before restarting.
+
 The default `apache/superset` image bundles the drivers most deployments need for their
 metadata database — `psycopg2-binary` (PostgreSQL) and `mysqlclient` (MySQL) — but it does
 not attempt to cover every analytics database, since maintaining wide database support would

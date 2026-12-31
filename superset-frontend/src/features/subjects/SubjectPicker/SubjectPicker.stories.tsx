@@ -87,11 +87,11 @@ const MOCK_SUBJECTS = [
 ];
 
 export const InteractiveSubjectPicker = {
-  render: (args: {
+  render: function Render(args: {
     placeholder: string;
     disabled: boolean;
     allowClear: boolean;
-  }) => {
+  }) {
     const [value, setValue] = useState<SubjectPickerValue[]>([]);
 
     const loadOptions = useCallback(

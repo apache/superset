@@ -139,6 +139,8 @@ interface ExportChartParams {
         exportSource: 'chart';
       }) => void)
     | null;
+  /** Called when the file starts arriving. */
+  onDownloadStart?: () => void;
 }
 
 interface SubjectWithColumnName {
@@ -386,6 +388,7 @@ export const exportChart = async ({
   ownState = {},
   filename: requestedFilename,
   onStartStreamingExport = null,
+  onDownloadStart,
 }: ExportChartParams): Promise<void> => {
   // Only tabular downloads (csv/xlsx) are gated server-side; never prompt
   // for JSON exports.
@@ -437,6 +440,8 @@ export const exportChart = async ({
       const fallbackFilename = `chart_export_${timestamp}.${extension}`;
       const filename = getFilenameFromResponse(response, fallbackFilename);
 
+      // the server has built the file; what is left is transferring it
+      onDownloadStart?.();
       const blob = await response.blob();
       downloadBlob(blob, filename);
     } catch (error) {

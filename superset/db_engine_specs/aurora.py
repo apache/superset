@@ -28,6 +28,7 @@ class AuroraMySQLDataAPI(MySQLEngineSpec):
     engine = "mysql"
     default_driver = "auroradataapi"
     engine_name = "Aurora MySQL (Data API)"
+    supports_table_swap = False
     sqlalchemy_uri_placeholder = (
         "mysql+auroradataapi://{aws_access_id}:{aws_secret_access_key}@/"
         "{database_name}?"
