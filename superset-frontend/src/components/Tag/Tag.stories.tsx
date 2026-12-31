@@ -170,7 +170,7 @@ export const CheckableTagStory: CheckableTagStoryType = {
   args: {
     checked: false,
   },
-  render: args => {
+  render: function Render(args) {
     const [checked, setChecked] = useState(args?.checked || false);
     return (
       <div>

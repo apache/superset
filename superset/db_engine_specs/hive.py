@@ -207,14 +207,14 @@ class HiveEngineSpec(PrestoEngineSpec):
 
     @classmethod
     def epoch_ms_to_dttm(cls) -> str:
-        # Hive's ``from_unixtime`` takes whole seconds (BIGINT), so the
-        # DOUBLE-based ``PrestoBaseEngineSpec`` templates don't apply; keep
-        # the generic ones.
-        return cls.epoch_to_dttm().replace("{col}", "(({col})/1000)")
+        # Hive's ``from_unixtime`` takes whole seconds as INT or BIGINT only, and
+        # ``/`` returns a DOUBLE even for two integers, so neither the
+        # ``PrestoBaseEngineSpec`` templates nor the generic ones apply.
+        return "from_unixtime(CAST(FLOOR(({col}) / 1000) AS BIGINT))"
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:
-        return cls.epoch_ms_to_dttm().replace("{col}", "(({col})/1000)")
+        return "from_unixtime(CAST(FLOOR(({col}) / 1000000) AS BIGINT))"
 
     @classmethod
     def patch(cls) -> None:
@@ -371,7 +371,8 @@ class HiveEngineSpec(PrestoEngineSpec):
             return hive_type_by_dtype.get(dtype, "STRING")
 
         schema_definition = ", ".join(
-            f"`{name}` {_get_hive_type(dtype)}" for name, dtype in df.dtypes.items()
+            f"`{str(name).replace('`', '``')}` {_get_hive_type(dtype)}"
+            for name, dtype in df.dtypes.items()
         )
 
         with tempfile.NamedTemporaryFile(

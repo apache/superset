@@ -48,8 +48,8 @@ def mock_dataset() -> MagicMock:
     dataset.database.get_sqla_engine.return_value.__exit__.return_value = None
 
     # Mock apply_limit_to_sql to return SQL with LIMIT
-    dataset.database.apply_limit_to_sql = (
-        lambda sql, limit, force: f"{sql} LIMIT {limit}"
+    dataset.database.apply_limit_to_sql = lambda sql, limit, force: (
+        f"{sql} LIMIT {limit}"
     )
 
     # Mirror the real retry semantics: run the SQL unchanged first, and only
@@ -210,7 +210,7 @@ def test_detect_column_format_error_handling(
     A failure while querying the target database (bad connection config,
     transient outage, permission errors, etc.) is expected and already
     fully handled -- it must not be captured as an ERROR-level exception,
-    since that floods Sentry with noise for every sample query a
+    since that floods error monitoring with noise for every sample query a
     misconfigured/unreachable database rejects.
     """
     # Simulate database error

@@ -21,6 +21,9 @@ from __future__ import annotations
 
 from typing import Any
 
+# The options a ``contribution`` rule carries only as one page of a window.
+_WINDOW_OPTIONS = frozenset({"window_row_limit", "window_metrics"})
+
 
 def _without_window_row_limit(post_processing: Any) -> Any:
     """Drop the paged row-limit window a saved ``contribution`` rule declares."""
@@ -32,14 +35,14 @@ def _without_window_row_limit(post_processing: Any) -> Any:
         if (
             isinstance(options, dict)
             and rule.get("operation") == "contribution"
-            and "window_row_limit" in options
+            and not _WINDOW_OPTIONS.isdisjoint(options)
         ):
             rule = {
                 **rule,
                 "options": {
                     key: value
                     for key, value in options.items()
-                    if key != "window_row_limit"
+                    if key not in _WINDOW_OPTIONS
                 },
             }
         rules.append(rule)

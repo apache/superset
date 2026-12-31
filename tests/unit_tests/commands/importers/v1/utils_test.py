@@ -23,7 +23,8 @@ import lzma
 import struct
 import zipfile
 import zlib
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
@@ -33,6 +34,15 @@ from pandas.errors import OutOfBoundsDatetime
 from sqlalchemy.orm import Session
 
 from superset.utils import json
+from tests.unit_tests.fixtures.common import (
+    make_zip_with_bad_directory_offset,
+    make_zip_with_bad_utf8_name,
+)
+
+ONE_LOCATION_MESSAGE = (
+    "The JSONPath can only use field names and single list positions, "
+    "for example `$.a.b` or `$.a[0].b`."
+)
 
 
 class TestConvertTemporalColumns:
@@ -461,6 +471,143 @@ class TestLoadConfigs:
         assert "actual_secret" not in str(exceptions[0].messages)
         assert "actual_secret" not in caplog.text
         assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    @pytest.mark.parametrize(
+        "json_path,message",
+        [
+            ("$" + ".a" * 1500, "A JSONPath can be at most 256 characters long."),
+            ("$.foo & $.foo", ONE_LOCATION_MESSAGE),
+            ("$..`parent`", ONE_LOCATION_MESSAGE),
+            ("$.nested.`parent`", ONE_LOCATION_MESSAGE),
+            ("$.`parent`", ONE_LOCATION_MESSAGE),
+            ("$.*", ONE_LOCATION_MESSAGE),
+            ("$..foo", ONE_LOCATION_MESSAGE),
+            ("$.items[:].foo", ONE_LOCATION_MESSAGE),
+            ("$.items[0:2].foo", ONE_LOCATION_MESSAGE),
+            ("$.items[0,1].foo", ONE_LOCATION_MESSAGE),
+            ("$.foo,bar", ONE_LOCATION_MESSAGE),
+            ("$['foo','bar']", ONE_LOCATION_MESSAGE),
+            ("$.foo|bar", ONE_LOCATION_MESSAGE),
+            ("$.nested.(foo|bar)", ONE_LOCATION_MESSAGE),
+            ("$.nested.$.foo", ONE_LOCATION_MESSAGE),
+        ],
+        ids=[
+            "over-length",
+            "intersect",
+            "parent-after-descendant",
+            "parent",
+            "parent-of-root",
+            "wildcard",
+            "descendant",
+            "unbounded-slice",
+            "slice",
+            "multi-index",
+            "multi-name",
+            "multi-name-bracketed",
+            "union",
+            "nested-union",
+            "root-mid-path",
+        ],
+    )
+    @patch("superset.commands.importers.v1.utils.db")
+    def test_secret_paths_jsonpath_cannot_resolve_are_collected(
+        self,
+        mock_db: object,
+        json_path: str,
+        message: str,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A key that parses but doesn't name one field (a key over the length
+        limit, or one with any step other than a field name or a single list
+        position: an intersection, a parent step, a wildcard, a descendant
+        step, a slice, several names or positions, a union, the root after
+        the start) is a
+        ValidationError for that file, not a raw NotImplementedError or
+        AssertionError out of ``load_configs``, and it is never written to
+        several fields. The error says what is wrong with the key.
+
+        This is about keys only: ``set_masked_fields`` deep-copies the payload
+        first, and ``copy.deepcopy`` can still raise RecursionError on a very
+        deeply nested ``masked_encrypted_extra``."""
+        from superset.commands.importers.v1.utils import load_configs
+
+        mock_db.session.query.return_value.all.return_value = []  # type: ignore[attr-defined]
+
+        file_name = "databases/db.yaml"
+        other_file = "databases/other.yaml"
+        exceptions: list[ValidationError] = []
+
+        caplog.set_level(logging.DEBUG)
+        configs = load_configs(
+            contents={
+                file_name: (
+                    "uuid: abc-123\n"
+                    "password: secret\n"
+                    "masked_encrypted_extra: '"
+                    '{"foo": "XXXXXXXXXX", "bar": "XXXXXXXXXX", '
+                    '"nested": {"foo": "XXXXXXXXXX", "bar": "XXXXXXXXXX"}, '
+                    '"items": [{"foo": "XXXXXXXXXX"}, {"foo": "XXXXXXXXXX"}]}'
+                    "'\n"
+                ),
+                other_file: "uuid: def-456\npassword: secret\n",
+            },
+            schemas={"databases/": self._trivial_schema()},
+            passwords={},
+            exceptions=exceptions,
+            ssh_tunnel_passwords={},
+            ssh_tunnel_private_keys={},
+            ssh_tunnel_priv_key_passwords={},
+            encrypted_extra_secrets={file_name: {json_path: "actual_secret"}},
+        )
+
+        # The bad key fails its own file only; the rest of the bundle loads.
+        assert file_name not in configs
+        assert other_file in configs
+        assert len(exceptions) == 1
+        assert exceptions[0].messages[file_name] == {
+            "encrypted_extra_secrets": [message]
+        }
+        assert "actual_secret" not in str(exceptions[0].messages)
+        assert "actual_secret" not in caplog.text
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    @patch("superset.commands.importers.v1.utils.db")
+    def test_unexpected_error_setting_secrets_is_not_reported_as_bad_key(
+        self, mock_db: object
+    ) -> None:
+        """Only the error ``set_masked_fields`` raises for an unusable key is
+        turned into a ValidationError. An AttributeError from anywhere else is
+        a defect and has to surface with its traceback."""
+        from superset.commands.importers.v1.utils import load_configs
+
+        mock_db.session.query.return_value.all.return_value = []  # type: ignore[attr-defined]
+
+        file_name = "databases/db.yaml"
+        exceptions: list[ValidationError] = []
+
+        with patch(
+            "superset.commands.importers.v1.utils.json.set_masked_fields",
+            side_effect=AttributeError("defect"),
+        ):
+            with pytest.raises(AttributeError, match="defect"):
+                load_configs(
+                    contents={
+                        file_name: (
+                            "uuid: abc-123\n"
+                            "password: secret\n"
+                            'masked_encrypted_extra: \'{"foo": "XXXXXXXXXX"}\'\n'
+                        )
+                    },
+                    schemas={"databases/": self._trivial_schema()},
+                    passwords={},
+                    exceptions=exceptions,
+                    ssh_tunnel_passwords={},
+                    ssh_tunnel_private_keys={},
+                    ssh_tunnel_priv_key_passwords={},
+                    encrypted_extra_secrets={file_name: {"$.foo": "actual_secret"}},
+                )
+
+        assert exceptions == []
 
     @pytest.mark.parametrize(
         "tunnel_yaml",
@@ -947,7 +1094,7 @@ class TestLoadConfigs:
         error) is the expected, user-recoverable outcome of importing a
         bundle without supplying a replacement value, not a server-side
         problem. It must be logged at DEBUG, not WARNING, so it doesn't
-        reach error-tracking (e.g. Sentry) as noise."""
+        reach error monitoring as noise."""
         from marshmallow import fields, Schema, validates_schema
         from marshmallow.exceptions import ValidationError
 
@@ -1203,6 +1350,69 @@ class TestConnectionIdentityChanged:
     def test_extra_that_cannot_be_compared_is_changed(self, extra: object) -> None:
         assert self._changed(self.STORED_URI, extra)
 
+    @pytest.mark.parametrize(
+        "submitted_uri,changed",
+        [
+            ("mssql+pymssql://user:XXXXXXXXXX@host1:1433/db?timeout=30", False),
+            (
+                "mssql+pymssql://user:XXXXXXXXXX@host1:1433/db"
+                "?login_timeout=5&charset=utf8",
+                False,
+            ),
+            ("mssql+pymssql://user:XXXXXXXXXX@host1:1433/db?server=host2", True),
+            ("mssql+pymssql://user:XXXXXXXXXX@host1:1433/db?port=1444", True),
+        ],
+    )
+    def test_mssql_tuning_query_params_are_not_a_change(
+        self, submitted_uri: str, changed: bool
+    ) -> None:
+        """MSSQL ignores query args that only tune the connection; any other
+        query arg (``server``, ``port``) can redirect it and counts."""
+        assert (
+            self._changed(
+                submitted_uri,
+                stored_uri="mssql+pymssql://user:XXXXXXXXXX@host1:1433/db",
+            )
+            is changed
+        )
+
+    @pytest.mark.parametrize(
+        "submitted_uri,changed",
+        [
+            (
+                "databricks://token:XXXXXXXXXX@host:443"
+                "?catalog=main&http_path=%2Fwarehouse&schema=default",
+                False,
+            ),
+            (
+                "databricks://token:XXXXXXXXXX@host:443"
+                "?catalog=main&http_path=%2Fwarehouse&schema=other",
+                True,
+            ),
+            (
+                "databricks://token:XXXXXXXXXX@host:443/default"
+                "?catalog=main&http_path=%2Fother",
+                True,
+            ),
+        ],
+    )
+    def test_databricks_path_and_schema_query_are_the_same_setting(
+        self, submitted_uri: str, changed: bool
+    ) -> None:
+        """Databricks reads the URI path as the schema, so moving it to a
+        ``schema`` query arg is not a change; a different schema or warehouse
+        is."""
+        assert (
+            self._changed(
+                submitted_uri,
+                stored_uri=(
+                    "databricks://token:XXXXXXXXXX@host:443/default"
+                    "?catalog=main&http_path=%2Fwarehouse"
+                ),
+            )
+            is changed
+        )
+
 
 def _make_bundle() -> bytes:
     buf = io.BytesIO()
@@ -1336,6 +1546,44 @@ def test_open_import_bundle_corrupt_member(
 
     with pytest.raises(IncorrectFormatError) as excinfo:
         with open_import_bundle(corrupt) as bundle:
+            get_contents_from_bundle(bundle)
+
+    assert excinfo.value.message == "Invalid or corrupted ZIP file"
+    assert isinstance(excinfo.value.__cause__, cause)
+
+
+@pytest.mark.parametrize(
+    "corrupt, cause",
+    [
+        (
+            make_zip_with_bad_directory_offset(
+                "bundle/metadata.yaml", b"version: 1.0.0\n"
+            ),
+            ValueError,
+        ),
+        (
+            make_zip_with_bad_utf8_name("bundle/metadata.yaml", b"version: 1.0.0\n"),
+            UnicodeDecodeError,
+        ),
+    ],
+    ids=["bad-directory-offset", "bad-utf8-name"],
+)
+def test_open_import_bundle_value_error(corrupt: bytes, cause: type[Exception]) -> None:
+    """
+    Some damaged ZIPs pass ``is_zipfile`` and make ``zipfile`` raise
+    ``ValueError`` (or its subclass ``UnicodeDecodeError``) when the archive is
+    opened or a member is read; that must become ``IncorrectFormatError`` too.
+    """
+    from superset.commands.importers.exceptions import IncorrectFormatError
+    from superset.commands.importers.v1.utils import (
+        get_contents_from_bundle,
+        open_import_bundle,
+    )
+
+    assert zipfile.is_zipfile(io.BytesIO(corrupt))
+
+    with pytest.raises(IncorrectFormatError) as excinfo:
+        with open_import_bundle(io.BytesIO(corrupt)) as bundle:
             get_contents_from_bundle(bundle)
 
     assert excinfo.value.message == "Invalid or corrupted ZIP file"

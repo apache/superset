@@ -62,9 +62,12 @@ def test_widget_tools_are_not_canvas_tools() -> None:
         # left to supply the id.
         ({"canvas_id": "9f1c7e30-0000-0000-0000-000000000000"}, None),
         ({"canvas_id": "exec-overview"}, None),
+        # A digit int() refuses.
+        ({"canvas_id": "²"}, None),
         ({"canvas_id": None}, None),
         ({}, None),
         ({"canvas_id": True}, None),
+        ({"request": "not a mapping"}, None),
         ("not a mapping", None),
         (None, None),
     ],
@@ -76,6 +79,24 @@ def test_a_canvas_id_is_read_from_params_only_when_it_is_one(
 
 
 @pytest.mark.parametrize(
+    "tool_name,expected",
+    [
+        # The version tools' shared request shape, read only for a
+        # canvas tool: get_chart_info's identifier is a chart.
+        ("list_canvas_versions", 7),
+        ("restore_canvas_version", 7),
+        ("get_chart_info", None),
+        ("list_chart_versions", None),
+        (None, None),
+    ],
+)
+def test_a_request_identifier_is_a_canvas_id_only_for_canvas_tools(
+    tool_name: str | None, expected: int | None
+) -> None:
+    assert canvas_id_from_params({"request": {"identifier": 7}}, tool_name) == expected
+
+
+@pytest.mark.parametrize(
     "data,expected",
     [
         # The draft tools name their canvas only here.
@@ -83,6 +104,8 @@ def test_a_canvas_id_is_read_from_params_only_when_it_is_one(
         # get_canvas / create_canvas / update_canvas expose it as ``id``.
         ({"id": 42, "title": "Exec overview"}, 42),
         ({"canvas_id": 42, "id": 99}, 42),
+        # The version tools expose it as ``object_id``.
+        ({"object_id": 42, "success": True}, 42),
         ({"id": None}, None),
         ({}, None),
         ([], None),

@@ -184,11 +184,48 @@ def test_converted_operations_build_a_valid_canvas(
     assert conversion.report == []
 
 
-def test_a_narrowed_cross_filter_scope_is_reported_and_the_rest_applies(
+def test_a_spacer_column_stays_a_gap_on_the_canvas(
     builtin_widgets: dict[str, Any],
 ) -> None:
+    position = {
+        "ROOT_ID": {"id": "ROOT_ID", "type": "ROOT", "children": ["ROW-1"]},
+        "ROW-1": {
+            "id": "ROW-1",
+            "type": "ROW",
+            "children": ["CHART-1", "COLUMN-1", "CHART-2"],
+        },
+        "CHART-1": {"id": "CHART-1", "type": "CHART", "meta": {"chartId": 1}},
+        "COLUMN-1": {"id": "COLUMN-1", "type": "COLUMN", "meta": {"width": 4}},
+        "CHART-2": {"id": "CHART-2", "type": "CHART", "meta": {"chartId": 2}},
+    }
+    conversion = convert_dashboard(position, {}, CHARTS)
+
+    with patch(
+        "superset.canvas.definition.ops.get_widget_types", return_value=builtin_widgets
+    ):
+        definition, _ = apply_operations(
+            empty_definition(),
+            ops(*conversion.ops),
+            widget_types=builtin_widgets,
+            resolver=FakeResolver(),
+            pending={},
+            new_widget_id=sequential_widget_ids(),
+        )
+
+    nodes = definition["nodes"]
+    assert [
+        (nodes[node_id]["layout"]["col"], nodes[node_id]["layout"]["row"])
+        for node_id in ("revenue", "orders")
+    ] == [(1, 1), (17, 1)]
+
+
+def test_cross_filtering_is_reported_and_the_rest_applies(
+    builtin_widgets: dict[str, Any],
+) -> None:
+    # A narrowed scope once emitted a set_scope no widget could hold, which
+    # failed the whole conversion.
     metadata = {
-        **METADATA,
+        **{k: v for k, v in METADATA.items() if k != "cross_filters_enabled"},
         "chart_configuration": {
             "1": {
                 "id": 1,
@@ -212,5 +249,5 @@ def test_a_narrowed_cross_filter_scope_is_reported_and_the_rest_applies(
 
     assert "revenue" in definition["nodes"]
     assert [(i.code, i.source) for i in conversion.report] == [
-        ("unsupported_setting", "chart_configuration")
+        ("unsupported_setting", "cross_filters_enabled")
     ]

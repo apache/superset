@@ -73,11 +73,12 @@ const ExtensionsList: FunctionComponent<ExtensionsListProps> = ({
           return;
         }
         setAvailability('available');
+        const resourceLabel = t('Extensions');
         createErrorHandler(errMsg =>
           addDangerToastRef.current(
             t(
               'An error occurred while fetching %s info: %s',
-              t('Extensions'),
+              resourceLabel,
               errMsg,
             ),
           ),
