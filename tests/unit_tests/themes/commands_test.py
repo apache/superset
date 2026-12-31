@@ -80,7 +80,7 @@ class TestUpdateThemeCommand:
         command.validate()  # Should not raise any exception
 
         # Assert
-        assert command._model == mock_theme
+        assert not hasattr(command, "_model")
         mock_raise_for_editorship.assert_called_once_with(mock_theme)
 
     @patch("superset.commands.theme.update.compute_subjects")
@@ -148,7 +148,7 @@ class TestUpdateThemeCommand:
 
         command.validate()  # Should not raise any exception
 
-        assert command._model == mock_theme
+        assert not hasattr(command, "_model")
 
 
 def test_theme_is_gamma_read_only():

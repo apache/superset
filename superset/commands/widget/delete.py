@@ -16,7 +16,6 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Optional
 
 from superset import security_manager
 from superset.commands.base import BaseCommand
@@ -36,20 +35,22 @@ logger = logging.getLogger(__name__)
 class DeleteWidgetCommand(BaseCommand):
     def __init__(self, widget_uuid: str):
         self._widget_uuid = widget_uuid
-        self._model: Optional[Widget] = None
 
     @transaction(on_error=partial(on_error, reraise=WidgetDeleteFailedError))
     def run(self) -> None:
-        self.validate()
-        assert self._model
-        WidgetDAO.delete([self._model])
+        WidgetDAO.delete([self._validated_model()])
 
     def validate(self) -> None:
-        self._model = WidgetDAO.find_by_id(self._widget_uuid, id_column="uuid")
-        if not self._model:
+        self._validated_model()
+
+    def _validated_model(self) -> Widget:
+        """Load the widget and refuse a delete the caller cannot make."""
+        model = WidgetDAO.find_by_id(self._widget_uuid, id_column="uuid")
+        if not model:
             raise WidgetNotFoundError(self._widget_uuid)
 
         try:
-            security_manager.raise_for_editorship(self._model)
+            security_manager.raise_for_editorship(model)
         except SupersetSecurityException as ex:
             raise WidgetForbiddenError() from ex
+        return model

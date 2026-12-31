@@ -148,7 +148,7 @@ const TagModal: FC<TagModalProps> = ({
         },
         (_error: Response) => {
           if (isStale) return;
-          addDangerToast('Error Fetching Tagged Objects');
+          addDangerToast(t('Error Fetching Tagged Objects'));
         },
       );
       setTagName(editTag.name);
@@ -168,7 +168,7 @@ const TagModal: FC<TagModalProps> = ({
     orderColumn: string,
     endpoint: string,
   ) => {
-    const queryParams = rison.encode({
+    const queryParams = rison.encode_uri({
       columns,
       filters: [
         {

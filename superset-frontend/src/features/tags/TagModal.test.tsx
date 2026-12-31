@@ -25,6 +25,7 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
+import { addTranslation } from '@apache-superset/core/translation';
 import TagModal from 'src/features/tags/TagModal';
 import fetchMock from 'fetch-mock';
 import rison from 'rison';
@@ -62,6 +63,27 @@ test('renders correctly in create mode', () => {
 test('description input has an accessible name', async () => {
   render(<TagModal {...mockedProps} />);
   expect(await screen.findByLabelText('Tag description')).toBeInTheDocument();
+});
+
+test('shows a translated toast when the tagged objects fail to load', async () => {
+  addTranslation('Error Fetching Tagged Objects', [
+    'Erreur lors de la récupération des objets étiquetés',
+  ]);
+  fetchMock.get('glob:*/api/v1/tag/get_objects/?tagIds=1', 500);
+  const addDangerToast = jest.fn();
+  render(
+    <TagModal
+      {...mockedProps}
+      addDangerToast={addDangerToast}
+      editTag={{ id: 1, name: 'Sales' } as Tag}
+    />,
+  );
+
+  await waitFor(() =>
+    expect(addDangerToast).toHaveBeenCalledWith(
+      'Erreur lors de la récupération des objets étiquetés',
+    ),
+  );
 });
 
 test('requires a non-blank name to create a tag', () => {
@@ -273,4 +295,30 @@ test('waits for the current tagged objects before allowing Save', async () => {
   await act(async () => responses[1](taggedChart('Current chart')));
   expect(await screen.findByText('Current chart')).toBeInTheDocument();
   expect(save).toBeEnabled();
+});
+
+test('keeps special characters in the chart search', async () => {
+  const chartRoute = 'glob:*/api/v1/chart/?q=*';
+  // More charts than one page holds, so the search has to reach the API.
+  fetchMock.get(chartRoute, {
+    count: 200,
+    result: [{ id: 1, slice_name: 'Sales chart' }],
+  });
+
+  render(<TagModal {...mockedProps} />);
+  await userEvent.type(
+    screen.getByRole('combobox', { name: 'Select charts' }),
+    'R&D #1 C++',
+  );
+
+  await waitFor(() => {
+    const searches = fetchMock.callHistory
+      .calls(chartRoute)
+      .map(({ url }) => rison.decode(new URL(url).searchParams.get('q')!));
+    expect(searches).toContainEqual(
+      expect.objectContaining({
+        filters: [{ col: 'slice_name', opr: 'ct', value: 'R&D #1 C++' }],
+      }),
+    );
+  });
 });
