@@ -112,6 +112,85 @@ def test_pivot_df_many_column_subtotals_no_fragmentation(
         ]
 
 
+@pytest.mark.parametrize("apply_metrics_on_rows", [False, True])
+@pytest.mark.parametrize("combine_metrics", [False, True])
+@pytest.mark.parametrize("show_values_as", [None, "percent_row"])
+def test_pivot_df_nested_subtotals_do_not_index_past_lexsort_depth(
+    apply_metrics_on_rows: bool, combine_metrics: bool, show_values_as: str | None
+) -> None:
+    """Row and column subtotals are located without prefix lookups on an index
+    that already holds inserted totals, which logs a PerformanceWarning per
+    subgroup and gets slow with many groups."""
+    df = pd.DataFrame(
+        [
+            {
+                "region": region,
+                "country": country,
+                "year": year,
+                "first": 1,
+                "second": 2,
+            }
+            for region, countries in {
+                "EU": ["fr", "de", "uk"],
+                "US": ["ca", "ny"],
+            }.items()
+            for country in countries
+            for year in ["2019", "2020"]
+        ]
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.PerformanceWarning)
+        pivoted = pivot_df(
+            df,
+            rows=["region", "country"],
+            columns=["year"],
+            metrics=["first", "second"],
+            combine_metrics=combine_metrics,
+            show_rows_total=True,
+            show_columns_total=True,
+            apply_metrics_on_rows=apply_metrics_on_rows,
+            show_values_as=show_values_as,
+        )
+
+    labels = pivoted.index
+    assert any(str(_("Subtotal")) in label for label in labels)
+    assert any(total_label() in label for label in labels)
+
+
+def test_pivot_df_row_subtotals_follow_their_group() -> None:
+    """Each subtotal row closes its own group, deepest level first, and sums
+    only that group's leaf rows."""
+    df = pd.DataFrame(
+        {
+            "region": ["EU", "EU", "EU", "US"],
+            "country": ["de", "fr", "fr", "ca"],
+            "city": ["a", "b", "c", "d"],
+            "sales": [1, 2, 4, 8],
+        }
+    )
+    pivoted = pivot_df(
+        df,
+        rows=["region", "country", "city"],
+        columns=[],
+        metrics=["sales"],
+        show_columns_total=True,
+    )
+    subtotal = str(_("Subtotal"))
+    assert pivoted.index.tolist() == [
+        ("EU", "de", "a"),
+        ("EU", "de", subtotal),
+        ("EU", "fr", "b"),
+        ("EU", "fr", "c"),
+        ("EU", "fr", subtotal),
+        ("EU", subtotal, ""),
+        ("US", "ca", "d"),
+        ("US", "ca", subtotal),
+        ("US", subtotal, ""),
+        (total_label(), "", ""),
+    ]
+    assert pivoted.iloc[:, 0].tolist() == [1, 1, 2, 4, 6, 7, 8, 8, 8, 15]
+
+
 def test_pivot_df_row_totals_with_temporal_column_dimension() -> None:
     """Totals keep their values when a column dimension is temporal."""
     df = pd.DataFrame(
