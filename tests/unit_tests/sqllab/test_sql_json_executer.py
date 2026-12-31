@@ -18,9 +18,15 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from pytest_mock import MockerFixture
 
-from superset.exceptions import SupersetErrorsException
-from superset.sqllab.sql_json_executer import SynchronousSqlJsonExecutor
+from superset.errors import SupersetErrorType
+from superset.exceptions import SupersetErrorException, SupersetErrorsException
+from superset.sqllab.command_status import SqlJsonExecutionStatus
+from superset.sqllab.sql_json_executer import (
+    ASynchronousSqlJsonExecutor,
+    SynchronousSqlJsonExecutor,
+)
 from superset.utils.core import QueryStatus
 
 
@@ -148,3 +154,45 @@ def test_execute_raises_500_when_errors_are_mixed_warning_and_error() -> None:
         executor.execute(_make_execution_context(), "SELECT 1", None)
 
     assert excinfo.value.status == 500
+
+
+@pytest.mark.parametrize(
+    "error", [NotImplementedError(), ConnectionError("the result backend is gone")]
+)
+def test_async_execute_ignores_a_task_that_cannot_be_forgotten(
+    mocker: MockerFixture, error: Exception
+) -> None:
+    """The query is on the queue by then, so it is reported as running."""
+    mocker.patch("superset.sqllab.sql_json_executer.get_username", return_value="user")
+    get_sql_results = MagicMock()
+    get_sql_results.delay.return_value.forget.side_effect = error
+    context = MagicMock()
+    context.query.id = 1
+    context.query.status = "pending"
+
+    status = ASynchronousSqlJsonExecutor(MagicMock(), get_sql_results).execute(
+        context, "SELECT 1", None
+    )
+
+    assert status == SqlJsonExecutionStatus.QUERY_IS_RUNNING
+    assert context.query.status == "pending"
+    context.query.set_extra_json_key.assert_not_called()
+
+
+def test_async_execute_fails_a_query_that_cannot_be_queued(
+    mocker: MockerFixture,
+) -> None:
+    """An error from the enqueue itself still fails the query."""
+    mocker.patch("superset.sqllab.sql_json_executer.get_username", return_value="user")
+    get_sql_results = MagicMock()
+    get_sql_results.delay.side_effect = ConnectionError("the broker is gone")
+    context = MagicMock()
+    context.query.id = 1
+
+    with pytest.raises(SupersetErrorException) as excinfo:
+        ASynchronousSqlJsonExecutor(MagicMock(), get_sql_results).execute(
+            context, "SELECT 1", None
+        )
+
+    assert excinfo.value.error.error_type == SupersetErrorType.ASYNC_WORKERS_ERROR
+    assert context.query.status == "failed"

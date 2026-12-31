@@ -67,6 +67,19 @@ class UpdateDashboardTimeRangeLimitsCommand(BaseCommand):
             raise DashboardForbiddenError() from ex
         raise_if_managed_externally(self._dashboard, DashboardForbiddenError)
 
+        # The write below replaces the whole column, so metadata that can't be
+        # read has to be refused rather than overwritten.
+        try:
+            _ = self._dashboard.params_dict
+        except (TypeError, ValueError) as ex:
+            raise DashboardInvalidError(
+                exceptions=[
+                    ValidationError(
+                        {"json_metadata": ["The stored metadata is not valid JSON."]}
+                    )
+                ]
+            ) from ex
+
         if errors := stricter_errors(
             parse_time_range_limits(self._policy),
             "dashboard",

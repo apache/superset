@@ -283,6 +283,31 @@ def test_frontend_webpack_shares_the_components_subpath(
 
 
 @pytest.mark.cli
+def test_frontend_webpack_public_path_follows_the_remote_entry(
+    cli_runner, isolated_filesystem, cli_input_both
+):
+    """The generated webpack config must not hardcode a root-relative path.
+
+    The host loads `remoteEntry` from under the application root, so with
+    Superset served at `/analytics/` the entry script comes from
+    `/analytics/api/v1/extensions/...`. A `publicPath` fixed at
+    `/api/v1/extensions/...` then sends every chunk request (the exposed
+    module included) to the site root, and loading fails with a
+    `ChunkLoadError`. `"auto"` derives the path from the URL the entry
+    script was loaded from, which is right at the root and under a subpath.
+    """
+    result = cli_runner.invoke(app, ["init"], input=cli_input_both)
+    assert result.exit_code == 0
+
+    webpack_config = (
+        isolated_filesystem / "test-extension" / "frontend" / "webpack.config.js"
+    ).read_text()
+
+    assert 'publicPath: "auto",' in webpack_config
+    assert "/api/v1/extensions/" not in webpack_config
+
+
+@pytest.mark.cli
 def test_backend_pyproject_toml_is_created(
     cli_runner, isolated_filesystem, cli_input_both
 ):

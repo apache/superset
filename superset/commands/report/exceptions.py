@@ -457,17 +457,6 @@ class ReportScheduleStateNotFoundError(CommandException):
     message = _("Report Schedule state not found")
 
 
-class ReportScheduleSystemErrorsException(CommandException, SupersetErrorsException):
-    errors: list[SupersetError] = []
-    message = _("Report schedule system error")
-
-
-class ReportScheduleClientErrorsException(CommandException, SupersetErrorsException):
-    status = 400
-    errors: list[SupersetError] = []
-    message = _("Report schedule client error")
-
-
 class _ReadableErrorsMixin:
     """``message`` and ``str()`` are the errors' messages, not their repr."""
 
@@ -477,17 +466,33 @@ class _ReadableErrorsMixin:
     def __init__(self, errors: list[SupersetError]) -> None:
         super().__init__(errors)  # type: ignore[call-arg]
         self.message = ";".join(error.message for error in errors)
-        self.args = (self.message,)
+        self.args = (errors,)
+
+    def __str__(self) -> str:
+        return self.message
 
 
-class ReportScheduleTimeRangeLimitError(
-    _ReadableErrorsMixin, ReportScheduleClientErrorsException
+class ReportScheduleSystemErrorsException(
+    _ReadableErrorsMixin, CommandException, SupersetErrorsException
 ):
+    errors: list[SupersetError] = []
+    message = _("Report schedule system error")
+
+
+class ReportScheduleClientErrorsException(
+    _ReadableErrorsMixin, CommandException, SupersetErrorsException
+):
+    status = 400
+    errors: list[SupersetError] = []
+    message = _("Report schedule client error")
+
+
+class ReportScheduleTimeRangeLimitError(ReportScheduleClientErrorsException):
     """The report's time ranges break the time range limits."""
 
 
 class ReportScheduleTimeRangeLimitsUnavailableError(
-    _ReadableErrorsMixin, ReportScheduleSystemErrorsException
+    ReportScheduleSystemErrorsException
 ):
     """The time range limits that apply to the report can't be loaded."""
 

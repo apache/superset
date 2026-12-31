@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 18:53-0800\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -824,6 +824,12 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s saved query on this database will also be permanently deleted, for every user who saved it."
+msgid_plural "%s saved queries on this database will also be permanently deleted, for every user who saved them."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%s second"
 msgid_plural "%s seconds"
 msgstr[0] ""
@@ -1240,6 +1246,9 @@ msgstr ""
 msgid "A Big Number"
 msgstr ""
 
+msgid "A JSON file is required."
+msgstr ""
+
 #, python-brace-format
 msgid "A JavaScript object that adheres to the ECharts options specification, overriding other control options with higher precedence. (i.e. { title: { text: \"My Chart\" }, tooltip: { trigger: \"item\" } }). Details: https://echarts.apache.org/en/option.html. "
 msgstr ""
@@ -1437,6 +1446,9 @@ msgid "A report named \"%(name)s\" already exists"
 msgstr ""
 
 msgid "A reusable dataset will be saved with your chart."
+msgstr ""
+
+msgid "A role, permission, or view menu in the file conflicts with an existing one."
 msgstr ""
 
 msgid "A rule with this name already exists."
@@ -1791,9 +1803,6 @@ msgid "Add new formatter"
 msgstr ""
 
 msgid "Add numbered column"
-msgstr ""
-
-msgid "Add or edit display controls"
 msgstr ""
 
 msgid "Add or edit filters and controls"
@@ -2255,7 +2264,7 @@ msgstr ""
 msgid "Already at this version"
 msgstr ""
 
-msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution."
+msgid "Also known as a box and whisker plot, this visualization compares the distributions of a related metric across multiple groups. The box in the middle emphasizes the mean, median, and inner 2 quartiles. The whiskers around each box visualize the min, max, range, and outer 2 quartiles. Switch to the violin style to also show the full shape of each distribution, or to the ridgeline style to follow how that shape shifts across ordered groups."
 msgstr ""
 
 msgid "Also overwrite all assets (charts, datasets, databases and annotation layers). Dataset columns, metrics and annotations missing from the file are deleted."
@@ -2512,6 +2521,10 @@ msgstr ""
 
 #, python-format
 msgid "An error occurred while importing CSS templates: %s"
+msgstr ""
+
+#, python-format
+msgid "An error occurred while importing roles: %s"
 msgstr ""
 
 msgid "An error occurred while loading SQL Lab. This may be caused by a corrupted query state."
@@ -2986,6 +2999,21 @@ msgstr ""
 msgid "At least one editor is required"
 msgstr ""
 
+msgid "At least one role must be provided."
+msgstr ""
+
+#, python-format
+msgid "At most %(max)s permission entries can be imported at once."
+msgstr ""
+
+#, python-format
+msgid "At most %(max)s role IDs can be exported at once."
+msgstr ""
+
+#, python-format
+msgid "At most %(max)s roles can be imported at once."
+msgstr ""
+
 msgid "Athena work group to run queries against"
 msgstr ""
 
@@ -3308,7 +3336,7 @@ msgstr ""
 msgid "Box Plot"
 msgstr ""
 
-msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide."
+msgid "Box shows quartiles and whiskers. Violin also draws the shape of each distribution as a smoothed curve, which reveals clusters and multiple peaks that a box can hide. Ridgeline draws one curve per row on a shared value axis, which makes it easier to follow how a distribution shifts across ordered groups such as months."
 msgstr ""
 
 msgid "Break"
@@ -3675,7 +3703,7 @@ msgstr ""
 msgid "Categories"
 msgstr ""
 
-msgid "Categories to group by on the x-axis."
+msgid "Categories to group by on the x-axis, or one row each in the ridgeline style."
 msgstr ""
 
 msgid "Category"
@@ -5618,6 +5646,10 @@ msgstr ""
 msgid "Dashboard cannot be restored because its slug is now used by another active dashboard. Rename one of the dashboards and retry."
 msgstr ""
 
+#, python-format
+msgid "Dashboard cannot be restored because slug '%(slug)s' is already in use by another active dashboard. Rename one of the dashboards and retry."
+msgstr ""
+
 msgid "Dashboard cannot be unfavorited."
 msgstr ""
 
@@ -5901,6 +5933,13 @@ msgid "Dataset already exists."
 msgstr ""
 
 msgid "Dataset cannot be restored because another active dataset already references the same physical table (same database, catalog, schema, and table name). Delete the duplicate or rename the table before restoring."
+msgstr ""
+
+msgid "Dataset cannot be restored because another dataset already references the same physical table (same database, catalog, schema, and table name). Rename the duplicate's table, or delete it permanently — an archived dataset still holds its table until then — before restoring."
+msgstr ""
+
+#, python-format
+msgid "Dataset cannot be restored because table '%(table_name)s' is already in use: another dataset already references the same physical table (same database, catalog, schema, and table name). Rename the duplicate's table, or delete it permanently — an archived dataset still holds its table until then — before restoring."
 msgstr ""
 
 msgid "Dataset changed since you opened it"
@@ -6825,6 +6864,9 @@ msgstr ""
 msgid "Drag to reorder"
 msgstr ""
 
+msgid "Draw a dashed line at the average of all bars not hidden from the legend. Stacked bars count as their total. Not available with a forecast."
+msgstr ""
+
 msgid "Draw a marker on data points. Only applicable for line types."
 msgstr ""
 
@@ -7017,6 +7059,15 @@ msgstr ""
 msgid "Each metric's own"
 msgstr ""
 
+msgid "Each permission must include a permission name and a view menu name."
+msgstr ""
+
+msgid "Each role must have a list of permissions."
+msgstr ""
+
+msgid "Each role must have a name."
+msgstr ""
+
 msgid "Earliest start"
 msgstr ""
 
@@ -7195,6 +7246,9 @@ msgstr ""
 
 #, python-format
 msgid "Either the username \"%(username)s\" or the password is incorrect."
+msgstr ""
+
+msgid "Either the username or the password is incorrect."
 msgstr ""
 
 msgid "Either the username or the password is wrong."
@@ -7569,6 +7623,10 @@ msgstr ""
 msgid "Error fetching charts"
 msgstr ""
 
+#, python-format
+msgid "Error fetching tags: %s"
+msgstr ""
+
 msgid "Error handling"
 msgstr ""
 
@@ -7635,6 +7693,9 @@ msgid "Error reading Excel file"
 msgstr ""
 
 msgid "Error saving dataset"
+msgstr ""
+
+msgid "Error tag object is not referenced!"
 msgstr ""
 
 msgid "Error unfaving chart"
@@ -7868,6 +7929,9 @@ msgstr ""
 msgid "Export YAML"
 msgstr ""
 
+msgid "Export all"
+msgstr ""
+
 msgid "Export as Example"
 msgstr ""
 
@@ -7938,6 +8002,12 @@ msgstr ""
 
 msgid "Export to pivoted .CSV"
 msgstr ""
+
+#, python-format
+msgid "Exported %s role(s)"
+msgid_plural "Exported %s role(s)"
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Exporting images to Excel requires background exports. Ask an administrator to enable them, or export the dashboard's data instead."
 msgstr ""
@@ -9029,6 +9099,9 @@ msgstr ""
 msgid "How do you want to enter service account credentials?"
 msgstr ""
 
+msgid "How far each curve may extend into the rows above it. 0 keeps every curve inside its own row; 1 lets it reach one full row higher."
+msgstr ""
+
 msgid "How labels wider than the max width are shortened. \"Truncate\" cuts the label and adds an ellipsis. \"Break\" wraps the label onto additional lines."
 msgstr ""
 
@@ -9190,6 +9263,9 @@ msgstr ""
 msgid "Import queries"
 msgstr ""
 
+msgid "Import roles"
+msgstr ""
+
 msgid "Import saved query failed for an unknown reason."
 msgstr ""
 
@@ -9204,6 +9280,10 @@ msgid "Imported %(num)d CSS template"
 msgid_plural "Imported %(num)d CSS templates"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "Imported %(roles_created)s new role(s), updated %(roles_updated)s role(s), added %(permissions_added)s permission(s), and skipped %(roles_skipped)s built-in role(s)."
+msgstr ""
 
 #, python-format
 msgid "Imported, but skipped fields not recognized by this version of Superset: %s"
@@ -9535,8 +9615,14 @@ msgstr ""
 msgid "Invalid resample rule: %(rule)s"
 msgstr ""
 
+msgid "Invalid response from the server"
+msgstr ""
+
 #, python-format
 msgid "Invalid result type: %(result_type)s"
+msgstr ""
+
+msgid "Invalid role IDs."
 msgstr ""
 
 #, python-format
@@ -9567,6 +9653,10 @@ msgstr ""
 
 #, python-format
 msgid "Invalid time range for %(column)s: %(message)s"
+msgstr ""
+
+#, python-format
+msgid "Invalid whisker_type: %(whisker_type)s. Valid values are: %(valid_values)s"
 msgstr ""
 
 msgid "Inverse"
@@ -10101,7 +10191,7 @@ msgstr ""
 msgid "Limit type"
 msgstr ""
 
-msgid "Limit which MCP resources and actions this key can access. These scopes do not restrict REST API requests and never grant permissions the user does not already have. Leave empty for legacy RBAC-only behavior."
+msgid "Limit access to MCP resources and actions. Scopes do not restrict REST API requests or grant new permissions. Leave empty for no additional scope restrictions. If the server requires scopes, MCP rejects keys missing any of them."
 msgstr ""
 
 msgid "Limits of a day or longer count whole calendar days, from midnight in the server's time zone."
@@ -10250,6 +10340,9 @@ msgstr ""
 
 #, python-format
 msgid "Loading %s"
+msgstr ""
+
+msgid "Loading charts…"
 msgstr ""
 
 msgid "Loading dependent semantic views"
@@ -11163,6 +11256,9 @@ msgstr ""
 msgid "Named instances can't be entered as the host. Enter only the host and the port the instance listens on, or connect with a SQLAlchemy URI instead."
 msgstr ""
 
+msgid "Names must not contain control or format characters."
+msgstr ""
+
 msgid "Native"
 msgstr ""
 
@@ -11431,6 +11527,9 @@ msgstr ""
 msgid "No native filters affect this chart."
 msgstr ""
 
+msgid "No numeric metric values returned for this range."
+msgstr ""
+
 msgid "No partition column is set."
 msgstr ""
 
@@ -11464,6 +11563,9 @@ msgstr ""
 msgid "No results were returned for this query. If you expected results to be returned, ensure any filters are configured properly and the datasource contains data for the selected time range."
 msgstr ""
 
+msgid "No role IDs were provided."
+msgstr ""
+
 msgid "No roles"
 msgstr ""
 
@@ -11485,6 +11587,9 @@ msgid "No saved metrics found"
 msgstr ""
 
 msgid "No saved version to preview"
+msgstr ""
+
+msgid "No scopes"
 msgstr ""
 
 msgid "No selection modes are available for this control."
@@ -11896,6 +12001,9 @@ msgid "One or more parameters specified in the query are malformed."
 msgstr ""
 
 msgid "One or more parameters specified in the query are missing."
+msgstr ""
+
+msgid "One or more roles were not found."
 msgstr ""
 
 msgid "Only Total"
@@ -12454,6 +12562,9 @@ msgstr ""
 msgid "Permissions"
 msgstr ""
 
+msgid "Permissions are added to existing custom roles; existing permissions are not removed. Permissions and view menus missing from this instance are created. Built-in roles (Admin, Alpha, Gamma, Public, sql_lab) and roles defined in FAB_ROLES are skipped. User and group memberships are not imported."
+msgstr ""
+
 #, python-format
 msgid "Permissions successfully synced for %s"
 msgstr ""
@@ -12973,9 +13084,6 @@ msgid "Query was stopped."
 msgstr ""
 
 msgid "Queued"
-msgstr ""
-
-msgid "RBAC only"
 msgstr ""
 
 msgid "RGB Color"
@@ -13549,6 +13657,9 @@ msgstr ""
 msgid "Request Access"
 msgstr ""
 
+msgid "Request MIME type is not 'multipart/form-data'"
+msgstr ""
+
 msgid "Request a new link"
 msgstr ""
 
@@ -13815,6 +13926,9 @@ msgstr ""
 msgid "Rich tooltip"
 msgstr ""
 
+msgid "Ridgeline"
+msgstr ""
+
 msgid "Right"
 msgstr ""
 
@@ -13851,6 +13965,9 @@ msgstr ""
 msgid "Role"
 msgstr ""
 
+msgid "Role IDs must be comma-separated integers."
+msgstr ""
+
 msgid "Role Name"
 msgstr ""
 
@@ -13858,6 +13975,9 @@ msgid "Role name is required"
 msgstr ""
 
 msgid "Roles"
+msgstr ""
+
+msgid "Roles imported"
 msgstr ""
 
 msgid "Rolling Function"
@@ -13962,6 +14082,9 @@ msgid "Rule Name"
 msgstr ""
 
 msgid "Rule added"
+msgstr ""
+
+msgid "Rule updated"
 msgstr ""
 
 msgid "Run"
@@ -14565,6 +14688,9 @@ msgid "Select a %s"
 msgstr ""
 
 msgid "Select a CSS template"
+msgstr ""
+
+msgid "Select a JSON file"
 msgstr ""
 
 msgid "Select a column"
@@ -15326,6 +15452,9 @@ msgstr ""
 msgid "Show all columns"
 msgstr ""
 
+msgid "Show average line"
+msgstr ""
+
 msgid "Show axis labels"
 msgstr ""
 
@@ -15690,6 +15819,9 @@ msgid "Sorry, something went wrong. The changes could not be saved."
 msgstr ""
 
 msgid "Sorry, something went wrong. Try again later."
+msgstr ""
+
+msgid "Sorry, there is no chart definition associated with the chart trying to be added."
 msgstr ""
 
 #, python-format
@@ -16543,6 +16675,9 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr ""
 
+msgid "The MUTATE_AFTER_SPLIT setting changed after this query ran, so its export cannot be replayed faithfully. Run the query again, then export."
+msgstr ""
+
 #, python-format
 msgid "The PDF shows %s of %s columns. Use CSV or Excel export to get all the data."
 msgstr ""
@@ -16638,6 +16773,10 @@ msgstr ""
 msgid "The canvas could not be created."
 msgstr ""
 
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
 msgid "The canvas is ready. Everything on the dashboard was carried over."
 msgstr ""
 
@@ -16648,10 +16787,6 @@ msgid "The canvas was replaced since this draft started, so all your changes wer
 msgstr ""
 
 msgid "The canvas was saved after its history loaded, so the restore was cancelled to keep that save. Reload the history and choose the version to restore again."
-msgstr ""
-
-#, python-format
-msgid "The canvas could not be renamed: %s"
 msgstr ""
 
 #, python-format
@@ -16937,6 +17072,9 @@ msgid "The engine_params object gets unpacked into the sqlalchemy.create_engine 
 msgstr ""
 
 msgid "The exponent to compute all sizes from. \"EXP\" only"
+msgstr ""
+
+msgid "The exported roles exceed the import limits. Export fewer roles."
 msgstr ""
 
 #, python-format
@@ -17453,6 +17591,10 @@ msgstr ""
 msgid "The table was deleted or renamed in the database."
 msgstr ""
 
+#, python-format
+msgid "The table was replaced, but a foreign key in another table still points at the old one, which is now called %(old_table)s. %(error)s"
+msgstr ""
+
 msgid "The time column for the visualization. Note that you can define arbitrary expression that return a DATETIME column in the table. Also note that the filter below is applied against this column or expression"
 msgstr ""
 
@@ -17567,6 +17709,18 @@ msgid "The unit for point radius. Use \"pixels\" for consistent screen-space siz
 msgstr ""
 
 msgid "The unit of measure for the specified point radius"
+msgstr ""
+
+msgid "The uploaded file contains no roles."
+msgstr ""
+
+msgid "The uploaded file is not valid JSON."
+msgstr ""
+
+msgid "The uploaded file is too large (maximum 10 MB)."
+msgstr ""
+
+msgid "The uploaded file must contain a JSON array of roles. Use the array under `result` from an export response."
 msgstr ""
 
 msgid "The upper limit of the threshold range of the Isoband"
@@ -17913,6 +18067,10 @@ msgstr ""
 
 #, python-format
 msgid "There was an issue duplicating the selected %s: %s"
+msgstr ""
+
+#, python-format
+msgid "There was an issue exporting roles: %s"
 msgstr ""
 
 #, python-format
@@ -18762,6 +18920,9 @@ msgstr ""
 msgid "Time comparison is not yet supported on semantic views. Remove the time shift and try again."
 msgstr ""
 
+msgid "Time comparison query failed"
+msgstr ""
+
 msgid ""
 "Time delta in natural language\n"
 "                  (example:  24 hours, 7 days, 56 weeks, 365 days)"
@@ -19072,6 +19233,9 @@ msgstr ""
 
 #, python-format
 msgid "Total: %s"
+msgstr ""
+
+msgid "Totals query failed"
 msgstr ""
 
 msgid "Track job"
@@ -22053,7 +22217,7 @@ msgstr ""
 msgid "pending"
 msgstr ""
 
-msgid "percentiles must be a list or tuple with two numeric values, of which the first is lower than the second value"
+msgid "percentiles must be a list or tuple with two numeric values between 0 and 100, of which the first is lower than the second value"
 msgstr ""
 
 msgid "permalink state not found"
@@ -22417,9 +22581,29 @@ msgstr[1] ""
 msgid "№"
 msgstr ""
 
-#: superset/common/query_actions.py
-msgid "No numeric metric values returned for this range."
+msgid "⌘ + click"
 msgstr ""
 
-msgid "⌘ + click"
+msgid "%s limit reached: it has the first %s rows, and there may be more. Narrow the filters to get the rest."
+msgstr ""
+
+msgid "%s limit reached: it has the first %s of %s rows. Narrow the filters to get the rest."
+msgstr ""
+
+msgid "Fetching %s rows for the %s file…"
+msgstr ""
+
+msgid "Fetching rows for the %s file…"
+msgstr ""
+
+msgid "Downloading the %s file…"
+msgstr ""
+
+msgid "Creating the screenshot…"
+msgstr ""
+
+msgid "Creating the PDF…"
+msgstr ""
+
+msgid "%s s · please keep this page open"
 msgstr ""

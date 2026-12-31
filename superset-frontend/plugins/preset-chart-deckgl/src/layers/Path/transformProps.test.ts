@@ -222,6 +222,32 @@ test('Path transformProps should use metric value for width when line_width type
   expect(features[0]?.width).toBe(50);
 });
 
+test('Path transformProps should keep its metrics under their labels for tooltips', () => {
+  const result = transformProps({
+    ...mockChartProps,
+    rawFormData: {
+      ...mockChartProps.rawFormData,
+      metric: 'sum__distance',
+      line_width: { type: 'metric', value: 'avg__weight' },
+    },
+    queriesData: [
+      {
+        data: [
+          { path_json: samplePath1, sum__distance: 500, avg__weight: 0 },
+          { path_json: samplePath2, sum__distance: 0, avg__weight: 200 },
+        ],
+      },
+    ],
+  } as ChartProps);
+  const features = result.payload.data.features as PathFeature[];
+
+  // the features come back in reverse order
+  expect(features.map(feature => feature.extraProps)).toEqual([
+    { sum__distance: 0, avg__weight: 200 },
+    { sum__distance: 500, avg__weight: 0 },
+  ]);
+});
+
 test('Path transformProps should include metric from breakpoint_metric', () => {
   const props = {
     ...mockChartProps,
@@ -413,4 +439,58 @@ test('Path transformProps should not let a source column named cat_color overrid
   const features = result.payload.data.features as PathFeature[];
 
   expect(features.map(f => f.cat_color)).toEqual([NULL_CATEGORY_KEY]);
+});
+
+test.each([
+  ['a metric', { type: 'metric', value: 'traffic' }, [undefined, 200, 100]],
+  ['a fixed value', { type: 'fix', value: 5 }, [5, 5, 5]],
+])(
+  'Path transformProps should not let source columns replace what it draws when the width is %s',
+  (_, line_width, widths) => {
+    const own = { width: 9, metric: 8, path: 'main road', timestamp: 'noon' };
+    const result = transformProps({
+      ...mockChartProps,
+      rawFormData: {
+        ...mockChartProps.rawFormData,
+        line_width,
+        breakpoint_metric: 'sum__cars',
+      },
+      queriesData: [
+        {
+          data: [100, 200, null].map(traffic => ({
+            path_json: samplePath1,
+            traffic,
+            sum__cars: 7,
+            ...own,
+          })),
+        },
+      ],
+    } as ChartProps);
+    const features = result.payload.data.features as PathFeature[];
+
+    expect(features.map(feature => feature.width)).toEqual(widths);
+    features.forEach(feature => {
+      expect(feature.path).toEqual(JSON.parse(samplePath1));
+      expect(feature.metric).toBe(7);
+      // Tooltips read the columns from here
+      expect(feature.extraProps).toMatchObject(own);
+    });
+  },
+);
+
+test('Path transformProps should keep the tooltip value of a color dimension named width', () => {
+  const result = transformProps({
+    ...mockChartProps,
+    rawFormData: {
+      ...mockChartProps.rawFormData,
+      dimension: 'width',
+      line_width: { type: 'fix', value: 5 },
+    },
+    queriesData: [{ data: [{ path_json: samplePath1, width: 'wide' }] }],
+  } as ChartProps);
+  const [feature] = result.payload.data.features as PathFeature[];
+
+  expect(feature.width).toBe(5);
+  expect(feature.cat_color).toBe('wide');
+  expect(feature.extraProps).toMatchObject({ width: 'wide' });
 });
