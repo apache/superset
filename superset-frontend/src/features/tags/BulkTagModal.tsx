@@ -166,6 +166,7 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
         <FormLabel>{t('Tags')}</FormLabel>
         <AsyncSelect
           ariaLabel="tags"
+          disabled={saving}
           // @ts-expect-error
           value={tags}
           options={loadTags}
