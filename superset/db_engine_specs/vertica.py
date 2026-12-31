@@ -16,8 +16,12 @@
 # under the License.
 import functools
 import inspect
-from typing import Any, Callable
+import re
+from collections.abc import Callable
+from re import Pattern
+from typing import Any
 
+from flask_babel import lazy_gettext as _
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.engine.default import DefaultDialect
@@ -26,6 +30,13 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from superset.db_engine_specs.base import DatabaseCategory
 from superset.db_engine_specs.postgres import PostgresBaseEngineSpec
+from superset.errors import SupersetErrorType
+
+# vertica-python raises ``ConnectionError`` carrying the server's startup error
+# fields, e.g. ``Severity: FATAL, Message: Invalid username or password,
+# Sqlstate: 28000, Error Code: 3781``. The server gives the same message for an
+# unknown user and for a wrong password.
+CONNECTION_ACCESS_DENIED_REGEX = re.compile(r"Message: Invalid username or password")
 
 
 class VerticaEngineSpec(PostgresBaseEngineSpec):
@@ -36,6 +47,15 @@ class VerticaEngineSpec(PostgresBaseEngineSpec):
     # is verified against real Postgres behavior, not Vertica's; disable it here
     # until someone confirms the same expressions against a live Vertica instance.
     _extended_aggregations: dict[str, Callable[[ColumnElement], ColumnElement]] = {}
+
+    custom_errors: dict[Pattern[str], tuple[str, SupersetErrorType, dict[str, Any]]] = {
+        **PostgresBaseEngineSpec.custom_errors,
+        CONNECTION_ACCESS_DENIED_REGEX: (
+            _("Either the username or the password is incorrect."),
+            SupersetErrorType.CONNECTION_ACCESS_DENIED_ERROR,
+            {"invalid": ["username", "password"]},
+        ),
+    }
 
     metadata = {
         "description": "Vertica is a column-oriented analytics database.",
@@ -213,8 +233,10 @@ def monkeypatch_dialect() -> None:
     ``Inspector.has_table()`` and ``has_schema()`` pass ``info_cache=...`` to them,
     raising ``TypeError: ... got an unexpected keyword argument 'info_cache'``.
     Superset's ``Database.has_table()`` goes through the inspector, so adding a
-    Vertica dataset fails. Those methods are replaced with versions that accept
-    ``**kw`` and pass the names to the catalog queries as bound parameters.
+    Vertica dataset failed. Those methods are replaced with versions that accept
+    ``**kw`` and pass the names to the catalog queries as bound parameters;
+    ``has_table()`` and ``has_schema()`` report a name containing a single quote or
+    backslash as missing, since the reflection methods refuse such names.
 
     The dialect's other reflection methods build their catalog queries with the
     table and schema names placed inside string literals, so a name containing a

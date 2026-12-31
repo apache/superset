@@ -160,7 +160,7 @@ class TestEditorNotice(LimitsTestCase):
             db.session.query(KeyValueEntry)
             .filter(
                 KeyValueEntry.resource == "app",
-                KeyValueEntry.uuid.in_(self.notice_keys()),
+                KeyValueEntry.__table__.c.uuid.in_(self.notice_keys()),
             )
             .all()
         )
@@ -212,7 +212,7 @@ class TestEditorNotice(LimitsTestCase):
 
     def guest_headers(self) -> dict[str, Any]:
         dashboard = db.session.get(Dashboard, self.dashboard_id)
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, [])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, [])
         db.session.commit()
         token = security_manager.create_guest_access_token(
             {"username": "notice_guest"},

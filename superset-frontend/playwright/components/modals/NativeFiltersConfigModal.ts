@@ -33,7 +33,7 @@ export class NativeFiltersConfigModal extends Modal {
   } as const;
 
   private static readonly LABELS = {
-    DIALOG: 'Add or edit display controls',
+    DIALOG: 'Add or edit filters and controls',
   } as const;
 
   private readonly specificLocator: Locator;

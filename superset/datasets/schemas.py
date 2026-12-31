@@ -15,11 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 import re
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from dateutil.parser import isoparse
 from flask_babel import lazy_gettext as _
 from marshmallow import (
     fields,
@@ -38,7 +36,6 @@ from superset.connectors.sqla.partition_mapping import (
     MAX_TRANSFORM_LENGTH,
     PREVIEWABLE_OPERATORS,
 )
-from superset.constants import EPOCH_FORMATS
 from superset.exceptions import SupersetMarshmallowValidationError
 from superset.models.sql_types import parse_currency_string
 from superset.subjects.schemas import SubjectReferenceField
@@ -54,6 +51,7 @@ from superset.time_range_limits.policy import (
 from superset.utils import json
 from superset.utils.core import FilterOperator
 from superset.utils.date_parser import get_since_until
+from superset.utils.dates import is_valid_python_date_format
 from superset.utils.number_format import is_valid_d3_format
 from superset.utils.schema import DiscardIsManagedExternallyMixin
 
@@ -89,13 +87,8 @@ openapi_spec_methods_override = {
 
 
 def validate_python_date_format(dt_format: str) -> bool:
-    if dt_format in EPOCH_FORMATS:
-        return True
-    try:
-        dt_str = datetime.now().strftime(dt_format)
-        isoparse(dt_str)
-    except ValueError as ex:
-        raise ValidationError([_("Invalid date/timestamp format")]) from ex
+    if not is_valid_python_date_format(dt_format):
+        raise ValidationError([_("Invalid date/timestamp format")])
     return True
 
 
@@ -492,6 +485,25 @@ class DatasetPurgeImpactSchema(Schema):
     )
 
 
+def _parse_exported_extra(data: dict[str, Any]) -> None:
+    """
+    Parse ``extra`` in place if it was exported as a string.
+
+    The API stores any text in this field. Export writes a text it cannot parse
+    unchanged, and one that is JSON but not an object as that number, list or
+    other value. Anything that is not a JSON object is therefore read as no
+    value, so that a dataset can always be imported from its own export.
+    """
+    extra = data.get("extra")
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra) if extra.strip() else None
+        except ValueError:
+            extra = None
+    if "extra" in data:
+        data["extra"] = extra if isinstance(extra, dict) else None
+
+
 class ImportV1ColumnSchema(Schema):
     # pylint: disable=unused-argument
     @pre_load
@@ -499,8 +511,7 @@ class ImportV1ColumnSchema(Schema):
         """
         Fix for extra initially being exported as a string.
         """
-        if isinstance(data.get("extra"), str):
-            data["extra"] = json.loads(data["extra"])
+        _parse_exported_extra(data)
 
         return data
 
@@ -548,8 +559,7 @@ class ImportV1MetricSchema(Schema):
         """
         Fix for extra and currency initially being exported as a string.
         """
-        if isinstance(data.get("extra"), str):
-            data["extra"] = json.loads(data["extra"])
+        _parse_exported_extra(data)
 
         return data
 
@@ -587,12 +597,7 @@ class ImportV1DatasetSchema(Schema):
         Fix for extra initially being exported as a string.
         And fixed bug when exporting template_params as empty string.
         """
-        if isinstance(data.get("extra"), str):
-            try:
-                extra = data["extra"]
-                data["extra"] = json.loads(extra) if extra.strip() else None
-            except ValueError:
-                data["extra"] = None
+        _parse_exported_extra(data)
 
         if "template_params" in data and data["template_params"] == "":
             data["template_params"] = None
@@ -651,10 +656,10 @@ class ImportV1DatasetSchema(Schema):
     def validate_stricter_than_global(
         self, data: dict[str, Any], **kwargs: Any
     ) -> None:
-        from superset.commands.importers.v1.utils import (
-            find_existing_by_import_identity,
-            find_existing_for_import,
+        from superset.commands.dataset.importers.v1.utils import (
+            find_existing_dataset_by_identity,
         )
+        from superset.commands.importers.v1.utils import find_existing_for_import
         from superset.connectors.sqla.models import SqlaTable
         from superset.models.core import Database
 
@@ -668,8 +673,7 @@ class ImportV1DatasetSchema(Schema):
                 .filter_by(uuid=data.get("database_uuid"))
                 .one_or_none()
             ):
-                existing = find_existing_by_import_identity(
-                    SqlaTable,
+                existing = find_existing_dataset_by_identity(
                     {
                         "database_id": database.id,
                         "catalog": data.get("catalog"),

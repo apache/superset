@@ -16,6 +16,7 @@
 # under the License.
 """Unit tests for Superset"""
 
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from importlib.util import find_spec
@@ -30,6 +31,7 @@ import yaml
 from flask import g, Response
 from flask_appbuilder.security.sqla import models as ab_models
 from flask_testing import TestCase
+from sqlalchemy import event
 from sqlalchemy.dialects.mysql import dialect
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.orm import DeclarativeMeta, Session  # noqa: F401
@@ -97,6 +99,21 @@ def user_is_editor(user: Any, model: Any) -> bool:
     return any(
         s.type == SubjectType.USER and s.user_id == user.id for s in model.editors
     )
+
+
+@contextmanager
+def capture_statements() -> Iterator[list[str]]:
+    """Collect the SQL statements the metadata database runs inside the block."""
+    statements: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        statements.append(statement)
+
+    event.listen(db.engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(db.engine, "before_cursor_execute", record)
 
 
 DEFAULT_PASSWORD = "general"  # noqa: S105

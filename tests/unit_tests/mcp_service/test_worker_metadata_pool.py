@@ -18,6 +18,7 @@
 
 import asyncio
 import contextlib
+import gc
 import sqlite3
 import threading
 import time
@@ -46,6 +47,22 @@ WORKERS = 2
 # worker, one per cancellation worker, one for transport-side metadata I/O and
 # one for API-key lookups.
 POOL_SIZE = 2 * WORKERS + 2
+
+
+@pytest.fixture(autouse=True)
+def pause_garbage_collection() -> Iterator[None]:
+    """Keep an automatic collection from stopping every thread during a test.
+
+    A full collection late in a long pytest session can hold the GIL for longer
+    than the deadlines, pool timeouts and latency bounds used here.
+    """
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
 
 
 @pytest.fixture
@@ -355,10 +372,11 @@ async def test_error_audit_waiting_for_metadata_does_not_block_loop(
         """Prove the transport can run while the audit checkout is blocked."""
         await asyncio.sleep(0.01)
         heartbeat.set()
+        # Only a running loop frees the connection the audit waits for, so
+        # the audit cannot finish before the heartbeat on any machine speed.
+        held[-1].close()
 
     task = asyncio.create_task(beat())
-    release = threading.Timer(0.3, held[-1].close)
-    release.start()
     try:
         context = Mock(method="tools/call")
         context.message.name = "unknown_tool"
@@ -403,7 +421,6 @@ async def test_error_audit_waiting_for_metadata_does_not_block_loop(
         assert heartbeat.is_set()
         assert metadata_engine.pool.checkedout() == POOL_SIZE - 1
     finally:
-        release.join()
         for connection in held:
             connection.close()
         await task

@@ -437,12 +437,23 @@ async function forceChartLoadOrder(
       await route.continue();
       return;
     }
-    const response = await route.fetch();
-    if (index > 0) {
-      await gates[index - 1].promise;
+    let released = false;
+    const scheduleRelease = (delayMs: number) => {
+      if (released) return;
+      released = true;
+      setTimeout(gates[index].release, delayMs);
+    };
+    try {
+      const response = await route.fetch({ maxRetries: 2 });
+      if (index > 0) {
+        await gates[index - 1].promise;
+      }
+      await route.fulfill({ response });
+      scheduleRelease(gapMs);
+    } catch (error) {
+      scheduleRelease(0);
+      throw error;
     }
-    await route.fulfill({ response });
-    setTimeout(gates[index].release, gapMs);
   });
 }
 

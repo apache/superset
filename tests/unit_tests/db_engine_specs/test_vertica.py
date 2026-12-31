@@ -25,7 +25,7 @@ from sqlalchemy.dialects import registry
 from sqlalchemy.dialects.sqlite.pysqlite import SQLiteDialect_pysqlite
 from sqlalchemy.engine import Connection, Engine, reflection
 from sqlalchemy.engine.default import DefaultDialect
-from sqlalchemy.exc import NoSuchTableError, SQLAlchemyError
+from sqlalchemy.exc import NoSuchTableError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import StaticPool
 
 from superset.db_engine_specs.postgres import PostgresBaseEngineSpec
@@ -33,6 +33,7 @@ from superset.db_engine_specs.vertica import (
     InvalidSchemaNameError,
     VerticaEngineSpec,
 )
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 
 FAKE_DIALECT_NAME = "fakevertica"
 
@@ -187,6 +188,24 @@ def _install_fake_dialect(monkeypatch: pytest.MonkeyPatch) -> type[Any]:
             schema: Optional[str] = None,
         ) -> bool:
             return sequence_name == "seq"
+
+        def _get_column_info(
+            self,
+            name: str,
+            data_type: str,
+            is_nullable: bool,
+            default: Optional[str],
+            is_identity: bool,
+            is_primary_key: bool,
+            sequence: Any,
+        ) -> dict[str, Any]:
+            # same parameters as 0.6.3, which calls ``dict(sequence)``: fine for
+            # the mapping SQLAlchemy 1.4 rows were, an error for a 2.0 ``Row``
+            info: dict[str, Any] = {"name": name, "type": data_type}
+            if sequence:
+                info["autoincrement"] = True
+                info["sequence"] = dict(sequence)
+            return info
 
     VerticaDialect.calls = []
     package = python_types.ModuleType("sqla_vertica_python")
@@ -441,6 +460,40 @@ def test_monkeypatch_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
     assert dialect.calls == []
 
 
+def test_monkeypatch_maps_identity_sequence_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    An IDENTITY column's ``sequence`` arrives as a SQLAlchemy 2.0 ``Row``, which
+    ``dict()`` rejects. The shim hands the driver a mapping instead, so the path
+    is covered here without the real driver installed.
+    """
+    dialect = _install_fake_dialect(monkeypatch)
+    unpatched = dialect._get_column_info
+    engine = create_engine(f"{FAKE_DIALECT_NAME}://", poolclass=StaticPool)
+    with engine.connect() as conn:
+        sequence = conn.execute(
+            text("SELECT 't_seq' AS name, 1 AS start, 1 AS increment")
+        ).one()
+    args = ("id", "int", False, None, True, True)
+
+    with pytest.raises(ValueError, match="dictionary update sequence"):
+        unpatched(engine.dialect, *args, sequence=sequence)
+
+    from superset.db_engine_specs.vertica import monkeypatch_dialect
+
+    monkeypatch_dialect()
+
+    info = engine.dialect._get_column_info(*args, sequence=sequence)
+    assert info["autoincrement"] is True
+    assert info["sequence"] == {"name": "t_seq", "start": 1, "increment": 1}
+    # a column without a sequence is passed through untouched
+    assert "sequence" not in engine.dialect._get_column_info(*args, None)
+    # the sequence may also be passed positionally
+    positional = engine.dialect._get_column_info(*args, sequence)
+    assert positional["sequence"] == info["sequence"]
+
+
 def test_monkeypatch_replaces_has_methods_that_take_kwargs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -669,3 +722,89 @@ def test_real_driver_refuses_invalid_names(
     with pytest.raises(NoSuchTableError):
         inspector.get_columns("it's", schema="s")
     assert not any("it's" in statement for statement in dbapi.statements)
+
+
+# What vertica-python raises when the server rejects a login: the server's
+# startup error fields, joined by the driver.
+VERTICA_LOGIN_FAILURE = (
+    "Severity: FATAL, Message: Invalid username or password, "
+    "Sqlstate: 28000, Error Code: 3781"
+)
+
+ACCESS_DENIED = SupersetError(
+    message="Either the username or the password is incorrect.",
+    error_type=SupersetErrorType.CONNECTION_ACCESS_DENIED_ERROR,
+    level=ErrorLevel.ERROR,
+    extra={
+        "engine_name": "Vertica",
+        "invalid": ["username", "password"],
+        "issue_codes": [
+            {
+                "code": 1014,
+                "message": "Issue 1014 - Either the username or the password is wrong.",
+            },
+            {
+                "code": 1015,
+                "message": "Issue 1015 - Either the database is spelled incorrectly "
+                "or does not exist.",
+            },
+        ],
+    },
+)
+
+
+def test_vertica_login_failure_is_mapped() -> None:
+    """
+    A login rejected by the server is reported as an access-denied error rather
+    than a generic database engine error.
+    """
+    ex = OperationalError(
+        "statement",
+        {},
+        Exception(f"(vertica_python.errors.ConnectionError) {VERTICA_LOGIN_FAILURE}"),
+    )
+
+    assert VerticaEngineSpec.extract_errors(ex) == [ACCESS_DENIED]
+
+
+def test_vertica_login_failure_from_real_driver_error() -> None:
+    """
+    The message vertica-python builds from the server's error response, as raised
+    by the driver and wrapped by SQLAlchemy, is mapped.
+    """
+    errors = pytest.importorskip("vertica_python.errors")
+    error_response = pytest.importorskip(
+        "vertica_python.vertica.messages.backend_messages.error_response"
+    )
+    response = error_response.ErrorResponse(
+        b"SFATAL\x00C28000\x00MInvalid username or password\x00V3781\x00\x00"
+    )
+    assert response.error_message() == VERTICA_LOGIN_FAILURE
+
+    ex = OperationalError(
+        "statement", {}, errors.ConnectionError(response.error_message())
+    )
+
+    assert VerticaEngineSpec.extract_errors(ex) == [ACCESS_DENIED]
+
+
+def test_vertica_other_connection_errors_stay_generic() -> None:
+    """
+    Errors that are not a login failure, such as an expired password, are not
+    reported as incorrect credentials.
+    """
+    ex = Exception("The password for user alice has expired")
+
+    errors = VerticaEngineSpec.extract_errors(ex)
+
+    assert [error.error_type for error in errors] == [
+        SupersetErrorType.GENERIC_DB_ENGINE_ERROR
+    ]
+
+
+def test_vertica_keeps_inherited_postgres_errors() -> None:
+    """
+    The mappings inherited from the Postgres spec still apply.
+    """
+    for regex in PostgresBaseEngineSpec.custom_errors:
+        assert regex in VerticaEngineSpec.custom_errors

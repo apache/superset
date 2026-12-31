@@ -18,6 +18,7 @@
 import dataclasses
 from typing import Any, cast, Optional, Union
 
+from superset.charts.data.form_data import scoped_query_context_form_data
 from superset.commands.base import BaseCommand
 from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.commands.chart.exceptions import (
@@ -120,8 +121,24 @@ class ChartWarmUpCacheCommand(BaseCommand):
         if self._dashboard_id:
             query_context.limit_dashboard_id = self._dashboard_id
         command = ChartDataCommand(query_context)
-        command.validate()
-        payload = command.run()
+        # The warm-up request carries no ``queries`` body, so Jinja macros that
+        # read only the request's form data, ``get_time_filter()`` and
+        # ``url_param()``, would render without the time range and URL params
+        # of the queries built above. (``filter_values()`` and ``get_filters()``
+        # also read the query's own filters, so they see the filter clauses
+        # either way.) The cache key comes from the query object plus the
+        # values ``url_param()`` records, not the rendered SQL, so SQL rendered
+        # without the time range would store wrong rows under the key the
+        # dashboard reads, and a URL param that is not seen would warm a key
+        # the dashboard never reads. Expose the built queries the way the async
+        # query path does, only while this chart runs.
+        with scoped_query_context_form_data(
+            query_context,
+            query_context.datasource.id,
+            query_context.datasource.type,
+        ):
+            command.validate()
+            payload = command.run()
 
         # Report the first error.
         for query_result in cast(list[dict[str, Any]], payload["queries"]):

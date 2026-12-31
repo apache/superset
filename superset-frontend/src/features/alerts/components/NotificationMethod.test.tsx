@@ -474,7 +474,6 @@ test('should render CC and BCC fields when method is Email and visibility flags 
 
   const { getByTestId } = render(<NotificationMethod {...defaultProps} />);
 
-  // Check if CC and BCC fields are rendered
   expect(getByTestId('cc')).toBeInTheDocument();
   expect(getByTestId('bcc')).toBeInTheDocument();
 });
@@ -498,7 +497,6 @@ test('should render CC and BCC fields with correct values when method is Email',
 
   const { getByTestId } = render(<NotificationMethod {...defaultProps} />);
 
-  // Check if CC and BCC fields are rendered with correct values
   expect(getByTestId('cc')).toHaveValue('cc1@example.com');
   expect(getByTestId('bcc')).toHaveValue('bcc1@example.com');
 });
@@ -522,7 +520,6 @@ test('should not render CC and BCC fields when method is not Email', () => {
 
   const { queryByTestId } = render(<NotificationMethod {...defaultProps} />);
 
-  // Check if CC and BCC fields are not rendered
   expect(queryByTestId('cc')).not.toBeInTheDocument();
   expect(queryByTestId('bcc')).not.toBeInTheDocument();
 });
@@ -547,7 +544,6 @@ test('should handle empty recipients list gracefully', () => {
 
   const { queryByTestId } = render(<NotificationMethod {...defaultProps} />);
 
-  // Check if CC and BCC fields are not rendered
   expect(queryByTestId('cc')).not.toBeInTheDocument();
   expect(queryByTestId('bcc')).not.toBeInTheDocument();
 });
@@ -794,6 +790,41 @@ test('fetches Slack channels lazily with pagination for SlackV2', async () => {
     types: ['public_channel', 'private_channel'],
     page: 0,
     page_size: 25,
+  });
+});
+
+test('keeps the leading # when searching Slack channels for SlackV2', async () => {
+  window.featureFlags = { [FeatureFlag.AlertReportSlackV2]: true };
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { count: 0, result: [] },
+  } as unknown as JsonResponse);
+
+  render(
+    <NotificationMethod
+      setting={{ ...mockSettingSlackV2, recipients: '' }}
+      index={0}
+      onUpdate={mockOnUpdate}
+      onRemove={mockOnRemove}
+      onInputChange={mockOnInputChange}
+      email_subject={mockEmailSubject}
+      defaultSubject={mockDefaultSubject}
+      setErrorSubject={mockSetErrorSubject}
+    />,
+  );
+
+  fireEvent.change(await screen.findByTestId('recipients'), {
+    target: { value: '#r&d' },
+  });
+  getSpy.mockClear();
+  fireEvent.click(screen.getByTestId('recipients-load-options'));
+
+  await waitFor(() => expect(getSpy).toHaveBeenCalled());
+  const { searchParams } = new URL(
+    getSpy.mock.calls[0][0].endpoint!,
+    'http://localhost',
+  );
+  expect(rison.decode(searchParams.get('q')!)).toMatchObject({
+    search_string: '#r&d',
   });
 });
 

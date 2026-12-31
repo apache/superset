@@ -21,11 +21,11 @@ from __future__ import annotations
 import copy
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache, partial, wraps
-from typing import Any, Callable, cast, Collection, TYPE_CHECKING, TypedDict, Union
+from typing import Any, cast, TYPE_CHECKING, TypedDict, Union
 
 from flask import current_app, g, has_request_context, request
 from flask_babel import gettext as _
@@ -49,6 +49,7 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     SupersetParseError,
     SupersetSyntaxErrorException,
+    SupersetTemplateEngineException,
     SupersetTemplateException,
 )
 from superset.extensions import feature_flag_manager
@@ -64,6 +65,8 @@ from superset.utils.core import (
     get_user_id,
     get_username,
     merge_extra_filters,
+    NO_VALUE_OPERATORS,
+    PRESERVED_NO_VALUE_OPERATORS,
 )
 from superset.utils.dates import normalize_time_bound
 
@@ -74,6 +77,23 @@ if TYPE_CHECKING:
     from superset.security.guest_token import GuestToken
 
 logger = logging.getLogger(__name__)
+
+# The message for a template whose expressions or blocks are nested too deeply
+# to be parsed or compiled.
+TEMPLATE_NESTED_TOO_DEEPLY = "The template is nested too deeply to be processed"
+
+
+def template_nested_too_deeply_message(ex: BaseException) -> str:
+    """
+    The message for a template nested too deeply to be parsed or compiled.
+
+    It names the type of the exception the nesting raised, in the format of
+    the other template error messages, so a caller that reports the message
+    still shows which limit the template ran into.
+
+    :param ex: The exception raised while parsing or compiling the template
+    """
+    return f"Jinja2 template error ({type(ex).__name__}): {TEMPLATE_NESTED_TOO_DEEPLY}"
 
 
 class UndefinedTemplateFunctionException(SupersetTemplateException):
@@ -536,7 +556,23 @@ class ExtraCache:
         :return: returns a list of filter values
         """
         return_val: list[Any] = []
+        was_removed = column in self.removed_filters
+        was_applied = column in self.applied_filters
         filters = self.get_filters(column, remove_filter)
+        if filters and all(
+            flt.get("op") in PRESERVED_NO_VALUE_OPERATORS
+            and flt.get("val") in (None, "", [])
+            for flt in filters
+        ):
+            # ``get_filters`` marked the column as applied (and, with
+            # ``remove_filter``, removed), but there is no value here for
+            # the template to apply in its place. Undo that marking so
+            # these filters stay on the outer query, unless an earlier
+            # macro call already marked the column.
+            if not was_removed and column in self.removed_filters:
+                self.removed_filters.remove(column)
+            if not was_applied and column in self.applied_filters:
+                self.applied_filters.remove(column)
         for flt in filters:
             val = flt.get("val")
             if isinstance(val, list):
@@ -704,15 +740,7 @@ class ExtraCache:
                 flt.get("expressionType") == "SIMPLE"
                 and flt.get("clause") == "WHERE"
                 and flt.get("subject") == column
-                and (
-                    val not in (None, "", [])
-                    # IS_NULL and IS_NOT_NULL operators do not have a value
-                    or op
-                    in (
-                        FilterOperator.IS_NULL,
-                        FilterOperator.IS_NOT_NULL,
-                    )
-                )
+                and (val not in (None, "", []) or op in NO_VALUE_OPERATORS)
             ):
                 if remove_filter:
                     if column not in self.removed_filters:
@@ -750,10 +778,7 @@ class ExtraCache:
             col = flt.get("col")
             val = flt.get("val")
             op = (flt.get("op") or FilterOperator.IN).upper()
-            if col != column or (
-                val is None
-                and op not in ("IS NULL", "IS NOT NULL", "IS_NULL", "IS_NOT_NULL")
-            ):
+            if col != column or (val is None and op not in NO_VALUE_OPERATORS):
                 continue
             if op in (
                 FilterOperator.IN,
@@ -1209,16 +1234,16 @@ def _discovery_value(value: Any) -> Any:
     return _OpaqueValue()
 
 
-# Names taken by ``BaseTemplateProcessor.__init__`` as structural arguments
-# rather than passed through ``set_context``, so they are never exposed as
-# Jinja variables in the render context. A define/repoint access check renders
-# the SQL with the submitted ``template_params``; dropping these first keeps
-# that render matching execution (see ``template_params_for_access_check``).
+# Keyword arguments ``BaseTemplateProcessor.__init__`` takes for itself rather
+# than passing through ``set_context``, so a template param with one of these
+# names is never exposed as a Jinja variable in the render context. A
+# define/repoint access check renders the SQL with the submitted
+# ``template_params``; dropping these first keeps that render matching execution
+# (see ``template_params_for_access_check``). ``database``, ``query`` and
+# ``table`` are positional-only there, so params with those names are ordinary
+# template variables and are not listed.
 RESERVED_TEMPLATE_PARAM_NAMES: frozenset[str] = frozenset(
     {
-        "database",
-        "query",
-        "table",
         "extra_cache_keys",
         "removed_filters",
         "applied_filters",
@@ -1239,6 +1264,7 @@ class BaseTemplateProcessor:
         database: "Database",
         query: "Query" | None = None,
         table: "SqlaTable" | None = None,
+        /,
         extra_cache_keys: list[Any] | None = None,
         removed_filters: list[str] | None = None,
         applied_filters: list[str] | None = None,
@@ -1269,7 +1295,7 @@ class BaseTemplateProcessor:
         self.env.filters["where_in"] = WhereInMacro(database.get_dialect())
         self.env.filters["to_datetime"] = to_datetime
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         self._context.update(kwargs)
         self._context.update(context_addons())
 
@@ -1372,6 +1398,42 @@ class BaseTemplateProcessor:
             )
 
             raise SupersetSyntaxErrorException([error]) from ex
+        except (RecursionError, SyntaxError) as ex:
+            # Expressions nested too deeply for the parser (``RecursionError``)
+            # or blocks nested too deeply for the Python code jinja generates
+            # from the template (``SyntaxError``: Python's limits on
+            # indentation levels and on nested blocks). These are the
+            # template's doing; any other ``SyntaxError`` in generated code is
+            # the engine's.
+            if isinstance(ex, SyntaxError) and not str(ex.msg).startswith("too many"):
+                logger.error(
+                    "Jinja2 template server error",
+                    extra={
+                        "error_message": str(ex),
+                        "template_snippet": sql[:200] if sql else None,
+                        "template_length": len(sql) if sql else 0,
+                        "error_type": "SERVER_TEMPLATE_ERROR",
+                        "exception_type": type(ex).__name__,
+                    },
+                    exc_info=True,
+                )
+                raise SupersetTemplateEngineException(
+                    f"Internal Jinja2 template error ({type(ex).__name__}): {ex}"
+                ) from ex
+            logger.warning(
+                "Jinja2 template client error",
+                extra={
+                    "error_message": str(ex),
+                    "template_snippet": sql[:200] if sql else None,
+                    "template_length": len(sql) if sql else 0,
+                    "error_type": "CLIENT_TEMPLATE_ERROR",
+                    "exception_type": type(ex).__name__,
+                },
+                exc_info=False,
+            )
+            raise SupersetTemplateException(
+                template_nested_too_deeply_message(ex)
+            ) from ex
         except Exception as ex:
             error_msg = str(ex)
             exception_type = type(ex).__name__
@@ -1390,7 +1452,7 @@ class BaseTemplateProcessor:
                 exc_info=True,
             )
 
-            raise SupersetTemplateException(message) from ex
+            raise SupersetTemplateEngineException(message) from ex
 
         context = self.get_template_context(**kwargs)
 
@@ -1523,7 +1585,7 @@ class JinjaTemplateProcessor(BaseTemplateProcessor):
         }
     )
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         super().set_context(**kwargs)
         extra_cache = ExtraCache(
             extra_cache_keys=self._extra_cache_keys,
@@ -1630,7 +1692,7 @@ class PrestoTemplateProcessor(JinjaTemplateProcessor):
 
     engine = "presto"
 
-    def set_context(self, **kwargs: Any) -> None:
+    def set_context(self, /, **kwargs: Any) -> None:
         super().set_context(**kwargs)
         self._context[self.engine] = {
             "first_latest_partition": partial(safe_proxy, self.first_latest_partition),
@@ -1775,15 +1837,31 @@ def get_template_processor(
     database: "Database",
     table: "SqlaTable" | None = None,
     query: "Query" | None = None,
+    /,
     **kwargs: Any,
 ) -> BaseTemplateProcessor:
+    """
+    Build the template processor for a database.
+
+    ``database``, ``table`` and ``query`` are positional-only, so a keyword
+    argument with one of those names is a template variable (a dataset's
+    template params can be named ``database`` or ``table``, for example). The
+    exceptions are the names in ``RESERVED_TEMPLATE_PARAM_NAMES``, which the
+    processor takes as its own keyword arguments. A template variable named
+    after a built-in macro (such as ``url_param`` or ``filter_values``), a
+    ``JINJA_CONTEXT_ADDONS`` entry, or the engine's namespace on Presto, Hive,
+    Spark and Trino (Spark also sets ``hive``, Trino also sets ``presto``) is
+    hidden by that macro. The processor class is called as
+    ``template_processor(database, query, table, **kwargs)``; note that
+    ``query`` comes before ``table`` there, unlike in this function.
+    """
     if feature_flag_manager.is_feature_enabled("ENABLE_TEMPLATE_PROCESSING"):
         template_processor = get_template_processors().get(
             database.backend, JinjaTemplateProcessor
         )
     else:
         template_processor = NoOpTemplateProcessor
-    return template_processor(database=database, table=table, query=query, **kwargs)
+    return template_processor(database, query, table, **kwargs)
 
 
 def i18n_macro(default_text: str) -> str:

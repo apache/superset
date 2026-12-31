@@ -30,6 +30,7 @@ import {
 
 import type { editors } from '@apache-superset/core';
 import useEffectEvent from 'src/hooks/useEffectEvent';
+import useEventCallback from 'src/hooks/useEventCallback';
 import { shallowEqual, useSelector } from 'react-redux';
 import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { AutoSizer } from 'react-virtualized-auto-sizer';
@@ -708,7 +709,7 @@ const SqlEditor: FC<Props> = ({
     [setQueryEditorAndSaveSql],
   );
 
-  const onSqlChanged = useEffectEvent((sql: string) => {
+  const onSqlChanged = useEventCallback((sql: string) => {
     currentSQL.current = sql;
     dispatch(queryEditorSetSql(queryEditor, sql, undefined));
   });

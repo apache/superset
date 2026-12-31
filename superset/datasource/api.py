@@ -54,10 +54,15 @@ from superset.exceptions import (
     SupersetGenericDBErrorException,
     SupersetSecurityException,
 )
+from superset.explorables.capabilities import (
+    declared_capabilities,
+    ExplorableCapabilities,
+    project_operation_flags,
+)
 from superset.extensions import cache_manager
 from superset.models.sql_lab import Query
 from superset.semantic_layers.access import SemanticLayersDisabledError
-from superset.semantic_layers.capabilities import supported_view_features
+from superset.semantic_layers.capabilities import supported_view_feature_names
 from superset.semantic_layers.dimension_resolution import (
     AmbiguousDimensionError,
     dimension_support,
@@ -80,6 +85,11 @@ from superset.time_range_limits.policy import (
     TimeRangeLimitsUnavailableError,
 )
 from superset.utils import json
+from superset.utils.cache import (
+    default_data_cache_timeout,
+    effective_cache_timeout,
+    ONE_YEAR,
+)
 from superset.utils.cache_keys import add_impersonation_cache_key_if_needed
 from superset.utils.core import (
     apply_max_row_limit,
@@ -182,6 +192,15 @@ def _column_values_cache_key(
     return "col_values:" + hash_from_dict(material)
 
 
+def _datasource_cache_timeout(datasource: Any) -> int:
+    """The data cache timeout for a datasource, where 0 means never expire."""
+    # A SQL Lab query has no timeout setting; its ``cache_timeout`` is a fixed
+    # 0, so it falls back to the default rather than never expiring.
+    if isinstance(datasource, Query):
+        return default_data_cache_timeout(app.config)[0]
+    return effective_cache_timeout(None, datasource, app.config)[0]
+
+
 def get_cached_column_values(
     datasource: BaseDatasource | SemanticView,
     *,
@@ -240,9 +259,7 @@ def get_cached_column_values(
             ),
         },
     )
-    timeout: int = datasource.cache_timeout or app.config.get(
-        "CACHE_DEFAULT_TIMEOUT", 300
-    )
+    timeout: int = _datasource_cache_timeout(datasource)
     cached: list[Any] | None
     if (
         timeout != CACHE_DISABLED_TIMEOUT
@@ -279,7 +296,11 @@ def get_cached_column_values(
 
     # Bound each distinct search term's lifetime instead of retaining one
     # entry per keystroke for the full default timeout.
-    timeout = min(timeout, SEARCH_CACHE_TIMEOUT) if search else timeout
+    # A timeout of 0 means "never expire", so it is bounded too.
+    if search:
+        timeout = (
+            SEARCH_CACHE_TIMEOUT if timeout == 0 else min(timeout, SEARCH_CACHE_TIMEOUT)
+        )
     if timeout != CACHE_DISABLED_TIMEOUT:
         cache_manager.data_cache.set(cache_key, payload, timeout=timeout)
     logger.debug("column-values cache MISS: uid=%s col=%s", datasource.uid, column_name)
@@ -994,9 +1015,7 @@ class DatasourceRestApi(BaseSupersetApi):
             }
         )
 
-        timeout: int = datasource.cache_timeout or app.config.get(
-            "CACHE_DEFAULT_TIMEOUT", 300
-        )
+        timeout: int = _datasource_cache_timeout(datasource)
         evidence_started: float = time.monotonic()
         created_at: float = time.time()
         evidence: CompatibilityEvidence | None = (
@@ -1057,9 +1076,17 @@ class DatasourceRestApi(BaseSupersetApi):
                     advisory = datasource.advisory_dimension_names(
                         selected_dimensions, dimension_grains
                     )
-                result["compatible_metrics"] = datasource.get_compatible_metrics(
-                    selected_metrics, advisory, dimension_grains
-                )
+                # Unknown or already-spent evidence replaces the member lists
+                # below, so the metrics lookup would be discarded. The dimension
+                # lookup still runs because it feeds dimension_support.
+                if (
+                    evidence is None
+                    or evidence.quality != "unknown"
+                    and evidence.valid_for_ms > 0
+                ):
+                    result["compatible_metrics"] = datasource.get_compatible_metrics(
+                        selected_metrics, advisory, dimension_grains
+                    )
                 support: dict[str, DimensionSupport] = {
                     dimension.name: dimension_support(dimension)
                     for dimension in datasource.get_compatible_dimension_metadata(
@@ -1111,9 +1138,11 @@ class DatasourceRestApi(BaseSupersetApi):
                         "_created_at": created_at,
                         # The entry never outlives its TTL; bound before float math.
                         "_expires_at": created_at
-                        + min(evidence.valid_for_ms, timeout * 1000) / 1000,
+                        + min(evidence.valid_for_ms, (timeout or ONE_YEAR) * 1000)
+                        / 1000,
                     },
-                    timeout=min(timeout, max(1, valid_for_ms // 1000)),
+                    # 0 never expires, so the evidence is capped at a year.
+                    timeout=min(timeout or ONE_YEAR, max(1, valid_for_ms // 1000)),
                 )
         elif timeout != CACHE_DISABLED_TIMEOUT:
             cache_manager.data_cache.set(cache_key, result, timeout=timeout)
@@ -1401,6 +1430,25 @@ class DatasourceRestApi(BaseSupersetApi):
                     properties:
                       result:
                         type: object
+                        properties:
+                          capabilities:
+                            type: object
+                            properties:
+                              operations:
+                                type: array
+                                description: >-
+                                  Optional declared host operations, not access
+                                  grants. Absent preserves legacy behavior;
+                                  an empty array declares no operations.
+                                  Clients must ignore unrecognized values.
+                                items:
+                                  type: string
+                                  enum:
+                                    - RAW_ROWS
+                                    - ADHOC_METRICS
+                                    - ROW_SAMPLE
+                                    - FILTERED_ROWS
+                                    - SQL_HANDOFF
             400:
               $ref: '#/components/responses/400'
             401:
@@ -1429,16 +1477,24 @@ class DatasourceRestApi(BaseSupersetApi):
                 if is_semantic_view
                 else {op.value for op in FilterOperator}
             )
-            features: list[str] = sorted(
-                feature.value
-                for feature in supported_view_features(
-                    getattr(
-                        getattr(datasource, "implementation", None), "features", None
+            result: dict[str, Any] = dict(datasource.data)
+            declaration: ExplorableCapabilities | None = declared_capabilities(
+                datasource
+            )
+            features: list[str] = (
+                sorted(declaration.features)
+                if declaration is not None and declaration.features is not None
+                else sorted(
+                    supported_view_feature_names(
+                        getattr(
+                            getattr(datasource, "implementation", None),
+                            "features",
+                            None,
+                        )
                     )
                 )
             )
-            result = dict(datasource.data)
-            result["capabilities"] = {
+            capabilities: dict[str, Any] = {
                 "is_rls_supported": datasource.is_rls_supported,
                 "query_language": datasource.query_language,
                 "supports_samples": getattr(datasource, "supports_samples", True),
@@ -1452,6 +1508,15 @@ class DatasourceRestApi(BaseSupersetApi):
                 "supported_operators": sorted(supported_operators),
                 "features": features,
             }
+            if declaration is not None:
+                capabilities["operations"] = declaration.names
+                project_operation_flags(capabilities, declaration)
+                project_operation_flags(result, declaration)
+                if declaration.supported_operators is not None:
+                    capabilities["supported_operators"] = sorted(
+                        declaration.supported_operators
+                    )
+            result["capabilities"] = capabilities
             return self.response(200, result=result)
         except SupersetSecurityException as ex:
             return self.response(403, message=ex.message)

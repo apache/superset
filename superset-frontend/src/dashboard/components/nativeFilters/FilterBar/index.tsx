@@ -100,6 +100,7 @@ import { extractLabel } from '../selectors';
 import {
   getCascadeStagedState,
   getClearedValue,
+  getFilterDisplayName,
   hasDefaultToResolve,
   isCascadeExempt,
   isHiddenSemanticCustomization,
@@ -332,7 +333,7 @@ const FilterBar: FC<FiltersBarProps> = ({
   );
 
   const [clearAllTriggers, setClearAllTriggers] = useState<
-    Record<string, boolean>
+    Record<string, boolean | DataMask>
   >({});
   // Descendants waiting to re-initialize against the options their parent's
   // new value scopes. Held here rather than inside the plugin, so it survives
@@ -353,6 +354,8 @@ const FilterBar: FC<FiltersBarProps> = ({
   // so a tab that is not visible never keeps a selection its parent no longer
   // allows.
   const cascadeClearedIdsRef = useRef<Set<string>>(new Set());
+  // Plugin synchronization after Restore must wait for Apply.
+  const restoredFilterIds = useRef(new Set<string>());
   // Descendants whose cleared (undefined) value was applied before their
   // re-scoped options loaded. The default they resolve to is applied as soon
   // as it arrives, so the control never shows a selection the charts are not
@@ -475,6 +478,7 @@ const FilterBar: FC<FiltersBarProps> = ({
 
         // Force instant updating for requiredFirst filters or auto-apply when needed
         const shouldDispatch =
+          !restoredFilterIds.current.has(filter.id) &&
           dataMask.filterState?.value !== undefined &&
           (((isFirstTimeInitialization || isRequiredFirstUnapplied) &&
             isRequiredFirst(filter)) ||
@@ -731,6 +735,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     const dashboardChanged = dashboardId !== previousDashboardId;
 
     if (dashboardChanged) {
+      restoredFilterIds.current.clear();
       setDataMaskSelected(() => dataMaskApplied);
     } else {
       const prevApplied = prevDataMaskAppliedRef.current;
@@ -885,6 +890,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         dispatch(updateDataMask(filterId, stripLimitFlags(dataMask)));
       }
     });
+    restoredFilterIds.current.clear();
     cascadeClearedIdsRef.current = new Set();
 
     if (
@@ -965,6 +971,40 @@ const FilterBar: FC<FiltersBarProps> = ({
     canEdit,
     isManagedExternally,
   ]);
+
+  const handleRestoreDefaults = useCallback(() => {
+    const defaults: Record<string, DataMask> = {};
+    const triggers: Record<string, DataMask> = {};
+    nativeFilterValues.forEach(
+      ({ id, defaultDataMask, filterType, targets }) => {
+        if (!inScopeFilterIds.has(id) || !defaultDataMask) return;
+        const mask = withNativeFilterProvenance(
+          {
+            filterState: defaultDataMask.filterState ?? {},
+            extraFormData: defaultDataMask.extraFormData ?? {},
+          },
+          filterType,
+          targets?.[0],
+        );
+        defaults[id] = mask;
+        if (filterType === 'filter_select') triggers[id] = mask;
+        restoredFilterIds.current.add(id);
+        awaitingReseedIdsRef.current.delete(id);
+      },
+    );
+    setInitializedFilters(prev => new Set([...prev, ...Object.keys(defaults)]));
+    setDataMaskSelected(draft => {
+      Object.entries(defaults).forEach(([id, mask]) => {
+        draft[id] = { ...draft[id], id, ...mask };
+      });
+    });
+    setCascadeReinitTriggers(prev =>
+      Object.fromEntries(
+        Object.entries(prev).filter(([id]) => !(id in defaults)),
+      ),
+    );
+    setClearAllTriggers(prev => ({ ...prev, ...triggers }));
+  }, [inScopeFilterIds, nativeFilterValues, setDataMaskSelected]);
 
   const handleClearAll = useCallback(() => {
     const newClearAllTriggers = { ...clearAllTriggers };
@@ -1100,7 +1140,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         // Named so the Apply button can say which filters are holding it back; a
         // dependent filter emptied under "More filters" is otherwise invisible.
         missingRequiredFilterNames: applyState.missingRequiredFilters.map(
-          filter => filter.name,
+          filter => getFilterDisplayName(filter) || filter.name,
         ),
       };
     }, [
@@ -1202,6 +1242,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         filterValues={filterValues}
         chartCustomizationValues={visibleChartCustomizationValues}
         isInitialized={isInitialized}
+        onRestoreDefaults={handleRestoreDefaults}
         onSelectionChange={handleFilterSelectionChange}
         onPendingCustomizationDataMaskChange={
           handlePendingCustomizationDataMaskChange
@@ -1222,6 +1263,7 @@ const FilterBar: FC<FiltersBarProps> = ({
         isInitialized={isInitialized}
         height={verticalConfig.height}
         offset={verticalConfig.offset}
+        onRestoreDefaults={handleRestoreDefaults}
         onSelectionChange={handleFilterSelectionChange}
         onPendingCustomizationDataMaskChange={
           handlePendingCustomizationDataMaskChange

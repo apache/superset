@@ -87,6 +87,7 @@ from superset.mcp_service.utils.cache_utils import get_cache_status_from_result
 from superset.mcp_service.utils.oauth2_utils import build_oauth2_redirect_message
 from superset.mcp_service.utils.response_utils import format_data_columns
 from superset.mcp_service.utils.tool_errors import (
+    invalid_input_detail,
     log_tool_exception,
     raised_by_host_validation,
     tool_error_message,
@@ -99,7 +100,6 @@ from superset.time_range_limits.policy import (
 from superset.time_range_limits.telemetry import limit_path
 from superset.utils.core import apply_max_row_limit
 from superset.utils.date_parser import is_no_time_range
-from superset.utils.error_sanitization import sanitize_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -128,8 +128,17 @@ def _string_list(value: Any) -> list[str]:
     return [item for item in value if isinstance(item, str)]
 
 
+_NON_DATETIME_TIME_COLUMN_REASON = (
+    "the time column is not marked as a datetime column, so the engine compares "
+    "the range bounds as the column's stored type and cannot confirm the rows "
+    "were constrained"
+)
+
+
 def _time_range_status(
-    column: str | None, query_result: dict[str, Any]
+    column: str | None,
+    query_result: dict[str, Any],
+    datetime_columns: set[str],
 ) -> tuple[str, str | None]:
     """Status of the TEMPORAL_RANGE filter on the query's time column.
 
@@ -147,6 +156,11 @@ def _time_range_status(
         )
     if column in _string_list(query_result.get("applied_template_filters")):
         return FILTER_UNRESOLVED, _TEMPLATE_CONSUMED_REASON
+    if column not in datetime_columns:
+        # The bounds are rendered as datetime literals and compared with the
+        # column's stored type (text sorts lexically), so a boundary row can
+        # fall on the wrong side of the window.
+        return FILTER_UNRESOLVED, _NON_DATETIME_TIME_COLUMN_REASON
     if query_result.get("from_dttm") is None and query_result.get("to_dttm") is None:
         return FILTER_UNRESOLVED, "the engine reported no time bounds for this range"
     return FILTER_APPLIED, None
@@ -158,6 +172,7 @@ def _filter_status(
     *,
     time_column: str | None,
     effective_time_column: str | None,
+    datetime_columns: set[str],
 ) -> list[QueryDatasetFilterStatus]:
     """Classify each requested filter from the engine's own filter report.
 
@@ -187,13 +202,23 @@ def _filter_status(
         if filter_.op == "TEMPORAL_RANGE" and filter_.col == time_column:
             # "No filter" is unbounded: there is no predicate to confirm.
             if not (isinstance(filter_.val, str) and is_no_time_range(filter_.val)):
-                status, reason = _time_range_status(effective_time_column, query_result)
+                status, reason = _time_range_status(
+                    effective_time_column, query_result, datetime_columns
+                )
         elif filter_.col in rejected:
             status, reason = FILTER_REJECTED, rejected[filter_.col]
         elif filter_.col in template:
             status, reason = FILTER_UNRESOLVED, _TEMPLATE_CONSUMED_REASON
         elif filter_.col not in applied:
             status, reason = FILTER_UNRESOLVED, _NOT_REPORTED_REASON
+        elif (
+            filter_.op == "TEMPORAL_RANGE"
+            and filter_.col not in datetime_columns
+            and not (isinstance(filter_.val, str) and is_no_time_range(filter_.val))
+        ):
+            # Explicit ranges keep their own column instead of using the
+            # primary time column's fallback or query-level bounds.
+            status, reason = FILTER_UNRESOLVED, _NON_DATETIME_TIME_COLUMN_REASON
         statuses.append(
             QueryDatasetFilterStatus(
                 col=filter_.col,
@@ -289,17 +314,6 @@ async def _query_dataset(  # noqa: C901
     1. list_datasets -> find a dataset
     2. get_dataset_info -> discover available columns and metrics
     3. query_dataset -> query using metric names and column names
-
-    Example:
-    ```json
-    {
-        "dataset_id": 123,
-        "metrics": ["count", "avg_revenue"],
-        "columns": ["product_category"],
-        "time_range": "Last 7 days",
-        "row_limit": 100
-    }
-    ```
     """
     await ctx.info(
         "Starting dataset query: dataset_id=%s, metrics=%s, columns=%s, "
@@ -487,24 +501,18 @@ async def _query_dataset(  # noqa: C901
             dttm_cols = _dttm_cols(dataset)
             if temporal_col not in dttm_cols:
                 main_dttm_col = _effective_time_column(temporal_col, dataset)
-                if main_dttm_col == temporal_col:
+                if main_dttm_col is None:
                     warnings.append(
                         f"Column '{temporal_col}' is not marked as a datetime "
-                        "column. The engine uses this configured main datetime "
-                        "column for time filtering."
+                        "column and no main datetime column is configured."
                     )
-                elif main_dttm_col is not None:
+                elif main_dttm_col != temporal_col:
                     warnings.append(
                         f"Column '{temporal_col}' is not marked as a datetime "
                         f"column. The engine uses the main datetime column "
                         f"'{main_dttm_col}' for time filtering instead."
                     )
                     temporal_col = main_dttm_col
-                else:
-                    warnings.append(
-                        f"Column '{temporal_col}' is not marked as a datetime "
-                        "column and no main datetime column is configured."
-                    )
 
             query_filters.append(
                 {
@@ -557,6 +565,75 @@ async def _query_dataset(  # noqa: C901
                 error_type="ValidationError",
             )
 
+        grain_column: str | None = None
+        if request.time_grain:
+            dttm_cols = _dttm_cols(dataset)
+            if request.time_column:
+                if request.time_column not in valid_columns:
+                    return DatasetError.create(
+                        error=(
+                            f"time_column '{request.time_column}' does not "
+                            "exist on this dataset."
+                        ),
+                        error_type="ValidationError",
+                    )
+                if request.time_column not in dttm_cols:
+                    return DatasetError.create(
+                        error=(
+                            f"time_column '{request.time_column}' is not "
+                            "marked as a datetime column on this dataset."
+                        ),
+                        error_type="ValidationError",
+                    )
+                grain_column = request.time_column
+            else:
+                grain_column = next(
+                    (col for col in request.columns if col in dttm_cols),
+                    None,
+                )
+                if grain_column is None:
+                    main_col = getattr(dataset, "main_dttm_col", None)
+                    if main_col and main_col in dttm_cols and main_col in valid_columns:
+                        grain_column = main_col
+            if grain_column is None:
+                return DatasetError.create(
+                    error=(
+                        "time_grain requires a temporal column. Set "
+                        "time_column, include a datetime column in columns, "
+                        "or set a main_dttm_col that is marked as datetime."
+                    ),
+                    error_type="ValidationError",
+                )
+            if (
+                granularity
+                and granularity != grain_column
+                and granularity in request.columns
+            ):
+                return DatasetError.create(
+                    error=(
+                        f"time_grain would bucket both '{grain_column}' and "
+                        f"the time_range column '{granularity}'. Set "
+                        "time_column to choose one."
+                    ),
+                    error_type="ValidationError",
+                )
+            supported_grains = {
+                duration
+                for grain in dataset.get_time_grains()
+                if isinstance(grain, dict)
+                and isinstance((duration := grain.get("duration")), str)
+                and duration
+            }
+            if request.time_grain not in supported_grains:
+                choices = ", ".join(sorted(supported_grains)) or "(none)"
+                return DatasetError.create(
+                    error=(
+                        f"Unsupported time_grain: '{request.time_grain}'. "
+                        f"Supported: {choices}."
+                    ),
+                    error_type="ValidationError",
+                )
+
         # ------------------------------------------------------------------
         # Step 4: Build query dict
         # ------------------------------------------------------------------
@@ -581,6 +658,8 @@ async def _query_dataset(  # noqa: C901
         # that filter from the processed QueryObject.
         query_dict: dict[str, Any] = build_query_dict(
             time_column=granularity,
+            time_grain=request.time_grain,
+            grain_column=grain_column,
             metrics=request.metrics,
             dimensions=request.columns,
             filters=query_filters,
@@ -629,7 +708,21 @@ async def _query_dataset(  # noqa: C901
             query_result,
             time_column=granularity,
             effective_time_column=_effective_time_column(granularity, dataset),
+            datetime_columns=_dttm_cols(dataset),
         )
+        # Derive this warning from the status so template-consumed and
+        # unbounded ranges cannot claim that SQL compared the bounds.
+        for status in filter_status:
+            if status.reason == _NON_DATETIME_TIME_COLUMN_REASON:
+                warnings.append(
+                    f"Column '{status.col}' is not marked as a datetime "
+                    "column, so the time range bounds are compared as the "
+                    "column's stored type (for example as text). Values in "
+                    "another format can fall outside the window, and the "
+                    "range cannot be confirmed. Mark the column as datetime "
+                    "in the dataset settings, and set its date format if it "
+                    "is stored as text or a number."
+                )
         main_dttm_col = getattr(dataset, "main_dttm_col", None)
         if (
             getattr(dataset, "always_filter_main_dttm", False) is True
@@ -843,9 +936,9 @@ def _time_range_error(
 
     Embedded guests get the generic message.
     """
-    detail: str = sanitize_error_message(str(exc.normalized_messages()))
     return DatasetError.create(
-        error=f"Invalid request: {detail}", error_type="ValidationError"
+        error=f"Invalid request: {invalid_input_detail(exc)}",
+        error_type="ValidationError",
     )
 
 
@@ -944,15 +1037,17 @@ async def query_dataset(
     2. get_dataset_info -> discover available columns and metrics
     3. query_dataset -> query using metric names and column names
 
-    Example:
+    For an inclusive numeric range, use two filters on the same column.
     ```json
-    {
+    {"request": {
         "dataset_id": 123,
-        "metrics": ["count", "avg_revenue"],
+        "metrics": ["count"],
         "columns": ["product_category"],
-        "time_range": "Last 7 days",
-        "row_limit": 100
-    }
+        "filters": [
+            {"col": "amount", "op": ">=", "val": 10},
+            {"col": "amount", "op": "<=", "val": 20}
+        ]
+    }}
     ```
     """
     return await _finalized_query_dataset(request, ctx)

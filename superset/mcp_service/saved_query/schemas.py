@@ -22,16 +22,20 @@ Pydantic schemas for saved query-related responses
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     model_serializer,
+    model_validator,
 )
 
 from superset.daos.base import ColumnOperator, ColumnOperatorEnum
+from superset.mcp_service.common.integer_filter_values import (
+    coerce_integer_id_filter_value,
+)
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
@@ -65,9 +69,20 @@ class SavedQueryFilter(ColumnOperator):
         ...,
         description="Operator to use.",
     )
-    value: str | int | float | bool | List[str | int | float | bool] = Field(
-        ..., description="Value to filter by (type depends on col and opr)"
+    value: str | int | float | bool | list[str | int | float | bool] = Field(
+        ...,
+        description=(
+            "Value to filter by (type depends on col and opr). For db_id and "
+            "created_by_fk, use an integer ID."
+        ),
     )
+
+    @model_validator(mode="after")
+    def _validate_integer_id_values(self) -> SavedQueryFilter:
+        """db_id and created_by_fk are integer columns; reject other values
+        instead of letting the database raise a DataError."""
+        coerce_integer_id_filter_value(self, ("db_id", "created_by_fk"))
+        return self
 
 
 class SavedQueryInfo(BaseModel):
@@ -93,7 +108,7 @@ class SavedQueryInfo(BaseModel):
     )
 
     @model_serializer(mode="wrap")
-    def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
+    def _filter_fields_by_context(self, serializer: Any, info: Any) -> dict[str, Any]:
         data = filter_user_directory_fields(serializer(self))
 
         if info.context and isinstance(info.context, dict):
@@ -106,7 +121,7 @@ class SavedQueryInfo(BaseModel):
 
 
 class SavedQueryList(PaginatedResponse[SavedQueryFilter]):
-    saved_queries: List[SavedQueryInfo]
+    saved_queries: list[SavedQueryInfo]
 
 
 class ListSavedQueriesRequest(PaginatedListRequest[SavedQueryFilter]):

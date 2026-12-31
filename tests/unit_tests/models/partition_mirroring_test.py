@@ -4605,3 +4605,44 @@ def test_a_date_format_reaches_the_probe_only_as_a_literal(
 
     assert len(canaries) == (8 if asked else 6)
     assert all(partition_mapping.value_round_trips(database, text) for text in canaries)
+
+
+def test_a_string_column_the_engine_parses_for_the_filter_is_not_mirrored(
+    app: Flask,
+) -> None:
+    """
+    A ``%d/%m/%Y`` string column on an engine that parses it is filtered as a
+    timestamp, so the bound in the column's own text no longer describes the
+    predicate. Mirroring it would prune on text order; it declines instead.
+    """
+    table = _table(mapped_column="event_day", main_dttm_col="event_day")
+    table.columns.append(
+        TableColumn(
+            column_name="event_day",
+            is_dttm=True,
+            type="VARCHAR(10)",
+            python_date_format="%d/%m/%Y",
+        )
+    )
+    table.columns[-1].partition_value_transform = "to_date(:value)"
+    table.columns[-1].partition_transform_is_monotonic = True
+
+    with app.app_context():
+        with (
+            patch.object(
+                table.database.db_engine_spec,
+                "get_string_to_timestamp_template",
+                classmethod(lambda cls, pdf: "PARSE({col})"),
+            ),
+            patch(PROBE, return_value=[1, 2]) as probe,
+        ):
+            sql = _query(
+                table,
+                granularity="event_day",
+                from_dttm=datetime(2026, 1, 1),
+                to_dttm=datetime(2026, 2, 1),
+            )
+
+    probe.assert_not_called()
+    assert "dt_epoch" not in sql
+    assert "PARSE(event_day) >= CAST('2026-01-01 00:00:00.000000' AS TIMESTAMP)" in sql

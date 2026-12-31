@@ -25,10 +25,11 @@ import pytest
 def test_prune_cutoff_is_naive_utc() -> None:
     """
     The retention cutoff is a naive UTC datetime matching how Log.dttm is
-    stored (datetime.utcnow, no tzinfo). Using a timezone-aware cutoff would
+    stored (datetime, no tzinfo). Using a timezone-aware cutoff would
     raise "operator does not exist: timestamp without time zone" on PostgreSQL.
     """
     from superset.commands.logs.prune import LogPruneCommand
+    from superset.tasks.utils import naive_utcnow
 
     captured: dict[str, datetime] = {}
 
@@ -52,7 +53,7 @@ def test_prune_cutoff_is_naive_utc() -> None:
     # The cutoff must be timezone-naive to match Log.dttm column type.
     assert cutoff.tzinfo is None
 
-    expected = datetime.utcnow() - timedelta(days=30)
+    expected = naive_utcnow() - timedelta(days=30)
     # Allow a small delta for execution time between computing the two values.
     assert abs((cutoff - expected).total_seconds()) < 60
 

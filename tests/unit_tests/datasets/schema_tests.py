@@ -43,6 +43,31 @@ from tests.fixtures.time_range_policy import set_limits_flag
         "epoch_us",
         "%Y-%m-%dT%H:%M:%S.%f",
         "%Y%m%d",
+        "%Y-%m-%d %H:%M:%S%z",
+        "%G-W%V-%u",
+        # ISO week formats accepted by the earlier rule, which ``strptime``
+        # can't read back without a weekday or with ``%Y``.
+        "%G-W%V",
+        "%Y-W%V",
+        "%Y-W%V-%u",
+        # Non-ISO formats, which engines such as PostgreSQL parse
+        # (``TO_TIMESTAMP``) and pandas reads back with the same pattern.
+        "%d%m%Y",
+        "%d/%m/%Y",
+        "%m/%d/%Y",
+        "%d-%m-%Y %H:%M",
+        "%Y/%m/%dT%H:%M:%S.%f",
+        "%d-%b-%Y",
+        "%d/%m/%y",
+        "%d/%m/%Y %I:%M %p",
+        # No directive but renders ISO 8601, accepted by the earlier rule.
+        "2024-01-01",
+        # Not ISO 8601 in date order, but accepted by the earlier rule, so
+        # datasets storing them keep saving.
+        "%Y-%m-%d %I:%M:%S",
+        "%Y-%m-%d %R",
+        "%Y-%m-%dT%X",
+        "%Y-%m-%d %H:%S:%M",
     ],
 )
 def test_validate_python_date_format(payload) -> None:
@@ -52,8 +77,30 @@ def test_validate_python_date_format(payload) -> None:
 @pytest.mark.parametrize(
     "payload",
     [
-        "%d%m%Y",
-        "%Y/%m/%dT%H:%M:%S.%f",
+        "epoch_ns",
+        "not a format",
+        "abc",
+        "%Q",
+        "%Y%%",
+        "%Y%Y",
+        "%Y-%m-%d'",
+        '%Y-%m-%d"',
+        "%Y-%m-%d\\",
+        "%Y-%m-%d; x",
+        # No year directive, so every value would read as 1900.
+        "%H",
+        "%p",
+        "%a",
+        "%I:%M %p",
+        "%m/%d",
+        # ``%p`` with a 24-hour ``%H``: PostgreSQL's meridiem switches to the
+        # 12-hour clock, so it would read a different time than Python does.
+        "%d/%m/%Y %H:%M %p",
+        "%Y-%m-%d %H:%M %p",
+        # Both a 24-hour ``%H`` and a 12-hour ``%I``: the two hour fields
+        # conflict, and PostgreSQL refuses ``HH24`` next to ``HH12``.
+        "%d/%m/%Y %H %I %p",
+        "%d/%m/%Y %H %I:%M",
     ],
 )
 def test_validate_python_date_format_raises(payload) -> None:
@@ -372,6 +419,35 @@ def test_import_v1_column_schema_validates_date_formats() -> None:
         schema.load({"column_name": "ds", "datetime_format": "not a format'"})
 
 
+def test_import_v1_column_schema_accepts_non_iso_date_format() -> None:
+    """A non-ISO ``python_date_format`` (``%d/%m/%Y``) loads on import, so a
+    dataset exported with one can be imported again."""
+    from superset.datasets.schemas import ImportV1ColumnSchema
+
+    loaded = ImportV1ColumnSchema().load(
+        {"column_name": "ds", "python_date_format": "%d/%m/%Y", "is_dttm": True}
+    )
+    assert loaded["python_date_format"] == "%d/%m/%Y"
+
+
+def test_dataset_put_schema_accepts_non_iso_date_format() -> None:
+    """The dataset edit (PUT) schema accepts a non-ISO ``python_date_format``
+    and still rejects a value that isn't a format."""
+    from superset.datasets.schemas import DatasetPutSchema
+    from superset.exceptions import SupersetMarshmallowValidationError
+
+    schema = DatasetPutSchema()
+    loaded = schema.load(
+        {"columns": [{"column_name": "ds", "python_date_format": "%d/%m/%Y"}]}
+    )
+    assert loaded["columns"][0]["python_date_format"] == "%d/%m/%Y"
+
+    with pytest.raises(SupersetMarshmallowValidationError):
+        schema.load(
+            {"columns": [{"column_name": "ds", "python_date_format": "%d/%m/%Y'"}]}
+        )
+
+
 def test_dataset_put_schema_accepts_certification_metadata() -> None:
     """
     GET /api/v1/dataset/<id> exposes the certification/warning properties on
@@ -616,6 +692,11 @@ def test_import_v1_dataset_schema_keeps_a_bad_policy_with_the_flag_off(
         None,
         "",
         "not json",
+        "123",
+        "[]",
+        123,
+        [],
+        True,
     ],
 )
 def test_import_v1_dataset_schema_accepts_valid_extra(extra: Any) -> None:
@@ -629,6 +710,41 @@ def test_import_v1_dataset_schema_accepts_valid_extra(extra: Any) -> None:
         assert loaded["extra"] == json.loads(extra)
     else:
         assert loaded["extra"] is None
+
+
+@pytest.mark.parametrize(
+    "extra, expected",
+    [
+        ("", None),
+        ("  ", None),
+        ("not json", None),
+        ("123", None),
+        ("[]", None),
+        ("true", None),
+        (123, None),
+        ([], None),
+        (True, None),
+        ("{}", {}),
+        ('{"warning_markdown": "careful"}', {"warning_markdown": "careful"}),
+        ({"warning_markdown": "careful"}, {"warning_markdown": "careful"}),
+        (None, None),
+    ],
+)
+def test_import_v1_dataset_schema_reads_child_extra(
+    extra: Any, expected: dict[str, Any] | None
+) -> None:
+    """A column or metric whose extra is not a JSON object can still be imported."""
+    from superset.datasets.schemas import ImportV1DatasetSchema
+
+    loaded = ImportV1DatasetSchema().load(
+        import_v1_dataset_config(
+            columns=[{"column_name": "a", "extra": extra}],
+            metrics=[{"metric_name": "m", "expression": "COUNT(*)", "extra": extra}],
+        )
+    )
+
+    assert loaded["columns"][0]["extra"] == expected
+    assert loaded["metrics"][0]["extra"] == expected
 
 
 def test_import_v1_dataset_schema_keys_errors_by_field(

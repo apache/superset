@@ -33,12 +33,12 @@ import os
 import re
 import sys
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import timedelta
 from email.mime.multipart import MIMEMultipart
 from importlib.resources import files
-from typing import Any, Callable, Iterator, Literal, Optional, TYPE_CHECKING, TypedDict
+from typing import Any, Literal, Optional, TYPE_CHECKING, TypedDict
 
 import click
 from celery.schedules import crontab
@@ -881,6 +881,14 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # These features are finished but currently being tested.
     # They are usable, but may still contain some bugs.
     # -----------------------------------------------------------------
+    # Accessibility option: render ECharts visualizations with the SVG renderer
+    # instead of canvas, so chart text stays real text that scales cleanly,
+    # follows theme colors and can be inspected by assistive tech. Not
+    # required for WCAG conformance (browser zoom covers resize text, and text
+    # in charts is exempt from images of text). Default is off because SVG has
+    # higher overhead than canvas on dashboards with very large series.
+    # @lifecycle: testing
+    "ACCESSIBLE_CHART_RENDERING": False,
     # Enables filter functionality in Alerts and Reports
     # @lifecycle: testing
     "ALERT_REPORTS_FILTER": False,
@@ -932,7 +940,8 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @docs: https://superset.apache.org/user-docs/databases/supported/superset-meta-database
     "ENABLE_SUPERSET_META_DB": False,
     # Enable query cost estimation.
-    # Supported in Presto, Postgres, BigQuery, Oracle, and Snowflake.
+    # Supported in Presto, Postgres, BigQuery, Oracle, Snowflake, Redshift,
+    # and ClickHouse.
     # Requires `cost_estimate_enabled: true` in database `extra` attribute.
     # @lifecycle: testing
     "ESTIMATE_QUERY_COST": False,
@@ -1097,6 +1106,12 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # @category: runtime_config
     # @docs: https://superset.apache.org/docs/configuration/cache
     "THUMBNAILS": False,
+    # Recompute chart and dashboard thumbnails when they are saved
+    # (requires THUMBNAILS)
+    # @lifecycle: stable
+    # @category: runtime_config
+    # @docs: https://superset.apache.org/docs/configuration/cache
+    "THUMBNAILS_SQLA_LISTENERS": False,
     # =================================================================
     # STABLE - INTERNAL/ADMIN
     # =================================================================
@@ -1437,11 +1452,14 @@ ENABLE_UI_THEME_ADMINISTRATION = True  # Allows admins to set system themes via 
 THEME_DEFAULT_MODE: Literal["default", "dark", "system"] = "system"
 
 # Canvas widget previews (the ``preview_widget`` MCP tool) run the widget's
-# query on their own. With a renderer service set here, they also return the
-# resolved chart option, render warnings and an image: Superset POSTs the
-# widget's props, its rows, the theme and the canvas colors to
-# ``<url>/render/echarts`` and expects ``{"png": <base64>, "option": {...},
-# "warnings": [...]}`` back.
+# query on their own. With a renderer service set here, they also draw the
+# widget: Superset POSTs its type, props, rows and their column types, the
+# theme, the canvas colors and the layers asked for (``outline``, ``checks``,
+# ``image``) to ``<url>/render/<widget type>`` and expects ``{"png":
+# <base64>, "outline": "...", "checks": [...]}`` back; ECharts renderers also
+# return ``option`` and ``warnings``. A 404 or 501 means the renderer doesn't
+# draw that type. The developer docs page "Canvas widget renderer" has the
+# full contract.
 CANVAS_WIDGET_RENDERER_URL: str | None = None
 
 # Canvas drafts expire after this long without a write. They are kept in the
@@ -1707,6 +1725,15 @@ EXTENSIONS_EPHEMERAL_STORAGE: CacheConfig = {
     # Maximum size (in bytes) of a single stored value. Requests exceeding
     # this value are rejected. Defaults to 100 KB.
     "MAX_VALUE_SIZE": 100 * 1024,
+    # Maximum number of shared keys each extension may have that were created
+    # through the storage REST API (the frontend `.shared` accessor). A REST
+    # request creating a new shared key past this is rejected with a 413;
+    # updates to existing keys and writes from the extension's backend are
+    # not limited. Keys count until their TTL runs out. Defaults to 1000;
+    # set to None to turn the limit off. Each extension's count is one cache
+    # entry of ~90 bytes per key, so on memcached (1 MB items by default)
+    # keep this well under ~11,000.
+    "MAX_REST_SHARED_KEYS": 1000,
     # The following parameter only applies to `MetastoreCache`:
     # How should entries be serialized/deserialized?
     "CODEC": JsonKeyValueCodec(),
@@ -2502,9 +2529,13 @@ FLASK_APP_MUTATOR = None
 SMTP_HOST = "localhost"
 SMTP_STARTTLS = True
 SMTP_SSL = False
-SMTP_USER = "superset"
 SMTP_PORT = 25
-SMTP_PASSWORD = "superset"  # noqa: S105
+# SMTP credentials, each either a string or a callable returning a string
+# (mirroring SLACK_API_TOKEN). A callable is called on every email send, so
+# rotated credentials are picked up without a restart. See "Rotating SMTP
+# credentials" in the alerts and reports docs.
+SMTP_USER: Callable[[], str] | str | None = "superset"
+SMTP_PASSWORD: Callable[[], str] | str | None = "superset"  # noqa: S105
 SMTP_MAIL_FROM = "superset@superset.com"
 # If True creates a default SSL context with ssl.Purpose.SERVER_AUTH using the
 # default system root CA certificates. This makes STARTTLS/SSL connections to the
@@ -2670,6 +2701,15 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "pg_read_file",
         "pg_ls_dir",
         "pg_read_binary_file",
+        "pg_stat_file",
+        "pg_ls_logdir",
+        "pg_ls_waldir",
+        "pg_ls_tmpdir",
+        "pg_ls_archive_statusdir",
+        "pg_ls_logicalsnapdir",
+        "pg_ls_logicalmapdir",
+        "pg_ls_replslotdir",
+        "pg_ls_summariesdir",
         # PostgreSQL large-object functions: writers can plant arbitrary
         # bytes on the server filesystem (lo_export, lo_from_bytea, lowrite,
         # lo_put, lo_create, lo_creat, lo_import), readers can pull bytes back
@@ -2749,6 +2789,11 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "sleep",
         "benchmark",
         "kill",
+        # Operating-system command UDFs (lib_mysqludf_sys)
+        "sys_exec",
+        "sys_eval",
+        "sys_get",
+        "sys_set",
     },
     # SQLite functions that could reveal sensitive information
     "sqlite": {
@@ -2779,6 +2824,10 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "has_dbaccess",
         "fn_virtualfilestats",
         "fn_servershareddrives",
+        # Row-set providers that read files or query another data source
+        "openrowset",
+        "opendatasource",
+        "openquery",
     },
     # Clickhouse functions
     "clickhouse": {
@@ -2815,6 +2864,28 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "mongodb",
         "jdbc",
         "odbc",
+        "azureBlobStorage",
+        "redis",
+        "sqlite",
+        "cosn",
+        "azureBlobStorageCluster",
+        "iceberg",
+        "icebergS3",
+        "icebergAzure",
+        "icebergHDFS",
+        "icebergLocal",
+        "icebergS3Cluster",
+        "icebergAzureCluster",
+        "icebergHDFSCluster",
+        "icebergCluster",
+        "icebergLocalCluster",
+        "deltaLake",
+        "deltaLakeS3",
+        "deltaLakeAzure",
+        "deltaLakeLocal",
+        "deltaLakeCluster",
+        "deltaLakeS3Cluster",
+        "deltaLakeAzureCluster",
     },
     # Oracle functions that run a query handed to them as text. Same blind spot
     # as PostgreSQL's XML and full-text families above: the statement they
@@ -2851,6 +2922,12 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
         "utl_inaddr",
         "dbms_ldap",
     },
+    # Hive, Spark and Databricks JVM reflection functions, which call a Java
+    # static method named in their arguments. Listed under each engine string
+    # since most Databricks specs do not inherit from the Hive spec.
+    "hive": {"reflect", "java_method", "try_reflect"},
+    "spark": {"reflect", "java_method", "try_reflect"},
+    "databricks": {"reflect", "java_method", "try_reflect"},
 }
 
 # Per-engine blocklist of system catalog tables/views that should not be queried.

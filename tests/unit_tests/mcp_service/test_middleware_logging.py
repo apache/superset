@@ -223,6 +223,56 @@ class TestLoggingMiddlewareOnCallTool:
         assert result.meta["existing_key"] == "existing_value"
         assert "mcp_call_id" in result.meta
 
+    @pytest.mark.parametrize("is_error", [False, True])
+    @pytest.mark.asyncio
+    async def test_call_id_reuses_payload_without_mutating_cached_result(
+        self, is_error: bool
+    ) -> None:
+        cached = ToolResult(
+            structured_content={"rows": [{"n": 1}], "_response_truncated": True},
+            meta={"existing": 42, "mcp_call_id": "previous"},
+            is_error=is_error,
+        )
+        call_next = AsyncMock(return_value=cached)
+        middleware = LoggingMiddleware()
+        context = _make_context(name="execute_sql")
+        with patch("superset.mcp_service.middleware.event_logger") as audit:
+            first = await middleware.on_call_tool(context, call_next)
+            second = await middleware.on_call_tool(context, call_next)
+
+        assert cached.meta == {"existing": 42, "mcp_call_id": "previous"}
+        assert first.meta["mcp_call_id"] != second.meta["mcp_call_id"]
+        for result, event in zip(
+            (first, second), audit.log.call_args_list, strict=True
+        ):
+            payload = event.kwargs["curated_payload"]
+            assert result.meta == {
+                "existing": 42,
+                "mcp_call_id": payload["mcp_call_id"],
+            }
+            assert result.structured_content is cached.structured_content
+            assert result.content is cached.content
+            assert result.is_error is is_error
+            assert payload["success"] is not is_error
+
+    def test_unrelated_rows_do_not_require_decoding_the_response(self) -> None:
+        result = ToolResult(content='{"rows":[{"value":"example"}]}')
+        middleware = LoggingMiddleware()
+        with patch("superset.utils.json.loads") as loads:
+            assert not middleware._is_error_response(result)
+            assert middleware._extract_output_ids(result) == (None, None)
+            loads.assert_not_called()
+
+    def test_escaped_audit_keys_still_use_the_first_text_block(self) -> None:
+        result = ToolResult(
+            content=r'{"\u0065rror_type":"failed","ch\u0061rt_id":42}',
+            structured_content={"error_type": None, "chart_id": 7},
+        )
+        middleware = LoggingMiddleware()
+        assert middleware._is_error_response(result)
+        assert middleware._extract_error_type_from_response(result) == "failed"
+        assert middleware._extract_output_ids(result) == (None, 42)
+
     @patch("superset.mcp_service.middleware.event_logger")
     @patch("superset.mcp_service.middleware.get_user_id", return_value=42)
     @pytest.mark.asyncio
@@ -343,6 +393,77 @@ class TestLoggingMiddlewareOnCallTool:
 
         call_kwargs = mock_event_logger.log.call_args[1]
         assert call_kwargs["slice_id"] == 111
+
+    @patch("superset.mcp_service.middleware.event_logger")
+    @patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+    @pytest.mark.asyncio
+    async def test_on_call_tool_logs_a_dashboard_slug_without_an_id(
+        self, mock_get_user_id, mock_event_logger
+    ) -> None:
+        """convert_dashboard_to_canvas takes a dashboard by id or slug. A slug
+        in the integer dashboard_id column fails the insert on Postgres and the
+        rollback loses the audit row, so the column gets None and the slug
+        stays in the logged params."""
+        middleware = LoggingMiddleware()
+        ctx = _make_context(
+            name="convert_dashboard_to_canvas",
+            params={"dashboard_id": "world_health"},
+        )
+        response_text = '{"id": 12, "revision": 1, "report": []}'
+        call_next = AsyncMock(
+            return_value=ToolResult(
+                content=[mt.TextContent(type="text", text=response_text)]
+            )
+        )
+
+        await middleware.on_call_tool(ctx, call_next)
+
+        call_kwargs = mock_event_logger.log.call_args[1]
+        assert call_kwargs["dashboard_id"] is None
+        assert call_kwargs["canvas_id"] == 12
+        assert call_kwargs["curated_payload"]["dashboard_id"] is None
+        assert call_kwargs["curated_payload"]["params"] == {
+            "dashboard_id": "world_health"
+        }
+
+    @pytest.mark.parametrize(
+        ("tool_name", "identifier", "response_text", "expected_canvas_id"),
+        [
+            # get_chart_info shares the {"request": {"identifier": ...}}
+            # shape; its identifier is a chart, not a canvas.
+            ("get_chart_info", 7, '{"id": 7}', None),
+            ("list_canvas_versions", 7, '{"object_id": 7}', 7),
+            # A uuid identifier cannot fill the integer column, so the
+            # response's object_id supplies it.
+            ("list_canvas_versions", "a-uuid", '{"object_id": 7}', 7),
+        ],
+    )
+    @patch("superset.mcp_service.middleware.event_logger")
+    @patch("superset.mcp_service.middleware.get_user_id", return_value=42)
+    @pytest.mark.asyncio
+    async def test_on_call_tool_attributes_canvas_id_only_to_canvas_tools(
+        self,
+        mock_get_user_id,
+        mock_event_logger,
+        tool_name,
+        identifier,
+        response_text,
+        expected_canvas_id,
+    ) -> None:
+        middleware = LoggingMiddleware()
+        ctx = _make_context(
+            name=tool_name, params={"request": {"identifier": identifier}}
+        )
+        call_next = AsyncMock(
+            return_value=ToolResult(
+                content=[mt.TextContent(type="text", text=response_text)]
+            )
+        )
+
+        await middleware.on_call_tool(ctx, call_next)
+
+        call_kwargs = mock_event_logger.log.call_args[1]
+        assert call_kwargs["canvas_id"] == expected_canvas_id
 
 
 class TestLoggingMiddlewareOnMessage:
@@ -636,6 +757,31 @@ class TestExtractContextInfo:
         _, _, _, slice_id, _, _ = middleware._extract_context_info(ctx)
 
         assert slice_id == 66
+
+    @pytest.mark.parametrize(
+        "value,expected",
+        [
+            (7, 7),
+            ("7", 7),
+            ("world_health", None),
+            ("9f1c7e30-0000-0000-0000-000000000000", None),
+            ("²", None),
+            (True, None),
+        ],
+    )
+    @patch("superset.mcp_service.middleware.get_user_id", return_value=1)
+    def test_extract_keeps_only_integer_dashboard_and_chart_ids(
+        self, mock_get_user_id, value: Any, expected: int | None
+    ) -> None:
+        """The logs table's dashboard_id and slice_id columns are integers, and
+        a value Postgres can't read as one fails the insert of the whole row."""
+        middleware = LoggingMiddleware()
+        ctx = _make_context(params={"dashboard_id": value, "chart_id": value})
+
+        _, _, dashboard_id, slice_id, _, _ = middleware._extract_context_info(ctx)
+
+        assert dashboard_id == expected
+        assert slice_id == expected
 
     @patch("superset.mcp_service.middleware.get_user_id", return_value=1)
     def test_extract_reads_arguments_on_real_call_tool_request_params(

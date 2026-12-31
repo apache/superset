@@ -56,6 +56,9 @@ DIVIDER_TYPES = frozenset({"DIVIDER", "CHART_CUSTOMIZATION_DIVIDER"})
 # multi-layer chart contributes to ``scope.selectedLayers``.
 LAYER_SELECTION_RE = re.compile(r"^chart-(\d+)-layer-(\d+)$")
 
+# Any key that starts with a chart id, whatever follows it.
+CHART_KEY_RE = re.compile(r"^chart-(\d+)")
+
 ChartLayoutItems = dict[int, list[dict[str, Any]]]
 
 
@@ -123,6 +126,56 @@ def get_chart_ids_in_scope(
         and chart_id not in targeted
         and in_scope(chart_id)
     ]
+
+
+def remap_selected_layers(
+    container: Any,
+    id_map: dict[int, int],
+    *,
+    keep_unknown: bool = False,
+    any_suffix: bool = False,
+) -> None:
+    """Rewrite the chart ids inside ``scope.selectedLayers``, in place.
+
+    Layer keys embed the chart id, so they have to follow any rewrite of the ids
+    in the layout. The UI stores the keys as a list; the keys of a mapping are
+    rewritten the same way, since ``get_chart_ids_in_scope`` reads those too.
+
+    :param container: The filter, customization or cross-filter holding the scope
+    :param id_map: New chart id by old chart id
+    :param keep_unknown: Keep a key whose chart is not in ``id_map``. By default it
+        is dropped, since it could bind to an unrelated chart that owns the same id
+    :param any_suffix: Also rewrite keys such as ``chart-<id>-layer-custom``. By
+        default only the keys that ``get_chart_ids_in_scope`` understands are
+        rewritten, and any other key is left alone
+    """
+    scope = container.get("scope") if isinstance(container, dict) else None
+    if not isinstance(scope, dict):
+        return
+    selected_layers = scope.get("selectedLayers")
+    pattern = CHART_KEY_RE if any_suffix else LAYER_SELECTION_RE
+    dropped = object()
+
+    def remap(layer_key: Any) -> Any:
+        match = pattern.match(str(layer_key))
+        if match is None:
+            return layer_key
+        if (new_id := id_map.get(int(match.group(1)))) is None:
+            return layer_key if keep_unknown else dropped
+        return f"chart-{new_id}{match.string[match.end(1) :]}"
+
+    if isinstance(selected_layers, list):
+        scope["selectedLayers"] = [
+            new_key
+            for layer_key in selected_layers
+            if (new_key := remap(layer_key)) is not dropped
+        ]
+    elif isinstance(selected_layers, dict):
+        scope["selectedLayers"] = {
+            new_key: value
+            for layer_key, value in selected_layers.items()
+            if (new_key := remap(layer_key)) is not dropped
+        }
 
 
 def get_tabs_in_scope(
