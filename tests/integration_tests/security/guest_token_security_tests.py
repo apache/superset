@@ -20,10 +20,12 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
-from flask import g
+from flask import current_app, g
 
 from superset import db, security_manager
 from superset.charts.schemas import ChartDataQueryContextSchema
+from superset.common.chart_data import ChartDataResultType
+from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.dashboard import EmbeddedDashboardDAO
 from superset.exceptions import SupersetSecurityException
@@ -362,22 +364,217 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
     def test_raise_for_access__drill_to_detail_happy_path(self):
         """
         Drill to Detail: no slice_id in form_data, datasource is on the dashboard
-        the embedded user has access to.
+        the embedded user has access to, and the guest role holds the
+        ``can_samples`` permission ``/datasource/samples`` requires.
+        """
+        guest_role = security_manager.find_role(current_app.config["GUEST_ROLE_NAME"])
+        perm_view = security_manager.find_permission_view_menu(
+            "can_samples", "Datasource"
+        )
+        # Remove the permission afterwards only if this test added it, so a
+        # role that already held it is left as it was.
+        added_permission = perm_view not in guest_role.permissions
+        if added_permission:
+            security_manager.add_permission_role(guest_role, perm_view)
+        g.user = self.authorized_guest
+        try:
+            for kwarg in ["query_context"]:
+                security_manager.raise_for_access(
+                    **{
+                        kwarg: Mock(
+                            datasource=self.datasource,
+                            form_data={
+                                "dashboardId": self.dash.id,
+                            },
+                            slice_=None,
+                            queries=[],
+                        )
+                    }
+                )
+        finally:
+            if added_permission:
+                security_manager.del_permission_role(guest_role, perm_view)
+
+    def test_raise_for_access__drill_to_detail_without_samples_permission(self):
+        """
+        Drill to Detail is denied when the guest role lacks ``can_samples`` on
+        ``Datasource`` (the stock guest role), even though the datasource is on
+        the dashboard.
         """
         g.user = self.authorized_guest
         for kwarg in ["query_context"]:
+            with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+                security_manager.raise_for_access(
+                    **{
+                        kwarg: Mock(
+                            datasource=self.datasource,
+                            form_data={
+                                "dashboardId": self.dash.id,
+                            },
+                            slice_=None,
+                            queries=[Mock(result_type="drill_detail")],
+                        )
+                    }
+                )
+
+    def _display_control_query_context(self, query: QueryObject) -> Mock:
+        """
+        A chartless display-control request as the dashboard sends it: the
+        customization's id as ``native_filter_id``, and a single query.
+        """
+        return Mock(
+            datasource=self.datasource,
+            form_data={
+                "dashboardId": self.dash.id,
+                "type": "CHART_CUSTOMIZATION",
+                "native_filter_id": "CHART_CUSTOMIZATION-ABCDEFGH",
+            },
+            slice_=None,
+            result_type=ChartDataResultType.FULL,
+            queries=[query],
+        )
+
+    def test_raise_for_access__display_control_options_without_samples_permission(
+        self,
+    ):
+        """
+        Dashboard display controls (dynamic group by, time column, time grain)
+        look up a member datasource's column or time grain options without a
+        chart, with empty columns, metrics and orderby. Those lookups select
+        nothing, so the stock guest role keeps access to them.
+        """
+        g.user = self.authorized_guest
+        for result_type in [
+            ChartDataResultType.COLUMNS,
+            ChartDataResultType.TIMEGRAINS,
+        ]:
             security_manager.raise_for_access(
-                **{
-                    kwarg: Mock(
+                query_context=self._display_control_query_context(
+                    QueryObject(
                         datasource=self.datasource,
-                        form_data={
-                            "dashboardId": self.dash.id,
-                        },
-                        slice_=None,
-                        queries=[],
+                        result_type=result_type,
+                        columns=[],
+                        metrics=[],
+                        orderby=[],
                     )
-                }
+                )
             )
+
+    def test_raise_for_access__display_control_with_selection_needs_samples(self):
+        """
+        A chartless request typed as column or time grain options that also
+        names columns or a filter is a selection, so the stock guest role
+        (without ``can_samples`` on ``Datasource``) is refused.
+        """
+        g.user = self.authorized_guest
+        for selection in [
+            {"columns": ["name"]},
+            {"filters": [{"col": "name", "op": "==", "val": "Aaron"}]},
+            {"granularity": "ds"},
+        ]:
+            with self.assertRaises(SupersetSecurityException):  # noqa: PT027
+                security_manager.raise_for_access(
+                    query_context=self._display_control_query_context(
+                        QueryObject(
+                            datasource=self.datasource,
+                            result_type=ChartDataResultType.COLUMNS,
+                            **selection,
+                        )
+                    )
+                )
+
+    def _post_display_control_csv(
+        self, query: dict[str, Any], native_filter_id: str | None = None
+    ) -> tuple[Any, Mock]:
+        """
+        Post a chartless display-control request to ``/api/v1/chart/data`` as
+        an embedded guest, as a CSV export that announces enough rows to be
+        streamed. ``native_filter_id`` is sent in the form data when given.
+        Returns the response and the patched streaming command.
+        """
+        db.session.commit()
+        token = security_manager.create_guest_access_token(
+            {"username": "display_control_guest"},
+            [{"type": GuestTokenResourceType.DASHBOARD, "id": str(self.embedded.uuid)}],
+            [],
+        )
+        headers = {
+            current_app.config["GUEST_TOKEN_HEADER_NAME"]: token.decode("utf-8")
+            if isinstance(token, bytes)
+            else token
+        }
+        form_data: dict[str, Any] = {
+            "dashboardId": self.dash.id,
+            "type": "CHART_CUSTOMIZATION",
+        }
+        if native_filter_id is not None:
+            form_data["native_filter_id"] = native_filter_id
+        body = {
+            "datasource": {"id": self.chart.datasource_id, "type": "table"},
+            "queries": [query],
+            "form_data": form_data,
+            "result_format": "csv",
+            "result_type": "full",
+        }
+        # A previous test in the class can leave an anonymous user cached on
+        # ``g``, which would be used instead of the guest token.
+        g.pop("_login_user", None)
+        # Other test modules leave the shared guest role without permissions;
+        # grant what this request needs and remove only what was added here.
+        guest_role = security_manager.find_role(current_app.config["GUEST_ROLE_NAME"])
+        added_permissions = [
+            permission
+            for permission in (
+                security_manager.find_permission_view_menu("can_read", "Chart"),
+                security_manager.find_permission_view_menu("can_csv", "Superset"),
+            )
+            if permission not in guest_role.permissions
+        ]
+        for permission in added_permissions:
+            security_manager.add_permission_role(guest_role, permission)
+        threshold = current_app.config["CSV_STREAMING_ROW_THRESHOLD"]
+        try:
+            with patch(
+                "superset.charts.data.api.StreamingCSVExportCommand"
+            ) as streaming_command:
+                response = self.client.post(
+                    "/api/v1/chart/data",
+                    data={
+                        "form_data": json.dumps(body),
+                        "expected_rows": str(threshold + 1),
+                    },
+                    headers=headers,
+                )
+        finally:
+            for permission in added_permissions:
+                security_manager.del_permission_role(guest_role, permission)
+        return response, streaming_command
+
+    def test_chart_data__display_control_csv_with_selection_is_not_streamed(self):
+        """
+        A guest's chartless CSV request typed ``columns`` that names columns is
+        refused without ``can_samples``, and never reaches the streaming
+        command. It carries no ``native_filter_id``, so the ``can_samples``
+        check on the chartless path is what decides it.
+        """
+        response, streaming_command = self._post_display_control_csv(
+            {"result_type": "columns", "columns": ["name"], "row_limit": 1000000}
+        )
+        assert response.status_code == 403
+        streaming_command.assert_not_called()
+
+    def test_chart_data__display_control_csv_options_are_not_streamed(self):
+        """
+        A guest's chartless CSV request for column options alone is allowed,
+        and is answered on the regular path, which dispatches on the query's
+        result type, rather than by the streaming command.
+        """
+        response, streaming_command = self._post_display_control_csv(
+            {"result_type": "columns", "columns": [], "metrics": [], "orderby": []},
+            native_filter_id="CHART_CUSTOMIZATION-ABCDEFGH",
+        )
+        assert response.status_code == 200
+        streaming_command.assert_not_called()
 
     def test_raise_for_access__drill_to_detail_datasource_not_on_dashboard(self):
         """

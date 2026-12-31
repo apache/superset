@@ -15,10 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from datetime import datetime
 from unittest.mock import MagicMock
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy.orm.session import Session
 
 from superset.commands.database.exceptions import (
     DatabaseSchemaNotFoundError,
@@ -26,6 +28,7 @@ from superset.commands.database.exceptions import (
 )
 from superset.commands.database.tables import TablesDatabaseCommand
 from superset.extensions import security_manager
+from superset.utils import json
 from superset.utils.core import DatasourceName
 
 
@@ -121,13 +124,15 @@ def test_tables_with_catalog(
         ],
     )
 
+    from superset.connectors.sqla.models import SqlaTable
+
     db = mocker.patch("superset.commands.database.tables.db")
-    table = mocker.MagicMock()
-    # SqlaTable.name is schema-qualified when a schema is set; the command
-    # must key extra metadata by the unqualified table_name.
-    table.name = "schema1.table1"
-    table.table_name = "table1"
-    table.extra_dict = {"foo": "bar"}
+    table = SqlaTable(
+        table_name="table1",
+        schema="schema1",
+        catalog="catalog1",
+        extra=json.dumps({"foo": "bar"}),
+    )
     db.session.query().filter().options().all.return_value = [table]
 
     payload = TablesDatabaseCommand(1, "catalog1", "schema1", False).run()
@@ -246,13 +251,14 @@ def test_tables_without_catalog(
         ],
     )
 
+    from superset.connectors.sqla.models import SqlaTable
+
     db = mocker.patch("superset.commands.database.tables.db")
-    table = mocker.MagicMock()
-    # SqlaTable.name is schema-qualified when a schema is set; the command
-    # must key extra metadata by the unqualified table_name.
-    table.name = "schema1.table1"
-    table.table_name = "table1"
-    table.extra_dict = {"foo": "bar"}
+    table = SqlaTable(
+        table_name="table1",
+        schema="schema1",
+        extra=json.dumps({"foo": "bar"}),
+    )
     db.session.query().filter().options().all.return_value = [table]
 
     payload = TablesDatabaseCommand(1, None, "schema1", False).run()
@@ -495,3 +501,116 @@ def test_tables_resolve_permissions_once(
     # One lookup per permission name, and one datasource query, for all lists.
     assert user_view_menu_names.call_count == 3
     query_datasources_by_permissions.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("supports_schemas", "catalog", "schema", "extra_payload"),
+    [
+        (
+            True,
+            "analytics",
+            "sales",
+            {
+                "certification": {"certified_by": "Data Team", "details": "Verified"},
+                "warning_markdown": "Deprecated soon",
+            },
+        ),
+        (
+            False,
+            None,
+            None,
+            {"warning_markdown": "Schema-less warning"},
+        ),
+    ],
+)
+def test_tables_returns_extra_metadata_from_session(  # pylint: disable=too-many-arguments
+    mocker: MockerFixture,
+    session: Session,
+    supports_schemas: bool,
+    catalog: str | None,
+    schema: str | None,
+    extra_payload: dict[str, object],
+) -> None:
+    """
+    Returned ``extra`` metadata matches physical tables by unqualified ``table_name``
+    across both schema-qualified and schema-less databases, excluding datasets in
+    other schemas and soft-deleted datasets.
+    """
+    from superset import db
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+
+    database = Database(database_name="test_extra_db", sqlalchemy_uri="sqlite://")
+    registered = SqlaTable(
+        table_name="orders",
+        schema=schema,
+        catalog=catalog,
+        database=database,
+        extra=json.dumps(extra_payload),
+    )
+    other_schema = SqlaTable(
+        table_name="orders",
+        schema="other_schema",
+        catalog=catalog,
+        database=database,
+        extra=json.dumps({"warning_markdown": "Other schema"}),
+    )
+    soft_deleted = SqlaTable(
+        table_name="archived_orders",
+        schema=schema,
+        catalog=catalog,
+        database=database,
+        extra=json.dumps({"warning_markdown": "Deleted dataset"}),
+        deleted_at=datetime(2026, 1, 1, 12, 0, 0),
+    )
+    db.session.add_all([database, registered, other_schema, soft_deleted])
+    db.session.flush()
+
+    mocker.patch("superset.commands.database.tables.db", db)
+    mocker.patch(
+        "superset.commands.database.tables.DatabaseDAO.find_by_id",
+        return_value=database,
+    )
+    mocker.patch.object(database, "get_default_catalog", return_value=catalog)
+    mocker.patch.object(
+        database.db_engine_spec,
+        "supports_schemas",
+        supports_schemas,
+    )
+    if schema:
+        mocker.patch.object(database, "get_all_schema_names", return_value={schema})
+    mocker.patch.object(
+        database,
+        "get_all_table_names_in_schema",
+        return_value={
+            ("orders", schema or "", catalog),
+            ("unregistered_orders", schema or "", catalog),
+            ("archived_orders", schema or "", catalog),
+        },
+    )
+    mocker.patch.object(database, "get_all_view_names_in_schema", return_value=set())
+    mocker.patch.object(
+        database, "get_all_materialized_view_names_in_schema", return_value=set()
+    )
+    mocker.patch.object(
+        security_manager,
+        "get_datasources_accessible_by_user",
+        return_value=[
+            DatasourceName("orders", schema or "", catalog),
+            DatasourceName("unregistered_orders", schema or "", catalog),
+            DatasourceName("archived_orders", schema or "", catalog),
+        ],
+    )
+
+    payload = TablesDatabaseCommand(database.id, catalog, schema, False).run()
+
+    assert payload == {
+        "count": 3,
+        "result": [
+            {"value": "archived_orders", "type": "table", "extra": None},
+            {"value": "orders", "type": "table", "extra": extra_payload},
+            {"value": "unregistered_orders", "type": "table", "extra": None},
+        ],
+    }
