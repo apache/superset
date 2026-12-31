@@ -616,16 +616,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
         return len(metrics_ids) == len(dataset_query)
 
     @staticmethod
-    def validate_metrics_uniqueness(dataset_id: int, metrics_names: list[str]) -> bool:
-        dataset_query = (
-            db.session.query(SqlMetric.id).filter(
-                SqlMetric.table_id == dataset_id,
-                SqlMetric.metric_name.in_(metrics_names),
-            )
-        ).all()
-        return len(dataset_query) == 0
-
-    @staticmethod
     def validate_python_date_format(
         dt_format: str,
         database: Database | None = None,
@@ -1069,10 +1059,17 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             and properties["column_name"] != columns_by_id[properties["id"]].column_name
         ]
         renamed_column_names = {name.casefold() for _, name in name_updates}
+        new_column_names = {
+            properties["column_name"]
+            for properties in property_columns
+            if "id" not in properties and isinstance(properties.get("column_name"), str)
+        }
+        new_column_names_folded = {name.casefold() for name in new_column_names}
         columns_to_delete_for_renames = [
             column
             for column in columns_to_delete
             if column.column_name.casefold() in renamed_column_names
+            and column.column_name.casefold() not in new_column_names_folded
         ]
         deleted_column_ids = {column.id for column in columns_to_delete_for_renames}
         for column in columns_to_delete_for_renames:
@@ -1095,11 +1092,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             for properties in property_columns
             if isinstance(properties.get("column_name"), str)
         )
-        new_column_names = {
-            properties["column_name"]
-            for properties in property_columns
-            if "id" not in properties and isinstance(properties.get("column_name"), str)
-        }
         _flush_temporary_name_changes(
             name_updates,
             "column_name",
@@ -1206,10 +1198,17 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             and properties["metric_name"] != metrics_by_id[properties["id"]].metric_name
         ]
         renamed_metric_names = {name.casefold() for _, name in name_updates}
+        new_metric_names = {
+            properties["metric_name"]
+            for properties in property_metrics
+            if "id" not in properties and isinstance(properties.get("metric_name"), str)
+        }
+        new_metric_names_folded = {name.casefold() for name in new_metric_names}
         metrics_to_delete_for_renames = [
             metric
             for metric in metrics_to_delete
             if metric.metric_name.casefold() in renamed_metric_names
+            and metric.metric_name.casefold() not in new_metric_names_folded
         ]
         deleted_metric_ids = {metric.id for metric in metrics_to_delete_for_renames}
         for metric in metrics_to_delete_for_renames:
@@ -1231,11 +1230,6 @@ class DatasetDAO(BaseDAO[SqlaTable]):
             for properties in property_metrics
             if isinstance(properties.get("metric_name"), str)
         )
-        new_metric_names = {
-            properties["metric_name"]
-            for properties in property_metrics
-            if "id" not in properties and isinstance(properties.get("metric_name"), str)
-        }
         _flush_temporary_name_changes(
             name_updates,
             "metric_name",

@@ -257,7 +257,8 @@ def test_update_dataset_related_metadata_updates_changed_on(
     Test that the changed_on property is updated when a metric or column is updated.
     """
     item = MagicMock()
-    DatasetDAO.update(item, copy.deepcopy(attributes))
+    with patch("superset.daos.dataset.db"):
+        DatasetDAO.update(item, copy.deepcopy(attributes))
 
     if "columns" in attributes:
         update_columns_mock.assert_called_once_with(
