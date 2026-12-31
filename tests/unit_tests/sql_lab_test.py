@@ -334,6 +334,7 @@ def test_apply_rls(mocker: MockerFixture) -> None:
     database.get_default_schema_for_query.return_value = "public"
     database.get_default_catalog.return_value = "examples"
     database.db_engine_spec = PostgresEngineSpec
+    mocker.patch("superset.utils.rls._datasets_in_other_schemas", return_value=[])
     get_predicates_for_table = mocker.patch(
         "superset.utils.rls.get_predicates_for_table",
         side_effect=[["c1 = 1"], ["c2 = 2"]],

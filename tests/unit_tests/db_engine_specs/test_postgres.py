@@ -283,3 +283,39 @@ SELECT * \nFROM my_schema.my_table
  LIMIT :param_1
     """.strip()
     )
+
+
+def test_table_spellings() -> None:
+    from superset.db_engine_specs.postgres import _table_spellings
+
+    assert _table_spellings("sales") == ['"sales"']
+    assert _table_spellings("Sales") == ['"Sales"', '"sales"']
+    assert _table_spellings('odd"name') == ['"odd""name"']
+
+
+def test_get_unqualified_table_schemas(mocker: MockerFixture) -> None:
+    """
+    Each table is looked up with ``to_regclass`` under both spellings, and maps
+    to the schemas found. A table found nowhere is left out.
+    """
+    database = mocker.MagicMock()
+    connection = database.get_raw_connection.return_value.__enter__.return_value
+    cursor = connection.cursor.return_value
+    cursor.fetchall.return_value = [('"sales"', "public"), ('"Orders"', "other")]
+
+    result = spec.get_unqualified_table_schemas(
+        database, "examples", ["sales", "Orders", "missing"]
+    )
+
+    assert result == {"sales": ["public"], "Orders": ["other"]}
+    database.get_raw_connection.assert_called_once_with(catalog="examples")
+    sql, params = cursor.execute.call_args.args
+    assert "to_regclass" in sql
+    assert params == (['"sales"', '"Orders"', '"orders"', '"missing"'],)
+
+
+def test_get_unqualified_table_schemas_without_tables(mocker: MockerFixture) -> None:
+    database = mocker.MagicMock()
+
+    assert spec.get_unqualified_table_schemas(database, None, []) == {}
+    database.get_raw_connection.assert_not_called()

@@ -18,6 +18,8 @@
 from __future__ import annotations
 
 import hashlib
+import logging
+from collections.abc import Iterable
 from typing import Any, TYPE_CHECKING
 
 from sqlalchemy import and_, or_
@@ -30,6 +32,8 @@ from superset.utils.core import get_user_id
 if TYPE_CHECKING:
     from superset.models.core import Database
     from superset.sql.parse import BaseSQLStatement
+
+logger = logging.getLogger(__name__)
 
 
 def _get_cache_identity() -> str:
@@ -77,12 +81,14 @@ def apply_rls(
     # collect all RLS predicates for all tables in the query
     default_catalog = database.get_default_catalog()
     predicates: dict[Table, list[Any]] = {}
-    for table in parsed_statement.tables:
-        table = table.qualify(catalog=catalog, schema=schema)
+    for table, rls_tables in get_rls_tables(
+        database, catalog, schema, parsed_statement.tables
+    ).items():
         predicates[table] = [
             parsed_statement.parse_predicate(predicate)
+            for rls_table in rls_tables
             for predicate in get_predicates_for_table(
-                table,
+                rls_table,
                 database,
                 default_catalog,
                 exclude_dataset_id=exclude_dataset_id,
@@ -93,6 +99,93 @@ def apply_rls(
     has_predicates = any(predicates.values())
     parsed_statement.apply_rls(catalog, schema, predicates, method)
     return has_predicates
+
+
+def _datasets_in_other_schemas(database: Database, table: Table) -> list[str]:
+    """
+    The schemas, other than the table's own, with a dataset of the table's name.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+
+    rows = (
+        db.session.query(SqlaTable.schema)
+        .filter(
+            SqlaTable.database_id == database.id,
+            SqlaTable.table_name == table.table,
+            SqlaTable.schema.isnot(None),
+            SqlaTable.schema != table.schema,
+        )
+        .distinct()
+        .all()
+    )
+    return sorted({row[0] for row in rows if row[0]})
+
+
+def get_rls_tables(
+    database: Database,
+    catalog: str | None,
+    schema: str,
+    tables: Iterable[Table],
+) -> dict[Table, list[Table]]:
+    """
+    Map each table of a statement to the tables whose RLS rules it gets.
+
+    The keys are the statement's tables qualified with the query's catalog and
+    schema, which is how ``apply_rls`` keys their predicates. A table gets the
+    rules of the dataset registered under that same name, with one exception. A
+    connection that reads unqualified tables through a search path with several
+    schemas (the Postgres ``search_path``) reads the first table of the name it
+    finds, which need not be in the default schema: with ``other, public``, a
+    ``sales`` that only exists in ``public`` is read from there while the default
+    schema is ``other``. Such a table gets the rules of the dataset in the schema
+    the connection reads it from.
+
+    Asking the connection is a round trip to the database, so it is only done
+    for an unqualified table that has a dataset of its name in another schema,
+    and only when the query runs with the connection's own search path (a
+    per-query schema narrows the path to that schema). When the lookup fails,
+    the table gets the rules of every dataset of its name, whichever its
+    schema.
+    """
+    rls_tables: dict[Table, list[Table]] = {}
+    other_schemas: dict[Table, list[str]] = {}
+    for table in tables:
+        qualified = table.qualify(catalog=catalog, schema=schema)
+        rls_tables[qualified] = [qualified]
+        if (
+            not table.schema
+            and not table.catalog
+            and database.db_engine_spec.supports_dynamic_schema
+            and (schemas := _datasets_in_other_schemas(database, qualified))
+        ):
+            other_schemas[qualified] = schemas
+
+    if not other_schemas or schema != database.get_default_schema(catalog):
+        return rls_tables
+
+    try:
+        found = database.db_engine_spec.get_unqualified_table_schemas(
+            database,
+            catalog,
+            sorted({table.table for table in other_schemas}),
+        )
+    except Exception:  # pylint: disable=broad-except
+        logger.warning(
+            "Unable to look up the schemas of unqualified tables", exc_info=True
+        )
+        for table, schemas in other_schemas.items():
+            rls_tables[table] = [table] + [
+                Table(table.table, other, table.catalog) for other in schemas
+            ]
+        return rls_tables
+
+    for table in other_schemas:
+        if found_schemas := found.get(table.table):
+            rls_tables[table] = [
+                Table(table.table, found_schema, table.catalog)
+                for found_schema in found_schemas
+            ]
+    return rls_tables
 
 
 def get_predicates_for_table(
@@ -209,9 +302,18 @@ def collect_rls_predicates_for_sql(
     try:
         parsed_script = SQLScript(sql, engine=database.db_engine_spec.engine)
         tables = {
-            table.qualify(catalog=catalog, schema=schema)
-            for statement in parsed_script.statements
-            for table in statement.tables
+            rls_table
+            for rls_tables in get_rls_tables(
+                database,
+                catalog,
+                schema,
+                [
+                    table
+                    for statement in parsed_script.statements
+                    for table in statement.tables
+                ],
+            ).values()
+            for rls_table in rls_tables
         }
         default_catalog = database.get_default_catalog()
         return sorted(

@@ -916,6 +916,22 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             return inspector.default_schema_name
 
     @classmethod
+    def get_unqualified_table_schemas(  # pylint: disable=unused-argument
+        cls,
+        database: Database,
+        catalog: str | None,
+        tables: list[str],
+    ) -> dict[str, list[str]]:
+        """
+        Return the schemas the connection reads the given unqualified tables from.
+
+        Only an engine whose connection searches several schemas for an
+        unqualified table (the Postgres ``search_path``) needs to implement this.
+        A table that is left out is read from the default schema.
+        """
+        return {}
+
+    @classmethod
     def get_schema_from_engine_params(  # pylint: disable=unused-argument
         cls,
         sqlalchemy_uri: URL,

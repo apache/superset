@@ -37,7 +37,12 @@ from flask import Flask
 from sqlalchemy.sql.elements import TextClause
 
 from superset.connectors.sqla.models import BaseDatasource
-from superset.utils.rls import collect_rls_predicates_for_sql
+from superset.sql.parse import SQLStatement, Table
+from superset.utils.rls import (
+    apply_rls,
+    collect_rls_predicates_for_sql,
+    get_rls_tables,
+)
 
 
 @pytest.fixture
@@ -223,3 +228,195 @@ def test_real_rls_enforcement_does_not_go_through_the_cache_key_helper(
 
     assert len(filters) == 1
     assert "tenant_id" in str(filters[0])
+
+
+# ---------------------------------------------------------------------------
+# Unqualified tables read through a search path with several schemas
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def search_path_database() -> MagicMock:
+    """A connection whose default schema is ``other`` (``other, public``)."""
+    database = MagicMock()
+    database.id = 1
+    database.db_engine_spec.engine = "postgresql"
+    database.db_engine_spec.supports_dynamic_schema = True
+    database.db_engine_spec.get_unqualified_table_schemas.return_value = {
+        "sales": ["public"]
+    }
+    database.get_default_catalog.return_value = None
+    database.get_default_schema.return_value = "other"
+    return database
+
+
+def test_get_rls_tables_without_a_dataset_in_another_schema(
+    search_path_database: MagicMock,
+) -> None:
+    """The connection is not asked when no other schema has such a dataset."""
+    with patch(
+        "superset.utils.rls._datasets_in_other_schemas", return_value=[]
+    ) as other_schemas:
+        result = get_rls_tables(search_path_database, None, "other", [Table("sales")])
+
+    assert result == {Table("sales", "other"): [Table("sales", "other")]}
+    other_schemas.assert_called_once_with(search_path_database, Table("sales", "other"))
+    spec = search_path_database.db_engine_spec
+    spec.get_unqualified_table_schemas.assert_not_called()
+    search_path_database.get_default_schema.assert_not_called()
+
+
+def test_get_rls_tables_uses_the_schema_the_connection_reads_from(
+    search_path_database: MagicMock,
+) -> None:
+    """An unqualified table found in another schema gets that schema's rules."""
+    with patch(
+        "superset.utils.rls._datasets_in_other_schemas", return_value=["public"]
+    ):
+        result = get_rls_tables(
+            search_path_database,
+            None,
+            "other",
+            [Table("sales"), Table("orders", "other")],
+        )
+
+    assert result == {
+        Table("sales", "other"): [Table("sales", "public")],
+        Table("orders", "other"): [Table("orders", "other")],
+    }
+    spec = search_path_database.db_engine_spec
+    spec.get_unqualified_table_schemas.assert_called_once_with(
+        search_path_database, None, ["sales"]
+    )
+
+
+def test_get_rls_tables_keeps_the_default_schema_when_it_holds_the_table(
+    search_path_database: MagicMock,
+) -> None:
+    spec = search_path_database.db_engine_spec
+    spec.get_unqualified_table_schemas.return_value = {"sales": ["other"]}
+
+    with patch(
+        "superset.utils.rls._datasets_in_other_schemas", return_value=["public"]
+    ):
+        result = get_rls_tables(search_path_database, None, "other", [Table("sales")])
+
+    assert result == {Table("sales", "other"): [Table("sales", "other")]}
+
+
+def test_get_rls_tables_table_found_in_no_schema(
+    search_path_database: MagicMock,
+) -> None:
+    spec = search_path_database.db_engine_spec
+    spec.get_unqualified_table_schemas.return_value = {}
+
+    with patch(
+        "superset.utils.rls._datasets_in_other_schemas", return_value=["public"]
+    ):
+        result = get_rls_tables(search_path_database, None, "other", [Table("sales")])
+
+    assert result == {Table("sales", "other"): [Table("sales", "other")]}
+
+
+def test_get_rls_tables_with_a_per_query_schema(
+    search_path_database: MagicMock,
+) -> None:
+    """A per-query schema narrows the search path, so the connection isn't asked."""
+    with patch(
+        "superset.utils.rls._datasets_in_other_schemas", return_value=["public"]
+    ):
+        result = get_rls_tables(search_path_database, None, "third", [Table("sales")])
+
+    assert result == {Table("sales", "third"): [Table("sales", "third")]}
+    spec = search_path_database.db_engine_spec
+    spec.get_unqualified_table_schemas.assert_not_called()
+
+
+def test_get_rls_tables_qualified_table_is_not_looked_up(
+    search_path_database: MagicMock,
+) -> None:
+    with patch("superset.utils.rls._datasets_in_other_schemas") as other_schemas:
+        result = get_rls_tables(
+            search_path_database, None, "other", [Table("sales", "public")]
+        )
+
+    assert result == {Table("sales", "public"): [Table("sales", "public")]}
+    other_schemas.assert_not_called()
+
+
+def test_get_rls_tables_engine_without_a_search_path(
+    search_path_database: MagicMock,
+) -> None:
+    search_path_database.db_engine_spec.supports_dynamic_schema = False
+
+    with patch("superset.utils.rls._datasets_in_other_schemas") as other_schemas:
+        result = get_rls_tables(search_path_database, None, "other", [Table("sales")])
+
+    assert result == {Table("sales", "other"): [Table("sales", "other")]}
+    other_schemas.assert_not_called()
+
+
+def test_get_rls_tables_failed_lookup_matches_every_schema(
+    search_path_database: MagicMock,
+) -> None:
+    """When the connection can't be asked, a rule in any schema applies."""
+    spec = search_path_database.db_engine_spec
+    spec.get_unqualified_table_schemas.side_effect = RuntimeError("no connection")
+
+    with patch(
+        "superset.utils.rls._datasets_in_other_schemas",
+        return_value=["public", "third"],
+    ):
+        result = get_rls_tables(search_path_database, None, "other", [Table("sales")])
+
+    assert result == {
+        Table("sales", "other"): [
+            Table("sales", "other"),
+            Table("sales", "public"),
+            Table("sales", "third"),
+        ]
+    }
+
+
+def test_apply_rls_filters_a_table_read_from_another_schema(
+    search_path_database: MagicMock,
+) -> None:
+    """
+    ``SELECT * FROM sales`` on a connection that reads ``sales`` from ``public``
+    gets the rule of the ``public.sales`` dataset, with ``other`` as the default
+    schema.
+    """
+    from superset.sql.parse import RLSMethod
+
+    spec = search_path_database.db_engine_spec
+    spec.get_rls_method.return_value = RLSMethod.AS_SUBQUERY
+    statement = SQLStatement("SELECT * FROM sales", "postgresql")
+
+    def predicates(table: Table, *args: object, **kwargs: object) -> list[str]:
+        return ["region = 1"] if table == Table("sales", "public") else []
+
+    with (
+        patch("superset.utils.rls._datasets_in_other_schemas", return_value=["public"]),
+        patch("superset.utils.rls.get_predicates_for_table", side_effect=predicates),
+    ):
+        applied = apply_rls(search_path_database, None, "other", statement)
+
+    assert applied is True
+    assert "region = 1" in statement.format()
+
+
+def test_collect_rls_predicates_for_sql_uses_the_schema_the_connection_reads_from(
+    search_path_database: MagicMock,
+) -> None:
+    def predicates(table: Table, *args: object, **kwargs: object) -> list[str]:
+        return ["region = 1"] if table == Table("sales", "public") else []
+
+    with (
+        patch("superset.utils.rls._datasets_in_other_schemas", return_value=["public"]),
+        patch("superset.utils.rls.get_predicates_for_table", side_effect=predicates),
+    ):
+        result = collect_rls_predicates_for_sql(
+            "SELECT * FROM sales", search_path_database, None, "other"
+        )
+
+    assert result == ["region = 1"]

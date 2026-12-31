@@ -49,6 +49,31 @@ if TYPE_CHECKING:
 logger = logging.getLogger()
 
 
+# Lower-cases ASCII letters only, the way Postgres folds an unquoted identifier.
+_ASCII_UPPER_TO_LOWER = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
+)
+
+
+def _quote_identifier(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _table_spellings(name: str) -> list[str]:
+    """
+    The spellings of a table name to look up, each as ``to_regclass`` reads it.
+
+    A parsed reference no longer says whether its name was quoted, which decides
+    whether Postgres folds it to lower case, so both spellings are looked up.
+    """
+    return utils.remove_duplicates(
+        [
+            _quote_identifier(name),
+            _quote_identifier(name.translate(_ASCII_UPPER_TO_LOWER)),
+        ]
+    )
+
+
 # Regular expressions to catch custom errors
 CONNECTION_INVALID_USERNAME_REGEX = re.compile(
     'role "(?P<username>.*?)" does not exist'
@@ -525,6 +550,46 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             return schemas[0]
 
         return None
+
+    @classmethod
+    def get_unqualified_table_schemas(
+        cls,
+        database: Database,
+        catalog: str | None,
+        tables: list[str],
+    ) -> dict[str, list[str]]:
+        """
+        Return the schemas the connection reads the given unqualified tables from.
+
+        The default schema Postgres reports is the first schema of the
+        ``search_path`` that exists (``current_schema()``), which need not hold
+        the table: with ``other, public``, a ``sales`` that only exists in
+        ``public`` is read from there. ``to_regclass`` resolves a table name
+        the way a query does. Both spellings of a name are looked up (see
+        ``_table_spellings``), and every schema holding either is returned. A
+        table found in no schema is left out.
+        """
+        spellings = {table: _table_spellings(table) for table in tables}
+        if not spellings:
+            return {}
+
+        with database.get_raw_connection(catalog=catalog) as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                "SELECT spelling, n.nspname::text "
+                "FROM unnest(%s::text[]) AS s(spelling) "
+                "JOIN pg_catalog.pg_class AS c "
+                "ON c.oid = pg_catalog.to_regclass(spelling) "
+                "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace",
+                ([name for names in spellings.values() for name in names],),
+            )
+            found: dict[str, str] = dict(cursor.fetchall())
+
+        resolved = {
+            table: sorted({found[name] for name in names if name in found})
+            for table, names in spellings.items()
+        }
+        return {table: schemas for table, schemas in resolved.items() if schemas}
 
     @classmethod
     def get_default_schema_for_query(

@@ -845,3 +845,78 @@ class GuestTokenRowLevelSecurityTests(SupersetTestCase):
         sql = dataset.get_query_str(self.query_obj)
 
         assert re.search(RLS_ALICE_REGEX, sql)
+
+
+class TestRowLevelSecuritySearchPath(SupersetTestCase):
+    """
+    RLS for a table a Postgres connection reads through a search path with
+    several schemas.
+    """
+
+    def test_rls_filter_applies_to_table_read_through_search_path(self):
+        """
+        With ``search_path = rls_sp_first, rls_sp_second`` the default schema is
+        ``rls_sp_first``, and an unqualified ``rls_sp_sales`` is read from
+        ``rls_sp_second``. A virtual dataset saved without a schema gets the
+        rule of the ``rls_sp_second.rls_sp_sales`` dataset.
+        """
+        from sqlalchemy.engine.url import make_url
+
+        from superset.models.core import Database
+        from superset.utils.database import get_example_database
+
+        examples = get_example_database()
+        if examples.backend != "postgresql":
+            pytest.skip("Only Postgres reads tables through a search path")
+
+        with examples.get_sqla_engine() as engine:
+            engine.execute("CREATE SCHEMA IF NOT EXISTS rls_sp_first")
+            engine.execute("CREATE SCHEMA IF NOT EXISTS rls_sp_second")
+            engine.execute(
+                "CREATE TABLE IF NOT EXISTS rls_sp_second.rls_sp_sales "
+                "AS SELECT 1 AS region"
+            )
+
+        url = make_url(examples.sqlalchemy_uri_decrypted).set(
+            query={"options": "-csearch_path=rls_sp_first,rls_sp_second"}
+        )
+        database = Database(database_name="rls_search_path_db")
+        database.set_sqlalchemy_uri(url.render_as_string(hide_password=False))
+        physical = SqlaTable(
+            table_name="rls_sp_sales", schema="rls_sp_second", database=database
+        )
+        virtual = SqlaTable(
+            table_name="rls_sp_virtual",
+            schema=None,
+            sql="SELECT * FROM rls_sp_sales",
+            database=database,
+        )
+        rule = RowLevelSecurityFilter(
+            name="rls_sp_rule",
+            filter_type="Regular",
+            tables=[physical],
+            roles=[security_manager.find_role("Gamma")],
+            clause="region = 1",
+        )
+        db.session.add_all([database, physical, virtual, rule])
+        db.session.commit()
+
+        try:
+            assert database.get_default_schema(None) == "rls_sp_first"
+
+            g.user = self.get_user(username="gamma")
+            sql = virtual.get_query_str(TestRowLevelSecurity.query_obj)
+            assert "region = 1" in sql, f"rule not found in query: {sql}"
+
+            g.user = self.get_user(username="admin")
+            sql = virtual.get_query_str(TestRowLevelSecurity.query_obj)
+            assert "region = 1" not in sql
+        finally:
+            db.session.delete(rule)
+            db.session.delete(virtual)
+            db.session.delete(physical)
+            db.session.delete(database)
+            db.session.commit()
+            with examples.get_sqla_engine() as engine:
+                engine.execute("DROP SCHEMA IF EXISTS rls_sp_second CASCADE")
+                engine.execute("DROP SCHEMA IF EXISTS rls_sp_first CASCADE")
