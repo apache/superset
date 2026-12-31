@@ -208,6 +208,29 @@ test.each(['Add', 'Save'])(
   },
 );
 
+test('logs no hook order warning when a row is hovered', async () => {
+  const consoleError = jest.spyOn(console, 'error').mockImplementation();
+  try {
+    renderAnnotationLayersList();
+    const row = await screen.findByRole('row', { name: /layer 1/ });
+    // Hovering re-renders the row's cells without calling the columns' Cell
+    // again, which changes the order of hooks if a Cell uses one.
+    fireEvent.mouseEnter(within(row).getAllByRole('cell')[0]);
+
+    expect(within(row).getByRole('link', { name: 'layer 1' })).toHaveAttribute(
+      'href',
+      '/annotationlayer/1/annotation',
+    );
+    expect(
+      consoleError.mock.calls.filter(([message]) =>
+        String(message).includes('order of Hooks'),
+      ),
+    ).toEqual([]);
+  } finally {
+    consoleError.mockRestore();
+  }
+});
+
 test('fetches layers', async () => {
   renderAnnotationLayersList();
   await waitFor(() => {

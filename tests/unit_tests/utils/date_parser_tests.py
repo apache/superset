@@ -1392,6 +1392,9 @@ def test_reject_malformed_time_range(time_range: str) -> None:
         (" : 2025-04-01", (None, datetime(2025, 4, 1))),
         (" : ", (None, None)),
         ("No filter", (None, None)),
+        ("2025-03-15 : No filter", (datetime(2025, 3, 15), None)),
+        ("No filter : 2025-04-01", (None, datetime(2025, 4, 1))),
+        ("No filter : No filter", (None, None)),
     ],
 )
 def test_explicit_time_ranges_remain_valid(

@@ -382,7 +382,8 @@ existing box plot statistics. Add these options to a chart-data query's
 \`density_points\` enables density estimation and must be an integer from 20 to 500.
 Omitting it or setting it to \`null\` preserves the existing box plot output.
 \`density_bandwidth\` is a finite multiplier from 0.1 to 5 on the automatically
-chosen bandwidth; it defaults to 1.0. Box Plot's Violin style sends 100 points and
+chosen bandwidth; it defaults to 1.0. Box Plot's Violin and
+Ridgeline styles send 100 points and
 the selected **Curve smoothness** value. Box style omits both density options.
 
 Each group and metric gains one \`\${metric}__density\` column containing

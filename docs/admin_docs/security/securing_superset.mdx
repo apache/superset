@@ -204,6 +204,7 @@ and pass `--engine` as well.
 ### **Additional Security Layers**
 
 - **Web Application Firewall (WAF):** Deploying Superset behind a WAF (e.g., Cloudflare, AWS WAF) is strongly recommended. A WAF with a standard ruleset (like the OWASP Core Rule Set) provides a critical layer of defense against common attacks like SQL Injection, XSS, and remote code execution.
+- **Application-Level Security Rules:** You can also add rules inside Superset with `FLASK_APP_MUTATOR`, for example per route or for clients that keep failing to log in. See [Adding request filtering](/admin-docs/configuration/configuring-superset#adding-request-filtering) for an example and what to leave out. This adds to a WAF and does not replace it.
 
 ### **Monitoring and Logging**
 

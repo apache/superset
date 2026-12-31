@@ -17,100 +17,24 @@
  * under the License.
  */
 import type { FC } from 'react';
-import { css, styled } from '@apache-superset/core/theme';
-import { Tabs as AntdTabs, TabsProps as AntdTabsProps } from 'antd';
+import { Tabs as AntdTabs } from 'antd';
+import { styled } from '@apache-superset/core/theme';
+import { Tabs as CoreTabs } from '@apache-superset/core/components';
+import type { TabsProps } from '@apache-superset/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
-import type { SerializedStyles } from '@emotion/react';
 
-export interface TabsProps extends AntdTabsProps {
-  allowOverflow?: boolean;
-  contentHeight?: string | number;
-  fullHeight?: boolean;
-  contentStyle?: SerializedStyles;
-  contentPadding?: SerializedStyles;
-}
-
-const StyledTabs = ({
-  animated = false,
-  allowOverflow = true,
-  contentHeight = '100%',
-  fullHeight = false,
-  tabBarStyle,
-  contentStyle,
-  contentPadding,
-  ...props
-}: TabsProps) => (
-  <AntdTabs
-    animated={animated}
-    {...props}
-    tabBarStyle={tabBarStyle}
-    css={theme => css`
-      overflow: ${allowOverflow ? 'visible' : 'hidden'};
-      ${fullHeight && 'height: 100%;'}
-
-      .ant-tabs-body-holder {
-        overflow: ${allowOverflow ? 'visible' : 'auto'};
-        ${fullHeight && 'height: 100%;'}
-        ${
-          contentHeight &&
-          `height: ${typeof contentHeight === 'number' ? `${contentHeight}px` : contentHeight};`
-        }
-        ${contentPadding}
-      }
-      .ant-tabs-body {
-        ${fullHeight && 'height: 100%;'}
-      }
-      .ant-tabs-content {
-        ${fullHeight && 'height: 100%;'}
-        ${contentStyle}
-      }
-      .ant-tabs-nav {
-        margin: 0;
-      }
-      .ant-tabs-nav-wrap {
-        ${
-          !(tabBarStyle && 'paddingLeft' in tabBarStyle)
-            ? `padding: 0 ${theme.sizeUnit * 4}px;`
-            : ''
-        }
-      }
-      .ant-tabs-tab {
-        flex: 1 1 auto;
-
-        .short-link-trigger.btn {
-          padding: 0 ${theme.sizeUnit}px;
-          & > .fa.fa-link {
-            top: 0;
-          }
-        }
-      }
-      .ant-tabs-tab-btn {
-        display: flex;
-        flex: 1 1 auto;
-        align-items: center;
-        justify-content: center;
-        font-size: ${theme.fontSizeSM}px;
-        text-align: center;
-        user-select: none;
-        .required {
-          margin-left: ${theme.sizeUnit / 2}px;
-          color: ${theme.colorError};
-        }
-        &:focus-visible {
-          box-shadow: none;
-        }
-      }
-    `}
-  />
-);
+export type { TabsProps };
 
 const StyledTabPane = styled(AntdTabs.TabPane)``;
 
-const Tabs = Object.assign(StyledTabs, {
+// Core's Tabs takes `items` only. Some host tabs are still built from
+// `Tabs.TabPane` children, so these Tabs wrap core's and carry the static;
+// core's own component stays without it.
+const Tabs = Object.assign((props: TabsProps) => <CoreTabs {...props} />, {
   TabPane: StyledTabPane,
 });
 
-const StyledEditableTabs = styled(StyledTabs)`
+const StyledEditableTabs = styled(Tabs)`
   ${({ theme, contentStyle }) => `
     .ant-tabs-body-holder {
       background: ${theme.colorBgContainer};
