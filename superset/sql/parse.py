@@ -326,12 +326,21 @@ LATERAL_VIEW_ENGINES = {"hive", "spark", "databricks"}
 # disallowed-function entry for either spelling matches. Only unquoted,
 # unqualified references count; a quoted or table-qualified ``user`` is a column.
 NILADIC_FUNCTION_KEYWORDS: dict[Any, dict[str, set[str]]] = {
-    Dialects.ORACLE: {"USER": set()},
+    Dialects.ORACLE: {"USER": set(), "UID": set()},
     Dialects.POSTGRES: {
         "USER": {"CURRENT_USER"},
         "CURRENT_ROLE": {"CURRENT_USER"},
     },
     Dialects.TSQL: {"USER": {"USER_NAME"}},
+}
+
+# Niladic keywords that some sqlglot releases parse into a function node whose
+# ``sql_name()`` differs from the keyword (Oracle's ``USER`` became
+# ``exp.CurrentUser`` in sqlglot 30.38, ``UID`` became ``exp.CurrentUserId``).
+# Each node type maps to the keyword it was written as, so a disallowed-function
+# entry for the keyword still matches whichever way the keyword was parsed.
+NILADIC_FUNCTION_NODES: dict[Any, dict[type[exp.Expression], str]] = {
+    Dialects.ORACLE: {exp.CurrentUser: "USER", exp.CurrentUserId: "UID"},
 }
 
 
@@ -798,13 +807,7 @@ class RLSAsPredicateTransformer(RLSTransformer):
             select.set("where", exp.Where(this=predicate))
 
         elif isinstance(target.parent, exp.Join):
-            join = target.parent
-            if on := join.args.get("on"):
-                predicate = exp.And(
-                    this=predicate,
-                    expression=exp.Paren(this=on),
-                )
-            join.set("on", predicate)
+            self._add_predicate_to_join(target.parent, predicate)
 
         else:
             raise ValueError(
@@ -812,6 +815,23 @@ class RLSAsPredicateTransformer(RLSTransformer):
             )
 
         return node
+
+    @staticmethod
+    def _add_predicate_to_join(join: exp.Join, predicate: exp.Expression) -> None:
+        """
+        AND the RLS predicate into a join's ON condition.
+        """
+        if on := join.args.get("on"):
+            predicate = exp.And(
+                this=predicate,
+                expression=exp.Paren(this=on),
+            )
+        # A join with no condition parses as a CROSS JOIN, which cannot take
+        # an ON clause in most dialects. Filtering a cross join on the
+        # predicate is the same as an inner join on it.
+        if (join.args.get("kind") or "").upper() == "CROSS":
+            join.set("kind", None)
+        join.set("on", predicate)
 
 
 class RLSAsSubqueryTransformer(RLSTransformer):
@@ -2041,6 +2061,18 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # statistics, like ANALYZE. (Teradata `COMMENT` is handled in
             # is_mutating(), since one of its forms is a read.)
             "COLLECT",
+            # Keyword-only session and server commands. Older sqlglot parsed
+            # them as a bare column or alias, which is_mutating() treats as a
+            # command; newer releases fall back to an opaque exp.Command, so
+            # the head has to be listed. `LISTEN`/`NOTIFY`/`UNLISTEN` change
+            # notification state shared across sessions, `DISCARD` resets
+            # session state, and `DEALLOCATE` drops a prepared statement or
+            # cursor.
+            "LISTEN",
+            "NOTIFY",
+            "UNLISTEN",
+            "DISCARD",
+            "DEALLOCATE",
             # NOTE: `SHOW` is intentionally NOT included. It is a read (mutates
             # nothing), so classifying it as mutating would be wrong for every
             # is_mutating()/has_mutation() consumer (the commit decision, the
@@ -3949,6 +3981,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 ):
                     names.add(name)
                     names.update(keywords[name])
+
+        # Some of those keywords parse into function nodes instead, named after
+        # the node rather than the keyword (Oracle ``USER`` is ``CURRENT_USER``).
+        if nodes := NILADIC_FUNCTION_NODES.get(self._dialect):
+            for node in self._parsed.find_all(*nodes):
+                name = nodes[type(node)]
+                names.add(name)
+                names.update((keywords or {}).get(name, set()))
 
         # Statements such as ``KILL 123`` parse to statement nodes, and syntax
         # sqlglot does not model falls back to ``exp.Command``; neither is an
