@@ -406,12 +406,41 @@ def test_image_tag_compose_changes_trigger_python_tests() -> None:
     [
         "superset-frontend/src/features/canvas/gridCases.json",
         "superset-frontend/src/dashboard/util/tabUrlNamesCases.json",
+        "superset-frontend/packages/superset-ui-core/src/chart/types/VizType.ts",
+        "superset-frontend/plugins/preset-chart-deckgl/src/preset.ts",
+        "superset-frontend/src/visualizations/presets/MainPreset.ts",
+        "superset-frontend/src/setup/setupPlugins.ts",
+        "superset-frontend/src/setup/setupPluginsExtra.ts",
     ],
 )
 def test_shared_test_fixtures_trigger_python_tests(path: str) -> None:
     """Python tests read these frontend files, so editing one alone must
     still run them."""
     assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/admin_docs/configuration/mcp-server.mdx",
+        "docs/admin_docs/security/security.mdx",
+        "docs/developer_docs/extensions/mcp.md",
+        "docs/docs/using-superset/using-ai-with-superset.mdx",
+        "docs/scripts/generate-database-docs.mjs",
+        "docs/static/resources/openapi.json",
+    ],
+)
+def test_docs_read_by_python_tests_trigger_python_tests(path: str) -> None:
+    """Docs-only edits must run the Python tests that read those files."""
+    assert change_detector.detect_changes([path], change_detector.PATTERNS["python"])
+
+
+def test_unrelated_docs_do_not_trigger_python_tests() -> None:
+    """Keep unrelated prose edits out of the Python test group."""
+    assert not change_detector.detect_changes(
+        ["docs/admin_docs/configuration/cache.mdx"],
+        change_detector.PATTERNS["python"],
+    )
 
 
 def test_docker_workflow_changes_trigger_docker_build() -> None:
