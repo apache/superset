@@ -22,6 +22,7 @@ import type { FunnelSeriesOption } from 'echarts/charts';
 import transformProps, { parseParams } from '../../src/Funnel/transformProps';
 import {
   EchartsFunnelChartProps,
+  EchartsFunnelLabelType,
   PercentCalcType,
 } from '../../src/Funnel/types';
 
@@ -205,3 +206,34 @@ test('legend sorting sorts alphabetically descending when legendSort is "desc"',
   const legendData = (result.echartOptions.legend as any).data;
   expect(legendData).toEqual(['Sylvester', 'Mark', 'Arnold']);
 });
+
+test.each(['<NULL>', '<b>alpha</b>'])(
+  'renders tooltip title %s as text',
+  name => {
+    const props = new ChartProps({
+      formData: {
+        ...formData,
+        groupby: ['foo'],
+        tooltipLabelType: EchartsFunnelLabelType.KeyValue,
+      },
+      width: 800,
+      height: 600,
+      queriesData: [{ data: [{ foo: null, sum__num: 10 }] }],
+      theme: supersetTheme,
+    });
+    const { formatter } = transformProps(props as EchartsFunnelChartProps)
+      .echartOptions.tooltip as unknown as {
+      formatter: (params: unknown) => string;
+    };
+    const tooltip = document.createElement('div');
+    tooltip.innerHTML = formatter({
+      name,
+      value: 10,
+      percent: 100,
+      data: { firstStepPercent: 1, prevStepPercent: 1 },
+    });
+
+    expect(tooltip.querySelector('span')?.textContent).toBe(name);
+    expect(tooltip.querySelector('b')).toBeNull();
+  },
+);

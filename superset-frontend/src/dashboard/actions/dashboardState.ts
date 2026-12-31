@@ -1083,7 +1083,9 @@ export function addSliceToDashboard(
     if (!selectedSlice) {
       return dispatch(
         addWarningToast(
-          'Sorry, there is no chart definition associated with the chart trying to be added.',
+          t(
+            'Sorry, there is no chart definition associated with the chart trying to be added.',
+          ),
         ),
       );
     }
