@@ -142,7 +142,7 @@ export function fetchSlices(
     }
 
     return SupersetClient.get({
-      endpoint: `/api/v1/chart/?q=${rison.encode({
+      endpoint: `/api/v1/chart/?q=${rison.encode_uri({
         columns: [
           'changed_on_delta_humanized',
           'changed_on_utc',

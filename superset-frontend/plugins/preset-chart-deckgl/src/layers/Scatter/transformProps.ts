@@ -34,6 +34,8 @@ import {
 } from '../utils/metricUtils';
 import { NULL_CATEGORY_KEY } from '../../utils';
 
+const LAYER_PROPS = ['radius', 'metric'];
+
 interface ScatterPoint {
   position: [number, number];
   radius?: number;
@@ -149,17 +151,24 @@ function processScatterData(
       }
     } else if (radiusMetricLabel) {
       // Use metric value for radius
-      const radiusValue = parseMetricValue(getSourceValue(radiusMetricLabel));
+      const metricValue = getSourceValue(radiusMetricLabel);
+      const radiusValue = parseMetricValue(metricValue);
       if (radiusValue !== undefined) {
         scatterPoint.radius = radiusValue;
         scatterPoint.metric = radiusValue;
       }
+      // Tooltips look the metric up by its label, which excludeKeys leaves out
+      scatterPoint.extraProps = {
+        ...scatterPoint.extraProps,
+        [radiusMetricLabel]: metricValue,
+      };
     }
 
     scatterPoint = addPropertiesToFeature(
       scatterPoint,
       feature as DataRecord,
       excludeKeys,
+      LAYER_PROPS,
     );
 
     // Assigned after the property copy so a column named `cat_color` cannot
