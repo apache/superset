@@ -138,7 +138,7 @@ export function deleteTags(
 ) {
   const tag_names = tags.map(tag => tag.name) as string[];
   SupersetClient.delete({
-    endpoint: `/api/v1/tag/?q=${rison.encode(tag_names)}`,
+    endpoint: `/api/v1/tag/?q=${rison.encode_uri(tag_names)}`,
   })
     .then(({ json }) =>
       json.message

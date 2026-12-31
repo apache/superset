@@ -130,6 +130,8 @@ export type EchartsTimeseriesFormData = QueryFormData & {
    */
   labelPosition?: LabelPositionEnum | 'auto';
   onlyTotal: boolean;
+  /** Draw a dashed line at the mean height of the visible bars. */
+  showAverageLine?: boolean;
   showExtraControls: boolean;
   percentageThreshold: number;
   colorByPrimaryAxis?: boolean;

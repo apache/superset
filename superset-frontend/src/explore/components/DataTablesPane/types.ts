@@ -44,6 +44,7 @@ export interface ResultsPaneProps {
   isRequest: boolean;
   queryFormData: LatestQueryFormData;
   queryForce: boolean;
+  chartStatus?: ChartStatus | null;
   ownState?: JsonObject;
   errorMessage?: React.ReactNode;
   setForceQuery?: SetForceQueryAction;
@@ -104,6 +105,8 @@ export interface QueryResultInterface {
   collabels: string[];
   coltypes: GenericDataType[];
   rowcount: number;
+  // The rows before the post-processing, such as resampling
+  sql_rowcount?: number | null;
   data: Record<string, any>[][];
 }
 

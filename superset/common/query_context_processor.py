@@ -73,8 +73,10 @@ from superset.exceptions import (
     QueryObjectValidationMessage,
     SemanticResultCompletenessError,
     SupersetException,
+    SupersetGenericDBErrorException,
     SupersetSecurityException,
     SupersetTemplateException,
+    TimeOffsetQueryFailedException,
 )
 from superset.explorables.base import Explorable
 from superset.extensions import cache_manager, feature_flag_manager, security_manager
@@ -1326,7 +1328,13 @@ class QueryContextProcessor:
         if self._stop_requested():
             return self._stopped_query_result()
         with fetch_memory_cap_disabled() if self._is_download() else nullcontext():
-            result = self._qc_datasource.get_query_result(query_object)
+            try:
+                result = self._qc_datasource.get_query_result(query_object)
+            except TimeOffsetQueryFailedException:
+                self._honor_recorded_stop()
+                if self._stop_requested():
+                    return self._stopped_query_result()
+                raise
         # A Stop that kills a statement the datasource ran internally (e.g. a
         # time-offset subquery) leaves a partial frame behind with a SUCCESS
         # status; recheck so that result is never served or cached. Dashboard
@@ -1386,6 +1394,34 @@ class QueryContextProcessor:
             self._qc_datasource, "db_engine_spec", None
         )
         return bool(engine_spec and engine_spec.supports_grouping_sets)
+
+    def _limit_level_by_rows(self, sub_query: QueryObject) -> None:
+        """
+        Limit a rollup level to the chart's top ``row_limit`` leaf groups, as the
+        native GROUPING SETS query does, by expressing the row limit as a series
+        limit over every dimension. An explicit series limit takes precedence, and
+        semantic views (no engine spec) bound their levels separately.
+        """
+        engine_spec: type[BaseEngineSpec] | None = getattr(
+            self._qc_datasource, "db_engine_spec", None
+        )
+        if (
+            sub_query.row_limit
+            and not sub_query.series_limit
+            and sub_query.columns
+            # The time pseudo-column is not a real column the join can rank by.
+            and DTTM_ALIAS not in sub_query.columns
+            and engine_spec
+            and engine_spec.allows_joins
+            and engine_spec.allows_subqueries
+            # A plain-equality join would drop groups with a NULL dimension.
+            and engine_spec.supports_series_limit_null_join
+        ):
+            sub_query.series_columns = sub_query.columns
+            sub_query.series_limit = sub_query.row_limit
+            # The native path ranks by the main metric and has no "Others" group.
+            sub_query.series_limit_metric = None
+            sub_query.group_others_when_limit_reached = False
 
     @staticmethod
     def _limit_level_by_series(sub_query: QueryObject) -> None:
@@ -1451,14 +1487,15 @@ class QueryContextProcessor:
             level_labels: set[str] = set(level)
             sub_query = copy.copy(query_object)
             sub_query.grouping_sets = []
+            self._limit_level_by_rows(sub_query)
             self._limit_level_by_series(sub_query)
             sub_query.columns = [
                 label_to_column[label] for label in all_labels if label in level_labels
             ]
-            # The SQL native path does not apply row_limit to GROUPING SETS
-            # (see `use_grouping_sets` in models/helpers.py). Semantic pivots
-            # bound every level and refuse a result that reaches the limit;
-            # other datasources retain the unbounded fallback. The native path
+            # Semantic pivots bound every level and refuse a result that reaches
+            # the limit. Other datasources limit the leaf groups instead (see
+            # `_limit_level_by_rows`): a plain LIMIT per level would keep
+            # different groups at each one. The native path
             # applies `row_offset` exactly once,
             # to the combined multi-level result (see the unconditional
             # `qry.offset()` call in models/helpers.py). Applying the same
@@ -1601,6 +1638,19 @@ class QueryContextProcessor:
                 self._query_context.prepare_contribution_totals()
             )
 
+        # A query typed as datasource metadata (column or time grain options)
+        # is answered from the datasource and never runs its post-processing,
+        # so it needs no totals; don't run a totals query on its behalf.
+        queries_needing_totals = [
+            idx
+            for idx in queries_needing_totals or []
+            if (
+                self._query_context.queries[idx].result_type
+                or self._query_context.result_type
+            )
+            not in ChartDataResultType.datasource_metadata()
+        ]
+
         if not queries_needing_totals or totals_idx is None:
             return
 
@@ -1636,6 +1686,10 @@ class QueryContextProcessor:
             ):
                 result = self._query_context.get_query_result(totals_query)
             self._honor_recorded_stop()
+            if result.status == QueryStatus.FAILED and not self._stop_requested():
+                raise SupersetGenericDBErrorException(
+                    result.error_message or _("Totals query failed")
+                )
             df = result.df
 
         totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
