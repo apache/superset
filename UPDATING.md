@@ -397,6 +397,13 @@ assists people when migrating to a new version.
   authorized metadata. This metadata does not grant access or change query
   validation.
 - [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
+- [48353](https://github.com/apache/superset/pull/48353): Saved-query exports now include the database and saved-query IDs in their
+  file names (`queries/<database>_<id>/[<schema>/]<label>_<id>.yaml`), like the
+  other asset exporters. Previously two saved queries whose labels slugified
+  to the same name silently collided and only one was written to the bundle.
+  If managing assets as code, rename existing saved-query YAMLs and folders
+  to match (and avoid duplicated files).
+
 - [47880](https://github.com/apache/superset/pull/47880): Extensions can now
   create at most 1000 shared ephemeral (Tier 2) keys each through the storage
   REST API, which the frontend `ctx.storage.ephemeral.shared` accessor uses. The
