@@ -207,9 +207,10 @@ class UserDAO(BaseDAO[User]):
         # than from the loaded object. A change that makes this user an
         # administrator (a grant to the user or to one of its groups) has then
         # either been committed, and is read here, or waits for this delete to
-        # finish. Taking the lock on every delete also makes them take turns:
-        # concurrent deletes of users who reference each other would otherwise
-        # deadlock.
+        # finish. Taking the lock on every delete also makes them take turns.
+        # Two deletes of users who reference each other (each last changed the
+        # other's account, or a dashboard the other created) would otherwise
+        # lock those rows in opposite order and deadlock.
         cls._lock_admin_role()
         leaving = {u.id for u in together_with or ()} | {user.id}
         # Looking for another administrator comes first, for every user. It is
@@ -242,6 +243,11 @@ class UserDAO(BaseDAO[User]):
         key_share (FOR NO KEY UPDATE on PostgreSQL) still makes them take
         turns, without blocking a plain grant of the role meanwhile, which a
         FOR UPDATE would for the whole transaction.
+
+        MySQL takes a plain FOR UPDATE instead, so there a grant of the role
+        waits for the transaction that holds the lock. A grant that did not
+        take this lock first can deadlock with a user delete when the deleted
+        user created or last changed the grantee's account.
         """
         db.session.query(Role).filter_by(
             name=current_app.config["AUTH_ROLE_ADMIN"]

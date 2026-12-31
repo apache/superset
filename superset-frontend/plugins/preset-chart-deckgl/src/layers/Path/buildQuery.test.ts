@@ -82,7 +82,7 @@ test('Path buildQuery should include metric when line_width is metric type', () 
   expect(query.metrics).toContain('COUNT(*)');
 });
 
-test('Path buildQuery should add line_column to groupby when using width metric', () => {
+test('Path buildQuery should group by line_column when using width metric', () => {
   const formData: DeckPathFormData = {
     ...baseFormData,
     line_width: {
@@ -94,7 +94,7 @@ test('Path buildQuery should add line_column to groupby when using width metric'
   const queryContext = buildQuery(formData);
   const [query] = queryContext.queries;
 
-  expect(query.groupby).toContain('path_json');
+  expect(query.columns).toContain('path_json');
 });
 
 test('Path buildQuery should handle adhoc SQL metric for line_width', () => {
@@ -260,7 +260,7 @@ test('Path buildQuery should include breakpoint_metric when specified', () => {
   expect(query.metrics).toContain('AVG(speed)');
 });
 
-test('Path buildQuery should add line_column to groupby when using breakpoint metric', () => {
+test('Path buildQuery should group by line_column when using breakpoint metric', () => {
   const formData: DeckPathFormData = {
     ...baseFormData,
     breakpoint_metric: 'AVG(speed)',
@@ -269,7 +269,7 @@ test('Path buildQuery should add line_column to groupby when using breakpoint me
   const queryContext = buildQuery(formData);
   const [query] = queryContext.queries;
 
-  expect(query.groupby).toContain('path_json');
+  expect(query.columns).toContain('path_json');
 });
 
 test('Path buildQuery should not duplicate breakpoint metric if already in metrics', () => {
@@ -351,3 +351,23 @@ test('Path buildQuery should handle line_width and breakpoint_metrics together t
   expect(query.columns).toContain('name');
   expect(query.row_limit).toBe(500);
 });
+
+test.each<[string, Partial<DeckPathFormData>]>([
+  ['a fixed width', { line_width: { type: 'fix', value: 5 } }],
+  ['a width metric', { line_width: { type: 'metric', value: 'COUNT(*)' } }],
+  ['a breakpoint metric', { breakpoint_metric: 'COUNT(*)' }],
+])(
+  'Path buildQuery should request the line, dimension and tooltip columns with %s',
+  (_, controls) => {
+    const [query] = buildQuery({
+      ...baseFormData,
+      ...controls,
+      dimension: 'route_type',
+      tooltip_contents: ['name'],
+    }).queries;
+
+    expect(query.columns).toEqual(['path_json', 'route_type', 'name']);
+    // The server lets `groupby` replace `columns`
+    expect(query.groupby ?? []).toEqual([]);
+  },
+);

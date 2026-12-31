@@ -24,6 +24,11 @@
   "settings": {
     "react": {
       "version": "18.3.1"
+    },
+    "react-hooks": {
+      // useComponentDidUpdate runs its callback in an Effect, so a function
+      // made with useEffectEvent may be called from it.
+      "additionalEffectHooks": "(useComponentDidUpdate)"
     }
   },
   "rules": {
