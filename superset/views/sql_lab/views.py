@@ -24,7 +24,7 @@ from flask_babel import gettext as __
 from sqlalchemy import and_, or_
 
 from superset import db
-from superset.models.sql_lab import Query, TableSchema, TabState
+from superset.models.sql_lab import Query, SavedQuery, TableSchema, TabState
 from superset.superset_typing import FlaskResponse
 from superset.utils import json
 from superset.utils.core import get_user_id
@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 # request's endpoint for context; the client only ever gets this fixed message,
 # so raw driver/DB exception text never reaches the browser.
 UNEXPECTED_ERROR_MESSAGE = "An error occurred while processing the request."
+SAVED_QUERY_NOT_FOUND_MESSAGE = "The saved query for this tab no longer exists."
 
 
 class SavedQueryView(BaseSupersetView):
@@ -85,6 +86,20 @@ class TabStateView(BaseSupersetView):
     def post(self) -> FlaskResponse:
         try:
             query_editor = json.loads(request.form["queryEditor"])
+            saved_query_id = query_editor.get("remoteId")
+            # The saved query may have been deleted from another tab or
+            # session while this editor still references it. That is an
+            # expected client condition, not a server error.
+            if (
+                saved_query_id is not None
+                and db.session.query(SavedQuery.id).filter_by(id=saved_query_id).first()
+                is None
+            ):
+                logger.warning(
+                    "Saved query %s referenced by a new tab state no longer exists",
+                    saved_query_id,
+                )
+                return json_error_response(SAVED_QUERY_NOT_FOUND_MESSAGE, 404)
             tab_state = TabState(
                 user_id=get_user_id(),
                 # This is for backward compatibility
@@ -97,7 +112,7 @@ class TabStateView(BaseSupersetView):
                 sql=query_editor.get("sql", "SELECT ..."),
                 query_limit=query_editor.get("queryLimit"),
                 hide_left_bar=query_editor.get("hideLeftBar"),
-                saved_query_id=query_editor.get("remoteId"),
+                saved_query_id=saved_query_id,
                 template_params=query_editor.get("templateParams"),
             )
             (

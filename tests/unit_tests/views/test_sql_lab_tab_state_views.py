@@ -27,14 +27,15 @@ methods themselves is under test here.
 """
 
 import pytest
-from flask import current_app
+from flask import current_app, Response
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset import db
-from superset.models.sql_lab import Query, TableSchema, TabState
+from superset.models.sql_lab import Query, SavedQuery, TableSchema, TabState
 from superset.utils import json
 from superset.views.sql_lab.views import (
+    SAVED_QUERY_NOT_FOUND_MESSAGE,
     TableSchemaView,
     TabStateView,
     UNEXPECTED_ERROR_MESSAGE,
@@ -440,4 +441,65 @@ def test_unexpected_errors_are_logged_not_returned(
     assert response.json["error"] == UNEXPECTED_ERROR_MESSAGE
     assert "10.0.0.5" not in response.get_data(as_text=True)
     assert "secret_prod" not in response.get_data(as_text=True)
+    logger.exception.assert_called_once()
+
+
+def _post_tab_state(query_editor: dict[str, object]) -> Response:
+    view = TabStateView()
+    with current_app.test_request_context(
+        method="POST", data={"queryEditor": json.dumps(query_editor)}
+    ):
+        return TabStateView.post.__wrapped__(view)
+
+
+def test_post_with_stale_saved_query_returns_404_without_error_log(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """
+    A ``remoteId`` that points to a deleted saved query is an expected client
+    condition: it yields a 404, a warning, no ``logger.exception``, and no row.
+    """
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=2)
+    logger = mocker.patch("superset.views.sql_lab.views.logger")
+
+    response = _post_tab_state({"name": "t", "dbId": 1, "remoteId": 5})
+
+    assert response.status_code == 404
+    assert response.json["error"] == SAVED_QUERY_NOT_FOUND_MESSAGE
+    logger.warning.assert_called_once()
+    logger.exception.assert_not_called()
+    assert session.query(TabState).count() == 0
+
+
+def test_post_with_existing_saved_query_links_it(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """An existing saved query is still linked to the new tab state."""
+    saved_query = SavedQuery(label="q", sql="SELECT 1")
+    session.add(saved_query)
+    session.commit()
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=2)
+
+    response = _post_tab_state({"name": "t", "dbId": 1, "remoteId": saved_query.id})
+
+    assert response.status_code == 200
+    tab_state = session.query(TabState).one()
+    assert tab_state.saved_query_id == saved_query.id
+
+
+def test_post_commit_failure_is_still_logged_as_exception(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """Failures other than a stale saved query keep ``logger.exception``."""
+    saved_query = SavedQuery(label="q", sql="SELECT 1")
+    session.add(saved_query)
+    session.commit()
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=2)
+    mocker.patch.object(db.session, "commit", side_effect=RuntimeError("boom"))
+    logger = mocker.patch("superset.views.sql_lab.views.logger")
+
+    response = _post_tab_state({"name": "t", "dbId": 1, "remoteId": saved_query.id})
+
+    assert response.status_code == 400
+    assert response.json["error"] == UNEXPECTED_ERROR_MESSAGE
     logger.exception.assert_called_once()
