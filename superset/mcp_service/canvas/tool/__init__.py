@@ -21,6 +21,7 @@ from .convert_dashboard_to_canvas import convert_dashboard_to_canvas
 from .create_canvas import create_canvas
 from .create_canvas_draft import create_canvas_draft
 from .delete_canvas_draft import delete_canvas_draft
+from .duplicate_canvas import duplicate_canvas
 from .get_canvas import get_canvas
 from .get_canvas_data import get_canvas_data
 from .get_canvas_draft import get_canvas_draft
@@ -37,6 +38,7 @@ __all__ = [
     "create_canvas",
     "create_canvas_draft",
     "delete_canvas_draft",
+    "duplicate_canvas",
     "get_canvas",
     "get_canvas_data",
     "get_canvas_draft",
