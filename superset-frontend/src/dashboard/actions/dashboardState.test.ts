@@ -25,6 +25,7 @@ import {
   getLabelsColorMap,
   isFeatureEnabled,
 } from '@superset-ui/core';
+import { addTranslation } from '@apache-superset/core/translation';
 import { createStore, applyMiddleware } from 'redux';
 import thunk from 'redux-thunk';
 import dashboardStateReducer from 'src/dashboard/reducers/dashboardState';
@@ -193,6 +194,27 @@ test('adding a semantic Table chart refreshes its source without reloading the d
     }),
   );
   expect(mockNavigateTo).not.toHaveBeenCalled();
+});
+
+test('adding a chart without a definition shows a translated warning', async () => {
+  addTranslation(
+    'Sorry, there is no chart definition associated with the chart trying to be added.',
+    ['Aucune définition de graphique'],
+  );
+  const { getState, dispatch } = setup();
+
+  await addSliceToDashboard(-1)(dispatch, getState);
+
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: ADD_TOAST,
+      payload: expect.objectContaining({
+        toastType: ToastType.Warning,
+        text: 'Aucune définition de graphique',
+      }),
+    }),
+  );
 });
 
 test('refreshes the proven semantic snapshot after a saved schema change', async () => {

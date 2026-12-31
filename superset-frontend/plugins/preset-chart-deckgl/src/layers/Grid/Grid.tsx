@@ -40,14 +40,14 @@ import { HIGHLIGHT_COLOR_ARRAY, TRANSPARENT_COLOR_ARRAY } from '../../utils';
 
 function defaultTooltipGenerator(o: JsonObject, formData: QueryFormData) {
   const metricLabel = formData.size?.label || formData.size?.value || 'Height';
+  // deck.gl reports NaN for a cell without a value, while 0 is a real value
+  const value =
+    [o.object?.elevationValue, o.object?.value].find(Number.isFinite) ?? 'N/A';
 
   return (
     <div className="deckgl-tooltip">
       {CommonTooltipRows.centroid(o)}
-      <TooltipRow
-        label={`${metricLabel}: `}
-        value={`${o.object?.elevationValue || o.object?.value || 'N/A'}`}
-      />
+      <TooltipRow label={`${metricLabel}: `} value={`${value}`} />
     </div>
   );
 }

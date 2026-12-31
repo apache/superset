@@ -222,6 +222,32 @@ test('Path transformProps should use metric value for width when line_width type
   expect(features[0]?.width).toBe(50);
 });
 
+test('Path transformProps should keep its metrics under their labels for tooltips', () => {
+  const result = transformProps({
+    ...mockChartProps,
+    rawFormData: {
+      ...mockChartProps.rawFormData,
+      metric: 'sum__distance',
+      line_width: { type: 'metric', value: 'avg__weight' },
+    },
+    queriesData: [
+      {
+        data: [
+          { path_json: samplePath1, sum__distance: 500, avg__weight: 0 },
+          { path_json: samplePath2, sum__distance: 0, avg__weight: 200 },
+        ],
+      },
+    ],
+  } as ChartProps);
+  const features = result.payload.data.features as PathFeature[];
+
+  // the features come back in reverse order
+  expect(features.map(feature => feature.extraProps)).toEqual([
+    { sum__distance: 0, avg__weight: 200 },
+    { sum__distance: 500, avg__weight: 0 },
+  ]);
+});
+
 test('Path transformProps should include metric from breakpoint_metric', () => {
   const props = {
     ...mockChartProps,

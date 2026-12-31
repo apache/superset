@@ -1,0 +1,106 @@
+---
+title: Importing and Exporting Roles
+sidebar_position: 5
+---
+
+# Importing and Exporting Roles
+
+Superset can export roles and their permissions to JSON and import them on
+another instance. This is useful for promoting custom roles between
+environments without recreating every permission by hand.
+
+## From the UI
+
+Users with the Admin role can do this from **Security → List Roles**:
+
+- **Export all** downloads every role and its permissions as a JSON file.
+- Select one or more roles and choose **Export** in the bulk action bar to
+  download only those roles.
+- **Import** uploads a JSON file and adds the roles and permissions it
+  contains.
+
+## From the CLI
+
+The same file format is used by the Flask-AppBuilder commands:
+
+```bash
+superset fab export-roles --path roles.json
+superset fab import-roles --path roles.json
+```
+
+To move only some roles, trim the JSON array down to the roles you want before
+importing.
+
+The FAB commands do not apply the import rules described below.
+`superset fab import-roles` imports every role in the file, including
+Superset-managed roles, so a full export merges the source instance's
+permissions into this instance's `Admin`, `Gamma`, `Public`, and other managed
+roles. Use it with a file trimmed to custom roles, or use the UI's **Import** to
+have managed roles skipped.
+
+## Import behavior
+
+Importing is additive. Existing custom roles keep their permissions, and the
+permissions listed in the file are added to them. Roles, permissions, and view
+menus that do not exist on the target instance are created. User and group
+memberships are not part of the file and are not imported.
+
+Superset-managed roles (`Admin`, `Alpha`, `Gamma`, `Public`, `sql_lab`, and any
+role defined in `FAB_ROLES`) are skipped. Those roles are rebuilt by
+`superset init`; importing a file from another instance must not change the
+access granted to them on this instance. The name match ignores case, since
+MySQL compares role names case-insensitively and a role named `admin` in the
+file would otherwise resolve to the built-in `Admin` role. To extend a managed
+role, edit it directly on the Roles page.
+
+Role names are compared with the metadata database's collation. On a database
+with an accent-insensitive collation, such as MySQL's default, a name in the
+file that differs from a stored role only by accents is treated as a duplicate:
+the import fails with a conflict error and changes nothing. Rename the role in
+the file to match the stored role before importing.
+
+Database and dataset grants carry the source instance's IDs in their view menu
+name, for example `[examples].[birth_names](id:3)`. On another instance that
+name usually matches nothing, so the import creates the permission and counts it
+as added, but it does not grant access to the matching database or dataset.
+Grant those on the target instance after importing. The permission stays
+attached to the role, so an object that later appears with the same name and ID
+becomes accessible without anyone granting it again. Schema and catalog grants
+carry no IDs, so those do take effect on a target instance that has a database
+or schema with the same name.
+
+The import response and the `RolesImported` audit event name the roles that were
+actually created and updated, not just how many, so an import can be reviewed
+after the fact. Role, permission, and view menu names containing control or
+format characters, such as a zero-width space, are rejected.
+
+The import file is a JSON array in this format:
+
+```json
+[
+  {
+    "name": "Sales analyst",
+    "permissions": [
+      {
+        "permission": { "name": "can_read" },
+        "view_menu": { "name": "Dashboard" }
+      }
+    ]
+  }
+]
+```
+
+Import and export are restricted to users with the `can_import_roles` and
+`can_export_roles` permissions. Both are granted to the Admin role by default;
+upgraded deployments should run `superset init` to register them.
+
+`can_export_roles` only reads the RBAC configuration. `can_import_roles` does
+not: an import creates roles and appends permissions to existing custom roles,
+so it is effectively as strong as `can_update_role`. Granting it to a custom
+role lets that principal change the permissions of any non-built-in role on the
+instance, so treat it as an RBAC-write permission and give it only to principals
+you would trust to edit roles directly.
+
+A single import is also bounded: the upload may be at most 10 MB and describe at
+most 10,000 roles and 100,000 permission entries. An export that would exceed
+these limits is refused, so every exported file can be imported.

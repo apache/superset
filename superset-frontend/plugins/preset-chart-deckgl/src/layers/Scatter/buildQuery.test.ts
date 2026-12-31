@@ -195,6 +195,23 @@ test('Scatter buildQuery should handle tooltip_contents', () => {
   expect(query.columns).toContain('description');
 });
 
+test('Scatter buildQuery should not query a metric in tooltip_contents as a column', () => {
+  const formData: DeckScatterFormData = {
+    ...baseFormData,
+    tooltip_contents: [
+      'name',
+      { item_type: 'metric', metric_name: 'sum__sales', label: 'sum__sales' },
+    ],
+    point_radius_fixed: { type: 'metric', value: 'sum__sales' },
+  };
+
+  const [query] = buildQuery(formData).queries;
+
+  expect(query.columns).toContain('name');
+  expect(query.columns).not.toContain('sum__sales');
+  expect(query.metrics).toEqual(['sum__sales']);
+});
+
 test('Scatter buildQuery should handle adhoc SQL metric for point_radius_fixed', () => {
   const adhocMetric = {
     label: 'count(*) * 1.1',
