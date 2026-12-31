@@ -19,7 +19,6 @@
 
 import logging
 import re
-import sqlite3
 from typing import Any
 
 import pytest
@@ -80,7 +79,7 @@ _XFAIL_OLD_MYSQL_LEXER = pytest.mark.xfail(
         "30.17.0 because >=30.21 breaks DB2 LIMIT/OFFSET parsing "
         "(Parser._parse_term gained a parse_mod argument DB2's override "
         "doesn't accept) - see superset/sql/dialects/db2.py."
-        ),
+    ),
     strict=True,
 )
 
@@ -6038,9 +6037,11 @@ def test_sanitize_clause_leaves_comment_markers_in_quoted_text_alone(
         ("postgresql", "  a = 1 -- c  \n  ", "  a = 1 /* c  */"),
         ("postgresql", "a = 1 -- a\rAND b = 2", "a = 1 /* a */\rAND b = 2"),
         pytest.param(
-            "mysql", "a = 1 -- a\rAND b = 2", "a = 1 /* a\rAND b = 2 */", 
-            marks=_XFAIL_OLD_MYSQL_LEXER
-            ),
+            "mysql",
+            "a = 1 -- a\rAND b = 2",
+            "a = 1 /* a\rAND b = 2 */",
+            marks=_XFAIL_OLD_MYSQL_LEXER,
+        ),
         (
             "postgresql",
             "a = 1 -- a\n-- b\n/* c */ -- d",

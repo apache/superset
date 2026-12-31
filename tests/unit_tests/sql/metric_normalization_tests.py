@@ -62,7 +62,6 @@ def test_normalize_date_trunc_units_preserves_unparseable_expression() -> None:
         ),
     ],
 )
-
 def test_comment_conversion_fallback(
     expression: str,
     expected: str,

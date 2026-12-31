@@ -39,7 +39,7 @@ from sqlglot.dialects.dialect import (
 )
 from sqlglot.dialects.mysql import MySQL
 from sqlglot.dialects.singlestore import SingleStore
-from sqlglot.errors import OptimizeError, ParseError, SqlglotError
+from sqlglot.errors import ParseError, SqlglotError
 from sqlglot.generator import Generator
 from sqlglot.optimizer.pushdown_predicates import (
     pushdown_predicates,
