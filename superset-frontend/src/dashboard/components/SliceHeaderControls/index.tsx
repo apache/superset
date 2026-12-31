@@ -24,6 +24,7 @@ import {
   useRef,
   useEffect,
   RefObject,
+  type MutableRefObject,
 } from 'react';
 
 import { RouteComponentProps, useHistory } from 'react-router-dom';
@@ -132,17 +133,18 @@ const DownloadFilenameInput = ({
 };
 
 const IncludeFiltersCheckbox = ({
-  onChange,
+  checkedRef,
 }: {
-  onChange: (checked: boolean) => void;
+  checkedRef: MutableRefObject<boolean>;
 }) => {
-  const [checked, setChecked] = useState(true);
+  // starts from the value downloads use, so a remount cannot disagree with it
+  const [checked, setChecked] = useState(() => checkedRef.current);
   return (
     <Checkbox
       checked={checked}
       onChange={e => {
         setChecked(e.target.checked);
-        onChange(e.target.checked);
+        checkedRef.current = e.target.checked;
       }}
       onClick={e => e.stopPropagation()}
     >
@@ -877,11 +879,7 @@ const SliceHeaderControls = (
               {
                 key: 'download_include_filters',
                 label: (
-                  <IncludeFiltersCheckbox
-                    onChange={checked => {
-                      includeFiltersRef.current = checked;
-                    }}
-                  />
+                  <IncludeFiltersCheckbox checkedRef={includeFiltersRef} />
                 ),
               },
             ]
