@@ -304,7 +304,7 @@ function RowLevelSecurityModal(props: RowLevelSecurityModalProps) {
         if (!response) {
           return;
         }
-        addSuccessToast(`Rule updated`);
+        addSuccessToast(t('Rule updated'));
         hide();
       });
     } else if (currentRule) {
@@ -320,7 +320,7 @@ function RowLevelSecurityModal(props: RowLevelSecurityModalProps) {
   const loadTableOptions = useMemo(
     () =>
       (input = '', page: number, pageSize: number) => {
-        const query = rison.encode({
+        const query = rison.encode_uri({
           filter: input,
           page,
           page_size: pageSize,

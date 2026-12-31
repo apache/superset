@@ -18,7 +18,7 @@
  */
 import { act, fireEvent, render, waitFor } from 'spec/helpers/testing-library';
 import Toast from 'src/components/MessageToasts/Toast';
-import { ToastMeta } from 'src/components/MessageToasts/types';
+import { ToastMeta, ToastType } from 'src/components/MessageToasts/types';
 import mockMessageToasts from './mockMessageToasts';
 
 const props = {
@@ -174,4 +174,21 @@ test('an HTML link toast remains available until dismissed', () => {
   act(() => jest.advanceTimersByTime(200));
   expect(onCloseToast).not.toHaveBeenCalled();
   jest.useRealTimers();
+});
+
+test('shows a spinner for a toast whose work is still running', () => {
+  const { getByRole } = render(
+    <Toast
+      toast={{
+        id: 'loading',
+        toastType: ToastType.Info,
+        text: 'Fetching rows…',
+        duration: 0,
+        loading: true,
+      }}
+      onCloseToast={() => {}}
+    />,
+  );
+  expect(getByRole('img', { name: 'loading' })).toBeInTheDocument();
+  expect(getByRole('alert')).toHaveTextContent('please keep this page open');
 });

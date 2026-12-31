@@ -52,12 +52,11 @@ BYPASS_VALIDATION_ENGINES = {"bigquery", "datastore", "snowflake"}
 
 
 class ValidateDatabaseParametersCommand(BaseCommand):
-    def __init__(self, properties: dict[str, Any]):
+    def __init__(self, properties: dict[str, Any]) -> None:
         self._properties = properties.copy()
-        self._model: Optional[Database] = None
 
     def run(self) -> None:  # noqa: C901
-        self.validate()
+        model = self._load_model()
 
         engine = self._properties["engine"]
         driver = self._properties.get("driver")
@@ -70,7 +69,9 @@ class ValidateDatabaseParametersCommand(BaseCommand):
             if database_name_error := self._get_database_name_error():
                 errors.append(database_name_error)
             errors.extend(self._get_ssh_tunnel_errors())
-            if embedded_credentials_error := self._get_embedded_credentials_error():
+            if embedded_credentials_error := self._get_embedded_credentials_error(
+                model
+            ):
                 errors.append(embedded_credentials_error)
             if errors:
                 event_logger.log_with_context(action="validation_error", engine=engine)
@@ -105,7 +106,7 @@ class ValidateDatabaseParametersCommand(BaseCommand):
         # Collect SSH tunnel errors
         errors.extend(self._get_ssh_tunnel_errors())
 
-        if embedded_credentials_error := self._get_embedded_credentials_error():
+        if embedded_credentials_error := self._get_embedded_credentials_error(model):
             errors.append(embedded_credentials_error)
 
         if errors:
@@ -120,7 +121,7 @@ class ValidateDatabaseParametersCommand(BaseCommand):
         # the SSH tunnel endpoint can both override it independently.
         identity_changed = False
         ssh_tunnel_changed = False
-        if (model := self._model) is not None:
+        if model is not None:
             ssh_tunnel_changed = ssh_tunnel_endpoint_changed(
                 model.ssh_tunnel, self._properties.get("ssh_tunnel")
             )
@@ -133,9 +134,9 @@ class ValidateDatabaseParametersCommand(BaseCommand):
             "masked_encrypted_extra",
             "{}",
         )
-        if self._model and not identity_changed:
+        if model and not identity_changed:
             serialized_encrypted_extra = engine_spec.unmask_encrypted_extra(
-                self._model.encrypted_extra,
+                model.encrypted_extra,
                 serialized_encrypted_extra,
             )
         try:
@@ -149,10 +150,10 @@ class ValidateDatabaseParametersCommand(BaseCommand):
             encrypted_extra,
         )
         if (
-            self._model
+            model
             and self._properties["engine"] == "databricks"
             and make_url_safe(sqlalchemy_uri).password == PASSWORD_MASK
-            and not self._reaches_stored_destination(sqlalchemy_uri)
+            and not self._reaches_stored_destination(model, sqlalchemy_uri)
         ):
             raise InvalidParametersError(
                 [
@@ -172,7 +173,7 @@ class ValidateDatabaseParametersCommand(BaseCommand):
                     )
                 ]
             )
-        if self._model and self._reaches_stored_destination(sqlalchemy_uri):
+        if model and self._reaches_stored_destination(model, sqlalchemy_uri):
             if identity_changed:
                 raise InvalidParametersError(
                     [
@@ -193,7 +194,7 @@ class ValidateDatabaseParametersCommand(BaseCommand):
                         )
                     ]
                 )
-            sqlalchemy_uri = self._model.sqlalchemy_uri_decrypted
+            sqlalchemy_uri = model.sqlalchemy_uri_decrypted
 
         # Forward the SSH tunnel into the connection test so that
         # tunnel-only databases are reached through the tunnel rather
@@ -201,13 +202,13 @@ class ValidateDatabaseParametersCommand(BaseCommand):
         ssh_tunnel_properties = self._properties.get("ssh_tunnel")
         if (
             ssh_tunnel_properties
-            and self._model
-            and self._model.ssh_tunnel
+            and model
+            and model.ssh_tunnel
             and not ssh_tunnel_changed
         ):
             ssh_tunnel_properties = unmask_password_info(
                 ssh_tunnel_properties,
-                self._model.ssh_tunnel,
+                model.ssh_tunnel,
             )
 
         database = DatabaseDAO.build_db_for_connection_test(
@@ -278,18 +279,17 @@ class ValidateDatabaseParametersCommand(BaseCommand):
         )
         return DatabaseTestConnectionFailedError(errors, status=400)
 
-    def _load_model(self) -> None:
+    def _load_model(self) -> Optional[Database]:
         """Load the existing database model if updating."""
         if (database_id := self._properties.get("id")) is not None:
-            self._model = DatabaseDAO.find_by_id(database_id)
+            return DatabaseDAO.find_by_id(database_id)
+        return None
 
-    def _reaches_stored_destination(self, sqlalchemy_uri: str) -> bool:
+    def _reaches_stored_destination(self, model: Database, sqlalchemy_uri: str) -> bool:
         """
         Whether a URI rebuilt from masked parameters names the stored
         connection's destination, even when spelled differently.
         """
-        model = self._model
-        assert model is not None
         safe_uri = model.safe_sqlalchemy_uri()
         if sqlalchemy_uri == safe_uri:
             return True
@@ -324,7 +324,9 @@ class ValidateDatabaseParametersCommand(BaseCommand):
                 )
         return None
 
-    def _get_embedded_credentials_error(self) -> Optional[SupersetError]:
+    def _get_embedded_credentials_error(
+        self, model: Optional[Database]
+    ) -> Optional[SupersetError]:
         """Reject an embedded fallback credential that is missing one of its halves.
 
         `Database.get_embedded_fallback_credentials` ignores such a credential, so
@@ -367,7 +369,7 @@ class ValidateDatabaseParametersCommand(BaseCommand):
             if message := embedded_credentials_error(
                 engine_spec,
                 credentials,
-                self._model.encrypted_extra if self._model else None,
+                model.encrypted_extra if model else None,
             ):
                 return SupersetError(
                     message=message,
@@ -389,7 +391,7 @@ class ValidateDatabaseParametersCommand(BaseCommand):
         )
 
     def validate(self) -> None:
-        """Load the model in preparation for run()."""
+        """Load the existing database when the payload names one."""
         self._load_model()
 
     def _get_ssh_tunnel_errors(self) -> list[SupersetError]:
