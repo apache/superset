@@ -102,6 +102,7 @@ class StarRocksEngineSpec(MySQLEngineSpec):
     sqlalchemy_uri_placeholder = "starrocks://user:password@host:port[/catalog.db]"
     supports_dynamic_schema = True
     supports_catalog = supports_dynamic_catalog = supports_cross_catalog_queries = True
+    supports_table_swap = False
 
     # `MySQLEngineSpec._extended_aggregations` (STDDEV_SAMP/VAR_SAMP) is verified
     # against real MySQL behavior, not StarRocks's OLAP query engine; disable it
@@ -263,6 +264,12 @@ class StarRocksEngineSpec(MySQLEngineSpec):
             {"invalid": ["database"]},
         ),
     }
+
+    @classmethod
+    def get_column_description_limit_size(cls) -> int:
+        # The zero-row probe is verified against MySQL and MariaDB only, so keep
+        # the one-row probe until it is confirmed on StarRocks.
+        return 1
 
     @classmethod
     def epoch_ms_to_dttm(cls) -> str:

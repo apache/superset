@@ -259,6 +259,28 @@ test('renders a value filter type', () => {
   expect(getCheckbox(MULTIPLE_REGEX)).toBeChecked();
 });
 
+test('expands and collapses the modal with the button in the footer', async () => {
+  defaultRender();
+
+  await userEvent.click(screen.getByRole('button', { name: 'fullscreen' }));
+  expect(
+    screen.getByRole('button', { name: 'fullscreen-exit' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'fullscreen' }),
+  ).not.toBeInTheDocument();
+
+  await userEvent.click(
+    screen.getByRole('button', { name: 'fullscreen-exit' }),
+  );
+  expect(
+    screen.getByRole('button', { name: 'fullscreen' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'fullscreen-exit' }),
+  ).not.toBeInTheDocument();
+});
+
 test('renders a numerical range filter type', async () => {
   defaultRender();
 

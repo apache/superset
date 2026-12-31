@@ -24,6 +24,6 @@ from superset.key_value.types import KeyValueCodec
 class CommandParameters:
     resource_id: int
     codec: Optional[KeyValueCodec] = None
-    tab_id: Optional[int] = None
+    tab_id: Optional[str] = None
     key: Optional[str] = None
     value: Optional[str] = None

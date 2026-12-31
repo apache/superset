@@ -21,6 +21,7 @@ import { act, fireEvent, render, waitFor } from 'spec/helpers/testing-library';
 import {
   DatasourceType,
   FeatureFlag,
+  SupersetClient,
   TimeGranularity,
   VizType,
 } from '@superset-ui/core';
@@ -35,6 +36,7 @@ import { TreeTableOwnState } from '../../../../../plugins/plugin-chart-ag-grid-t
 import * as toasts from 'src/components/MessageToasts/actions';
 import * as exploreUtils from 'src/explore/exploreUtils';
 import * as downloadReason from 'src/utils/downloadReason';
+import * as downloadAsPdf from 'src/utils/downloadAsPdf';
 import * as tableToPdf from 'src/utils/tableToPdf';
 import * as chartStateConverter from '../../../util/chartStateConverter';
 import { sliceEntitiesForChart as sliceEntities } from 'spec/fixtures/mockSliceEntities';
@@ -187,6 +189,9 @@ beforeAll(() => {
     changeFilter,
     addSuccessToast,
     addDangerToast,
+    addWarningToast: jest.fn(),
+    addInfoToast: jest.fn(() => ({ payload: { id: 'progress' } })),
+    removeToast: jest.fn(),
     toggleExpandSlice,
     setFocusedFilterField,
     unsetFocusedFilterField,
@@ -790,6 +795,78 @@ test('should skip streaming export for semantic_view charts above threshold', as
     }),
   );
   stubbedExportCSV.mockRestore();
+});
+
+test('a streamed CSV export warns about the row limit only once the file is saved', async () => {
+  jest.spyOn(redux, 'bindActionCreators').mockRestore();
+  const exportChart = jest
+    .spyOn(exploreUtils, 'exportChart')
+    .mockImplementation(async ({ onStartStreamingExport }) => {
+      onStartStreamingExport?.({
+        url: '/api/v1/chart/data',
+        payload: {} as never,
+        exportType: 'csv',
+        exportSource: 'chart',
+      });
+    });
+  const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
+  const csrf = jest
+    .spyOn(SupersetClient, 'getCSRFToken')
+    .mockResolvedValue('token');
+  const originalFetch = window.fetch;
+  window.fetch = jest.fn().mockResolvedValue({
+    ok: true,
+    headers: { get: () => null },
+    body: { getReader: () => ({ read: async () => ({ done: true }) }) },
+  });
+  URL.createObjectURL = jest.fn(() => 'blob:csv');
+  URL.revokeObjectURL = jest.fn();
+  const formData = {
+    ...chartQueries[queryId].form_data,
+    viz_type: VizType.Table,
+    row_limit: 150000,
+  };
+  const { findByText, findByRole, getByRole } = setup(
+    {},
+    {
+      charts: {
+        [queryId]: {
+          ...chartQueries[queryId],
+          form_data: formData,
+          queriesResponse: [{ data: [] }, { data: [{ rowcount: 150000 }] }],
+        },
+      },
+      sliceEntities: {
+        ...sliceEntities,
+        slices: {
+          [queryId]: {
+            ...sliceEntities.slices[queryId],
+            viz_type: VizType.Table,
+            form_data: formData,
+          },
+        },
+      },
+      dashboardInfo: {
+        ...defaultState.dashboardInfo,
+        superset_can_download: true,
+      },
+    },
+  );
+  fireEvent.click(getByRole('button', { name: 'More Options' }));
+  fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+  fireEvent.click(await findByText('Export to .CSV', {}, { timeout: 5000 }));
+  const download = await findByRole('button', { name: 'Download' });
+  await waitFor(() => expect(download).toBeEnabled());
+  expect(addWarningToast).not.toHaveBeenCalled();
+  fireEvent.click(download);
+  expect(addWarningToast).toHaveBeenCalledWith(
+    expect.stringContaining('limit reached'),
+    expect.anything(),
+  );
+  window.fetch = originalFetch;
+  csrf.mockRestore();
+  exportChart.mockRestore();
+  addWarningToast.mockRestore();
 });
 
 test.each([
@@ -1701,6 +1778,162 @@ test('dashboard Chart omits SQL cross-filter using the emitter datasource in Red
   expect(formData.extra_form_data?.filters ?? []).toEqual([]);
   expect(formData.semantic_selection_version).toBe('cube-member-id-v1');
 });
+test.each([
+  [
+    { rowcount: 10, total_rowcount: 40 },
+    true,
+    'the first 10 of 40 rows',
+    undefined,
+  ],
+  [
+    { rowcount: 10 },
+    true,
+    'the first 10 rows, and there may be more',
+    undefined,
+  ],
+  [{ rowcount: 8, total_rowcount: 8 }, true, null, undefined],
+  // the download reason dialog was canceled, so there is no file
+  [{ rowcount: 10 }, false, null, undefined],
+  // a Tree count is of parent rows, not of the rows in the file
+  [{ rowcount: 10 }, true, null, 'tree'],
+])(
+  'warns when a CSV download is cut at the row limit: %o, downloaded: %s',
+  async (count, downloaded, text, queryMode: string | undefined) => {
+    // earlier tests in this file leave the action binding mocked
+    jest.spyOn(redux, 'bindActionCreators').mockRestore();
+    const exportChart = jest
+      .spyOn(exploreUtils, 'exportChart')
+      .mockImplementation(async ({ onDownloadStart }) => {
+        if (downloaded) onDownloadStart?.();
+      });
+    const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
+    const formData = {
+      ...chartQueries[queryId].form_data,
+      viz_type: queryMode ? VizType.TableAgGrid : VizType.Table,
+      query_mode: queryMode,
+      server_pagination: true,
+      row_limit: 10,
+    };
+    const { findByText, getByRole } = setup(
+      {},
+      {
+        charts: {
+          [queryId]: {
+            ...chartQueries[queryId],
+            form_data: formData,
+            queriesResponse: [{ data: [] }, { data: [count] }],
+          },
+        },
+        sliceEntities: {
+          ...sliceEntities,
+          slices: {
+            [queryId]: {
+              ...sliceEntities.slices[queryId],
+              viz_type: VizType.Table,
+              form_data: formData,
+            },
+          },
+        },
+        dashboardInfo: {
+          ...defaultState.dashboardInfo,
+          superset_can_download: true,
+        },
+      },
+    );
+    fireEvent.click(getByRole('button', { name: 'More Options' }));
+    fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+    fireEvent.click(await findByText('Export to .CSV', {}, { timeout: 5000 }));
+    await waitFor(() => expect(exportChart).toHaveBeenCalled());
+    if (text) {
+      expect(addWarningToast).toHaveBeenCalledWith(
+        expect.stringContaining(text),
+        expect.anything(),
+      );
+    } else {
+      expect(addWarningToast).not.toHaveBeenCalled();
+    }
+    exportChart.mockRestore();
+    addWarningToast.mockRestore();
+  },
+);
+
+test.each([
+  [false, 0],
+  [true, 1],
+])(
+  'header filters in the file but not in the count skip the row limit warning: paginated %s',
+  async (serverPagination, warnings) => {
+    // earlier tests in this file leave these mocked
+    jest.spyOn(redux, 'bindActionCreators').mockRestore();
+    jest
+      .spyOn(chartStateConverter, 'convertChartStateToOwnState')
+      .mockRestore();
+    chartStateConverter.registerChartStateConverter(
+      VizType.TableAgGrid,
+      convertAgGridStateToOwnState,
+    );
+    const exportChart = jest
+      .spyOn(exploreUtils, 'exportChart')
+      .mockImplementation(async ({ onDownloadStart }) => onDownloadStart?.());
+    const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
+    const removeToast = jest.spyOn(toasts, 'removeToast');
+    const filterModel = {
+      name: { filterType: 'text', type: 'equals', filter: 'a' },
+    };
+    const formData = {
+      ...chartQueries[queryId].form_data,
+      viz_type: VizType.TableAgGrid,
+      server_pagination: serverPagination,
+      row_limit: 10,
+    };
+    const { findByText, getByRole } = setup(
+      {},
+      {
+        charts: {
+          [queryId]: {
+            ...chartQueries[queryId],
+            form_data: formData,
+            queriesResponse: [{ data: [], rowcount: 10 }],
+          },
+        },
+        sliceEntities: {
+          ...sliceEntities,
+          slices: {
+            [queryId]: {
+              ...sliceEntities.slices[queryId],
+              viz_type: VizType.TableAgGrid,
+              form_data: formData,
+            },
+          },
+        },
+        dashboardState: {
+          ...defaultState.dashboardState,
+          chartStates: {
+            [queryId]: { state: { serverPagination, filterModel } },
+          },
+        },
+        dashboardInfo: {
+          ...defaultState.dashboardInfo,
+          superset_can_download: true,
+        },
+      },
+    );
+    fireEvent.click(getByRole('button', { name: 'More Options' }));
+    fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+    fireEvent.click(await findByText('Export to .CSV', {}, { timeout: 5000 }));
+    // both progress notices are gone, so any warning has been shown
+    await waitFor(() => expect(removeToast).toHaveBeenCalledTimes(2));
+    expect(exportChart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ownState: expect.objectContaining({ agGridFilterModel: filterModel }),
+      }),
+    );
+    expect(addWarningToast).toHaveBeenCalledTimes(warnings);
+    exportChart.mockRestore();
+    addWarningToast.mockRestore();
+    removeToast.mockRestore();
+  },
+);
 
 test.each([
   // the dashboard's count may be older than the export, so it is not used
@@ -1908,6 +2141,10 @@ test('falls back to the on-screen export when the rows cannot be drawn', async (
       await onResponseBlob({ text: async () => body });
     }) as any);
   const build = jest.spyOn(tableToPdf, 'buildTablePdfWithin');
+  const screenExport = jest.fn().mockResolvedValue(undefined);
+  const screenPDF = jest
+    .spyOn(downloadAsPdf, 'default')
+    .mockReturnValue(screenExport);
   const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
   const formData = {
     ...chartQueries[queryId].form_data,
@@ -1948,10 +2185,12 @@ test('falls back to the on-screen export when the rows cannot be drawn', async (
   await waitFor(() => expect(exportChart).toHaveBeenCalled());
   await exportChart.mock.results[0].value;
   expect(build).not.toHaveBeenCalled();
+  await waitFor(() => expect(screenExport).toHaveBeenCalledTimes(1));
   expect(addWarningToast).toHaveBeenCalledWith(
     expect.stringContaining('cannot be drawn as PDF text'),
   );
   exportChart.mockRestore();
   build.mockRestore();
+  screenPDF.mockRestore();
   addWarningToast.mockRestore();
 });
