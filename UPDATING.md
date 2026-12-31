@@ -32,6 +32,21 @@ assists people when migrating to a new version.
   Engines with their own interval mapping (ClickHouse, Postgres, Presto/Trino)
   are unaffected.
 
+- Chart data requests made from a dashboard without a chart (`/api/v1/chart/data`
+  with a `dashboardId` but no `slice_id`/`chart_id`, as the drill-to-detail
+  CSV/XLSX download sends) now require the `can samples on Datasource`
+  permission, the same one `/datasource/samples` requires, when the dataset is
+  reachable only through the dashboard (embedded guests, and listed viewers
+  under `ENABLE_VIEWERS` with `VIEWER_PROMISCUOUS_MODE`). Roles without it,
+  including the default embedded guest role (`GUEST_ROLE_NAME`, `Public` by
+  default), get a 403 on these requests; grant `can samples on Datasource` to
+  keep them working. Native filters are not affected, and embedded guests can
+  still load the column and time grain options of display controls (dynamic
+  group by, time column, time grain). For non-guest viewers who reach the
+  dataset only through the dashboard, those display controls now need
+  `can samples on Datasource` as well: without it (`Gamma` does not include
+  it) they show "Cannot load filter". A later change is expected to lift that
+  for column and time grain options.
 - [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
   (embedded) data requests that resolve no saved chart -- a native
   filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
