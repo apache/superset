@@ -552,26 +552,25 @@ async def test_real_sql_builder_reports_non_datetime_main_time_column(
         )
     if template_consumes_column:
         assert "ship_label >=" not in compiled[0]
-        if strict:
-            assert payload.get("error_type") == "FilterNotApplied", payload
-            assert "Filter ship_label TEMPORAL_RANGE was unresolved" in payload["error"]
-            assert "data" not in payload
-            return
-        assert payload["filter_status"][-1]["col"] == "ship_label"
-        assert payload["filter_status"][-1]["status"] == "unresolved"
-        assert "template" in payload["filter_status"][-1]["reason"]
     else:
         assert "ship_label >= '2026-01-01 00:00:00'" in compiled[0]
         assert "ship_label < '2026-02-01 00:00:00'" in compiled[0]
-        assert payload.get("error_type") is None, payload
-        assert payload["filter_status"] == [
-            {
-                "col": "ship_label",
-                "op": "TEMPORAL_RANGE",
-                "status": "applied",
-                "reason": None,
-            }
-        ]
+    if strict:
+        assert payload.get("error_type") == "FilterNotApplied", payload
+        assert "Filter ship_label TEMPORAL_RANGE was unresolved" in payload["error"]
+        assert "data" not in payload
+        return
+    assert payload.get("error_type") is None, payload
+    time_status = payload["filter_status"][-1]
+    assert time_status["col"] == "ship_label"
+    assert time_status["op"] == "TEMPORAL_RANGE"
+    assert time_status["status"] == "unresolved"
+    expected_reason = (
+        "consumed by the dataset's Jinja template"
+        if template_consumes_column
+        else "not marked as a datetime column"
+    )
+    assert expected_reason in time_status["reason"]
     assert not any("no main datetime column" in w for w in payload["warnings"])
     if time_column == "region":
         assert any(
@@ -773,10 +772,10 @@ async def test_time_range_with_other_temporal_column_is_rejected_before_query(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("time_column", [None, "ship_label"])
-async def test_unmarked_main_time_column_warning_is_not_circular(
+async def test_unmarked_main_time_column_warning_requires_datetime_flag(
     time_column: str | None,
 ) -> None:
-    """Using the configured column is not a fallback to another column."""
+    """The remedy requires the datetime flag, not just a date format."""
     with _real_sql_builder(main_dttm_col="ship_label") as compiled:
         payload, _ = await _call(
             {
@@ -785,10 +784,56 @@ async def test_unmarked_main_time_column_warning_is_not_circular(
             }
         )
     assert "ship_label >= '2026-01-01" in compiled[0]
-    assert payload["warnings"] == [
-        "Column 'ship_label' is not marked as a datetime column. "
-        "The engine uses this configured main datetime column for time filtering."
+    assert len(payload["warnings"]) == 2
+    warning = payload["warnings"][0]
+    assert "Column 'ship_label' is not marked as a datetime column" in warning
+    assert "compared as the column's stored type" in warning
+    assert "Mark the column as datetime in the dataset settings" in warning
+    assert "and set its date format if it is stored as text or a number" in warning
+    assert "uses this configured main datetime column" not in warning
+    assert payload["filter_status"][0]["status"] == "unresolved"
+
+
+@pytest.mark.asyncio
+async def test_text_time_column_boundary_row_is_not_reported_applied() -> None:
+    """A text time column compares bounds as text, so a boundary row can leak."""
+    dataset = _dataset()
+    dataset.main_dttm_col = "order_ts_text"
+    dataset.columns.append(_column("order_ts_text"))
+    rows = [{"region": "east", "count": 6}]
+    request = {"time_range": "2024-12-01 : 2025-01-01"}
+    with _engine(
+        _engine_result(rows, bounds=(datetime(2024, 12, 1), datetime(2025, 1, 1)))
+    ):
+        with patch.object(
+            query_dataset_module, "resolve_dataset", return_value=dataset
+        ):
+            payload, _ = await _call(request)
+            strict_payload, _ = await _call({**request, "strict_filters": True})
+    assert payload["filter_status"] == [
+        {
+            "col": "order_ts_text",
+            "op": "TEMPORAL_RANGE",
+            "status": "unresolved",
+            "reason": payload["filter_status"][0]["reason"],
+        }
     ]
+    assert any(
+        "order_ts_text" in w
+        and "stored type" in w
+        and "Mark the column as datetime" in w
+        for w in payload["warnings"]
+    )
+    assert strict_payload["error_type"] == "FilterNotApplied"
+    assert "data" not in strict_payload
+
+
+@pytest.mark.asyncio
+async def test_datetime_time_column_is_still_reported_applied() -> None:
+    with _engine(_engine_result(ROWS, bounds=JANUARY)):
+        payload, _ = await _call({"time_range": "2026-01-01 : 2026-02-01"})
+    assert _statuses(payload) == {"order_date": "applied"}
+    assert payload["warnings"] == []
 
 
 @pytest.mark.parametrize(
@@ -878,3 +923,134 @@ async def test_no_filter_time_range_is_not_unresolved(strict: bool) -> None:
     assert payload.get("error_type") is None, payload
     assert _statuses(payload)["order_date"] == "applied"
     assert not payload["warnings"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("time_column", [None, "ship_label", "region"])
+@pytest.mark.parametrize("strict", [False, True])
+async def test_unmarked_main_column_no_filter_has_no_range_warning(
+    time_column: str | None, strict: bool
+) -> None:
+    """An unbounded range does not claim an uncertain stored-type comparison."""
+    with _real_sql_builder(main_dttm_col="ship_label") as compiled:
+        payload, _ = await _call(
+            {
+                "time_column": time_column,
+                "time_range": "No filter",
+                "strict_filters": strict,
+            }
+        )
+    assert "ship_label >=" not in compiled[0]
+    assert "ship_label <" not in compiled[0]
+    assert payload.get("error_type") is None, payload
+    assert payload["filter_status"][-1]["status"] == "applied"
+    assert not any("range cannot be confirmed" in w for w in payload["warnings"])
+    assert not any("stored type" in w for w in payload["warnings"])
+
+
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"ENABLE_TEMPLATE_PROCESSING": True}}], indirect=True
+)
+@pytest.mark.parametrize("diagnostic", ["reason", "warnings"])
+@pytest.mark.asyncio
+async def test_unmarked_template_time_column_diagnostics_do_not_claim_comparison(
+    diagnostic: str,
+) -> None:
+    """Template-consumed bounds must not be described as a SQL comparison."""
+    with _real_sql_builder(
+        main_dttm_col="ship_label", template_consumes_column=True
+    ) as compiled:
+        payload, _ = await _call(
+            {
+                "time_range": "2026-01-01 : 2026-02-01",
+                "filters": [{"col": "ship_label", "op": ">=", "val": "2026-01-01"}],
+            }
+        )
+    assert "ship_label >=" not in compiled[0]
+    assert "ship_label <" not in compiled[0]
+    assert payload["filter_status"][-1]["status"] == "unresolved"
+    message = (
+        payload["filter_status"][-1]["reason"]
+        if diagnostic == "reason"
+        else " ".join(payload["warnings"])
+    )
+    assert "stored type" not in message
+    assert "consumed by the dataset's Jinja template" in message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("main_dttm_col", [None, "order_date", "ship_label"])
+async def test_explicit_temporal_range_on_unmarked_column_is_unresolved(
+    strict: bool, main_dttm_col: str | None
+) -> None:
+    """Explicit ranges need the datetime flag even without a primary time range."""
+    with _real_sql_builder(main_dttm_col=main_dttm_col) as compiled:
+        payload, _ = await _call(
+            {
+                "filters": [
+                    {
+                        "col": "ship_label",
+                        "op": "TEMPORAL_RANGE",
+                        "val": "2026-01-01 : 2026-02-01",
+                    }
+                ],
+                "strict_filters": strict,
+            }
+        )
+
+    assert "ship_label >=" in compiled[0]
+    assert "ship_label <" in compiled[0]
+    if strict:
+        assert payload.get("error_type") == "FilterNotApplied"
+        assert "data" not in payload
+        assert "not marked as a datetime" in payload["error"]
+    else:
+        assert payload["filter_status"][0]["status"] == "unresolved"
+        assert "stored type" in payload["filter_status"][0]["reason"]
+        assert any("Mark the column as datetime" in w for w in payload["warnings"])
+        assert payload["data"] == ROWS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "app", [{"FEATURE_FLAGS": {"ENABLE_TEMPLATE_PROCESSING": True}}], indirect=True
+)
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize(
+    ("column", "time_range", "template"),
+    [
+        ("ship_date", "2026-01-01 : 2026-02-01", False),
+        ("ship_label", "No filter", False),
+        ("ship_label", "2026-01-01 : 2026-02-01", True),
+    ],
+)
+async def test_explicit_temporal_range_preserves_datetime_unbounded_and_template_status(
+    strict: bool, column: str, time_range: str, template: bool
+) -> None:
+    """Only bounded, unmarked comparisons receive the stored-type warning."""
+    with _real_sql_builder(
+        main_dttm_col=column, template_consumes_column=template
+    ) as compiled:
+        payload, _ = await _call(
+            {
+                "filters": [{"col": column, "op": "TEMPORAL_RANGE", "val": time_range}],
+                "strict_filters": strict,
+            }
+        )
+
+    if template or time_range == "No filter":
+        assert f"{column} >=" not in compiled[0]
+        assert f"{column} <" not in compiled[0]
+    else:
+        assert f"{column} >=" in compiled[0]
+    if template and strict:
+        assert payload.get("error_type") == "FilterNotApplied"
+        assert "data" not in payload
+        assert "template" in payload["error"]
+    else:
+        status = payload["filter_status"][0]
+        assert status["status"] == ("unresolved" if template else "applied")
+        if template:
+            assert "template" in status["reason"]
+        assert not any("stored type" in w for w in payload["warnings"])

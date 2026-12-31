@@ -98,6 +98,11 @@ def mock_database() -> MagicMock:
     database.db_engine_spec.allows_sql_comments = True
     database.db_engine_spec.extract_errors = MagicMock(return_value=[])
     database.db_engine_spec.execute_with_cursor = MagicMock()
+    database.db_engine_spec.execute_sync_with_cursor.side_effect = (
+        lambda cursor, sql, query: database.db_engine_spec.execute(
+            cursor, sql, database
+        )
+    )
     database.db_engine_spec.get_cancel_query_id = MagicMock(return_value=None)
     database.db_engine_spec.patch = MagicMock()
     database.db_engine_spec.fetch_data = MagicMock(return_value=[])

@@ -52,6 +52,16 @@ jest.mock('src/utils/downloadAsPivotExcel', () => ({
   default: jest.fn(),
 }));
 
+const mockXlsxWriteFile = jest.fn();
+jest.mock('xlsx', () => {
+  const actual = jest.requireActual('xlsx');
+  return {
+    __esModule: true,
+    ...actual,
+    default: { ...actual, writeFile: mockXlsxWriteFile },
+  };
+});
+
 const mockDownloadAsImage = downloadAsImage as jest.MockedFunction<
   typeof downloadAsImage
 >;
@@ -459,6 +469,47 @@ test('Export Current View JSON keeps BigInt row values instead of throwing', asy
   expect(mockExportChart).not.toHaveBeenCalled();
 });
 
+test('Export Current View Excel keeps two columns with the same header, in order', async () => {
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'table',
+      }}
+      ownState={{
+        clientView: {
+          rows: [{ city: 'Oslo', 'Main total': 60, '# total': 78 }],
+          columns: [
+            { key: 'city', label: 'city' },
+            { key: 'Main total', label: 'total' },
+            { key: '# total', label: 'total' },
+          ],
+        },
+      }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export Current View'));
+  const items = await screen.findAllByText('Export to Excel');
+  await userEvent.click(items[items.length - 1]);
+
+  await waitFor(() => {
+    expect(mockXlsxWriteFile).toHaveBeenCalled();
+  });
+  const { utils } = jest.requireActual('xlsx');
+  const [[workbook]] = mockXlsxWriteFile.mock.calls;
+  expect(
+    utils.sheet_to_json(workbook.Sheets['Current View'], { header: 1 }),
+  ).toEqual([
+    ['city', 'total', 'total'],
+    ['Oslo', 60, 78],
+  ]);
+  expect(mockExportChart).not.toHaveBeenCalled();
+});
+
 const CHART_SELECTOR = '.panel-body .chart-container';
 const SLICE_NAME = 'My chart';
 const CHART_ID = 42;
@@ -612,6 +663,25 @@ test('the item stays hidden while the feature flag is off', async () => {
 
   await screen.findByText('View query');
   expect(screen.queryByText('View version history')).not.toBeInTheDocument();
+});
+
+test('shows the Share submenu to a user with can_share_chart', async () => {
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    { ...gammaUser, roles: { Gamma: [['can_share_chart', 'Superset']] } },
+  );
+
+  expect(await screen.findByText('Share')).toBeInTheDocument();
+});
+
+test('hides the Share submenu from a user without can_share_chart', async () => {
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    gammaUser,
+  );
+
+  await screen.findByText('View query');
+  expect(screen.queryByText('Share')).not.toBeInTheDocument();
 });
 
 test('Export All Data JPEG screenshot passes addWarningToast to downloadAsImage', async () => {
