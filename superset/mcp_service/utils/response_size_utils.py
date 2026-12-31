@@ -670,6 +670,18 @@ def _chart_list_continuation(
     }
 
 
+def _tab_list_continuation(
+    request: dict[str, Any], identifier: Any
+) -> dict[str, Any] | None:
+    """Reduce tabs to summaries without broadening the original subtree."""
+    if request.get("tabs_only") or request.get("untabbed_only"):
+        return None
+    arguments = {"identifier": identifier, "tabs_only": True}
+    if request.get("tab") is not None:
+        arguments["tab"] = request["tab"]
+    return {"tool": "get_dashboard_layout", "arguments": arguments}
+
+
 def _list_continuation(
     tool_name: str,
     field: str,
@@ -705,12 +717,7 @@ def _list_continuation(
         if field == "components":
             return _component_continuation(request, returned)
         if field in {"tabs", "tab_tree"}:
-            if request.get("tabs_only"):
-                return None
-            return {
-                "tool": "get_dashboard_layout",
-                "arguments": {"identifier": identifier, "tabs_only": True},
-            }
+            return _tab_list_continuation(request, identifier)
     if (
         tool_name in _SELECTABLE_INFO_TOOLS
         and identifier is not None

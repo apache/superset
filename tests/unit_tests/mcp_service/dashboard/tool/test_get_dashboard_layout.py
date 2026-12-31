@@ -979,6 +979,28 @@ def _scoped_payload(position_json: str, **options: Any) -> dict[str, Any]:
     return layout.model_dump(mode="json")
 
 
+def test_truncated_tab_continuation_reads_only_original_subtree(
+    large_tabbed_layout: str,
+) -> None:
+    """Following a cut tab list must not discover sibling subtrees."""
+    from superset.mcp_service.utils.response_size_utils import describe_truncated_lists
+
+    original = _scoped_payload(large_tabbed_layout, tab="TAB-group-0")
+    report = describe_truncated_lists(
+        "get_dashboard_layout",
+        original,
+        {**original, "tabs": original["tabs"][:1]},
+        {"request": {"identifier": 1, "tab": "TAB-group-0"}},
+    )
+    arguments = report["tabs"]["continuation"]["arguments"]["request"]
+    arguments.pop("identifier")
+    continued = _scoped_payload(large_tabbed_layout, **arguments)
+    assert continued["scope"]["tab_id"] == "TAB-group-0"
+    assert {tab["id"] for tab in continued["tab_tree"]} == {
+        tab["id"] for tab in original["tabs"]
+    }
+
+
 @pytest.mark.parametrize(
     "layout_name, options, expected, unexpected",
     [

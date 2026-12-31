@@ -1539,6 +1539,47 @@ def test_tabs_only_truncation_has_no_repeat_call() -> None:
         assert _list_continuation("get_dashboard_layout", field, 1, {}, request) is None
 
 
+@pytest.mark.parametrize("field", ["tabs", "tab_tree"])
+@pytest.mark.parametrize("tab", ["TAB-1", "overview/details"])
+def test_tab_list_continuation_preserves_scope(field: str, tab: str) -> None:
+    """A smaller tab summary must retain the requested subtree."""
+    from superset.mcp_service.dashboard.schemas import GetDashboardLayoutRequest
+    from superset.mcp_service.utils.response_size_utils import describe_truncated_lists
+
+    request = {"identifier": 1, "tab": tab}
+    report = describe_truncated_lists(
+        "get_dashboard_layout",
+        {"id": 1, field: [{"id": "TAB-1"}, {"id": "TAB-2"}]},
+        {"id": 1, field: [{"id": "TAB-1"}]},
+        {"request": request},
+    )
+    continuation = report[field]["continuation"]
+    assert continuation["tool"] == "get_dashboard_layout"
+    retry = GetDashboardLayoutRequest.model_validate(
+        continuation["arguments"]["request"]
+    )
+    assert retry.identifier == 1
+    assert retry.tabs_only is True
+    assert retry.tab == tab
+
+
+@pytest.mark.parametrize("field", ["tabs", "tab_tree"])
+def test_untabbed_list_has_no_tab_tree_continuation(field: str) -> None:
+    """Tab discovery cannot represent an untabbed-only scope."""
+    from superset.mcp_service.utils.response_size_utils import _list_continuation
+
+    assert (
+        _list_continuation(
+            "get_dashboard_layout",
+            field,
+            1,
+            {},
+            {"identifier": 1, "untabbed_only": True},
+        )
+        is None
+    )
+
+
 @pytest.mark.parametrize(
     "tool", ["get_chart_info", "get_dashboard_info", "get_dataset_info"]
 )

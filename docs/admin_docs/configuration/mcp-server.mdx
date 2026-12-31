@@ -2406,6 +2406,8 @@ unless every error is `NoData` (the chart's query ran and matched no rows).
   tab tree in `tabs_only` mode or a tab-/untabbed-scoped chart list, which
   `list_charts` cannot page within that layout scope). Pass the continuation's `arguments` directly to
   the named tool; they already include the `request` wrapper.
+  A tab-list continuation retains the requested `tab` subtree when switching
+  to `tabs_only`; it does not broaden the result to the whole dashboard.
   `get_dataset_info` also reports `total_column_count`,
   `total_metric_count`, `columns_truncated` and `metrics_truncated`, and
   `get_dashboard_info` reports `native_filter_count`.
