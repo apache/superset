@@ -81,7 +81,13 @@ def _ids_by_kind(value: Any) -> dict[str, dict[str, int]]:
     for mapping in walk_mappings(value):
         for uuid_key, (_, kind) in UUID_KEYS.items():
             if mapping.get(uuid_key) is not None:
-                wanted[kind].add(str(mapping[uuid_key]))
+                # A malformed UUID names nothing here; it stays a
+                # placeholder instead of failing the lookup (and with
+                # it the whole import), as in ``_existing_widget_ids``.
+                try:
+                    wanted[kind].add(str(UUID(str(mapping[uuid_key]))))
+                except ValueError:
+                    continue
     ids: dict[str, dict[str, int]] = {}
     for kind, model in _MODELS_BY_KIND.items():
         ids[kind] = (
@@ -135,37 +141,113 @@ def _has_reference_key(props: Any, keys: Any) -> bool:
     return any(key in mapping for mapping in walk_mappings(props) for key in keys)
 
 
-# Props keys naming a chart/dataset/semantic view, by local id or by UUID.
-_REFERENCE_PROP_KEYS = frozenset(REFERENCE_KEYS) | frozenset(UUID_KEYS)
+# Props keys naming a chart/dataset/semantic view, by local id or by UUID,
+# and the asset kind each key references.
+_REFERENCE_PROP_KINDS: dict[str, str] = {
+    **{key: kind for key, (_, kind) in REFERENCE_KEYS.items()},
+    **{key: kind for key, (_, kind) in UUID_KEYS.items()},
+}
+# The controls schema's complaints about a source that is not there: the
+# one-source validator on a binding or filter, and the time-range
+# filter's source-and-column-together check. Neither names the missing
+# reference key itself -- they land on the binding, the props, or the
+# column -- so they are recognised by message, and excused only when
+# the source they complain about is the unresolved one.
+_MISSING_SOURCE_MESSAGES = (
+    "Set exactly one of datasetId or semanticViewId",
+    "takes a dataset or semantic view and a column together",
+)
 
 
-def _is_reference_pointer(pointer: str) -> bool:
-    """Whether a props error pointer names a reference key itself."""
-    return pointer.rsplit("/", 1)[-1] in _REFERENCE_PROP_KEYS
+def _unresolved_kinds(props: Any) -> set[str]:
+    """Asset kinds ``props`` still references by UUID after resolving.
+
+    A UUID reference that resolved was rewritten to the local id, so a
+    UUID key still present -- a kept UUID, a null placeholder marker, a
+    malformed value -- is exactly a reference that could not be
+    resolved here.
+    """
+    return {
+        kind
+        for mapping in walk_mappings(props)
+        for key, kind in _REFERENCE_PROP_KINDS.items()
+        if key in UUID_KEYS and key in mapping
+    }
+
+
+def _source_absent(props: Any, loc: list[Any]) -> bool:
+    """Whether the mapping at ``loc`` in ``props`` names no source id.
+
+    A placeholder stored before null markers existed simply has no
+    ``datasetId``/``semanticViewId`` where its binding sits; that
+    absence is the unresolved reference, even though no UUID key
+    remains to say so.
+    """
+    node = props
+    for part in loc:
+        if not isinstance(node, dict):
+            return False
+        node = node.get(part)
+    return isinstance(node, dict) and not (
+        node.get("datasetId") or node.get("semanticViewId")
+    )
+
+
+def _excused_error(
+    loc: list[Any], message: str, unresolved: set[str], props: Any
+) -> bool:
+    """Whether a props error is only about an unresolved reference.
+
+    A placeholder keeps the reference that could not be resolved, so
+    the controls schema's complaint about that very reference must not
+    refuse the import -- but only that reference's: a ``chartId`` that
+    resolved to a chart the importer cannot read still refuses, even
+    when some other reference in the same props is a placeholder, and
+    every unrelated props error still refuses too.
+    """
+    last = str(loc[-1]) if loc else ""
+    if _REFERENCE_PROP_KINDS.get(last) in unresolved:
+        return True
+    if last in REFERENCE_KEYS and message.startswith("Field required"):
+        # The id is absent altogether: a placeholder, not a reference
+        # to an asset the importer may not read.
+        return True
+    if any(text in message for text in _MISSING_SOURCE_MESSAGES):
+        # Excused only where the binding/filter itself names no source
+        # id -- the placeholder forms all leave it out, while a
+        # binding naming both sources is genuinely invalid however
+        # many other references are unresolved.
+        return _source_absent(props, loc if last == "dataBinding" else loc[:-1])
+    return False
 
 
 def _non_reference_exceptions(
     exceptions: list[ValidationError],
+    unresolved: set[str],
+    props: Any,
 ) -> list[ValidationError]:
-    """``exceptions`` with missing-reference errors dropped.
+    """``exceptions`` with unresolved-reference errors dropped.
 
-    A placeholder widget keeps the reference that could not be resolved,
-    so the controls schema's complaint about that very key (the missing
-    ``chartId``, the kept ``chartUuid``) must not refuse the import --
-    but every other props error still does: an unresolved reference
-    does not switch the schema checks off for the rest of the props.
+    Only the errors ``_excused_error`` attributes to a reference in
+    ``unresolved`` are dropped, message by message; the rest of the
+    props schema still applies to a placeholder widget.
     """
     kept: list[ValidationError] = []
     for ex in exceptions:
         messages = ex.messages
         if isinstance(messages, dict):
-            messages = {
-                pointer: msgs
-                for pointer, msgs in messages.items()
-                if not _is_reference_pointer(str(pointer))
-            }
-            if messages:
-                kept.append(ValidationError(messages))
+            filtered: dict[str, list[str]] = {}
+            for pointer, msgs in messages.items():
+                parts = str(pointer).split("/")[2:]  # drop "" and "props"
+                remaining = [
+                    msg
+                    for msg in msgs
+                    if not _excused_error(parts, str(msg), unresolved, props)
+                ]
+                if remaining:
+                    filtered[str(pointer)] = remaining
+            if filtered:
+                kept.append(ValidationError(filtered))
         else:
             kept.append(ex)
     return kept
@@ -197,14 +279,12 @@ def _placed_placeholder_nodes(definition: dict[str, Any]) -> set[str]:
         widget = widget_types.get(entity.widget_type) if entity else None
         if entity is None or widget is None:
             continue
-        if _has_reference_key(entity.props, UUID_KEYS):
-            placeholders.add(node_id)
-            continue
         errors = control_value_errors(widget, entity.props, None)
-        if errors and all(
-            error["loc"] and error["loc"][-1] in _REFERENCE_PROP_KEYS
+        unresolved = _unresolved_kinds(entity.props)
+        if all(
+            _excused_error(error["loc"], error["message"], unresolved, entity.props)
             for error in errors
-        ):
+        ) and (errors or unresolved):
             placeholders.add(node_id)
     return placeholders
 
@@ -233,10 +313,13 @@ def _check_placeholder_props(
         widget = widget_types.get(node.get("widgetType") or "")
         if widget is None or node.get("schemaVersion") != widget.schema_version:
             continue
+        unresolved = _unresolved_kinds(node["props"])
         errors = [
             error
             for error in control_value_errors(widget, node["props"], None)
-            if not (error["loc"] and error["loc"][-1] in _REFERENCE_PROP_KEYS)
+            if not _excused_error(
+                error["loc"], error["message"], unresolved, node["props"]
+            )
         ]
         if errors:
             issues = "; ".join(
@@ -246,6 +329,32 @@ def _check_placeholder_props(
                 for error in errors
             )
             raise CanvasImportError(f"Cannot import {owner}: {issues}")
+
+
+def _check_resolved_charts(props: Any, owner: str) -> None:
+    """Refuse props naming a resolved chart the importer cannot read.
+
+    A ``chartUuid`` that resolves here becomes a numeric ``chartId``;
+    importing it must not carry a chart the importer has no access to,
+    however many other references in the same props are placeholders.
+    The controls schema checks this too, but only when the rest of
+    the props validate -- an unresolved ``datasetUuid`` beside it is
+    an unknown field there, and that error short-circuits the chart
+    check before the placeholder excuse ever sees it.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset.widgets.builtin import readable_chart
+
+    for mapping in walk_mappings(props):
+        chart_id = mapping.get("chartId")
+        if (
+            isinstance(chart_id, int)
+            and not isinstance(chart_id, bool)
+            and readable_chart(chart_id) is None
+        ):
+            raise CanvasImportError(
+                f"Cannot import {owner}: unknown chart, or no access to it"
+            )
 
 
 def _check_bindings(props: dict[str, Any], owner: str) -> dict[str, Any]:
@@ -292,9 +401,18 @@ def import_widget(
     if existing and not overwrite:
         return existing
     if existing and not _may_overwrite(existing, "Widget"):
-        raise CanvasImportError(
-            "A widget already exists and user doesn't have permissions to overwrite it"
-        )
+        # A saved widget travels as a canvas's dependency, like the
+        # charts and datasets a bundle carries: a canvas editor may
+        # place a widget they can only view, and re-importing that
+        # canvas must not fail over a widget they cannot edit. Reuse
+        # the stored widget unchanged -- the canvas placement check
+        # still refuses a widget the importer cannot read at all.
+        if warnings is not None:
+            warnings.append(
+                f"widget '{config['name']}': already exists and the "
+                "importer cannot edit it; kept as stored"
+            )
+        return existing
     if not existing and not security_manager.can_access("can_write", "Widget"):
         raise CanvasImportError(
             "Widget import requires can_write permission on Widget."
@@ -310,6 +428,7 @@ def import_widget(
     unresolved = _resolve_references(
         properties["props"], f"widget '{config['name']}'", warnings
     )
+    _check_resolved_charts(properties["props"], f"widget '{config['name']}'")
     properties["props"] = _check_bindings(
         properties["props"], f"widget '{config['name']}'"
     )
@@ -332,7 +451,9 @@ def import_widget(
         else None,
     )
     if unresolved:
-        exceptions = _non_reference_exceptions(exceptions)
+        exceptions = _non_reference_exceptions(
+            exceptions, _unresolved_kinds(properties["props"]), properties["props"]
+        )
     elif not exceptions:
         properties["props"] = checked["props"]
         properties["schema_version"] = checked["schema_version"]
@@ -352,6 +473,7 @@ def import_widget(
     widget = Widget(uuid=config["uuid"], revision=1, **properties)
     populate_subjects(properties, exceptions)
     widget.editors = properties.get("editors") or []
+    widget.viewers = properties.get("viewers") or []
     db.session.add(widget)
     db.session.flush()
     return widget
@@ -379,6 +501,13 @@ def import_canvas(
         raise CanvasImportError(
             "A canvas already exists and user doesn't have permissions to overwrite it"
         )
+    if existing:
+        # Hold the canvas row for the import transaction, as a draft
+        # commit or a version restore does: without the lock a
+        # concurrent save can land between the revision read here and
+        # the overwrite below, and both writes claim the same
+        # revision.
+        existing = CanvasDAO.lock(existing.id)
     if not existing and not security_manager.can_access("can_write", "Canvas"):
         raise CanvasImportError(
             "Canvas import requires can_write permission on Canvas."
@@ -460,6 +589,9 @@ def import_canvas(
                 if isinstance(node, dict) and node.get("widgetId") in missing
             )
     placeholder_nodes.update(_placed_placeholder_nodes(definition))
+    for node in (definition.get("nodes") or {}).values():
+        if isinstance(node, dict) and isinstance(node.get("props"), dict):
+            _check_resolved_charts(node["props"], f"canvas '{config['title']}'")
     _check_placeholder_props(
         definition, placeholder_nodes, f"canvas '{config['title']}'"
     )
@@ -530,6 +662,7 @@ def import_canvas(
     exceptions: list[ValidationError] = []
     populate_subjects(properties, exceptions)
     canvas.editors = properties.get("editors") or []
+    canvas.viewers = properties.get("viewers") or []
     db.session.add(canvas)
     db.session.flush()
     if after_create := current_app.config.get("AFTER_ASSET_CREATE"):

@@ -33,6 +33,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from typing import Any
+from uuid import UUID
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,14 @@ REFERENCE_KEYS: dict[str, tuple[str, str]] = {
 UUID_KEYS: dict[str, tuple[str, str]] = {
     uuid_key: (id_key, kind) for id_key, (uuid_key, kind) in REFERENCE_KEYS.items()
 }
+
+
+def _canonical(uuid: Any) -> str:
+    """``uuid`` in canonical form, or as written when it does not parse."""
+    try:
+        return str(UUID(str(uuid)))
+    except ValueError:
+        return str(uuid)
 
 
 def walk_mappings(value: Any) -> Iterator[dict[str, Any]]:
@@ -107,27 +116,42 @@ def rewrite_uuids_to_ids(
     keeps a placement whose chart was deleted: a UUID reference stays in
     place (so re-exporting carries it, and a later import resolves it
     once the asset exists), while a numeric id that export could not
-    rewrite is dropped -- it is local to the exporting environment and
-    would silently name whatever asset carries it here. Either way the
-    placement renders as a placeholder until it is pointed at an asset
-    that exists.
+    rewrite is replaced by a null UUID reference -- the id is local to
+    the exporting environment and would silently name whatever asset
+    carries it here, and the null marker is what lets a re-export of
+    the placeholder be imported again as one. A null or malformed UUID
+    reference is a placeholder too, never a failed import. Either way
+    the placement renders as a placeholder until it is pointed at an
+    asset that exists.
     """
     warnings: list[str] = []
     for mapping in walk_mappings(value):
-        for id_key, (_, kind) in REFERENCE_KEYS.items():
+        dropped: set[str] = set()
+        for id_key, (uuid_key, kind) in REFERENCE_KEYS.items():
             ref_id = mapping.get(id_key)
             if isinstance(ref_id, int) and not isinstance(ref_id, bool):
                 del mapping[id_key]
+                if uuid_key not in mapping:
+                    mapping[uuid_key] = None
+                    dropped.add(uuid_key)
                 warnings.append(
                     f"{kind} reference {id_key}={ref_id} could not be "
                     "resolved (the asset was deleted, or was not readable "
                     "by the exporter); kept as a placeholder"
                 )
         for uuid_key, (id_key, kind) in UUID_KEYS.items():
-            uuid = mapping.get(uuid_key)
-            if uuid is None:
+            if uuid_key not in mapping:
                 continue
-            if ref_id := ids_by_kind.get(kind, {}).get(str(uuid)):
+            uuid = mapping[uuid_key]
+            if uuid is None and uuid_key in dropped:
+                continue  # already warned about above
+            if uuid is None:
+                warnings.append(
+                    f"{kind} reference could not be resolved (the asset "
+                    "was deleted, or was not readable by the exporter); "
+                    "kept as a placeholder"
+                )
+            elif ref_id := ids_by_kind.get(kind, {}).get(_canonical(uuid)):
                 del mapping[uuid_key]
                 mapping[id_key] = ref_id
             else:

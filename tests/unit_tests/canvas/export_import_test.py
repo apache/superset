@@ -85,8 +85,9 @@ def test_reference_rewrite_drops_local_ids_as_placeholders() -> None:
     props: dict[str, Any] = {"chartId": 7}
     warnings = rewrite_uuids_to_ids(props, {"chart": {}})
     # The exporting environment's id names some other chart here, so it
-    # is dropped and the placement kept as a placeholder.
-    assert props == {}
+    # is dropped and the placement kept as a placeholder, marked with a
+    # null UUID reference so a re-export imports as a placeholder again.
+    assert props == {"chartUuid": None}
     assert len(warnings) == 1
     assert "chartId=7" in warnings[0]
     assert "placeholder" in warnings[0]
@@ -846,7 +847,7 @@ def test_assets_import_publishes_only_after_commit(
         "superset.commands.importers.v1.assets.publish_canvas_changed"
     )
     command = ImportAssetsCommand({})
-    mocker.patch.object(command, "validate", return_value=None)
+    mocker.patch.object(command, "validate", return_value=({}, []))
 
     def overwrite_then_fail(*args: Any, **kwargs: Any) -> None:
         kwargs["changed_canvas_ids"].append(7)
@@ -863,3 +864,377 @@ def test_assets_import_publishes_only_after_commit(
     mocker.patch.object(ImportAssetsCommand, "_import", side_effect=overwrite)
     command.run()
     publish.assert_called_once_with(7)
+
+
+@pytest.mark.parametrize(
+    "widget_type,props",
+    [
+        ("echarts", {"dataBinding": {"metrics": ["count"]}}),
+        ("metric-tile", {"dataBinding": {"metrics": ["count"]}}),
+        ("ag-grid-table", {"dataBinding": {"metrics": ["count"]}}),
+        ("filter.select", {"column": "country"}),
+        ("filter.time_range", {"column": "ds"}),
+        (
+            "markdown",
+            {"content": "hi", "dataBinding": {"metrics": ["count"]}},
+        ),
+    ],
+)
+def test_import_widget_with_missing_dataset_keeps_placeholder(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    widget_type: str,
+    props: dict[str, Any],
+) -> None:
+    """A valid widget whose dataset is gone imports as a placeholder.
+
+    Save a widget, delete its dataset, export, import: the dataset
+    reference cannot resolve, and the controls schema's complaint
+    about the missing source -- which lands on the binding, the props
+    or the column, not on the reference key itself -- must not refuse
+    the import. Only the missing dataset is excused; the rest of the
+    props were valid as saved.
+    """
+    from superset.canvas.definition.registry import get_widget_types
+    from superset.commands.canvas.importers.v1.utils import import_widget
+
+    dataset_uuid = str(uuid.uuid4())
+    if "dataBinding" in props:
+        props["dataBinding"]["datasetUuid"] = dataset_uuid
+    else:
+        props["datasetUuid"] = dataset_uuid
+    warnings: list[str] = []
+    widget = import_widget(
+        {
+            "uuid": str(uuid.uuid4()),
+            "widget_type": widget_type,
+            "schema_version": get_widget_types()[widget_type].schema_version,
+            "name": "Missing dataset",
+            "description": None,
+            "props": props,
+            "version": "1.0.0",
+        },
+        warnings=warnings,
+    )
+    session.commit()
+    assert dataset_uuid in json.dumps(widget.props)
+    assert any(dataset_uuid in warning for warning in warnings)
+
+
+def test_import_canvas_inline_missing_dataset_keeps_placeholder(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """The same missing-dataset placeholder for an inline placement."""
+    from superset.canvas.definition.registry import get_widget_types
+    from superset.canvas.definition.schemas import empty_definition
+    from superset.commands.canvas.importers.v1.utils import import_canvas
+
+    dataset_uuid = str(uuid.uuid4())
+    definition = empty_definition()
+    definition["nodes"] = {
+        "filter": {
+            "widgetType": "markdown",
+            "schemaVersion": get_widget_types()["markdown"].schema_version,
+            "props": {
+                "content": "hi",
+                "dataBinding": {"datasetUuid": dataset_uuid, "metrics": ["count"]},
+            },
+        }
+    }
+    definition["root"]["children"] = ["filter"]
+    warnings: list[str] = []
+    canvas = import_canvas(_canvas_config(definition), warnings=warnings)
+    session.commit()
+    stored = json.loads(canvas.definition)
+    assert (
+        stored["nodes"]["filter"]["props"]["dataBinding"]["datasetUuid"] == dataset_uuid
+    )
+    assert any(dataset_uuid in warning for warning in warnings)
+
+
+def test_import_widget_with_malformed_chart_uuid_keeps_placeholder(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """A malformed chart UUID is a placeholder, not a failed import."""
+    from superset.commands.canvas.importers.v1.utils import import_widget
+
+    warnings: list[str] = []
+    widget = import_widget(
+        {
+            "uuid": str(uuid.uuid4()),
+            "widget_type": "chart",
+            "schema_version": 1,
+            "name": "Revenue",
+            "description": None,
+            "props": {"chartUuid": "not-a-uuid"},
+            "version": "1.0.0",
+        },
+        warnings=warnings,
+    )
+    session.commit()
+    assert widget.props == {"chartUuid": "not-a-uuid"}
+    assert any("not-a-uuid" in warning for warning in warnings)
+
+
+def test_dropped_chart_placeholder_reimports(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """A placeholder whose chartId was dropped re-exports and re-imports.
+
+    The dropped id leaves a null ``chartUuid`` marker, so the exported
+    props still say the chart is unresolved instead of failing the
+    controls schema's required ``chartId`` on the next import.
+    """
+    from superset.canvas.definition.schemas import empty_definition
+    from superset.commands.canvas.importers.v1.utils import (
+        import_canvas,
+        import_widget,
+    )
+
+    def chart_config(props: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "uuid": str(uuid.uuid4()),
+            "widget_type": "chart",
+            "schema_version": 1,
+            "name": "Revenue",
+            "description": None,
+            "props": props,
+            "version": "1.0.0",
+        }
+
+    widget = import_widget(chart_config({"chartId": 999999}), warnings=[])
+    session.commit()
+    assert widget.props == {"chartUuid": None}
+    # Re-export carries the marker; re-import keeps the placeholder.
+    warnings: list[str] = []
+    again = import_widget(chart_config(dict(widget.props)), warnings=warnings)
+    session.commit()
+    assert again.props == {"chartUuid": None}
+    assert any("placeholder" in warning for warning in warnings)
+
+    definition = empty_definition()
+    definition["nodes"] = {
+        "filter": {
+            "widgetType": "markdown",
+            "schemaVersion": 1,
+            "props": {
+                "content": "hi",
+                "dataBinding": {"datasetId": 999999, "metrics": ["count"]},
+            },
+        }
+    }
+    definition["root"]["children"] = ["filter"]
+    canvas = import_canvas(_canvas_config(definition), warnings=[])
+    session.commit()
+    exported = json.loads(canvas.definition)
+    assert exported["nodes"]["filter"]["props"]["dataBinding"] == {
+        "metrics": ["count"],
+        "datasetUuid": None,
+    }
+    reimported = import_canvas(_canvas_config(exported), warnings=[])
+    session.commit()
+    assert json.loads(reimported.definition)["nodes"]["filter"]["props"][
+        "dataBinding"
+    ] == {"metrics": ["count"], "datasetUuid": None}
+
+
+def test_unreadable_chart_not_excused_by_missing_dataset(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """A resolved but unreadable chart still refuses the import.
+
+    The placeholder excuse covers only the reference that could not
+    be resolved: a chart node whose ``chartUuid`` resolves to a chart
+    the importer cannot read must not slip through because its
+    ``datasetUuid`` is missing.
+    """
+    from superset.canvas.definition.schemas import empty_definition
+    from superset.commands.canvas.importers.v1.utils import (
+        import_canvas,
+        import_widget,
+    )
+    from superset.models.slice import Slice
+
+    chart = Slice(
+        datasource_id=1,
+        datasource_type="table",
+        datasource_name="t",
+        slice_name="Secret",
+        viz_type="table",
+    )
+    session.add(chart)
+    session.commit()
+    mocker.patch(
+        "superset.widgets.builtin.security_manager.can_access_chart",
+        return_value=False,
+    )
+    props = {"chartUuid": str(chart.uuid), "datasetUuid": str(uuid.uuid4())}
+    with pytest.raises(CanvasImportError, match="unknown chart"):
+        import_widget(
+            {
+                "uuid": str(uuid.uuid4()),
+                "widget_type": "chart",
+                "schema_version": 1,
+                "name": "Secret",
+                "description": None,
+                "props": dict(props),
+                "version": "1.0.0",
+            },
+            warnings=[],
+        )
+
+    definition = empty_definition()
+    definition["nodes"] = {
+        "chart": {"widgetType": "chart", "schemaVersion": 1, "props": dict(props)}
+    }
+    definition["root"]["children"] = ["chart"]
+    with pytest.raises(CanvasImportError, match="unknown chart"):
+        import_canvas(_canvas_config(definition), warnings=[])
+
+
+def test_overwrite_reuses_widget_importer_cannot_edit(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """A view-only placed widget does not block a canvas overwrite.
+
+    The widget travels as the canvas's dependency, like its charts:
+    an importer who can view but not edit it reuses the stored widget
+    unchanged instead of failing the whole overwrite.
+    """
+    from superset.commands.canvas.importers.v1.utils import import_widget
+
+    mocker.patch(
+        "superset.commands.canvas.importers.v1.utils.security_manager.is_admin",
+        return_value=False,
+    )
+    mocker.patch(
+        "superset.commands.canvas.importers.v1.utils.security_manager.is_editor",
+        return_value=False,
+    )
+    mocker.patch(
+        "superset.commands.canvas.importers.v1.utils.get_user",
+        return_value=object(),
+    )
+    warnings: list[str] = []
+    widget = import_widget(
+        {
+            "uuid": str(bundle["widget"].uuid),
+            "widget_type": "markdown",
+            "schema_version": 1,
+            "name": "Renamed elsewhere",
+            "description": None,
+            "props": {"content": "Changed"},
+            "version": "1.0.0",
+        },
+        overwrite=True,
+        warnings=warnings,
+    )
+    assert widget.id == bundle["widget"].id
+    assert widget.name == "Intro"
+    assert widget.props == {"content": "Hello"}
+    assert any("kept as stored" in warning for warning in warnings)
+
+
+def test_overwrite_import_locks_canvas_row(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """An overwrite holds the canvas row lock, like a draft commit."""
+    from superset.commands.canvas.importers.dispatcher import ImportCanvasesCommand
+    from superset.daos.canvas import CanvasDAO
+
+    lock = mocker.patch.object(CanvasDAO, "lock", wraps=CanvasDAO.lock)
+    ImportCanvasesCommand(bundle["contents"], overwrite=True).run()
+    lock.assert_called_once_with(bundle["canvas"].id)
+
+
+def test_import_sets_default_viewers(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """Default viewers land on a new canvas and widget, not just editors."""
+    from superset.commands.canvas.importers.v1.utils import (
+        import_canvas,
+        import_widget,
+    )
+    from superset.subjects.models import Subject
+
+    editor = Subject(id=101, label="editor", type=1)
+    viewer = Subject(id=102, label="viewer", type=1)
+    session.add_all([editor, viewer])
+    session.commit()
+    mocker.patch(
+        "superset.commands.canvas.importers.v1.utils.populate_subjects",
+        side_effect=lambda properties, exceptions: properties.update(
+            editors=[editor], viewers=[viewer]
+        ),
+    )
+
+    widget = import_widget(
+        {
+            "uuid": str(uuid.uuid4()),
+            "widget_type": "markdown",
+            "schema_version": 1,
+            "name": "Intro",
+            "description": None,
+            "props": {"content": "Hello"},
+            "version": "1.0.0",
+        },
+        warnings=[],
+    )
+    assert [s.id for s in widget.editors] == [101]
+    assert [s.id for s in widget.viewers] == [102]
+
+    from superset.canvas.definition.schemas import empty_definition
+
+    definition = empty_definition()
+    canvas = import_canvas(_canvas_config(definition), warnings=[])
+    session.commit()
+    assert [s.id for s in canvas.editors] == [101]
+    assert [s.id for s in canvas.viewers] == [102]
+
+
+def test_assets_import_with_missing_dataset_canvas_still_imports_dashboard(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """A canvas widget whose dataset is gone does not block the bundle."""
+    from superset.canvas.definition.registry import get_widget_types
+    from superset.commands.importers.v1.assets import ImportAssetsCommand
+    from superset.models.canvas import Canvas
+    from superset.models.dashboard import Dashboard
+    from superset.widgets.models import Widget
+
+    mocker.patch(
+        "superset.commands.importers.v1.assets.security_manager.can_access",
+        return_value=True,
+    )
+    configs = _assets_configs(bundle, with_canvas=True)
+    widget_file = next(n for n in configs if n.startswith("widgets/"))
+    dataset_uuid = str(uuid.uuid4())
+    configs[widget_file].update(
+        widget_type="echarts",
+        schema_version=get_widget_types()["echarts"].schema_version,
+        props={"dataBinding": {"datasetUuid": dataset_uuid, "metrics": ["count"]}},
+    )
+    warnings: list[str] = []
+    ImportAssetsCommand._import(configs, warnings=warnings)  # noqa: SLF001
+    session.commit()
+    dashboard = session.query(Dashboard).one()
+    assert dashboard.theme_id == bundle["theme"].id
+    assert session.query(Canvas).one()
+    assert dataset_uuid in json.dumps(session.query(Widget).one().props)
+    assert any(dataset_uuid in warning for warning in warnings)

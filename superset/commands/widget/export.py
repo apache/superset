@@ -81,11 +81,10 @@ class ExportWidgetsCommand(ExportModelsCommand):
         # was already access-checked.
         self._widgets = widgets
 
-    def validate(self) -> None:
+    def validate(self) -> list[Widget]:  # type: ignore[override]
         if self._widgets is not None:
-            self._models = list(self._widgets)
-            return
-        super().validate()
+            return list(self._widgets)
+        return super().validate()  # type: ignore[return-value]
 
     @staticmethod
     def _file_name(model: Widget) -> str:
