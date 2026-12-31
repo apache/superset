@@ -20,12 +20,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from marshmallow import ValidationError
+
 from superset.commands.chart.exceptions import (
     ChartForbiddenError,
     ChartNotFoundError,
     ChartUpdateFailedError,
 )
+from superset.commands.chart.utils import resolve_trusted_secondary_for_save
 from superset.commands.version_restore import BaseRestoreVersionCommand
+from superset.exceptions import SupersetSecurityException
 from superset.models.slice import Slice
 from superset.versioning.queries import resolve_version
 from superset.versioning.restore import lock_snapshot_datasource
@@ -59,3 +63,20 @@ class RestoreChartVersionCommand(BaseRestoreVersionCommand):
         )
         if snapshot is not None:
             lock_snapshot_datasource(Slice, entity, snapshot[1])
+
+    def _after_revert(self, entity: Any, live: Any) -> None:
+        """Re-authorize a restored secondary datasource for the restoring user.
+
+        The secondary columns are versioned, so a restore can bring back a
+        grant that was since removed. Denied access rolls the restore back; a
+        secondary that no longer resolves is cleared.
+        """
+        if getattr(entity, "secondary_datasource_ref", None) is None:
+            return
+        try:
+            resolve_trusted_secondary_for_save(entity.params_dict, entity.viz_type)
+        except (SupersetSecurityException, ChartForbiddenError) as ex:
+            raise self.forbidden_exc() from ex
+        except ValidationError:
+            entity.secondary_datasource_id = None
+            entity.secondary_datasource_type = None

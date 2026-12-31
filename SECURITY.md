@@ -84,6 +84,15 @@ The `sql_lab` role is *additive*: it grants the SQL Lab permission set on top of
 
 Deployments may grant or revoke individual view-menu permissions, which shifts the boundary for that deployment but does not redefine the model. Any custom role created by an operator inherits the same principle: its capabilities are whatever the operator has explicitly granted it. The Public principal follows the same rule: operators may grant the Public role read access to specific datasets or dashboards (typically for anonymous reporting use cases), which shifts the boundary for that deployment without redefining the model.
 
+For a direct chart-data request bound to a saved Mixed Timeseries chart, a
+dashboard or chart-viewer grant may cover both the chart's primary datasource
+and its saved secondary datasource. The secondary reference is trusted only
+after the server validates the saver can access it; request payloads cannot
+declare or replace that reference. Embedded guests remain restricted to their
+authorized dashboard and token dataset allowlist, and row-level security still
+applies to both datasources. This scoped grant does not extend to native
+filters, multilayer child charts, drill actions, or unrelated datasources.
+
 ### Async Execution and Realtime Notifications
 
 Asynchronous execution paths do not create a separate data-access capability. A background task is a continuation of an already-authorized action, such as reading chart data or executing SQL through SQL Lab. The initiating route, command, or scheduler must enforce the same route-level and object-level checks the synchronous path would enforce before it creates the task, and the worker must execute under the initiating principal's effective identity when row-level security, impersonation, embedded guest-token scope, or similar controls affect the result.

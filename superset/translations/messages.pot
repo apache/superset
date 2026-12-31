@@ -14598,6 +14598,9 @@ msgstr ""
 msgid "Secondary currency format"
 msgstr ""
 
+msgid "Secondary datasource must be in the form '<id>__<type>'."
+msgstr ""
+
 msgid "Secondary text"
 msgstr ""
 
