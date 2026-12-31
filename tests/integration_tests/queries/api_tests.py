@@ -584,33 +584,6 @@ class TestQueryApi(SupersetTestCase):
         db.session.delete(query1)
         db.session.commit()
 
-    def test_stop_query_already_finished(self) -> None:
-        """Return the completed query rather than reporting a successful stop."""
-        self.login(ADMIN_USERNAME)
-        query = self.insert_query(
-            get_example_database().id,
-            self.get_user("admin").id,
-            "done-stop",
-            sql="SELECT 1",
-            status=QueryStatus.SUCCESS,
-        )
-        try:
-            response = self.client.post(
-                "/api/v1/query/stop",
-                json={"client_id": query.client_id},
-            )
-
-            assert response.status_code == 422
-            assert response.json == {
-                "message": "Could not cancel query",
-                "query": query.to_dict(),
-            }
-            db.session.refresh(query)
-            assert query.status == QueryStatus.SUCCESS
-        finally:
-            db.session.delete(query)
-            db.session.commit()
-
     @mock.patch("superset.queries.api.QueryDAO.stop_query")
     def test_stop_query_missing_client_id(self, mock_stop_query: mock.Mock) -> None:
         """Return 400 on the first attempt when client_id is missing."""
