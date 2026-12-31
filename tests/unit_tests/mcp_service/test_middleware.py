@@ -1968,9 +1968,9 @@ class TestToolResultWrapping:
         context.message.name = "get_dataset_info"
         payload = DatasetInfo(
             id=10,
-            table_name="sales",
+            table_name="sales_" + "x" * 65,
             columns=[
-                TableColumnInfo(column_name=f"c{i:03d}", description="x" * 339)
+                TableColumnInfo(column_name=f"c{i:03d}", description="x" * 314)
                 for i in range(120)
             ],
         ).model_dump(mode="json", by_alias=True)
