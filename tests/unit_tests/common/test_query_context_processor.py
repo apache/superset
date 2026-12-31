@@ -2109,21 +2109,23 @@ def test_ensure_totals_available_skips_datasource_metadata_queries(
     processor = QueryContextProcessor(mock_query_context)
     processor._qc_datasource = mock_datasource
 
-    mock_query_result = MagicMock()
-    mock_query_result.df = pd.DataFrame({"Amount In": [10.0]})
-
     with patch.object(
-        mock_query_context, "get_query_result", return_value=mock_query_result
-    ) as get_query_result:
+        processor,
+        "get_df_payload",
+        return_value={
+            "df": pd.DataFrame({"Amount In": [10.0]}),
+            "status": QueryStatus.SUCCESS,
+        },
+    ) as get_df_payload:
         processor.ensure_totals_available()
 
     if runs_totals:
-        get_query_result.assert_called_once_with(totals_query)
+        get_df_payload.assert_called_once_with(totals_query)
         assert main_query.post_processing[0]["options"]["contribution_totals"] == {
             "Amount In": 10.0
         }
     else:
-        get_query_result.assert_not_called()
+        get_df_payload.assert_not_called()
         assert main_query.post_processing == [{"operation": "contribution"}]
 
 
