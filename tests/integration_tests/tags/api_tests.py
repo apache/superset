@@ -565,6 +565,54 @@ class TestTagApi(InsertChartMixin, SupersetTestCase):
         assert tags.count() == 0
 
     @pytest.mark.usefixtures("create_tags")
+    def test_delete_tag_by_pk(self):
+        """
+        Tag API: ``DELETE /api/v1/tag/<pk>`` applies the same creator-or-admin
+        and system-tag rules as the bulk delete route.
+        """
+        tag = db.session.query(Tag).filter(Tag.name == "example_tag_1").one()
+        tag_id = tag.id
+        system_tag = Tag(name="system:pk_delete_example", type=TagType.type)
+        db.session.add(system_tag)
+        db.session.commit()
+        system_tag_id = system_tag.id
+
+        try:
+            # a non-admin who did not create the tag may not delete it,
+            # through either route
+            self.login(GAMMA_USERNAME)
+            rv = self.client.delete(f"api/v1/tag/{tag_id}", follow_redirects=True)
+            assert rv.status_code == 422
+            uri = f"api/v1/tag/?q={prison.dumps(['example_tag_1'])}"
+            rv = self.client.delete(uri, follow_redirects=True)
+            assert rv.status_code == 422
+            assert db.session.query(Tag).filter(Tag.id == tag_id).count() == 1
+
+            # system tags are refused, even for an admin
+            self.logout()
+            self.login(ADMIN_USERNAME)
+            rv = self.client.delete(
+                f"api/v1/tag/{system_tag_id}", follow_redirects=True
+            )
+            assert rv.status_code == 422
+            assert db.session.query(Tag).filter(Tag.id == system_tag_id).count() == 1
+
+            # an admin may delete a custom tag
+            rv = self.client.delete(f"api/v1/tag/{tag_id}", follow_redirects=True)
+            assert rv.status_code == 200
+            assert db.session.query(Tag).filter(Tag.id == tag_id).count() == 0
+        finally:
+            db.session.query(Tag).filter(Tag.id == system_tag_id).delete()
+            db.session.commit()
+
+    def test_delete_tag_by_pk_not_found(self):
+        self.login(ADMIN_USERNAME)
+        existing_ids = [tag_id for (tag_id,) in db.session.query(Tag.id).all()]
+        non_existent_id = max(existing_ids, default=0) + 1
+        rv = self.client.delete(f"api/v1/tag/{non_existent_id}", follow_redirects=True)
+        assert rv.status_code == 404
+
+    @pytest.mark.usefixtures("create_tags")
     def test_delete_favorite_tag(self):
         self.login(ADMIN_USERNAME)
         user_id = self.get_user(username="admin").get_id()

@@ -45,6 +45,17 @@ class TagDeleteFailedError(DeleteFailedError):
     message = _("Tag could not be deleted.")
 
 
+class TagDeleteForbiddenValidationError(ValidationError):
+    """A tag exists but may not be deleted: it is a system-generated tag, or
+    the caller is neither an admin nor the tag's creator. It is a
+    ``ValidationError`` so it can be collected into a ``TagInvalidError``
+    alongside other validation failures.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, field_name="tags")
+
+
 class TaggedObjectDeleteFailedError(DeleteFailedError):
     message = _("Tagged Object could not be deleted.")
 
