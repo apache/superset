@@ -62,7 +62,7 @@ def session_engine(tmp_path: Path) -> Iterator[Engine]:
     engine.dispose()
 
 
-def _make_command(**overrides: MagicMock) -> ExecuteSqlCommand:
+def _make_command(**overrides: Any) -> ExecuteSqlCommand:
     kwargs: dict[str, MagicMock] = {
         "execution_context": MagicMock(),
         "query_dao": MagicMock(),

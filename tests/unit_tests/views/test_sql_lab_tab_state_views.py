@@ -27,12 +27,12 @@ methods themselves is under test here.
 """
 
 import pytest
-from flask import current_app
+from flask import current_app, Response
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset import db
-from superset.models.sql_lab import Query, TableSchema, TabState
+from superset.models.sql_lab import Query, SavedQuery, TableSchema, TabState
 from superset.utils import json
 from superset.views.sql_lab.views import (
     TableSchemaView,
@@ -551,3 +551,101 @@ def test_put_stores_a_latest_query_id_the_caller_owns(
     session.expire_all()
     refreshed = session.query(TabState).filter_by(id=tab_state.id).one()
     assert refreshed.latest_query_id == "owner-query-2"
+
+
+def _post_tab_state(query_editor: dict[str, object]) -> Response:
+    view = TabStateView()
+    with current_app.test_request_context(
+        method="POST", data={"queryEditor": json.dumps(query_editor)}
+    ):
+        return TabStateView.post.__wrapped__(view)
+
+
+def test_post_with_stale_saved_query_creates_unlinked_tab(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """
+    A ``remoteId`` that points to a deleted saved query is dropped: the tab is
+    created unlinked, other tabs are deactivated, a warning is logged and
+    ``logger.exception`` is not called.
+    """
+    owner_id = 2
+    old_tab, _query = _create_tab_state_and_query(
+        session, owner_id=owner_id, latest_query_client_id="owner-query-1"
+    )
+    session.commit()
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=owner_id)
+    logger = mocker.patch("superset.views.sql_lab.views.logger")
+
+    response = _post_tab_state({"name": "t", "dbId": 1, "remoteId": 5})
+
+    assert response.status_code == 200
+    new_id = json.loads(response.get_data(as_text=True))["id"]
+    session.expire_all()
+    new_tab = session.query(TabState).filter_by(id=new_id).one()
+    assert new_tab.saved_query_id is None
+    assert new_tab.active is True
+    assert session.query(TabState).filter_by(id=old_tab.id).one().active is False
+    logger.warning.assert_called_once()
+    logger.exception.assert_not_called()
+
+
+def test_post_with_existing_saved_query_links_it(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """An existing saved query is still linked to the new tab state."""
+    saved_query = SavedQuery(label="q", sql="SELECT 1")
+    session.add(saved_query)
+    session.commit()
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=2)
+    logger = mocker.patch("superset.views.sql_lab.views.logger")
+
+    response = _post_tab_state({"name": "t", "dbId": 1, "remoteId": saved_query.id})
+
+    assert response.status_code == 200
+    assert session.query(TabState).one().saved_query_id == saved_query.id
+    logger.warning.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "editor_extra",
+    [
+        pytest.param({}, id="absent"),
+        pytest.param({"remoteId": None}, id="none"),
+        pytest.param({"remoteId": "abc"}, id="string"),
+        pytest.param({"remoteId": "5"}, id="numeric_string"),
+        pytest.param({"remoteId": True}, id="bool"),
+        pytest.param({"remoteId": 1.5}, id="float"),
+        pytest.param({"remoteId": [1]}, id="list"),
+    ],
+)
+def test_post_without_valid_remote_id_creates_unlinked_tab(
+    session: Session, mocker: MockerFixture, editor_extra: dict[str, object]
+) -> None:
+    """Missing or non-integer ``remoteId`` values yield an unlinked tab."""
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=2)
+    logger = mocker.patch("superset.views.sql_lab.views.logger")
+
+    response = _post_tab_state({"name": "t", "dbId": 1, **editor_extra})
+
+    assert response.status_code == 200
+    assert session.query(TabState).one().saved_query_id is None
+    logger.exception.assert_not_called()
+
+
+def test_post_commit_failure_is_still_logged_as_exception(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """Failures other than a stale saved query keep ``logger.exception``."""
+    saved_query = SavedQuery(label="q", sql="SELECT 1")
+    session.add(saved_query)
+    session.commit()
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=2)
+    mocker.patch.object(db.session, "commit", side_effect=RuntimeError("boom"))
+    logger = mocker.patch("superset.views.sql_lab.views.logger")
+
+    response = _post_tab_state({"name": "t", "dbId": 1, "remoteId": saved_query.id})
+
+    assert response.status_code == 400
+    assert response.json["error"] == UNEXPECTED_ERROR_MESSAGE
+    logger.exception.assert_called_once()
