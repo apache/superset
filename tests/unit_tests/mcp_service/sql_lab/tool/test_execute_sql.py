@@ -514,6 +514,52 @@ class TestExecuteSql:
     @patch("superset.security_manager", new_callable=MagicMock)
     @patch("superset.db")
     @pytest.mark.asyncio
+    async def test_execute_sql_write_target_denied(
+        self, mock_db, mock_security_manager, mcp_server
+    ):
+        """A query whose write target the user cannot act on is rejected after
+        the per-table check passes, and never executed."""
+        mock_database = _mock_database()
+        mock_db.session.query.return_value.filter_by.return_value.first.return_value = (
+            mock_database
+        )
+        message = "You need access to the following tables: secret_table"
+        mock_security_manager.raise_for_write_target_access.side_effect = (
+            SupersetSecurityException(
+                SupersetError(
+                    message=message,
+                    error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+                    level=ErrorLevel.ERROR,
+                )
+            )
+        )
+
+        request = {
+            "database_id": 1,
+            "sql": "DELETE FROM secret_table",
+            "limit": 10,
+        }
+
+        async with Client(mcp_server) as client:
+            result = await client.call_tool("execute_sql", {"request": request})
+            data = result.structured_content
+            assert data["success"] is False
+            assert data["error"] == message
+
+        mock_security_manager.raise_for_access.assert_called_once()
+        mock_security_manager.raise_for_write_target_access.assert_called_once_with(
+            database=mock_database,
+            sql="DELETE FROM secret_table",
+            catalog=None,
+            schema=None,
+            template_params={},
+            rendered_sql="DELETE FROM secret_table",
+        )
+        mock_database.execute.assert_not_called()
+
+    @patch("superset.security_manager", new_callable=MagicMock)
+    @patch("superset.db")
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("template_params", [None, {}, {"a": 1}])
     async def test_execute_sql_authorizes_the_sql_that_executes(
         self, mock_db, mock_security_manager, mcp_server, template_params
@@ -536,7 +582,7 @@ class TestExecuteSql:
 
         request: dict[str, Any] = {
             "database_id": 1,
-            "sql": "SELECT id FROM users",
+            "sql": "SELECT id FROM {{ ['users', 'secrets'] | random }}",
             "limit": 10,
         }
         if template_params is not None:
@@ -550,6 +596,13 @@ class TestExecuteSql:
         executed_sql, options = mock_database.execute.call_args[0]
         assert check_kwargs["rendered_sql"] == executed_sql
         assert check_kwargs["template_params"] == (template_params or {})
+        # The write and DDL target check sees the same rendered text.
+        write_kwargs = (
+            mock_security_manager.raise_for_write_target_access.call_args.kwargs
+        )
+        assert write_kwargs["sql"] == request["sql"]
+        assert write_kwargs["rendered_sql"] == executed_sql
+        assert write_kwargs["template_params"] == (template_params or {})
         assert options.template_params is None
 
     @patch("superset.security_manager", new_callable=MagicMock)

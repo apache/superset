@@ -287,7 +287,7 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
 
     try:
         # Import inside function to avoid initialization issues
-        from superset import db, is_feature_enabled
+        from superset import db, is_feature_enabled, security_manager
         from superset.models.core import Database
         from superset.sqllab.utils import render_and_authorize_sql
 
@@ -328,6 +328,16 @@ async def execute_sql(request: ExecuteSqlRequest, ctx: Context) -> ExecuteSqlRes
                     template_params,
                     catalog=request.catalog,
                     schema=request.schema_name,
+                )
+                # Write and DDL targets of the rendered text, as SQL Lab
+                # execution checks them (``CanAccessQueryValidatorImpl``).
+                security_manager.raise_for_write_target_access(
+                    database=database,
+                    sql=request.sql,
+                    catalog=request.catalog,
+                    schema=request.schema_name,
+                    template_params=template_params,
+                    rendered_sql=rendered_sql,
                 )
             except SupersetSecurityException as ex:
                 await ctx.warning(

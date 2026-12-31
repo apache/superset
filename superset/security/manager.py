@@ -26,6 +26,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Set as AbstractSet
 from contextlib import contextmanager
+from contextvars import ContextVar
 from math import ceil
 from types import SimpleNamespace
 from typing import (
@@ -171,6 +172,15 @@ if TYPE_CHECKING:
     from superset.semantic_layers.models import SemanticLayer, SemanticView
 
 logger = logging.getLogger(__name__)
+
+# The (database, SQL) pair the built-in query check of ``raise_for_access``
+# last authorized in this context. ``raise_for_write_target_access`` reads it
+# to tell an override of ``raise_for_access`` that calls through to the
+# built-in check (and so keeps the write or DDL target check) from one that
+# replaces it.
+_builtin_sql_check: ContextVar[tuple[Any, str] | None] = ContextVar(
+    "_builtin_sql_check", default=None
+)
 
 
 def get_conf() -> Any:
@@ -7506,6 +7516,523 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         """
         return []
 
+    def raise_for_write_target_access(  # noqa: C901
+        # pylint: disable=too-many-arguments
+        self,
+        *,
+        database: Optional["Database"] = None,
+        sql: Optional[str] = None,
+        catalog: Optional[str] = None,
+        schema: Optional[str] = None,
+        template_params: Optional[dict[str, Any]] = None,
+        query: Optional["Query"] = None,
+        rendered_sql: Optional[str] = None,
+    ) -> None:
+        """
+        Raise an exception if the user cannot act on the write or DDL targets of
+        a SQL Lab query or ``sql`` string.
+
+        The write or DDL target of a statement (the INSERT / UPDATE / DELETE /
+        MERGE / COPY target, the DROP / TRUNCATE / ALTER target, the CREATE
+        INDEX ON-table and the CREATE OR REPLACE target) is not a read source,
+        so the per-table check in ``raise_for_access`` does not cover it. This
+        method checks it with its own rule (see ``_get_denied_write_targets``).
+        Temporary and session objects and tables created earlier in the same
+        script are not checked (see ``SQLScript.get_write_target_tables``).
+
+        It is meant to be called right after ``raise_for_access`` by the call
+        sites that authorize a statement right before executing it (SQL Lab
+        execution, MCP ``execute_sql``, alert query execution and alert query
+        validation). Re-validation of a query that already ran (results fetch,
+        CSV and streaming export), which writes nothing, does not call it.
+
+        It parses and qualifies the SQL exactly as the query branch of
+        ``raise_for_access`` does. Database-level access grants access and, as
+        on the strict (``force_dataset_match``) path of ``raise_for_access``,
+        query authorship grants nothing.
+
+        Deployments that customize the per-table check keep their own
+        semantics, since this check only complements the built-in
+        ``raise_for_access``: when ``raise_for_access`` is overridden (by a
+        ``SupersetSecurityManager`` subclass or on the instance), it runs only
+        if the override called through to the built-in check, which then
+        authorized this same SQL. The
+        ``EXTRA_RAISE_FOR_ACCESS_BYPASS`` hook is consulted as on the read
+        path: the check is skipped only when the hook actually authorizes the
+        access, not merely because a hook is configured. SQL that
+        is not a string, or without any write or DDL target candidate (e.g. a
+        plain ``SELECT``), returns before the hook, Jinja rendering and default
+        schema resolution.
+
+        :param database: The Superset database (with ``sql``)
+        :param sql: The SQL string (requires ``database``)
+        :param catalog: Optional catalog name (with ``sql``)
+        :param schema: Optional schema name (with ``sql``)
+        :param template_params: Optional template parameters for Jinja templating
+        :param query: The SQL Lab query
+        :param rendered_sql: As in ``raise_for_access``: the already-rendered
+            text of ``sql`` or ``query.sql``, checked as-is. An empty string
+            (the pre-render pass, which only covers partition macro tables)
+            checks nothing here; the write or DDL targets are checked on the
+            rendered text
+        :raises SupersetSecurityException: If a write or DDL target is a
+            registered physical dataset the user cannot act on
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.models.sql_lab import Query
+
+        if not (sql and database):
+            sql = None
+            if not (query and hasattr(query, "sql") and hasattr(query, "catalog")):
+                return
+            if hasattr(query, "database"):
+                database = query.database
+        # The same SQL selection as ``raise_for_access``. It may not be a string
+        # (e.g. a mocked query); nothing is checked then.
+        if rendered_sql is not None:
+            sql_for_parse = rendered_sql
+        else:
+            sql_for_parse = sql or self._get_query_sql(query)
+        if (
+            database is None
+            or not isinstance(sql_for_parse, str)
+            or self._override_skips_builtin_check(database, sql_for_parse)
+            or not sql_for_parse
+            or self.can_access_database(database)
+        ):
+            return
+        if not self._may_have_write_targets(database, sql_for_parse):
+            return
+
+        # Extension hook: as on the read path, the check is skipped only when
+        # the hook actually authorizes this access, not merely because a hook is
+        # configured. A configured hook that does not grant access leaves the
+        # write or DDL target check to run. The same (all-None) arguments the
+        # query branch of ``raise_for_access`` passed are passed here, so the
+        # hook returns the same answer it gave there.
+        if bypass := current_app.config.get("EXTRA_RAISE_FOR_ACCESS_BYPASS"):
+            if bypass(
+                user_id=get_user_id(),
+                dashboard=None,
+                chart=None,
+                datasource=None,
+                query_context=None,
+            ):
+                return
+
+        if sql:
+            query = self._build_ephemeral_query(database, sql, catalog, schema)
+        query = cast(Query, query)
+
+        default_catalog = database.get_default_catalog()
+        default_schema, parse_result, _ = self._parse_query_sql(
+            database, query, template_params, rendered_sql
+        )
+
+        write_catalog = query.catalog or default_catalog
+        targets = {
+            table_.qualify(catalog=write_catalog, schema=default_schema)
+            for table_ in parse_result.script.get_write_target_tables(
+                default_schema=default_schema,
+                default_catalog=write_catalog,
+            )
+        }
+        if not targets:
+            return
+
+        if denied := self._get_denied_write_targets(
+            database,
+            targets,
+            default_catalog,
+        ):
+            raise SupersetSecurityException(self.get_table_access_error_object(denied))
+
+    def _is_raise_for_access_overridden(self) -> bool:
+        """
+        Return whether ``raise_for_access`` is overridden, by a
+        ``SupersetSecurityManager`` subclass or on the instance.
+        """
+        return (
+            getattr(self.raise_for_access, "__func__", None)
+            is not SupersetSecurityManager.raise_for_access
+        )
+
+    def _override_skips_builtin_check(self, database: "Database", sql: str) -> bool:
+        """
+        Return whether an override of ``raise_for_access`` replaced the built-in
+        check for ``sql`` on ``database`` instead of calling through to it.
+
+        The (database, SQL) pair the built-in check last authorized is consumed
+        here, so it never applies to a later check.
+        """
+        if not self._is_raise_for_access_overridden():
+            return False
+        authorized = _builtin_sql_check.get()
+        _builtin_sql_check.set(None)
+        return not (authorized and authorized[0] is database and authorized[1] == sql)
+
+    @staticmethod
+    def _build_ephemeral_query(
+        database: "Database",
+        sql: str,
+        catalog: str | None,
+        schema: str | None,
+    ) -> "Query":
+        """
+        Build the ephemeral, never persisted Query that authorizes a raw ``sql``
+        string against ``database``.
+
+        Shared by ``raise_for_access`` and ``raise_for_write_target_access``.
+        It always stamps the current user as its author, since there is no
+        real query to attribute authorship to yet.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.models.sql_lab import Query
+        from superset.utils.core import shortid
+
+        query = Query(
+            sql=sql,
+            schema=schema,
+            catalog=catalog,
+            client_id=shortid()[:10],
+            user_id=get_user_id(),
+        )
+        # Avoid backref events: a read-only access check must not dirty the
+        # database and evict its cached engines on the next session flush.
+        set_committed_value(query, "database", database)
+        return query
+
+    @staticmethod
+    def _get_query_sql(query: Any) -> Any:
+        """
+        Return the SQL to authorize for a SQL Lab ``query`` when the caller
+        hands over no rendered text.
+
+        Shared by ``raise_for_access`` and ``raise_for_write_target_access``.
+        The rendered ``executed_sql`` is preferred when it is set, so
+        re-validation (results fetch, CSV / streaming export) authorizes the
+        SQL that actually ran rather than a re-render of the Jinja source with
+        the wrong (or missing) ``template_params``. Otherwise ``query.sql``
+        (rendered with ``template_params``) is used.
+        """
+        executed_sql = getattr(query, "executed_sql", None)
+        if isinstance(executed_sql, str) and executed_sql:
+            return executed_sql
+        return getattr(query, "sql", None)
+
+    @staticmethod
+    def _parse_query_sql(
+        database: "Database",
+        query: "Query",
+        template_params: Optional[dict[str, Any]],
+        rendered_sql: Optional[str],
+    ) -> tuple[Optional[str], JinjaSQLResult, str]:
+        """
+        Return the default schema of ``query``, its processed SQL, and the SQL
+        text that was checked.
+
+        Shared by ``raise_for_access`` and ``raise_for_write_target_access``.
+        Getting the default schema for a query is hard: users can select the
+        schema in SQL Lab, but there is no guarantee that the query actually
+        runs in that schema. Each DB engine spec implements the logic to
+        enforce it; otherwise the schema is read from the SQLAlchemy URI or the
+        inspector.
+
+        The caller's ``rendered_sql`` comes first (SQL Lab execution hands over
+        the text it is about to run), then the rendered ``executed_sql`` (see
+        ``_get_query_sql``). Without either, ``query.sql`` is rendered with
+        ``template_params``. Already-rendered text is checked as-is, never
+        rendered again, so the text checked is the text that runs; it also
+        flows, as-is, into engine-spec schema resolution (e.g. Postgres
+        ``search_path`` detection).
+        """
+        from superset.models.sql_lab import SavedQuery
+
+        # Only SQL Lab queries carry a stored script; a saved query's
+        # ``extra_json`` is user-set, so it is checked on its ``sql``.
+        query_extra = (
+            {} if isinstance(query, SavedQuery) else (getattr(query, "extra", None) or {})
+        )
+        executed_sql = getattr(query, "executed_sql", None)
+        submitted_script = query_extra.get(QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY)
+        executed_script = query_extra.get(QUERY_EXECUTED_SCRIPT_KEY)
+        if isinstance(submitted_script, str):
+            # The submitted statements plus the last executed block, which is
+            # what the check read before scripts were stored; the mutated
+            # blocks are kept only for the export replay.
+            executed_sql = (
+                f"{submitted_script}\n;\n{executed_sql}"
+                if isinstance(executed_sql, str) and executed_sql
+                else submitted_script
+            )
+        elif isinstance(executed_script, str):
+            executed_sql = executed_script
+        stored_executed_sql: str | None = (
+            executed_sql
+            if rendered_sql is None and isinstance(executed_sql, str) and executed_sql
+            else None
+        )
+        if stored_executed_sql is not None:
+            rendered_sql = stored_executed_sql
+        use_rendered_sql = rendered_sql is not None
+        parse_template_params = None if use_rendered_sql else template_params
+        parse_query: Any = (
+            SimpleNamespace(
+                sql=rendered_sql,
+                schema=query.schema,
+                catalog=query.catalog,
+            )
+            if use_rendered_sql
+            else query
+        )
+
+        default_schema = database.get_default_schema_for_query(
+            cast("Query", parse_query),
+            parse_template_params,
+            rendered=use_rendered_sql,
+        )
+        if stored_executed_sql is not None:
+            # Parse the SQL that ran without rendering it again.
+            parsed_script = SQLScript(
+                stored_executed_sql,
+                engine=database.db_engine_spec.engine,
+            )
+            parsed_tables: set[Table] = set()
+            for parsed_statement in parsed_script.statements:
+                parsed_tables |= parsed_statement.tables
+            # A query-backed chart can run the partition macros again.
+            # Only their results appear in the executed SQL.
+            try:
+                parsed_tables |= process_jinja_sql(
+                    query.sql or "",
+                    database,
+                    partition_macros_only=True,
+                ).tables
+            except TemplateError:
+                # SQL executed with templating off can be invalid Jinja.
+                pass
+            parse_result = JinjaSQLResult(
+                script=parsed_script,
+                tables=parsed_tables,
+            )
+        else:
+            parse_result = process_jinja_sql(
+                query.sql or "",
+                database,
+                parse_template_params,
+                rendered_sql=rendered_sql,
+            )
+        checked_sql = rendered_sql if rendered_sql is not None else query.sql or ""
+        return default_schema, parse_result, checked_sql
+
+    @staticmethod
+    def _normalize_connection_catalog(
+        catalog: str | None,
+        static_connection_catalog: str | None,
+    ) -> str | None:
+        """
+        Return ``None`` for a ``catalog`` that only re-states the catalog
+        statically configured for the connection, else ``catalog``.
+
+        Shared by ``raise_for_access`` and ``_get_denied_write_targets`` (see
+        the comments in ``raise_for_access``). The comparison is deliberately
+        exact, unlike ``_catalogs_equal``.
+        """
+        return None if catalog and catalog == static_connection_catalog else catalog
+
+    @staticmethod
+    def _may_have_write_targets(database: "Database", sql: str) -> bool:
+        """
+        Return ``False`` when ``sql`` certainly has no write or DDL target, else
+        ``True``.
+
+        The SQL is parsed without rendering, which is only done when it
+        contains no Jinja markup (rendering would leave it unchanged). It has
+        no target when none of its statements has a target candidate. Any SQL
+        that cannot be told apart this way (templated, unparseable, ...)
+        returns ``True``, so it goes through the full check.
+        """
+        # pylint: disable=import-outside-toplevel
+        from superset.sql.parse import SQLScript
+
+        if "{" in sql:
+            return True
+        try:
+            script = SQLScript(sql, engine=database.db_engine_spec.engine)
+            return any(
+                statement.get_write_target_tables() for statement in script.statements
+            )
+        except Exception:  # pylint: disable=broad-except
+            # Not decidable here; the full check handles it.
+            return True
+
+    @staticmethod
+    def _get_static_connection_catalog(database: "Database") -> str | None:
+        """
+        Return the catalog statically configured for a connection to an engine
+        that does not model catalogs, or ``None``.
+
+        Shared by ``raise_for_access`` and ``_get_denied_write_targets``. A
+        missing, non-dict, or malformed ``connect_args`` (``KeyError``,
+        ``TypeError``, ``json.JSONDecodeError``) means no connect_args-derived
+        catalog is available, same as if the admin never set any, rather than
+        a 500 on an ordinary permission check.
+        """
+        if database.db_engine_spec.supports_catalog:
+            return None
+        try:
+            connect_args = database.get_extra()["engine_params"]["connect_args"]
+        except (KeyError, TypeError, json.JSONDecodeError):
+            connect_args = {}
+        if not isinstance(connect_args, dict):
+            connect_args = {}
+        return database.db_engine_spec.get_catalog_from_engine_params(
+            database.url_object, connect_args
+        )
+
+    def _get_denied_write_targets(  # noqa: C901
+        self,
+        database: "Database",
+        targets: set[Table],
+        default_catalog: str | None,
+    ) -> set[Table]:
+        """
+        Return the write or DDL targets the current user may not act on.
+
+        A target is refused when it resolves to at least one registered
+        PHYSICAL dataset and the user holds, on none of the matching datasets,
+        any of: ``datasource_access`` on the dataset, ``schema_access`` on its
+        schema, or ``catalog_access`` on its catalog. Schema and catalog access
+        are checked against both the dataset's
+        stored permissions and the permissions computed for the target (so a
+        missing or outdated stored permission does not refuse a user granted
+        the schema or catalog). Target identifiers are resolved the way the
+        dialect does (see ``get_write_target_tables``) before the lookup, so an
+        unquoted name the engine folds matches the registered dataset. A target
+        that cannot be resolved to a specific dataset is refused rather than
+        allowed, as the read source check does on the strict path; what is
+        still left to the database's own grants is:
+
+        * a target with no matching physical dataset (a scratch or staging
+          table, or a name that only a virtual dataset shares),
+        * a target without a catalog on an engine that models catalogs, when
+          neither the query nor the database supplies one (the catalog it
+          refers to is not known here).
+
+        A target whose schema cannot be resolved is refused, since it cannot be
+        pinned to a specific dataset.
+
+        A target in the database's default catalog also matches a dataset
+        registered without a catalog; the lookup without a catalog filter
+        matches any catalog, so only the catalog-less rows are kept.
+
+        Like the strict (``force_dataset_match``) read-source path in
+        ``raise_for_access``, this check does not accept editorship: a dataset's
+        owners and editors do not gain write access to the table behind it from
+        ownership alone, only from a data-access grant. Unlike that strict read
+        path, schema or catalog access is still accepted here, so a user granted
+        the target's schema or catalog keeps writing to the table behind it.
+        This check is kept separate from the read-source loop of
+        raise_for_access so that loop's behavior is left exactly as it is.
+
+        :param database: The Superset database the statement runs against
+        :param targets: The qualified write or DDL target tables
+        :param default_catalog: The database's default catalog
+        :returns: The set of refused targets
+        """
+        from superset.connectors.sqla.models import SqlaTable
+
+        static_connection_catalog = self._get_static_connection_catalog(database)
+        lookups: dict[tuple[str, str, str | None], list[SqlaTable]] = {}
+
+        def physical_datasets(
+            name: str, schema: str, catalog: str | None
+        ) -> list[SqlaTable]:
+            key = (name, schema, catalog)
+            if key not in lookups:
+                lookups[key] = [
+                    datasource_
+                    for datasource_ in SqlaTable.query_datasources_by_name(
+                        database,
+                        name,
+                        schema=schema,
+                        catalog=catalog,
+                    )
+                    if not datasource_.is_virtual
+                ]
+            return lookups[key]
+
+        def can_write(
+            datasource_: SqlaTable,
+            schema: str,
+            catalog: str | None,
+        ) -> bool:
+            catalogs = {catalog}
+            if datasource_.catalog is None or isinstance(datasource_.catalog, str):
+                catalogs.add(datasource_.catalog)
+            perms = [
+                ("datasource_access", datasource_.perm),
+                ("schema_access", datasource_.schema_perm),
+                ("catalog_access", datasource_.catalog_perm),
+            ]
+            for catalog_ in catalogs:
+                perms += [
+                    (
+                        "schema_access",
+                        self.get_schema_perm(database.database_name, catalog_, schema),
+                    ),
+                    (
+                        "catalog_access",
+                        self.get_catalog_perm(database.database_name, catalog_),
+                    ),
+                ]
+            return any(
+                perm and self.can_access_catalog_scoped(database, permission, perm)
+                for permission, perm in perms
+            )
+
+        denied: set[Table] = set()
+        for table_ in targets:
+            # A target whose schema could not be resolved cannot be matched
+            # against a specific dataset (the lookup would drop the schema
+            # filter and match a same-named dataset in any schema, which the
+            # engine may resolve elsewhere via search_path). It is refused
+            # rather than allowed, as the read source check already does on the
+            # strict path.
+            if not table_.schema:
+                denied.add(table_)
+                continue
+
+            effective_catalog = self._normalize_connection_catalog(
+                table_.catalog, static_connection_catalog
+            )
+            if effective_catalog is None and database.db_engine_spec.supports_catalog:
+                continue
+
+            datasources = physical_datasets(
+                table_.table, table_.schema, effective_catalog
+            )
+            if (
+                not datasources
+                and effective_catalog
+                and (effective_catalog == default_catalog)
+            ):
+                datasources = [
+                    datasource_
+                    for datasource_ in physical_datasets(
+                        table_.table, table_.schema, None
+                    )
+                    if datasource_.catalog is None
+                ]
+
+            if datasources and not any(
+                can_write(datasource_, table_.schema, effective_catalog)
+                for datasource_ in datasources
+            ):
+                denied.add(table_)
+
+        return denied
+
     def has_datasource_access(
         self,
         datasource: "BaseDatasource | Explorable",
@@ -7762,7 +8289,6 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         from superset.connectors.sqla.models import SqlaTable
         from superset.models.slice import Slice
         from superset.models.sql_lab import Query
-        from superset.utils.core import shortid
 
         # Extension hook: bypass all permission checks if an external system
         # (e.g. folder permissions) grants access to this resource.
@@ -7789,16 +8315,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         is_ephemeral_query = bool(sql and database)
 
         if sql and database:
-            query = Query(
-                sql=sql,
-                schema=schema,
-                catalog=catalog,
-                client_id=shortid()[:10],
-                user_id=get_user_id(),
-            )
-            # Avoid backref events: a read-only access check must not dirty the
-            # database and evict its cached engines on the next session flush.
-            set_committed_value(query, "database", database)
+            query = self._build_ephemeral_query(database, sql, catalog, schema)
 
         # When only ``database`` is provided, enforce database-level access
         # here so the call is not a no-op.
@@ -7896,103 +8413,18 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 return
 
             # Type narrow: this path only applies to SQL Lab Query objects
+            authorized_sql: str | None = None
             if query and hasattr(query, "sql") and hasattr(query, "catalog"):
-                # Getting the default schema for a query is hard. Users can select the
-                # schema in SQL Lab, but there's no guarantee that the query actually
-                # will run in that schema. Each DB engine spec needs to implement the
-                # necessary logic to enforce that the query runs in the selected schema.
-                # If the DB engine spec doesn't implement the logic the schema is read
-                # from the SQLAlchemy URI if possible; if not, we use the SQLAlchemy
-                # inspector to read it.
-                from superset.models.sql_lab import Query, SavedQuery
-
-                # Prefer the caller's ``rendered_sql`` (SQL Lab execution hands
-                # over the text it is about to run), then the rendered
-                # ``executed_sql`` when it is set, so re-validation (results
-                # fetch, CSV / streaming export) authorises against the stored
-                # rendered SQL, not a re-render of the Jinja source with the
-                # wrong (or missing) ``template_params``. Without either, the
-                # check falls back to rendering ``query.sql`` with
-                # ``template_params``. The same rendered SQL also flows,
-                # as-is, into engine-spec schema resolution (e.g. Postgres
-                # ``search_path`` detection).
-                typed_query = cast(Query, query)
-                # Only SQL Lab queries carry a stored script; a saved query's
-                # `extra_json` is user-set, so it is checked on its `sql`.
-                query_extra = {} if isinstance(query, SavedQuery) else typed_query.extra
-                executed_sql = getattr(typed_query, "executed_sql", None)
-                submitted_script = query_extra.get(QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY)
-                executed_script = query_extra.get(QUERY_EXECUTED_SCRIPT_KEY)
-                if isinstance(submitted_script, str):
-                    # The submitted statements plus the last executed block, which
-                    # is what the check read before scripts were stored; the
-                    # mutated blocks are kept only for the export replay.
-                    executed_sql = (
-                        f"{submitted_script}\n;\n{executed_sql}"
-                        if isinstance(executed_sql, str) and executed_sql
-                        else submitted_script
-                    )
-                elif isinstance(executed_script, str):
-                    executed_sql = executed_script
-                stored_executed_sql: str | None = (
-                    executed_sql
-                    if rendered_sql is None
-                    and isinstance(executed_sql, str)
-                    and executed_sql
-                    else None
+                (
+                    default_schema,
+                    parse_result,
+                    authorized_sql,
+                ) = self._parse_query_sql(
+                    database,
+                    cast(Query, query),
+                    template_params,
+                    rendered_sql,
                 )
-                if stored_executed_sql is not None:
-                    rendered_sql = stored_executed_sql
-                # Already-rendered text is checked as-is, never rendered again,
-                # so the text checked here is the text that runs.
-                use_rendered_sql = rendered_sql is not None
-                parse_template_params = None if use_rendered_sql else template_params
-                parse_query: Any = (
-                    SimpleNamespace(
-                        sql=rendered_sql,
-                        schema=typed_query.schema,
-                        catalog=typed_query.catalog,
-                    )
-                    if use_rendered_sql
-                    else typed_query
-                )
-
-                default_schema = database.get_default_schema_for_query(
-                    cast(Query, parse_query),
-                    parse_template_params,
-                    rendered=use_rendered_sql,
-                )
-                if stored_executed_sql is not None:
-                    # Parse the SQL that ran without rendering it again.
-                    parsed_script = SQLScript(
-                        stored_executed_sql,
-                        engine=database.db_engine_spec.engine,
-                    )
-                    parsed_tables: set[Table] = set()
-                    for parsed_statement in parsed_script.statements:
-                        parsed_tables |= parsed_statement.tables
-                    # A query-backed chart can run the partition macros again.
-                    # Only their results appear in the executed SQL.
-                    try:
-                        parsed_tables |= process_jinja_sql(
-                            typed_query.sql or "",
-                            database,
-                            partition_macros_only=True,
-                        ).tables
-                    except TemplateError:
-                        # SQL executed with templating off can be invalid Jinja.
-                        pass
-                    parse_result = JinjaSQLResult(
-                        script=parsed_script,
-                        tables=parsed_tables,
-                    )
-                else:
-                    parse_result = process_jinja_sql(
-                        typed_query.sql or "",
-                        database,
-                        parse_template_params,
-                        rendered_sql=rendered_sql,
-                    )
                 # Under strict scoping, refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
                 # (e.g. dynamic SQL inside a stored-procedure call) and
@@ -8086,30 +8518,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             # time, and resolving it would require a live query, which this
             # deliberately does not perform; such a table is left unmatched
             # and denied, same as before this normalization existed.
-            static_connection_catalog: str | None = None
-            if not database.db_engine_spec.supports_catalog:
-                # KeyError: "engine_params"/"connect_args" absent. TypeError:
-                # an intermediate value (e.g. "engine_params") is present but
-                # not a dict, so subscripting it fails. json.JSONDecodeError:
-                # malformed "extra" JSON (get_extra() re-parses it on every
-                # call). None of these should turn into a 500 on an
-                # otherwise-ordinary permission check -- they just mean no
-                # connect_args-derived catalog is available, same as if the
-                # admin never set any.
-                try:
-                    connect_args = database.get_extra()["engine_params"]["connect_args"]
-                except (KeyError, TypeError, json.JSONDecodeError):
-                    connect_args = {}
-                if not isinstance(connect_args, dict):
-                    # Successfully extracted (no exception above) but the
-                    # stored value itself isn't a dict -- e.g. an explicit
-                    # JSON `null` for "connect_args". Same fallback.
-                    connect_args = {}
-                static_connection_catalog = (
-                    database.db_engine_spec.get_catalog_from_engine_params(
-                        database.url_object, connect_args
-                    )
-                )
+            static_connection_catalog = self._get_static_connection_catalog(database)
 
             # When the caller asks for strict scoping (SQL Lab raw queries,
             # MetaDB) the historical catalog_access/schema_access fallthroughs
@@ -8137,13 +8546,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # same one) would broaden access; a false negative just falls
                 # back to the pre-existing denial. Exact matching is the safer
                 # default until a real engine-aware comparison exists.
-                effective_catalog = table_.catalog
-                if (
-                    effective_catalog
-                    and static_connection_catalog is not None
-                    and effective_catalog == static_connection_catalog
-                ):
-                    effective_catalog = None
+                effective_catalog = self._normalize_connection_catalog(
+                    table_.catalog, static_connection_catalog
+                )
 
                 if not force_dataset_match:
                     catalog_perm = self.get_catalog_perm(
@@ -8234,6 +8639,12 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     self.get_table_access_error_object(denied)
                 )
 
+            # Only an override needs the marker (see
+            # ``_override_skips_builtin_check``).
+            if isinstance(authorized_sql, str) and (
+                self._is_raise_for_access_overridden()
+            ):
+                _builtin_sql_check.set((database, authorized_sql))
             return
 
         # Guest users MUST not modify the payload so it's requesting a
