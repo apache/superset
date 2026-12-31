@@ -94,6 +94,38 @@ def test_restore_version_refuses_delete_row_target(mock_db, mock_version_class) 
     target.revert.assert_not_called()
 
 
+@patch("superset.versioning.restore._stamp_audit_fields_for_restore")
+@patch(
+    "superset.versioning.restore._restore_dashboard_membership",
+    return_value=([], []),
+)
+@patch("superset.versioning.restore.db")
+def test_restore_version_refuses_delete_row_passed_as_target_version(
+    mock_db, mock_membership, mock_stamp
+) -> None:
+    """A DELETE row handed in through ``target_version`` is refused too.
+
+    The command fetches the snapshot itself (for its identity check) and
+    passes the row straight to the engine, skipping ``_find_target_version``
+    and its DELETE filter. The engine's own check is then the only thing
+    stopping a revert to a DELETE row, which would delete the live entity
+    and report success. The post-guard collaborators are mocked so that
+    nothing but the guard stands between this call and a revert.
+    """
+    target = MagicMock(operation_type=OPERATION_DELETE)
+    result = restore_version(
+        MagicMock(__name__="Dashboard"),
+        _UUID,
+        123,
+        entity=MagicMock(id=1, uuid=_UUID),
+        target_version=target,
+    )
+    assert result is None
+    target.revert.assert_not_called()
+    mock_membership.assert_not_called()
+    mock_stamp.assert_not_called()
+
+
 @patch("superset.versioning.restore.version_class")
 @patch("superset.versioning.restore.db")
 def test_restore_version_fails_closed_for_unregistered_model(

@@ -30,6 +30,7 @@ import {
   within,
 } from 'spec/helpers/testing-library';
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
 import RealAsyncSelect from '@superset-ui/core/components/Select/AsyncSelect';
 import type {
   SelectValue,
@@ -550,6 +551,28 @@ test('loadDashboards includes is_managed_externally filter', async () => {
   const calls = fetchMock.callHistory.calls(dashboardListEndpoint);
   const lastCall = calls[calls.length - 1];
   expect(lastCall.url).toContain('is_managed_externally');
+});
+
+test('loadDashboards keeps special characters in the search', async () => {
+  const dashboardListEndpoint = `glob:*/api/v1/dashboard/?q=*`;
+
+  fetchMock.removeRoutes();
+  fetchMock.clearHistory();
+  fetchMock.get(fetchChartEndpoint, { id: 1, dashboards: [1] });
+  fetchMock.get(dashboardListEndpoint, { result: [], count: 0 });
+  fetchMock.get(fetchDashboardEndpoint, { result: [] });
+
+  setup();
+
+  await waitFor(() => expect(mockLoadDashboards).toBeDefined());
+  await mockLoadDashboards!('R&D #1 C++', 0, 25);
+
+  const { url } = fetchMock.callHistory.lastCall(dashboardListEndpoint)!;
+  expect(rison.decode(new URL(url).searchParams.get('q')!)).toMatchObject({
+    filters: expect.arrayContaining([
+      { col: 'dashboard_title', opr: 'ct', value: 'R&D #1 C++' },
+    ]),
+  });
 });
 
 test('disables overwrite option for new slice', () => {

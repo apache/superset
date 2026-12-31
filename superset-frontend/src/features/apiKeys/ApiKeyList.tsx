@@ -172,7 +172,7 @@ export function ApiKeyList() {
             <Tag>{t('%s MCP scopes', scopes.split(',').length)}</Tag>
           </Tooltip>
         ) : (
-          <Tag>{t('RBAC only')}</Tag>
+          <Tag>{t('No scopes')}</Tag>
         ),
     },
     {
