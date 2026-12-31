@@ -2002,8 +2002,10 @@ class TestToolResultWrapping:
         from fastmcp.tools import ToolResult
 
         from superset.mcp_service.dataset.schemas import DatasetInfo, TableColumnInfo
+        from superset.mcp_service.utils.response_size_utils import (
+            get_response_size_bytes,
+        )
 
-        guard = ResponseSizeGuardMiddleware()
         context = MagicMock()
         context.message.name = "get_dataset_info"
         payload = DatasetInfo(
@@ -2014,6 +2016,7 @@ class TestToolResultWrapping:
                 for i in range(120)
             ],
         ).model_dump(mode="json", by_alias=True)
+        guard = ResponseSizeGuardMiddleware(max_list_items=100)
         # Include list-count evidence when choosing the boundary: short notes
         # must fit without requiring another cut of the selected columns.
         selected = {
@@ -2024,6 +2027,7 @@ class TestToolResultWrapping:
         }
         guard._report_truncated_lists("get_dataset_info", payload, selected, None)
         guard = ResponseSizeGuardMiddleware(max_bytes=get_response_size_bytes(selected))
+
         original = ToolResult(structured_content=payload)
         with (
             patch("superset.mcp_service.middleware.get_user_id", return_value=1),

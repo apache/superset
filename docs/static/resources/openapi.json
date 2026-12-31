@@ -4968,6 +4968,11 @@
             "nullable": true,
             "type": "string"
           },
+          "description": {
+            "description": "A description for the copy. Defaults to the source dashboard's. Ignored when replace_metadata is true.",
+            "nullable": true,
+            "type": "string"
+          },
           "duplicate_slices": {
             "description": "Whether or not to also copy all charts on the dashboard",
             "type": "boolean"
@@ -4980,6 +4985,11 @@
             "default": false,
             "description": "Use json_metadata as the complete copy settings instead of merging with the source dashboard's settings. Defaults to false. Chart-specific settings are pruned and remapped in both modes.",
             "type": "boolean"
+          },
+          "theme_id": {
+            "description": "Theme ID for the copy. Defaults to the source dashboard's. Ignored when replace_metadata is true.",
+            "nullable": true,
+            "type": "integer"
           },
           "time_range_adjustments_fingerprint": {
             "default": null,
@@ -6333,6 +6343,18 @@
           },
           "datasets": {
             "$ref": "#/components/schemas/DatabaseRelatedDatasets"
+          },
+          "saved_queries": {
+            "$ref": "#/components/schemas/DatabaseRelatedSavedQueries"
+          }
+        },
+        "type": "object"
+      },
+      "DatabaseRelatedSavedQueries": {
+        "properties": {
+          "count": {
+            "description": "Saved queries deleted along with the database",
+            "type": "integer"
           }
         },
         "type": "object"

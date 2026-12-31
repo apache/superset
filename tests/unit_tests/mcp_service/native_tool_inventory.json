@@ -375,11 +375,11 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "compact_description_chars": 250,
-      "description_chars": 3888,
+      "compact_description_chars": 280,
+      "description_chars": 4104,
       "entry_bytes": {
-        "structured": 26761,
-        "text_only": 6372
+        "structured": 26989,
+        "text_only": 6600
       },
       "input_schema_bytes": 2037,
       "output_schema_bytes": 20373
@@ -584,13 +584,13 @@
         "readOnlyHint": true
       },
       "compact_description_chars": 261,
-      "description_chars": 734,
+      "description_chars": 850,
       "entry_bytes": {
-        "structured": 1575,
-        "text_only": 1173
+        "structured": 1749,
+        "text_only": 1290
       },
       "input_schema_bytes": 171,
-      "output_schema_bytes": 386
+      "output_schema_bytes": 443
     },
     "get_compatible_dimensions": {
       "annotations": {
@@ -1023,6 +1023,22 @@
       },
       "input_schema_bytes": 213,
       "output_schema_bytes": 573
+    },
+    "list_chart_types": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": null,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "compact_description_chars": 292,
+      "description_chars": 421,
+      "entry_bytes": {
+        "structured": 1031,
+        "text_only": 728
+      },
+      "input_schema_bytes": 62,
+      "output_schema_bytes": 287
     },
     "list_chart_versions": {
       "annotations": {
@@ -1731,12 +1747,12 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 753660,
-      "text_only": 304213
+      "structured": 755094,
+      "text_only": 305287
     },
     "compact_catalog_bytes": {
-      "structured": 674963,
-      "text_only": 225516
+      "structured": 675952,
+      "text_only": 226145
     },
     "largest_entry": {
       "structured": {
@@ -1748,6 +1764,6 @@
         "name": "manage_native_filters"
       }
     },
-    "tool_count": 108
+    "tool_count": 109
   }
 }

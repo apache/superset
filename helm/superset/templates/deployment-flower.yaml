@@ -37,6 +37,7 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include "superset.config" . | sha256sum }}
+        checksum/redis: {{ include "superset.redis.env" . | sha256sum }}
         checksum/secrets: {{ tpl (toJson .Values.extraSecretEnv) . | sha256sum }}
         {{- if .Values.supersetCeleryFlower.podAnnotations }}
           {{- toYaml .Values.supersetCeleryFlower.podAnnotations | nindent 8 }}
