@@ -116,6 +116,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 ### Compatibility
 
+- Breaking: the host's `superset_core.extensions.storage.dao.ExtensionStorageDAO`
+  raises `NotImplementedError` from `update()`, as it does from `create()`.
+  Write values with `ctx.storage.persistent.set()`. See `UPDATING.md`.
 - Overrides of `Widget.validate_control_values` keeping the older
   `(control_values)` signature still work: the host passes `previous_values`
   only to an override that accepts it (or `**kwargs`). Such an override gets no

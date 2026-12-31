@@ -377,12 +377,16 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
       the extension context they run in. The REST API passes the id from the
       URL and, for shared requests, `from_rest=True`, which limits the call
       to rows the frontend may reach (see `superset.extensions.storage.access`).
-    * `find_all`/`find_one_or_none`/`filter_by`/`query`/`create`/`update`/
-      `delete` (inherited from `BaseDAO`) — general-purpose DAO access for
-      backend extension code that needs to enumerate or bulk-manage its own
-      rows, exposed to extensions via `superset_core.extensions.storage.dao`.
-      These go through `base_filter` (`ExtensionStorageFilter`), which scopes
-      every query to the extension context currently executing.
+    * `find_all`/`find_one_or_none`/`filter_by`/`query`/`delete` (inherited
+      from `BaseDAO`) — general-purpose DAO access for backend extension code
+      that needs to enumerate or bulk-delete its own rows, exposed to
+      extensions via `superset_core.extensions.storage.dao`. The lookups go
+      through `base_filter` (`ExtensionStorageFilter`), which scopes every
+      query to the extension context currently executing.
+
+    The write methods `BaseDAO` also provides (`create`, `update`, `upsert`)
+    are overridden to raise `NotImplementedError`: every write goes through
+    `set()`.
 
     Scope is one of:
 
@@ -730,7 +734,7 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             db.session.commit()  # pylint: disable=consider-using-transaction
             return entry
 
-    # ── Create (disallowed) ─────────────────────────────────────────────────────
+    # ── Create / update / upsert (disallowed) ───────────────────────────────────
 
     @classmethod
     def create(
@@ -754,6 +758,30 @@ class ExtensionStorageDAO(BaseDAO[ExtensionStorage]):
             "storage: it bypasses the locking, quota, and validation that "
             "make writing a value safe. Use ctx.storage.persistent.set() "
             "(or ExtensionStorageDAO.set() from backend code) instead."
+        )
+
+    @classmethod
+    def update(
+        cls,
+        item: ExtensionStorage | None = None,
+        attributes: dict[str, Any] | None = None,
+    ) -> ExtensionStorage:
+        """Not supported for this DAO.
+
+        `update()` is `BaseDAO`'s generic attribute write. It does not go
+        through `base_filter`, so it would write to whichever row it is
+        handed, or merge a new one when called without an item, and like
+        `create()` it skips the locking, quota, and validation in `set()`.
+
+        :raises NotImplementedError: always; use `ExtensionStorageDAO.set()`
+            (or the ambient `ctx.storage.persistent.set()` accessor) instead.
+        """
+        raise NotImplementedError(
+            "ExtensionStorageDAO.update() is not supported for extension "
+            "storage: it bypasses the extension scoping, locking, quota, and "
+            "validation that make writing a value safe. Use "
+            "ctx.storage.persistent.set() (or ExtensionStorageDAO.set() from "
+            "backend code) instead."
         )
 
     @classmethod

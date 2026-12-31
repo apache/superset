@@ -24,6 +24,16 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [PRNUM](https://github.com/apache/superset/pull/PRNUM): **Breaking for
+  extensions:** `ExtensionStorageDAO.update()`
+  (`superset_core.extensions.storage.dao`) raises `NotImplementedError`, as
+  `create()` and `upsert()` already do. Backend extension code that changed a
+  stored value by calling `update()` on a row should write it with
+  `ctx.storage.persistent.set()` instead (or
+  `ctx.storage.persistent.shared.set()` for a shared value). The inherited
+  lookups (`find_all`, `find_one_or_none`, `filter_by`, `query`) and `delete`
+  are unchanged.
+
 - `INTERVAL` columns on engines that rely on the default column type mappings
   (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
   columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not
