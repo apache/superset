@@ -24,7 +24,7 @@ assists people when migrating to a new version.
 
 ## Next
 
-- [PRNUM](https://github.com/apache/superset/pull/PRNUM): **Breaking for
+- [49025](https://github.com/apache/superset/pull/49025): **Breaking for
   extensions:** `ExtensionStorageDAO.update()`
   (`superset_core.extensions.storage.dao`) raises `NotImplementedError`, as
   `create()` and `upsert()` already do. Backend extension code that changed a
