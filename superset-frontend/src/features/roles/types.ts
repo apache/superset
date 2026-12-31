@@ -32,6 +32,20 @@ export type RolePermissions = {
   view_menu_name: string;
 };
 
+export type ExportedRolePermission = {
+  permission: PermissionView;
+  view_menu: PermissionView;
+};
+
+export type ExportedRole = {
+  name: string;
+  permissions: ExportedRolePermission[];
+};
+
+export type RolesExportResponse = {
+  result: ExportedRole[];
+};
+
 export type UserObject = {
   id: number;
   firstName: string;

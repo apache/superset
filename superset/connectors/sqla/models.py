@@ -62,7 +62,7 @@ from sqlalchemy.orm import (
     RelationshipProperty,
 )
 from sqlalchemy.orm.mapper import Mapper
-from sqlalchemy.schema import UniqueConstraint
+from sqlalchemy.schema import Index, UniqueConstraint
 from sqlalchemy.sql import column, ColumnElement, literal_column, quoted_name, table
 from sqlalchemy.sql.elements import ColumnClause, TextClause
 from sqlalchemy.sql.expression import Label
@@ -1452,7 +1452,12 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
     """ORM object for table columns, each table can have multiple columns"""
 
     __tablename__ = "table_columns"
-    __table_args__ = (UniqueConstraint("table_id", "column_name"),)
+    __table_args__ = (
+        UniqueConstraint("table_id", "column_name"),
+        # The migrated unique constraint is (column_name, table_id), which
+        # can't serve lookups on table_id alone.
+        Index("ix_table_columns_table_id", "table_id"),
+    )
     # SPIKE (full-Continuum): Continuum-versioned
     # again, with audit-field exclusions to suppress the per-column-per-save
     # noise rows that ADR-004 flagged as Failure 3. ``changed_on`` refreshes
@@ -1869,7 +1874,12 @@ class SqlMetric(AuditMixinNullable, ImportExportMixin, CertificationMixin, Model
     """ORM object for metrics, each table can have multiple metrics"""
 
     __tablename__ = "sql_metrics"
-    __table_args__ = (UniqueConstraint("table_id", "metric_name"),)
+    __table_args__ = (
+        UniqueConstraint("table_id", "metric_name"),
+        # The migrated unique constraint is (metric_name, table_id), which
+        # can't serve lookups on table_id alone.
+        Index("ix_sql_metrics_table_id", "table_id"),
+    )
     # SPIKE: same audit-field exclusions as TableColumn (see above).
     __versioned__: dict[str, Any] = {
         "exclude": ["changed_on", "created_on", "changed_by_fk", "created_by_fk"]
@@ -2842,13 +2852,14 @@ class SqlaTable(
         """
         Build the column for an adhoc expression whose type came from the probe.
 
-        A probed TIME expression reports a STRING generic type, but engines such
-        as PostgreSQL reject LIKE/ILIKE on it without a string cast. The TIME
-        type is carried on the expression, which is what the filter loop checks
-        for that cast. Other types keep an untyped column.
+        A probed TIME or INTERVAL expression reports a STRING generic type, but
+        engines such as PostgreSQL and DuckDB reject LIKE/ILIKE on it without
+        a string cast. That type is carried on the expression, which is what
+        the filter loop checks for the cast. Other types keep an untyped
+        column.
         """
         spec = self.db_engine_spec.get_column_spec(native_type) if native_type else None
-        if spec and isinstance(spec.sqla_type, sa.types.Time):
+        if spec and isinstance(spec.sqla_type, (sa.types.Time, sa.types.Interval)):
             return literal_column(expression, type_=spec.sqla_type)
         return literal_column(expression)
 
@@ -3062,17 +3073,21 @@ class SqlaTable(
 
         :return: Tuple with lists of added, removed and modified column names.
         """
-        new_columns = self.external_metadata()
-        metrics = [
-            SqlMetric(**metric)
-            for metric in self.database.get_metrics(
-                Table(
-                    self.table_name,
-                    self.schema or None,
-                    self.catalog,
+        # Source connection setup can read metadata (for example impersonation
+        # users). Keep those reads from flushing pending dataset changes before
+        # an OAuth2 refresh can commit its rotating credentials independently.
+        with db.session.no_autoflush:
+            new_columns = self.external_metadata()
+            metrics = [
+                SqlMetric(**metric)
+                for metric in self.database.get_metrics(
+                    Table(
+                        self.table_name,
+                        self.schema or None,
+                        self.catalog,
+                    )
                 )
-            )
-        ]
+            ]
         any_date_col = None
         db_engine_spec = self.db_engine_spec
 

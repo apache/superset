@@ -24,7 +24,7 @@ from sqlalchemy import column, table
 from sqlalchemy.dialects import mssql
 from sqlalchemy.dialects.mssql import DATE, NTEXT, NVARCHAR, TEXT, VARCHAR
 from sqlalchemy.sql import select
-from sqlalchemy.types import String, TypeEngine, UnicodeText
+from sqlalchemy.types import DateTime, String, TypeEngine, UnicodeText
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.models.sql_types.mssql_sql_types import GUID
@@ -48,6 +48,16 @@ from tests.unit_tests.fixtures.common import dttm  # noqa: F401
         ("NVARCHAR(10)", UnicodeText, None, GenericDataType.STRING, False),
         ("NTEXT", UnicodeText, None, GenericDataType.STRING, False),
         ("uniqueidentifier", GUID, None, GenericDataType.STRING, False),
+        # T-SQL `timestamp` is a deprecated synonym for `rowversion`, an
+        # auto-generated binary(8) version stamp, not a date or time. Both
+        # spellings must classify the same way and neither is temporal.
+        ("TIMESTAMP", String, None, GenericDataType.STRING, False),
+        ("timestamp", String, None, GenericDataType.STRING, False),
+        ("ROWVERSION", String, None, GenericDataType.STRING, False),
+        ("rowversion", String, None, GenericDataType.STRING, False),
+        # The real T-SQL datetime types stay temporal.
+        ("DATETIME2", DateTime, None, GenericDataType.TEMPORAL, True),
+        ("DATETIMEOFFSET", DateTime, None, GenericDataType.TEMPORAL, True),
     ],
 )
 def test_get_column_spec(
@@ -60,6 +70,27 @@ def test_get_column_spec(
     from superset.db_engine_specs.mssql import MssqlEngineSpec as spec  # noqa: N813
 
     assert_column_spec(spec, native_type, sqla_type, attrs, generic_type, is_dttm)
+
+
+def test_azure_synapse_rowversion_is_not_temporal() -> None:
+    # Azure Synapse speaks T-SQL too, so its `timestamp`/`rowversion`
+    # columns are the same binary version stamps as SQL Server's.
+    from superset.db_engine_specs.mssql import AzureSynapseSpec as spec  # noqa: N813
+
+    assert_column_spec(spec, "TIMESTAMP", String, None, GenericDataType.STRING, False)
+    assert_column_spec(spec, "ROWVERSION", String, None, GenericDataType.STRING, False)
+
+
+@pytest.mark.parametrize("native_type", ["timestamp", "rowversion"])
+def test_rowversion_text_filter_compiles(native_type: str) -> None:
+    from superset.db_engine_specs.mssql import MssqlEngineSpec as spec  # noqa: N813
+
+    col = column("version", spec.get_sqla_column_type(native_type))
+    query = select(col).select_from(table("t")).where(col.like("%a%"))
+    sql = str(
+        query.compile(dialect=mssql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert "version LIKE '%a%'" in sql
 
 
 def test_where_clause_n_prefix() -> None:
@@ -121,6 +152,10 @@ def test_time_exp_mixed_case_col_1y() -> None:
             "CONVERT(SMALLDATETIME, '2019-01-02 03:04:05', 20)",
         ),
         ("Other", None),
+        # `timestamp`/`rowversion` hold a binary version stamp, so there is
+        # no datetime literal to convert a bound into.
+        ("timestamp", None),
+        ("rowversion", None),
     ],
 )
 def test_convert_dttm(

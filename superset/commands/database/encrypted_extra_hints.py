@@ -34,17 +34,19 @@ class GetEncryptedExtraHintsCommand(BaseCommand):
 
     def __init__(self, model_id: int):
         self._model_id = model_id
-        self._model: Database | None = None
 
     def run(self) -> list[dict[str, Any]]:
-        self.validate()
-        assert self._model
-        return self._model.db_engine_spec.encrypted_extra_hints(
-            self._model.encrypted_extra,
+        model = self._load_model()
+        return model.db_engine_spec.encrypted_extra_hints(
+            model.encrypted_extra,
             int(app.config["ENCRYPTED_EXTRA_HINT_CHARS"]),
         )
 
     def validate(self) -> None:
-        self._model = DatabaseDAO.find_by_id(self._model_id)
-        if not self._model:
+        self._load_model()
+
+    def _load_model(self) -> Database:
+        model = DatabaseDAO.find_by_id(self._model_id)
+        if not model:
             raise DatabaseNotFoundError()
+        return model
