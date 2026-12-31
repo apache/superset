@@ -101,6 +101,7 @@ interface DatabaseDeleteObject extends DatabaseObject {
   charts: any;
   dashboards: any;
   sqllab_tab_count: number;
+  saved_query_count: number;
   datasets: {
     count: number;
     result: { id: number; table_name: string }[];
@@ -676,6 +677,7 @@ function DatabaseList({
             charts: json.charts,
             dashboards: json.dashboards,
             sqllab_tab_count: json.sqllab_tab_states.count,
+            saved_query_count: json.saved_queries?.count ?? 0,
             // Tolerate a backend that predates the datasets block rather than
             // letting the confirmation crash on it.
             datasets: json.datasets ?? { count: 0, result: [] },
@@ -1407,6 +1409,17 @@ function DatabaseList({
                   )}
                 </p>
               )}
+              {databaseCurrentlyDeleting.datasets.count === 0 &&
+                databaseCurrentlyDeleting.saved_query_count >= 1 && (
+                  <p>
+                    {tn(
+                      '%s saved query on this database will also be permanently deleted, for every user who saved it.',
+                      '%s saved queries on this database will also be permanently deleted, for every user who saved them.',
+                      databaseCurrentlyDeleting.saved_query_count,
+                      databaseCurrentlyDeleting.saved_query_count,
+                    )}
+                  </p>
+                )}
               <DatabaseDatasetDependents
                 datasets={databaseCurrentlyDeleting.datasets}
               />
