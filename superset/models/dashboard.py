@@ -1187,12 +1187,20 @@ class Dashboard(CoreDashboard, SoftDeleteMixin, AuditMixinNullable, ImportExport
         if self.deleted_at is not None:
             return
         guest_user = security_manager.get_current_guest_user_if_guest()
-        cache_dashboard_thumbnail.delay(
-            current_user=get_current_user(),
-            dashboard_id=self.id,
-            force=True,
-            guest_token=guest_user.guest_token if guest_user else None,
-        )
+        # Best-effort: an unreachable broker must not fail the triggering request.
+        try:
+            cache_dashboard_thumbnail.delay(
+                current_user=get_current_user(),
+                dashboard_id=self.id,
+                force=True,
+                guest_token=guest_user.guest_token if guest_user else None,
+            )
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Could not enqueue thumbnail task for dashboard %s",
+                self.id,
+                exc_info=True,
+            )
 
     @staticmethod
     def _native_filter_datasource_ids(

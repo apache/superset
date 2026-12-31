@@ -33,6 +33,7 @@ from superset.commands.dataset.exceptions import (
     get_template_render_error_msg,
     TEMPLATE_RENDER_ERRORS,
 )
+from superset.commands.utils import compute_subject_list
 from superset.connectors.sqla.models import SqlaTable
 from superset.connectors.sqla.partition_mapping import (
     drop_unmapped_value_transforms,
@@ -113,6 +114,7 @@ def _load_dataset_for_samples(
 def _partition_transform_error(
     orm_datasource: Any,
     datasource_dict: dict[str, Any],
+    database_changed: bool,
 ) -> str | None:
     """
     The first column whose incoming value transform may not be stored, if any.
@@ -137,8 +139,14 @@ def _partition_transform_error(
         for column in datasource_dict.get("columns") or []
         if column.get("partition_value_transform")
     ]
-    database = getattr(orm_datasource, "database", None)
-    if not incoming or database is None:
+    if not incoming:
+        return None
+    database = (
+        DatasetDAO.get_database_by_id(datasource_dict["database"]["id"])
+        if database_changed
+        else getattr(orm_datasource, "database", None)
+    )
+    if database is None:
         return None
 
     stored = {
@@ -508,6 +516,35 @@ class Datasource(BaseSupersetView):
         except SupersetSecurityException as ex:
             raise DatasetForbiddenError() from ex
 
+        if "editors" in datasource_dict:
+            editors = datasource_dict["editors"]
+            try:
+                if editors is not None and (
+                    not isinstance(editors, list)
+                    or any(isinstance(e, dict) and "id" not in e for e in editors)
+                ):
+                    raise ValidationError(
+                        [_("Subjects are invalid")], field_name="editors"
+                    )
+                datasource_dict["editors"] = compute_subject_list(
+                    orm_datasource.editors,
+                    None
+                    if editors is None
+                    else [
+                        editor["id"]
+                        if isinstance(editor, dict)
+                        and not isinstance(editor.get("type"), str)
+                        else editor
+                        for editor in editors
+                    ],
+                    ensure_no_lockout=True,
+                    field_name="editors",
+                )
+            except ValidationError as ex:
+                return self.json_response(
+                    {"message": ex.normalized_messages()}, status=422
+                )
+
         database_changed = database_id != orm_datasource.database_id
         try:
             requested_sql, requested_table, raw_template_params = _requested_target(
@@ -528,9 +565,6 @@ class Datasource(BaseSupersetView):
             raw_template_params,
         ):
             return error
-
-        if database_changed:
-            orm_datasource.database_id = database_id
 
         duplicates = [
             name
@@ -611,7 +645,9 @@ class Datasource(BaseSupersetView):
         # importer: this is one interactive edit whose author is present to
         # correct it, not a bundle where failing the whole dataset over one
         # expression is the worse trade.
-        if error := _partition_transform_error(orm_datasource, datasource_dict):
+        if error := _partition_transform_error(
+            orm_datasource, datasource_dict, database_changed
+        ):
             return json_error_response(error, status=422)
         # And the mapping's own column references, for the same reason: they
         # ride in on `update_from_object` with no validation, and a dangling one
@@ -624,9 +660,15 @@ class Datasource(BaseSupersetView):
             status, messages = limits_error
             return self.json_response({"message": messages}, status=status)
 
-        orm_datasource.update_from_object(datasource_dict)
-        data = orm_datasource.data
-        db.session.commit()  # pylint: disable=consider-using-transaction
+        try:
+            if database_changed:
+                orm_datasource.database_id = database_id
+            orm_datasource.update_from_object(datasource_dict)
+            data = orm_datasource.data
+            db.session.commit()  # pylint: disable=consider-using-transaction
+        except Exception:
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            raise
 
         return self.json_response(sanitize_datasource_data(data))
 

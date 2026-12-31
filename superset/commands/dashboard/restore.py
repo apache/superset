@@ -195,7 +195,7 @@ class RestoreDashboardCommand(BaseRestoreCommand[Dashboard]):
         # (a falsy "" would otherwise skip the pre-check and fail later with an
         # opaque IntegrityError).
         if model.slug is not None and self._has_active_slug_twin(model):
-            raise DashboardSlugConflictError()
+            raise DashboardSlugConflictError(model.slug)
         return model
 
     @staticmethod

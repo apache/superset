@@ -26,6 +26,7 @@ from importlib import import_module
 from re import Pattern
 from typing import Any, Optional, TYPE_CHECKING
 from urllib import parse
+from uuid import uuid4
 
 import pandas as pd
 import sqlalchemy as sa
@@ -43,8 +44,9 @@ from sqlalchemy.dialects.mysql import (
     TINYINT,
     TINYTEXT,
 )
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.engine.url import URL
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.util import asbool
 
@@ -56,15 +58,28 @@ from superset.db_engine_specs.base import (
     DatabaseCategory,
 )
 from superset.errors import SupersetErrorType
+from superset.exceptions import SupersetException
 from superset.models.sql_lab import Query
+from superset.sql.parse import Table
 from superset.utils import json
 from superset.utils.core import GenericDataType
 
 if TYPE_CHECKING:
     from superset.models.core import Database
-    from superset.sql.parse import Table
 
 logger = logging.getLogger(__name__)
+
+# The user or the server can't swap tables at all. Any other error can be temporary,
+# such as a lock timeout, and must not lead to dropping the existing table.
+SWAP_UNAVAILABLE_ERROR_CODES = {
+    1044,  # access to the database denied
+    1064,  # syntax error
+    1142,  # command on the table denied
+    1235,  # not supported
+}
+
+# A foreign key in another table points at the table
+FOREIGN_KEY_ERROR_CODES = {1217, 1451, 3730}
 
 # Regular expressions to catch custom errors
 CONNECTION_ACCESS_DENIED_REGEX = re.compile(
@@ -245,6 +260,9 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
     engine = "mysql"
     engine_name = "MySQL"
     max_column_name_length = 64
+
+    # Whether ``RENAME TABLE a TO b, c TO a`` swaps two tables in one statement
+    supports_table_swap = True
 
     # MySQL/MariaDB quote identifiers with backticks rather than ANSI double quotes.
     identifier_quote_start: str = "`"
@@ -562,11 +580,15 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
     }
     disallow_uri_query_params = {
         "mysqldb": {"local_infile"},
+        "pymysql": {"local_infile"},
         "mysqlconnector": {"allow_local_infile"},
+        "mariadbconnector": {"local_infile"},
     }
     enforce_uri_query_params = {
         "mysqldb": {"local_infile": 0},
+        "pymysql": {"local_infile": 0},
         "mysqlconnector": {"allow_local_infile": 0},
+        "mariadbconnector": {"local_infile": 0},
     }
 
     # Sensitive fields that should be masked in encrypted_extra.
@@ -697,6 +719,12 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
         return None
 
     @classmethod
+    def get_column_description_limit_size(cls) -> int:
+        # With a `LIMIT 1` the server can still compute the whole result before
+        # returning a row: for a `GROUP BY`, and on MariaDB for a `UNION` too.
+        return 0
+
+    @classmethod
     def epoch_to_dttm(cls) -> str:
         return "from_unixtime({col})"
 
@@ -793,6 +821,171 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
             )
             return False
 
+    @staticmethod
+    def _get_error_code(ex: DBAPIError) -> Any:
+        # MariaDB Connector has the code in an attribute instead of the first argument
+        args = getattr(ex.orig, "args", None) or [None]
+        return getattr(ex.orig, "errno", None) or args[0]
+
+    @classmethod
+    def _rename_tables(cls, conn: Connection, *renames: tuple[Table, Table]) -> None:
+        clauses = ", ".join(
+            f"{cls.quote_table(source, conn.dialect)} "
+            f"TO {cls.quote_table(target, conn.dialect)}"
+            for source, target in renames
+        )
+        conn.exec_driver_sql(f"RENAME TABLE {clauses}")
+
+    @classmethod
+    def _drop_table(cls, conn: Connection, table: Table) -> None:
+        conn.exec_driver_sql(
+            f"DROP TABLE IF EXISTS {cls.quote_table(table, conn.dialect)}"
+        )
+
+    @classmethod
+    def _can_swap_table(cls, conn: Connection, table: Table) -> bool:
+        """
+        Check that the table can still be dropped after it was renamed.
+
+        That is not possible for a view, or when a foreign key in another table points
+        at it. Foreign keys that the user has no permission to see are not found.
+        """
+        schema = table.schema or conn.dialect.default_schema_name
+        tables = sa.table(
+            "tables",
+            sa.column("table_schema"),
+            sa.column("table_name"),
+            sa.column("table_type"),
+            schema="information_schema",
+        )
+        keys = sa.table(
+            "key_column_usage",
+            sa.column("table_schema"),
+            sa.column("table_name"),
+            sa.column("referenced_table_schema"),
+            sa.column("referenced_table_name"),
+            schema="information_schema",
+        )
+        is_view = sa.exists().where(
+            tables.c.table_schema == schema,
+            tables.c.table_name == table.table,
+            tables.c.table_type == "VIEW",
+        )
+        is_referenced = sa.exists().where(
+            keys.c.referenced_table_schema == schema,
+            keys.c.referenced_table_name == table.table,
+            sa.or_(
+                keys.c.table_schema != schema,
+                keys.c.table_name != table.table,
+            ),
+        )
+        return not conn.execute(sa.select(sa.or_(is_view, is_referenced))).scalar()
+
+    @classmethod
+    def _swap_tables(
+        cls, engine: Engine, table: Table, new_table: Table, old_table: Table
+    ) -> bool:
+        """
+        Put the new table in the place of the existing one.
+
+        :return: False if the tables can't be swapped
+        """
+        try:
+            with engine.connect() as conn:
+                if not cls._can_swap_table(conn, table):
+                    logger.warning(
+                        "Replacing %s in place, because it is a view or a foreign key "
+                        "points at it",
+                        table,
+                    )
+                    return False
+                cls._rename_tables(conn, (table, old_table), (new_table, table))
+        except DBAPIError as ex:
+            if cls._get_error_code(ex) not in SWAP_UNAVAILABLE_ERROR_CODES:
+                raise
+            logger.warning("Replacing table %s in place", table, exc_info=True)
+            return False
+        return True
+
+    @classmethod
+    def _drop_temporary_table(
+        cls, engine: Engine, temporary_table: Table, table: Table
+    ) -> None:
+        try:
+            with engine.connect() as conn:
+                cls._drop_table(conn, temporary_table)
+        except SQLAlchemyError as ex:
+            logger.warning(
+                "Replacing table %s left %s behind",
+                table,
+                temporary_table,
+                exc_info=True,
+            )
+            # The check before the swap can't find a foreign key that the user isn't
+            # allowed to see. The new data stays, but the user has to know about it.
+            if (
+                isinstance(ex, DBAPIError)
+                and cls._get_error_code(ex) in FOREIGN_KEY_ERROR_CODES
+            ):
+                raise SupersetException(
+                    __(
+                        "The table was replaced, but a foreign key in another table "
+                        "still points at the old one, which is now called "
+                        "%(old_table)s. %(error)s",
+                        old_table=temporary_table.table,
+                        error=cls._extract_error_message(ex.orig),
+                    )
+                ) from ex
+
+    @classmethod
+    def _replace_by_swap(
+        cls,
+        engine: Engine,
+        database: Database,
+        table: Table,
+        df: pd.DataFrame,
+        to_sql_kwargs: dict[str, Any],
+    ) -> bool:
+        """
+        Replace an existing table without losing it if the new data can't be loaded.
+
+        MySQL commits ``DROP TABLE`` right away, so the data is loaded into a new
+        table first and the two tables only trade places once every row is in.
+
+        They are never swapped back. Others can write to the new table as soon as it is
+        in place, and swapping back would delete what they wrote.
+
+        :return: False if the tables can't be swapped, for example because the user
+            isn't allowed to rename them. The existing table was left as it was.
+        """
+        suffix = uuid4().hex
+        new_table = Table(f"_superset_new_{suffix}", table.schema, table.catalog)
+        old_table = Table(f"_superset_old_{suffix}", table.schema, table.catalog)
+
+        try:
+            # The table doesn't exist yet. This checks that the user is allowed to
+            # drop it, so that it isn't left behind.
+            with engine.connect() as conn:
+                cls._drop_table(conn, new_table)
+        except DBAPIError as ex:
+            if cls._get_error_code(ex) not in SWAP_UNAVAILABLE_ERROR_CODES:
+                raise
+            logger.warning("Replacing table %s in place", table, exc_info=True)
+            return False
+
+        try:
+            cls.df_to_sql(
+                database, new_table, df, {**to_sql_kwargs, "if_exists": "fail"}
+            )
+            # Not earlier, so that a file that can't be loaded never leads to replacing
+            # the table in place
+            if not cls._swap_tables(engine, table, new_table, old_table):
+                return False
+        finally:
+            cls._drop_temporary_table(engine, new_table, table)
+        cls._drop_temporary_table(engine, old_table, table)
+        return True
+
     @classmethod
     def df_to_sql(
         cls,
@@ -812,6 +1005,9 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
         the primary key has to be declared as part of that first statement;
         it cannot be added afterwards with an ``ALTER TABLE``.
 
+        An existing table is replaced with :meth:`_replace_by_swap` where possible,
+        so that a failed upload does not lose it.
+
         :param database: The database to upload the data to
         :param table: The table to upload the data to
         :param df: The dataframe with data to be uploaded
@@ -823,6 +1019,14 @@ class MySQLEngineSpec(BasicParametersMixin, BaseEngineSpec):
             catalog=table.catalog,
             schema=table.schema,
         ) as engine:
+            if (
+                cls.supports_table_swap
+                and to_sql_kwargs.get("if_exists") == "replace"
+                and sa.inspect(engine).has_table(table.table, schema=table.schema)
+                and cls._replace_by_swap(engine, database, table, df, to_sql_kwargs)
+            ):
+                return
+
             creating_table = to_sql_kwargs.get("if_exists", "fail") != "append"
             if creating_table and cls._requires_primary_key(engine):
                 index = to_sql_kwargs.get("index", True)

@@ -692,12 +692,19 @@ def event_after_chart_changed(
     _mapper: Mapper, _connection: Connection, target: Slice
 ) -> None:
     guest_user = security_manager.get_current_guest_user_if_guest()
-    cache_chart_thumbnail.delay(
-        current_user=get_current_user(),
-        chart_id=target.id,
-        force=True,
-        guest_token=guest_user.guest_token if guest_user else None,
-    )
+    # Thumbnail warming is best-effort: an unreachable broker must not fail
+    # the request (or flush) that triggered this listener.
+    try:
+        cache_chart_thumbnail.delay(
+            current_user=get_current_user(),
+            chart_id=target.id,
+            force=True,
+            guest_token=guest_user.guest_token if guest_user else None,
+        )
+    except Exception:  # pylint: disable=broad-except
+        logger.warning(
+            "Could not enqueue thumbnail task for chart %s", target.id, exc_info=True
+        )
 
 
 sqla.event.listen(Slice, "before_insert", set_related_perm)

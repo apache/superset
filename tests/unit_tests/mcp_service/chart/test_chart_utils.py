@@ -522,6 +522,23 @@ class TestMapFilterOperator:
 
 
 class TestMergeTableColumnConfig:
+    def test_currency_update_keeps_the_number_format(self) -> None:
+        currency = {"symbol": "AUTO", "symbolPosition": "prefix"}
+        existing = {
+            "viz_type": "table",
+            "column_config": {"Revenue": {"d3NumberFormat": ",.2f"}},
+        }
+        updated = {
+            "viz_type": "table",
+            "column_config": {"Revenue": {"currencyFormat": currency}},
+        }
+
+        merge_table_column_config(existing, updated)
+
+        assert updated["column_config"] == {
+            "Revenue": {"d3NumberFormat": ",.2f", "currencyFormat": currency}
+        }
+
     def test_partial_update_preserves_other_labels_and_settings(self) -> None:
         existing = {
             "viz_type": "table",
