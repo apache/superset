@@ -40,6 +40,7 @@ jobs:
       python-app: ${{ steps.check.outputs.python-app }}
       semantic-layers: ${{ steps.check.outputs.semantic-layers }}
       db-backends: ${{ steps.check.outputs.db-backends }}
+      last-evaluated-sha: ${{ steps.check.outputs.last-evaluated-sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -392,10 +393,17 @@ jobs:
   # Master only: release branches run this workflow too, and their failures
   # are not reported here.
   #
+  # One master run can cover several pushes (see `concurrency`), so the commit
+  # range in the issue starts at the commit the `changes` job diffed from, the
+  # head of the last run that was not cancelled. `changes` is in `needs` only
+  # for that output. Without it (the detector failed, found no earlier run that
+  # covered anything, or the push was forced) the issue links the newest push
+  # and says earlier pushes may be included.
+  #
   # Not a required context, and it runs only when a leg has already failed,
   # so it never changes the run's conclusion.
   report-master-db-leg-failures:
-    needs: [test-mysql, test-sqlite]
+    needs: [changes, test-mysql, test-sqlite]
     if: >-
       ${{
         always() &&
@@ -417,17 +425,21 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           COMPARE_URL: ${{ github.server_url }}/${{ github.repository }}/compare
           BEFORE: ${{ github.event.before }}
+          LAST_COVERED: ${{ needs.changes.outputs.last-evaluated-sha }}
           SHA: ${{ github.sha }}
           MYSQL_RESULT: ${{ needs.test-mysql.result }}
           SQLITE_RESULT: ${{ needs.test-sqlite.result }}
         run: |
           set -euo pipefail
 
-          # A push that creates the branch has no "before" commit.
-          if [[ "$BEFORE" =~ ^0*$ ]]; then
+          # LAST_COVERED is used only when it is a full commit id. A push
+          # that creates the branch has no "before" commit.
+          if [[ "$LAST_COVERED" =~ ^[0-9a-f]{40}$ ]]; then
+            commits="Commits since the last run that was not cancelled: ${COMPARE_URL}/${LAST_COVERED}...${SHA} (\`${LAST_COVERED}..${SHA}\`)"
+          elif [[ "$BEFORE" =~ ^0*$ ]]; then
             commits="Commit: ${SHA}"
           else
-            commits="Commits in the push: ${COMPARE_URL}/${BEFORE}...${SHA} (\`${BEFORE}..${SHA}\`)"
+            commits="Newest push: ${COMPARE_URL}/${BEFORE}...${SHA} (\`${BEFORE}..${SHA}\`). The last commit an earlier run covered is not known, so this run may include earlier pushes."
           fi
 
           # Returns non-zero when the lookup or the write fails. `set -e` is
