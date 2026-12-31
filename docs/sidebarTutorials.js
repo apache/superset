@@ -91,6 +91,7 @@ const sidebars = {
             'extensions/extension-points/version-history',
             'extensions/extension-points/ui-overrides',
             'extensions/extension-points/canvas',
+            'extensions/extension-points/canvas-widget-renderer',
           ],
         },
         'extensions/semantic-provider-transport',

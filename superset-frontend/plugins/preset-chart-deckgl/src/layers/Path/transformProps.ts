@@ -40,6 +40,8 @@ declare global {
   }
 }
 
+const LAYER_PROPS = ['path', 'timestamp', 'metric', 'width', 'extraProps'];
+
 interface PathFeature {
   path: [number, number][];
   metric?: number;
@@ -100,7 +102,6 @@ function processPathData(
   const excludeKeys = new Set(
     [
       lineType !== 'geohash' ? lineColumn : undefined,
-      'timestamp',
       DTTM_ALIAS,
       metricLabel,
       widthMetricLabel,
@@ -122,7 +123,13 @@ function processPathData(
     let feature: PathFeature = {
       path,
       timestamp: record[DTTM_ALIAS],
-      extraProps: {},
+      // Tooltips look metrics up by their label, which excludeKeys leaves out
+      extraProps: {
+        ...(metricLabel && { [metricLabel]: record[metricLabel] }),
+        ...(widthMetricLabel && {
+          [widthMetricLabel]: record[widthMetricLabel],
+        }),
+      },
     };
 
     if (metricLabel && record[metricLabel] != null) {
@@ -146,7 +153,7 @@ function processPathData(
       }
     }
 
-    feature = addPropertiesToFeature(feature, record, excludeKeys);
+    feature = addPropertiesToFeature(feature, record, excludeKeys, LAYER_PROPS);
 
     // Assigned after the property copy so a column named `cat_color` cannot
     // overwrite the selected dimension's category.

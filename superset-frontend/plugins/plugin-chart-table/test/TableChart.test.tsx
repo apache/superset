@@ -37,6 +37,7 @@ import {
 import { cloneDeep } from 'lodash-es';
 import {
   type DataMask,
+  type DataRecordFilters,
   type DataRecordValue,
   DatasourceType,
   QueryMode,
@@ -51,6 +52,7 @@ import TableChart, { sanitizeHeaderId } from '../src/TableChart';
 import { GenericDataType } from '@apache-superset/core/common';
 import transformProps from '../src/transformProps';
 import testData from './testData';
+import { getCellLink } from '../src/utils/formatValue';
 import { ProviderWrapper } from './testHelpers';
 import { TableChartFormData, TableChartProps } from '../src/types';
 
@@ -5311,6 +5313,76 @@ test('ignores a saved sort on a column the table no longer has', () => {
   ).toEqual(['John', 'Michael', 'Anna']);
 });
 
+test('a column header keeps the keyboard focus when it sorts the table', () => {
+  const onChartStateChange = jest.fn();
+  const renderChart = (chartState?: unknown) =>
+    ProviderWrapper({
+      children: (
+        <TableChart
+          {...sortableProps(false, {
+            ownState: { chartState },
+            hooks: { onChartStateChange },
+          })}
+          sticky={false}
+        />
+      ),
+    });
+  const { rerender } = render(renderChart());
+  const header = screen.getByText('name').closest('th')!;
+  header.focus();
+  fireEvent.keyDown(header, { key: 'Enter' });
+  // the app saves the sort and redraws the chart with it
+  rerender(renderChart(onChartStateChange.mock.lastCall[0]));
+
+  expect(header).toHaveClass('is-sorted');
+  expect(header).toHaveFocus();
+
+  // holding the key down doesn't keep sorting
+  const calls = onChartStateChange.mock.calls.length;
+  fireEvent.keyDown(header, { key: 'Enter', repeat: true });
+  expect(onChartStateChange).toHaveBeenCalledTimes(calls);
+});
+
+test('a cell keeps the keyboard focus when it becomes the active filter', () => {
+  const renderChart = (filters?: DataRecordFilters) =>
+    ProviderWrapper({
+      children: (
+        <TableChart
+          {...sortableProps(false, { filterState: { filters } })}
+          emitCrossFilters
+          sticky={false}
+        />
+      ),
+    });
+  const { rerender } = render(renderChart());
+  const cell = screen.getByText('Michael').closest('td')!;
+  cell.focus();
+  rerender(renderChart({ name: ['Michael'] }));
+
+  expect(cell).toHaveClass('dt-is-active-filter');
+  expect(cell).toHaveFocus();
+});
+
+test('a cell shows only its new value when it changes between HTML and text', () => {
+  const renderChart = (name: string) =>
+    ProviderWrapper({
+      children: (
+        <TableChart
+          {...sortableProps(false)}
+          data={[{ city: 'Paris', name }]}
+          sticky={false}
+        />
+      ),
+    });
+  const { rerender } = render(renderChart('<b>Ada</b>'));
+  const cell = screen.getByText('Ada').closest('td')!;
+  rerender(renderChart('Grace'));
+  expect(cell.innerHTML).toBe('Grace');
+
+  rerender(renderChart('<b>Joan</b>'));
+  expect(cell.innerHTML).toBe('<b>Joan</b>');
+});
+
 test('an explicit cell-bar rule keeps its scale on a time-comparison column', () => {
   // Time comparison paints these cells from the comparison colors, which is
   // why the generic bar is held back here. An explicit CELL_BAR rule is a
@@ -5411,4 +5483,37 @@ test('positive/negative cell bars keep their tint for non-hex theme colors', () 
 
   expect(barColor(positive)).toBe('rgba(0, 170, 0, 0.314)');
   expect(barColor(negative)).toBe('rgba(200, 0, 0, 0.314)');
+});
+
+test('a column with a link URL renders links while the data stays plain', () => {
+  const props = transformProps({
+    ...testData.raw,
+    rawFormData: {
+      ...testData.raw.rawFormData,
+      column_config: {
+        num: { urlTemplate: 'https://example.com/patients/{value}' },
+      },
+    },
+  });
+  render(
+    <ProviderWrapper>
+      <TableChart {...props} sticky={false} />
+    </ProviderWrapper>,
+  );
+  const [link] = screen.getAllByRole('link');
+  expect(link).toHaveAttribute(
+    'href',
+    `https://example.com/patients/${props.data[0].num}`,
+  );
+  expect(link).toHaveAttribute('target', '_blank');
+});
+
+test('getCellLink only builds http(s) links for non-empty values', () => {
+  expect(getCellLink('https://a.test/p/{value}', 'a b')).toBe(
+    'https://a.test/p/a%20b',
+  );
+  // eslint-disable-next-line no-script-url
+  expect(getCellLink('javascript:alert({value})', 1)).toBeUndefined();
+  expect(getCellLink('https://a.test/{value}', null)).toBeUndefined();
+  expect(getCellLink(undefined, 1)).toBeUndefined();
 });

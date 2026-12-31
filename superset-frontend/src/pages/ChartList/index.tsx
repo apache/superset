@@ -225,7 +225,7 @@ const createFetchDatasets = async (
   const filters = filterValue
     ? { filters: [{ col: 'table_name', opr: 'sw', value: filterValue }] }
     : {};
-  const queryParams = rison.encode({
+  const queryParams = rison.encode_uri({
     columns: ['datasource_name', 'datasource_id'],
     keys: ['none'],
     order_column: 'table_name',
@@ -292,6 +292,25 @@ const Actions = styled.div`
 // Defined at module scope so the cells keep a stable component type across
 // renders; nested definitions would remount the cells on every render
 // (see #45312).
+function ChartFavoriteCell({
+  row: {
+    original: { id },
+  },
+  userId,
+  saveFavoriteStatus,
+  favoriteStatus,
+}: any) {
+  return (
+    userId && (
+      <FaveStar
+        itemId={id}
+        saveFaveStar={saveFavoriteStatus}
+        isStarred={favoriteStatus[id]}
+      />
+    )
+  );
+}
+
 function ChartNameCell({
   row: {
     original: {
@@ -733,7 +752,7 @@ function ChartList(props: ChartListProps) {
             ],
           }
         : {};
-      const queryParams = rison.encode({
+      const queryParams = rison.encode_uri({
         select_columns: ['dashboard_title', 'id'],
         keys: ['none'],
         order_column: 'dashboard_title',
@@ -767,19 +786,15 @@ function ChartList(props: ChartListProps) {
     [addDangerToast],
   );
 
-  const renderFaveStarCell = useCallback(
-    ({
-      row: {
-        original: { id },
-      },
-    }: any) =>
-      userId && (
-        <FaveStar
-          itemId={id}
-          saveFaveStar={saveFavoriteStatus}
-          isStarred={favoriteStatus[id]}
-        />
-      ),
+  const renderFavoriteCell = useCallback(
+    (cellProps: any) => (
+      <ChartFavoriteCell
+        {...cellProps}
+        userId={userId}
+        saveFavoriteStatus={saveFavoriteStatus}
+        favoriteStatus={favoriteStatus}
+      />
+    ),
     [userId, saveFavoriteStatus, favoriteStatus],
   );
 
@@ -812,7 +827,7 @@ function ChartList(props: ChartListProps) {
   const columns = useMemo<ListViewColumn<Chart>[]>(
     () => [
       {
-        Cell: renderFaveStarCell,
+        Cell: renderFavoriteCell,
         Header: '',
         id: 'id',
         disableSortBy: true,
@@ -899,7 +914,7 @@ function ChartList(props: ChartListProps) {
         id: QueryObjectColumns.ChangedBy,
       },
     ],
-    [userId, canEdit, canDelete, renderFaveStarCell, renderActionsCell],
+    [userId, canEdit, canDelete, renderFavoriteCell, renderActionsCell],
   );
 
   const favoritesFilter: ListViewFilter = useMemo(

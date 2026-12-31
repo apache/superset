@@ -15,11 +15,20 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Unit tests for the list_dashboard_versions MCP tool."""
+"""Unit tests for the list_*_versions MCP tools.
+
+The chart, dashboard and canvas tools share one implementation
+(``list_object_versions``) and one response shape, so their behaviour is
+tested once here, parametrized over the object type. Only the lookup
+(the DAO and the attribute carrying the display name) and the example
+change differ per type. Restore behaviour that genuinely differs per
+type (dashboard chart membership, canvas skipped placements and
+definition errors) stays in the per-type restore test files.
+"""
 
 from collections.abc import Iterator
 from datetime import datetime
-from typing import Any, TYPE_CHECKING
+from typing import Any, NamedTuple, TYPE_CHECKING
 from unittest.mock import Mock, patch
 from uuid import UUID
 
@@ -32,7 +41,6 @@ from tests.unit_tests.mcp_service.conftest import regular_user
 if TYPE_CHECKING:
     from fastmcp.client.client import CallToolResult
 
-_FIND: str = "superset.daos.dashboard.DashboardDAO.find_by_id_or_uuid"
 _LIST: str = "superset.daos.version.VersionDAO.list_versions"
 _FLAG: str = "superset.mcp_service.version_history.is_feature_enabled"
 _IS_EDITOR: str = "superset.security_manager.is_editor"
@@ -42,11 +50,71 @@ _DATA_MODEL: str = "superset.mcp_service.privacy.user_can_view_data_model_metada
 _UUID: UUID = UUID("11111111-2222-3333-4444-555555555555")
 
 
+class _Spec(NamedTuple):
+    """What differs between the versioned object types."""
+
+    tool: str
+    find: str
+    name_attr: str
+    name: str
+    # A name/slug is not an identifier for any of the tools.
+    slug: str
+    # An example recorded change, and a word from it that must not leak
+    # to a caller without data-model access.
+    change_path: list[str]
+    hidden_word: str
+
+
+_SPECS: list[Any] = [
+    pytest.param(
+        _Spec(
+            tool="list_chart_versions",
+            find="superset.daos.chart.ChartDAO.find_by_id_or_uuid",
+            name_attr="slice_name",
+            name="Revenue by region",
+            slug="a-chart-name",
+            change_path=["params", "adhoc_filters", "country"],
+            hidden_word="country",
+        ),
+        id="chart",
+    ),
+    pytest.param(
+        _Spec(
+            tool="list_dashboard_versions",
+            find="superset.daos.dashboard.DashboardDAO.find_by_id_or_uuid",
+            name_attr="dashboard_title",
+            name="Revenue by region",
+            slug="a-dashboard-slug",
+            change_path=["params", "adhoc_filters", "country"],
+            hidden_word="country",
+        ),
+        id="dashboard",
+    ),
+    pytest.param(
+        _Spec(
+            tool="list_canvas_versions",
+            find="superset.daos.canvas.CanvasDAO.find_by_id_or_uuid",
+            name_attr="title",
+            name="Exec overview",
+            slug="exec-overview",
+            change_path=["nodes", "revenue-trend", "layout"],
+            hidden_word="revenue-trend",
+        ),
+        id="canvas",
+    ),
+]
+
+
 @pytest.fixture(autouse=True)
 def mock_auth() -> Iterator[Mock]:
     with patch("superset.mcp_service.auth.get_user_from_request") as get_user:
         get_user.return_value = regular_user(id=1, username="admin")
         yield get_user
+
+
+@pytest.fixture(params=_SPECS)
+def spec(request: pytest.FixtureRequest) -> _Spec:
+    return request.param
 
 
 @pytest.fixture
@@ -66,15 +134,15 @@ def gates() -> Iterator[dict[str, Mock]]:
         }
 
 
-def _dashboard() -> Mock:
-    dashboard: Mock = Mock()
-    dashboard.id = 10
-    dashboard.uuid = _UUID
-    dashboard.dashboard_title = "Revenue by region"
-    return dashboard
+def _obj(spec: _Spec) -> Mock:
+    obj: Mock = Mock()
+    obj.id = 10
+    obj.uuid = _UUID
+    setattr(obj, spec.name_attr, spec.name)
+    return obj
 
 
-def _row(n: int) -> dict[str, Any]:
+def _row(spec: _Spec, n: int) -> dict[str, Any]:
     return {
         "version_uuid": UUID(int=n),
         "version_number": n,
@@ -86,7 +154,7 @@ def _row(n: int) -> dict[str, Any]:
             {
                 "kind": "filter",
                 "operation": "edit",
-                "path": ["params", "adhoc_filters", "country"],
+                "path": spec.change_path,
                 "from_value": "CA",
                 "to_value": "US",
             }
@@ -94,26 +162,26 @@ def _row(n: int) -> dict[str, Any]:
     }
 
 
-async def _call(request: dict[str, Any]) -> dict[str, Any]:
+async def _call(spec: _Spec, request: dict[str, Any]) -> dict[str, Any]:
     async with Client(mcp) as client:
-        result: CallToolResult = await client.call_tool(
-            "list_dashboard_versions", {"request": request}
-        )
+        result: CallToolResult = await client.call_tool(spec.tool, {"request": request})
     return result.structured_content
 
 
 @pytest.mark.asyncio
-async def test_editor_gets_newest_first_history(gates: dict[str, Mock]) -> None:
+async def test_editor_gets_newest_first_history(
+    spec: _Spec, gates: dict[str, Mock]
+) -> None:
     with (
-        patch(_FIND, return_value=_dashboard()),
-        patch(_LIST, return_value=[_row(0), _row(1)]) as list_versions,
+        patch(spec.find, return_value=_obj(spec)),
+        patch(_LIST, return_value=[_row(spec, 0), _row(spec, 1)]) as list_versions,
     ):
-        content: dict[str, Any] = await _call({"identifier": 10})
+        content: dict[str, Any] = await _call(spec, {"identifier": 10})
 
     assert content["success"] is True
     assert content["object_id"] == 10
     assert content["object_uuid"] == str(_UUID)
-    assert content["object_name"] == "Revenue by region"
+    assert content["object_name"] == spec.name
     assert content["total_count"] == 2
     newest: dict[str, Any] = content["versions"][0]
     assert newest["version_number"] == 1
@@ -127,24 +195,26 @@ async def test_editor_gets_newest_first_history(gates: dict[str, Mock]) -> None:
 
 
 @pytest.mark.asyncio
-async def test_lookup_by_uuid_uses_rbac_filtered_dao(gates: dict[str, Mock]) -> None:
+async def test_lookup_by_uuid_uses_rbac_filtered_dao(
+    spec: _Spec, gates: dict[str, Mock]
+) -> None:
     with (
-        patch(_FIND, return_value=_dashboard()) as find,
-        patch(_LIST, return_value=[_row(0)]),
+        patch(spec.find, return_value=_obj(spec)) as find,
+        patch(_LIST, return_value=[_row(spec, 0)]),
     ):
-        content: dict[str, Any] = await _call({"identifier": str(_UUID)})
+        content: dict[str, Any] = await _call(spec, {"identifier": str(_UUID)})
 
     assert content["success"] is True
-    # No bypass flags: soft-deleted and RBAC-hidden dashboards are out of scope.
+    # No bypass flags: soft-deleted and RBAC-hidden objects are out of scope.
     find.assert_called_once_with(str(_UUID))
 
 
 @pytest.mark.asyncio
 async def test_empty_history_explains_when_versions_appear(
-    gates: dict[str, Mock],
+    spec: _Spec, gates: dict[str, Mock]
 ) -> None:
-    with patch(_FIND, return_value=_dashboard()), patch(_LIST, return_value=[]):
-        content: dict[str, Any] = await _call({"identifier": 10})
+    with patch(spec.find, return_value=_obj(spec)), patch(_LIST, return_value=[]):
+        content: dict[str, Any] = await _call(spec, {"identifier": 10})
 
     assert content["success"] is True
     assert content["total_count"] == 0
@@ -154,28 +224,30 @@ async def test_empty_history_explains_when_versions_appear(
 
 @pytest.mark.asyncio
 async def test_viewer_who_is_not_editor_is_refused_without_history(
-    gates: dict[str, Mock],
+    spec: _Spec, gates: dict[str, Mock]
 ) -> None:
     gates["editor"].return_value = False
     with (
-        patch(_FIND, return_value=_dashboard()),
+        patch(spec.find, return_value=_obj(spec)),
         patch(_LIST) as list_versions,
     ):
-        content: dict[str, Any] = await _call({"identifier": 10})
+        content: dict[str, Any] = await _call(spec, {"identifier": 10})
 
     assert content["success"] is False
     assert content["error_type"] == "Forbidden"
     assert content["permission_denied"] is True
     assert content["versions"] == []
     assert content["object_name"] is None
-    assert "Revenue" not in content["error"]
+    assert spec.name not in content["error"]
     list_versions.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_hidden_or_missing_dashboard_is_not_found(gates: dict[str, Mock]) -> None:
-    with patch(_FIND, return_value=None) as find, patch(_LIST) as list_versions:
-        content: dict[str, Any] = await _call({"identifier": 999})
+async def test_hidden_or_missing_object_is_not_found(
+    spec: _Spec, gates: dict[str, Mock]
+) -> None:
+    with patch(spec.find, return_value=None) as find, patch(_LIST) as list_versions:
+        content: dict[str, Any] = await _call(spec, {"identifier": 999})
 
     assert content["success"] is False
     assert content["error_type"] == "NotFound"
@@ -186,10 +258,12 @@ async def test_hidden_or_missing_dashboard_is_not_found(gates: dict[str, Mock]) 
 
 
 @pytest.mark.asyncio
-async def test_guest_is_refused_before_any_lookup(gates: dict[str, Mock]) -> None:
+async def test_guest_is_refused_before_any_lookup(
+    spec: _Spec, gates: dict[str, Mock]
+) -> None:
     gates["guest"].return_value = True
-    with patch(_FIND) as find:
-        content: dict[str, Any] = await _call({"identifier": 10})
+    with patch(spec.find) as find:
+        content: dict[str, Any] = await _call(spec, {"identifier": 10})
 
     assert content["success"] is False
     assert content["error_type"] == "GuestNotAllowed"
@@ -197,10 +271,12 @@ async def test_guest_is_refused_before_any_lookup(gates: dict[str, Mock]) -> Non
 
 
 @pytest.mark.asyncio
-async def test_flag_off_is_refused_before_any_lookup(gates: dict[str, Mock]) -> None:
+async def test_flag_off_is_refused_before_any_lookup(
+    spec: _Spec, gates: dict[str, Mock]
+) -> None:
     gates["flag"].return_value = False
-    with patch(_FIND) as find:
-        content: dict[str, Any] = await _call({"identifier": 10})
+    with patch(spec.find) as find:
+        content: dict[str, Any] = await _call(spec, {"identifier": 10})
 
     assert content["success"] is False
     assert content["error_type"] == "VersionHistoryDisabled"
@@ -211,15 +287,15 @@ async def test_flag_off_is_refused_before_any_lookup(gates: dict[str, Mock]) -> 
 
 @pytest.mark.asyncio
 async def test_database_error_during_lookup_is_reported(
-    gates: dict[str, Mock],
+    spec: _Spec, gates: dict[str, Mock]
 ) -> None:
     from sqlalchemy.exc import OperationalError
 
     with (
-        patch(_FIND, side_effect=OperationalError("x", {}, Exception("boom"))),
+        patch(spec.find, side_effect=OperationalError("x", {}, Exception("boom"))),
         patch("superset.db.session.rollback") as rollback,
     ):
-        content: dict[str, Any] = await _call({"identifier": 10})
+        content: dict[str, Any] = await _call(spec, {"identifier": 10})
 
     assert content["success"] is False
     assert content["error_type"] == "LookupFailed"
@@ -228,11 +304,11 @@ async def test_database_error_during_lookup_is_reported(
 
 
 @pytest.mark.asyncio
-async def test_paging_is_passed_through(gates: dict[str, Mock]) -> None:
-    rows: list[dict[str, Any]] = [_row(n) for n in range(5)]
-    with patch(_FIND, return_value=_dashboard()), patch(_LIST, return_value=rows):
+async def test_paging_is_passed_through(spec: _Spec, gates: dict[str, Mock]) -> None:
+    rows: list[dict[str, Any]] = [_row(spec, n) for n in range(5)]
+    with patch(spec.find, return_value=_obj(spec)), patch(_LIST, return_value=rows):
         content: dict[str, Any] = await _call(
-            {"identifier": 10, "page": 2, "page_size": 2}
+            spec, {"identifier": 10, "page": 2, "page_size": 2}
         )
 
     assert [v["version_number"] for v in content["versions"]] == [2, 1]
@@ -241,30 +317,34 @@ async def test_paging_is_passed_through(gates: dict[str, Mock]) -> None:
     assert content["has_more"] is True
 
 
-@pytest.mark.parametrize("identifier", [True, "a-dashboard-slug"])
+@pytest.mark.parametrize("identifier_kind", ["bool", "slug"])
 @pytest.mark.asyncio
 async def test_identifier_must_be_an_id_or_uuid(
-    identifier: Any, gates: dict[str, Mock]
+    identifier_kind: str, spec: _Spec, gates: dict[str, Mock]
 ) -> None:
     from fastmcp.exceptions import ToolError
 
-    with patch(_FIND) as find, pytest.raises(ToolError):
-        await _call({"identifier": identifier})
+    identifier: Any = True if identifier_kind == "bool" else spec.slug
+    with patch(spec.find) as find, pytest.raises(ToolError):
+        await _call(spec, {"identifier": identifier})
     find.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_values_are_hidden_without_data_model_access(
-    gates: dict[str, Mock],
+    spec: _Spec, gates: dict[str, Mock]
 ) -> None:
     gates["data_model"].return_value = False
-    with patch(_FIND, return_value=_dashboard()), patch(_LIST, return_value=[_row(0)]):
-        content: dict[str, Any] = await _call({"identifier": 10})
+    with (
+        patch(spec.find, return_value=_obj(spec)),
+        patch(_LIST, return_value=[_row(spec, 0)]),
+    ):
+        content: dict[str, Any] = await _call(spec, {"identifier": 10})
 
     change: dict[str, Any] = content["versions"][0]["changes"][0]
     assert content["success"] is True
     assert change["path"] == []
     assert change["from_value"] is None
     assert change["to_value"] is None
-    assert "country" not in str(content)
+    assert spec.hidden_word not in str(content)
     assert "hidden" in content["message"]
