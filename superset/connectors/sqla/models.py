@@ -3083,17 +3083,21 @@ class SqlaTable(
 
         :return: Tuple with lists of added, removed and modified column names.
         """
-        new_columns = self.external_metadata()
-        metrics = [
-            SqlMetric(**metric)
-            for metric in self.database.get_metrics(
-                Table(
-                    self.table_name,
-                    self.schema or None,
-                    self.catalog,
+        # Source connection setup can read metadata (for example impersonation
+        # users). Keep those reads from flushing pending dataset changes before
+        # an OAuth2 refresh can commit its rotating credentials independently.
+        with db.session.no_autoflush:
+            new_columns = self.external_metadata()
+            metrics = [
+                SqlMetric(**metric)
+                for metric in self.database.get_metrics(
+                    Table(
+                        self.table_name,
+                        self.schema or None,
+                        self.catalog,
+                    )
                 )
-            )
-        ]
+            ]
         any_date_col = None
         db_engine_spec = self.db_engine_spec
 
