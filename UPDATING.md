@@ -27,8 +27,9 @@ assists people when migrating to a new version.
 - With a dashboard filter scope active (`X-Superset-Dashboard-Scope`), the MCP
   `query_dataset` and `get_table` tools now refuse to return rows unless the
   query engine reports each dashboard filter as applied. A virtual dataset whose
-  Jinja template consumes a filter value previously returned rows without that
-  filter; it now fails with a `filter_not_applied` tool error. Filters the
+  Jinja template removes an outer filter previously returned rows without that
+  filter; it now fails with a `filter_not_applied` tool error. Read-only template
+  access that keeps the outer predicate is allowed. Filters the
   caller sends to `query_dataset` keep `strict_filters` as an opt-in.
 
 - `INTERVAL` columns on engines that rely on the default column type mappings

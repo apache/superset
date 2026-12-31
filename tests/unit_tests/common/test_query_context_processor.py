@@ -2647,6 +2647,7 @@ def test_get_df_payload_invalidates_cache_missing_applied_filter_columns():
             self.cache_timeout = 3600
             self.datasource_uid = "test_datasource"
             self.applied_template_filters = []
+            self.removed_filters = None
             self.rejected_filter_columns = []
             self.annotation_data = {}
             self.bq_memory_limited = False

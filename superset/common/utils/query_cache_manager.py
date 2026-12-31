@@ -71,11 +71,13 @@ class QueryCacheManager:
         sql_rowcount: int | None = None,
         queried_dttm: str | None = None,
         semantic_cache_status: str | None = None,
+        removed_filters: list[str] | None = None,
     ) -> None:
         self.df = df
         self.query = query
         self.annotation_data = {} if annotation_data is None else annotation_data
         self.applied_template_filters = applied_template_filters or []
+        self.removed_filters = removed_filters
         self.applied_filter_columns = applied_filter_columns or []
         self.rejected_filter_columns = rejected_filter_columns or []
         self.status = status
@@ -118,6 +120,7 @@ class QueryCacheManager:
             self.status = query_result.status
             self.query = query_result.query
             self.applied_template_filters = query_result.applied_template_filters
+            self.removed_filters = query_result.removed_filters
             self.applied_filter_columns = query_result.applied_filter_columns
             self.rejected_filter_columns = query_result.rejected_filter_columns
             self.error_message = query_result.error_message
@@ -151,6 +154,7 @@ class QueryCacheManager:
                 "df": self.df,
                 "query": self.query,
                 "applied_template_filters": self.applied_template_filters,
+                "removed_filters": self.removed_filters,
                 "applied_filter_columns": self.applied_filter_columns,
                 "rejected_filter_columns": self.rejected_filter_columns,
                 "annotation_data": self.annotation_data,
@@ -228,6 +232,7 @@ class QueryCacheManager:
                 query_cache.applied_template_filters = cache_value.get(
                     "applied_template_filters", []
                 )
+                query_cache.removed_filters = cache_value.get("removed_filters")
                 query_cache.applied_filter_columns = cache_value.get(
                     "applied_filter_columns", []
                 )

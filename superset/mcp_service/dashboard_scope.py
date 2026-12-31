@@ -1278,8 +1278,9 @@ def raise_for_unapplied_scope(
     verdict (``applied``, ``rejected`` or ``unresolved``) for the filter at the
     same position. Only filters the scope rewrite added, and the time range it
     narrowed, are checked; caller filters retain their tool's existing behavior.
-    A dataset Jinja template that consumes a filter value reports it as
-    unresolved, so such a filter is refused even when the template applied it.
+    A dataset Jinja template that removes an outer filter reports it as
+    unresolved, even when the template applies it internally. Read-only template
+    access leaves the outer filter applied.
     Calls without a scope never carry the markers and are untouched.
     """
     time_scoped = bool(getattr(request, "_dashboard_scope_time_range", False))

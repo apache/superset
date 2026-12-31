@@ -189,16 +189,11 @@ async def test_scope_filter_the_engine_applied_returns_scoped_rows(
 
 
 @pytest.mark.asyncio
-async def test_template_consumption_cannot_prove_filter_applied(
+async def test_legacy_template_report_cannot_prove_filter_applied(
     mcp_server: FastMCP,
     mock_auth: MagicMock,  # noqa: F811
 ) -> None:
-    """A template that reads the value is reported consumed, so it is refused.
-
-    The engine reports a template-consumed column as unresolved whether or not
-    the template used it, and the call is refused with guidance. This is a
-    known false block.
-    """
+    """Legacy cache reports cannot distinguish reading from removing a filter."""
     with engine(TEMPLATE_DROPS_FILTER):
         result = await _call(
             mcp_server, "query_dataset", {}, scope=_client_only_scope()

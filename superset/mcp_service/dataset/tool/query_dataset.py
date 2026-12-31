@@ -134,6 +134,15 @@ def _string_list(value: Any) -> list[str]:
     return [item for item in value if isinstance(item, str)]
 
 
+def _removed_template_filters(query_result: dict[str, Any]) -> list[str]:
+    """Distinguish template reads from removal, failing closed for older caches."""
+    removed = query_result.get("removed_filters")
+    if removed is None:
+        # Old query-cache entries cannot distinguish reads from removals.
+        removed = query_result.get("applied_template_filters")
+    return _string_list(removed)
+
+
 _NON_DATETIME_TIME_COLUMN_REASON = (
     "the time column is not marked as a datetime column, so the engine compares "
     "the range bounds as the column's stored type and cannot confirm the rows "
@@ -160,7 +169,7 @@ def _time_range_status(
             "No effective time column is configured, so the engine does not "
             "apply the time range"
         )
-    if column in _string_list(query_result.get("applied_template_filters")):
+    if column in _removed_template_filters(query_result):
         return FILTER_UNRESOLVED, _TEMPLATE_CONSUMED_REASON
     if column not in datetime_columns:
         # The bounds are rendered as datetime literals and compared with the
@@ -184,8 +193,9 @@ def _filter_status(
 
     The engine reports filter columns it put in the query (``applied_filters``),
     columns it dropped (``rejected_filters``) and columns a Jinja template
-    consumed (``applied_template_filters``). A template-consumed column is not
-    proof the rows were constrained, so it is unresolved, not applied. The time
+    removed from the outer query (``removed_filters``). Reading a value alone
+    leaves its outer predicate intact. A removed column is not proof the rows
+    were constrained, so it is unresolved, not applied. The time
     range on ``time_column`` is checked against the engine's time bounds.
     """
     applied = {
@@ -200,7 +210,7 @@ def _filter_status(
     }
     for column in _string_list(query_result.get("rejected_filter_columns")):
         rejected.setdefault(column, "not_in_datasource")
-    template = set(_string_list(query_result.get("applied_template_filters")))
+    template = set(_removed_template_filters(query_result))
 
     statuses = []
     for filter_ in filters:
@@ -740,9 +750,7 @@ async def _query_dataset(  # noqa: C901
                 or query_result.get("to_dttm") is not None
             )
         ):
-            if main_dttm_col in _string_list(
-                query_result.get("applied_template_filters")
-            ):
+            if main_dttm_col in _removed_template_filters(query_result):
                 warnings.append(
                     "Dataset setting always_filter_main_dttm requests additional "
                     f"time bounds on main datetime column '{main_dttm_col}', but "

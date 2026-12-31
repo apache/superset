@@ -358,6 +358,7 @@ async def test_server_row_cap_makes_completeness_unknown(
 def _real_sql_builder(
     *,
     template_consumes_column: bool = False,
+    remove_filter: bool = True,
     main_dttm_col: str | None = "order_date",
     always_filter_main_dttm: bool = False,
 ) -> Iterator[list[str]]:
@@ -390,8 +391,8 @@ def _real_sql_builder(
         dataset.sql = (
             "{% set ignored = filter_values('"  # noqa: S608
             + str(main_dttm_col)
-            + "', remove_filter=True) %}"
-            "SELECT region, order_date, ship_date, ship_label FROM orders"
+            + ("', remove_filter=True) %}" if remove_filter else "') %}")
+            + "SELECT region, order_date, ship_date, ship_label FROM orders"
         )
     compiled: list[str] = []
 
@@ -414,7 +415,7 @@ def _real_sql_builder(
         query_object = query_context.queries[0]
         sqlaq = dataset.get_query_str_extended(query_object.to_dict())
         compiled.append(sqlaq.sql)
-        return _engine_result(
+        result = _engine_result(
             ROWS,
             applied=[str(column) for column in sqlaq.applied_filter_columns],
             rejected=[
@@ -424,6 +425,8 @@ def _real_sql_builder(
             template=list(sqlaq.applied_template_filters or []),
             bounds=(query_object.from_dttm, query_object.to_dttm),
         )
+        result["queries"][0]["removed_filters"] = sqlaq.removed_filters
+        return result
 
     with (
         patch.object(query_dataset_module, "resolve_dataset", return_value=dataset),
@@ -448,13 +451,13 @@ def _real_sql_builder(
     "app", [{"FEATURE_FLAGS": {"ENABLE_TEMPLATE_PROCESSING": True}}], indirect=True
 )
 @pytest.mark.parametrize(
-    ("template_consumes_column", "strict"),
-    [(False, True), (True, False), (True, True)],
-    ids=["physical", "template-warning", "template-strict"],
+    ("template_consumes_column", "strict", "remove_filter"),
+    [(False, True, True), (True, False, True), (True, True, True), (True, True, False)],
+    ids=["physical", "template-warning", "template-strict", "template-read"],
 )
 @pytest.mark.asyncio
 async def test_real_sql_builder_reports_requested_and_time_filters_applied(
-    template_consumes_column: bool, strict: bool
+    template_consumes_column: bool, strict: bool, remove_filter: bool
 ) -> None:
     """The real SqlaTable builder, not a fixture, decides the filter status.
 
@@ -465,7 +468,7 @@ async def test_real_sql_builder_reports_requested_and_time_filters_applied(
     if template_consumes_column:
         filters.append({"col": "order_date", "op": ">=", "val": "2026-01-01"})
     with _real_sql_builder(
-        template_consumes_column=template_consumes_column
+        template_consumes_column=template_consumes_column, remove_filter=remove_filter
     ) as compiled:
         payload, _ = await _call(
             {
@@ -477,7 +480,7 @@ async def test_real_sql_builder_reports_requested_and_time_filters_applied(
             }
         )
 
-    if template_consumes_column:
+    if template_consumes_column and remove_filter:
         # Removing a comparison's column also removes its primary time bounds.
         assert "order_date >=" not in compiled[0]
         if strict:
@@ -850,11 +853,13 @@ async def test_datetime_time_column_is_still_reported_applied() -> None:
 @pytest.mark.parametrize("strict", [False, True])
 @pytest.mark.parametrize("tool", ["query_dataset", "get_table"])
 @pytest.mark.asyncio
-async def test_dashboard_filter_consumed_by_template_is_refused(
+@pytest.mark.parametrize("remove_filter", [False, True])
+async def test_dashboard_template_read_preserves_outer_filter(
+    remove_filter: bool,
     strict: bool,
     tool: str,
 ) -> None:
-    """A dashboard filter a template consumed is refused whatever the caller set.
+    """Read-only template access is allowed; removing the outer filter is not.
 
     The model cannot see the scope header, so it cannot opt into
     ``strict_filters`` for the filter; the unscoped rows are never returned.
@@ -868,7 +873,9 @@ async def test_dashboard_filter_consumed_by_template_is_refused(
 
     with (
         _real_sql_builder(
-            main_dttm_col="region", template_consumes_column=True
+            main_dttm_col="region",
+            template_consumes_column=True,
+            remove_filter=remove_filter,
         ) as compiled,
         scope_header(encode(scope_payload({"11": {"filters": [REGION]}}))),
         dashboard([11], chart_datasets={11: 7}),
@@ -894,6 +901,11 @@ async def test_dashboard_filter_consumed_by_template_is_refused(
                 raise_on_error=False,
             )
     text = result.content[0].text
+    if not remove_filter:
+        assert "region = 'east'" in compiled[0]
+        assert not result.is_error
+        assert json.loads(text)["data"] == ROWS
+        return
     assert "region = 'east'" not in compiled[0]
     assert result.is_error
     assert "filter_not_applied" in text
