@@ -4289,10 +4289,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         Return the tables the statement names that ``tables`` lists only partly
         or not at all, so a check or rule keyed by it cannot reach them.
 
-        That is a table named where sqlglot builds no scope, such as a sub-query
-        passed to a scalar or table function; one whose alias another source of
-        the same query reuses; and, on ClickHouse, a table named as a column, as
-        in ``x IN db.table``, ``x IN (db.table)`` or ``notIn(x, db.table)``, or as
+        This includes tables without a scope and tables whose alias another
+        source in the same query reuses. On ClickHouse it also includes a
+        table named as a column, as in ``x IN db.table``, ``x IN (db.table)``
+        or ``notIn(x, db.table)``, or as
         an argument of ``joinGet`` or ``hasColumnInTable``, and a table function
         on the right of ``IN``, listed under its own text. A name that resolves
         to a CTE is left out, except where no scope says so, which errs toward
@@ -6124,10 +6124,9 @@ def _find_function_argument_tables(
     Find the real tables read in the arguments of a table function that scope
     traversal does not reach.
 
-    sqlglot builds no scope for a sub-query passed directly to some table
-    functions, such as Snowflake ``TABLE(SPLIT_TO_TABLE((SELECT ...), ','))``, so
-    the tables it reads are in no scope. They are found here under the function's
-    own scope, which resolves CTE names the same way.
+    When a sub-query argument has its own scope, that scope already accounts
+    for its tables. Only resolve otherwise unscoped names against the function's
+    visible CTEs.
 
     :param scopes: The scopes of the statement, as returned by ``traverse_scope``
     :param dialect: The statement's sqlglot dialect

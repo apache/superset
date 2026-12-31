@@ -916,25 +916,75 @@ def test_reused_alias_does_not_hide_a_table(
 
 
 @pytest.mark.parametrize(
-    "engine, expression",
+    "engine, expression, table",
     [
         (
             "postgresql",
             "MAX((SELECT unnest((SELECT array_agg(col_x) FROM sch_b.t)) LIMIT 1))",
+            "sch_b.t",
         ),
         (
             "postgresql",
             "MAX((SELECT COUNT(*) FROM people, LATERAL UNNEST("
             "(SELECT ARRAY_AGG(col_x) FROM table_c)) u)) "
             "+ MAX((WITH table_c AS (SELECT 1 AS col_x) SELECT col_x FROM table_c))",
+            "main.table_c",
         ),
+        ("databricks", "MAX((SELECT explode((SELECT arr FROM sch_b.t))))", "sch_b.t"),
+        (
+            "bigquery",
+            "COUNTIF(1 IN UNNEST((SELECT ARRAY_AGG(x) FROM sch_b.t)))",
+            "sch_b.t",
+        ),
+        (
+            "clickhouse",
+            "MAX((SELECT 1 FROM people ARRAY JOIN "
+            "(SELECT groupArray(col_x) FROM sch_b.t) AS x))",
+            "sch_b.t",
+        ),
+    ],
+)
+@pytest.mark.parametrize("database_access", [False, True], ids=["user", "db-access"])
+def test_function_argument_without_dataset_refused(
+    mocker: MockerFixture,
+    session: Session,
+    app: Flask,
+    engine: str,
+    expression: str,
+    table: str,
+    database_access: bool,
+) -> None:
+    """A scoped sub-query still needs a dataset even with database access."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.helpers import validate_adhoc_subquery
+
+    people: SqlaTable = _setup(mocker, session, database_access=database_access)[
+        "people"
+    ]
+    with (
+        app.test_request_context(),
+        pytest.raises(SupersetSecurityException, match="only through a dataset") as exc,
+    ):
+        validate_adhoc_subquery(
+            expression,
+            people.database,
+            None,
+            "main",
+            engine,
+            authorize_tables=True,
+            own_table=Table("people", "main"),
+        )
+    assert exc.value.error.extra == {"tables": [table]}
+
+
+@pytest.mark.parametrize(
+    "engine, expression",
+    [
         (
             "sqlite",
             "MAX((WITH c AS (SELECT 1 AS one) SELECT MAX(col_x) FROM table_c AS c, c))",
         ),
-        ("databricks", "MAX((SELECT explode((SELECT arr FROM sch_b.t))))"),
         ("duckdb", "MAX((SELECT COUNT(*) FROM (PIVOT sch_b.t ON a USING sum(b))))"),
-        ("bigquery", "COUNTIF(1 IN UNNEST((SELECT ARRAY_AGG(x) FROM sch_b.t)))"),
         ("clickhouse", "countIf(user_id IN sch_b.members)"),
         ("clickhouse", "countIf(user_id IN (sch_b.members))"),
         ("clickhouse", "countIf(user_id IN ((members)))"),
@@ -988,11 +1038,6 @@ def test_reused_alias_does_not_hide_a_table(
             "clickhouse",
             "MAX((SELECT count() FROM people ARRAY JOIN tags, scores "
             "WHERE user_id IN sch_b.members))",
-        ),
-        (
-            "clickhouse",
-            "MAX((SELECT 1 FROM people ARRAY JOIN "
-            "(SELECT groupArray(col_x) FROM sch_b.t) AS x))",
         ),
         (
             "snowflake",

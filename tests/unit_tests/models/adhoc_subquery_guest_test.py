@@ -316,17 +316,17 @@ def test_user_reads_granted_dataset(
             "MAX((SELECT COUNT(*) FROM people CROSS APPLY dbo.fn(people.x) f))",
             FUNCTION_DENIED,
         ),
-        # Not a function source, but scopes miss the sub-query's table
+        # The function reads its argument, which reads another table
         (
             "postgresql",
             "MAX((SELECT COUNT(*) FROM people, "
             "LATERAL UNNEST((SELECT a FROM sch_b.t)) u))",
-            UNLISTED,
+            DENIED + r': "sch_b\.t"',
         ),
         (
             "postgresql",
             "MAX((SELECT unnest((SELECT array_agg(col_x) FROM sch_b.t)) LIMIT 1))",
-            UNLISTED,
+            DENIED + r': "sch_b\.t"',
         ),
         # ... also where a CTE elsewhere has the table's name
         (
@@ -334,7 +334,7 @@ def test_user_reads_granted_dataset(
             "MAX((SELECT COUNT(*) FROM people, LATERAL UNNEST("
             "(SELECT ARRAY_AGG(col_x) FROM table_c)) u)) "
             "+ MAX((WITH table_c AS (SELECT 1 AS col_x) SELECT col_x FROM table_c))",
-            UNLISTED,
+            DENIED + r': "public\.table_c"',
         ),
         # A source taking another's alias
         (
@@ -387,7 +387,7 @@ def test_user_reads_granted_dataset(
             "snowflake",
             "MAX((SELECT FLATTEN("
             "(SELECT ARRAY_AGG(col_x) FROM IDENTIFIER('table_c')))))",
-            UNLISTED,
+            DENIED + r': "public\.table_c"',
         ),
     ],
 )

@@ -14103,7 +14103,13 @@ def test_function_argument_table_fallback_resolves_cte(
 ) -> None:
     """The fallback distinguishes table reads from visible CTE references."""
     statement: exp.Expression = parse_one(sql, "snowflake")
-    scopes: list[Scope] = traverse_scope(statement)
+    assert SQLStatement(sql, "snowflake").tables == {Table(name) for name in expected}
+    # Model a traversal that omitted the argument sub-query but kept its UDTF.
+    scopes: list[Scope] = [
+        scope
+        for scope in traverse_scope(statement)
+        if scope.scope_type != ScopeType.SUBQUERY
+    ]
     tables: list[exp.Table] = _find_function_argument_tables(scopes, Dialects.SNOWFLAKE)
 
     assert [table.name for table in tables] == expected
@@ -14117,6 +14123,60 @@ def test_unlisted_tables_after_scope_error() -> None:
 
     assert statement.tables == {Table("inventory")}
     assert statement.get_unlisted_tables() == set()
+
+
+@pytest.mark.parametrize(
+    "engine, sql, table",
+    [
+        (
+            "postgresql",
+            "SELECT unnest((SELECT array_agg(s) FROM sch_b.t))",
+            Table("t", "sch_b"),
+        ),
+        (
+            "postgresql",
+            "SELECT * FROM people, LATERAL UNNEST((SELECT a FROM table_c)) u "
+            "UNION ALL (WITH table_c AS (SELECT 1) SELECT * FROM table_c)",
+            Table("table_c"),
+        ),
+        (
+            "snowflake",
+            "SELECT FLATTEN((SELECT ARRAY_AGG(s) FROM IDENTIFIER('table_c')))",
+            Table("table_c"),
+        ),
+        (
+            "clickhouse",
+            "SELECT 1 FROM t ARRAY JOIN (SELECT groupArray(s) FROM sch_b.t) AS x",
+            Table("t", "sch_b"),
+        ),
+        (
+            "databricks",
+            "SELECT MAX((SELECT explode((SELECT arr FROM sch_b.t))))",
+            Table("t", "sch_b"),
+        ),
+        (
+            "bigquery",
+            "SELECT COUNTIF(1 IN UNNEST((SELECT ARRAY_AGG(x) FROM sch_b.t)))",
+            Table("t", "sch_b"),
+        ),
+    ],
+)
+def test_argument_subquery_table_is_scoped(engine: str, sql: str, table: Table) -> None:
+    """The nested read is listed for authorization and reachable by RLS."""
+    statement: SQLStatement = SQLStatement(sql, engine)
+    assert table in statement.tables
+    assert statement.get_unlisted_tables() == set()
+    rule: exp.EQ = exp.column("tenant_id").eq(42)
+    assert statement.apply_rls(
+        None,
+        "public",
+        {Table(table.table, table.schema or "public"): [rule]},
+        RLSMethod.AS_SUBQUERY,
+    )
+    # Snowflake can expand FLATTEN into several copies when rendering SQL.
+    assert [where.this.sql() for where in statement._parsed.find_all(exp.Where)] == [
+        "tenant_id = 42"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -14154,17 +14214,6 @@ def test_empty_segments_preserve_function_spelling(
         (
             "sqlite",
             "WITH c AS (SELECT 1 AS one) SELECT col_x FROM table_c AS c, c",
-            {Table("table_c")},
-        ),
-        (
-            "postgresql",
-            "SELECT unnest((SELECT array_agg(s) FROM sch_b.t))",
-            {Table("t", "sch_b")},
-        ),
-        (
-            "postgresql",
-            "SELECT * FROM people, LATERAL UNNEST((SELECT a FROM table_c)) u "
-            "UNION ALL (WITH table_c AS (SELECT 1) SELECT * FROM table_c)",
             {Table("table_c")},
         ),
         (
@@ -14257,16 +14306,6 @@ def test_empty_segments_preserve_function_spelling(
             "clickhouse",
             "SELECT max(JOINGET(concat('mem', 'bers'), 'v', x))",
             {Table("CONCAT('mem', 'bers')")},
-        ),
-        (
-            "snowflake",
-            "SELECT FLATTEN((SELECT ARRAY_AGG(s) FROM IDENTIFIER('table_c')))",
-            {Table("table_c")},
-        ),
-        (
-            "clickhouse",
-            "SELECT 1 FROM t ARRAY JOIN (SELECT groupArray(s) FROM sch_b.t) AS x",
-            {Table("t", "sch_b")},
         ),
         # Listed reads, CTEs and value lists
         ("postgresql", "SELECT * FROM t WHERE x IN (SELECT y FROM u)", set()),
