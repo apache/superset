@@ -215,13 +215,13 @@ test('truncateLabel truncates the middle, keeping both ends', () => {
 });
 
 test('truncateLabel does not split emoji when truncating the start', () => {
-  const label = 'a'.repeat(19) + '😀' + 'b'.repeat(38);
+  const label = `${'a'.repeat(19)}😀${'b'.repeat(38)}`;
 
   expect(truncateLabel(label, 'start')).toBe(`…😀${'b'.repeat(38)}`);
 });
 
 test('truncateLabel does not split emoji when truncating the middle', () => {
-  const label = 'a'.repeat(19) + '😀' + 'b'.repeat(30);
+  const label = `${'a'.repeat(19)}😀${'b'.repeat(30)}`;
 
   expect(truncateLabel(label, 'middle')).toBe(
     `${'a'.repeat(19)}😀…${'b'.repeat(19)}`,
@@ -229,7 +229,7 @@ test('truncateLabel does not split emoji when truncating the middle', () => {
 });
 
 test('truncateLabel does not split flag emoji when truncating the middle', () => {
-  const label = 'a'.repeat(19) + '🇺🇸' + 'b'.repeat(30);
+  const label = `${'a'.repeat(19)}🇺🇸${'b'.repeat(30)}`;
 
   expect(truncateLabel(label, 'middle')).toBe(
     `${'a'.repeat(19)}🇺🇸…${'b'.repeat(19)}`,
