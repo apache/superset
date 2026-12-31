@@ -535,3 +535,39 @@ def test_write_explore_xlsx_whole_numbers_have_no_bare_point() -> None:
     sheet = load_workbook(io.BytesIO(payload)).active
     assert sheet["A2"].number_format == "#,##0"
     assert sheet["A3"].number_format == "#,##0.####"
+
+
+@pytest.mark.parametrize(
+    ("export_columns", "expected_headers", "expected_rows"),
+    [
+        (["profit"], ["profit"], [[12], [13]]),
+        (
+            ["profit", "sales"],
+            ["profit", "sales"],
+            [[12, 1234], [13, 1234.5]],
+        ),
+    ],
+)
+def test_write_explore_xlsx_exported_columns_keep_their_values(
+    export_columns: list[str],
+    expected_headers: list[str],
+    expected_rows: list[list[Any]],
+) -> None:
+    """A subset or reordered export must not restamp another column's values."""
+    frame = pd.DataFrame({"sales": [1234, 1234.5], "profit": [12, 13]})
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {"sales": {"d3NumberFormat": ",0"}},
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False, "columns": export_columns},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    rows = [[cell.value for cell in row] for row in sheet.iter_rows()]
+    assert rows[0] == expected_headers
+    assert rows[1:] == expected_rows

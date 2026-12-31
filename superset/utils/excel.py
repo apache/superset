@@ -290,6 +290,79 @@ def _rewrite_temporal_cells(
         )
 
 
+def _written_frame(
+    df: pd.DataFrame, kwargs: Mapping[str, Any]
+) -> tuple[pd.DataFrame, dict[int, int]]:
+    """Return the frame pandas wrote and the ``df`` offset to sheet offset map.
+
+    ``to_excel(columns=...)`` writes a subset, and possibly a reordering, of the
+    frame, so an offset in ``df`` is not the offset it lands on. Rewriting a cell
+    by the ``df`` offset would put one column's values under another's header.
+    """
+    columns = kwargs.get("columns")
+    if columns is None:
+        return df, {offset: offset for offset in range(len(df.columns))}
+    written = df.loc[:, list(columns)]
+    written_labels = list(written.columns)
+    offsets = {
+        offset: written_labels.index(label)
+        for offset, label in enumerate(df.columns)
+        if label in written_labels
+    }
+    return written, offsets
+
+
+def _apply_column_format(
+    writer: Any,
+    worksheet: Any,
+    series: pd.Series,
+    column: int,
+    first_data_row: int,
+    num_fmt: Optional[str],
+    align: Optional[str],
+    fallback_num_fmt: Optional[str],
+) -> None:
+    """Format a column and restamp the cells whose format has to differ."""
+    chosen = num_fmt or fallback_num_fmt
+    props: dict[str, str] = {}
+    if chosen:
+        props["num_format"] = chosen
+    if align:
+        props["align"] = align
+    if not props:
+        return
+    worksheet.set_column(column, column, None, writer.book.add_format(props))
+    _rewrite_temporal_cells(
+        writer, worksheet, series, column, first_data_row, chosen, align
+    )
+    _rewrite_whole_number_cells(
+        writer, worksheet, series, column, first_data_row, chosen, align
+    )
+
+
+def _apply_data_bars(
+    worksheet: Any,
+    data_bars: Mapping[int, str],
+    offsets: Mapping[int, int],
+    first_data_column: int,
+    first_data_row: int,
+    last_data_row: int,
+) -> None:
+    for offset, color in data_bars.items():
+        sheet_offset = offsets.get(int(offset))
+        if sheet_offset is None:
+            continue
+        column = first_data_column + sheet_offset
+        bar_color = color if str(color).startswith("#") else f"#{color}"
+        worksheet.conditional_format(
+            first_data_row,
+            column,
+            last_data_row,
+            column,
+            {"type": "data_bar", "bar_color": bar_color},
+        )
+
+
 def _apply_writer_formats(
     writer: Any,
     worksheet: Any,
@@ -300,57 +373,41 @@ def _apply_writer_formats(
     data_bars: Optional[Mapping[int, str]],
 ) -> None:
     """Apply column number formats and data bars on the sheet just written."""
-    first_data_column, first_data_row, last_data_row = _sheet_layout(df, kwargs)
-    styled_columns = set(column_formats or ())
-    if number_format and len(df.columns):
-        plain = [
-            offset for offset in range(len(df.columns)) if offset not in styled_columns
-        ]
-        if plain:
-            number_fmt = writer.book.add_format({"num_format": number_format})
-            for offset in plain:
-                column = first_data_column + offset
-                worksheet.set_column(column, column, None, number_fmt)
+    written, offsets = _written_frame(df, kwargs)
+    first_data_column, first_data_row, last_data_row = _sheet_layout(written, kwargs)
+    styled_columns = {
+        offsets[offset] for offset in (column_formats or {}) if offset in offsets
+    }
+    if number_format:
+        number_fmt = writer.book.add_format({"num_format": number_format})
+        for offset in range(len(written.columns)):
+            if offset in styled_columns:
+                continue
+            column = first_data_column + offset
+            worksheet.set_column(column, column, None, number_fmt)
     for offset, (num_fmt, align) in (column_formats or {}).items():
-        props: dict[str, str] = {}
-        chosen = num_fmt or number_format
-        if chosen:
-            props["num_format"] = chosen
-        if align:
-            props["align"] = align
-        if not props:
+        sheet_offset = offsets.get(int(offset))
+        if sheet_offset is None:
             continue
-        column = first_data_column + int(offset)
-        worksheet.set_column(column, column, None, writer.book.add_format(props))
-        _rewrite_temporal_cells(
+        _apply_column_format(
             writer,
             worksheet,
-            df.iloc[:, int(offset)],
-            column,
+            written.iloc[:, sheet_offset],
+            first_data_column + sheet_offset,
             first_data_row,
-            chosen,
-            align if align else None,
+            num_fmt,
+            align,
+            number_format,
         )
-        _rewrite_whole_number_cells(
-            writer,
+    if data_bars and len(written):
+        _apply_data_bars(
             worksheet,
-            df.iloc[:, int(offset)],
-            column,
+            data_bars,
+            offsets,
+            first_data_column,
             first_data_row,
-            chosen,
-            align if align else None,
+            last_data_row,
         )
-    if data_bars and len(df):
-        for offset, color in data_bars.items():
-            column = first_data_column + int(offset)
-            bar_color = color if str(color).startswith("#") else f"#{color}"
-            worksheet.conditional_format(
-                first_data_row,
-                column,
-                last_data_row,
-                column,
-                {"type": "data_bar", "bar_color": bar_color},
-            )
 
 
 # ``DataFrame.to_excel`` arguments the direct body writer reproduces. Any other
