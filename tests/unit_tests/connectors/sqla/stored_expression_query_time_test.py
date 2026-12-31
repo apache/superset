@@ -1296,6 +1296,86 @@ def test_host_cache_key_holds_the_rules_of_each_query_that_applies_the_predicate
     assert whole_queries == [5]
 
 
+def _use_rules(mocker: Any, clauses: dict[int, str]) -> None:
+    """Give each dataset id in ``clauses`` its one rule."""
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        side_effect=lambda dataset: (
+            [MagicMock(clause=clauses[dataset.id], group_key=None)]
+            if dataset.id in clauses
+            else []
+        ),
+    )
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
+def test_host_cache_key_holds_the_rules_of_every_layer_on_one_source_chart(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any, session: Session
+) -> None:
+    """Two layers can run the same source chart under different overrides, and
+    the host stores the rows of both. A predicate whose template reads another
+    table for each then has rules per layer, and the host key holds them all,
+    in the same order whichever layer comes first."""
+    orders, _ = orders_dataset
+    returns = SqlaTable(
+        id=3, table_name="ruled_returns", schema="main", database=orders.database
+    )
+    session.add(returns)
+    session.flush()
+    orders.fetch_values_predicate = (
+        "amount = (SELECT MAX(amount) FROM "
+        "{{ 'ruled_sales' if time_grain == 'P1D' else 'ruled_returns' }})"
+    )
+    _use_charts(mocker, _source_chart(orders, {"apply_fetch_values_predicate": True}))
+    daily = _layer(name="daily", overrides={"time_grain_sqla": "P1D"})
+    monthly = _layer(name="monthly", overrides={"time_grain_sqla": "P1M"})
+
+    def host(sales: str, returned: str) -> tuple[str | None, list[str]]:
+        _use_rules(mocker, {1: sales, returns.id: returned})
+        return (
+            _chart_cache_key(orders, annotation_layers=[daily, monthly]),
+            _annotation_material(orders, daily, monthly)[PREDICATE_RULES_COMPONENT][
+                str(SOURCE_CHART_ID)
+            ],
+        )
+
+    def returns_key(clause: str) -> str:
+        return _rule_key(clause).replace("ruled_sales", "ruled_returns")
+
+    key, rules = host("warehouse_id = 23", "warehouse_id = 7")
+    assert key
+    assert rules == sorted(
+        [_rule_key("warehouse_id = 23"), returns_key("warehouse_id = 7")]
+    )
+    assert _annotation_material(orders, monthly, daily) == _annotation_material(
+        orders, daily, monthly
+    )
+
+    # only the rule of the table the first layer's query reads
+    first_key, first_rules = host("warehouse_id = 40", "warehouse_id = 7")
+    assert first_key
+    assert first_key != key
+    assert first_rules == sorted(
+        [_rule_key("warehouse_id = 40"), returns_key("warehouse_id = 7")]
+    )
+
+    # only the rule of the table the second layer's query reads
+    second_key, second_rules = host("warehouse_id = 23", "warehouse_id = 8")
+    assert second_key
+    assert second_key not in (key, first_key)
+    assert second_rules == sorted(
+        [_rule_key("warehouse_id = 23"), returns_key("warehouse_id = 8")]
+    )
+
+    assert host("warehouse_id = 23", "warehouse_id = 7") == (key, rules)
+
+    # one layer alone holds what it held before: its own query's rules
+    _use_rules(mocker, {1: "warehouse_id = 23", returns.id: "warehouse_id = 7"})
+    assert _annotation_material(orders, daily) == (
+        BASE_ANNOTATION_CONTEXT | MARKED_SOURCE
+    )
+
+
 @with_feature_flags(ALLOW_ADHOC_SUBQUERY=True, EMBEDDED_SUPERSET=True)
 def test_host_cache_key_differs_for_embedded_guests_under_different_rules(
     orders_dataset: tuple[SqlaTable, list[str]], mocker: Any

@@ -1153,7 +1153,7 @@ class QueryContextProcessor:
         source_rendered_rls: dict[str, list[str]] = {}
         source_embedded_identity: dict[str, dict[str, Any]] = {}
         source_fetch_values_predicate: dict[str, str] = {}
-        source_fetch_values_predicate_rls: dict[str, list[str]] = {}
+        source_fetch_values_predicate_rls: dict[str, set[str]] = {}
         source_versions: dict[str, tuple[str, str]] = {}
         metadata_versions: dict[str, str] = {}
         for layer in query_obj.annotation_layers:
@@ -1196,7 +1196,12 @@ class QueryContextProcessor:
                 if predicate_key:
                     source_fetch_values_predicate[str(layer_value)] = predicate_key
                 if predicate_rls:
-                    source_fetch_values_predicate_rls[str(layer_value)] = predicate_rls
+                    # Several layers can run one source chart under different
+                    # overrides, each with its own keys, and the host stores
+                    # the rows of all of them.
+                    source_fetch_values_predicate_rls.setdefault(
+                        str(layer_value), set()
+                    ).update(predicate_rls)
             if isinstance(annotation_datasource, SemanticView):
                 discriminator: tuple[str, str] | None = (
                     annotation_datasource.result_cache_discriminator
@@ -1222,7 +1227,10 @@ class QueryContextProcessor:
             ("source_fetch_values_predicate", source_fetch_values_predicate),
             (
                 "source_fetch_values_predicate_rls",
-                source_fetch_values_predicate_rls,
+                {
+                    source: sorted(keys)
+                    for source, keys in source_fetch_values_predicate_rls.items()
+                },
             ),
         ):
             if component:
