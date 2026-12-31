@@ -716,6 +716,85 @@ test('AgGridTableChart keeps Main columns when a comparison type is selected', a
   });
 });
 
+test('AgGridTableChart shows comparison colors again after its rows were stored', async () => {
+  // The grid publishes its row objects in ownState, and the app's store
+  // freezes what it keeps. The next render then gets the frozen rows back,
+  // because they are memoized per chart.
+  const storedRows: object[] = [];
+  const setDataMask = jest.fn(({ ownState }: JsonObject) =>
+    ownState?.clientView?.rows.forEach((row: object) =>
+      storedRows.push(Object.freeze(row)),
+    ),
+  );
+  const renderedChart = (width: number) =>
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...transformProps({
+            ...testData.comparison,
+            rawFormData: { ...testData.comparison.rawFormData, slice_id: 9201 },
+            width,
+          })}
+          setDataMask={setDataMask}
+          slice_id={9201}
+        />
+      ),
+    });
+
+  const { rerender } = render(renderedChart(800));
+  await waitFor(() => expect(storedRows).toHaveLength(2), { timeout: 5000 });
+
+  rerender(renderedChart(600));
+
+  expect(screen.getAllByText('↑').length).toBeGreaterThan(0);
+});
+
+test('AgGridTableChart removes comparison colors when they are switched off', async () => {
+  const chartProps = (comparisonColorEnabled: boolean) =>
+    transformProps({
+      ...testData.comparison,
+      rawFormData: {
+        ...testData.comparison.rawFormData,
+        slice_id: 9202,
+        // With cell bars on, the bars would replace the arrows anyway.
+        show_cell_bars: false,
+        comparison_color_enabled: comparisonColorEnabled,
+      },
+    });
+  const renderedChart = (props: ReturnType<typeof chartProps>) =>
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          setDataMask={mockSetDataMask}
+          slice_id={9202}
+        />
+      ),
+    });
+  const coloredCells = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('.ag-cell')).filter(
+      cell => cell.style.backgroundColor,
+    );
+
+  const withColors = chartProps(true);
+  const { rerender } = render(renderedChart(withColors));
+  await waitFor(() => {
+    expect(screen.getAllByText('↑').length).toBeGreaterThan(0);
+    expect(coloredCells().length).toBeGreaterThan(0);
+  });
+
+  // No new query runs, so these are the same row objects as before, and their
+  // formatters are still stored.
+  const withoutColors = chartProps(false);
+  expect(withoutColors.data[0]).toBe(withColors.data[0]);
+  rerender(renderedChart(withoutColors));
+
+  await waitFor(() => {
+    expect(screen.queryByText('↑')).not.toBeInTheDocument();
+    expect(coloredCells()).toHaveLength(0);
+  });
+});
+
 test('AgGridTableChart handles raw records mode', async () => {
   const rawRecordsProps = {
     ...testData.basic,

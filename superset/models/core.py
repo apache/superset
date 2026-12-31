@@ -1866,8 +1866,13 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         # until fetching waits for the operation to finish.
                         description = cursor.description
                     else:
-                        # Consume results without storing
-                        cursor.fetchall()
+                        # Let the engine finish each intermediate statement before
+                        # the cursor is reused: asynchronous drivers (Impala) wait
+                        # and surface a failed setup here, and the base
+                        # `fetch_data` skips the fetch for statements such as `SET`
+                        # that return no result set.
+                        with timed(f"database.fetch.{engine_suffix}"):
+                            self.db_engine_spec.fetch_data(cursor)
             return cursor, rows, description
 
     def execute_sql_statements(
