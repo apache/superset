@@ -18449,6 +18449,10 @@ msgstr ""
 msgid "This deletes the canvas for everyone. The widgets on it are not deleted."
 msgstr ""
 
+#, python-format
+msgid "This deployment adds these helpers: %s."
+msgstr ""
+
 msgid "This dimension is not compatible with the current selections. Select a compatible dimension."
 msgstr ""
 

@@ -28,6 +28,7 @@ import { InfoTooltip } from '@superset-ui/core/components';
 import { CodeEditor } from '../../components/CodeEditor/CodeEditor';
 import { ControlHeader } from '../../components/ControlHeader/controlHeader';
 import { debounceFunc } from '../../consts';
+import { getDeploymentHelpers } from '../../components/Handlebars/deploymentHelpers';
 
 interface HandlebarsCustomControlProps {
   value: string;
@@ -41,6 +42,9 @@ const HandlebarsTemplateControl = (
   const val = String(
     props?.value ? props?.value : props?.default ? props?.default : '',
   );
+  // The documentation cannot know the helpers a deployment added, so the
+  // tooltip names them.
+  const deploymentHelpers = Object.keys(getDeploymentHelpers()).sort();
 
   return (
     <div>
@@ -60,6 +64,15 @@ const HandlebarsTemplateControl = (
                   {t('the Handlebars chart documentation')}
                 </a>{' '}
                 {t('for a list of available helpers.')}
+                {deploymentHelpers.length > 0 && (
+                  <>
+                    {' '}
+                    {t(
+                      'This deployment adds these helpers: %s.',
+                      deploymentHelpers.join(', '),
+                    )}
+                  </>
+                )}
               </span>
             }
           />

@@ -25,6 +25,7 @@ import { useMemo, useState } from 'react';
 import { isPlainObject } from 'lodash-es';
 import Helpers from 'just-handlebars-helpers';
 import HandlebarsGroupBy from 'handlebars-group-by';
+import { getDeploymentHelpers } from './deploymentHelpers';
 
 export interface HandlebarsViewerProps {
   templateSource: string;
@@ -67,8 +68,13 @@ export const HandlebarsViewer = ({
       // The two sources are compiled separately so that Handlebars whitespace
       // control (`~`) in one cannot strip text from the other, while
       // expressions in the CSS field still expand.
-      const template = Handlebars.compile(templateSource)(data);
-      const style = styleSource ? Handlebars.compile(styleSource)(data) : '';
+      // Helpers of the deployment go to this render only. Handlebars looks a
+      // name up in them before its own, so they also win over built-in ones.
+      const runtimeOptions = { helpers: getDeploymentHelpers() };
+      const template = Handlebars.compile(templateSource)(data, runtimeOptions);
+      const style = styleSource
+        ? Handlebars.compile(styleSource)(data, runtimeOptions)
+        : '';
       setRendered({ template, style });
       setError('');
     } catch (error) {

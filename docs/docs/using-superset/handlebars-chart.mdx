@@ -180,6 +180,36 @@ be used to check for a substring.
 
 For the full list of available helpers, see the [just-handlebars-helpers documentation](https://github.com/leapfrogtechnology/just-handlebars-helpers).
 
+### Helpers added by your deployment
+
+A Superset deployment can add helpers of its own. Templates call them like any
+other helper, and the info icon next to **Handlebars Template** in the chart
+builder names the ones your deployment added.
+
+Helpers are JavaScript, so they are not typed into a chart. Whoever builds the
+deployment's frontend registers them under the `chart.handlebars.helpers` key
+of the [UI override registry](/developer-docs/extensions/extension-points/ui-overrides),
+as an object of functions by helper name:
+
+```ts
+// superset-frontend/src/setup/setupCodeOverrides.ts
+import { getExtensionsRegistry } from '@superset-ui/core';
+
+export default function setupCodeOverrides() {
+  getExtensionsRegistry().set('chart.handlebars.helpers', {
+    // {{compact views}} renders 5400 as 5.4K
+    compact: (value: number) =>
+      new Intl.NumberFormat('en', { notation: 'compact' }).format(value),
+  });
+}
+```
+
+Handlebars calls a helper with the arguments written in the template, followed
+by its options object (`options.hash` for `name=value` arguments, `options.fn`
+for the block a block helper wraps). A helper registered under the name of a
+built-in one replaces it in templates. What a helper returns is escaped like any
+other value, and the chart's output still goes through HTML sanitization.
+
 ### Tips
 
 - Use raw blocks to escape Handlebars syntax if you need to display double curly braces literally.
