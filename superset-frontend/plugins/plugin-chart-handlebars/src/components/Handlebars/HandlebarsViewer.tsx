@@ -69,7 +69,9 @@ export const HandlebarsViewer = ({
       // control (`~`) in one cannot strip text from the other, while
       // expressions in the CSS field still expand.
       // Helpers of the deployment go to this render only. Handlebars looks a
-      // name up in them before its own, so they also win over built-in ones.
+      // name up in them before its own, so they also win over built-in ones,
+      // and it looks for a helper before a field of the context, so `{{name}}`
+      // is the helper `name` even when the row has a column called `name`.
       const runtimeOptions = { helpers: getDeploymentHelpers() };
       const template = Handlebars.compile(templateSource)(data, runtimeOptions);
       const style = styleSource
@@ -84,7 +86,10 @@ export const HandlebarsViewer = ({
           ? t(
               "This chart can't render because the Content Security Policy blocks the code Handlebars generates from templates. Ask your administrator about allowing 'unsafe-eval' in script-src.",
             )
-          : error.message,
+          : // A helper can throw anything, and only an Error has a message.
+            error instanceof Error
+            ? error.message
+            : String(error),
       );
     }
   }, [templateSource, styleSource, data]);

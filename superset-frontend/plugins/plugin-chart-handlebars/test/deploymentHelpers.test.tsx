@@ -163,6 +163,70 @@ test('escapes what a helper returns', async () => {
   ).not.toBeInTheDocument();
 });
 
+test('inserts a SafeString from a helper as is, and still sanitizes it', async () => {
+  document.getElementById('app')?.setAttribute(
+    'data-bootstrap',
+    JSON.stringify({
+      common: {
+        conf: { HTML_SANITIZATION_SCHEMA_EXTENSIONS: { tagNames: ['style'] } },
+      },
+    }),
+  );
+  registry.set('chart.handlebars.helpers', {
+    tag: () =>
+      new HandlebarsRuntime.SafeString(
+        '<b data-test="from-helper" onclick="alert(1)">bold</b><script>alert(1)</script>',
+      ),
+    quoted: () => new HandlebarsRuntime.SafeString('"a" > "b"'),
+  });
+  const { container } = renderChart({
+    handlebarsTemplate: '<p>{{tag}}</p>',
+    styleTemplate: 'p::after { content: {{quoted}}; }',
+  });
+
+  // Not escaped: the markup arrives as an element, not as text.
+  expect(await screen.findByText('bold')).toBeInTheDocument();
+  const bold = container.querySelector('b');
+  expect(bold).toBeInTheDocument();
+  // Sanitized all the same.
+  expect(bold).not.toHaveAttribute('onclick');
+  expect(container.querySelector('script')).not.toBeInTheDocument();
+  expect(container).not.toHaveTextContent('alert(1)');
+  // A plain string would have reached the CSS as &quot;a&quot; &gt; ...
+  expect(container.querySelector('style')).toHaveProperty(
+    'textContent',
+    'p::after { content: "a" > "b"; }',
+  );
+  document.getElementById('app')?.setAttribute('data-bootstrap', '');
+});
+
+test('prefers a helper to a column of the same name', async () => {
+  registry.set('chart.handlebars.helpers', { brand: () => 'from helper' });
+  const { container } = renderChart(
+    {
+      handlebarsTemplate: '{{#each data}}[{{brand}}|{{this.brand}}]{{/each}}',
+    },
+    [{ brand: 'from column' }],
+  );
+
+  expect(
+    await screen.findByText('[from helper|from column]'),
+  ).toBeInTheDocument();
+  expect(container).toHaveTextContent('[from helper|from column]');
+});
+
+test('shows what a helper throws when it is not an Error', async () => {
+  registry.set('chart.handlebars.helpers', {
+    shout: () => {
+      throw 'oops';
+    },
+  });
+  renderChart({ handlebarsTemplate: '{{shout}}' });
+
+  expect(await screen.findByText('oops')).toBeInTheDocument();
+  expect(screen.queryByText('Loading...')).not.toBeInTheDocument();
+});
+
 test('skips entries that are not functions', () => {
   const shout = () => 'x';
   registry.set('chart.handlebars.helpers', {

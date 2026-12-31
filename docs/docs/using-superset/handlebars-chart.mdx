@@ -208,7 +208,14 @@ Handlebars calls a helper with the arguments written in the template, followed
 by its options object (`options.hash` for `name=value` arguments, `options.fn`
 for the block a block helper wraps). A helper registered under the name of a
 built-in one replaces it in templates. What a helper returns is escaped like any
-other value, and the chart's output still goes through HTML sanitization.
+other value, unless it is a `Handlebars.SafeString`, which is inserted as is, like
+a triple-brace expression. Either way, the chart's output still goes through HTML
+sanitization.
+
+A helper also wins over a column of the same name. With a `brand` helper
+registered, `{{brand}}` inside `{{#each data}}` renders the helper's result and
+no longer the row's `brand` column, so check the names used by existing charts
+before adding a helper. `{{this.brand}}` still reads the column.
 
 ### Tips
 

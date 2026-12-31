@@ -23,6 +23,7 @@ import {
   ComponentType,
 } from 'react';
 import type { Editor } from 'brace';
+import type { HelperDelegate } from 'handlebars';
 import type { QueryData } from '../chart/types/QueryResponse';
 import type {
   BaseFormData,
@@ -258,7 +259,7 @@ export interface VersionHistoryFooterProps {
  * arguments written in the template, followed by its own options object, and
  * with the current template context as `this`.
  */
-export type HandlebarsHelper = (this: any, ...args: any[]) => unknown;
+export type HandlebarsHelper = HelperDelegate;
 
 export type Extensions = Partial<{
   'alertsreports.header.icon': ComponentType;
