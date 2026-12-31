@@ -181,13 +181,6 @@ class ASynchronousSqlJsonExecutor(SqlJsonExecutorBase):
                 expand_data=execution_context.expand_data,
                 log_params=log_params,
             )
-            try:
-                task.forget()
-            except NotImplementedError:
-                logger.warning(
-                    "Unable to forget Celery task as backend"
-                    "does not support this operation"
-                )
         except Exception as ex:
             logger.exception("Query %i: %s", query_id, str(ex))
 
@@ -203,4 +196,18 @@ class ASynchronousSqlJsonExecutor(SqlJsonExecutorBase):
             query.status = QueryStatus.FAILED
             query.error_message = message
             raise SupersetErrorException(error) from ex
+
+        # The query is on the queue, so a worker can already be running it.
+        # Forgetting the task's result is only cleanup, and a failure to do so
+        # must not be reported as a query that did not start.
+        try:
+            task.forget()
+        except NotImplementedError:
+            logger.warning(
+                "Unable to forget Celery task as backenddoes not support this operation"
+            )
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Query %i: Unable to forget the Celery task", query_id, exc_info=True
+            )
         return SqlJsonExecutionStatus.QUERY_IS_RUNNING

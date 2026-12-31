@@ -68,10 +68,7 @@ export default function setupCodeOverrides(
 
 Some call sites read the registry once when their module first loads rather than
 on every render, so register overrides in `setupCodeOverrides` and not later in the
-page's life. One exception: the database connection dialog's dynamic form reads
-`ssh_tunnel.form.switch` when the main bundle loads, before `setupCodeOverrides`
-runs, so an override registered there replaces the switch in the SQLAlchemy URI
-form only. Without a registered value, every point keeps Superset's default
+page's life. Without a registered value, every point keeps Superset's default
 behavior. The full type of every key is `Extensions` in
 `superset-frontend/packages/superset-ui-core/src/ui-overrides/types.ts`.
 

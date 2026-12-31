@@ -30,6 +30,7 @@ from unittest.mock import patch
 
 import pytest
 import sqlalchemy as sa
+from flask_appbuilder.security.sqla.models import ViewMenu
 from sqlalchemy.dialects import mysql, postgresql, sqlite
 from sqlalchemy.orm import Session
 from sqlalchemy_continuum import version_class, versioning_manager
@@ -206,6 +207,33 @@ def test_rows_are_locked_before_the_history_transaction(
         if statement.startswith("insert into version_transaction")
     )
     assert lock < transaction
+
+
+@pytest.mark.parametrize("operation", ["update", "delete"])
+def test_versioned_save_flushes_with_a_permission_change(
+    capture_session: Session, app: SupersetApp, operation: str
+) -> None:
+    """A database rename changes view menus while versioning is active.
+
+    ``ViewMenu`` defines ``__eq__`` without ``__hash__``, so it can't be put
+    in a plain set.
+    """
+    chart: Slice = _chart(capture_session)
+    view_menu: ViewMenu = ViewMenu(name="[old].[public]")
+    capture_session.add(view_menu)
+    capture_session.commit()
+
+    chart.slice_name = "renamed"
+    if operation == "delete":
+        capture_session.delete(view_menu)
+    else:
+        view_menu.name = "[new].[public]"
+    capture_session.commit()
+
+    names: list[str] = [name for (name,) in capture_session.query(ViewMenu.name)]
+    assert names == ([] if operation == "delete" else ["[new].[public]"])
+    versions: Any = capture_session.query(version_class(Slice)).filter_by(id=chart.id)
+    assert versions.count() == 2
 
 
 def test_newer_version_refusal_runs_once_per_row_per_flush(

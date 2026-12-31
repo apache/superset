@@ -14,6 +14,11 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import logging
+import re
+from pathlib import Path
+
+import pytest
 from pytest_mock import MockerFixture
 
 from superset import is_feature_enabled
@@ -145,3 +150,63 @@ def test_callback_gtf_stays_off_when_gaq_off() -> None:
         )
     )
     assert manager.is_feature_enabled("GLOBAL_TASK_FRAMEWORK") is False
+
+
+def _make_app_with_defaults(
+    defaults: dict[str, bool], feature_flags: dict[str, bool]
+) -> object:
+    app = _make_app(feature_flags)
+    app.config["DEFAULT_FEATURE_FLAGS"] = dict(defaults)
+    return app
+
+
+def test_unknown_feature_flag_logs_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """A FEATURE_FLAGS key missing from DEFAULT_FEATURE_FLAGS is reported once."""
+    from superset.utils.feature_flag_manager import FeatureFlagManager
+
+    manager = FeatureFlagManager()
+    with caplog.at_level(logging.WARNING, "superset.utils.feature_flag_manager"):
+        manager.init_app(
+            _make_app_with_defaults(
+                {"ALERT_REPORTS": False},
+                {"ALERT_REPORTS": True, "ALERT_REPORTS_TAB": True, "ZZZ_TYPO": True},
+            )
+        )
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert warnings[0].args == ("ALERT_REPORTS_TAB, ZZZ_TYPO",)
+    # The unknown keys are still passed through, so custom code reading them works.
+    assert manager.is_feature_enabled("ALERT_REPORTS_TAB") is True
+
+
+def test_known_feature_flags_do_not_warn(caplog: pytest.LogCaptureFixture) -> None:
+    from superset.utils.feature_flag_manager import FeatureFlagManager
+
+    manager = FeatureFlagManager()
+    with caplog.at_level(logging.WARNING, "superset.utils.feature_flag_manager"):
+        manager.init_app(
+            _make_app_with_defaults(
+                {"ALERT_REPORTS": False, "THUMBNAILS": False},
+                {"ALERT_REPORTS": True},
+            )
+        )
+
+    assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_flags_read_in_backend_are_known_defaults() -> None:
+    """Every flag the backend checks by literal name is in DEFAULT_FEATURE_FLAGS,
+    so setting it in FEATURE_FLAGS never triggers the unknown-flag warning."""
+    from superset.config import DEFAULT_FEATURE_FLAGS
+
+    superset_dir = Path(__file__).resolve().parents[2] / "superset"
+    pattern = re.compile(r"is_feature_enabled\(\s*[\"']([A-Z0-9_]+)[\"']")
+    used = {
+        name
+        for source in superset_dir.rglob("*.py")
+        for name in pattern.findall(source.read_text(encoding="utf-8"))
+    }
+
+    assert used
+    assert sorted(used - set(DEFAULT_FEATURE_FLAGS)) == []

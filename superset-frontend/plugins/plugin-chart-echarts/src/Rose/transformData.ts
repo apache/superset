@@ -128,7 +128,10 @@ export default function transformData(
     return aTime === bTime ? 0 : aTime < bTime ? -1 : 1;
   });
 
-  const result: RoseData = {};
+  // Keyed by the stringified timestamp, which comes from the data, so build the
+  // map as a null-prototype object. A value such as "__proto__" is then an
+  // ordinary string key rather than the map's inherited members.
+  const result: RoseData = Object.create(null);
   sorted.forEach(record => {
     const timestamp = record[DTTM_ALIAS] as number;
     const entries: RoseEntry[] = series.map(({ key, column }) => {
