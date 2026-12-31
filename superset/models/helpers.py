@@ -215,7 +215,14 @@ def validate_adhoc_subquery(
             )
 
         # enforce RLS rules in any relevant tables
-        rls_applied = apply_rls(database, catalog, default_schema, parsed_statement)
+        #
+        # A dataset saved without a schema runs its SQL in the database's
+        # default schema, so that is where the sub-query's unqualified tables
+        # are looked up, as for the dataset's own SQL. The default schema can
+        # need a round trip to the database, so it is resolved only here, once
+        # there is a sub-query to look tables up for.
+        rls_schema = default_schema or database.get_default_schema(catalog) or ""
+        rls_applied = apply_rls(database, catalog, rls_schema, parsed_statement)
 
     # Only regenerate the SQL if RLS predicates were actually applied;
     # unnecessary round-tripping through sqlglot can alter dialect-specific
