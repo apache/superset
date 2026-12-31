@@ -28,7 +28,7 @@ from superset.commands.dataset.exceptions import (
     DatasetExistsValidationError,
     DatasetInvalidError,
 )
-from superset.commands.dataset.update import UpdateDatasetCommand
+from superset.commands.dataset.update import _DatasetUpdate, UpdateDatasetCommand
 from superset.connectors.sqla.models import SqlaTable
 from superset.models.core import Database
 
@@ -102,10 +102,16 @@ def test_update_folds_catalog_before_deriving_location_from_sql(
     command = UpdateDatasetCommand(
         dataset.id, {"catalog": "my_db", "sql": "SELECT * FROM MY_DB.other.t"}
     )
-    command._model = dataset  # pylint: disable=protected-access
+    update = _DatasetUpdate(
+        model=dataset,
+        properties=dict(command._properties),  # pylint: disable=protected-access
+    )
     exceptions: list[Any] = []
-    command._validate_dataset_source(exceptions)  # pylint: disable=protected-access
+    command._validate_dataset_source(  # pylint: disable=protected-access
+        update, exceptions
+    )
 
     assert exceptions == []
-    assert command._properties["catalog"] == "MY_DB"  # pylint: disable=protected-access
-    assert command._properties["schema"] == "other"  # pylint: disable=protected-access
+    assert update.properties["catalog"] == "MY_DB"
+    assert update.properties["schema"] == "other"
+    assert command._properties["catalog"] == "my_db"  # pylint: disable=protected-access

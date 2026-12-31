@@ -74,6 +74,23 @@ const GENERATORS = [
         ),
         pattern: '**/*.stories.tsx',
       },
+      // The export barrel, and the index files its `export *` lines follow,
+      // decide which components the pages mark extension compatible.
+      {
+        type: 'file',
+        path: path.join(
+          ROOT_DIR,
+          'superset-frontend/packages/superset-core/src/components/index.ts',
+        ),
+      },
+      {
+        type: 'glob',
+        base: path.join(
+          ROOT_DIR,
+          'superset-frontend/packages/superset-core/src/components',
+        ),
+        pattern: '**/index.ts*',
+      },
       {
         type: 'file',
         path: path.join(DOCS_DIR, 'scripts/generate-superset-components.mjs'),

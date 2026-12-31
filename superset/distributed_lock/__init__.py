@@ -22,6 +22,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from superset.distributed_lock.utils import get_key
 
 
@@ -29,6 +31,8 @@ from superset.distributed_lock.utils import get_key
 def DistributedLock(  # noqa: N802
     namespace: str,
     ttl_seconds: int | None = None,
+    *,
+    session: Session | None = None,
     **kwargs: Any,
 ) -> Iterator[uuid.UUID]:
     """
@@ -44,6 +48,9 @@ def DistributedLock(  # noqa: N802
     :param ttl_seconds: Lock TTL in seconds. Defaults to 30 seconds.
                         After expiration, the lock is automatically released
                         to prevent deadlocks from crashed processes.
+    :param session: Optional dedicated session for committed KV lock acquisition and
+                    release, independent of the caller's transaction. Must have no
+                    active transaction and must not be used inside the lock body.
     :param kwargs: Additional key parameters to differentiate locks
     :yields: UUID identifying this lock acquisition
     :raises LockAlreadyHeldException: If the lock is already held by another process
@@ -57,11 +64,13 @@ def DistributedLock(  # noqa: N802
 
     key = get_key(namespace, **kwargs)
 
-    acquire = AcquireDistributedLock(namespace, kwargs, ttl_seconds)
+    acquire = AcquireDistributedLock(namespace, kwargs, ttl_seconds, session=session)
     acquire.run()
     try:
         yield key
     finally:
         # Pass the acquisition token so release only removes the lock if this
         # acquisition still owns it (see ReleaseDistributedLock).
-        ReleaseDistributedLock(namespace, kwargs, token=acquire.token).run()
+        ReleaseDistributedLock(
+            namespace, kwargs, token=acquire.token, session=session
+        ).run()

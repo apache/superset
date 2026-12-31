@@ -19,6 +19,7 @@
 import { render, screen, userEvent } from 'spec/helpers/testing-library';
 import type { DatabaseSelectorProps } from 'src/components/DatabaseSelector/types';
 import type { TableBrowserProps } from 'src/SqlLab/components/TableExploreTree';
+import { getTableKey } from 'src/SqlLab/components/TableExploreTree/types';
 import LeftPanel from '.';
 import { DatasetActionType } from '../types';
 
@@ -175,7 +176,7 @@ test('passes existingTableKeys for datasetNames to TableBrowser', () => {
     useRedux: true,
   });
   expect(screen.getByTestId('existing-keys')).toHaveTextContent(
-    '1:main:public:orders',
+    getTableKey(1, 'main', 'public', 'orders'),
   );
 });
 
@@ -193,6 +194,9 @@ test('keys existing datasets by each dataset own schema across multiple schemas'
     },
   );
   expect(screen.getByTestId('existing-keys')).toHaveTextContent(
-    '1:main:public:orders,1:main:sales:invoices',
+    [
+      getTableKey(1, 'main', 'public', 'orders'),
+      getTableKey(1, 'main', 'sales', 'invoices'),
+    ].join(','),
   );
 });

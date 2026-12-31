@@ -25,6 +25,7 @@ import pandas as pd
 import pytest
 from flask import current_app
 from flask_babel import lazy_gettext as _
+from openpyxl import load_workbook
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
@@ -45,7 +46,7 @@ from superset.charts.client_processing import (
 from superset.common.chart_data import ChartDataResultFormat
 from superset.exceptions import QueryObjectValidationError
 from superset.utils import excel, json
-from superset.utils.core import GenericDataType
+from superset.utils.core import extract_dataframe_dtypes, GenericDataType
 from superset.utils.csv import chart_data_to_dataframe, df_to_escaped_csv
 from tests.conftest import with_config
 
@@ -109,6 +110,85 @@ def test_pivot_df_many_column_subtotals_no_fragmentation(
             ("first", "group_000", "y"),
             ("first", "group_000", str(_("Subtotal"))),
         ]
+
+
+@pytest.mark.parametrize("apply_metrics_on_rows", [False, True])
+@pytest.mark.parametrize("combine_metrics", [False, True])
+@pytest.mark.parametrize("show_values_as", [None, "percent_row"])
+def test_pivot_df_nested_subtotals_do_not_index_past_lexsort_depth(
+    apply_metrics_on_rows: bool, combine_metrics: bool, show_values_as: str | None
+) -> None:
+    """Row and column subtotals are located without prefix lookups on an index
+    that already holds inserted totals, which logs a PerformanceWarning per
+    subgroup and gets slow with many groups."""
+    df = pd.DataFrame(
+        [
+            {
+                "region": region,
+                "country": country,
+                "year": year,
+                "first": 1,
+                "second": 2,
+            }
+            for region, countries in {
+                "EU": ["fr", "de", "uk"],
+                "US": ["ca", "ny"],
+            }.items()
+            for country in countries
+            for year in ["2019", "2020"]
+        ]
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.PerformanceWarning)
+        pivoted = pivot_df(
+            df,
+            rows=["region", "country"],
+            columns=["year"],
+            metrics=["first", "second"],
+            combine_metrics=combine_metrics,
+            show_rows_total=True,
+            show_columns_total=True,
+            apply_metrics_on_rows=apply_metrics_on_rows,
+            show_values_as=show_values_as,
+        )
+
+    labels = pivoted.index
+    assert any(str(_("Subtotal")) in label for label in labels)
+    assert any(total_label() in label for label in labels)
+
+
+def test_pivot_df_row_subtotals_follow_their_group() -> None:
+    """Each subtotal row closes its own group, deepest level first, and sums
+    only that group's leaf rows."""
+    df = pd.DataFrame(
+        {
+            "region": ["EU", "EU", "EU", "US"],
+            "country": ["de", "fr", "fr", "ca"],
+            "city": ["a", "b", "c", "d"],
+            "sales": [1, 2, 4, 8],
+        }
+    )
+    pivoted = pivot_df(
+        df,
+        rows=["region", "country", "city"],
+        columns=[],
+        metrics=["sales"],
+        show_columns_total=True,
+    )
+    subtotal = str(_("Subtotal"))
+    assert pivoted.index.tolist() == [
+        ("EU", "de", "a"),
+        ("EU", "de", subtotal),
+        ("EU", "fr", "b"),
+        ("EU", "fr", "c"),
+        ("EU", "fr", subtotal),
+        ("EU", subtotal, ""),
+        ("US", "ca", "d"),
+        ("US", "ca", subtotal),
+        ("US", subtotal, ""),
+        (total_label(), "", ""),
+    ]
+    assert pivoted.iloc[:, 0].tolist() == [1, 1, 2, 4, 6, 7, 8, 8, 8, 15]
 
 
 def test_pivot_df_row_totals_with_temporal_column_dimension() -> None:
@@ -2920,6 +3000,58 @@ def test_sample_dispersion_zero_observations_is_zero_not_nan() -> None:
     assert _sample_dispersion(df, "var", axis=0)["b"] == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize(
+    ("aggregate_function", "sparse_values", "expected_sparse", "expected_fr"),
+    [
+        # One real value plus a NULL is a single observation, so the spread
+        # is the defined single-observation 0, not NaN.
+        ("Sample Variance", [10.0, float("nan")], 0, 200.0),
+        ("Sample Standard Deviation", [10.0, float("nan")], 0, 200.0**0.5),
+        # An all-NULL cell has zero observations and likewise renders 0,
+        # matching the row/column summary scopes above.
+        ("Sample Variance", [float("nan"), float("nan")], 0, 200.0),
+        ("Sample Standard Deviation", [float("nan"), float("nan")], 0, 200.0**0.5),
+        # NULLs alongside two real values are simply excluded.
+        ("Sample Variance", [10.0, 20.0, float("nan")], 50.0, 200.0),
+        (
+            "Sample Standard Deviation",
+            [10.0, 20.0, float("nan")],
+            50.0**0.5,
+            200.0**0.5,
+        ),
+    ],
+)
+def test_pivot_table_v2_sample_statistics_null_cells(
+    aggregate_function: str,
+    sparse_values: list[float],
+    expected_sparse: float,
+    expected_fr: float,
+) -> None:
+    """A pivot cell aggregating values that include SQL NULLs must count
+    non-null observations, not physical rows: ``[10, NULL]`` is one
+    observation and its sample variance/standard deviation is 0 (as the
+    browser aggregator, which skips NULLs, renders it), not NaN.
+    """
+    df = pd.DataFrame(
+        {
+            "nation": ["US"] * len(sparse_values) + ["FR", "FR"],
+            "gender": ["boy"] * (len(sparse_values) + 2),
+            "SUM(num)": [*sparse_values, 30.0, 50.0],
+        }
+    )
+    form_data = {
+        "groupbyRows": ["nation"],
+        "groupbyColumns": ["gender"],
+        "metrics": ["SUM(num)"],
+        "aggregateFunction": aggregate_function,
+    }
+
+    pivoted = pivot_table_v2(df, form_data, apply_number_format=False)
+
+    assert pivoted.loc[("US",), ("SUM(num)", "boy")] == pytest.approx(expected_sparse)
+    assert pivoted.loc[("FR",), ("SUM(num)", "boy")] == pytest.approx(expected_fr)
+
+
 def test_pivot_table_v2_ignores_stale_show_values_as_under_result_aggregation():
     """A result aggregation hides `showValuesAs` in Explore and always wins
     over it on the chart (`resultFactory ?? fractionType` in utilities.ts);
@@ -3018,7 +3150,8 @@ def test_pivot_table_v2_uses_database_rollups_with_metrics_on_rows():
     assert pivoted.loc[("AVG(num)", "US"), ("boy",)] == pytest.approx(10 / 18)
 
 
-def test_pivot_table_v2_keeps_a_null_rollup_blank():
+@pytest.mark.parametrize("totals", [False, True])
+def test_pivot_table_v2_keeps_a_null_rollup_blank(totals: bool):
     """A NULL rollup is not a missing one: it blanks the cell, as the chart does."""
     df = grouping_sets_df()
     df.loc[df["nation"].isna() & df["gender"].notna(), "AVG(num)"] = None
@@ -3027,12 +3160,97 @@ def test_pivot_table_v2_keeps_a_null_rollup_blank():
         "groupbyColumns": ["gender"],
         "metrics": ["AVG(num)"],
         "showValuesAs": "percent_col",
+        "rowTotals": totals,
+        "colTotals": totals,
     }
 
     pivoted = pivot_table_v2(df, form_data, apply_number_format=False)
 
     # falling back to the leaf-derived total would have produced 10/30 here
     assert pd.isna(pivoted.loc[("US",), ("AVG(num)", "boy")])
+
+
+@pytest.mark.parametrize("layout", ["COLUMNS", "ROWS"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param([None, 20, None, None, 21, None], id="empty"),
+        pytest.param(["a", "b", "c", "d", "e", "f"], id="text"),
+        pytest.param([None, *pd.date_range("2024-01-01", periods=5)], id="date"),
+        pytest.param([1, 2, 2**70, 2**70 + 1, 2**70 + 2, 2**70 + 3], id="big"),
+    ],
+)
+def test_pivot_table_v2_takes_every_kind_of_database_total(
+    layout: str, values: list[Any]
+):
+    """A total from the database can be empty, text or a date, not only a number.
+
+    The leaf-derived total it replaces is a number, and pandas 3 raises when
+    anything else is set in a column of numbers.
+    """
+    metric = "AVG(num)"
+    df = grouping_sets_df()
+    df[metric] = values
+    form_data = {
+        "groupbyRows": ["nation"],
+        "groupbyColumns": ["gender"],
+        "metrics": [metric],
+        "metricsLayout": layout,
+        "rowTotals": True,
+        "colTotals": True,
+    }
+
+    pivoted = pivot_table_v2(df, form_data, apply_number_format=False)
+
+    total = total_label()
+    if layout == "ROWS":
+        cells = [
+            pivoted.loc[(metric, "Subtotal"), ("boy",)],
+            pivoted.loc[(metric, "US"), (total,)],
+            pivoted.loc[(metric, "UK"), (total,)],
+            pivoted.loc[(metric, "Subtotal"), (total,)],
+        ]
+    else:
+        cells = [
+            pivoted.loc[(total,), (metric, "boy")],
+            pivoted.loc[("US",), (metric, "Subtotal")],
+            pivoted.loc[("UK",), (metric, "Subtotal")],
+            pivoted.loc[(total,), (metric, "Subtotal")],
+        ]
+    # the first two values are the cells of US and UK, the rest are the totals
+    assert [None if pd.isna(cell) else cell for cell in cells] == values[2:]
+
+
+def test_pivot_export_leaves_an_empty_database_total_blank():
+    """A group without values has blank totals in the file, as in the chart."""
+    df = grouping_sets_df()
+    df.loc[df["nation"] == "US", "AVG(num)"] = None
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.CSV,
+                "data": df.to_csv(index=False),
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["nation"],
+        "groupbyColumns": ["gender"],
+        "metrics": ["AVG(num)"],
+        "rowTotals": True,
+        "colTotals": True,
+    }
+
+    data = apply_client_processing(result, form_data)["queries"][0]["data"]
+
+    # the columns are the nation, "boy", and the total of the metric and of the row
+    lines = [line.split(",") for line in data.splitlines()[1:]]
+    assert {line[0]: line[2:] for line in lines} == {
+        "UK": ["21.0", "21.0"],
+        "US": ["", ""],
+        total_label(): ["19.0", "19.0"],
+    }
 
 
 def test_pivot_table_v2_rollup_totals_divide_by_themselves():
@@ -4744,6 +4962,10 @@ def test_table_derives_nothing_when_the_chart_does_not(
         pytest.param(-100, -50, "-100", "-50", "-50", "-100.000%", id="both negative"),
         pytest.param(None, 50, "0", "50", "-50", "-100.000%", id="original null"),
         pytest.param(50, None, "50", "0", "50", "100.000%", id="comparison null"),
+        pytest.param(-100, 0, "-100", "0", "-100", "-100.000%", id="loss from zero"),
+        pytest.param(0, -100, "0", "-100", "100", "100.000%", id="loss to zero"),
+        pytest.param(-50, None, "-50", "0", "-50", "-100.000%", id="loss from null"),
+        pytest.param(None, -50, "0", "-50", "50", "100.000%", id="loss to null"),
         pytest.param(50, -50, "50", "-50", "100", "200.000%", id="negative against"),
     ],
 )
@@ -4763,9 +4985,11 @@ def test_table_comparison_arithmetic(  # pylint: disable=too-many-arguments
     in JavaScript, and taking the branch on the raw value would divide by a
     null instead of short-circuiting.
 
-    A zero on either side short-circuits to a whole step rather than dividing,
-    and the denominator is an absolute value, so a positive metric measured
-    against a negative comparison reads 200% rather than -200%.
+    A zero on either side short-circuits to a whole step in the direction of
+    the change rather than dividing, and the denominator is an absolute value,
+    so the percent always has the sign of the difference: a positive metric
+    measured against a negative comparison reads 200% rather than -200%, and a
+    loss measured against zero reads -100% rather than 100%.
     """
     # A second row keeps a null case from making the whole column null, which
     # would be a question about what generic type an empty column has rather
@@ -7267,6 +7491,243 @@ def test_serialized_export_does_not_rename_display_label_twice(
     )
     pd.testing.assert_frame_equal(actual, expected)
     assert query["colnames"] == ["total_amount", "Total amount"]
+
+
+def _process_labelled(
+    result_format: ChartDataResultFormat,
+    source: pd.DataFrame,
+    form_data: dict[str, Any],
+    labels: dict[str, str],
+    **datasource_data: Any,
+) -> dict[str, Any]:
+    """Serialize ``source`` as a query result is, then apply client processing."""
+    # Avoid app-init regression: QueryContextProcessor imports SQL dataset models.
+    from superset.common.query_context_processor import QueryContextProcessor
+
+    datasource: MagicMock = MagicMock(
+        columns=[], data={"verbose_map": labels, **datasource_data}
+    )
+    processor: QueryContextProcessor = QueryContextProcessor(
+        MagicMock(datasource=datasource, result_format=result_format)
+    )
+    query: dict[str, Any] = {
+        "result_format": result_format,
+        "colnames": source.columns.tolist(),
+        "data": processor.get_data(
+            source.copy(), extract_dataframe_dtypes(source, datasource)
+        ),
+    }
+    return apply_client_processing({"queries": [query]}, form_data, datasource)[
+        "queries"
+    ][0]
+
+
+def _exported_rows(query: dict[str, Any]) -> list[list[str]]:
+    """The cells of a CSV or XLSX export as text, merged cells filled in."""
+    if query["result_format"] == ChartDataResultFormat.CSV:
+        return list(csv.reader(StringIO(query["data"])))
+    sheet = load_workbook(BytesIO(query["data"])).active
+    for area in list(sheet.merged_cells.ranges):
+        label = sheet.cell(area.min_row, area.min_col).value
+        sheet.unmerge_cells(area.coord)
+        for row, column in area.cells:
+            sheet.cell(row, column).value = label
+    return [
+        ["" if cell is None else str(cell) for cell in cells]
+        for cells in sheet.iter_rows(values_only=True)
+    ]
+
+
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.XLSX, ChartDataResultFormat.CSV]
+)
+@pytest.mark.parametrize("label", ["% Growth", "|x", "=x", "+x", "-x", "@x"])
+def test_pivot_export_finds_fields_whose_labels_are_escaped(
+    label: str, result_format: ChartDataResultFormat
+) -> None:
+    """
+    A label the writer escapes as a formula still belongs to its field.
+
+    See https://github.com/apache/superset/issues/32370.
+    """
+    source: pd.DataFrame = pd.DataFrame(
+        {"country": ["Italy"], "city": ["Bari"], "growth": [0.25]}
+    )
+
+    query: dict[str, Any] = _process_labelled(
+        result_format,
+        source,
+        {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": ["country", "city"],
+            "groupbyColumns": [],
+            "metrics": ["growth"],
+        },
+        {"country": f"{label} by", "growth": label},
+    )
+
+    header, *rows = _exported_rows(query)
+    assert [name.lstrip("'\\") for name in header] == [f"{label} by", "city", label]
+    assert rows == [["Italy", "Bari", "0.25"]]
+
+
+PARCELS: dict[str, list[Any]] = {
+    "origin": ["France", "France", "Italy", "Italy"],
+    "destination": ["France", "Italy", "France", "Italy"],
+    "parcels": [1, 2, 3, 4],
+}
+
+
+@pytest.mark.parametrize(
+    "result_format", [ChartDataResultFormat.XLSX, ChartDataResultFormat.CSV]
+)
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (
+            {"groupbyRows": ["origin", "destination"], "groupbyColumns": []},
+            [
+                ["Country", "Country", "Country"],
+                ["France", "France", "1"],
+                ["France", "Italy", "2"],
+                ["Italy", "France", "3"],
+                ["Italy", "Italy", "4"],
+            ],
+        ),
+        (
+            {"colTotals": True},
+            [
+                ["", "Country France", "Country Italy"],
+                ["France", "1", "2"],
+                ["Italy", "3", "4"],
+                ["Total (Sum)", "4", "6"],
+            ],
+        ),
+        (
+            {"combineMetric": True},
+            [
+                ["", "France Country", "Italy Country"],
+                ["France", "1", "2"],
+                ["Italy", "3", "4"],
+            ],
+        ),
+        (
+            {"metricsLayout": "ROWS"},
+            [
+                ["", "Country", "France", "Italy"],
+                ["Country", "France", "1", "2"],
+                ["Country", "Italy", "3", "4"],
+            ],
+        ),
+    ],
+)
+def test_pivot_export_keeps_fields_with_the_same_label_apart(
+    options: dict[str, Any],
+    expected: list[list[str]],
+    result_format: ChartDataResultFormat,
+) -> None:
+    """Every field keeps its own values when all of them share a display label."""
+    query: dict[str, Any] = _process_labelled(
+        result_format,
+        pd.DataFrame(PARCELS),
+        {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": ["origin"],
+            "groupbyColumns": ["destination"],
+            "metrics": ["parcels"],
+            **options,
+        },
+        dict.fromkeys(PARCELS, "Country"),
+    )
+
+    assert _exported_rows(query) == expected
+
+
+def test_pivot_report_keeps_fields_with_the_same_label_apart() -> None:
+    """The table in a report has both fields, and the metric in its own format."""
+    query: dict[str, Any] = _process_labelled(
+        ChartDataResultFormat.JSON,
+        pd.DataFrame(PARCELS),
+        {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": ["origin", "destination"],
+            "groupbyColumns": [],
+            "metrics": ["parcels"],
+        },
+        {"origin": "Country", "destination": "Country", "parcels": "Parcels"},
+        column_formats={"parcels": ".1f"},
+    )
+    report: pd.DataFrame | None = chart_data_to_dataframe(
+        json.dumps({"result": [query]}).encode()
+    )
+
+    assert report is not None
+    assert report.index.tolist() == [
+        ("France", "France"),
+        ("France", "Italy"),
+        ("Italy", "France"),
+        ("Italy", "Italy"),
+    ]
+    assert report.to_numpy().tolist() == [["1.0"], ["2.0"], ["3.0"], ["4.0"]]
+
+
+@pytest.mark.parametrize(
+    ("source", "options", "labels", "columns", "index", "values"),
+    [
+        (
+            {"region": ["West"], "gross": [11], "Amount": [22]},
+            {"groupbyRows": ["region"], "metrics": ["gross", "Amount"]},
+            {"gross": "Amount"},
+            [("Amount",), ("Amount",)],
+            [("West",)],
+            [["11", "22"]],
+        ),
+        (
+            {"region": ["West"], "gross": [11], "Amount": [22]},
+            {
+                "groupbyRows": ["region"],
+                "metrics": ["gross", "Amount"],
+                "metricsLayout": "ROWS",
+            },
+            {"gross": "Amount"},
+            [("Total (Sum)",)],
+            [("Amount", "West"), ("Amount", "West")],
+            [["11"], ["22"]],
+        ),
+        (
+            {"area": ["New York", "New"], "part": ["City", "York City"], "n": [1, 2]},
+            {"groupbyRows": ["area", "part"], "metrics": ["n"]},
+            {},
+            [("n",)],
+            [("New", "York City"), ("New York", "City")],
+            [["2"], ["1"]],
+        ),
+    ],
+    ids=["metrics_on_columns", "metrics_on_rows", "rows_that_read_the_same"],
+)
+def test_pivot_report_keeps_every_value_when_labels_repeat(
+    source: dict[str, list[Any]],
+    options: dict[str, Any],
+    labels: dict[str, str],
+    columns: list[tuple[str, ...]],
+    index: list[tuple[str, ...]],
+    values: list[list[str]],
+) -> None:
+    """Labels that end up the same don't overwrite each other in the JSON."""
+    query: dict[str, Any] = _process_labelled(
+        ChartDataResultFormat.JSON,
+        pd.DataFrame(source),
+        {"viz_type": "pivot_table_v2", "groupbyColumns": [], **options},
+        labels,
+    )
+    report: pd.DataFrame | None = chart_data_to_dataframe(
+        json.dumps({"result": [query]}).encode()
+    )
+
+    assert report is not None
+    assert report.columns.tolist() == columns
+    assert report.index.tolist() == index
+    assert report.to_numpy().tolist() == values
 
 
 @pytest.mark.parametrize(

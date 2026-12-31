@@ -793,6 +793,41 @@ test('fetches Slack channels lazily with pagination for SlackV2', async () => {
   });
 });
 
+test('keeps the leading # when searching Slack channels for SlackV2', async () => {
+  window.featureFlags = { [FeatureFlag.AlertReportSlackV2]: true };
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { count: 0, result: [] },
+  } as unknown as JsonResponse);
+
+  render(
+    <NotificationMethod
+      setting={{ ...mockSettingSlackV2, recipients: '' }}
+      index={0}
+      onUpdate={mockOnUpdate}
+      onRemove={mockOnRemove}
+      onInputChange={mockOnInputChange}
+      email_subject={mockEmailSubject}
+      defaultSubject={mockDefaultSubject}
+      setErrorSubject={mockSetErrorSubject}
+    />,
+  );
+
+  fireEvent.change(await screen.findByTestId('recipients'), {
+    target: { value: '#r&d' },
+  });
+  getSpy.mockClear();
+  fireEvent.click(screen.getByTestId('recipients-load-options'));
+
+  await waitFor(() => expect(getSpy).toHaveBeenCalled());
+  const { searchParams } = new URL(
+    getSpy.mock.calls[0][0].endpoint!,
+    'http://localhost',
+  );
+  expect(rison.decode(searchParams.get('q')!)).toMatchObject({
+    search_string: '#r&d',
+  });
+});
+
 test('allows entering a Slack channel id directly for SlackV2', async () => {
   window.featureFlags = { [FeatureFlag.AlertReportSlackV2]: true };
   jest.spyOn(SupersetClient, 'get').mockResolvedValue({
