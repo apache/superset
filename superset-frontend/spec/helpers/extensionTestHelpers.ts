@@ -56,6 +56,26 @@ export const registerTestView = <Props = Record<string, never>>(
 };
 
 /**
+ * Registers a test view container at a given location and tracks it for
+ * cleanup. Its id becomes a valid `location` for a subsequent
+ * `registerTestView` call, to contribute the container's content.
+ */
+export const registerTestViewContainer = (
+  location: string,
+  id: string,
+  name: string,
+  icon: ComponentType,
+) => {
+  const disposable = views.registerViewContainer(location, {
+    id,
+    name,
+    icon,
+  });
+  disposables.push(disposable);
+  return disposable;
+};
+
+/**
  * Registers a toolbar action (command + menu item) and tracks both for cleanup.
  * Primary actions require an icon to render in PanelToolbar.
  */

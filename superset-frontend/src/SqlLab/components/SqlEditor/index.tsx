@@ -127,6 +127,7 @@ import KeyboardShortcutButton, {
   KeyboardShortcut,
 } from '../KeyboardShortcutButton';
 import SqlEditorTopBar from '../SqlEditorTopBar';
+import { useLeftBarLayout } from 'src/SqlLab/hooks/useLeftBarLayout';
 import SqlEditorLeftBar from '../SqlEditorLeftBar';
 import { resolveView } from 'src/core/views';
 import { useExtensionsReady } from 'src/extensions/useExtensionsReady';
@@ -249,6 +250,7 @@ const SqlEditor: FC<Props> = ({
 }) => {
   const theme = useTheme();
   const dispatch = useAppDispatch();
+  const { explorerOnScreen } = useLeftBarLayout();
 
   const {
     database,
@@ -914,8 +916,15 @@ const SqlEditor: FC<Props> = ({
     );
   };
 
+  // The empty state's message points at the database selector, which is in
+  // the left panel unless that panel is hidden or off screen, so the compact
+  // selector stands in for it in those cases.
+  const showCompactSelector = Boolean(hideLeftBar) || !explorerOnScreen;
   const renderEmptyAlert = () => (
     <StyledToolbar className="sql-toolbar" id="js-sql-toolbar">
+      {showCompactSelector && (
+        <SqlEditorLeftBar queryEditorId={queryEditor.id} collapsed />
+      )}
       <Alert
         type="warning"
         message={t(
@@ -1022,7 +1031,7 @@ const SqlEditor: FC<Props> = ({
               defaultPrimaryActions={renderEditorPrimaryAction()}
               defaultSecondaryActions={getSecondaryMenuItems()}
               extra={
-                hideLeftBar && (
+                showCompactSelector && (
                   <SqlEditorLeftBar queryEditorId={queryEditor.id} collapsed />
                 )
               }
@@ -1120,7 +1129,11 @@ const SqlEditor: FC<Props> = ({
           description={t(
             'Choose one of the available databases from the panel on the left.',
           )}
-        />
+        >
+          {showCompactSelector && (
+            <SqlEditorLeftBar queryEditorId={queryEditor.id} collapsed />
+          )}
+        </EmptyState>
       ) : (
         queryPane()
       )}

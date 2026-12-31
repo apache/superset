@@ -170,7 +170,6 @@ export type HomeLocation =
  * {
  *   sqllab: {
  *     panels: [{ id: "my-ext.panel", name: "My Panel" }],
- *     leftSidebar: [{ id: "my-ext.sidebar", name: "My Sidebar" }]
  *   },
  *   dashboard: {
  *     sidebar: [{ id: "my-ext.review", name: "Review" }]
@@ -178,7 +177,10 @@ export type HomeLocation =
  * }
  */
 export interface ViewContributions {
-  sqllab?: Partial<Record<SqlLabLocation, View[]>>;
+  // The left sidebar hosts view containers, not views: register a container
+  // with views.registerViewContainer('sqllab.leftSidebar', ...), then views at
+  // the container's id.
+  sqllab?: Partial<Record<Exclude<SqlLabLocation, 'leftSidebar'>, View[]>>;
   dashboard?: Partial<Record<DashboardLocation, View[]>>;
   explore?: Partial<Record<ExploreLocation, View[]>>;
   listView?: Partial<
