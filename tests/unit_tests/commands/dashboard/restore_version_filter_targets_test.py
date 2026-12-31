@@ -303,10 +303,10 @@ def _dashboard_with_a_tab_report(
     return dashboard, report
 
 
-def _update(dashboard: Dashboard, properties: dict[str, Any]) -> MagicMock:
-    """Run a real update as a non-admin editor; returns the mocked sender of
-    the deactivated-report notice, whether the update goes through or not."""
-    send: MagicMock = MagicMock()
+def _update(dashboard: Dashboard, properties: dict[str, Any], send: MagicMock) -> None:
+    """Run a real update as a non-admin editor, with *send* standing in for the
+    sender of the deactivated-report notice. The caller owns *send*, so it can
+    be checked after an update that raises."""
     with (
         patch.object(security_manager, "raise_for_editorship"),
         patch.object(security_manager, "is_admin", return_value=False),
@@ -315,7 +315,6 @@ def _update(dashboard: Dashboard, properties: dict[str, Any]) -> MagicMock:
         patch.object(UpdateDashboardCommand, "_send_deactivated_report_email", send),
     ):
         UpdateDashboardCommand(dashboard.id, properties).run()
-    return send
 
 
 @pytest.mark.parametrize("stored", UNREADABLE_LIVE_METADATA)
@@ -336,11 +335,8 @@ def test_update_refuses_unmergeable_stored_metadata_before_any_side_effect(
         "json_metadata": json.dumps({"positions": _layout("TAB-1"), **extra_metadata})
     }
 
-    with (
-        patch.object(UpdateDashboardCommand, "_send_deactivated_report_email", send),
-        pytest.raises(DashboardInvalidError) as refused,
-    ):
-        _update(dashboard, properties)
+    with pytest.raises(DashboardInvalidError) as refused:
+        _update(dashboard, properties, send)
 
     assert refused.value.normalized_messages() == {
         "json_metadata": [
@@ -364,13 +360,16 @@ def test_update_merges_into_empty_stored_metadata(
     through and the report on the removed tab is deactivated and notified."""
     dashboard, report = _dashboard_with_a_tab_report(capture_session, stored)
 
-    send: MagicMock = _update(
+    send: MagicMock = MagicMock()
+
+    _update(
         dashboard,
         {
             "json_metadata": json.dumps(
                 {"positions": _layout("TAB-1"), "native_filter_configuration": []}
             )
         },
+        send,
     )
 
     send.assert_called_once()
@@ -397,7 +396,9 @@ def test_update_without_metadata_to_merge_keeps_unmergeable_stored_metadata(
     it goes through and leaves that metadata as it was."""
     dashboard, report = _dashboard_with_a_tab_report(capture_session, stored)
 
-    send: MagicMock = _update(dashboard, properties)
+    send: MagicMock = MagicMock()
+
+    _update(dashboard, properties, send)
 
     send.assert_not_called()
     capture_session.expire_all()
@@ -414,9 +415,9 @@ def test_update_of_the_layout_alone_keeps_unmergeable_stored_metadata(
     over unmergeable stored metadata, deactivating the removed tab's report."""
     dashboard, report = _dashboard_with_a_tab_report(capture_session, stored)
 
-    send: MagicMock = _update(
-        dashboard, {"position_json": json.dumps(_layout("TAB-1"))}
-    )
+    send: MagicMock = MagicMock()
+
+    _update(dashboard, {"position_json": json.dumps(_layout("TAB-1"))}, send)
 
     send.assert_called_once()
     capture_session.expire_all()
