@@ -2925,6 +2925,25 @@ DISALLOWED_SQL_FUNCTIONS: dict[str, set[str]] = {
     "hive": {"reflect", "java_method", "try_reflect"},
     "spark": {"reflect", "java_method", "try_reflect"},
     "databricks": {"reflect", "java_method", "try_reflect"},
+    # DuckDB table functions that read files or URLs rather than the configured
+    # database. Matching is by name, so a bare path used as a table
+    # (``SELECT * FROM 'file.csv'``) is not covered here; the DuckDB engine
+    # spec also defaults ``enable_external_access`` to false on local
+    # connections.
+    "duckdb": {
+        "read_text",
+        "read_blob",
+        "read_csv",
+        "read_csv_auto",
+        "read_parquet",
+        "parquet_scan",
+        "read_json",
+        "read_json_auto",
+        "read_ndjson",
+        "glob",
+        "sniff_csv",
+        "st_read",
+    },
 }
 
 # Per-engine blocklist of system catalog tables/views that should not be queried.
@@ -2981,15 +3000,17 @@ DISALLOWED_SQL_TABLES: dict[str, set[str]] = {
     },
 }
 
-# These denylists are keyed by ``db_engine_spec.engine``. ``MariaDBEngineSpec``
-# and ``ClickHouseConnectEngineSpec`` derive from the MySQL and ClickHouse specs
-# but report ``"mariadb"`` and ``"clickhousedb"``, so mirror the parent defaults
+# These denylists are keyed by ``db_engine_spec.engine``. ``MariaDBEngineSpec``,
+# ``ClickHouseConnectEngineSpec`` and ``MotherDuckEngineSpec`` derive from the
+# MySQL, ClickHouse and DuckDB specs but report ``"mariadb"``, ``"clickhousedb"``
+# and ``"motherduck"``, so mirror the parent defaults
 # onto them. Copied rather than aliased, so mutating one engine's set does not
 # change the other's. Deployments that replace these dicts wholesale should set
 # those keys explicitly.
 DISALLOWED_SQL_FUNCTIONS["mariadb"] = set(DISALLOWED_SQL_FUNCTIONS["mysql"])
 DISALLOWED_SQL_TABLES["mariadb"] = set(DISALLOWED_SQL_TABLES["mysql"])
 DISALLOWED_SQL_FUNCTIONS["clickhousedb"] = set(DISALLOWED_SQL_FUNCTIONS["clickhouse"])
+DISALLOWED_SQL_FUNCTIONS["motherduck"] = set(DISALLOWED_SQL_FUNCTIONS["duckdb"])
 
 
 # A function that intercepts the SQL to be executed and can alter it.
