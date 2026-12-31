@@ -795,3 +795,19 @@ test.each([
     });
   },
 );
+
+test('Scatter transformProps should keep the tooltip value of a color dimension named radius', () => {
+  const result = transformProps({
+    ...mockChartProps,
+    rawFormData: {
+      ...mockChartProps.rawFormData,
+      dimension: 'radius',
+      point_radius_fixed: { type: 'fix', value: 5 },
+    },
+    queriesData: [{ data: [{ LATITUDE: 37.8, LONGITUDE: -122.4, radius: 9 }] }],
+  } as ChartProps);
+  const [feature] = result.payload.data.features as ScatterFeature[];
+
+  expect(feature.radius).toBe(5);
+  expect(feature.extraProps).toMatchObject({ radius: 9 });
+});

@@ -477,3 +477,20 @@ test.each([
     });
   },
 );
+
+test('Path transformProps should keep the tooltip value of a color dimension named width', () => {
+  const result = transformProps({
+    ...mockChartProps,
+    rawFormData: {
+      ...mockChartProps.rawFormData,
+      dimension: 'width',
+      line_width: { type: 'fix', value: 5 },
+    },
+    queriesData: [{ data: [{ path_json: samplePath1, width: 'wide' }] }],
+  } as ChartProps);
+  const [feature] = result.payload.data.features as PathFeature[];
+
+  expect(feature.width).toBe(5);
+  expect(feature.cat_color).toBe('wide');
+  expect(feature.extraProps).toMatchObject({ width: 'wide' });
+});
