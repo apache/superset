@@ -1479,14 +1479,14 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "compact_description_chars": 151,
-      "description_chars": 1328,
+      "compact_description_chars": 287,
+      "description_chars": 1616,
       "entry_bytes": {
-        "structured": 6710,
-        "text_only": 3014
+        "structured": 7153,
+        "text_only": 3306
       },
       "input_schema_bytes": 1416,
-      "output_schema_bytes": 3680
+      "output_schema_bytes": 3831
     },
     "query_dataset": {
       "annotations": {

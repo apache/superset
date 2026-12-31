@@ -245,7 +245,12 @@ class PreviewWidgetResponse(_Compact):
         description="Whether an image was attached, and its size.",
     )
     rendered: bool | None = Field(
-        default=None, description="False when the renderer failed: not checked."
+        default=None,
+        description="True when the renderer drew the widget, false when it "
+        "wasn't drawn.",
+    )
+    not_rendered_reason: str | None = Field(
+        default=None, description="Why the widget wasn't drawn."
     )
     error: str | None = None
     error_type: CanvasErrorType | None = None

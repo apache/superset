@@ -75,9 +75,9 @@ TOOL_BUDGETS = {
     "list_canvases": 800,
     "list_widget_types": 700,
     # Same runtime filter shape as get_canvas_data, plus the include_outline
-    # and include_image layer switches: 1,879 bytes, rounded up plus the
-    # standard 100-byte headroom.
-    "preview_widget": 2_000,
+    # and include_image layer switches and what ``rendered: false`` means for
+    # the caller: 2,016 bytes, rounded up plus the standard 100-byte headroom.
+    "preview_widget": 2_200,
     "restore_canvas_version": 1_300,
     "update_canvas": 900,
     "apply_dashboard_filters": 4_100,

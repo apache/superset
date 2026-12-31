@@ -104,8 +104,8 @@ assists people when migrating to a new version.
   milliseconds, as the canvas page gets them. ECharts requests
   keep their other fields and their answers are read as before. A renderer
   that answers 404 or 501 for a type it doesn't draw needs no change: those
-  previews carry a warning instead of an image, and each such answer is logged
-  at `WARNING`.
+  previews answer `rendered: false`, with the reason in `not_rendered_reason`,
+  instead of an image, and each such answer is logged at `WARNING`.
 
 - Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
   entry for the resolved schema, even when no row-level security rule applies.
