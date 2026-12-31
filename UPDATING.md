@@ -454,6 +454,14 @@ assists people when migrating to a new version.
   support and on engines using the per-level fallback. Druid and engines without
   joins or subqueries (for example Pinot and Elasticsearch) still ignore the row
   limit for these rollups.
+- [48602](https://github.com/apache/superset/pull/48602): In Handlebars charts,
+  `{{formatNumber value}}` without a locale now follows the deployment's
+  `D3_FORMAT` config, which is US style (`1,234.5`) when unset. It used to follow
+  each viewer's browser locale, so existing charts may show different separators.
+  Rounding can also change, even in a US browser: a number with exactly four
+  decimals ending in 5 may round down instead of up, so `1.2345` shows as `1.234`
+  instead of `1.235`. To keep the old rounding or a specific format, pass a
+  locale: `{{formatNumber value 'en-US'}}`.
 - The `TABLE_V2_TIME_COMPARISON_ENABLED` feature flag is removed. Nothing has read it
   since [#37072](https://github.com/apache/superset/pull/37072) made time comparison
   in the AG Grid table (`ag-grid-table`) available without it. Remove it from `FEATURE_FLAGS` in

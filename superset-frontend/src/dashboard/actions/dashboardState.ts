@@ -879,6 +879,8 @@ export function saveDashboardRequest(
     const copyPayload = {
       dashboard_title: cleanedData.dashboard_title,
       css: cleanedData.css,
+      description: cleanedData.description,
+      theme_id: cleanedData.theme_id,
       duplicate_slices: cleanedData.duplicate_slices,
       json_metadata: JSON.stringify(cleanedData.metadata),
       ...(saveType === SAVE_TYPE_NEWDASHBOARD_ADJUSTED && {
