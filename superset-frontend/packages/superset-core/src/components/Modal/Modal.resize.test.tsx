@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { render, screen, act } from '@superset-ui/core/spec';
+import { render, screen, act } from '../../testing';
 import { Modal } from './Modal';
 
 // Track what props each mock receives

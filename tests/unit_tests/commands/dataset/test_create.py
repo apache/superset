@@ -40,11 +40,16 @@ from superset.sql.parse import Table
 from tests.unit_tests.conftest import with_feature_flags
 
 
+def _skip_validation(command: CreateDatasetCommand) -> dict[str, Any]:
+    """``run`` tests that stub normalization still receive the submitted payload."""
+    return command._properties  # noqa: SLF001
+
+
 def _validate_virtual_dataset(
     sql: str,
     engine: str = "postgresql",
     template_params: str | None = None,
-) -> CreateDatasetCommand:
+) -> dict[str, Any]:
     """Validate a virtual dataset while isolating command dependencies."""
     mock_database = Mock(spec=Database)
     mock_database.id = 1
@@ -73,152 +78,153 @@ def _validate_virtual_dataset(
         if template_params is not None:
             properties["template_params"] = template_params
         command = CreateDatasetCommand(properties)
-        command.validate()
+        normalized = command._validated_properties()  # noqa: SLF001
+        assert command._properties == properties  # noqa: SLF001
 
-    return command
+    return normalized
 
 
 def test_create_dataset_schema_derived_from_single_schema_query() -> None:
     """A single explicit query schema replaces the SQL Lab dropdown schema."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         'select * from public."Vehicle Sales"',
     )
 
-    assert command._properties["schema"] == "public"
+    assert properties["schema"] == "public"
 
 
 def test_create_dataset_keeps_dropdown_schema_when_query_has_no_schema() -> None:
     """An unqualified query keeps the SQL Lab dropdown schema."""
-    command = _validate_virtual_dataset("select * from t")
+    properties = _validate_virtual_dataset("select * from t")
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_keeps_dropdown_schema_for_multi_schema_query() -> None:
     """A query spanning multiple explicit schemas keeps the dropdown schema."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         "select * from a.t1 union all select * from b.t2",
     )
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_keeps_dropdown_schema_for_unqualified_reference() -> None:
     """A mixed qualified and bare query keeps the dropdown schema."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         "select * from public.t1 join t2 on public.t1.id = t2.id",
     )
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_keeps_dropdown_schema_after_schema_change() -> None:
     """A schema-changing statement prevents static schema derivation."""
-    command = _validate_virtual_dataset("use other; select * from public.t1")
+    properties = _validate_virtual_dataset("use other; select * from public.t1")
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_keeps_dropdown_schema_when_sql_is_unparseable() -> None:
     """A parse failure falls back to the SQL Lab dropdown schema."""
-    command = _validate_virtual_dataset("select * from {{ my_schema }}.t")
+    properties = _validate_virtual_dataset("select * from {{ my_schema }}.t")
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_keeps_dropdown_schema_for_unparseable_statement() -> None:
     """An opaque statement prevents derivation from an incomplete table set."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         "explain select * from hidden.t; select * from public.t1",
     )
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_keeps_dropdown_schema_for_mutating_query() -> None:
     """A mutating statement keeps the dropdown rather than its source schema."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         "insert into secret.t select * from public.s",
     )
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_keeps_dropdown_schema_for_multi_catalog_query() -> None:
     """The same schema in different catalogs is not a single location."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         "select * from c1.s.t1 union all select * from c2.s.t2",
     )
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_keeps_dropdown_schema_for_quoted_schema() -> None:
     """A quoted schema on a case-folding engine prevents unsafe derivation."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         'select * from "public".t1 union all select * from public.t2',
         engine="snowflake",
     )
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_keeps_dropdown_schema_for_jinja_macro_table() -> None:
     """Partition-macro tables participate in the single-location check."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         "select * from public.t1 where ds = "
         "'{{ presto.latest_partition(\"secret.audit\") }}'",
         engine="presto",
     )
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_ignores_empty_table_function_reference() -> None:
     """An empty parser artifact does not make a qualified query ambiguous."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         "select * from public.t1 join generate_series(1, 10) on true",
     )
 
-    assert command._properties["schema"] == "public"
+    assert properties["schema"] == "public"
 
 
 def test_create_dataset_keeps_dropdown_schema_for_template_error() -> None:
     """A Jinja failure in best-effort derivation keeps the dropdown schema."""
-    command = _validate_virtual_dataset("SELECT '{{' AS x FROM public.t")
+    properties = _validate_virtual_dataset("SELECT '{{' AS x FROM public.t")
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_schema_uses_template_params() -> None:
     """Submitted template parameters determine the derived query schema."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         "select * from {{ source | default('public.t') }}",
         template_params='{"source": "secret.t"}',
     )
 
-    assert command._properties["schema"] == "secret"
+    assert properties["schema"] == "secret"
 
 
 def test_create_dataset_schema_ignores_reserved_template_params() -> None:
     """Reserved processor names are not variables when deriving the schema."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         "{% if removed_filters is defined %}SELECT * FROM decoy.t"
         "{% else %}SELECT * FROM actual.t{% endif %}",
         template_params='{"removed_filters": []}',
     )
 
-    assert command._properties["schema"] == "actual"
+    assert properties["schema"] == "actual"
 
 
 def test_create_dataset_keeps_dropdown_schema_for_show_statement() -> None:
     """A metadata statement has no meaningful virtual-dataset schema."""
-    command = _validate_virtual_dataset(
+    properties = _validate_virtual_dataset(
         "show columns from foo from bar",
         engine="mysql",
     )
 
-    assert command._properties["schema"] == "information_schema"
+    assert properties["schema"] == "information_schema"
 
 
 def test_create_dataset_normalizes_catalog() -> None:
@@ -251,18 +257,19 @@ def test_create_dataset_normalizes_catalog() -> None:
                 "table_name": "orders",
             }
         )
-        command.validate()
+        normalized = command._validated_properties()  # noqa: SLF001
 
-    assert command._properties["catalog"] == "SALES"
+    assert command._properties["catalog"] == "sales"  # noqa: SLF001
+    assert normalized["catalog"] == "SALES"
     assert validate_uniqueness.call_args.args[1].catalog == "SALES"
 
 
 def test_create_dataset_derives_catalog_and_schema() -> None:
     """A single three-part reference updates both catalog and schema."""
-    command = _validate_virtual_dataset("select * from prod.sales.orders")
+    properties = _validate_virtual_dataset("select * from prod.sales.orders")
 
-    assert command._properties["schema"] == "sales"
-    assert command._properties["catalog"] == "prod"
+    assert properties["schema"] == "sales"
+    assert properties["catalog"] == "prod"
 
 
 def test_create_dataset_invalid_sql_parse_error() -> None:
@@ -759,7 +766,12 @@ def test_create_dataset_metadata_fetch_error_is_structured(
     ``run()`` executes the SQL to introspect columns; the resulting
     ``SupersetGenericDBErrorException`` used to escape as a 500 "Fatal error".
     """
-    mocker.patch.object(CreateDatasetCommand, "validate")
+    mocker.patch.object(
+        CreateDatasetCommand,
+        "_validated_properties",
+        autospec=True,
+        side_effect=_skip_validation,
+    )
     dataset = Mock()
     dataset.fetch_metadata.side_effect = SupersetGenericDBErrorException(
         message="Invalid SQL: Unable to parse: SELECT ...",
@@ -792,7 +804,12 @@ def test_create_dataset_metadata_fetch_error_physical_table(
     mocker: MockerFixture,
 ) -> None:
     """The same conversion applies to physical datasets, keyed on ``table``."""
-    mocker.patch.object(CreateDatasetCommand, "validate")
+    mocker.patch.object(
+        CreateDatasetCommand,
+        "_validated_properties",
+        autospec=True,
+        side_effect=_skip_validation,
+    )
     dataset = Mock()
     dataset.fetch_metadata.side_effect = SupersetGenericDBErrorException(
         message="(psycopg2.OperationalError) could not connect to server",
@@ -816,7 +833,12 @@ def test_create_dataset_oauth2_redirect_propagates_unchanged(
     mocker: MockerFixture,
 ) -> None:
     """OAuth2 redirects must not be flattened into a DatasetInvalidError."""
-    mocker.patch.object(CreateDatasetCommand, "validate")
+    mocker.patch.object(
+        CreateDatasetCommand,
+        "_validated_properties",
+        autospec=True,
+        side_effect=_skip_validation,
+    )
     dataset = Mock()
     oauth2_error = OAuth2RedirectError(
         url="https://example.org/oauth2/authorize",
@@ -846,7 +868,12 @@ def test_create_dataset_timeout_propagates_unchanged(
 ) -> None:
     """A query timeout is an infra failure, not bad user input: it must not
     be flattened into a 422 DatasetInvalidError on ``table``/``sql``."""
-    mocker.patch.object(CreateDatasetCommand, "validate")
+    mocker.patch.object(
+        CreateDatasetCommand,
+        "_validated_properties",
+        autospec=True,
+        side_effect=_skip_validation,
+    )
     dataset = Mock()
     timeout_error = SupersetTimeoutException(
         error_type=SupersetErrorType.CONNECTION_DATABASE_TIMEOUT,
@@ -871,7 +898,12 @@ def test_create_dataset_connection_error_propagates_unchanged(
     mocker: MockerFixture,
 ) -> None:
     """An unreachable database must not be reported as an invalid table name."""
-    mocker.patch.object(CreateDatasetCommand, "validate")
+    mocker.patch.object(
+        CreateDatasetCommand,
+        "_validated_properties",
+        autospec=True,
+        side_effect=_skip_validation,
+    )
     dataset = Mock()
     connection_error = SupersetDBAPIConnectionError(
         "could not connect to server: Connection refused"
@@ -894,7 +926,12 @@ def test_create_dataset_run_succeeds_when_metadata_fetch_works(
     mocker: MockerFixture,
 ) -> None:
     """Control: the happy path still returns the created dataset."""
-    mocker.patch.object(CreateDatasetCommand, "validate")
+    mocker.patch.object(
+        CreateDatasetCommand,
+        "_validated_properties",
+        autospec=True,
+        side_effect=_skip_validation,
+    )
     dataset = Mock()
     mocker.patch(
         "superset.commands.dataset.create.DatasetDAO.create",
@@ -912,7 +949,7 @@ def test_create_dataset_run_succeeds_when_metadata_fetch_works(
 def _create_command_with_mapping(
     partition_column: str | None,
     partition_mapped_column: str | None = None,
-) -> CreateDatasetCommand:
+) -> dict[str, Any]:
     """Validate a physical dataset carrying a partition mapping."""
     mock_database = Mock(spec=Database)
     mock_database.id = 1
@@ -945,9 +982,12 @@ def _create_command_with_mapping(
                 "partition_mapped_column": partition_mapped_column,
             }
         )
-        command.validate()
+        normalized = command._validated_properties()  # noqa: SLF001
+        assert (  # noqa: SLF001
+            command._properties["partition_column"] == partition_column
+        )
 
-    return command
+    return normalized
 
 
 @with_feature_flags(PARTITION_FILTER_MAPPING=True)
@@ -971,17 +1011,17 @@ def test_create_accepts_a_well_formed_mapping() -> None:
     `test_create_rejects_a_partition_column_the_metadata_sync_does_not_find`
     covers it once the sync has answered.
     """
-    command = _create_command_with_mapping("dt_epoch", "event_time")
+    normalized = _create_command_with_mapping("dt_epoch", "event_time")
 
-    assert command._properties["partition_column"] == "dt_epoch"
+    assert normalized["partition_column"] == "dt_epoch"
 
 
 @with_feature_flags(PARTITION_FILTER_MAPPING=False)
 def test_create_skips_mapping_validation_while_the_feature_is_off() -> None:
     """Same bargain as the save path: nothing reads a mapping with the flag off."""
-    command = _create_command_with_mapping("dt_epoch", "dt_epoch")
+    normalized = _create_command_with_mapping("dt_epoch", "dt_epoch")
 
-    assert command._properties["partition_mapped_column"] == "dt_epoch"
+    assert normalized["partition_mapped_column"] == "dt_epoch"
 
 
 def _run_command_with_mapping(
@@ -1006,7 +1046,12 @@ def _run_command_with_mapping(
     dataset.main_dttm_col = "event_time"
     dataset.columns = [Mock(column_name=name) for name in synced_columns]
 
-    mocker.patch.object(CreateDatasetCommand, "validate")
+    mocker.patch.object(
+        CreateDatasetCommand,
+        "_validated_properties",
+        autospec=True,
+        side_effect=_skip_validation,
+    )
     mocker.patch(
         "superset.commands.dataset.create.DatasetDAO.create", return_value=dataset
     )

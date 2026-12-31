@@ -18,10 +18,16 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from pytest_mock import MockerFixture
 
+from superset.app import SupersetApp
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetSecurityException
-from superset.sqllab.utils import bootstrap_sqllab_data, render_and_authorize_sql
+from superset.exceptions import SupersetErrorException, SupersetSecurityException
+from superset.sqllab.utils import (
+    bootstrap_sqllab_data,
+    get_export_sql,
+    render_and_authorize_sql,
+)
 from tests.unit_tests.conftest import with_feature_flags
 
 
@@ -551,6 +557,42 @@ def test_scan_partition_macros_returns_tables_and_unresolvable_flag(
     ) == (set(), True)
 
 
+def test_scan_partition_macros_treats_deep_nesting_as_unresolvable(
+    app_context: None,
+) -> None:
+    """
+    A template nested too deeply for the parser is unresolvable, like one that
+    does not parse, so the callers' access check still runs.
+    """
+    from superset.sqllab.utils import scan_partition_macros
+
+    sql = "SELECT {{ " + "(" * 200 + "1" + ")" * 200 + " }}"
+
+    assert scan_partition_macros(sql, _presto_database()) == (set(), True)
+
+
+def test_render_and_authorize_sql_checks_access_for_a_deeply_nested_template(
+    app_context: None,
+) -> None:
+    """
+    The access check before the render runs for a template nested too deeply
+    to scan, and the render then refuses it as a template error.
+    """
+    from superset.exceptions import SupersetTemplateException
+
+    sql = "SELECT {{ " + "(" * 200 + "1" + ")" * 200 + " }}"
+    security_manager = mock.MagicMock()
+
+    with (
+        mock.patch("superset.security_manager", security_manager),
+        pytest.raises(SupersetTemplateException, match="nested too deeply"),
+    ):
+        render_and_authorize_sql(_presto_database(), sql, {}, catalog=None, schema=None)
+
+    security_manager.raise_for_access.assert_called_once()
+    assert security_manager.raise_for_access.call_args.kwargs["rendered_sql"] == ""
+
+
 def test_render_and_authorize_sql_scans_partition_macros_once(
     app_context: None,
 ) -> None:
@@ -577,3 +619,79 @@ def test_render_and_authorize_sql_scans_partition_macros_once(
         render_and_authorize_sql(database, sql, {}, catalog=None, schema="main")
 
     spy_process.assert_called_once_with(sql, database, partition_macros_only=True)
+
+
+@pytest.mark.parametrize(
+    ("stored_mode", "current_mode"),
+    [(True, True), (False, False), (None, True)],
+)
+def test_get_export_sql_replays_script_when_mutation_mode_matches(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    stored_mode: bool | None,
+    current_mode: bool,
+) -> None:
+    """A script stored under the current mode, or by an older row, is replayed."""
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": current_mode})
+    query = mocker.MagicMock()
+    query.select_sql = None
+    query.executed_sql = "SELECT 1"
+    query.database.db_engine_spec.engine = "postgresql"
+    query.extra = {"executed_script": "SET x = 1\n;\nSELECT 1"}
+    if stored_mode is not None:
+        query.extra["executed_script_mutate_after_split"] = stored_mode
+
+    assert get_export_sql(query) == "SET x = 1\n;\nSELECT 1"
+
+
+@pytest.mark.parametrize("current_mode", [True, False])
+def test_get_export_sql_requires_rerun_when_mutation_mode_changed(
+    mocker: MockerFixture, app: SupersetApp, current_mode: bool
+) -> None:
+    """Flipping MUTATE_AFTER_SPLIT after execution would mutate twice or never."""
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": current_mode})
+    query = mocker.MagicMock()
+    query.select_sql = None
+    query.executed_sql = "SELECT 1"
+    query.database.db_engine_spec.engine = "postgresql"
+    query.extra = {
+        "executed_script": "SET x = 1\n;\nSELECT 1",
+        "executed_script_mutate_after_split": not current_mode,
+    }
+
+    with pytest.raises(SupersetErrorException):
+        get_export_sql(query)
+
+
+def test_get_export_sql_skips_mode_check_when_not_replaying(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """Choosing the SQL without replaying it does not refuse a changed mode."""
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": True})
+    query = mocker.MagicMock()
+    query.select_sql = None
+    query.executed_sql = "SELECT 1"
+    query.database.db_engine_spec.engine = "postgresql"
+    query.extra = {
+        "executed_script": "SET x = 1\n;\nSELECT 1",
+        "executed_script_mutate_after_split": False,
+    }
+
+    assert get_export_sql(query, check_mode=False) == "SET x = 1\n;\nSELECT 1"
+
+
+def test_get_export_sql_falls_back_when_changed_mode_script_is_not_read_only(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """A script that would not be replayed anyway does not trip the mode check."""
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": True})
+    query = mocker.MagicMock()
+    query.select_sql = None
+    query.executed_sql = "SELECT 1"
+    query.database.db_engine_spec.engine = "postgresql"
+    query.extra = {
+        "executed_script": "DELETE FROM t;\nSELECT 1",
+        "executed_script_mutate_after_split": False,
+    }
+
+    assert get_export_sql(query) == "SELECT 1"

@@ -678,3 +678,52 @@ def test_csv_export_dbapi_operational_error_is_not_converted(
 
     with pytest.raises(SupersetDBAPIOperationalError):
         SqlResultExportCommand("client_id").run()
+
+
+SESSION_SELECT = "SELECT c FROM t WHERE c = @v LIMIT 3"
+SESSION_SCRIPT = "SET @v = 'x';\nSELECT c FROM t WHERE c = @v LIMIT 3"
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected_sql"),
+    [
+        ({"executed_script": SESSION_SCRIPT}, SESSION_SCRIPT),
+        ({}, SESSION_SELECT),
+        ({"executed_script": "INSERT INTO log VALUES (1);\nSELECT 1"}, SESSION_SELECT),
+    ],
+)
+@pytest.mark.parametrize("memory_truncated", [False, True])
+def test_csv_export_replays_stored_multi_statement_script(
+    mocker: MockerFixture,
+    extra: dict[str, str],
+    expected_sql: str,
+    memory_truncated: bool,
+) -> None:
+    """A rerun replays the stored script so earlier statements set session state."""
+    backend = mocker.patch(
+        "superset.commands.sql_lab.export.results_backend", new_callable=MagicMock
+    )
+    if not memory_truncated:
+        mocker.patch("superset.commands.sql_lab.export.results_backend", None)
+    mocker.patch.dict("superset.commands.sql_lab.export.app.config", {"CSV_EXPORT": {}})
+    query = MagicMock()
+    query.select_sql = None
+    query.executed_sql = SESSION_SELECT
+    query.extra = extra
+    query.limit = None
+    query.results_key = "key"
+    query.limiting_factor = (
+        LimitingFactor.MEMORY if memory_truncated else LimitingFactor.NOT_LIMITED
+    )
+    query.database.db_engine_spec.engine = "mysql"
+    query.database.get_df.return_value = pd.DataFrame({"c": ["x"] * 5})
+    command = SqlResultExportCommand("client_id")
+    mocker.patch.object(command, "_load_query", return_value=query)
+
+    result = command.run()
+
+    backend.get.assert_not_called()
+    query.database.get_df.assert_called_once_with(
+        expected_sql, query.catalog, query.schema
+    )
+    assert result["count"] == 3
