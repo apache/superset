@@ -127,7 +127,7 @@ def _assert_checked_target(table: Table, payload: dict[str, Any]) -> None:
 _SAVE_APP = Flask(__name__)
 
 
-def _run_save(**payload: Any) -> Any:
+def _run_save(view: MagicMock | None = None, /, **payload: Any) -> Any:
     """Call the unwrapped ``save`` view with ``payload`` as the request body."""
     with _SAVE_APP.test_request_context(
         "/datasource/save/",
@@ -138,7 +138,7 @@ def _run_save(**payload: Any) -> Any:
             )
         },
     ):
-        return _get_view_func("save")(_view_self())
+        return _get_view_func("save")(view or _view_self())
 
 
 # ---------------------------------------------------------------------------
@@ -427,6 +427,84 @@ def test_save_rejects_unknown_editors_before_writing(
     )
     mock_orm.update_from_object.assert_not_called()
     mock_db.session.commit.assert_not_called()
+
+
+@patch("superset.views.datasource.views._", _identity_gettext)
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+@pytest.mark.parametrize(
+    "editors",
+    [[{"label": "Alice", "type": 1}], [{"type": "user"}], [5, {}], "abc", "", 5, {}],
+)
+def test_save_rejects_malformed_editors(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    editors: Any,
+) -> None:
+    mock_orm = _save_orm_dataset(editors=[])
+    mock_get_datasource.return_value = mock_orm
+    view = _view_self()
+
+    _run_save(view, database={"id": 1}, editors=editors)
+
+    view.json_response.assert_called_once_with(
+        {"message": {"editors": ["Subjects are invalid"]}}, status=422
+    )
+    mock_orm.update_from_object.assert_not_called()
+
+
+@patch("superset.views.datasource.views.compute_subject_list")
+@patch("superset.views.datasource.views.db")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+@pytest.mark.parametrize("editors", [[5], [{"type": "user", "id": 5}], None, []])
+def test_save_accepts_editor_references(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_compute_subject_list: MagicMock,
+    editors: Any,
+) -> None:
+    mock_get_datasource.return_value = _save_orm_dataset(editors=[])
+
+    _run_save(database={"id": 1}, editors=editors)
+
+    assert mock_compute_subject_list.call_args.args[1] == editors
+    mock_db.session.commit.assert_called_once()
+
+
+@patch("superset.views.datasource.views._", _identity_gettext)
+@patch("superset.views.datasource.views.json_error_response")
+@patch("superset.views.datasource.views.stored_expression_error", return_value="no")
+@patch("superset.views.datasource.views.DatasetDAO.get_database_by_id")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_judges_a_value_transform_by_the_destination_database(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_get_database_by_id: MagicMock,
+    mock_stored_expression_error: MagicMock,
+    mock_json_error_response: MagicMock,
+) -> None:
+    mock_orm = _save_orm_dataset(columns=[], database=MagicMock())
+    mock_get_datasource.return_value = mock_orm
+
+    _run_save(
+        database={"id": 999},
+        main_dttm_col="ts",
+        partition_column="dt",
+        columns=[
+            {"column_name": "ts", "partition_value_transform": ":value"},
+            {"column_name": "dt"},
+        ],
+    )
+
+    assert (
+        mock_stored_expression_error.call_args.args[0]
+        is mock_get_database_by_id.return_value
+    )
+    assert mock_json_error_response.call_args.kwargs["status"] == 422
+    assert mock_orm.database_id == 1
 
 
 @patch("superset.views.datasource.views.db")
