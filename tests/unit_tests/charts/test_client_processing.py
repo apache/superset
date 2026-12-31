@@ -112,6 +112,85 @@ def test_pivot_df_many_column_subtotals_no_fragmentation(
         ]
 
 
+@pytest.mark.parametrize("apply_metrics_on_rows", [False, True])
+@pytest.mark.parametrize("combine_metrics", [False, True])
+@pytest.mark.parametrize("show_values_as", [None, "percent_row"])
+def test_pivot_df_nested_subtotals_do_not_index_past_lexsort_depth(
+    apply_metrics_on_rows: bool, combine_metrics: bool, show_values_as: str | None
+) -> None:
+    """Row and column subtotals are located without prefix lookups on an index
+    that already holds inserted totals, which logs a PerformanceWarning per
+    subgroup and gets slow with many groups."""
+    df = pd.DataFrame(
+        [
+            {
+                "region": region,
+                "country": country,
+                "year": year,
+                "first": 1,
+                "second": 2,
+            }
+            for region, countries in {
+                "EU": ["fr", "de", "uk"],
+                "US": ["ca", "ny"],
+            }.items()
+            for country in countries
+            for year in ["2019", "2020"]
+        ]
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.PerformanceWarning)
+        pivoted = pivot_df(
+            df,
+            rows=["region", "country"],
+            columns=["year"],
+            metrics=["first", "second"],
+            combine_metrics=combine_metrics,
+            show_rows_total=True,
+            show_columns_total=True,
+            apply_metrics_on_rows=apply_metrics_on_rows,
+            show_values_as=show_values_as,
+        )
+
+    labels = pivoted.index
+    assert any(str(_("Subtotal")) in label for label in labels)
+    assert any(total_label() in label for label in labels)
+
+
+def test_pivot_df_row_subtotals_follow_their_group() -> None:
+    """Each subtotal row closes its own group, deepest level first, and sums
+    only that group's leaf rows."""
+    df = pd.DataFrame(
+        {
+            "region": ["EU", "EU", "EU", "US"],
+            "country": ["de", "fr", "fr", "ca"],
+            "city": ["a", "b", "c", "d"],
+            "sales": [1, 2, 4, 8],
+        }
+    )
+    pivoted = pivot_df(
+        df,
+        rows=["region", "country", "city"],
+        columns=[],
+        metrics=["sales"],
+        show_columns_total=True,
+    )
+    subtotal = str(_("Subtotal"))
+    assert pivoted.index.tolist() == [
+        ("EU", "de", "a"),
+        ("EU", "de", subtotal),
+        ("EU", "fr", "b"),
+        ("EU", "fr", "c"),
+        ("EU", "fr", subtotal),
+        ("EU", subtotal, ""),
+        ("US", "ca", "d"),
+        ("US", "ca", subtotal),
+        ("US", subtotal, ""),
+        (total_label(), "", ""),
+    ]
+    assert pivoted.iloc[:, 0].tolist() == [1, 1, 2, 4, 6, 7, 8, 8, 8, 15]
+
+
 def test_pivot_df_row_totals_with_temporal_column_dimension() -> None:
     """Totals keep their values when a column dimension is temporal."""
     df = pd.DataFrame(
@@ -2921,6 +3000,58 @@ def test_sample_dispersion_zero_observations_is_zero_not_nan() -> None:
     assert _sample_dispersion(df, "var", axis=0)["b"] == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize(
+    ("aggregate_function", "sparse_values", "expected_sparse", "expected_fr"),
+    [
+        # One real value plus a NULL is a single observation, so the spread
+        # is the defined single-observation 0, not NaN.
+        ("Sample Variance", [10.0, float("nan")], 0, 200.0),
+        ("Sample Standard Deviation", [10.0, float("nan")], 0, 200.0**0.5),
+        # An all-NULL cell has zero observations and likewise renders 0,
+        # matching the row/column summary scopes above.
+        ("Sample Variance", [float("nan"), float("nan")], 0, 200.0),
+        ("Sample Standard Deviation", [float("nan"), float("nan")], 0, 200.0**0.5),
+        # NULLs alongside two real values are simply excluded.
+        ("Sample Variance", [10.0, 20.0, float("nan")], 50.0, 200.0),
+        (
+            "Sample Standard Deviation",
+            [10.0, 20.0, float("nan")],
+            50.0**0.5,
+            200.0**0.5,
+        ),
+    ],
+)
+def test_pivot_table_v2_sample_statistics_null_cells(
+    aggregate_function: str,
+    sparse_values: list[float],
+    expected_sparse: float,
+    expected_fr: float,
+) -> None:
+    """A pivot cell aggregating values that include SQL NULLs must count
+    non-null observations, not physical rows: ``[10, NULL]`` is one
+    observation and its sample variance/standard deviation is 0 (as the
+    browser aggregator, which skips NULLs, renders it), not NaN.
+    """
+    df = pd.DataFrame(
+        {
+            "nation": ["US"] * len(sparse_values) + ["FR", "FR"],
+            "gender": ["boy"] * (len(sparse_values) + 2),
+            "SUM(num)": [*sparse_values, 30.0, 50.0],
+        }
+    )
+    form_data = {
+        "groupbyRows": ["nation"],
+        "groupbyColumns": ["gender"],
+        "metrics": ["SUM(num)"],
+        "aggregateFunction": aggregate_function,
+    }
+
+    pivoted = pivot_table_v2(df, form_data, apply_number_format=False)
+
+    assert pivoted.loc[("US",), ("SUM(num)", "boy")] == pytest.approx(expected_sparse)
+    assert pivoted.loc[("FR",), ("SUM(num)", "boy")] == pytest.approx(expected_fr)
+
+
 def test_pivot_table_v2_ignores_stale_show_values_as_under_result_aggregation():
     """A result aggregation hides `showValuesAs` in Explore and always wins
     over it on the chart (`resultFactory ?? fractionType` in utilities.ts);
@@ -3019,7 +3150,8 @@ def test_pivot_table_v2_uses_database_rollups_with_metrics_on_rows():
     assert pivoted.loc[("AVG(num)", "US"), ("boy",)] == pytest.approx(10 / 18)
 
 
-def test_pivot_table_v2_keeps_a_null_rollup_blank():
+@pytest.mark.parametrize("totals", [False, True])
+def test_pivot_table_v2_keeps_a_null_rollup_blank(totals: bool):
     """A NULL rollup is not a missing one: it blanks the cell, as the chart does."""
     df = grouping_sets_df()
     df.loc[df["nation"].isna() & df["gender"].notna(), "AVG(num)"] = None
@@ -3028,12 +3160,97 @@ def test_pivot_table_v2_keeps_a_null_rollup_blank():
         "groupbyColumns": ["gender"],
         "metrics": ["AVG(num)"],
         "showValuesAs": "percent_col",
+        "rowTotals": totals,
+        "colTotals": totals,
     }
 
     pivoted = pivot_table_v2(df, form_data, apply_number_format=False)
 
     # falling back to the leaf-derived total would have produced 10/30 here
     assert pd.isna(pivoted.loc[("US",), ("AVG(num)", "boy")])
+
+
+@pytest.mark.parametrize("layout", ["COLUMNS", "ROWS"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param([None, 20, None, None, 21, None], id="empty"),
+        pytest.param(["a", "b", "c", "d", "e", "f"], id="text"),
+        pytest.param([None, *pd.date_range("2024-01-01", periods=5)], id="date"),
+        pytest.param([1, 2, 2**70, 2**70 + 1, 2**70 + 2, 2**70 + 3], id="big"),
+    ],
+)
+def test_pivot_table_v2_takes_every_kind_of_database_total(
+    layout: str, values: list[Any]
+):
+    """A total from the database can be empty, text or a date, not only a number.
+
+    The leaf-derived total it replaces is a number, and pandas 3 raises when
+    anything else is set in a column of numbers.
+    """
+    metric = "AVG(num)"
+    df = grouping_sets_df()
+    df[metric] = values
+    form_data = {
+        "groupbyRows": ["nation"],
+        "groupbyColumns": ["gender"],
+        "metrics": [metric],
+        "metricsLayout": layout,
+        "rowTotals": True,
+        "colTotals": True,
+    }
+
+    pivoted = pivot_table_v2(df, form_data, apply_number_format=False)
+
+    total = total_label()
+    if layout == "ROWS":
+        cells = [
+            pivoted.loc[(metric, "Subtotal"), ("boy",)],
+            pivoted.loc[(metric, "US"), (total,)],
+            pivoted.loc[(metric, "UK"), (total,)],
+            pivoted.loc[(metric, "Subtotal"), (total,)],
+        ]
+    else:
+        cells = [
+            pivoted.loc[(total,), (metric, "boy")],
+            pivoted.loc[("US",), (metric, "Subtotal")],
+            pivoted.loc[("UK",), (metric, "Subtotal")],
+            pivoted.loc[(total,), (metric, "Subtotal")],
+        ]
+    # the first two values are the cells of US and UK, the rest are the totals
+    assert [None if pd.isna(cell) else cell for cell in cells] == values[2:]
+
+
+def test_pivot_export_leaves_an_empty_database_total_blank():
+    """A group without values has blank totals in the file, as in the chart."""
+    df = grouping_sets_df()
+    df.loc[df["nation"] == "US", "AVG(num)"] = None
+    result = {
+        "queries": [
+            {
+                "result_format": ChartDataResultFormat.CSV,
+                "data": df.to_csv(index=False),
+            }
+        ]
+    }
+    form_data = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["nation"],
+        "groupbyColumns": ["gender"],
+        "metrics": ["AVG(num)"],
+        "rowTotals": True,
+        "colTotals": True,
+    }
+
+    data = apply_client_processing(result, form_data)["queries"][0]["data"]
+
+    # the columns are the nation, "boy", and the total of the metric and of the row
+    lines = [line.split(",") for line in data.splitlines()[1:]]
+    assert {line[0]: line[2:] for line in lines} == {
+        "UK": ["21.0", "21.0"],
+        "US": ["", ""],
+        total_label(): ["19.0", "19.0"],
+    }
 
 
 def test_pivot_table_v2_rollup_totals_divide_by_themselves():

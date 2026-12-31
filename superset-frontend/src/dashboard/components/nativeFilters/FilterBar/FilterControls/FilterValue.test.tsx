@@ -1611,6 +1611,142 @@ test.each([false, true])(
   },
 );
 
+test.each([
+  [false, false, false],
+  [true, false, true],
+  [true, true, false],
+])(
+  'a failed requiredFirst fetch settles on null so the dashboard can render (required: %s, inverse: %s)',
+  async (enableEmptyFilter, inverseSelection, blocksCharts) => {
+    mockUseTransitiveParentIds.mockReturnValue([]);
+    mockUseFilterDependencies.mockReturnValue({});
+    mockRequestChartData.mockRejectedValue({
+      status: 403,
+      statusText: 'Forbidden',
+    });
+    const onFilterSelectionChange = jest.fn();
+    renderFilterValue({
+      filter: createMockFilter({
+        requiredFirst: true,
+        controlValues: {
+          defaultToFirstItem: true,
+          enableEmptyFilter,
+          inverseSelection,
+        },
+      }),
+      onFilterSelectionChange,
+    });
+    await screen.findByRole('button', { name: 'Retry filter' });
+    expect(onFilterSelectionChange).toHaveBeenCalledTimes(1);
+    expect(onFilterSelectionChange).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        extraFormData: getSelectExtraFormData('country', null, blocksCharts),
+        filterState: { value: null },
+      }),
+    );
+  },
+);
+
+test.each([
+  ['a requiredFirst filter that has a value', true, ['US']],
+  ['a filter without requiredFirst', false, undefined],
+])(
+  'a failed fetch leaves the selection of %s alone',
+  async (_scenario, requiredFirst, value) => {
+    mockUseTransitiveParentIds.mockReturnValue([]);
+    mockUseFilterDependencies.mockReturnValue({});
+    mockRequestChartData.mockRejectedValue({
+      status: 403,
+      statusText: 'Forbidden',
+    });
+    const onFilterSelectionChange = jest.fn();
+    renderFilterValue({
+      filter: {
+        ...createMockFilter({ requiredFirst }),
+        dataMask: { filterState: { value } },
+      },
+      onFilterSelectionChange,
+    });
+    await screen.findByRole('button', { name: 'Retry filter' });
+    expect(onFilterSelectionChange).not.toHaveBeenCalled();
+  },
+);
+
+test('Retry unsets the null that a failed requiredFirst fetch set', async () => {
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({});
+  mockRequestChartData.mockRejectedValue({
+    status: 403,
+    statusText: 'Forbidden',
+  });
+  const filter = createMockFilter({
+    requiredFirst: true,
+    controlValues: { defaultToFirstItem: true },
+  });
+  const onFilterSelectionChange = jest.fn((_filter, dataMask) => {
+    filter.dataMask = dataMask;
+  });
+  renderFilterValue({ filter, onFilterSelectionChange });
+  const retry = await screen.findByRole('button', { name: 'Retry filter' });
+  expect(filter.dataMask?.filterState?.value).toBeNull();
+
+  mockRequestChartData.mockResolvedValue([{ data: [{ country: 'US' }] }]);
+  await userEvent.click(retry);
+
+  await waitFor(() =>
+    expect(onFilterSelectionChange.mock.calls[1]?.[1]).toEqual(
+      expect.objectContaining({
+        extraFormData: {},
+        filterState: { value: undefined },
+      }),
+    ),
+  );
+});
+
+test('a refresh that loads the options unsets the null a failed requiredFirst fetch set', async () => {
+  mockUseTransitiveParentIds.mockReturnValue([]);
+  mockUseFilterDependencies.mockReturnValue({});
+  mockRequestChartData
+    .mockRejectedValueOnce({ status: 500, statusText: 'Server Error' })
+    .mockResolvedValue([{ data: [{ country: 'US' }] }]);
+  const filter = createMockFilter({
+    requiredFirst: true,
+    controlValues: { defaultToFirstItem: true },
+  });
+  const onFilterSelectionChange = jest.fn((_filter, dataMask) => {
+    filter.dataMask = dataMask;
+  });
+  const initialState = getDefaultStoreState();
+  const store = createStore(
+    (state: typeof initialState = initialState, action: { type: string }) => ({
+      ...state,
+      dashboardState: {
+        ...state.dashboardState,
+        ...dashboardStateReducer(state.dashboardState, action),
+      },
+    }),
+  );
+  render(
+    <Provider store={store}>
+      <FilterValue
+        {...defaultProps}
+        filter={filter}
+        onFilterSelectionChange={onFilterSelectionChange}
+      />
+    </Provider>,
+  );
+  await screen.findByRole('button', { name: 'Retry filter' });
+  expect(filter.dataMask?.filterState?.value).toBeNull();
+
+  act(() => {
+    store.dispatch(onFiltersRefresh(false));
+  });
+
+  expect(await screen.findByTestId('mock-super-chart')).toBeInTheDocument();
+  expect(filter.dataMask?.filterState?.value).toBeUndefined();
+});
+
 test('guard: waits on the initial evaluation of an auto-select parent', async () => {
   mockRequestChartData.mockResolvedValue([{ data: [] }]);
   mockUseTransitiveParentIds.mockReturnValue(['NATIVE_FILTER-PARENT']);

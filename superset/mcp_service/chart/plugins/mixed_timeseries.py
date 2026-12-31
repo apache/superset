@@ -29,6 +29,7 @@ from superset.mcp_service.chart.chart_utils import (
     is_column_truly_temporal,
     map_mixed_timeseries_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import (
     ChartError,
@@ -48,6 +49,38 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
     resizes_saved_preview = True
     chart_type = "mixed_timeseries"
     display_name = "Mixed Timeseries"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=(
+            "trend",
+            "correlation",
+        ),
+        question=(
+            "How do two metrics with different units or shapes develop over the "
+            "same period?"
+        ),
+        data=(
+            "A shared temporal `x`, primary `y` metrics and `y_secondary` metrics, "
+            "each with its own kind and filters. Works best with one or two series "
+            "on each side."
+        ),
+        method=(
+            "Two queries share one time axis, and the secondary metrics use their own "
+            "y axis. The two scales are independent, so where the lines cross and how "
+            "steep they look are results of scaling, not facts. Two series that both "
+            "trend upward correlate even when unrelated: compare changes or rates "
+            "before claiming a relation."
+        ),
+        avoid=(
+            "Metrics with the same unit, which belong on one axis; many series; "
+            "proving a causal relation."
+        ),
+        alternatives={
+            "xy": ("the metrics share a unit"),
+            "bubble_v2": (
+                "the relation between measures across entities is the question"
+            ),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "mixed_timeseries": "Mixed Timeseries Chart",
     }

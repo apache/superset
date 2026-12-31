@@ -87,6 +87,7 @@ class OceanBaseEngineSpec(MySQLEngineSpec):
     )
     encryption_parameters = {"ssl": "0"}
     supports_dynamic_schema = True
+    supports_table_swap = False
 
     # `MySQLEngineSpec._extended_aggregations` (STDDEV_SAMP/VAR_SAMP) is verified
     # against real MySQL behavior, not OceanBase's distributed query engine;

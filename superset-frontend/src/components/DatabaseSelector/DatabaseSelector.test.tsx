@@ -18,9 +18,11 @@
  */
 
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
 import {
   act,
   createEvent,
+  createStore,
   defaultStore as store,
   fireEvent,
   render,
@@ -29,6 +31,9 @@ import {
   waitFor,
   within,
 } from 'spec/helpers/testing-library';
+import reducerIndex from 'spec/helpers/reducerIndex';
+import { addTranslation } from '@apache-superset/core/translation';
+import { ToastType } from 'src/components/MessageToasts/types';
 import { api } from 'src/hooks/apiResources/queryApi';
 import { EmptyState } from '@superset-ui/core/components';
 import { DatabaseSelector, DatabaseSelectorPopover } from '.';
@@ -246,6 +251,47 @@ test('Refresh should work', async () => {
   });
 });
 
+test.each([
+  ['catalogs', catalogApiRoute, 0],
+  ['schemas', schemaApiRoute, 1],
+])(
+  'shows a translated toast after refreshing the %s',
+  async (_name, route, buttonIndex) => {
+    addTranslation('List updated', ['Liste mise à jour']);
+    const toastStore = createStore({}, reducerIndex);
+    render(
+      <DatabaseSelector
+        {...createProps()}
+        db={{
+          id: 1,
+          database_name: 'test',
+          backend: 'test-postgresql',
+          allow_multi_catalog: true,
+        }}
+      />,
+      { useRedux: true, store: toastStore },
+    );
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls(route)).toHaveLength(1),
+    );
+
+    await userEvent.click(
+      screen.getAllByRole('button', { name: 'sync' })[buttonIndex],
+    );
+
+    await waitFor(() =>
+      expect(
+        (toastStore.getState() as Record<string, unknown>).messageToasts,
+      ).toEqual([
+        expect.objectContaining({
+          toastType: ToastType.Success,
+          text: 'Liste mise à jour',
+        }),
+      ]),
+    );
+  },
+);
+
 test('Should database select display options', async () => {
   const props = createProps();
   render(<DatabaseSelector {...props} />, { useRedux: true, store });
@@ -309,6 +355,40 @@ test('Should fetch the search keyword when total count exceeds initial options',
   expect(fetchMock.callHistory.calls(databaseApiRoute)[1].url).toContain(
     'keywordtest',
   );
+});
+
+test('keeps special characters in the database search', async () => {
+  // `databaseApiRoute` matches the raw query, so it misses an encoded search.
+  const databaseListRoute = 'glob:*/api/v1/database/?q=*';
+  fetchMock.removeRoute(databaseApiRoute);
+  fetchMock.get(databaseListRoute, {
+    ...fakeDatabaseApiResult,
+    count: fakeDatabaseApiResult.result.length + 1,
+  });
+
+  render(<DatabaseSelector {...createProps()} />, { useRedux: true, store });
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(databaseListRoute)).toHaveLength(1),
+  );
+  await userEvent.type(
+    screen.getByRole('combobox', {
+      name: 'Select database or type to search databases',
+    }),
+    'R&D #1 C++',
+  );
+
+  await waitFor(() => {
+    const searches = fetchMock.callHistory
+      .calls(databaseListRoute)
+      .map(({ url }) => rison.decode(new URL(url).searchParams.get('q')!));
+    expect(searches).toContainEqual(
+      expect.objectContaining({
+        filters: expect.arrayContaining([
+          { col: 'database_name', opr: 'ct', value: 'R&D #1 C++' },
+        ]),
+      }),
+    );
+  });
 });
 
 test('should show empty state if there are no options', async () => {

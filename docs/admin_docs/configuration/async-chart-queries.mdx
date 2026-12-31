@@ -123,6 +123,11 @@ you also run the WebSocket server.
 | `GLOBAL_ASYNC_QUERIES_MIN_CACHE_TTL` | `300` (s) | The shortest cache TTL for async results, so a result isn't evicted before the browser reads it back. See [Async Query Result Cache TTL](/admin-docs/configuration/cache#async-query-result-cache-ttl) |
 | `GLOBAL_ASYNC_QUERIES_QUERY_TIMEOUT` | `None` | Timeout in seconds for an async chart query task. When it is reached, the task is aborted and, on engines that support query cancellation, the database query is cancelled too. `None` means no limit |
 
+If a timeout or Stop interrupts cancellation-handle lookup before statement submission,
+Superset propagates the interruption instead of submitting the statement. This also applies
+to synchronous chart queries and MCP warehouse calls. Ordinary lookup errors remain
+best-effort: the query can continue without a cancellation handle.
+
 With the WebSocket server enabled, the browser doesn't poll on an interval; see below.
 
 ## Task cleanup

@@ -66,13 +66,17 @@ export default function transformData(
   metricLabels: string[],
 ): TimeTablePayload {
   const isGroupBy = groupbyLabels.length > 0;
-  const pivoted: Record<string, Record<string, unknown>> = {};
+  // Row keys (timeKey) and grouped column keys both come from data values, so
+  // the pivot map and every inner row use a null-prototype object. That keeps
+  // a value such as "__proto__" an ordinary string key instead of resolving to
+  // the shared object prototype, matching how pandas pivot treats any label.
+  const pivoted: Record<string, Record<string, unknown>> = Object.create(null);
   const columnSet = new Set<string>();
 
   records.forEach(record => {
     const timeKey = formatTimestamp(record[DTTM_ALIAS]);
     if (!pivoted[timeKey]) {
-      pivoted[timeKey] = {};
+      pivoted[timeKey] = Object.create(null);
     }
     if (isGroupBy) {
       const column =
