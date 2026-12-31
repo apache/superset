@@ -474,6 +474,8 @@ class SqlLabRestApi(BaseSupersetApi):
         if not filename:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             filename = secure_filename(f"sqllab_{client_id}_{timestamp}.csv")
+        elif not filename.lower().endswith(".csv"):
+            filename = f"{filename}.csv"
 
         # Get encoding from config
         encoding = app.config.get("CSV_EXPORT", {}).get("encoding", "utf-8")
