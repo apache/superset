@@ -9681,10 +9681,10 @@ js-yaml@4.3.0, js-yaml@=4.3.2, js-yaml@^4.1.0, js-yaml@^4.2.0, js-yaml@^4.3.2, j
   dependencies:
     argparse "^2.0.1"
 
-js-yaml@^5.6.0, js-yaml@^5.6.1:
-  version "5.6.1"
-  resolved "https://registry.yarnpkg.com/js-yaml/-/js-yaml-5.6.1.tgz#9e6607e8d61fbcb0a4570a57972ec15cdf16d3ae"
-  integrity sha512-4JvNA7WykflevZVCbqF7eXF6rlAf6MJnjaHtglP4ZL5IILblKtqDvlrQPoGZ9UayRXn+C8SRMCMj7YV7YJlPrw==
+js-yaml@^5.6.0, js-yaml@^5.6.2:
+  version "5.6.2"
+  resolved "https://registry.yarnpkg.com/js-yaml/-/js-yaml-5.6.2.tgz#eb10649a999799cf8564de745dbf0e15165c8bda"
+  integrity sha512-sdRI1lX9CcF2TGbGBgpzy7A4+IBwOKVtasPmXuU/L/vrW2IJABgSUpsZu0+N1OoSSsIgarWLaFCR7VvqQv2/5w==
   dependencies:
     argparse "^3.0.3"
 
