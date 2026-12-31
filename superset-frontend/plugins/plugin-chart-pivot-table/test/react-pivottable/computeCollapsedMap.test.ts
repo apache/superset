@@ -98,3 +98,8 @@ test('computeCollapsedMap with depth=1 and maxDepth=3 collapses level 1 and 2 ke
     [flatKey(['Region B', 'City 3'])]: true,
   });
 });
+
+test('computeCollapsedMap infers the depth from more keys than fit in call arguments', () => {
+  const keys = Array.from({ length: 200_000 }, () => ['a', 'b']);
+  expect(computeCollapsedMap(keys, 1)).toEqual({ [flatKey(['a'])]: true });
+});

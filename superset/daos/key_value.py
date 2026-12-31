@@ -124,6 +124,50 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         )
 
     @staticmethod
+    def delete_expired_entry(resource: KeyValueResource, key: Key) -> None:
+        """
+        Delete the entry for ``key`` if it has expired.
+
+        Use this instead of :meth:`delete_expired_entries` before creating a
+        single keyed entry. It locks only that key's row. The bulk delete locks
+        every expired row of the resource and waits on rows other transactions
+        hold, so on MySQL two transactions running it can deadlock.
+
+        The row is looked up first and deleted by primary key, so transactions
+        replacing the same expired entry don't wait on each other's locks in the
+        unique ``uuid`` index, which the following insert also needs. The delete
+        checks the expiry again in case the row changed after the lookup.
+
+        SQLite skips the lookup and deletes by key. A transaction that has
+        already read can't wait for another connection's write: its own first
+        write fails at once with "database is locked". Starting with the delete
+        makes it wait. SQLite has one writer at a time and no index locks, so the
+        deadlock above can't happen there.
+        """
+        now = datetime.now()
+        if db.session.get_bind().dialect.name == "sqlite":
+            (
+                db.session.query(KeyValueEntry)
+                .filter_by(**get_filter(resource, key))
+                .filter(KeyValueEntry.expires_on <= now)
+                .delete(synchronize_session=False)
+            )
+            return
+
+        entry_id = (
+            db.session.query(KeyValueEntry.id)
+            .filter_by(**get_filter(resource, key))
+            .filter(KeyValueEntry.expires_on <= now)
+            .scalar()
+        )
+        if entry_id is not None:
+            (
+                db.session.query(KeyValueEntry)
+                .filter(KeyValueEntry.id == entry_id, KeyValueEntry.expires_on <= now)
+                .delete(synchronize_session=False)
+            )
+
+    @staticmethod
     def create_entry(
         resource: KeyValueResource,
         value: Any,
@@ -138,7 +182,8 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
             This method intentionally does **not** purge expired entries. Callers
             that pass an explicit ``key`` along with an ``expires_on`` must call
             :meth:`delete_expired_entries` for the same ``resource`` once before
-            creating their entries. Purging is deliberately hoisted out of this
+            creating their entries (or :meth:`delete_expired_entry` for a single
+            key). Purging is deliberately hoisted out of this
             method so that a transaction creating many entries pays the cleanup cost
             only once up front rather than on every insert. An expired entry still
             occupying the same ``key`` would otherwise cause this insert to fail the
@@ -167,8 +212,9 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         db.session.add(entry)
         return entry
 
-    @staticmethod
+    @classmethod
     def upsert_entry(
+        cls,
         resource: KeyValueResource,
         value: Any,
         codec: KeyValueCodec,
@@ -181,14 +227,26 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         Because this overwrites any existing entry for the key (expired or not), it
         does not require a prior :meth:`delete_expired_entries` call.
         """
-        if entry := KeyValueDAO.get_entry(resource, key):
-            entry.value = codec.encode(value)
-            entry.expires_on = expires_on
+        try:
+            encoded_value = codec.encode(value)
+        except Exception as ex:
+            # Like ``create_entry``, a failed encode is a failed create, but only
+            # when there is no entry to update.
+            if cls.get_entry(resource, key) is None:
+                raise KeyValueCreateFailedError("Unable to encode value") from ex
+            raise
+        filter_ = get_filter(resource, key)
+        entry = cls.upsert(
+            attributes={**filter_, "value": encoded_value, "expires_on": expires_on},
+            lookup_columns=list(filter_),
+        )
+        if entry in db.session.new:
+            entry.created_on = datetime.now()
+            entry.created_by_fk = get_user_id()
+        else:
             entry.changed_on = datetime.now()
             entry.changed_by_fk = get_user_id()
-            return entry
-
-        return KeyValueDAO.create_entry(resource, value, codec, key, expires_on)
+        return entry
 
     @staticmethod
     def update_entry(

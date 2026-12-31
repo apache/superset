@@ -9,6 +9,14 @@ version: 1
 
 The Handlebars chart lets you render query results using a custom [Handlebars](https://handlebarsjs.com/) template. This gives you full control over how your data is displayed — from simple tables to rich HTML layouts.
 
+:::note
+Handlebars charts need `'unsafe-eval'` in the `script-src` directive of Superset's Content
+Security Policy, which the default configuration leaves out. Without it, the chart shows an
+error saying the Content Security Policy blocked rendering. The setting applies to the whole
+site, so it is your administrator's call: see
+[CSP Requirements](/admin-docs/security/#csp-requirements).
+:::
+
 ### Basic Usage
 
 In the chart editor, write a Handlebars template in the **Template** field. Your query results are available as `data`, an array of row objects.

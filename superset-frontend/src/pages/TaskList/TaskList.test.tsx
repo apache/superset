@@ -356,3 +356,17 @@ test('shows the full task name once, truncated only by its cell', async () => {
     );
   }
 });
+
+test('shows a notice and requests no tasks when the feature flag is off', async () => {
+  window.featureFlags = { GLOBAL_TASK_FRAMEWORK: false };
+  try {
+    renderTaskList();
+
+    expect(await screen.findByText('Feature Not Enabled')).toBeInTheDocument();
+    expect(screen.getByText('Tasks')).toBeInTheDocument();
+    expect(screen.queryByTestId('task-list-view')).not.toBeInTheDocument();
+    expect(fetchMock.callHistory.calls(/api\/v1\/task\//).length).toBe(0);
+  } finally {
+    window.featureFlags = { GLOBAL_TASK_FRAMEWORK: true };
+  }
+});

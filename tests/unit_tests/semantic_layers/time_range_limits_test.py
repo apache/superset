@@ -476,9 +476,9 @@ def semantic_dashboard(
 def use_dashboard(mocker: MockerFixture, dashboard: Any) -> None:
     mocker.patch(
         "superset.daos.dashboard.DashboardDAO.find_by_id",
-        side_effect=lambda model_id, **kwargs: dashboard
-        if model_id == dashboard.id
-        else None,
+        side_effect=lambda model_id, **kwargs: (
+            dashboard if model_id == dashboard.id else None
+        ),
     )
 
 

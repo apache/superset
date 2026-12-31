@@ -111,7 +111,7 @@ class TestGuestUserSecurity(SupersetTestCase):
 class TestGuestUserDashboardAccess(SupersetTestCase):
     def setUp(self) -> None:
         self.dash = self.get_dash_by_slug("births")
-        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(self.dash, [])
         self.authorized_guest = security_manager.get_guest_user_from_token(
             {
                 "user": {},
@@ -259,7 +259,7 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
     def setUp(self) -> None:
         self.dash = self.get_dash_by_slug("births")
         self.other_dash = self.get_dash_by_slug("world_health")
-        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(self.dash, [])
         self.authorized_guest = security_manager.get_guest_user_from_token(
             {
                 "user": {},
@@ -459,6 +459,9 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                         timeseries_limit_metric=None,
                         result_type="full",
                         extras={},
+                        series_columns=[],
+                        annotation_layers=[],
+                        filter=[],
                     )
                 ]
             )
@@ -500,6 +503,10 @@ class TestGuestUserDatasourceAccess(SupersetTestCase):
                 series_limit_metric=None,
                 timeseries_limit_metric=None,
                 result_type="full",
+                extras={},
+                series_columns=[],
+                annotation_layers=[],
+                filter=[],
             )
             query.configure_mock(**fields)
             with self.subTest(name):

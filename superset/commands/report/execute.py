@@ -48,6 +48,7 @@ from superset.commands.report.exceptions import (
     ReportScheduleClientErrorsException,
     ReportScheduleCsvFailedError,
     ReportScheduleCsvTimeout,
+    ReportScheduleDashboardReferenceMissingError,
     ReportScheduleDataFrameFailedError,
     ReportScheduleDataFrameTimeout,
     ReportScheduleExecuteUnexpectedError,
@@ -122,6 +123,7 @@ from superset.semantic_layers.chart_types import (
     semantic_chart_refusal,
 )
 from superset.subjects.types import SubjectType
+from superset.subjects.utils import get_user_subject_ids
 from superset.tasks.exceptions import ExecutorNotFoundError
 from superset.tasks.utils import get_executor
 from superset.time_range_limits.enforcement import (
@@ -991,6 +993,44 @@ class BaseReportState:
                 user.username,
                 "the dashboard is withheld from this user",
             )
+
+    def _validate_dashboard_references(self) -> None:
+        """
+        Refuse to deliver a report that refers to a deleted filter.
+
+        A filter removed from the dashboard after the report was saved cannot
+        be honored. Delivering anyway would send the unfiltered dashboard and
+        record the run as a success, so the recipients would have no way to
+        tell the numbers were wrong.
+
+        Only ids delivery actually applies are worth refusing over. An
+        attachment-free alert links to the plain dashboard and never applies
+        its stored ids, so refusing on an id that is never applied would stop
+        a report that had been delivering correctly. A report moved to a chart
+        keeps the dashboard and the stored ids it was saved with, and those
+        reach nothing it renders, so they are not asked about either.
+
+        Tab anchors are left out. A deleted filter changes the numbers that
+        are sent, which is what makes a silent success wrong; a deleted tab
+        only changes which part of the layout is shown, and chart selection
+        already falls back to the tabs the page renders.
+        """
+        if self._report_schedule.chart or not self._attachments_enabled():
+            return
+        if missing := self._report_schedule.missing_dashboard_references(
+            include_tabs=False
+        ):
+            raise ReportScheduleDashboardReferenceMissingError(missing)
+
+    def _record_success(self) -> None:
+        """
+        Record a successful execution.
+
+        Any execution warnings are attached by :meth:`create_log`, so they must
+        not also be passed as the error message — doing so wrote every warning
+        into the log row twice.
+        """
+        self.update_report_schedule_and_log(ReportState.SUCCESS, error_message=None)
 
     def _add_execution_warnings(self, warnings: list[str]) -> None:
         """Record warnings, skipping any already recorded for this execution."""
@@ -2029,11 +2069,11 @@ class BaseReportState:
         notification = create_notification(recipient, notification_content)
         if app.config["ALERT_REPORTS_NOTIFICATION_DRY_RUN"]:
             logger.info(
-                "Would send notification for alert %s, to %s. "
+                "Would send %s notification for alert %s. "
                 "ALERT_REPORTS_NOTIFICATION_DRY_RUN is enabled, "
                 "set it to False to send notifications.",
+                recipient.type,
                 self._report_schedule.name,
-                recipient.recipient_config_json,
             )
             return
 
@@ -2146,7 +2186,7 @@ class BaseReportState:
                 # collect errors but keep processing them
                 notification_errors.append(
                     SupersetError(
-                        message=ex.message,
+                        message=str(ex.message) or type(ex).__name__,
                         error_type=SupersetErrorType.REPORT_NOTIFICATION_ERROR,
                         level=(
                             ErrorLevel.ERROR if ex.status >= 500 else ErrorLevel.WARNING
@@ -2520,9 +2560,44 @@ class BaseReportState:
         :raises: CommandException
         """
         self._validate_recipients_policy()
+        self._validate_dashboard_references()
         self._check_date_ranges()
         notification_content = self._get_notification_content()
         self._send(notification_content, self._report_schedule.recipients)
+
+    def _get_editor_recipients(self) -> list[ReportRecipients]:
+        """
+        Email recipients for notices meant for the schedule's editors.
+
+        A group or role editor can have any number of members, so it doesn't fan out
+        to all of them: only the schedule's creator and last modifier are notified,
+        as long as they still belong to it. Deactivated users are always skipped.
+        """
+        editors = self._report_schedule.editors
+        users = {
+            s.user.id: s.user
+            for s in editors
+            if s.type == SubjectType.USER and s.user and s.user.is_active
+        }
+        shared_editor_ids = {s.id for s in editors if s.type != SubjectType.USER}
+        if shared_editor_ids:
+            for user in (
+                self._report_schedule.created_by,
+                self._report_schedule.changed_by,
+            ):
+                if (
+                    user
+                    and user.is_active
+                    and shared_editor_ids.intersection(get_user_subject_ids(user.id))
+                ):
+                    users.setdefault(user.id, user)
+        return [
+            ReportRecipients(
+                type=ReportRecipientType.EMAIL,
+                recipient_config_json=json.dumps({"target": user.email}),
+            )
+            for user in users.values()
+        ]
 
     def send_error(self, name: str, message: str) -> None:
         """
@@ -2547,16 +2622,12 @@ class BaseReportState:
             include_cta=self._report_schedule.include_cta is not False and bool(url),
         )
 
-        # filter recipients to recipients who are also editors
-        editor_recipients = [
-            ReportRecipients(
-                type=ReportRecipientType.EMAIL,
-                recipient_config_json=json.dumps({"target": s.user.email}),
+        editor_recipients = self._get_editor_recipients()
+        if not editor_recipients:
+            logger.warning(
+                "No active editor to notify about the failure of report schedule %s",
+                self._report_schedule.id,
             )
-            for s in self._report_schedule.editors
-            if s.type == SubjectType.USER and s.user
-        ]
-
         self._send(notification_content, editor_recipients)
 
     def is_in_grace_period(self) -> bool:
@@ -2661,16 +2732,7 @@ class BaseReportState:
         recipients: list[ReportRecipients] = []
 
         if self._report_schedule.retry_notify_owners:
-            recipients.extend(
-                [
-                    ReportRecipients(
-                        type=ReportRecipientType.EMAIL,
-                        recipient_config_json=json.dumps({"target": s.user.email}),
-                    )
-                    for s in self._report_schedule.editors
-                    if s.type == SubjectType.USER and s.user
-                ]
-            )
+            recipients.extend(self._get_editor_recipients())
 
         if self._report_schedule.retry_notify_recipients:
             try:
@@ -2738,6 +2800,8 @@ class BaseReportState:
                 ReportScheduleExecutorAccessDeniedError,
                 ReportScheduleExecutorNotFoundError,
                 ReportScheduleRecipientsNotAllowedError,
+                # A deleted filter will not reappear on a retry.
+                ReportScheduleDashboardReferenceMissingError,
                 ReportScheduleTimeRangeLimitError,
             ),
         ):
@@ -2910,12 +2974,7 @@ class ReportNotTriggeredErrorState(BaseReportState):
             # Always reset on success regardless of feature flag — prevents
             # stale counters from being reused if the flag is later re-enabled.
             self._reset_retry_counter()
-            warning_message = (
-                ";".join(self._execution_warnings) if self._execution_warnings else None
-            )
-            self.update_report_schedule_and_log(
-                ReportState.SUCCESS, error_message=warning_message
-            )
+            self._record_success()
         except SoftTimeLimitExceeded:
             # Persist the terminal state inside the cleanup grace period rather
             # than spending it on an error notification. The task-level handler

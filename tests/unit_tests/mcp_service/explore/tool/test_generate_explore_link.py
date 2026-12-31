@@ -704,7 +704,7 @@ class TestGenerateExploreLink:
                 FilterConfig(column="year", op="=", value="2024"),
                 FilterConfig(column="status", op="!=", value="cancelled"),
             ],
-            sort_by=["revenue", "orders"],
+            sort_by=["Total Revenue"],
         )
         request = GenerateExploreLinkRequest(dataset_id="5", config=config)
 
