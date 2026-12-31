@@ -13509,6 +13509,59 @@ def test_format_select_clause_dialect(apply_dialect: bool, expected: str) -> Non
 
 
 @pytest.mark.parametrize(
+    ("sql", "engine", "expected"),
+    [
+        ("SELECT 1 WHERE a = 1 AND b IN (2, 3)", "postgresql", "a = 1 AND b IN (2, 3)"),
+        (
+            "SELECT 1 WHERE a = (SELECT MAX(a) FROM t)",
+            "postgresql",
+            "a = (SELECT MAX(a) FROM t)",
+        ),
+        # T-SQL reads ``a = <expr>`` as an alias in a select list, not here
+        (
+            "SELECT 1 WHERE a = (SELECT MAX(a) FROM t)",
+            "mssql",
+            "a = (SELECT MAX(a) FROM t)",
+        ),
+        ("SELECT 1 WHERE `a` = 1", "mysql", "`a` = 1"),
+        # a comment ahead of the condition is kept
+        ("SELECT 1 WHERE /* note */ a = 1", "postgresql", "a = /* note */ 1"),
+    ],
+)
+def test_format_where_clause(sql: str, engine: str, expected: str) -> None:
+    """Extract the condition without mutating the parsed statement."""
+    statement = SQLStatement(sql, engine)
+    original = statement.format()
+
+    assert statement.format_where_clause() == expected
+    assert statement.format_where_clause() == expected
+    assert statement.format() == original
+    # the condition reads back as itself
+    assert (
+        SQLStatement(f"SELECT 1 WHERE {expected}", engine).format_where_clause()
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 1 UNION SELECT 2",
+        "SELECT 1",
+        "SELECT 1 FROM t WHERE a = 1",
+        "SELECT 1 WHERE a = 1 GROUP BY a",
+        "SELECT 1 WHERE a = 1 HAVING b = 1",
+        "SELECT 1 WHERE a = 1 ORDER BY a",
+        "SELECT 1 WHERE a = 1 LIMIT 1",
+    ],
+)
+def test_format_where_clause_refuses_other_clauses(sql: str) -> None:
+    """Anything but a lone WHERE is refused instead of being dropped."""
+    with pytest.raises(SupersetParseError):
+        SQLStatement(sql, "postgresql").format_where_clause()
+
+
+@pytest.mark.parametrize(
     ("sql", "orderby"),
     [("DELETE FROM tbl", False), ("SELECT a", True)],
 )
