@@ -563,35 +563,8 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 case-sensitive = false
 combine-as-imports = true
 force-sort-within-sections = false
-known-first-party = [
-    "superset",
-    "apache-superset-core",
-    "apache-superset-extensions-cli"
-]
-known-third-party = [
-  'alembic',          'apispec',            'backoff',
-  'celery',           'click',              'colorama',
-  'cron_descriptor',  'croniter',           'cryptography',
-  'dateutil',         'deprecation',        'flask',
-  'flask_appbuilder', 'flask_babel',        'flask_caching',
-  'flask_compress',   'flask_jwt_extended', 'flask_login',
-  'flask_migrate',    'flask_sqlalchemy',   'flask_talisman',
-  'flask_testing',    'flask_wtf',          'freezegun',
-  'geohash',          'geopy',              'holidays',
-  'humanize',         'isodate',            'jinja2',
-  'jwt',              'markdown',           'markupsafe',
-  'marshmallow',      'marshmallow-union',  'msgpack',
-  'nh3',              'numpy',              'pandas',
-  'parameterized',    'parsedatetime',      'rison',
-  'progress',         'pyarrow',            'sqlalchemy_bigquery',
-  'pyhive',           'pyparsing',          'pytest',
-  'pytest_mock',      'pytz',               'redis',
-  'requests',         'setuptools',         'shillelagh',
-  'simplejson',       'slack',              'sqlalchemy',
-  'sqlalchemy_utils', 'syntaqlite',         'typing_extensions',
-  'urllib3',          'werkzeug',           'wtforms',
-  'wtforms_json',     'yaml'
-]
+known-first-party = []
+known-third-party = []
 lines-after-imports = -1
 order-by-type = false
 section-order = [
