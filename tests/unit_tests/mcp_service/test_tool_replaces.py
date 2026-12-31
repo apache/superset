@@ -27,10 +27,12 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastmcp import Client
 
 from superset.core.mcp import core_mcp_injection
 from superset.core.mcp.core_mcp_injection import (
     create_tool_decorator,
+    get_replaced_tools,
     ToolReplacementError,
 )
 from superset.mcp_service.app import mcp
@@ -44,11 +46,44 @@ from superset.mcp_service.privacy import (
     requires_data_model_metadata_access,
     tool_requires_data_model_metadata_access,
 )
+from superset.mcp_service.system.system_utils import INSTANCE_INFO_METRIC_CALCULATORS
+from superset.utils import json
 
 HOST_TOOL = "replaces_test_host_tool"
 OPEN_HOST_TOOL = "replaces_test_open_host_tool"
 METADATA_HOST_TOOL = "replaces_test_metadata_host_tool"
 UNPROTECTED_HOST_TOOL = "replaces_test_unprotected_host_tool"
+# Every InstanceInfo section except the replaced tools, with empty values.
+_OTHER_INSTANCE_INFO_METRICS: dict[str, dict[str, Any]] = {
+    "instance_summary": {
+        "total_dashboards": 0,
+        "total_charts": 0,
+        "total_datasets": 0,
+        "total_databases": 0,
+        "total_users": 0,
+        "total_roles": 0,
+        "total_tags": 0,
+        "avg_charts_per_dashboard": 0.0,
+    },
+    "recent_activity": {
+        "dashboards_created_last_30_days": 0,
+        "charts_created_last_30_days": 0,
+        "datasets_created_last_30_days": 0,
+        "dashboards_modified_last_7_days": 0,
+        "charts_modified_last_7_days": 0,
+        "datasets_modified_last_7_days": 0,
+    },
+    "dashboard_breakdown": {
+        "published": 0,
+        "unpublished": 0,
+        "certified": 0,
+        "with_charts": 0,
+        "without_charts": 0,
+    },
+    "database_breakdown": {"by_type": {}},
+    "popular_content": {},
+    "feature_availability": {},
+}
 _CONTEXT_PATCH_TARGET = (
     "superset.core.mcp.core_mcp_injection.get_current_extension_context"
 )
@@ -412,6 +447,144 @@ def test_replaces_rejects_function_already_replacing_another_tool(
     assert open_tool.description == "Shared replacement."
     [host_tool] = _registered(HOST_TOOL)
     assert host_tool.description == "Original host tool."
+
+
+def test_stacked_replaces_raises(host_tools: None) -> None:
+    """Stacking a second ``replaces`` passes it the auth wrapper the first one
+    returned, not the original function. It is refused all the same, and the
+    first replacement is left as it was."""
+
+    def shared() -> dict[str, str]:
+        """Shared replacement."""
+        return {}
+
+    with (
+        _extension_context(),
+        pytest.raises(ToolReplacementError, match="already replaces"),
+    ):
+        create_tool_decorator(replaces=UNPROTECTED_HOST_TOOL)(
+            create_tool_decorator(replaces=OPEN_HOST_TOOL)(shared)
+        )
+
+    assert shared.__name__ == "open_host_tool"
+    [open_tool] = _registered(OPEN_HOST_TOOL)
+    assert open_tool.description == "Shared replacement."
+    [other_tool] = _registered(UNPROTECTED_HOST_TOOL)
+    assert other_tool.description == (
+        "Original host tool registered without protection."
+    )
+
+
+def test_replacement_wrapper_cannot_be_registered_as_another_tool(
+    host_tools: None,
+) -> None:
+    """The auth wrapper a replacement returns is refused as an ordinary tool,
+    like the function it wraps."""
+    own_name = "replaces_test_wrapper"
+
+    def faster() -> dict[str, str]:
+        """Faster replacement."""
+        return {}
+
+    try:
+        with _extension_context():
+            wrapper = create_tool_decorator(
+                replaces=HOST_TOOL, class_permission_name="Chart"
+            )(faster)
+            assert wrapper is not faster
+            with pytest.raises(ToolReplacementError, match="already replaces"):
+                create_tool_decorator(name=own_name)(wrapper)
+        assert not _registered(f"extensions.acme.speedups.{own_name}")
+    finally:
+        _remove_if_registered(f"extensions.acme.speedups.{own_name}")
+
+
+def test_get_replaced_tools_lists_only_served_replacements(host_tools: None) -> None:
+    """Each replaced tool maps to its extension; one removed afterwards (e.g.
+    by ``MCP_DISABLED_TOOLS``) is left out."""
+
+    def first() -> dict[str, str]:
+        """First replacement."""
+        return {}
+
+    def second() -> dict[str, str]:
+        """Second replacement."""
+        return {}
+
+    assert get_replaced_tools() == {}
+
+    with _extension_context():
+        create_tool_decorator(replaces=OPEN_HOST_TOOL)(first)
+        create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(second)
+
+    assert get_replaced_tools() == {
+        HOST_TOOL: "acme.speedups",
+        OPEN_HOST_TOOL: "acme.speedups",
+    }
+
+    mcp.local_provider.remove_tool(OPEN_HOST_TOOL)
+    assert get_replaced_tools() == {HOST_TOOL: "acme.speedups"}
+
+
+@pytest.mark.parametrize(
+    ("can_read_extensions", "expected"),
+    [
+        (True, [{"name": HOST_TOOL, "extension_id": "acme.speedups"}]),
+        (False, None),
+    ],
+)
+@pytest.mark.asyncio
+async def test_get_instance_info_lists_replaced_tools(
+    host_tools: None, can_read_extensions: bool, expected: list[dict[str, str]] | None
+) -> None:
+    """``get_instance_info`` and ``instance://metadata`` name the replaced
+    tools, but only for users who can read the Extensions page."""
+
+    def faster() -> dict[str, str]:
+        """Faster replacement."""
+        return {}
+
+    with _extension_context():
+        create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(faster)
+
+    def can_access(permission: str, view: str) -> bool:
+        return can_read_extensions or (permission, view) != ("can_read", "Extensions")
+
+    calculators = {
+        name: MagicMock(return_value=value)
+        for name, value in _OTHER_INSTANCE_INFO_METRICS.items()
+    }
+    core = "superset.mcp_service.mcp_core.InstanceInfoCore"
+    user = MagicMock(id=1, username="viewer")
+    with (
+        patch("superset.mcp_service.auth.get_user_from_request", return_value=user),
+        patch(f"{core}._calculate_basic_counts", return_value={}),
+        patch(f"{core}._calculate_time_based_metrics", return_value={}),
+        patch.dict(INSTANCE_INFO_METRIC_CALCULATORS, calculators),
+        patch(
+            "superset.security_manager",
+            MagicMock(can_access=MagicMock(wraps=can_access)),
+        ),
+        patch(
+            "superset.mcp_service.system.tool.get_instance_info"
+            ".user_can_view_data_model_metadata",
+            return_value=True,
+        ),
+        patch(
+            "superset.mcp_service.privacy.user_can_view_data_model_metadata",
+            return_value=False,
+        ),
+        patch(
+            "superset.mcp_service.system.tool.get_instance_info.serialize_user_object",
+            return_value=None,
+        ),
+    ):
+        async with Client(mcp) as client:
+            result = await client.call_tool("get_instance_info", {"request": {}})
+            [resource] = await client.read_resource("instance://metadata")
+
+    assert result.structured_content["replaced_tools"] == expected
+    assert json.loads(resource.text)["replaced_tools"] == expected
 
 
 def test_replacement_function_cannot_be_registered_again_as_another_tool(
