@@ -1053,7 +1053,7 @@ Whichever filter you use:
 - **Match on `request.path`.** The hook runs before Superset registers most of its views, so `app.view_functions` is still incomplete at that point.
 - **Resolve the client address once.** With `ENABLE_PROXY_FIX = True`, `request.remote_addr` is already the address taken from `X-Forwarded-For`, so the filter shouldn't read that header again. `ProxyFix` accepts the header from any peer, so Superset should only be reachable through your proxy.
 - **Don't scan the bodies of SQL Lab and chart requests.** They contain SQL during normal use, so an SQL injection rule blocks real users.
-- **Leave out the `q` and `form_data` query parameters.** They carry search text, filters and SQL.
+- **Leave out the `q`, `form_data`, `sql` and `native_filters` query parameters.** They carry search text, filters and SQL.
 - **Share counters and bans between workers.** Each worker process has its own memory, so keep them in a shared store such as Redis.
 - **Log before you block.** Run a new filter in log-only mode first and check what it would have rejected.
 
