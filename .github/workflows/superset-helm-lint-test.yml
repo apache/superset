@@ -73,5 +73,9 @@ jobs:
       - name: Set up helm-unittest
         run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.1.1
 
+      # Some suites render templates of the Redis subchart.
+      - name: Build chart dependencies
+        run: helm dependency build helm/superset
+
       - name: Run helm-unittest
         run: helm unittest helm/superset

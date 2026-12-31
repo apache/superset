@@ -14,6 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
+import copy
 import dataclasses
 from typing import Any
 
@@ -31,6 +32,7 @@ from superset.canvas.definition.ops import (
     SETTINGS_ID,
     Touch,
 )
+from superset.canvas.definition.render import render_context
 from superset.canvas.definition.schemas import empty_definition, ROOT_ID
 from superset.canvas.definition.validation import (
     DefinitionValidationError,
@@ -42,6 +44,7 @@ from tests.unit_tests.canvas.fixtures import (
     canvas_widget_types,
     FakeResolver,
     filter_bar,
+    inline,
     node,
     ops,
     sequential_ids,
@@ -668,6 +671,404 @@ def test_a_bar_that_stacks_its_filters_grows_none_on_a_drop_or_a_tidy() -> None:
     assert [tidied[child]["layout"]["rowSpan"] for child in ("g", "f")] == [1, 1]
 
 
+def test_a_touched_widget_under_its_row_minimum_grows_to_it() -> None:
+    # Saved before the minimum, a one-row filter grows to two rows when an
+    # operation touches it without asking for a height, as a tidy grows it,
+    # rather than refusing the operation. What it now overlaps is pushed
+    # straight down; nothing else moves, the gap above "far" included.
+    rules = stacking_widget_types()
+    doc = canvas(
+        {
+            "f": node(
+                "filter-1", layout={"col": 1, "row": 1, "colSpan": 6, "rowSpan": 1}
+            ),
+            "c": node(
+                "chart-1", layout={"col": 1, "row": 2, "colSpan": 12, "rowSpan": 4}
+            ),
+            "side": node(
+                "chart-2", layout={"col": 13, "row": 1, "colSpan": 12, "rowSpan": 2}
+            ),
+            "far": node(
+                "chart-3", layout={"col": 1, "row": 20, "colSpan": 24, "rowSpan": 2}
+            ),
+        }
+    )
+
+    def applied(*raw: dict[str, Any]) -> dict[str, Any]:
+        result, _ = apply_operations(
+            doc, ops(*raw), widget_types=rules, resolver=FakeResolver()
+        )
+        return {node_id: n["layout"] for node_id, n in result["nodes"].items()}
+
+    reordered = applied({"op": "move", "id": "f", "parent": ROOT_ID, "index": 0})
+    moved = applied(
+        {"op": "place", "id": "f", "layout": {"col": 1, "row": 1, "colSpan": 6}}
+    )
+
+    for layouts in (reordered, moved):
+        assert layouts["f"]["rowSpan"] == 2
+        assert (layouts["c"]["col"], layouts["c"]["row"]) == (1, 3)
+        assert layouts["side"] == doc["nodes"]["side"]["layout"]
+        assert layouts["far"] == doc["nodes"]["far"]["layout"]
+    # Asked for by name, a height under the minimum is still refused.
+    one_row = {"col": 1, "row": 1, "colSpan": 6, "rowSpan": 1}
+    for asked in (
+        {"op": "place", "id": "f", "layout": {"rowSpan": 1}},
+        {"op": "move", "id": "f", "parent": ROOT_ID, "layout": one_row},
+        add("filter-2", layout={**one_row, "row": 10}),
+    ):
+        with pytest.raises(
+            DefinitionValidationError, match="rowSpan 1 is below the minimum of 2"
+        ):
+            applied(asked)
+
+
+def test_a_touched_widget_grows_to_its_minimum_before_a_tidy_evens_it_out() -> None:
+    # A tidy leaves a widget with another stacked under it at its own height,
+    # so it grows that one first, pushing the one under it down.
+    rules = stacking_widget_types()
+    doc = canvas(
+        {
+            "f": node(
+                "filter-1", layout={"col": 1, "row": 1, "colSpan": 6, "rowSpan": 1}
+            ),
+            "g": node(
+                "chart-1", layout={"col": 1, "row": 2, "colSpan": 6, "rowSpan": 1}
+            ),
+            "tall": node(
+                "chart-2", layout={"col": 7, "row": 1, "colSpan": 6, "rowSpan": 4}
+            ),
+        }
+    )
+
+    result, _ = apply_operations(
+        doc,
+        ops({"op": "move", "id": "f", "parent": ROOT_ID, "index": 0}, {"op": "tidy"}),
+        widget_types=rules,
+        resolver=FakeResolver(),
+    )
+
+    assert result["nodes"]["f"]["layout"]["rowSpan"] == 2
+    assert result["nodes"]["g"]["layout"]["row"] == 3
+
+
+def test_a_bar_that_stops_stacking_grows_its_filters_to_their_minimum() -> None:
+    # Set horizontal, a converted vertical bar's one-row filters fall under the
+    # canvas's two-row minimum, so they grow to it, each pushing the next down.
+    rules = stacking_widget_types()
+    one_row = {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 1}
+    doc = canvas(
+        {
+            "bar": filter_bar("vertical", ["f", "g"]),
+            "f": node("filter-1", layout=one_row),
+            "g": node("filter-2", layout={**one_row, "row": 2}),
+        },
+        children=["bar"],
+    )
+
+    def layouts(orientation: str) -> list[dict[str, Any]]:
+        result, _ = apply_operations(
+            doc,
+            ops(
+                {"op": "set_props", "id": "bar", "props": {"orientation": orientation}}
+            ),
+            widget_types=rules,
+            resolver=FakeResolver(),
+        )
+        return [result["nodes"][child]["layout"] for child in ("f", "g")]
+
+    assert layouts("horizontal") == [
+        {**one_row, "rowSpan": 2},
+        {**one_row, "row": 3, "rowSpan": 2},
+    ]
+    assert layouts("vertical") == [one_row, {**one_row, "row": 2}]
+
+
+def test_a_bar_that_starts_stacking_gives_its_filters_one_row_each() -> None:
+    # Set back to vertical, a bar holds each filter in one row, as a move into
+    # it does, and closes the gaps the rows they gave up leave. A height the
+    # same batch names is kept, and one already vertical is left as it is.
+    rules = stacking_widget_types()
+    two_rows = {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 2}
+    doc = canvas(
+        {
+            "bar": filter_bar("horizontal", ["f", "g", "auto"]),
+            "f": node("filter-1", layout=two_rows),
+            "g": node("filter-2", layout={**two_rows, "row": 3}),
+            "auto": node("filter-3", layout={"rowSpan": 2}),
+        },
+        children=["bar"],
+    )
+    vertical = {"op": "set_props", "id": "bar", "props": {"orientation": "vertical"}}
+    named = {"op": "place", "id": "f", "layout": {**two_rows, "rowSpan": 3}}
+
+    def applied(before: dict[str, Any], *raw: dict[str, Any]) -> dict[str, Any]:
+        result, _ = apply_operations(
+            before, ops(*raw), widget_types=rules, resolver=FakeResolver()
+        )
+        return result
+
+    def placed(result: dict[str, Any]) -> list[tuple[int, int]]:
+        rects = render_context(result, rules, FakeResolver())["placements"]
+        return [(rects[c]["row"], rects[c]["rowSpan"]) for c in ("f", "g", "auto")]
+
+    stacked = applied(doc, vertical)
+
+    assert placed(stacked) == [(1, 1), (2, 1), (3, 1)]
+    assert placed(applied(doc, named, vertical)) == [(1, 3), (4, 1), (5, 1)]
+    resized = applied(stacked, named)
+    assert placed(applied(resized, vertical)) == placed(resized)
+
+
+def test_a_bar_created_horizontal_stacks_its_filters_at_full_width() -> None:
+    # Filters added to a horizontal bar sit side by side at their default size.
+    # Set vertical, the bar holds them one under another, across its width and
+    # in reading order, whichever order it lists them in. A height the same
+    # batch names is kept.
+    def applied(before: dict[str, Any], *raw: dict[str, Any]) -> dict[str, Any]:
+        result, _ = apply_operations(before, ops(*raw), resolver=FakeResolver())
+        return result
+
+    def placed(result: dict[str, Any]) -> dict[str, tuple[int, int, int, int]]:
+        rects = render_context(result, resolver=FakeResolver())["placements"]
+        return {
+            child: tuple(
+                rects[child][key] for key in ("col", "row", "colSpan", "rowSpan")
+            )
+            for child in ("f", "g", "h")
+        }
+
+    doc = applied(
+        empty_definition(),
+        {"op": "add", "id": "bar", "widgetType": "filter.bar"},
+        add("filter.select-1", id="f", parent="bar"),
+        add("filter.select-2", id="g", parent="bar"),
+        add("filter.select-3", id="h", parent="bar"),
+    )
+    vertical = {"op": "set_props", "id": "bar", "props": {"orientation": "vertical"}}
+    named = {
+        "op": "place",
+        "id": "g",
+        "layout": {"col": 7, "row": 1, "colSpan": 6, "rowSpan": 3},
+    }
+
+    assert placed(doc) == {"f": (1, 1, 6, 2), "g": (7, 1, 6, 2), "h": (13, 1, 6, 2)}
+    assert placed(applied(doc, vertical)) == {
+        "f": (1, 1, 24, 1),
+        "g": (1, 2, 24, 1),
+        "h": (1, 3, 24, 1),
+    }
+    assert placed(applied(doc, named, vertical)) == {
+        "f": (1, 1, 24, 1),
+        "g": (1, 2, 24, 3),
+        "h": (1, 5, 24, 1),
+    }
+
+    listed_backwards = copy.deepcopy(doc)
+    for child, col in (("f", 1), ("g", 7), ("h", 13)):
+        layout = {"col": col, "row": 1, "colSpan": 6, "rowSpan": 2}
+        listed_backwards["nodes"][child]["layout"] = layout
+    listed_backwards["nodes"]["bar"]["children"] = ["h", "g", "f"]
+
+    assert placed(listed_backwards) == placed(doc)
+    assert placed(applied(listed_backwards, vertical)) == placed(applied(doc, vertical))
+
+
+def test_a_bar_with_no_grid_starts_stacking_without_placing_its_filters() -> None:
+    rules = stacking_widget_types()
+    bar = rules["filterbar"]
+    rules["filterbar"] = type(
+        "GridlessBar",
+        (bar,),
+        {"behavior": dataclasses.replace(bar.behavior, grid_columns=None)},
+    )
+    doc = canvas(
+        {"bar": filter_bar("horizontal", ["f"]), "f": node("filter-1", layout={})},
+        children=["bar"],
+    )
+
+    result = apply_with(
+        rules,
+        doc,
+        {"op": "set_props", "id": "bar", "props": {"orientation": "vertical"}},
+    )
+
+    assert result["nodes"]["f"]["layout"] == {}
+
+
+def test_props_need_a_registered_widget_to_check_them() -> None:
+    doc = canvas({"old": inline("retired", {"a": 1})}, children=["old"])
+
+    with pytest.raises(OperationError, match="does not hold a registered widget"):
+        apply(doc, {"op": "set_props", "id": "old", "props": {"a": 2}})
+
+
+def test_a_widget_a_batch_adds_and_removes_is_kept_only_when_asked() -> None:
+    # A draft keeps it, since replaying its history needs it.
+    batch = ops(
+        {"op": "add", "id": "c", "widgetType": "chart", "name": "Sales"},
+        {"op": "remove", "id": "c"},
+    )
+
+    def pending(keep_unplaced: bool) -> list[str]:
+        widgets: dict[str, StoredWidget] = {}
+        apply_operations(
+            empty_definition(),
+            batch,
+            widget_types=canvas_widget_types(),
+            resolver=FakeResolver(),
+            pending=widgets,
+            keep_unplaced=keep_unplaced,
+        )
+        return [widget.name for widget in widgets.values()]
+
+    assert pending(keep_unplaced=True) == ["Sales"]
+    assert pending(keep_unplaced=False) == []
+
+
+def test_a_vertical_filter_bar_is_as_tall_after_a_round_trip_to_horizontal() -> None:
+    # The same, with the registered filter bar and filters: five canvas rows
+    # hold two filters, where two rows each would need seven.
+    one_row = {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 1}
+    doc = canvas(
+        {
+            "bar": inline(
+                "filter.bar",
+                {"orientation": "vertical"},
+                layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 5},
+                children=["f", "g"],
+            ),
+            "f": node("filter.select-1", layout=one_row),
+            "g": node("filter.time_range-1", layout={**one_row, "row": 2}),
+        },
+        children=["bar"],
+    )
+
+    result = doc
+    for orientation in ("horizontal", "vertical"):
+        result, _ = apply_operations(
+            result,
+            ops(
+                {"op": "set_props", "id": "bar", "props": {"orientation": orientation}}
+            ),
+            resolver=FakeResolver(),
+        )
+
+    rects = render_context(result, resolver=FakeResolver())["placements"]
+    assert [(rects[child]["row"], rects[child]["rowSpan"]) for child in ("f", "g")] == [
+        (1, 1),
+        (2, 1),
+    ]
+    assert result["nodes"]["bar"]["layout"]["rowSpan"] == 5
+
+
+def test_a_height_named_as_its_bar_stops_stacking_is_still_refused() -> None:
+    # Growing the filters of a bar set horizontal doesn't cover one the same
+    # batch gives a height by name, whichever operation comes first.
+    one_row = {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 1}
+    doc = canvas(
+        {
+            "bar": filter_bar("vertical", ["f", "g"]),
+            "f": node("filter-1", layout=one_row),
+            "g": node("filter-2", layout={**one_row, "row": 2}),
+        },
+        children=["bar"],
+    )
+    batch = [
+        {"op": "set_props", "id": "bar", "props": {"orientation": "horizontal"}},
+        {"op": "place", "id": "f", "layout": {"rowSpan": 1}},
+    ]
+
+    for raw in (batch, batch[::-1]):
+        with pytest.raises(
+            DefinitionValidationError, match="rowSpan 1 is below the minimum of 2"
+        ) as refused:
+            apply_operations(
+                doc,
+                ops(*raw),
+                widget_types=stacking_widget_types(),
+                resolver=FakeResolver(),
+            )
+        # Only the filter whose height was named: the other one grows.
+        assert [issue.path for issue in refused.value.issues] == ["/nodes/f/layout"]
+
+
+def test_a_widget_grown_beside_one_that_no_longer_fits_is_saved_as_it_renders() -> None:
+    # "wide" overflows the group's 12 columns, so it stays as stored and is
+    # placed anew on every read. Where "f" is saved has to hold with "wide"
+    # placed that way: on row 1, it would render on row 3 and the next edit
+    # would move it there.
+    rules = stacking_widget_types()
+    wide = {"col": 10, "row": 1, "colSpan": 12, "rowSpan": 1}
+    doc = canvas(
+        {
+            "group": inline(
+                "group",
+                layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 6},
+                children=["side", "wide", "f"],
+            ),
+            "side": node(
+                "chart-1", layout={"col": 7, "row": 1, "colSpan": 3, "rowSpan": 1}
+            ),
+            "wide": node("chart-2", layout=wide),
+            "f": node(
+                "filter-1", layout={"col": 1, "row": 1, "colSpan": 6, "rowSpan": 1}
+            ),
+        },
+        children=["group"],
+    )
+
+    def touched(before: dict[str, Any]) -> dict[str, Any]:
+        result, _ = apply_operations(
+            before,
+            ops({"op": "move", "id": "f", "parent": "group", "index": 2}),
+            widget_types=rules,
+            resolver=FakeResolver(),
+        )
+        return result
+
+    first = touched(doc)
+    layouts = {node_id: n["layout"] for node_id, n in first["nodes"].items()}
+    rendered = render_context(first, rules, FakeResolver())["placements"]
+
+    assert layouts["f"]["rowSpan"] == 2
+    assert layouts["wide"] == wide
+    assert {child: layouts[child] for child in ("side", "f")} == {
+        child: rendered[child] for child in ("side", "f")
+    }
+    second = touched(first)
+    assert {node_id: n["layout"] for node_id, n in second["nodes"].items()} == layouts
+
+
+def test_a_converted_vertical_filter_bar_set_horizontal_grows_its_filters() -> None:
+    # The same, with the registered filter bar and filters.
+    one_row = {"col": 1, "row": 1, "colSpan": 24, "rowSpan": 1}
+    doc = canvas(
+        {
+            "bar": inline(
+                "filter.bar",
+                {"orientation": "vertical"},
+                layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 4},
+                children=["f", "g"],
+            ),
+            "f": node("filter.select-1", layout=one_row),
+            "g": node("filter.time_range-1", layout={**one_row, "row": 2}),
+        },
+        children=["bar"],
+    )
+
+    result, _ = apply_operations(
+        doc,
+        ops({"op": "set_props", "id": "bar", "props": {"orientation": "horizontal"}}),
+        resolver=FakeResolver(),
+    )
+
+    assert [result["nodes"][child]["layout"] for child in ("f", "g")] == [
+        {**one_row, "rowSpan": 2},
+        {**one_row, "row": 3, "rowSpan": 2},
+    ]
+
+
 def test_move_puts_a_node_at_the_index_it_was_given_and_leaves_it_there() -> None:
     """
     The half of a drag between grids the client cannot see.
@@ -1049,7 +1450,6 @@ def test_replaying_a_draft_resolves_where_the_draft_resolved() -> None:
     Two cases pull in opposite directions, which is why neither "one resolve
     for the log" nor "one resolve per operation" is right.
     """
-    from superset.canvas.definition.render import render_context
     from superset.commands.canvas.apply_ops import apply_batches
 
     rules, resolver = canvas_widget_types(), FakeResolver()

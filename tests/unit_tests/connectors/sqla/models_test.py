@@ -25,7 +25,7 @@ import pandas as pd
 import pytest
 from flask import Flask
 from freezegun import freeze_time
-from jinja2.exceptions import UndefinedError
+from jinja2.exceptions import TemplateError, UndefinedError
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
 from sqlalchemy.dialects import sqlite
@@ -218,6 +218,88 @@ def test_get_timestamp_expression_parses_postgres_varchar_with_date_format() -> 
         "DATE_TRUNC('month', (TO_TIMESTAMP('+00 ' || (event_date),"
         " 'TZH DD/MM/YYYY') AT TIME ZONE 'UTC'))"
     )
+
+
+@pytest.mark.parametrize("column_type", [None, "SOME_UNKNOWN_TYPE"])
+def test_get_timestamp_expression_year_pdf_unknown_column_type(
+    column_type: str | None,
+) -> None:
+    """
+    A bare-year (``%Y``) column whose native type Superset does not
+    recognize must not be treated as a native timestamp: the unknown-type
+    fallback would otherwise skip the bare-year conversion and hand the raw
+    year to ``DATE_TRUNC``, which Postgres rejects for integer/text years.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    table = SqlaTable(
+        table_name="events",
+        database=Database(
+            id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@host/db"
+        ),
+        columns=[
+            TableColumn(
+                column_name="year",
+                type=column_type,
+                is_dttm=True,
+                python_date_format="%Y",
+            ),
+        ],
+    )
+    year = table.get_column("year")
+    assert year is not None
+
+    rendered = str(
+        year.get_timestamp_expression(time_grain="P1Y").compile(
+            dialect=postgresql.dialect()
+        )
+    )
+
+    assert rendered == (
+        "DATE_TRUNC('year', MAKE_TIMESTAMP("
+        "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0))"
+    )
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_uri,expected",
+    [
+        (
+            "duckdb:///:memory:",
+            "DATE_TRUNC('year', MAKE_TIMESTAMP("
+            "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0))",
+        ),
+        # BigQuery has no bare-year conversion, so an unrecognized type keeps
+        # the historical DateTime fallback: the grain resolves through
+        # DATETIME_TRUNC exactly as it did before the Postgres/DuckDB fix,
+        # rather than leaving the ``{func}`` placeholder unsubstituted.
+        ("bigquery://project/dataset", "DATETIME_TRUNC(year, YEAR)"),
+    ],
+)
+@pytest.mark.parametrize("column_type", [None, "SOME_UNKNOWN_TYPE"])
+def test_get_timestamp_expression_year_pdf_unknown_type_by_engine(
+    sqlalchemy_uri: str,
+    expected: str,
+    column_type: str | None,
+) -> None:
+    table = SqlaTable(
+        table_name="events",
+        database=Database(id=1, database_name="db", sqlalchemy_uri=sqlalchemy_uri),
+        columns=[
+            TableColumn(
+                column_name="year",
+                type=column_type,
+                is_dttm=True,
+                python_date_format="%Y",
+            ),
+        ],
+    )
+    year = table.get_column("year")
+    assert year is not None
+
+    assert str(year.get_timestamp_expression(time_grain="P1Y")) == expected
+    # Without a grain the bare column is passed through untouched.
+    assert str(year.get_timestamp_expression(time_grain=None)) == "year"
 
 
 def _postgres_string_time_column(
@@ -2812,6 +2894,23 @@ def test_get_timestamp_expression_wraps_jinja_template_error(
         )
 
 
+def test_get_timestamp_expression_wraps_raw_jinja_runtime_error(
+    mocker: MockerFixture,
+) -> None:
+    """A plain jinja ``TemplateError`` (e.g. raised while rendering) is wrapped in
+    ``QueryObjectValidationError`` with its own message."""
+    tc = _stored_col("{{ macro() }}", "sqlite", mocker)
+    template_processor = mocker.MagicMock()
+    template_processor.process_template.side_effect = TemplateError("render failed")
+    with pytest.raises(
+        QueryObjectValidationError,
+        match=r"Error in jinja expression in datetime column.*render failed",
+    ):
+        tc.get_timestamp_expression(
+            time_grain=None, template_processor=template_processor
+        )
+
+
 def test_get_timestamp_expression_wraps_superset_template_exception(
     mocker: MockerFixture,
 ) -> None:
@@ -3424,6 +3523,25 @@ def test_get_fetch_values_predicate_wraps_undefined_error(
         sqla_table.get_fetch_values_predicate(template_processor=mock_processor)
 
 
+def test_adhoc_column_to_sqla_reports_a_rejected_subquery(
+    mocker: MockerFixture,
+) -> None:
+    """An adhoc column whose SQL isn't allowed surfaces as a
+    ``QueryObjectValidationError``, not a raw ``SupersetSecurityException``."""
+    mocker.patch("superset.models.helpers.is_feature_enabled", return_value=False)
+    sqla_table = SqlaTable(
+        table_name="my_sqla_table",
+        columns=[],
+        metrics=[],
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+    )
+
+    with pytest.raises(QueryObjectValidationError, match="sub-queries"):
+        sqla_table.adhoc_column_to_sqla(
+            {"label": "my_col", "sqlExpression": "(SELECT 1)"}
+        )
+
+
 def test_adhoc_column_to_sqla_wraps_undefined_error_in_metadata_lookup(
     mocker: MockerFixture,
 ) -> None:
@@ -3737,3 +3855,23 @@ def test_data_for_slices_builds_verbose_map_once(mocker: MockerFixture) -> None:
 
     assert reads.call_count == 1
     assert [metric["metric_name"] for metric in result["metrics"]] == ["cnt", "total"]
+
+
+def test_interval_is_not_the_default_time_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    SqlaTable.metadata.create_all(session.get_bind())
+    table = SqlaTable(
+        table_name="t",
+        database=Database(database_name="db", sqlalchemy_uri="duckdb://"),
+    )
+    mocker.patch.object(
+        table,
+        "external_metadata",
+        return_value=[
+            {"column_name": "duration", "type": "INTERVAL"},
+            {"column_name": "ts", "type": "TIMESTAMP"},
+        ],
+    )
+    table.fetch_metadata()
+    assert table.main_dttm_col == "ts"

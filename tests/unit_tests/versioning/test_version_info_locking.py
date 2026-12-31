@@ -36,7 +36,9 @@ tests/integration_tests/versioning/conditional_token_lock_tests.py.
 from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
+import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy.exc import OperationalError
 
 from superset.versioning.api_helpers import (
     current_entity_version_info,
@@ -106,3 +108,43 @@ def test_version_info_defaults_to_plain_reads(mocker: MockerFixture) -> None:
 
     dao.current_live_transaction_id_locked.assert_not_called()
     assert info.transaction_id == 5
+
+
+def test_version_info_degrades_to_empty_on_db_error(mocker: MockerFixture) -> None:
+    """A transient DB failure resolving version info must not propagate.
+
+    The write/read the caller actually asked for (e.g. ``DashboardRestApi
+    .put``) has already succeeded by the time this best-effort response
+    decoration runs; an unhandled ``OperationalError`` here must not turn
+    that success into a 500 for the client.
+    """
+    dao: MagicMock = MagicMock()
+    dao.current_version_info.side_effect = OperationalError(
+        "SELECT 1", {}, Exception("connection timeout")
+    )
+    mocker.patch("superset.versioning.api_helpers.VersionDAO", new=dao)
+    mocker.patch("superset.versioning.api_helpers._capture_enabled", return_value=True)
+    model_cls: MagicMock = MagicMock(__name__="Dashboard")
+
+    rollback = mocker.patch("superset.versioning.api_helpers.db")
+
+    info: EntityVersionInfo = current_entity_version_info(model_cls, 1, uuid4())
+
+    assert info == EntityVersionInfo()
+    rollback.session.rollback.assert_called_once()
+
+
+def test_version_info_lets_lock_contention_through(mocker: MockerFixture) -> None:
+    """The If-Match path needs the error to answer a retryable 409."""
+    dao: MagicMock = MagicMock()
+    dao.current_version_info.return_value = (3, 5)
+    dao.current_live_transaction_id_locked.side_effect = OperationalError(
+        "SELECT ... FOR UPDATE", {}, Exception("Lock wait timeout exceeded")
+    )
+    mocker.patch("superset.versioning.api_helpers.VersionDAO", new=dao)
+    mocker.patch("superset.versioning.api_helpers._capture_enabled", return_value=True)
+
+    with pytest.raises(OperationalError):
+        current_entity_version_info(
+            MagicMock(__name__="SqlaTable"), 1, uuid4(), lock_for_stale_check=True
+        )
