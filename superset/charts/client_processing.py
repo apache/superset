@@ -254,12 +254,14 @@ def _reduce(
     return method(axis=axis, **kwargs) if axis is not None else method(**kwargs)
 
 
-
 def _rollup_index(
     rollup_levels: dict[frozenset[str], pd.DataFrame],
 ) -> Callable[[list[str]], dict[tuple[str, ...], dict[str, Any]]]:
     """
     Index each rollup level by its grouped dimension values, on first use.
+
+    Only dimension values are replaced with the sentinel. Metric values,
+    including NULLs, retain their original types and dtypes.
     """
     cache: dict[tuple[str, ...], dict[tuple[str, ...], dict[str, Any]]] = {}
 
