@@ -683,8 +683,39 @@ def _rebind_cloned_chart_identity(new_slice: Slice) -> None:
         )
 
 
+def _remap_annotation_container(
+    container: dict[str, Any],
+    old_to_new_slice_ids: dict[int, int],
+    *,
+    is_query_context: bool,
+) -> bool:
+    """Remap annotation source ids in one stored params/query-context dict."""
+    changed = False
+    layer_lists = (
+        get_annotation_layer_lists(None, container)
+        if is_query_context
+        else get_annotation_layer_lists(container, None)
+    )
+    for layers in layer_lists:
+        for layer in layers:
+            if not isinstance(layer, dict):
+                continue
+            source_type = layer.get("sourceType")
+            value = layer.get("value")
+            if (
+                isinstance(source_type, str)
+                and source_type in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
+                and isinstance(value, int)
+                and not isinstance(value, bool)
+                and value in old_to_new_slice_ids
+            ):
+                layer["value"] = old_to_new_slice_ids[value]
+                changed = True
+    return changed
+
+
 def _remap_cloned_annotation_sources(
-    new_slice: Slice, old_to_new_slice_ids: dict[int, int]
+    clones: list[Slice], old_to_new_slice_ids: dict[int, int]
 ) -> None:
     """Point a cloned chart's annotation layers at the cloned sources.
 
@@ -699,42 +730,21 @@ def _remap_cloned_annotation_sources(
     ``_rebind_cloned_chart_identity``.
     """
 
-    def remap(container: dict[str, Any], *, is_query_context: bool) -> bool:
-        changed = False
-        layer_lists = (
-            get_annotation_layer_lists(None, container)
-            if is_query_context
-            else get_annotation_layer_lists(container, None)
-        )
-        for layers in layer_lists:
-            for layer in layers:
-                if not isinstance(layer, dict):
-                    continue
-                source_type = layer.get("sourceType")
-                value = layer.get("value")
-                if (
-                    isinstance(source_type, str)
-                    and source_type in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
-                    and isinstance(value, int)
-                    and not isinstance(value, bool)
-                    and value in old_to_new_slice_ids
-                ):
-                    layer["value"] = old_to_new_slice_ids[value]
-                    changed = True
-        return changed
-
-    for field in ("params", "query_context"):
-        stored = getattr(new_slice, field)
-        if not stored:
-            continue
-        try:
-            parsed = json.loads(stored)
-        except (ValueError, TypeError):
-            continue
-        if isinstance(parsed, dict) and remap(
-            parsed, is_query_context=field == "query_context"
-        ):
-            setattr(new_slice, field, json.dumps(parsed))
+    for new_slice in clones:
+        for field in ("params", "query_context"):
+            stored = getattr(new_slice, field)
+            if not stored:
+                continue
+            try:
+                parsed = json.loads(stored)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(parsed, dict) and _remap_annotation_container(
+                parsed,
+                old_to_new_slice_ids,
+                is_query_context=field == "query_context",
+            ):
+                setattr(new_slice, field, json.dumps(parsed))
 
 
 class DashboardDAO(BaseDAO[Dashboard]):
@@ -1600,8 +1610,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
             # Annotation layers reference other charts by id, and a host
             # chart can be cloned before its annotation source is, so the
             # remap runs only once every clone id is known.
-            for clone in clones:
-                _remap_cloned_annotation_sources(clone, old_to_new_slice_ids)
+            _remap_cloned_annotation_sources(clones, old_to_new_slice_ids)
             # update chartId of layout entities
             slot: str
             value: Any
