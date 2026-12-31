@@ -57,15 +57,16 @@ Converts an object to a JSON string, or any other value to its string representa
 
 #### `formatNumber`
 
-Formats a number using locale-aware formatting.
+Formats a number using locale-aware formatting. Without a locale, the number follows the deployment's `D3_FORMAT` config like in other charts, which is US style (`1,234.5`) when unset.
 
 ```handlebars
-{{formatNumber myNumber 'en-US'}}
+{{formatNumber myNumber}}
+{{formatNumber myNumber 'de-DE'}}
 ```
 
-| Option   | Default | Description           |
-| -------- | ------- | --------------------- |
-| `locale` | `en-US` | A BCP 47 language tag |
+| Option   | Default                | Description           |
+| -------- | ---------------------- | --------------------- |
+| `locale` | The `D3_FORMAT` config | A BCP 47 language tag |
 
 ---
 

@@ -281,6 +281,7 @@ Chart Management:
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
 - get_chart_data: Get underlying chart data in text-friendly format, by chart ID or from the chart state behind an Explore permalink (permalink_key)
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
+- list_chart_types: List the chart types you can create, with the question each answers, the data it needs and when to avoid it (call it before choosing a chart_type)
 - get_chart_type_schema: Get the JSON Schema and examples for a chart_type before calling generate_chart/update_chart
 - duplicate_chart: Copy a saved chart with native settings and optional update-style overrides; preview by default, save_chart=True creates a standalone copy (requires write access)
 - generate_chart: Create a chart preview, optionally saving it permanently with save_chart=True (requires write access)
@@ -351,7 +352,7 @@ Available Prompts:
 
 IMPORTANT - Using Saved Metrics vs Columns:
 When get_dataset_info returns a dataset, it includes both 'columns' and 'metrics'.
-- 'columns' are raw database columns (e.g., order_date, product_name, revenue)
+- 'columns' may include calculated fields. Use those with query_dataset, not as physical SQL columns.
 - 'metrics' are pre-defined saved metrics with SQL expressions
   (e.g., count, total_revenue)
 
@@ -408,6 +409,22 @@ To create a chart:
      "dataset_id": <id>,
      "config": {{...}}, "save_chart": true
    }}) -> save permanently
+
+To filter a chart or query on a text column (==, !=, IN, NOT IN):
+1. Look up the values the column really holds before writing the filter. Do NOT
+   guess casing, spelling, abbreviations or labels from the column name or the
+   user's wording ("enterprise" may be stored as "ENTERPRISE" or "Ent").
+   - query_dataset(request={{"dataset_id": <id>, "columns": ["<column>"], "metrics": ["count"], "row_limit": 50}})
+   - query_dataset groups by the column only with a metric (any saved metric)
+   - query_dataset without a metric returns raw rows, so values repeat
+   - or execute_sql with SELECT DISTINCT <column> FROM ... LIMIT 50 (quote identifiers the way this database requires)
+2. Use the returned value exactly as shown in the filter.
+3. A 50-row sample is not exhaustive. If nothing matches, search for the user's
+   term and narrow the lookup before concluding that a value is absent.
+   - with query_dataset, check truncated; narrow with an ILIKE filter and retry
+   - with execute_sql, add a dialect-appropriate text search predicate and retry
+4. Only after a targeted lookup finds no match, explain the search limits and
+   ask which value to use instead of filtering on a guess.
 
 To find your own charts/dashboards/datasets/databases:
 - list_charts(request={{"created_by_me": true}})      — items you created
@@ -500,6 +517,8 @@ generate_explore_link vs generate_chart:
 - Use generate_chart with save_chart=True only when user wants to save permanently
 
 Chart Types You Can CREATE with generate_chart/generate_explore_link:
+Unless the user names a type, call list_chart_types and match the question and the
+data to a type. Do not default to line, bar, pie and table.
 - chart_type="xy", kind="line": Line chart for time series and trends
 - chart_type="xy", kind="bar": Bar chart for category comparison
 - chart_type="xy", kind="area": Area chart for volume visualization
@@ -520,7 +539,7 @@ Chart Types You Can CREATE with generate_chart/generate_explore_link:
 - chart_type="table": Data table for detailed views
 - chart_type="table", viz_type="ag-grid-table": Interactive AG Grid table
 - chart_type="pie": Pie chart for proportional data (set donut=True for donut)
-- chart_type="gauge": Dial display for a metric (optional grouping creates multiple dials)
+- chart_type="gauge": Dial display for a metric (optional grouping adds pointers to the dial)
 - chart_type="sunburst": Hierarchical part-to-whole chart (hierarchy + metric
   required; optional secondary_metric makes its ratio to the primary drive a
   sequential color scale; omitting it uses categorical colors)
@@ -550,6 +569,21 @@ Chart Types You Can CREATE with generate_chart/generate_explore_link:
    dimension colors the bubbles by group)
 - chart_type="bullet": Bullet Chart for comparing one numeric measure per row
   against qualitative ranges, point markers, and marker lines
+- chart_type="treemap_v2": Treemap of many or nested parts of a total
+  (groupby hierarchy + metric required)
+- chart_type="funnel": Funnel of drop-off through ordered stages
+  (dimension + metric required)
+- chart_type="heatmap_v2": Heatmap of one metric across two dimensions
+  (x_axis + y_axis + metric required)
+- chart_type="radar": Radar profile of a few entities over several same-scale metrics
+  (metrics required; optional groupby)
+- chart_type="sankey_v2": Sankey diagram of flows between nodes
+  (source + target + metric required; no cycles)
+- chart_type="country_map": Region map of one country
+  (country, region_format, entity and metric required)
+- chart_type="world_map": Country map with optional bubbles
+  (country_format, entity and metric required)
+- chart_type="deck_scatter": Points on a map (latitude + longitude required)
 
 Time grain for temporal x-axis (time_grain parameter):
 - PT1H (hourly), P1D (daily), P1W (weekly), P1M (monthly), P1Y (yearly)
@@ -1010,6 +1044,7 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     get_chart_preview,
     get_chart_sql,
     get_chart_type_schema,
+    list_chart_types,
     list_chart_versions,
     list_charts,
     restore_chart,
@@ -1295,7 +1330,8 @@ def init_fastmcp_server(
 
     Args:
         name: Server name (defaults to "{APP_NAME} MCP Server")
-        instructions: Custom instructions (defaults to branded with APP_NAME)
+        instructions: Custom instructions (defaults to MCP_INSTRUCTIONS, then to
+            the built-in text branded with APP_NAME)
         auth, lifespan, tools, include_tags, exclude_tags, config: FastMCP configuration
         middleware: Sequence of middleware to apply to the server
         **kwargs: Additional FastMCP configuration
@@ -1328,6 +1364,8 @@ def init_fastmcp_server(
     disabled_tools = get_disabled_tool_reasons(flask_app)
     _remove_disabled_tools(disabled_tools)
 
+    if instructions is None:
+        instructions = flask_app.config.get("MCP_INSTRUCTIONS")
     if instructions is None:
         instructions = get_default_instructions(branding, set(disabled_tools))
 

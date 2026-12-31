@@ -59,6 +59,7 @@ _QUERY_KEYS: frozenset[str] = frozenset(
         "order_desc",
         "adhoc_filters",
         "order_by_cols",
+        "timeseries_limit_metric",
     }
 )
 _FILTER_KEYS: frozenset[str] = frozenset(
@@ -110,7 +111,6 @@ _INERT_DEFAULTS: dict[str, Any] = {
     "comparison_color_enabled": False,
     "comparison_color_scheme": "Green",
     "comparison_type": "values",
-    "timeseries_limit_metric": None,
     "percent_metric_calculation": "row_limit",
     "totals_aggregate": "ORIGINAL",
     "matrixify_enable": False,
@@ -237,7 +237,7 @@ def _category(key: str) -> str:
     """Name a recovery category without exposing saved values."""
     if key in _FILTER_KEYS:
         return "filters"
-    if key in {"order_by_cols", "order_desc"}:
+    if key in {"order_by_cols", "order_desc", "timeseries_limit_metric"}:
         return "sorting"
     if key in _EMPTY_STRING_KEYS or key in {
         "time_range",
@@ -377,7 +377,10 @@ def prove_table_reselection(
     )
     # Original presence, not equality or post-normalization fields_set, is proof.
     if "sort_by" not in original.model_fields_set or original.sort_by is None:
-        if existing.get("order_by_cols") not in (None, []):
+        if any(
+            existing.get(key) not in (None, [])
+            for key in ("order_by_cols", "timeseries_limit_metric")
+        ):
             return "sorting"
     return _unrequested_control_change(
         original, existing, candidate

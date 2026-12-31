@@ -30,6 +30,7 @@ from sqlalchemy.exc import OperationalError
 from superset.commands.dashboard.exceptions import (
     DashboardForbiddenError,
     DashboardNotFoundError,
+    DashboardSlugConflictError,
     DashboardUpdateFailedError,
 )
 from superset.commands.exceptions import TimeRangeLimitsRestoreError
@@ -91,6 +92,7 @@ def env() -> Iterator[dict[str, Mock]]:
     command.not_found_exc = DashboardNotFoundError
     command.forbidden_exc = DashboardForbiddenError
     command.failed_exc = DashboardUpdateFailedError
+    command.conflict_exc = DashboardSlugConflictError
     command.return_value.run.return_value = RestoreResult(
         entity=_dashboard("Sales overview (Q3)"), skipped_slice_ids=[9]
     )
@@ -290,6 +292,24 @@ async def test_externally_managed_dashboard_is_forbidden(
 
     assert content["error_type"] == "Forbidden"
     assert content["permission_denied"] is True
+
+
+@pytest.mark.asyncio
+async def test_claimed_slug_is_a_restore_conflict(env: dict[str, Mock]) -> None:
+    """The snapshot's slug has been claimed by another dashboard since:
+    the command's conflict error surfaces as RestoreConflict carrying the
+    domain message (which names the slug), and retrying as-is cannot
+    help, so it is not retryable."""
+    env["command"].return_value.run.side_effect = DashboardSlugConflictError(
+        "claimed-slug"
+    )
+
+    content: dict[str, Any] = await _call()
+
+    assert content["success"] is False
+    assert content["error_type"] == "RestoreConflict"
+    assert "claimed-slug" in content["error"]
+    assert content["retryable"] is False
 
 
 @pytest.mark.asyncio

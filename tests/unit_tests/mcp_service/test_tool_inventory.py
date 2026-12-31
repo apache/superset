@@ -75,8 +75,10 @@ TOOL_BUDGETS = {
     "list_canvas_versions": 1_300,
     "list_canvases": 800,
     "list_widget_types": 700,
-    # Same runtime filter shape as get_canvas_data: 1,776 bytes.
-    "preview_widget": 1_900,
+    # Same runtime filter shape as get_canvas_data, plus the include_outline
+    # and include_image layer switches: 1,879 bytes, rounded up plus the
+    # standard 100-byte headroom.
+    "preview_widget": 2_000,
     "restore_canvas_version": 1_300,
     "update_canvas": 900,
     "apply_dashboard_filters": 4_100,
@@ -107,6 +109,7 @@ TOOL_BUDGETS = {
     "get_chart_preview": 3_400,
     "get_chart_sql": 2_100,
     "get_chart_type_schema": 900,
+    "list_chart_types": 900,
     "get_compatible_dimensions": 1_500,
     # Includes dimension_grains: 1,591 bytes, rounded up plus the standard
     # 100-byte headroom.

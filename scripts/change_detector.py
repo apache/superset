@@ -78,6 +78,8 @@ UNIT_TEST_MODULES_SHARED_WITH_APP_SUITES = [
 PATTERNS = {
     "python": [
         r"^\.github/workflows/.*python",
+        # Sourced by the Python test jobs (database setup, test data).
+        r"^\.github/workflows/bashlib\.sh$",
         r"^\.github/workflows/frontend-bundle-size-nightly\.yml$",
         # tests/unit_tests/scripts/change_detector_test.py reads these
         # workflows to pin their gates, so a change to one runs Python-Unit. They
@@ -97,6 +99,19 @@ PATTERNS = {
         # frontend tree; a change to one must run the Python side too.
         r"^superset-frontend/src/features/canvas/gridCases\.json$",
         r"^superset-frontend/src/dashboard/util/tabUrlNamesCases\.json$",
+        # tests/unit_tests/mcp_service/chart/test_chart_guidance.py reads the
+        # frontend's chart keys, so a new chart type must run the Python side.
+        r"^superset-frontend/packages/superset-ui-core/src/chart/types/VizType\.ts$",
+        r"^superset-frontend/plugins/preset-chart-deckgl/src/preset\.ts$",
+        r"^superset-frontend/src/visualizations/presets/",
+        r"^superset-frontend/src/setup/setupPlugins(Extra)?\.ts$",
+        # Python tests read these docs inputs; docs-only edits must run them.
+        r"^docs/admin_docs/configuration/mcp-server\.mdx$",
+        r"^docs/admin_docs/security/security\.mdx$",
+        r"^docs/developer_docs/extensions/mcp\.md$",
+        r"^docs/docs/using-superset/using-ai-with-superset\.mdx$",
+        r"^docs/scripts/generate-database-docs\.mjs$",
+        r"^docs/static/resources/openapi\.json$",
         # See the note in "frontend": setup-backend/change-detector are this
         # group's own setup.
         r"^\.github/actions/",
@@ -165,6 +180,51 @@ PATTERNS = {
         r"^tests/integration_tests/fixtures/",
         r"^tests/integration_tests/databases/api_tests\.py$",
         r"^tests/integration_tests/db_engine_specs/hive_tests\.py$",
+    ],
+    # Scopes the MySQL and SQLite integration legs on pull requests. Postgres
+    # runs the full suite on every "python-app" change; these two run on a pull
+    # request only when it touches code whose behavior depends on the
+    # database backend: dialect-specific SQL, the ORM models and queries,
+    # migrations, the commands, DAOs and security code where MySQL's
+    # case-insensitive collation or SQLite's transaction handling broke
+    # before, and the packages the legs run through `superset init` and
+    # `load-test-users` before pytest (cli, initialization, security).
+    # The integration tests are in the group too: some of them run on one
+    # backend only, so a pull request that edits one has to run it there.
+    # Pushes to master and release branches still run both on any
+    # "python-app" change.
+    # Checked against the MySQL- and SQLite-only failures on pull requests
+    # from September to December 2026: each real one touched a path below.
+    "db-backends": [
+        r"^\.github/workflows/superset-python-integrationtest\.yml$",
+        r"^\.github/workflows/bashlib\.sh$",
+        r"^\.github/actions/",
+        r"^scripts/change_detector\.py$",
+        r"^scripts/python_tests\.sh$",
+        r"^requirements/.+\.txt$",
+        r"^pyproject\.toml$",
+        r"^setup\.py$",
+        r"^superset/config\.py$",
+        r"^superset/db_engine_specs/",
+        r"^superset/models/",
+        r"^superset/migrations/",
+        r"^superset/connectors/",
+        r"^superset/sql/",
+        r"^superset/daos/",
+        r"^superset/key_value/",
+        r"^superset/distributed_lock/",
+        r"^superset/commands/",
+        r"^superset/security/",
+        r"^superset/cli/",
+        r"^superset/tags/",
+        r"^superset/initialization/",
+        r"^superset/versioning/",
+        r"^superset/tasks/utils\.py$",
+        r"^superset/semantic_layers/execution\.py$",
+        r"^superset/integrations/teams/models\.py$",
+        r"^superset/utils/core\.py$",
+        r"^superset/utils/database\.py$",
+        r"^tests/integration_tests/",
     ],
     # The Translations workflow's catalog checks (babel-extract, and the
     # frontend language-pack build, which reads the .po files).

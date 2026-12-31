@@ -26,7 +26,12 @@ def create_role_with_permissions(role_name: str, permissions: list[tuple[str, st
     pvm_list = [
         security_manager.add_permission_view_menu(p[0], p[1]) for p in permissions
     ]
-    return security_manager.add_role(role_name, pvm_list)
+    role = security_manager.add_role(role_name, pvm_list)
+    # add_role() returns an existing role unchanged, so a role left behind by an
+    # earlier fixture would keep that fixture's permissions.
+    role.permissions = pvm_list
+    security_manager.session.commit()
+    return role
 
 
 def create_user_and_group(
