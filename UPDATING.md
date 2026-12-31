@@ -454,6 +454,10 @@ assists people when migrating to a new version.
   support and on engines using the per-level fallback. Druid and engines without
   joins or subqueries (for example Pinot and Elasticsearch) still ignore the row
   limit for these rollups.
+- The `TABLE_V2_TIME_COMPARISON_ENABLED` feature flag is removed. Nothing has read it
+  since [#37072](https://github.com/apache/superset/pull/37072) made time comparison
+  in the AG Grid table (`ag-grid-table`) available without it. Remove it from `FEATURE_FLAGS` in
+  `superset_config.py` if you set it; a leftover entry is ignored.
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
   the same rules as tag deletion for a tag's name and description. Only an
   admin or the user who created a custom tag can change them: anyone else
