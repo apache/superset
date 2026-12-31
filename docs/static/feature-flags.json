@@ -125,12 +125,6 @@
         "docs": "https://superset.apache.org/admin-docs/configuration/cache/#semantic-containment-cache"
       },
       {
-        "name": "TABLE_V2_TIME_COMPARISON_ENABLED",
-        "default": false,
-        "lifecycle": "development",
-        "description": "Enable Table V2 time comparison feature"
-      },
-      {
         "name": "TABLE_V2_TREE_MODE_ENABLED",
         "default": false,
         "lifecycle": "development",

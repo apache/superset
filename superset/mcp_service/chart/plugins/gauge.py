@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_gauge_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin, capped_compile_row_limit
 from superset.mcp_service.chart.schemas import (
     ChartError,
@@ -47,6 +48,34 @@ class GaugeChartPlugin(BaseChartPlugin):
     chart_type = "gauge"
     allows_empty_result = True
     display_name = "Gauge Chart"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=(
+            "target",
+            "single_value",
+        ),
+        question=("Where does one current value sit on a known, bounded scale?"),
+        data=(
+            "One `metric` with natural limits, such as a percentage or a "
+            "utilization rate. Set `min_val`, `max_val` and, if thresholds are "
+            "known, `intervals`. `groupby` adds one pointer per row to the same "
+            "dial, 10 at most, and is hard to read beyond 3."
+        ),
+        method=(
+            "The value is an angle between `min_val` and `max_val`. When `max_val` "
+            "is omitted it defaults to twice the largest value, so the pointer of "
+            "that value sits near the middle whatever it is: always set the "
+            "limits."
+        ),
+        avoid=(
+            "An unbounded metric such as revenue without a target; comparing many "
+            "categories; showing change over time."
+        ),
+        alternatives={
+            "bullet": ("several values are compared with targets"),
+            "big_number": ("the value has no natural limits"),
+            "xy": ("the history of the value matters"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "gauge_chart": "Gauge Chart",
     }
@@ -66,7 +95,7 @@ class GaugeChartPlugin(BaseChartPlugin):
                 message="Gauge chart missing required field: 'metric'",
                 details=(
                     "Gauge charts display one metric on a dial. Add a 'metric'; "
-                    "an optional 'groupby' renders one dial per category."
+                    "an optional 'groupby' adds one pointer per category."
                 ),
                 suggestions=[
                     "Add 'metric' field: {'name': 'progress', 'aggregate': 'AVG'}",

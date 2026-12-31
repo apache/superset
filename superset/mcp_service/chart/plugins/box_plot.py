@@ -26,6 +26,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_box_plot_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import BoxPlotChartConfig, ColumnRef
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
@@ -37,6 +38,38 @@ class BoxPlotChartPlugin(BaseChartPlugin):
 
     chart_type = "box_plot"
     display_name = "Box Plot"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=(
+            "distribution",
+            "comparison",
+        ),
+        question=(
+            "How do the median, spread and outliers of a measure differ between groups?"
+        ),
+        data=(
+            "`metrics` aggregated for each value of `distribute_across`, which are "
+            "the samples (use a column already at that level, such as a date, "
+            "because a timestamp gives one sample per distinct time), and "
+            "`dimensions` with one box per value. Each box needs at least about 10 "
+            "samples."
+        ),
+        method=(
+            "The box runs from the first to the third quartile with a line at the "
+            "median. By default whiskers reach the furthest sample within 1.5 * "
+            "IQR; in normal data about 0.7% of samples fall outside, so an outlier "
+            "is not necessarily an error. Samples are aggregates, for example "
+            "averages per date, whose spread is smaller than that of the rows "
+            "behind them."
+        ),
+        avoid=(
+            "Few samples per box; distributions with two peaks, which a box hides; "
+            "readers who only need an average."
+        ),
+        alternatives={
+            "histogram": ("the shape of one distribution matters"),
+            "xy": ("only one aggregate per group is compared (kind='bar')"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "box_plot": "Box Plot",
     }
