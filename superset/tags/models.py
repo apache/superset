@@ -130,18 +130,37 @@ class TaggedObject(Model, AuditMixinNullable):
         return f"<TaggedObject: {self.object_type}:{self.object_id} TAG:{self.tag_id}>"
 
 
+def get_or_create_tag(
+    name: str,
+    session: orm.Session,  # pylint: disable=disallowed-name
+    type_: TagType,
+) -> tuple[Tag, bool]:
+    """Get or create a tag.
+
+    :returns: The tag, and whether this call inserted it.
+    """
+    tag_name = name.strip()
+    tag = session.query(Tag).filter_by(name=tag_name, type=type_).one_or_none()
+    created = False
+    if tag is None:
+        tag = Tag(name=tag_name, type=type_)
+        session.add(tag)
+        session.commit()
+        created = True
+    return tag, created
+
+
 def get_tag(
     name: str,
     session: orm.Session,  # pylint: disable=disallowed-name
     type_: TagType,
 ) -> Tag:
-    tag_name = name.strip()
-    tag = session.query(Tag).filter_by(name=tag_name, type=type_).one_or_none()
-    if tag is None:
-        tag = Tag(name=tag_name, type=type_)
-        session.add(tag)
-        session.commit()
-    return tag
+    """Get or create a tag.
+
+    Kept for callers that don't need to know whether the tag is new; see
+    ``get_or_create_tag``.
+    """
+    return get_or_create_tag(name, session, type_)[0]
 
 
 def get_object_type(class_name: str) -> ObjectType:

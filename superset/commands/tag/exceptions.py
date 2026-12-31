@@ -17,6 +17,7 @@
 from typing import Optional
 
 from flask_babel import lazy_gettext as _
+from marshmallow import ValidationError
 
 from superset.commands.exceptions import (
     CommandException,
@@ -46,6 +47,15 @@ class TagDeleteFailedError(DeleteFailedError):
 
 class TaggedObjectDeleteFailedError(DeleteFailedError):
     message = _("Tagged Object could not be deleted.")
+
+
+class TagUpdateForbiddenValidationError(ValidationError):
+    """A tag exists but may not be updated: it is a system-generated tag, or
+    the caller is neither an admin nor the tag's creator.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, field_name="tags")
 
 
 class TagNotFoundError(ObjectNotFoundError):
