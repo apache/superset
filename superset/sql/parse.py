@@ -294,6 +294,38 @@ _CTE_ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 # including one defined later, rather than only itself and the earlier ones.
 CTE_FORWARD_REFERENCE_ENGINES = {"postgres", "postgresql"}
 
+# Builtin scalar functions the SQL parser does not model that are common in
+# analytical SQL: date/time, hashing and JSON-path helpers. These stay accepted.
+# Matched on unqualified calls only, so ``my_schema.now()`` is still refused.
+ALLOWED_UNMODELLED_FUNCTIONS = frozenset(
+    {
+        # date and time
+        "AGE",
+        "CURDATE",
+        "CURTIME",
+        "FORMAT_DATETIME",
+        "MAKE_DATE",
+        "MAKE_TIMESTAMP",
+        "NOW",
+        "PARSE_DATETIME",
+        "SYSDATE",
+        "TOSTARTOFDAY",
+        "TOSTARTOFMONTH",
+        "TOSTARTOFQUARTER",
+        "TOSTARTOFWEEK",
+        "TOSTARTOFYEAR",
+        "TOYYYYMM",
+        "TOYYYYMMDD",
+        "UNIX_TIMESTAMP",
+        "UTC_DATE",
+        "UTC_TIMESTAMP",
+        # hashing and JSON paths
+        "HASH",
+        "JSONB_EXTRACT_PATH_TEXT",
+        "JSON_EXTRACT_PATH_TEXT",
+    }
+)
+
 # Reserved words that a dialect evaluates as niladic functions when written
 # without parentheses, but that sqlglot parses as plain column references. Each
 # keyword maps to the names of the functions it is equivalent to, so a
@@ -4729,10 +4761,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         """
         Return the names of function calls SQLGlot does not model.
 
-        Such calls parse into ``exp.Anonymous`` and their behavior is opaque: a
-        user-defined function or a dialect builtin such as ``query_to_xml`` or
-        ``dblink`` can read tables named in string arguments, which ``tables``
-        cannot report.
+        Such calls parse into ``exp.Anonymous``: a user-defined function or a
+        dialect builtin the parser has no model for, whose arguments it does not
+        interpret. Callers that need every function modelled can use this to
+        restrict them.
 
         :return: The function names, as written; a qualified call keeps its
             qualifier (``my_schema.my_function``) so it is never mistaken for a

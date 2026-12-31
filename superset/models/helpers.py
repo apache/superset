@@ -166,6 +166,7 @@ from superset.sql.metric_normalization import normalize_custom_metric
 from superset.sql.parse import (
     is_atomic_expression,
     is_constant_expression,
+    ALLOWED_UNMODELLED_FUNCTIONS,
     sanitize_clause,
     SQLScript,
     SQLStatement,
@@ -893,12 +894,19 @@ def _unwrap_select_clause(sql: str, engine: str, *, orderby: bool = False) -> st
     )
 
 
+# Engines where request-supplied adhoc SQL is restricted to functions the
+# parser models, matching the MCP dashboard-scoped SQL path.
+UNMODELLED_FUNCTION_ENGINES = frozenset({"postgres", "postgresql"})
+
+
 def validate_adhoc_subquery(
     sql: str,
     database: Database,
     catalog: str | None,
     default_schema: str,
     engine: str,
+    *,
+    allow_unmodelled_functions: bool = True,
 ) -> str:
     """
     Check if adhoc SQL contains sub-queries or nested sub-queries with table.
@@ -907,10 +915,37 @@ def validate_adhoc_subquery(
     predicates to it.
 
     :param sql: adhoc sql expression
+    :param allow_unmodelled_functions: when False and the engine is in
+        ``UNMODELLED_FUNCTION_ENGINES``, refuse calls to functions the SQL parser
+        does not model, other than ``ALLOWED_UNMODELLED_FUNCTIONS``, so adhoc SQL
+        is limited to recognized functions. Request-supplied expressions pass
+        False; stored dataset expressions keep the default
     :raise SupersetSecurityException if sql contains sub-queries or
     nested sub-queries with table
     """
     parsed_statement = SQLStatement(sql, engine)
+    if (
+        not allow_unmodelled_functions
+        and engine in UNMODELLED_FUNCTION_ENGINES
+        and (
+            unmodelled := {
+                name
+                for name in parsed_statement.get_unmodelled_functions()
+                if name.upper() not in ALLOWED_UNMODELLED_FUNCTIONS
+            }
+        )
+    ):
+        raise SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.ADHOC_SUBQUERY_NOT_ALLOWED_ERROR,
+                message=_(
+                    "Custom SQL fields cannot call functions the SQL parser does "
+                    "not recognize: %(functions)s.",
+                    functions=", ".join(sorted(unmodelled)),
+                ),
+                level=ErrorLevel.ERROR,
+            )
+        )
     rls_applied = False
     wrapped = False
     if parsed_statement.has_subquery():
@@ -2651,6 +2686,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             self.catalog,
             context.schema,
             context.engine,
+            allow_unmodelled_functions=False,
         )
         normalized_metric = normalize_custom_metric(
             expression,
@@ -2686,6 +2722,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     self.catalog,
                     context.schema,
                     context.engine,
+                    allow_unmodelled_functions=False,
                 )
             source_expression = expression
             try:
