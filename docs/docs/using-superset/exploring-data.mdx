@@ -360,6 +360,10 @@ Once you’re done, publish the chart in your Tutorial Dashboard.
 Graph charts display SQL `NULL` categories as `<NULL>` and the literal string `<NULL>` as
 `"<NULL>"`, with independently selectable legend entries.
 
+Chord diagrams display SQL `NULL` as `<NULL>` in node labels and tooltips. The
+literal string `<NULL>` appears in quotes. If the value already contains quotes
+around `<NULL>`, the chart escapes those quotes to keep the labels distinct.
+
 Treemap tooltips display SQL `NULL` dimensions as `<NULL>`, including in nested
 hierarchies. Dimension names containing angle brackets or ampersands are shown
 as literal text in the tooltip title.
@@ -561,6 +565,16 @@ still waiting inside `execute()`. A Stop requested before Trino assigns its
 query ID is checked when the ID becomes available. This support does not extend
 to `trino+pyhive://` connections or add async task cancellation.
 
+For Amazon Athena connections through PyAthena (`awsathena+rest://` and the
+other PyAthena drivers, version 4.2.1 or later), **Stop** calls Athena's
+`StopQueryExecution` for the running query, so the role Superset connects with
+needs the `athena:StopQueryExecution` permission. PyAthena reports the query
+execution ID as soon as Athena accepts the statement, so Stop can interrupt the
+query while the original request is still waiting inside `execute()`, and a
+Stop requested before Athena assigns the ID is carried out once it does. This
+does not extend to `awsathena+jdbc://` connections or to PyAthena's
+asynchronous cursor classes, and it does not add async task cancellation.
+
 When Stop is observed at the post-execute checkpoint, Superset attempts native
 `cursor.cancel()` cleanup instead of fetching the results, including when
 the administrative kill failed or permission was denied. This cleanup uses
@@ -707,8 +721,10 @@ supported datetime range) return a query validation error.
 
 For a time-series Bar, Line, or Area chart without Dimensions, clicking a category
 cross-filters on the underlying x-axis column, even when that column has a display
-label. Drill by and Drill to detail also retain the column identity. Display labels
-in axes and tooltips stay unchanged. This applies to both SQL datasets and semantic
+label. Mixed charts do the same for each query without Dimensions, and a click on a
+temporal x-axis filters by the clicked time bucket when a time grain is set. Drill by
+and Drill to detail also retain the column identity. Display labels in axes and
+tooltips stay unchanged. This applies to both SQL datasets and semantic
 views; Mixed Time-series retains the column identity in Drill to detail as well.
 
 To put categories in a custom order on an ECharts bar chart, choose a numeric sort metric such as `MAX(day_number)` under **Query → Sort query by**. Select that metric in **X-Axis Sort By** and enable **X-Axis Sort Ascending**. The sort metric can order weekdays without adding another plotted series. Metrics already plotted are also available there, including when a dimension splits the series.

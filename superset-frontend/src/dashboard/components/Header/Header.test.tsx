@@ -886,7 +886,7 @@ test('shows Excel export progress after the header menu closes', async () => {
   await waitFor(() => {
     expect(addInfoToast).toHaveBeenCalledWith(
       'Preparing dashboard Excel export…',
-      { duration: -1 },
+      { duration: -1, loading: true },
     );
   });
   expect(screen.getByTestId('header-actions-menu')).not.toBeVisible();
