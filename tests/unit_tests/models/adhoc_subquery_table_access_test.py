@@ -498,6 +498,10 @@ def test_saved_subquery_cache_key_shared_with_same_rls(
             id="adhoc-column",
         ),
         pytest.param(
+            _query(groupby=["(SELECT MAX(amount) FROM table_b)"]),
+            id="groupby-string",
+        ),
+        pytest.param(
             _query(extras={"where": "(SELECT MAX(amount) FROM table_b) > 0"}),
             id="where",
         ),
