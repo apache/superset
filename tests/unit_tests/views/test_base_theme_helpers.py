@@ -833,6 +833,8 @@ class TestBrandAppNameFallback:
 
         # Should handle gracefully and use default title
         assert result["default_title"] == "Superset"
+
+
 class TestBrandSpinnerUrlPrefix:
     """Test brandSpinnerUrl static asset prefix handling."""
 
@@ -962,5 +964,3 @@ class TestBrandSpinnerUrlPrefix:
             result["theme_tokens"]["brandSpinnerUrl"]
             == "/analytics/static/assets/spinner.gif"
         )
-
-
