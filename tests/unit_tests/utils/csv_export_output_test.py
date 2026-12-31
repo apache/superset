@@ -24,7 +24,6 @@ A difference recorded here describes the output; it is not a requirement.
 """
 
 import sqlite3
-from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -65,8 +64,6 @@ CHART_QUERY: dict[str, Any] = {
     "orderby": [("quantity", True)],
     "is_timeseries": False,
 }
-
-Export = Callable[..., bytes]
 
 
 @pytest.fixture
@@ -201,8 +198,8 @@ def test_csv_output_with_the_default_config(
     """
     All paths quote, escape formulas and write the byte order mark alike.
 
-    They differ in the line endings, in the labels of a chart's columns and in
-    how a chart writes an integer column that holds a null.
+    They differ in the line endings, and only the buffered chart export applies
+    column labels and writes an integer column that holds a null as a float.
     """
     assert current_app.config["CSV_EXPORT"] == {"encoding": "utf-8-sig"}
 
@@ -252,20 +249,17 @@ def test_only_buffered_paths_apply_the_other_csv_export_options(
     mocker: MockerFixture, datasource: Any
 ) -> None:
     """The streamed exports ignore options that belong to ``DataFrame.to_csv``."""
-    _set_csv_export(
-        mocker, {"na_rep": "N/A", "quotechar": "'", "lineterminator": "\r\n"}
-    )
+    # Neither writer ends a line with a bare "\r" unless it is told to.
+    _set_csv_export(mocker, {"na_rep": "N/A", "quotechar": "'", "lineterminator": "\r"})
 
     files = _export_all(mocker, datasource)
 
-    assert files["chart buffered"].decode().split("\r\n")[2:4] == [
-        "'comma, \"quote\"','two\nlines',2,N/A,2.0",
-        "'''=1+1',N/A,3,7.0,N/A",
-    ]
-    assert files["lab buffered"].decode().split("\r\n")[2:4] == [
-        "'comma, \"quote\"','two\nlines',2,N/A,2.0",
-        "'''=1+1',N/A,3,7,N/A",
-    ]
+    # Whether the row with a line break in it is quoted here depends on the Python
+    # patch release, so compare the row after it.
+    chart = files["chart buffered"].decode().split("\r")
+    assert chart[3] == "'''=1+1',N/A,3,7.0,N/A"
+    lab = files["lab buffered"].decode().split("\r")
+    assert lab[3] == "'''=1+1',N/A,3,7,N/A"
     for path in ("chart streamed", "lab streamed"):
         assert files[path].decode().split("\r\n")[2:4] == [
             '"comma, ""quote""","two\nlines",2,,2.0',
@@ -303,7 +297,6 @@ def test_sql_lab_booleans_and_timestamps(
 ) -> None:
     """Values that SQLite has no type for, as other drivers return them."""
     _set_csv_export(mocker, {})
-    mocker.patch("superset.commands.streaming_export.base.db")
     rows = [
         (True, datetime(2024, 1, 2), datetime(2024, 1, 2)),
         (False, datetime(2024, 2, 3), datetime(2024, 2, 3, 4, 5, 6, 7000)),
