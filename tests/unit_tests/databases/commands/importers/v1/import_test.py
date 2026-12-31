@@ -1017,6 +1017,59 @@ def test_import_databases_command_round_trip_keeps_password_with_engine_params(
     assert json.loads(database.extra) == json.loads(stored_extra)
 
 
+def test_parse_database_export_extra_normalizes_csv_schema_list() -> None:
+    from superset.commands.database.export import parse_extra
+
+    assert parse_extra(
+        '{"schemas_allowed_for_csv_upload": "[\\"public\\", \\"analytics\\"]"}'
+    ) == {"schemas_allowed_for_csv_upload": ["public", "analytics"]}
+
+
+def test_parse_database_export_extra_omits_malformed_csv_schema_list(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from superset.commands.database.export import parse_extra
+
+    caplog.set_level("INFO")
+    assert parse_extra(
+        '{"engine_params": {}, "schemas_allowed_for_csv_upload": "[not-valid-json"}'
+    ) == {"engine_params": {}}
+    assert "[not-valid-json" in caplog.text
+
+
+def test_parse_database_export_extra_omits_malformed_file_schema_list(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from superset.commands.database.export import parse_extra
+
+    caplog.set_level("INFO")
+    assert parse_extra(
+        '{"engine_params": {}, "schemas_allowed_for_file_upload": "[not-valid-json"}'
+    ) == {"engine_params": {}}
+    assert "[not-valid-json" in caplog.text
+
+
+def test_parse_database_export_extra_returns_empty_dict_for_malformed_outer_json(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from superset.commands.database.export import parse_extra
+
+    caplog.set_level("INFO")
+    assert parse_extra("{not-valid-json") == {}
+    assert "Unable to decode `extra` field" in caplog.text
+
+
+def test_parse_database_export_extra_returns_empty_dict_for_non_object_json(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from superset.commands.database.export import parse_extra
+
+    caplog.set_level("INFO")
+    for payload in ("[]", '"public"', "null"):
+        assert parse_extra(payload) == {}
+    assert caplog.text.count("Unable to decode `extra` field") == 3
+
+
 def test_import_database_unparseable_uri_treated_as_change(
     mocker: MockerFixture, session: Session
 ) -> None:
