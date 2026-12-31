@@ -40,7 +40,6 @@ logger = logging.getLogger(__name__)
 # request's endpoint for context; the client only ever gets this fixed message,
 # so raw driver/DB exception text never reaches the browser.
 UNEXPECTED_ERROR_MESSAGE = "An error occurred while processing the request."
-SAVED_QUERY_NOT_FOUND_MESSAGE = "The saved query for this tab no longer exists."
 
 
 class SavedQueryView(BaseSupersetView):
@@ -51,6 +50,27 @@ class SavedQueryView(BaseSupersetView):
     @has_access
     def list(self) -> FlaskResponse:
         return super().render_app_template()
+
+
+def _resolve_saved_query_id(remote_id: object) -> int | None:
+    """
+    Return ``remote_id`` if it is the id of an existing saved query, else None.
+
+    The id comes from the client's editor state and may refer to a saved query
+    deleted from another tab or session. Such a stale link is dropped (with a
+    warning) so the tab can still be persisted. Values that are not plain
+    integers are treated as no link, without querying the database.
+    """
+    if not isinstance(remote_id, int) or isinstance(remote_id, bool):
+        return None
+    if db.session.query(SavedQuery.id).filter_by(id=remote_id).first() is None:
+        logger.warning(
+            "Saved query %d referenced by a new tab state no longer exists; "
+            "creating the tab without a saved query link",
+            remote_id,
+        )
+        return None
+    return remote_id
 
 
 def _get_tab_user_id(tab_state_id: int) -> int | None:
@@ -86,20 +106,7 @@ class TabStateView(BaseSupersetView):
     def post(self) -> FlaskResponse:
         try:
             query_editor = json.loads(request.form["queryEditor"])
-            saved_query_id = query_editor.get("remoteId")
-            # The saved query may have been deleted from another tab or
-            # session while this editor still references it. That is an
-            # expected client condition, not a server error.
-            if (
-                saved_query_id is not None
-                and db.session.query(SavedQuery.id).filter_by(id=saved_query_id).first()
-                is None
-            ):
-                logger.warning(
-                    "Saved query %s referenced by a new tab state no longer exists",
-                    saved_query_id,
-                )
-                return json_error_response(SAVED_QUERY_NOT_FOUND_MESSAGE, 404)
+            saved_query_id = _resolve_saved_query_id(query_editor.get("remoteId"))
             tab_state = TabState(
                 user_id=get_user_id(),
                 # This is for backward compatibility
