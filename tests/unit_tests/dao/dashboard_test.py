@@ -2004,13 +2004,22 @@ def test_copy_dashboard_duplicate_slices_remaps_annotation_sources(
         {"name": "string", "sourceType": "table", "value": str(chart2.id)},
     ]
     chart1.params = json.dumps(
-        {"slice_id": chart1.id, "annotation_layers": chart1_layers}
+        {
+            "slice_id": chart1.id,
+            "annotation_layers": chart1_layers,
+            "annotation_layers_b": [
+                {"name": "mixed", "sourceType": "table", "value": chart2.id}
+            ],
+        }
     )
     chart1.query_context = json.dumps(
         {
             "form_data": {
                 "slice_id": chart1.id,
                 "annotation_layers": chart1_layers,
+                "annotation_layers_b": [
+                    {"name": "mixed", "sourceType": "line", "value": chart2.id}
+                ],
             },
             "queries": [{"annotation_layers": chart1_layers}],
         }
@@ -2019,7 +2028,9 @@ def test_copy_dashboard_duplicate_slices_remaps_annotation_sources(
         {
             "slice_id": chart2.id,
             "annotation_layers": [
-                {"name": "back", "sourceType": "line", "value": chart1.id}
+                {"name": "back", "sourceType": "line", "value": chart1.id},
+                {"name": "malformed", "sourceType": {}, "value": chart1.id},
+                {"name": "malformed-list", "sourceType": [], "value": chart1.id},
             ],
         }
     )
@@ -2062,6 +2073,13 @@ def test_copy_dashboard_duplicate_slices_remaps_annotation_sources(
     # The second chart's layer points back at the first chart's clone.
     clone2_layers = json.loads(clone2.params)["annotation_layers"]
     assert clone2_layers[0]["value"] == clone1.id
+    # Malformed sourceType values are left alone instead of failing the copy.
+    assert [layer["value"] for layer in clone2_layers[1:]] == [chart1.id, chart1.id]
+    # Mixed charts keep their second query's layers under annotation_layers_b.
+    params_b = json.loads(clone1.params)["annotation_layers_b"]
+    assert params_b[0]["value"] == clone2.id
+    form_b = context["form_data"]["annotation_layers_b"]
+    assert form_b[0]["value"] == clone2.id
     # The source charts are untouched.
     source_layers = json.loads(chart1.params)["annotation_layers"]
     assert [layer["value"] for layer in source_layers] == [

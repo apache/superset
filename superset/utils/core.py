@@ -247,7 +247,8 @@ def get_annotation_layer_lists(
     params: Any, query_context: Any
 ) -> list[list[dict[str, Any]]]:
     """
-    Return every ``annotation_layers`` list of a chart: the one in ``params``
+    Return every annotation layer list of a chart: ``annotation_layers``
+    and the Mixed chart second-query ``annotation_layers_b`` in ``params``
     plus those in ``query_context["queries"]`` and ``query_context["form_data"]``.
 
     The lists are returned by reference so callers can rewrite them in place.
@@ -260,10 +261,11 @@ def get_annotation_layer_lists(
             containers.extend(queries)
         containers.append(query_context.get("form_data"))
     return [
-        container["annotation_layers"]
+        container[key]
         for container in containers
         if isinstance(container, dict)
-        and isinstance(container.get("annotation_layers"), list)
+        for key in ("annotation_layers", "annotation_layers_b")
+        if isinstance(container.get(key), list)
     ]
 
 

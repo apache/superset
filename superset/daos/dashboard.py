@@ -710,10 +710,11 @@ def _remap_cloned_annotation_sources(
             for layer in layers:
                 if not isinstance(layer, dict):
                     continue
+                source_type = layer.get("sourceType")
                 value = layer.get("value")
                 if (
-                    layer.get("sourceType")
-                    in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
+                    isinstance(source_type, str)
+                    and source_type in ANNOTATION_SOURCE_TYPES_WITH_CHART_REFERENCE
                     and isinstance(value, int)
                     and not isinstance(value, bool)
                     and value in old_to_new_slice_ids
