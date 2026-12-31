@@ -158,13 +158,13 @@ class TestTableChartConfig:
                 ColumnRef(name="sales", aggregate="SUM", label="Total Sales"),
             ],
             filters=[FilterConfig(column="status", op="=", value="active")],
-            sort_by=["product_line"],
+            sort_by=["Total Sales"],
         )
         assert config.viz_type == "ag-grid-table"
         assert len(config.columns) == 3
         assert config.filters is not None
         assert len(config.filters) == 1
-        assert config.sort_by == ["product_line"]
+        assert config.sort_by == ["Total Sales"]
 
     def test_invalid_viz_type_rejected(self) -> None:
         """Test that invalid viz_type values are rejected."""

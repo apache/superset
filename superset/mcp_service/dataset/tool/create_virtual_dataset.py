@@ -15,22 +15,29 @@
 # specific language governing permissions and limitations
 # under the License.
 
-import logging
+from contextlib import ExitStack
+from functools import partial
 from typing import Annotated, Any
 
 from fastmcp import Context
+from flask_appbuilder.models.sqla import Model
 from pydantic import Field
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+from superset.commands.dataset.exceptions import (
+    DatasetCreateFailedError,
+    DatasetInvalidError,
+    DatasetSoftDeletedTwinExistsError,
+    DatasetUpdateFailedError,
+)
 from superset.exceptions import SupersetGenericDBErrorException
-from superset.extensions import event_logger
+from superset.extensions import db, event_logger
 from superset.mcp_service.dataset.schemas import (
     CreateVirtualDatasetRequest,
     CreateVirtualDatasetResponse,
 )
 from superset.mcp_service.utils.tool_errors import report_tool_error, safe_error
-
-logger = logging.getLogger(__name__)
+from superset.utils.decorators import on_error, transaction
 
 
 def _build_update_props(
@@ -56,33 +63,33 @@ def _build_update_props(
     return update_props
 
 
-def _cleanup_failed_dataset(dataset_id: int) -> None:
-    from superset.commands.dataset.delete import DeleteDatasetCommand
-
-    try:
-        DeleteDatasetCommand([dataset_id]).run()
-    except Exception as cleanup_exc:
-        logger.error(
-            "Failed to clean up dataset %s after update error: %s",
-            dataset_id,
-            cleanup_exc,
-        )
-
-
-def _update_virtual_dataset(dataset_id: int, update_props: dict[str, Any]) -> Any:
-    from superset.commands.dataset.exceptions import (
-        DatasetInvalidError,
-        DatasetUpdateFailedError,
-    )
+@transaction(on_error=partial(on_error, reraise=DatasetCreateFailedError))
+def _create_dataset(
+    properties: dict[str, Any], request: CreateVirtualDatasetRequest, events: ExitStack
+) -> Model:
+    from superset.commands.dataset.create import CreateDatasetCommand
     from superset.commands.dataset.update import UpdateDatasetCommand
 
+    dataset = CreateDatasetCommand(properties).run()
+    if not (request.metrics or request.calculated_columns):
+        return dataset
+
+    # The update needs dataset and child IDs. A commit followed by a soft
+    # delete on validation failure would leave the dataset name reserved.
+    db.session.flush()
+    update_props = _build_update_props(request, dataset)
+    # DBEventLogger can commit the session when the log context exits.
+    events.enter_context(
+        event_logger.log_context(action="mcp.create_virtual_dataset.update")
+    )
     try:
-        return UpdateDatasetCommand(dataset_id, update_props).run()
-    except Exception as exc:
-        _cleanup_failed_dataset(dataset_id)
-        if not isinstance(exc, (DatasetInvalidError, DatasetUpdateFailedError)):
-            raise DatasetUpdateFailedError() from exc
+        updated = UpdateDatasetCommand(dataset.id, update_props).run()
+        db.session.flush()
+        return updated
+    except (DatasetInvalidError, DatasetUpdateFailedError):
         raise
+    except Exception as exc:
+        raise DatasetUpdateFailedError() from exc
 
 
 async def _set_currency_column(
@@ -163,13 +170,6 @@ async def create_virtual_dataset(  # noqa: C901
     )
 
     try:
-        from superset.commands.dataset.create import CreateDatasetCommand
-        from superset.commands.dataset.exceptions import (
-            DatasetCreateFailedError,
-            DatasetInvalidError,
-            DatasetSoftDeletedTwinExistsError,
-            DatasetUpdateFailedError,
-        )
         from superset.mcp_service.utils.url_utils import get_superset_base_url
 
         # Create the virtual dataset — CreateDatasetCommand enforces access control
@@ -187,14 +187,8 @@ async def create_virtual_dataset(  # noqa: C901
             if request.description is not None:
                 properties["description"] = request.description
 
-            dataset = CreateDatasetCommand(properties).run()
-
-            update_props = _build_update_props(request, dataset)
-            if update_props:
-                with event_logger.log_context(
-                    action="mcp.create_virtual_dataset.update"
-                ):
-                    dataset = _update_virtual_dataset(dataset.id, update_props)
+            with ExitStack() as events:
+                dataset = _create_dataset(properties, request, events)
 
             warnings: list[str] = []
             if (currency_column := request.currency_code_column) is not None:

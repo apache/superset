@@ -2069,11 +2069,11 @@ class BaseReportState:
         notification = create_notification(recipient, notification_content)
         if app.config["ALERT_REPORTS_NOTIFICATION_DRY_RUN"]:
             logger.info(
-                "Would send notification for alert %s, to %s. "
+                "Would send %s notification for alert %s. "
                 "ALERT_REPORTS_NOTIFICATION_DRY_RUN is enabled, "
                 "set it to False to send notifications.",
+                recipient.type,
                 self._report_schedule.name,
-                recipient.recipient_config_json,
             )
             return
 
@@ -2186,7 +2186,7 @@ class BaseReportState:
                 # collect errors but keep processing them
                 notification_errors.append(
                     SupersetError(
-                        message=ex.message,
+                        message=str(ex.message) or type(ex).__name__,
                         error_type=SupersetErrorType.REPORT_NOTIFICATION_ERROR,
                         level=(
                             ErrorLevel.ERROR if ex.status >= 500 else ErrorLevel.WARNING
