@@ -38,7 +38,7 @@ assists people when migrating to a new version.
     Spark `LATERAL VIEW EXPLODE` are still allowed;
   - a table the query names where it cannot be matched to a dataset: one whose
     alias another source of the same query reuses; one read by a sub-query
-    passed directly to some functions, such as `UNNEST((SELECT ...))`; and, on
+    argument for which the SQL parser builds no scope; and, on
     ClickHouse, a table named without a `FROM` (see the next entry; write
     `x IN (SELECT ... FROM table)`);
   - a table whose name is computed when the query runs, such as `IDENTIFIER()`
