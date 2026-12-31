@@ -29,6 +29,8 @@ from sqlalchemy.exc import OperationalError
 
 from superset.commands.dashboard.exceptions import (
     DashboardForbiddenError,
+    DashboardInvalidError,
+    DashboardLayoutInvalidError,
     DashboardNotFoundError,
     DashboardSlugConflictError,
     DashboardUpdateFailedError,
@@ -93,6 +95,7 @@ def env() -> Iterator[dict[str, Mock]]:
     command.forbidden_exc = DashboardForbiddenError
     command.failed_exc = DashboardUpdateFailedError
     command.conflict_exc = DashboardSlugConflictError
+    command.invalid_exc = DashboardInvalidError
     command.return_value.run.return_value = RestoreResult(
         entity=_dashboard("Sales overview (Q3)"), skipped_slice_ids=[9]
     )
@@ -309,6 +312,32 @@ async def test_claimed_slug_is_a_restore_conflict(env: dict[str, Mock]) -> None:
     assert content["success"] is False
     assert content["error_type"] == "RestoreConflict"
     assert "claimed-slug" in content["error"]
+    assert content["retryable"] is False
+
+
+@pytest.mark.asyncio
+async def test_version_failing_update_validation_is_refused(
+    env: dict[str, Mock],
+) -> None:
+    """A version that fails a check the dashboard update also runs surfaces as
+    RestoreRefused with the field-keyed message, not as an internal error."""
+    env["command"].return_value.run.side_effect = DashboardLayoutInvalidError(
+        exceptions=[
+            ValidationError(
+                "The native filters reference datasets that are not available: 7",
+                field_name="native_filter_configuration",
+            )
+        ]
+    )
+
+    content: dict[str, Any] = await _call()
+
+    assert content["success"] is False
+    assert content["error_type"] == "RestoreRefused"
+    assert content["error"] == (
+        "native_filter_configuration: The native filters reference datasets "
+        "that are not available: 7"
+    )
     assert content["retryable"] is False
 
 
