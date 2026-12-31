@@ -14,12 +14,13 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Dashboard version restore re-runs native filter target validation like update,
-and both read the live dashboard's metadata the same way."""
+"""Dashboard version restore re-runs native filter target validation like update.
+Restore reads unmergeable live metadata as holding no previous targets; update
+refuses to merge into it before any side effect."""
 
 from collections.abc import Iterator
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 import pytest
@@ -30,13 +31,17 @@ from sqlalchemy_continuum import version_class
 
 from superset import security_manager
 from superset.app import SupersetApp
-from superset.commands.dashboard.exceptions import DashboardLayoutInvalidError
+from superset.commands.dashboard.exceptions import (
+    DashboardInvalidError,
+    DashboardLayoutInvalidError,
+)
 from superset.commands.dashboard.restore_version import RestoreDashboardVersionCommand
 from superset.commands.dashboard.update import UpdateDashboardCommand
 from superset.connectors.sqla.models import SqlaTable
 from superset.extensions import db
 from superset.models.core import Database
 from superset.models.dashboard import Dashboard
+from superset.reports.models import ReportSchedule, ReportScheduleType
 from superset.utils import json
 from superset.versioning.queries import derive_version_uuid
 
@@ -258,36 +263,163 @@ def test_restore_over_unreadable_live_metadata_passes_validation(
     assert dashboard.json_metadata == earlier_metadata
 
 
-@pytest.mark.parametrize("live", UNREADABLE_LIVE_METADATA)
-def test_update_validates_every_target_over_unreadable_live_metadata(
-    capture_session: Session, live: str
-) -> None:
-    """The update command's pre-write check reads the live metadata the same
-    way: unreadable or non-object metadata holds no previous targets, so every
-    incoming target is validated."""
-    kept, earlier = _datasets(capture_session)
-    dashboard: Dashboard = Dashboard(dashboard_title="live", json_metadata=live)
-    capture_session.add(dashboard)
-    capture_session.commit()
-    incoming: dict[str, Any] = {"json_metadata": _metadata(kept.id, earlier.id)}
-    command: UpdateDashboardCommand = UpdateDashboardCommand(dashboard.id, incoming)
+def _layout(*tab_ids: str) -> dict[str, Any]:
+    """A dashboard layout holding one top-level tab per id."""
+    return {
+        "ROOT_ID": {"id": "ROOT_ID", "type": "ROOT", "children": ["TABS-1"]},
+        "TABS-1": {"id": "TABS-1", "type": "TABS", "children": list(tab_ids)},
+        **{
+            tab_id: {
+                "id": tab_id,
+                "type": "TAB",
+                "meta": {"text": tab_id},
+                "children": [],
+            }
+            for tab_id in tab_ids
+        },
+    }
 
+
+def _dashboard_with_a_tab_report(
+    session: Session, stored: str | None
+) -> tuple[Dashboard, ReportSchedule]:
+    """A two-tab dashboard storing *stored* as its metadata, and an active
+    report anchored to its second tab."""
+    dashboard: Dashboard = Dashboard(
+        dashboard_title="live",
+        position_json=json.dumps(_layout("TAB-1", "TAB-2")),
+        json_metadata=stored,
+    )
+    report: ReportSchedule = ReportSchedule(
+        type=ReportScheduleType.REPORT,
+        name="tab report",
+        crontab="0 9 * * *",
+        active=True,
+        dashboard=dashboard,
+        extra_json=json.dumps({"dashboard": {"anchor": "TAB-2"}}),
+    )
+    session.add_all([dashboard, report])
+    session.commit()
+    return dashboard, report
+
+
+def _update(dashboard: Dashboard, properties: dict[str, Any]) -> MagicMock:
+    """Run a real update as a non-admin editor; returns the mocked sender of
+    the deactivated-report notice, whether the update goes through or not."""
+    send: MagicMock = MagicMock()
     with (
+        patch.object(security_manager, "raise_for_editorship"),
         patch.object(security_manager, "is_admin", return_value=False),
-        patch.object(security_manager, "can_access_datasource", return_value=False),
-        pytest.raises(DashboardLayoutInvalidError) as refused,
+        patch.object(security_manager, "can_view_all_dashboards", return_value=True),
+        patch.object(security_manager, "can_access_datasource", return_value=True),
+        patch.object(UpdateDashboardCommand, "_send_deactivated_report_email", send),
     ):
-        command._validate_layout_chart_nodes(dashboard, incoming)  # noqa: SLF001
+        UpdateDashboardCommand(dashboard.id, properties).run()
+    return send
 
-    assert refused.value.normalized_messages() == {
-        "native_filter_configuration": [
-            f"The native filters reference datasets that are not available: "
-            f"{kept.id}, {earlier.id}"
-        ]
+
+@pytest.mark.parametrize("stored", UNREADABLE_LIVE_METADATA)
+@pytest.mark.parametrize(
+    "extra_metadata", [{}, {"native_filter_configuration": []}], ids=["omitted", "sent"]
+)
+def test_update_refuses_unmergeable_stored_metadata_before_any_side_effect(
+    capture_session: Session, stored: str, extra_metadata: dict[str, Any]
+) -> None:
+    """An update carrying ``json_metadata`` merges it into the stored metadata,
+    so stored metadata that is malformed or not an object is refused during
+    validation: no report is deactivated and no notice is sent, with or
+    without ``native_filter_configuration`` in the payload."""
+    dashboard, report = _dashboard_with_a_tab_report(capture_session, stored)
+    position_json: str = dashboard.position_json
+    send: MagicMock = MagicMock()
+    properties: dict[str, Any] = {
+        "json_metadata": json.dumps({"positions": _layout("TAB-1"), **extra_metadata})
     }
 
     with (
-        patch.object(security_manager, "is_admin", return_value=False),
-        patch.object(security_manager, "can_access_datasource", return_value=True),
+        patch.object(UpdateDashboardCommand, "_send_deactivated_report_email", send),
+        pytest.raises(DashboardInvalidError) as refused,
     ):
-        command._validate_layout_chart_nodes(dashboard, incoming)  # noqa: SLF001
+        _update(dashboard, properties)
+
+    assert refused.value.normalized_messages() == {
+        "json_metadata": [
+            "The dashboard's stored metadata is not a JSON object, so the "
+            "update cannot be merged into it."
+        ]
+    }
+    send.assert_not_called()
+    capture_session.rollback()
+    capture_session.expire_all()
+    assert report.active is True
+    assert dashboard.position_json == position_json
+    assert dashboard.json_metadata == stored
+
+
+@pytest.mark.parametrize("stored", [None, "", "{}"])
+def test_update_merges_into_empty_stored_metadata(
+    capture_session: Session, stored: str | None
+) -> None:
+    """Empty stored metadata merges as an empty object, so the update goes
+    through and the report on the removed tab is deactivated and notified."""
+    dashboard, report = _dashboard_with_a_tab_report(capture_session, stored)
+
+    send: MagicMock = _update(
+        dashboard,
+        {
+            "json_metadata": json.dumps(
+                {"positions": _layout("TAB-1"), "native_filter_configuration": []}
+            )
+        },
+    )
+
+    send.assert_called_once()
+    capture_session.expire_all()
+    assert report.active is False
+    assert "TAB-2" not in json.loads(dashboard.position_json)
+    assert json.loads(dashboard.json_metadata)["native_filter_configuration"] == []
+
+
+@pytest.mark.parametrize("stored", UNREADABLE_LIVE_METADATA)
+@pytest.mark.parametrize(
+    "properties",
+    [
+        {"dashboard_title": "renamed"},
+        {"dashboard_title": "renamed", "json_metadata": ""},
+        {"dashboard_title": "renamed", "json_metadata": None},
+    ],
+    ids=["omitted", "empty", "none"],
+)
+def test_update_without_metadata_to_merge_keeps_unmergeable_stored_metadata(
+    capture_session: Session, stored: str, properties: dict[str, Any]
+) -> None:
+    """An update that merges no metadata never reads the stored metadata, so
+    it goes through and leaves that metadata as it was."""
+    dashboard, report = _dashboard_with_a_tab_report(capture_session, stored)
+
+    send: MagicMock = _update(dashboard, properties)
+
+    send.assert_not_called()
+    capture_session.expire_all()
+    assert dashboard.dashboard_title == "renamed"
+    assert dashboard.json_metadata == stored
+    assert report.active is True
+
+
+@pytest.mark.parametrize("stored", UNREADABLE_LIVE_METADATA)
+def test_update_of_the_layout_alone_keeps_unmergeable_stored_metadata(
+    capture_session: Session, stored: str
+) -> None:
+    """A ``position_json`` update merges no metadata either: it goes through
+    over unmergeable stored metadata, deactivating the removed tab's report."""
+    dashboard, report = _dashboard_with_a_tab_report(capture_session, stored)
+
+    send: MagicMock = _update(
+        dashboard, {"position_json": json.dumps(_layout("TAB-1"))}
+    )
+
+    send.assert_called_once()
+    capture_session.expire_all()
+    assert "TAB-2" not in json.loads(dashboard.position_json)
+    assert dashboard.json_metadata == stored
+    assert report.active is False
