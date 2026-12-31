@@ -22,6 +22,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
+from sqlalchemy.orm.session import Session
 
 from superset.utils import json
 
@@ -1227,6 +1228,62 @@ def test_stabilize_chart_ids_resolves_id_collisions() -> None:
     assert set(payload["metadata"]["expanded_slices"]) == {str(id_a), str(id_b)}
 
 
+def test_file_name_untitled_dashboard_falls_back_to_id() -> None:
+    """
+    ``dashboard_title`` is nullable and the API accepts ``null`` for it, so an
+    untitled dashboard must still export instead of raising ``TypeError``.
+    """
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    dashboard = MagicMock()
+    dashboard.id = 7
+    dashboard.dashboard_title = None
+
+    assert ExportDashboardsCommand._file_name(dashboard) == "dashboards/7.yaml"
+    file_name, _ = next(
+        ExportDashboardsCommand._export(dashboard, export_related=False)
+    )
+    assert file_name == "dashboards/7.yaml"
+
+
+def test_untitled_dashboard_export_can_be_reimported(session: Session) -> None:
+    """
+    An untitled dashboard's export bundle must import back cleanly.
+    """
+    from superset import db, security_manager
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+    from superset.commands.dashboard.importers.v1 import ImportDashboardsCommand
+    from superset.commands.importers.v1.utils import METADATA_FILE_NAME
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
+    Slice.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    dashboard = Dashboard(dashboard_title=None, position_json="{}")
+    db.session.add(dashboard)
+    db.session.flush()
+
+    with patch(
+        "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+        return_value=False,
+    ):
+        contents = {
+            file_name: file_content()
+            for file_name, file_content in ExportDashboardsCommand._export(
+                dashboard, export_related=False
+            )
+        }
+    contents[METADATA_FILE_NAME] = yaml.safe_dump(
+        {"version": "1.0.0", "type": "Dashboard", "timestamp": "2026-01-01T00:00:00"}
+    )
+    db.session.delete(dashboard)
+    db.session.flush()
+
+    with patch.object(security_manager, "can_access", return_value=True):
+        ImportDashboardsCommand(contents, overwrite=True).run()
+
+    assert db.session.query(Dashboard).count() == 1
+
+
 NULL_NATIVE_FILTER_SHAPES = [
     pytest.param(None, id="null-filter-list"),
     pytest.param([{"id": "NATIVE_FILTER-1", "targets": None}], id="null-targets"),
@@ -1522,3 +1579,39 @@ def test_export_warns_on_native_filter_target_with_missing_dataset(
         "Dashboard 'Test Dashboard': native filter target references "
         "missing dataset 404; datasetUuid will not be set"
     ]
+
+
+def test_export_dashboards_run_loads_requested_dashboards_once() -> None:
+    """Reuse the dashboards loaded for the files when exporting tags."""
+    from superset.commands.dashboard.export import ExportDashboardsCommand
+
+    dashboards = []
+    for dashboard_id in (1, 2):
+        dashboard = _make_mock_dashboard({"native_filter_configuration": []})
+        dashboard.id = dashboard_id
+        dashboard.dashboard_title = f"Dashboard {dashboard_id}"
+        dashboards.append(dashboard)
+
+    with (
+        patch(
+            "superset.commands.dashboard.export.DashboardDAO.find_by_ids",
+            return_value=dashboards,
+        ) as find_by_ids,
+        patch(
+            "superset.commands.dashboard.export.ExportDashboardsCommand._export",
+            return_value=iter(()),
+        ),
+        patch(
+            "superset.commands.dashboard.export.ExportChartsCommand"
+        ) as mock_charts_cls,
+        patch(
+            "superset.commands.dashboard.export.feature_flag_manager.is_feature_enabled",
+            return_value=True,
+        ),
+        patch("superset.commands.dashboard.export.ExportTagsCommand") as mock_tags_cls,
+    ):
+        mock_charts_cls.chart_ids_with_annotation_sources.return_value = []
+        mock_tags_cls.return_value.run.return_value = iter(())
+        list(ExportDashboardsCommand([1, 2]).run())
+
+    find_by_ids.assert_called_once_with([1, 2])

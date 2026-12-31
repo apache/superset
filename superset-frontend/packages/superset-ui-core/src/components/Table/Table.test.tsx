@@ -18,7 +18,7 @@
  */
 import { render, screen, waitFor } from '@superset-ui/core/spec';
 import type { ColumnsType } from 'antd/es/table';
-import { Table, TableSize } from './index';
+import { Table, TableSize, type TableProps } from './index';
 
 interface BasicData {
   columnName: string;
@@ -80,4 +80,20 @@ test('renders with default props', async () => {
     expect(screen.getByText(row.columnType)).toBeInTheDocument();
     expect(screen.getByText(row.dataType)).toBeInTheDocument();
   });
+});
+
+test("shows Superset's spinner while loading", () => {
+  render(<Table columns={testColumns} data={testData} loading />);
+
+  expect(screen.getByTestId('loading-indicator')).toBeInTheDocument();
+});
+
+test('keeps loading a boolean for host code that reads it', () => {
+  // A type check as much as a test: host code reads the prop as a boolean.
+  const busy = (props: TableProps<BasicData>): boolean =>
+    props.loading ?? false;
+
+  expect(busy({ columns: testColumns, data: testData, loading: true })).toBe(
+    true,
+  );
 });
