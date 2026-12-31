@@ -33,7 +33,7 @@ import {
   getCssIdError,
   normalizeCssHooks,
 } from 'src/dashboard/util/cssHooks';
-import { useUsedCssIds } from 'src/dashboard/util/useUsedCssIds';
+import { useGetUsedCssIds } from 'src/dashboard/util/useUsedCssIds';
 
 export interface CssHooksSettingsProps {
   component: LayoutItem;
@@ -57,11 +57,11 @@ export default function CssHooksSettings({
   component,
   updateComponents,
 }: CssHooksSettingsProps): ReactElement {
-  const usedIds = useUsedCssIds(component.id);
+  const getUsedCssIds = useGetUsedCssIds(component.id);
   const [open, setOpen] = useState(false);
   const [cssId, setCssId] = useState('');
   const [cssClass, setCssClass] = useState('');
-  const idError = getCssIdError(cssId, usedIds);
+  const idError = getCssIdError(cssId, getUsedCssIds());
   const classError = getCssClassError(cssClass);
   const hasError = Boolean(idError || classError);
 

@@ -16,16 +16,22 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo } from 'react';
+import { useCallback } from 'react';
 import { useSelector } from 'react-redux';
 import type { RootState } from 'src/dashboard/types';
-import type { CssHooks } from './cssHooks';
+import { getCssHookProps, type CssHooks } from './cssHooks';
+
+/** Unsaved hooks by filter ID; null for a filter that is being removed. */
+export type EditedFilterHooks = Record<string, CssHooks | null>;
 
 /**
- * IDs that a chart, tab or filter can't take: the CSS IDs of the other items,
- * and the layout component IDs, which are in the DOM as well.
+ * Returns a function listing the DOM IDs a new CSS ID must not repeat: the IDs
+ * of the dashboard's layout items and the CSS IDs of its other items, as they
+ * are rendered. Unsaved filter edits replace the saved configuration.
  */
-export function useUsedCssIds(ownId: string): string[] {
+export function useGetUsedCssIds(
+  ownId: string,
+): (editedFilters?: EditedFilterHooks) => string[] {
   const layout = useSelector(
     (state: RootState) => state.dashboardLayout?.present,
   );
@@ -34,17 +40,23 @@ export function useUsedCssIds(ownId: string): string[] {
       state.dashboardInfo?.metadata?.native_filter_configuration,
   ) as ({ id: string } & CssHooks)[] | undefined;
 
-  return useMemo(
-    () =>
-      [
-        ...Object.keys(layout ?? {}),
-        ...Object.values(layout ?? {})
-          .filter(item => item?.id !== ownId)
-          .map(item => item?.meta?.cssId),
-        ...(filters ?? [])
-          .filter(filter => filter.id !== ownId)
-          .map(filter => filter.cssId),
-      ].filter((id): id is string => typeof id === 'string' && id !== ''),
+  return useCallback(
+    (editedFilters = {}) => {
+      const hooksById: Record<string, CssHooks | null | undefined> = {
+        ...Object.fromEntries(
+          Object.values(layout ?? {}).map(item => [item?.id, item?.meta]),
+        ),
+        ...Object.fromEntries(
+          (filters ?? []).map(filter => [filter.id, filter]),
+        ),
+        ...editedFilters,
+      };
+      const cssIds = Object.entries(hooksById)
+        .filter(([id]) => id !== ownId)
+        .map(([, hooks]) => getCssHookProps(hooks ?? undefined).id)
+        .filter((id): id is string => id !== undefined);
+      return [...Object.keys(layout ?? {}), ...cssIds];
+    },
     [filters, layout, ownId],
   );
 }

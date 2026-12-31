@@ -104,8 +104,15 @@ import {
   limitsUnavailableMessage,
   mergeExtraFormData,
 } from 'src/dashboard/components/nativeFilters/utils';
-import { getCssClassError, getCssIdError } from 'src/dashboard/util/cssHooks';
-import { useUsedCssIds } from 'src/dashboard/util/useUsedCssIds';
+import {
+  getCssClassError,
+  getCssIdError,
+  type CssHooks,
+} from 'src/dashboard/util/cssHooks';
+import {
+  useGetUsedCssIds,
+  type EditedFilterHooks,
+} from 'src/dashboard/util/useUsedCssIds';
 import { DatasetSelectLabel } from 'src/features/datasets/DatasetSelectLabel';
 import { ChartCustomizationPlugins } from 'src/constants';
 import {
@@ -369,7 +376,7 @@ const FiltersConfigForm = (
   ref: RefObject<FiltersConfigFormHandle>,
 ) => {
   const theme = useTheme();
-  const usedCssIds = useUsedCssIds(filterId);
+  const getUsedCssIds = useGetUsedCssIds(filterId);
   const isChartCustomization = itemType === 'chartCustomization';
   const isRemoved = !!removedFilters[filterId];
   const [error, setError] = useState<ClientErrorObject>();
@@ -390,6 +397,23 @@ const FiltersConfigForm = (
     any
   > | null>(null);
   const forceUpdate = useForceUpdate(isActive);
+
+  const getEditedFilterHooks = (): EditedFilterHooks => {
+    const edited: EditedFilterHooks = {};
+    Object.entries<CssHooks | undefined>(
+      form.getFieldValue('filters') ?? {},
+    ).forEach(([id, values]) => {
+      if (values && 'cssId' in values) {
+        edited[id] = { cssId: values.cssId };
+      }
+    });
+    Object.keys(removedFilters).forEach(id => {
+      if (removedFilters[id]) {
+        edited[id] = null;
+      }
+    });
+    return edited;
+  };
   const preview = usePreviewRequests({
     limitsFlag: isFeatureEnabled(FeatureFlag.TimeRangeLimits),
     form,
@@ -2492,7 +2516,7 @@ const FiltersConfigForm = (
                                     validator: (_, value?: string) => {
                                       const error = getCssIdError(
                                         value,
-                                        usedCssIds,
+                                        getUsedCssIds(getEditedFilterHooks()),
                                       );
                                       return error
                                         ? Promise.reject(new Error(error))

@@ -1445,3 +1445,39 @@ test('a new filter on a partition-mapped dataset defaults to Last week only on a
   await waitFor(() => expect(getCheckbox(PRE_FILTER_REGEX)).toBeChecked());
   expect(await screen.findByText('Last week')).toBeInTheDocument();
 }, 30000);
+
+test('rejects a CSS ID given to another filter in the same session', async () => {
+  const onSave = jest.fn();
+  defaultRender(
+    {
+      ...defaultState(),
+      dashboardInfo: {
+        metadata: {
+          native_filter_configuration: [
+            buildNativeFilter('NATIVE_FILTER-1', 'state', []),
+            buildNativeFilter('NATIVE_FILTER-2', 'country', []),
+          ],
+        },
+      },
+      dashboardLayout,
+    } as ReturnType<typeof defaultState>,
+    { ...props, createNewOnOpen: false, onSave },
+  );
+  const setCssId = async () => {
+    fireEvent.change(await screen.findByRole('textbox', { name: 'CSS ID' }), {
+      target: { value: 'region' },
+    });
+  };
+
+  await setCssId();
+  await userEvent.click(
+    within(screen.getByTestId('filter-title-container')).getAllByRole('tab')[1],
+  );
+  await setCssId();
+  await userEvent.click(screen.getByRole('button', { name: SAVE_REGEX }));
+
+  expect(
+    await screen.findByText('This ID is already used on this dashboard.'),
+  ).toBeInTheDocument();
+  expect(onSave).not.toHaveBeenCalled();
+}, 30000);
