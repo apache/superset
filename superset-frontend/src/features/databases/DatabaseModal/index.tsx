@@ -491,9 +491,7 @@ export function dbReducer(
           action.payload.value === '' ? NaN : Number(action.payload.value);
         return {
           ...trimmedState,
-          cache_timeout: Number.isNaN(val)
-            ? undefined
-            : String(Math.max(-1, val)),
+          cache_timeout: Number.isNaN(val) ? null : String(Math.max(-1, val)),
         };
       }
       return {

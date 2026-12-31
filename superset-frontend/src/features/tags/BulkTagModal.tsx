@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useState, useEffect, FC } from 'react';
+import { useState, useEffect, useRef, FC } from 'react';
 import { ModalTitleWithIcon } from 'src/components/ModalTitleWithIcon';
 import { t, tn } from '@apache-superset/core/translation';
 import { SupersetClient } from '@superset-ui/core';
@@ -71,8 +71,13 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
 }) => {
   useEffect(() => {}, []);
   const [tags, setTags] = useState<TaggableResourceOption[]>([]);
+  // The server commits each tag separately, so a failed save may still have
+  // applied some. Refresh on close: doing it earlier drops the row selection.
+  const saveFailed = useRef(false);
+  const [saving, setSaving] = useState(false);
 
   const onSave = async () => {
+    setSaving(true);
     await SupersetClient.post({
       endpoint: `/api/v1/tag/bulk_create`,
       jsonPayload: {
@@ -102,17 +107,25 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
             t('Tagged %s', objectCount(resourceName, tagged.length)),
           );
         }
+        saveFailed.current = false;
+        refreshData();
+        onHide();
+        setTags([]);
       })
       .catch(() => {
+        saveFailed.current = true;
         addDangerToast(t('Failed to tag items'));
-      });
-
-    refreshData();
-    onHide();
-    setTags([]);
+      })
+      .finally(() => setSaving(false));
   };
 
   const handleHide = () => {
+    // Closing during a save that then fails would leave the list stale.
+    if (saving) return;
+    if (saveFailed.current) {
+      saveFailed.current = false;
+      refreshData();
+    }
     setTags([]);
     onHide();
   };
@@ -127,6 +140,7 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
           <Button
             data-test="modal-save-dashboard-button"
             buttonStyle="secondary"
+            disabled={saving}
             onClick={handleHide}
           >
             {t('Cancel')}
@@ -134,6 +148,7 @@ const BulkTagModal: FC<BulkTagModalProps> = ({
           <Button
             data-test="modal-save-dashboard-button"
             buttonStyle="primary"
+            loading={saving}
             onClick={onSave}
           >
             {t('Save')}

@@ -358,7 +358,7 @@ test('Should "export to Excel"', async () => {
 });
 
 test('Export full CSV is under featureflag', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.AllowFullCsvExport]: false,
   };
   const props = createProps(VizType.Table);
@@ -370,7 +370,7 @@ test('Export full CSV is under featureflag', async () => {
 });
 
 test('Should "export full CSV"', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.AllowFullCsvExport]: true,
   };
   const props = createProps(VizType.Table);
@@ -384,7 +384,7 @@ test('Should "export full CSV"', async () => {
 });
 
 test('Should "export full CSV" for ag-grid table', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.AllowFullCsvExport]: true,
   };
   const props = createProps(VizType.TableAgGrid);
@@ -419,7 +419,7 @@ test.each([
 });
 
 test('Should not show export full CSV if report is not table', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.AllowFullCsvExport]: true,
   };
   renderWrapper();
@@ -430,7 +430,7 @@ test('Should not show export full CSV if report is not table', async () => {
 });
 
 test('Export full Excel is under featureflag', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.AllowFullCsvExport]: false,
   };
   const props = createProps(VizType.Table);
@@ -442,7 +442,7 @@ test('Export full Excel is under featureflag', async () => {
 });
 
 test('Should "export full Excel"', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.AllowFullCsvExport]: true,
   };
   const props = createProps(VizType.Table);
@@ -456,7 +456,7 @@ test('Should "export full Excel"', async () => {
 });
 
 test('Should "export full Excel" for ag-grid table', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.AllowFullCsvExport]: true,
   };
   const props = createProps(VizType.TableAgGrid);
@@ -470,7 +470,7 @@ test('Should "export full Excel" for ag-grid table', async () => {
 });
 
 test('Should not show export full Excel if report is not table', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.AllowFullCsvExport]: true,
   };
   renderWrapper();
@@ -629,7 +629,7 @@ test('Should sync local state after exiting fullscreen', async () => {
 });
 
 test('Drill to detail modal is under featureflag', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: false,
   };
   const props = createProps();
@@ -639,7 +639,7 @@ test('Drill to detail modal is under featureflag', async () => {
 });
 
 test('Should show "Drill to detail" with `can_explore`, `can_samples` & `can_get_drill_info` perms', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
   const props = createProps();
@@ -656,7 +656,7 @@ test('Should show "Drill to detail" with `can_explore`, `can_samples` & `can_get
 });
 
 test('Should show "Drill to detail" with `can_drill` & `can_samples` & `can_get_drill_info` perms', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
   const props = {
@@ -676,7 +676,7 @@ test('Should show "Drill to detail" with `can_drill` & `can_samples` & `can_get_
 });
 
 test('Should show "Drill to detail" with both `canexplore` + `can_drill` & `can_samples` & `can_get_drill_info` perms', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
   const props = {
@@ -697,7 +697,7 @@ test('Should show "Drill to detail" with both `canexplore` + `can_drill` & `can_
 });
 
 test('Should not show "Drill to detail" with neither of required perms', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
   const props = {
@@ -713,7 +713,7 @@ test('Should not show "Drill to detail" with neither of required perms', async (
 });
 
 test('Should not show "Drill to detail" only `can_drill` perm', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
   const props = {
@@ -729,7 +729,7 @@ test('Should not show "Drill to detail" only `can_drill` perm', async () => {
 });
 
 test('Should not show "Drill to detail" with only `can_drill` & `can_samples` perms', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
   const props = {
@@ -748,7 +748,7 @@ test('Should not show "Drill to detail" with only `can_drill` & `can_samples` pe
 });
 
 test('Should not show "Drill to detail" with only `can_explore` & `can_samples` perms', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
   const props = {
@@ -767,7 +767,7 @@ test('Should not show "Drill to detail" with only `can_explore` & `can_samples` 
 });
 
 test('Should not show "Drill to detail" with only `can_explore`, `can_drill` & `can_samples` perms', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
   const props = {
@@ -918,7 +918,7 @@ test('Should not show the "Edit chart" button', async () => {
 });
 
 test('Dataset drill info API call is made when user has drill permissions', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
   renderWrapper(undefined, {
@@ -939,7 +939,7 @@ test('Dataset drill info API call is made when user has drill permissions', asyn
 });
 
 test('Dataset drill info API call is not made when user lacks drill permissions', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: true,
   };
   renderWrapper(undefined, {
@@ -952,7 +952,7 @@ test('Dataset drill info API call is not made when user lacks drill permissions'
 });
 
 test('Dataset drill info API call is not made when user can only view chart as table', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: false,
   };
   const props = {
@@ -974,7 +974,7 @@ test('Dataset drill info API call is not made when user can only view chart as t
 });
 
 test('Dataset drill info API call is not made for an explore-only user', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: false,
   };
   // Without drill-to-detail, nothing on the dashboard reads the verbose map.
@@ -988,7 +988,7 @@ test('Dataset drill info API call is not made for an explore-only user', async (
 });
 
 test('Dataset drill info API call is not made without `can_get_drill_info`', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: false,
   };
   const props = {
@@ -1007,7 +1007,7 @@ test('Dataset drill info API call is not made without `can_get_drill_info`', asy
 });
 
 test('Results grid receives verbose names for a view-as-table-only user', async () => {
-  (global as any).featureFlags = {
+  window.featureFlags = {
     [FeatureFlag.DrillToDetail]: false,
   };
   // Verbose labels come from the chart data response's `collabels`, resolved
@@ -1501,4 +1501,225 @@ test('menu strings the viewer reads use the displayed name', async () => {
 
   await userEvent.click(screen.getByText('View as table'));
   expect(await screen.findByText('Chart Data: Ventes')).toBeInTheDocument();
+});
+
+const EXPORT_DATA_PERM = ['can_export_data', 'Superset'];
+const EXPORT_IMAGE_PERM = ['can_export_image', 'Superset'];
+const IMAGE_PERMISSION_TOOLTIP = "You don't have permission to export images";
+const IMAGE_EXPORT_LABELS = [
+  'Export screenshot (jpeg)',
+  'Export screenshot (png)',
+  'Export as PDF',
+];
+
+const setGranularExportControls = (enabled: boolean) => {
+  window.featureFlags = {
+    [FeatureFlag.GranularExportControls]: enabled,
+  };
+};
+
+// `supersetCanDownload` mirrors what the dashboard hands this component for
+// the data export permission; the image permission is read from the roles.
+const renderWithExportPermissions = (
+  { data, image }: { data: boolean; image: boolean },
+  viz_type = VizType.Sunburst,
+) => {
+  const props = { ...createProps(viz_type), supersetCanDownload: data };
+  renderWrapper(props, {
+    Gamma: [
+      ...(data ? [EXPORT_DATA_PERM] : []),
+      ...(image ? [EXPORT_IMAGE_PERM] : []),
+    ],
+  });
+  return props;
+};
+
+const getMenuItem = (label: string) =>
+  screen.getByText(label).closest('[role="menuitem"]');
+
+const openDownloadMenu = async () => {
+  await openMenu();
+  await userEvent.hover(screen.getByText('Download'));
+  await screen.findByText('Export screenshot (jpeg)');
+};
+
+test('Granular export controls: data and image permissions enable every export', async () => {
+  setGranularExportControls(true);
+  renderWithExportPermissions({ data: true, image: true });
+  await openDownloadMenu();
+
+  expect(screen.getByText('Export to .CSV')).toBeInTheDocument();
+  expect(screen.getByText('Export to Excel')).toBeInTheDocument();
+  IMAGE_EXPORT_LABELS.forEach(label =>
+    expect(getMenuItem(label)).not.toHaveAttribute('aria-disabled', 'true'),
+  );
+  expect(screen.queryByTestId('tooltip-trigger')).not.toBeInTheDocument();
+  expect(screen.getByTestId('download-filename-input')).toBeInTheDocument();
+});
+
+test('Granular export controls: without the image permission, screenshot and PDF items are disabled', async () => {
+  setGranularExportControls(true);
+  const props = renderWithExportPermissions({ data: true, image: false });
+  await openDownloadMenu();
+
+  IMAGE_EXPORT_LABELS.forEach(label =>
+    expect(getMenuItem(label)).toHaveAttribute('aria-disabled', 'true'),
+  );
+
+  await userEvent.click(screen.getByText('Export screenshot (jpeg)'), {
+    pointerEventsCheck: 0,
+  });
+  await userEvent.click(screen.getByText('Export as PDF'), {
+    pointerEventsCheck: 0,
+  });
+  await userEvent.hover(screen.getByText('Export screenshot (png)'), {
+    pointerEventsCheck: 0,
+  });
+  expect(downloadAsImage).not.toHaveBeenCalled();
+  expect(downloadAsPdf).not.toHaveBeenCalled();
+  expect(screen.queryByText('Transparent background')).not.toBeInTheDocument();
+
+  // Data exports and the filename input keep working.
+  expect(screen.getByTestId('download-filename-input')).toBeInTheDocument();
+  await userEvent.click(screen.getByText('Export to .CSV'));
+  expect(props.exportCSV).toHaveBeenCalledWith(SLICE_ID, undefined);
+});
+
+test.each(IMAGE_EXPORT_LABELS)(
+  'Granular export controls: the disabled "%s" item explains the missing permission',
+  async label => {
+    setGranularExportControls(true);
+    renderWithExportPermissions({ data: true, image: false });
+    await openDownloadMenu();
+
+    const trigger = getMenuItem(label)?.querySelector(
+      '[data-test="tooltip-trigger"]',
+    );
+    expect(trigger).toBeInTheDocument();
+    await userEvent.hover(trigger as Element, { pointerEventsCheck: 0 });
+    expect(
+      await screen.findByText(IMAGE_PERMISSION_TOOLTIP),
+    ).toBeInTheDocument();
+  },
+);
+
+test('Granular export controls: with only the image permission, the menu offers image exports and no data exports', async () => {
+  setGranularExportControls(true);
+  window.featureFlags = {
+    ...window.featureFlags,
+    [FeatureFlag.AllowFullCsvExport]: true,
+  };
+  const props = renderWithExportPermissions(
+    { data: false, image: true },
+    VizType.Table,
+  );
+  await openDownloadMenu();
+
+  expect(screen.queryByText('Export to .CSV')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to Excel')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to full .CSV')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to full Excel')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('tooltip-trigger')).not.toBeInTheDocument();
+
+  await userEvent.type(
+    screen.getByTestId('download-filename-input'),
+    'my-chart',
+  );
+  await userEvent.click(screen.getByText('Export screenshot (jpeg)'));
+  expect(downloadAsImage).toHaveBeenCalledWith(
+    `.dashboard-chart-id-${SLICE_ID}`,
+    props.slice.slice_name,
+    true,
+    expect.anything(),
+    { filename: 'my-chart' },
+    props.addWarningToast,
+  );
+});
+
+test('Granular export controls: with only the image permission, a pivot table offers no pivoted exports', async () => {
+  setGranularExportControls(true);
+  renderWithExportPermissions({ data: false, image: true }, VizType.PivotTable);
+  await openDownloadMenu();
+
+  expect(screen.queryByText('Export to Pivoted .CSV')).not.toBeInTheDocument();
+  expect(screen.queryByText('Export to Pivoted Excel')).not.toBeInTheDocument();
+  expect(getMenuItem('Export as PDF')).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+});
+
+test('Granular export controls: with neither permission, there is no Download menu', async () => {
+  setGranularExportControls(true);
+  renderWithExportPermissions({ data: false, image: false });
+  await openMenu();
+
+  expect(screen.getByText('Force refresh')).toBeInTheDocument();
+  expect(screen.queryByText('Download')).not.toBeInTheDocument();
+});
+
+test('Granular export controls: an image-only chart without the image permission has no filename input', async () => {
+  setGranularExportControls(true);
+  renderWithExportPermissions(
+    { data: true, image: false },
+    VizType.BigNumberTotal,
+  );
+  await openDownloadMenu();
+
+  expect(getMenuItem('Export screenshot (jpeg)')).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  expect(getMenuItem('Export screenshot (png)')).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  expect(screen.queryByText('Export to .CSV')).not.toBeInTheDocument();
+  expect(
+    screen.queryByTestId('download-filename-input'),
+  ).not.toBeInTheDocument();
+});
+
+test('Granular export controls: an image-only chart with only the image permission keeps its image exports', async () => {
+  setGranularExportControls(true);
+  renderWithExportPermissions(
+    { data: false, image: true },
+    VizType.BigNumberTotal,
+  );
+  await openDownloadMenu();
+
+  expect(getMenuItem('Export screenshot (jpeg)')).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  expect(screen.getByTestId('download-filename-input')).toBeInTheDocument();
+  expect(screen.queryByText('Export as PDF')).not.toBeInTheDocument();
+});
+
+test('Without granular export controls, image exports follow supersetCanDownload, not can_export_image', async () => {
+  setGranularExportControls(false);
+  const props = createProps();
+  // The role holds neither `can_csv` nor `can_export_image`: with the flag
+  // off, the prop alone decides.
+  renderWrapper(props, { Gamma: [] });
+  await openDownloadMenu();
+
+  IMAGE_EXPORT_LABELS.forEach(label =>
+    expect(getMenuItem(label)).not.toHaveAttribute('aria-disabled', 'true'),
+  );
+  expect(screen.queryByTestId('tooltip-trigger')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText('Export as PDF'));
+  expect(downloadAsPdf).toHaveBeenCalledTimes(1);
+});
+
+test('Without granular export controls, can_export_image does not add a Download menu', async () => {
+  setGranularExportControls(false);
+  renderWrapper(
+    { ...createProps(), supersetCanDownload: false },
+    { Gamma: [EXPORT_IMAGE_PERM, ['can_csv', 'Superset']] },
+  );
+  await openMenu();
+
+  expect(screen.getByText('Force refresh')).toBeInTheDocument();
+  expect(screen.queryByText('Download')).not.toBeInTheDocument();
 });

@@ -563,6 +563,55 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         return item  # type: ignore
 
     @classmethod
+    def upsert(
+        cls,
+        attributes: dict[str, Any],
+        *,
+        lookup_columns: Sequence[str] | None = None,
+    ) -> T:
+        """
+        Update the row matching ``attributes`` if it exists, otherwise create it.
+
+        The row is looked up by ``id_column_name``, or by ``lookup_columns`` when
+        given (a natural key, which the table should enforce as unique), with the
+        values in ``attributes``. A matching row goes through ``update``, so a
+        subclass's ``update`` sees the stored row, and a missing one through
+        ``create``. Without an id there is nothing to look up and the row is
+        created.
+
+        Like ``create`` and ``update``, this does not commit: the calling
+        Command's ``@transaction()`` owns the commit. The lookup query autoflushes
+        pending changes, skips ``base_filter`` (as ``create`` and ``update`` do)
+        and does not match soft-deleted rows. It is not atomic: when two
+        transactions upsert the same new key, the table's unique constraint
+        rejects the second insert.
+
+        :param attributes: The attributes to set, including the lookup values
+        :param lookup_columns: The columns that identify the row, used instead of
+            ``id_column_name``
+        :raises ValueError: If ``lookup_columns`` is empty or a string, or if a
+            lookup column has no value in ``attributes``
+        :raises sqlalchemy.orm.exc.MultipleResultsFound: If several rows match
+        """
+        if lookup_columns is not None and (
+            isinstance(lookup_columns, str) or not lookup_columns
+        ):
+            raise ValueError("lookup_columns must be a non-empty list of column names")
+
+        columns = [cls.id_column_name] if lookup_columns is None else lookup_columns
+        criteria = {column: attributes.get(column) for column in columns}
+        if missing := [column for column, value in criteria.items() if value is None]:
+            if lookup_columns is not None:
+                raise ValueError(f"No value for lookup column(s): {', '.join(missing)}")
+            # Nothing to look up by: the object is new.
+            return cls.create(attributes=attributes)
+
+        existing = cls.find_one_or_none(skip_base_filter=True, **criteria)
+        if existing is None:
+            return cls.create(attributes=attributes)
+        return cls.update(existing, attributes)
+
+    @classmethod
     def soft_delete(cls, items: list[T]) -> None:
         """Mark items as soft-deleted by setting ``deleted_at``.
 
