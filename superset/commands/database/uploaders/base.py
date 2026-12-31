@@ -151,7 +151,6 @@ class UploadCommand(BaseCommand):
         reader: BaseDataReader,
     ) -> None:
         self._model_id = model_id
-        self._model: Optional[Database] = None
         self._table_name = table_name
         self._schema = schema
         self._file = file
@@ -159,19 +158,15 @@ class UploadCommand(BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=DatabaseUploadSaveMetadataFailed))
     def run(self) -> None:
-        self.validate()
-        if not self._model:
-            return
+        model, schema = self._load_and_validate()
 
-        self._table_name, self._schema = (
-            self._model.db_engine_spec.normalize_table_name_for_upload(
-                self._table_name, self._schema
-            )
+        table_name, schema = model.db_engine_spec.normalize_table_name_for_upload(
+            self._table_name, schema
         )
 
-        catalog = self._model.get_default_catalog()
+        catalog = model.get_default_catalog()
 
-        sqla_table = self._existing_dataset_for_upload(catalog)
+        sqla_table = self._existing_dataset_for_upload(table_name, schema, catalog)
         if not sqla_table:
             from superset.subjects.utils import get_user_subject
 
@@ -201,21 +196,21 @@ class UploadCommand(BaseCommand):
             )
 
             if soft_twin := DatasetDAO.find_soft_deleted_logical_duplicate(
-                self._model, Table(self._table_name, self._schema, catalog)
+                model, Table(table_name, schema, catalog)
             ):
                 raise DatabaseUploadSoftDeletedDatasetExistsError(str(soft_twin.uuid))
 
-        self._reader.read(self._file, self._model, self._table_name, self._schema)
+        self._reader.read(self._file, model, table_name, schema)
 
         reuploaded = sqla_table is not None
         if not sqla_table:
             sqla_table = SqlaTable(
-                table_name=self._table_name,
-                database=self._model,
+                table_name=table_name,
+                database=model,
                 database_id=self._model_id,
                 catalog=catalog,
                 editors=editors,
-                schema=self._schema,
+                schema=schema,
             )
             db.session.add(sqla_table)
         elif sqla_table.catalog is None and catalog is not None:
@@ -241,7 +236,7 @@ class UploadCommand(BaseCommand):
             self._repair_partition_mapping(sqla_table, before=False)
 
     def _existing_dataset_for_upload(
-        self, catalog: Optional[str]
+        self, table_name: str, schema: Optional[str], catalog: Optional[str]
     ) -> Optional[SqlaTable]:
         """Return the visible dataset over the upload target, if any.
 
@@ -260,8 +255,8 @@ class UploadCommand(BaseCommand):
         sqla_table = (
             db.session.query(SqlaTable)
             .filter(
-                SqlaTable.table_name == self._table_name,
-                SqlaTable.schema == self._schema,
+                SqlaTable.table_name == table_name,
+                SqlaTable.schema == schema,
                 SqlaTable.database_id == self._model_id,
                 catalog_filter,
             )
@@ -351,18 +346,23 @@ class UploadCommand(BaseCommand):
             return None
 
     def validate(self) -> None:
-        self._model = DatabaseDAO.find_by_id(self._model_id)
-        if not self._model:
+        self._load_and_validate()
+
+    def _load_and_validate(self) -> tuple[Database, str | None]:
+        model = DatabaseDAO.find_by_id(self._model_id)
+        if not model:
             raise DatabaseNotFoundError()
+        schema = self._schema
         engine_resolved = False
-        if not self._schema:
-            self._schema = self._resolve_default_schema(self._model)
-            engine_resolved = self._schema is not None
+        if not schema:
+            schema = self._resolve_default_schema(model)
+            engine_resolved = schema is not None
         if not schema_allows_file_upload(
-            self._model, self._schema, engine_resolved=engine_resolved
+            model, schema, engine_resolved=engine_resolved
         ):
             raise DatabaseSchemaUploadNotAllowed()
-        if not self._model.db_engine_spec.supports_file_upload:
+        if not model.db_engine_spec.supports_file_upload:
             raise DatabaseUploadNotSupported()
 
         self.validate_file_size(self._file)
+        return model, schema

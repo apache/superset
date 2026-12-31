@@ -17,6 +17,7 @@
 
 
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional
 from unittest.mock import Mock, patch
 
@@ -354,6 +355,46 @@ def test_df_to_sql_escapes_like_wildcards(mocker: MockerFixture) -> None:
     assert "ESCAPE" in sql
 
 
+def test_df_to_sql_quotes_column_names_with_backticks(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """
+    Test that ``df_to_sql`` doubles embedded backticks in column names so each
+    column is emitted as a single quoted identifier in the CREATE TABLE statement.
+    """
+    import pandas as pd
+
+    from superset.db_engine_specs.hive import HiveEngineSpec
+
+    mock_app = mocker.patch("superset.db_engine_specs.hive.app")
+    mock_app.config = {
+        "UPLOAD_FOLDER": str(tmp_path),
+        "CSV_TO_HIVE_UPLOAD_DIRECTORY_FUNC": lambda *args: "prefix/",
+    }
+    mocker.patch("superset.db_engine_specs.hive.g")
+    mocker.patch(
+        "superset.db_engine_specs.hive.upload_to_s3",
+        return_value="s3://bucket/prefix/",
+    )
+    get_engine = mocker.patch.object(HiveEngineSpec, "get_engine")
+    conn = get_engine.return_value.__enter__.return_value.begin.return_value
+    conn = conn.__enter__.return_value
+
+    database = mocker.MagicMock()
+    database.get_df.return_value = pd.DataFrame()
+
+    HiveEngineSpec.df_to_sql(
+        database=database,
+        table=Table("uploaded", "my_schema"),
+        df=pd.DataFrame({"a` STRING, b": ["x"], "plain": ["y"]}),
+        to_sql_kwargs={"if_exists": "fail"},
+    )
+
+    conn.execute.assert_called_once()
+    sql = str(conn.execute.call_args[0][0])
+    assert "(`a`` STRING, b` STRING, `plain` STRING)" in sql
+
+
 def test_partition_query_escapes_identifiers() -> None:
     """
     Test that ``_partition_query`` correctly backtick-quotes table and schema names
@@ -405,6 +446,41 @@ def test_spark_identifier_quote_uses_backticks() -> None:
         "end": "`",
         "escape_by_doubling": True,
     }
+
+
+@pytest.mark.parametrize("engine_spec", ["hive", "spark", "databricks"])
+@pytest.mark.parametrize(
+    "method,expected",
+    [
+        ("epoch_to_dttm", "from_unixtime({col})"),
+        (
+            "epoch_ms_to_dttm",
+            "from_unixtime(CAST(FLOOR(({col}) / 1000) AS BIGINT))",
+        ),
+        (
+            "epoch_us_to_dttm",
+            "from_unixtime(CAST(FLOOR(({col}) / 1000000) AS BIGINT))",
+        ),
+    ],
+)
+def test_epoch_to_dttm_passes_whole_seconds(
+    engine_spec: str, method: str, expected: str
+) -> None:
+    """
+    Hive's ``from_unixtime`` rejects anything but INT and BIGINT, and dividing
+    two integers returns a DOUBLE. Spark SQL and Databricks interactive
+    clusters inherit the templates.
+    """
+    from superset.db_engine_specs.databricks import DatabricksHiveEngineSpec
+    from superset.db_engine_specs.hive import HiveEngineSpec
+    from superset.db_engine_specs.spark import SparkEngineSpec
+
+    specs = {
+        "hive": HiveEngineSpec,
+        "spark": SparkEngineSpec,
+        "databricks": DatabricksHiveEngineSpec,
+    }
+    assert getattr(specs[engine_spec], method)() == expected
 
 
 def test_hive_does_not_guess_the_epoch_partition_bucket() -> None:

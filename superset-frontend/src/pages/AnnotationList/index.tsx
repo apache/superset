@@ -18,7 +18,7 @@
  */
 
 import { useMemo, useState, useEffect, useCallback } from 'react';
-import { useParams, Link, useHistory } from 'react-router-dom';
+import { useParams, Link } from 'react-router-dom';
 import { t } from '@apache-superset/core/translation';
 import { SupersetClient, getClientErrorObject } from '@superset-ui/core';
 import { css, styled } from '@apache-superset/core/theme';
@@ -41,8 +41,6 @@ import { createErrorHandler } from 'src/views/CRUD/utils';
 import { AnnotationObject } from 'src/features/annotations/types';
 import AnnotationModal from 'src/features/annotations/AnnotationModal';
 import { Icons } from '@superset-ui/core/components/Icons';
-import { Typography } from '@superset-ui/core/components/Typography';
-import { ensureAppRoot } from 'src/utils/navigationUtils';
 
 const PAGE_SIZE = 25;
 
@@ -274,15 +272,6 @@ function AnnotationList({
     },
   });
 
-  let hasHistory = true;
-
-  try {
-    useHistory();
-  } catch (err) {
-    // If error is thrown, we know not to use <Link> in render
-    hasHistory = false;
-  }
-
   const emptyState = {
     title: t('No annotation yet'),
     image: 'filter-results.svg',
@@ -304,13 +293,7 @@ function AnnotationList({
           <StyledHeader>
             <span>{t('Annotation Layer %s', annotationLayerName)}</span>
             <span>
-              {hasHistory ? (
-                <Link to="/annotationlayer/list/">{t('Back to all')}</Link>
-              ) : (
-                <Typography.Link href={ensureAppRoot('/annotationlayer/list/')}>
-                  {t('Back to all')}
-                </Typography.Link>
-              )}
+              <Link to="/annotationlayer/list/">{t('Back to all')}</Link>
             </span>
           </StyledHeader>
         }

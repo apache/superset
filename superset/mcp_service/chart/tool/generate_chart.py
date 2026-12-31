@@ -129,8 +129,9 @@ async def generate_chart(  # noqa: C901
 ) -> GenerateChartResponse:
     """Preview a chart; optionally save.
 
-    Call get_chart_type_schema(chart_type) for the fields, required fields,
-    and working examples of a chart type before building config. It also
+    Call list_chart_types to choose a chart_type, then
+    get_chart_type_schema(chart_type) for its fields, required fields,
+    and working examples before building config. It also
     confirms whether host-gated types such as interactive_pivot are available.
 
     IMPORTANT BEHAVIOR:
@@ -177,6 +178,9 @@ async def generate_chart(  # noqa: C901
     - "radar" / "spider" / "multi-metric comparison" -> chart_type='radar'
     - "sankey" / "flow diagram" -> chart_type='sankey_v2'
     - "custom HTML template" -> chart_type='handlebars'
+    - "map of regions in a country" -> chart_type='country_map'
+    - "map of countries" -> chart_type='world_map'
+    - "points on a map" / "locations" -> chart_type='deck_scatter'
     - "histogram" / "distribution" -> chart_type='histogram'
     - "box plot" / "box and whisker" -> chart_type='box_plot'
     - "waterfall" / "bridge" -> chart_type='waterfall'
