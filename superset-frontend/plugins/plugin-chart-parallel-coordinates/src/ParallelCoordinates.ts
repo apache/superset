@@ -23,6 +23,8 @@ import { getSequentialSchemeRegistry } from '@superset-ui/core';
 import parcoords from './vendor/parcoords/d3.parcoords';
 import divgrid from './vendor/parcoords/divgrid';
 
+type BrushExtents = Record<string, unknown[]>;
+
 interface ParcoordChart {
   width(w: number): ParcoordChart;
   height(h: number): ParcoordChart;
@@ -37,6 +39,7 @@ interface ParcoordChart {
   shadows(): ParcoordChart;
   reorderable(): ParcoordChart;
   brushMode(mode: string): ParcoordChart;
+  brushExtents(extents?: BrushExtents): BrushExtents;
   highlight(d: Record<string, unknown>[]): void;
   unhighlight(): void;
   on(event: string, callback: Function): void;
@@ -55,6 +58,16 @@ interface ParallelCoordinatesProps {
   series: string;
   showDatatable: boolean;
 }
+
+const renderStates = new WeakMap<
+  HTMLElement,
+  {
+    chart: ParcoordChart;
+    data: Record<string, unknown>[];
+    cols: string[];
+    effHeight: number;
+  }
+>();
 
 function ParallelCoordinates(
   element: HTMLElement,
@@ -116,6 +129,18 @@ function ParallelCoordinates(
   container.selectAll('*').remove();
   const effHeight = showDatatable ? height / 2 : height;
 
+  const previous = renderStates.get(element);
+  const brushExtents: BrushExtents =
+    previous &&
+    previous.data === data &&
+    previous.cols.length === cols.length &&
+    previous.cols.every((col, i) => col === cols[i])
+      ? previous.chart.brushExtents()
+      : {};
+  if (includeSeries && previous?.effHeight !== effHeight) {
+    delete brushExtents[series];
+  }
+
   const div = container
     .append('div')
     .style('height', `${effHeight}px`)
@@ -166,6 +191,11 @@ function ParallelCoordinates(
         });
     });
   }
+
+  if (Object.keys(brushExtents).length > 0) {
+    chart.brushExtents(brushExtents);
+  }
+  renderStates.set(element, { chart, data, cols, effHeight });
 }
 
 ParallelCoordinates.displayName = 'ParallelCoordinates';
