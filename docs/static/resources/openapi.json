@@ -6333,6 +6333,18 @@
           },
           "datasets": {
             "$ref": "#/components/schemas/DatabaseRelatedDatasets"
+          },
+          "saved_queries": {
+            "$ref": "#/components/schemas/DatabaseRelatedSavedQueries"
+          }
+        },
+        "type": "object"
+      },
+      "DatabaseRelatedSavedQueries": {
+        "properties": {
+          "count": {
+            "description": "Saved queries deleted along with the database",
+            "type": "integer"
           }
         },
         "type": "object"
