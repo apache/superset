@@ -474,7 +474,7 @@ def _stored_extension_value(plaintext: bytes, key: str) -> bytes:
     ).process_bind_param(plaintext, DIALECT)
 
 
-def _read_extension_value(stored: bytes, key: str) -> bytes:
+def _read_extension_value(stored: bytes, key: str) -> bytes | None:
     """What ExtensionStorageDAO.get_value() returns for a stored value."""
     return EncryptedBytesType(
         LargeBinary, key=key, engine=BackwardCompatibleAesEngine
