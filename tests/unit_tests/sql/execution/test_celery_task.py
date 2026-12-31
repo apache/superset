@@ -1638,6 +1638,49 @@ def test_execute_sql_task_with_mutation(
     mock_conn.commit.assert_called()
 
 
+@pytest.mark.parametrize(
+    ("executed_sql", "committed"),
+    [("INSERT INTO users VALUES (1)", True), ("SELECT 1", False)],
+    ids=["mutator-write", "read"],
+)
+def test_execute_sql_task_commits_write_from_per_statement_mutator(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+    executed_sql: str,
+    committed: bool,
+) -> None:
+    """A read the per-statement mutator turned into a write is committed."""
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    mock_query.database = mock_database
+    mock_query.select_as_cta = False
+    mock_query.sql = "SELECT 1"
+
+    mocker.patch(
+        "superset.sql.execution.celery_task._get_query", return_value=mock_query
+    )
+    mocker.patch(
+        "superset.sql.execution.celery_task.execute_sql_with_cursor",
+        return_value=[(executed_sql, mock_result_set, 5.0, 1)],
+    )
+    mocker.patch("superset.sql.execution.celery_task.results_backend", None)
+    mocker.patch("superset.sql.execution.celery_task.db.session")
+    mocker.patch("superset.dataframe.df_to_records", return_value=[])
+    mocker.patch("superset.sql.execution.celery_task.security_manager")
+    mocker.patch.dict(current_app.config, {"STATS_LOGGER": MagicMock()})
+
+    from .conftest import setup_mock_raw_connection
+
+    mock_conn = setup_mock_raw_connection(mock_database)
+
+    execute_sql_task(123, "SELECT 1")
+
+    assert mock_conn.commit.called is committed
+
+
 def _setup_worker_recheck_mocks(
     mocker: MockerFixture,
     mock_query: MagicMock,
