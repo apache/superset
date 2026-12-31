@@ -278,7 +278,10 @@ class EmailNotification(BaseNotification):  # pylint: disable=too-few-public-met
                 header_data=self._content.header_data,
             )
         if self._content.text:
-            return EmailContent(body=self._error_template(self._content.text))
+            return EmailContent(
+                body=self._error_template(self._content.text),
+                header_data=self._content.header_data,
+            )
         # Get the domain from the 'From' address ..
         # and make a message id without the < > in the end
 

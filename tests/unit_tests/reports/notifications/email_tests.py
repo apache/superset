@@ -677,3 +677,36 @@ def test_email_notification_embedded_data_float_format() -> None:
     assert "12345678901234.56" in body
     assert "0.1234567891" in body
     assert "<td>1.5</td>" in body
+
+
+def test_email_notification_error_preserves_header_data() -> None:
+    """Error EmailContent preserves header_data just like retry/failure templates."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.email import EmailNotification
+
+    header_data = {
+        "notification_format": "PNG",
+        "notification_type": "Alert",
+        "editors": [1],
+        "notification_source": None,
+        "chart_id": None,
+        "dashboard_id": None,
+        "slack_channels": None,
+        "execution_id": "test-execution-id",
+    }
+    content = NotificationContent(
+        name="test error alert",
+        text="Query timed out",
+        header_data=header_data,
+    )
+    recipient = ReportRecipients(
+        type=ReportRecipientType.EMAIL,
+        recipient_config_json='{"target": "test@example.com"}',
+    )
+    email_content = EmailNotification(
+        recipient=recipient, content=content
+    )._get_content()
+
+    assert email_content.header_data == header_data
+    assert "Query timed out" in email_content.body
