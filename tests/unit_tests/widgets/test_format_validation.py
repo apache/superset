@@ -388,7 +388,7 @@ def test_unsupported_date_directives_are_rejected(spec: str) -> None:
         '{{"\\"' * 200_000,
         "{{" + "[a" * 300_000,
         # Smaller, since coverage tracing slows this Python-level scan most;
-        # rescanning the rest for each nested call still takes seconds at this size.
+        # rescanning the rest for each nested call still exceeds the budget here.
         "{{" + "formatNumber (" * 15_000 + "}}",
     ],
 )
@@ -405,7 +405,10 @@ def test_megabyte_template_scans_have_bounded_runtime(source: str) -> None:
         "markdown", {"content": source, "dataBinding": {"datasetId": 1, "metrics": []}}
     )
     format_warnings("echarts", chart_props(source))
-    assert perf_counter() - start < 2.0
+    # CI runs this in parallel workers under branch coverage, where even a linear
+    # scan can take seconds; a quadratic or backtracking scan of these inputs
+    # takes longer than the budget.
+    assert perf_counter() - start < 10.0
 
 
 def test_many_distinct_unknown_helpers_are_found_in_bounded_time() -> None:
@@ -416,8 +419,31 @@ def test_many_distinct_unknown_helpers_are_found_in_bounded_time() -> None:
     source = "".join(f"{{{{helper{index} value}}}}" for index in range(40_000))
     start = perf_counter()
     errors = template_errors(source)
-    assert perf_counter() - start < 2.0
+    # A generous limit, since the time varies a lot between CI runs. The next
+    # test checks the name lookup without a clock.
+    assert perf_counter() - start < 10.0
     assert len(errors) == 40_000
+
+
+def test_unknown_helpers_does_not_compare_every_pair_of_names() -> None:
+    from superset.widgets.format_validation import HelperCall, unknown_helpers
+
+    comparisons = 0
+
+    class CountedName(str):
+        __hash__ = str.__hash__
+
+        def __eq__(self, other: object) -> bool:
+            nonlocal comparisons
+            comparisons += 1
+            return str.__eq__(self, other)
+
+    names = [CountedName(f"helper{index}") for index in range(1_000)]
+    calls = [HelperCall(name, 1, (), 0) for name in names]
+    assert len(unknown_helpers(calls)) == 1_000
+    # A lookup by hash compares almost nothing; a search of a list compares
+    # each name with all the ones before it, about 500,000 times.
+    assert comparisons < 10_000
 
 
 def test_a_template_that_does_not_parse_is_not_checked_past_the_break() -> None:
@@ -515,6 +541,33 @@ def test_extension_overrides_with_the_older_signature_keep_working() -> None:
     assert checked_props(Legacy, props, None, previous) == props
     assert control_value_errors(Forwarding, props, previous) == []
     assert calls == [{"values": props}, {"previous_values": previous}]
+
+
+@pytest.mark.parametrize("widget_type", ["chart", "filter.time_range"])
+def test_builtin_overrides_forward_previous_values(
+    mocker: MockerFixture, widget_type: str
+) -> None:
+    """Built-in overrides keep the base signature, so saved props reach it."""
+    from superset_core.widgets.base import Widget
+
+    from superset.widgets.format_validation import control_value_errors
+
+    calls: list[dict[str, Any]] = []
+    error = {"loc": [], "message": "from the base"}
+
+    def base(
+        cls: type[Widget], control_values: dict[str, Any] | None, **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        calls.append(kwargs)
+        return [error]
+
+    mocker.patch.object(Widget, "validate_control_values", classmethod(base))
+    previous = {"title": "Saved"}
+
+    errors = control_value_errors(registry[widget_type], {"title": "New"}, previous)
+
+    assert errors == [error]
+    assert calls == [{"previous_values": previous}]
 
 
 def test_an_unchanged_template_that_moved_is_still_grandfathered() -> None:

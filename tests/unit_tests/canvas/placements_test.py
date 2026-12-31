@@ -347,8 +347,9 @@ def test_a_role_without_canvas_write_may_change_no_widget(
     mocker.patch.object(
         security_manager,
         "can_access",
-        side_effect=lambda permission, view: (permission, view)
-        == ("can_read", "Canvas"),
+        side_effect=lambda permission, view: (
+            (permission, view) == ("can_read", "Canvas")
+        ),
     )
 
     assert placements.editable_widgets({"chart-1"}) == set()
@@ -369,8 +370,9 @@ def test_a_role_without_canvas_write_reads_no_draft(
     mocker.patch.object(
         security_manager,
         "can_access",
-        side_effect=lambda permission, view: (permission, view)
-        == ("can_read", "Canvas"),
+        side_effect=lambda permission, view: (
+            (permission, view) == ("can_read", "Canvas")
+        ),
     )
     load_draft = mocker.patch("superset.commands.canvas.placement_data.load_draft")
 

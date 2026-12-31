@@ -37,9 +37,10 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from collections.abc import Iterable
 from decimal import Decimal, ROUND_HALF_UP
 from functools import lru_cache
-from typing import Any, Iterable
+from typing import Any
 
 from babel.numbers import format_currency, get_currency_symbol
 from flask import current_app
@@ -448,7 +449,8 @@ def format_smart_number(value: float, signed: bool = False) -> str:
     Format ``value`` the way the frontend ``SMART_NUMBER`` formatter does.
 
     The notation is chosen by magnitude: SI prefixes (with ``G`` shown as ``B``)
-    for ``abs(value) >= 1000``, two decimals down to ``1``, four decimals down to
+    for values that round to ``1000`` at two decimal places (starting at
+    ``abs(value) >= 999.995``), two decimals down to ``1``, four decimals down to
     ``0.001`` (and for values that would round to ``1000µ``), a micro (``µ``)
     suffix down to ``1e-6``, and SI prefixes again
     below that. When ``signed`` is set, positive values are prefixed with ``+``.
@@ -460,7 +462,7 @@ def format_smart_number(value: float, signed: bool = False) -> str:
         body = "0"
     else:
         absolute = abs(value)
-        if absolute >= 1000:
+        if absolute >= 999.995:
             body = format_si(value, 3, trim=True, billions=True)
         elif absolute >= 1:
             body = trim_trailing_zeros(format(quantize_half_up(value, 2), ".2f"))

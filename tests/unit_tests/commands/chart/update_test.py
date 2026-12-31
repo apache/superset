@@ -192,10 +192,11 @@ def test_update_chart_editorship_enforced_for_regular_update(
 def test_update_chart_query_context_skips_editorship_check(
     mocker: MockerFixture,
 ) -> None:
-    """Query-context-only updates skip editorship but still require chart access."""
+    """A query-context-only update that backfills a missing context skips
+    editorship but still requires chart access."""
     find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
     find_by_id.return_value = mocker.MagicMock(
-        is_managed_externally=False, id=1, tags=[], dashboards=[]
+        is_managed_externally=False, id=1, tags=[], dashboards=[], query_context=None
     )
     raise_for_editorship = mocker.patch(
         "superset.commands.chart.update.security_manager.raise_for_editorship",
@@ -234,15 +235,20 @@ def test_update_chart_query_context_requires_chart_access(
         ).validate()
 
 
+@pytest.mark.parametrize("stored_query_context", [None, ""])
 def test_update_chart_query_context_non_editor_with_access_allowed(
-    mocker: MockerFixture,
+    mocker: MockerFixture, stored_query_context: str | None
 ) -> None:
     """A non-editor who has access to the chart (e.g. an alpha user with
-    datasource access, or a report worker) can perform a query-context-only
-    backfill: editorship is relaxed and ``raise_for_access`` does not deny."""
+    datasource access, or a report worker) can backfill a chart's missing query
+    context: editorship is relaxed and ``raise_for_access`` does not deny."""
     find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
     find_by_id.return_value = mocker.MagicMock(
-        is_managed_externally=False, id=1, tags=[], dashboards=[]
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        query_context=stored_query_context,
     )
     raise_for_editorship = mocker.patch(
         "superset.commands.chart.update.security_manager.raise_for_editorship",
@@ -259,6 +265,96 @@ def test_update_chart_query_context_non_editor_with_access_allowed(
 
     raise_for_editorship.assert_not_called()
     raise_for_access.assert_called_once_with(chart=find_by_id.return_value)
+
+
+_STORED_QUERY_CONTEXT = json.dumps(
+    {"datasource": {"id": 42, "type": "table"}, "queries": [{"columns": ["a"]}]}
+)
+
+
+def test_update_chart_query_context_non_editor_cannot_replace_stored_context(
+    mocker: MockerFixture,
+) -> None:
+    """A query-context-only update only backfills a missing context: replacing
+    one the chart already has needs editorship, like any other edit."""
+    find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
+    find_by_id.return_value = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        datasource_id=42,
+        datasource_type="table",
+        query_context=_STORED_QUERY_CONTEXT,
+    )
+    raise_for_editorship = mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_editorship",
+        side_effect=_editorship_exc(),
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_access")
+
+    with pytest.raises(ChartForbiddenError):
+        UpdateChartCommand(
+            1, _query_context_payload({"id": 42, "type": "table"})
+        ).validate()
+
+    raise_for_editorship.assert_called_once_with(find_by_id.return_value)
+
+
+def test_update_chart_query_context_editor_can_replace_stored_context(
+    mocker: MockerFixture,
+) -> None:
+    """An editor may replace a chart's stored query context; chart access is
+    still checked on this path."""
+    find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
+    find_by_id.return_value = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        datasource_id=42,
+        datasource_type="table",
+        query_context=_STORED_QUERY_CONTEXT,
+    )
+    raise_for_editorship = mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_editorship"
+    )
+    raise_for_access = mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_access"
+    )
+
+    UpdateChartCommand(
+        1, _query_context_payload({"id": 42, "type": "table"})
+    ).validate()
+
+    raise_for_editorship.assert_called_once_with(find_by_id.return_value)
+    raise_for_access.assert_called_once_with(chart=find_by_id.return_value)
+
+
+def test_update_chart_query_context_backfill_mismatched_datasource_is_rejected(
+    mocker: MockerFixture,
+) -> None:
+    """A non-editor's backfill must still target the chart's own datasource."""
+    find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
+    find_by_id.return_value = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        datasource_id=42,
+        datasource_type="table",
+        query_context=None,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_editorship",
+        side_effect=_editorship_exc(),
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_access")
+
+    with pytest.raises(ChartInvalidError):
+        UpdateChartCommand(
+            1, _query_context_payload({"id": 99, "type": "table"})
+        ).validate()
 
 
 def test_update_chart_query_context_denied_for_guest_user(
@@ -310,6 +406,66 @@ def test_update_chart_editor_can_perform_regular_update(
     exceptions = compute_subjects.call_args.args[2]
     assert properties["editors"] == [2]
     assert exceptions == []
+
+
+def _editor_update_chart_named(mocker: MockerFixture, slice_name: str) -> MagicMock:
+    """Patch an editor-path update of a chart whose stored name is ``slice_name``."""
+    chart: MagicMock = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        slice_name=slice_name,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.ChartDAO.find_by_id", return_value=chart
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_editorship")
+    mocker.patch("superset.commands.chart.update.compute_subjects")
+    return chart
+
+
+@pytest.mark.parametrize("name", ["   ", "\t\u00a0 ", "\ufeff"])
+def test_update_chart_accepts_unchanged_blank_name(
+    name: str, mocker: MockerFixture, app_context: None
+) -> None:
+    """Clients that resend the whole chart (Explore's overwrite save, the
+    properties modal) send the stored name back, so a chart whose name is
+    already blank must stay editable. The payload goes through the PUT schema
+    first, as it does in the API."""
+    _editor_update_chart_named(mocker, name)
+
+    properties = ChartPutSchema().load({"slice_name": name, "description": "new"})
+    UpdateChartCommand(1, properties).validate()
+
+
+@pytest.mark.parametrize("existing_name", ["Sales", "   "])
+def test_update_chart_rejects_changing_name_to_whitespace(
+    existing_name: str, mocker: MockerFixture, app_context: None
+) -> None:
+    """A new whitespace-only name is rejected under "slice_name", even when
+    it replaces a different blank one."""
+    _editor_update_chart_named(mocker, existing_name)
+
+    properties = ChartPutSchema().load({"slice_name": "\t\u00a0 "})
+    with pytest.raises(ChartInvalidError) as exc_info:
+        UpdateChartCommand(1, properties).validate()
+    assert exc_info.value.normalized_messages() == {
+        "slice_name": ["Name cannot consist of whitespace only."]
+    }
+
+
+@pytest.mark.parametrize("name", ["", None, "  Sales chart  "])
+def test_update_chart_accepts_new_empty_or_padded_name(
+    name: str | None, mocker: MockerFixture, app_context: None
+) -> None:
+    """Empty and null names stay allowed on PUT, as before, and a real name
+    keeps its surrounding whitespace."""
+    _editor_update_chart_named(mocker, "Sales")
+
+    properties = ChartPutSchema().load({"slice_name": name})
+    UpdateChartCommand(1, properties).validate()
+    assert properties["slice_name"] == name
 
 
 def _query_context_payload(datasource: object) -> dict[str, object]:

@@ -22,7 +22,7 @@ Pydantic schemas for dataset-related responses
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -112,7 +112,7 @@ class DatasetFilter(ColumnOperator):
         description="Operator to use. Use get_schema(model_type='dataset') for "
         "available operators.",
     )
-    value: str | int | float | bool | List[str | int | float | bool] = Field(
+    value: str | int | float | bool | list[str | int | float | bool] = Field(
         ..., description="Value to filter by (type depends on col and opr)"
     )
 
@@ -163,6 +163,7 @@ class DatasetFilter(ColumnOperator):
 
 class TableColumnInfo(BaseModel):
     column_name: str = Field(..., description="Column name")
+    is_calculated: bool = False
     verbose_name: str | None = Field(None, description="Verbose name")
     type: str | None = Field(None, description="Column type")
     is_dttm: bool | None = Field(None, description="Is datetime column")
@@ -177,7 +178,7 @@ class TableColumnInfo(BaseModel):
     @model_serializer(mode="wrap")
     def _filter_column_fields_by_context(
         self, serializer: Any, info: Any
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Filter column fields based on serialization context.
 
         If context contains 'column_fields', only include those fields plus
@@ -235,8 +236,8 @@ class DatasetInfo(BaseModel):
     created_on_humanized: str | None = Field(
         None, description="Humanized creation time"
     )
-    tags: List[TagInfo] = Field(default_factory=list, description="Dataset tags")
-    editors: List[SubjectInfo] = Field(
+    tags: list[TagInfo] = Field(default_factory=list, description="Dataset tags")
+    editors: list[SubjectInfo] = Field(
         default_factory=list, description="Dataset editors"
     )
     is_virtual: bool | None = Field(
@@ -255,6 +256,9 @@ class DatasetInfo(BaseModel):
     url: str | None = Field(None, description="Explore view URL for this dataset")
     sql: str | None = Field(None, description="SQL for virtual datasets")
     main_dttm_col: str | None = Field(None, description="Main datetime column")
+    currency_code_column: str | None = Field(
+        None, description="Column holding each row's currency code"
+    )
     partition_column: str | None = Field(
         None, description="Physical column the engine partitions on"
     )
@@ -267,15 +271,15 @@ class DatasetInfo(BaseModel):
     )
     offset: float | None = Field(None, description="Offset")
     cache_timeout: int | None = Field(None, description="Cache timeout")
-    params: Dict[str, Any | None] | None = Field(None, description="Extra params")
-    template_params: Dict[str, Any | None] | None = Field(
+    params: dict[str, Any | None] | None = Field(None, description="Extra params")
+    template_params: dict[str, Any | None] | None = Field(
         None, description="Template params"
     )
-    extra: Dict[str, Any | None] | None = Field(None, description="Extra metadata")
-    columns: List[TableColumnInfo] = Field(
+    extra: dict[str, Any | None] | None = Field(None, description="Extra metadata")
+    columns: list[TableColumnInfo] = Field(
         default_factory=list, description="Columns in the dataset"
     )
-    metrics: List[SqlMetricInfo] = Field(
+    metrics: list[SqlMetricInfo] = Field(
         default_factory=list,
         description="Saved metrics (pre-defined aggregations). "
         "NOT columns — use saved_metric=true in chart configs.",
@@ -291,7 +295,7 @@ class DatasetInfo(BaseModel):
     )
 
     @model_serializer(mode="wrap")
-    def _filter_fields_by_context(self, serializer: Any, info: Any) -> Dict[str, Any]:
+    def _filter_fields_by_context(self, serializer: Any, info: Any) -> dict[str, Any]:
         """Filter fields based on serialization context.
 
         If context contains 'select_columns', only include those fields.
@@ -319,7 +323,7 @@ class DatasetInfo(BaseModel):
 
 
 class DatasetList(PaginatedResponse[DatasetFilter]):
-    datasets: List[DatasetInfo]
+    datasets: list[DatasetInfo]
 
 
 class ListDatasetsRequest(
@@ -416,7 +420,7 @@ class DatasetError(BaseModel):
         )
 
 
-DEFAULT_GET_DATASET_INFO_COLUMNS: List[str] = [
+DEFAULT_GET_DATASET_INFO_COLUMNS: list[str] = [
     "id",
     "table_name",
     "schema",
@@ -426,16 +430,18 @@ DEFAULT_GET_DATASET_INFO_COLUMNS: List[str] = [
     "is_virtual",
     "description",
     "main_dttm_col",
+    "currency_code_column",
     "sql",
     "url",
     "columns",
     "metrics",
 ]
 
-DEFAULT_GET_DATASET_INFO_COLUMN_FIELDS: List[str] = [
+DEFAULT_GET_DATASET_INFO_COLUMN_FIELDS: list[str] = [
     "column_name",
     "type",
     "is_dttm",
+    "is_calculated",
 ]
 
 
@@ -486,6 +492,7 @@ class DatasetDiscoveryColumn(BaseModel):
     filterable: bool
     groupby: bool
     is_dttm: bool
+    is_calculated: bool = False
 
 
 class DatasetDiscoveryMetric(BaseModel):
@@ -539,14 +546,15 @@ class GetDatasetInfoRequest(MetadataCacheControl):
         ),
     ]
     select_columns: Annotated[
-        List[str],
+        list[str],
         Field(
             default_factory=lambda: list(DEFAULT_GET_DATASET_INFO_COLUMNS),
             description=(
                 "Top-level fields to include in the response. "
                 "Default set: 'id', 'table_name', 'schema', 'database_name', "
                 "'database_id', 'uuid', 'is_virtual', 'description', "
-                "'main_dttm_col', 'sql', 'url', 'columns', 'metrics'. "
+                "'main_dttm_col', 'currency_code_column', 'sql', 'url', "
+                "'columns', 'metrics'. "
                 "Additional available fields: 'certified_by', "
                 "'certification_details', 'changed_on', 'changed_on_humanized', "
                 "'created_on', 'created_on_humanized', 'tags', 'schema_perm', "
@@ -559,15 +567,14 @@ class GetDatasetInfoRequest(MetadataCacheControl):
         ),
     ]
     column_fields: Annotated[
-        List[str],
+        list[str],
         Field(
             default_factory=lambda: list(DEFAULT_GET_DATASET_INFO_COLUMN_FIELDS),
             description=(
                 "Per-column fields to include for entries in 'columns'. Defaults "
-                "to ['column_name','type','is_dttm']. Pass a wider list to "
-                "include 'verbose_name','groupby','filterable','description' "
-                "when needed, or 'expression' to see which columns are "
-                "calculated and their SQL."
+                "to ['column_name','type','is_dttm','is_calculated']. "
+                "Request 'verbose_name','groupby','filterable','description' "
+                "or 'expression' (SQL) explicitly when needed."
             ),
         ),
     ]
@@ -701,7 +708,7 @@ class CreateDatasetRequest(BaseModel):
         ),
     ]
     editors: Annotated[
-        List[int] | None,
+        list[int] | None,
         Field(
             default=None,
             description="Optional list of editor user IDs. "
@@ -769,6 +776,12 @@ class CreateVirtualDatasetRequest(BaseModel):
         None,
         description="Human-readable description of the dataset (optional).",
     )
+    currency_code_column: str | None = Field(
+        None,
+        max_length=250,
+        description="Column holding each row's currency code, for charts with "
+        "currency symbol 'AUTO' (optional).",
+    )
     metrics: list[CreateDatasetMetric] | None = Field(
         None,
         description="Optional list of saved metrics to create. Each metric "
@@ -813,7 +826,7 @@ class CreateVirtualDatasetResponse(BaseModel):
     dataset_name: str = Field(..., description="Name of the created dataset.")
     sql: str = Field(..., description="SQL query stored in the dataset.")
     database_id: int = Field(..., description="Database ID used.")
-    columns: List[str] = Field(
+    columns: list[str] = Field(
         default_factory=list,
         description="Column names available for charting. "
         "Use these when building chart configs.",
@@ -821,6 +834,10 @@ class CreateVirtualDatasetResponse(BaseModel):
     url: str | None = Field(
         None,
         description="URL to view/edit the dataset in Superset. None if failed.",
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Problems that did not stop the dataset from being created.",
     )
     error: str | None = Field(
         None,
@@ -912,7 +929,7 @@ class DatasetMetricProperties(OmittedMeansUnchanged):
             )
         return value
 
-    def updates(self) -> Dict[str, Any]:
+    def updates(self) -> dict[str, Any]:
         """Return only the metric properties explicitly provided by the caller.
 
         ``exclude_unset`` distinguishes "not provided" (leave the stored value
@@ -1007,7 +1024,7 @@ class UpdateDatasetMetricResponse(BaseModel):
     metric: DatasetMetricDetail | None = Field(
         None, description="The metric after the update. None if the update failed."
     )
-    updated_properties: List[str] = Field(
+    updated_properties: list[str] = Field(
         default_factory=list,
         description="Names of the metric properties that were updated.",
     )
@@ -1166,7 +1183,7 @@ class DatasetColumnProperties(OmittedMeansUnchanged):
             )
         return value
 
-    def updates(self) -> Dict[str, Any]:
+    def updates(self) -> dict[str, Any]:
         """Return only the column properties explicitly provided by the caller.
 
         ``exclude_unset`` distinguishes "not provided" (leave the stored value
@@ -1273,7 +1290,7 @@ class UpdateDatasetColumnResponse(BaseModel):
     column: DatasetColumnDetail | None = Field(
         None, description="The column after the update. None if the update failed."
     )
-    updated_properties: List[str] = Field(
+    updated_properties: list[str] = Field(
         default_factory=list,
         description="Names of the column properties that were updated.",
     )
@@ -1421,6 +1438,7 @@ UPDATABLE_DATASET_FIELDS: frozenset[str] = frozenset(
         "sql",
         "description",
         "main_dttm_col",
+        "currency_code_column",
         "cache_timeout",
     }
 )
@@ -1454,6 +1472,12 @@ class UpdateDatasetRequest(OmittedMeansUnchanged):
         None,
         description="Default datetime column; must be one of the dataset's "
         "columns (after re-sync, when columns are re-synced).",
+    )
+    currency_code_column: str | None = Field(
+        None,
+        max_length=250,
+        description="Column holding each row's currency code, for charts with "
+        "currency symbol 'AUTO'. Same rule as main_dttm_col; null clears it.",
     )
     cache_timeout: int | None = Field(
         None,
@@ -1499,7 +1523,7 @@ class UpdateDatasetRequest(OmittedMeansUnchanged):
             raise ValueError("cache_timeout must be an integer or null")
         return value
 
-    def updates(self) -> Dict[str, Any]:
+    def updates(self) -> dict[str, Any]:
         """Return only the dataset properties explicitly provided by the caller.
 
         ``exclude_unset`` distinguishes "not provided" (leave the stored value
@@ -1537,22 +1561,22 @@ class UpdateDatasetResponse(BaseModel):
 
     dataset_id: int | None = Field(None, description="Dataset ID")
     dataset_name: str | None = Field(None, description="Dataset name after update")
-    updated_properties: List[str] = Field(
+    updated_properties: list[str] = Field(
         default_factory=list,
         description="Names of the dataset properties that were updated.",
     )
     columns_synced: bool = Field(
         False, description="Whether columns were re-synced from the data source."
     )
-    added_columns: List[str] = Field(
+    added_columns: list[str] = Field(
         default_factory=list, description="Columns added by the re-sync."
     )
-    removed_columns: List[str] = Field(
+    removed_columns: list[str] = Field(
         default_factory=list,
         description="Columns removed by the re-sync. Charts that use them "
         "will fail until they are updated.",
     )
-    warnings: List[str] = Field(
+    warnings: list[str] = Field(
         default_factory=list,
         description="Problems that did not undo the update but need attention.",
     )
@@ -1648,14 +1672,14 @@ class QueryDatasetRequest(QueryCacheControl):
         ...,
         description="Dataset identifier — numeric ID or UUID string.",
     )
-    metrics: List[str] = Field(
+    metrics: list[str] = Field(
         default_factory=list,
         description=(
             "Saved metric names to compute (e.g. ['count', 'avg_revenue']). "
             "Use get_dataset_info to discover available metrics."
         ),
     )
-    columns: List[str] = Field(
+    columns: list[str] = Field(
         default_factory=list,
         description=(
             "Column/dimension names for GROUP BY or SELECT "
@@ -1663,7 +1687,7 @@ class QueryDatasetRequest(QueryCacheControl):
             "Use get_dataset_info to discover available columns."
         ),
     )
-    filters: List[QueryDatasetFilter] = Field(
+    filters: list[QueryDatasetFilter] = Field(
         default_factory=list,
         description=(
             'Filter conditions (e.g. [{"col": "status", "op": "==", "val": "active"}]).'
@@ -1695,7 +1719,7 @@ class QueryDatasetRequest(QueryCacheControl):
             "first datetime column in columns, else main_dttm_col."
         ),
     )
-    order_by: List[str] | None = Field(
+    order_by: list[str] | None = Field(
         default=None,
         description="Column or metric names to sort results by.",
     )
@@ -1746,7 +1770,7 @@ class QueryDatasetResponse(BaseModel):
 
     dataset_id: int = Field(..., description="Dataset ID")
     dataset_name: str = Field(..., description="Dataset name")
-    columns: List[DataColumn] = Field(
+    columns: list[DataColumn] = Field(
         default_factory=list, description="Column metadata for returned data"
     )
     data: JsonSafeRows = Field(default_factory=list, description="Query result rows")
@@ -1790,20 +1814,20 @@ class QueryDatasetResponse(BaseModel):
     cache_status: CacheStatus | None = Field(
         None, description="Cache hit/miss information"
     )
-    applied_filters: List[QueryDatasetFilter] = Field(
+    applied_filters: list[QueryDatasetFilter] = Field(
         default_factory=list,
         description="Requested filters, including time_range; see filter_status",
     )
-    filter_status: List[QueryDatasetFilterStatus] = Field(
+    filter_status: list[QueryDatasetFilterStatus] = Field(
         default_factory=list,
         description="Engine status of each applied_filters entry, in order",
     )
-    warnings: List[str] = Field(
+    warnings: list[str] = Field(
         default_factory=list, description="Any warnings encountered during execution"
     )
 
 
-def _parse_json_field(obj: Any, field_name: str) -> Dict[str, Any] | None:
+def _parse_json_field(obj: Any, field_name: str) -> dict[str, Any] | None:
     """Parse a field that may be stored as a JSON string into a dict."""
     value = getattr(obj, field_name, None)
     if isinstance(value, str):
@@ -1826,7 +1850,7 @@ def _calculated_expression(column: Any) -> str | None:
 
 
 def _certification_fields(
-    extra: Dict[str, Any] | None,
+    extra: dict[str, Any] | None,
 ) -> tuple[str | None, str | None]:
     """Extract ``(certified_by, certification_details)`` from parsed ``extra``.
 
@@ -1861,6 +1885,8 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
             params = json.loads(params)
         except (json.JSONDecodeError, TypeError):
             params = None
+    from superset.connectors.sqla.models import _is_calculated_column
+
     columns = [
         TableColumnInfo(
             column_name=getattr(col, "column_name", None) or "",
@@ -1870,7 +1896,8 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
             groupby=getattr(col, "groupby", None),
             filterable=getattr(col, "filterable", None),
             description=getattr(col, "description", None),
-            expression=_calculated_expression(col),
+            expression=(expression := _calculated_expression(col)),
+            is_calculated=expression is not None and _is_calculated_column(col),
         )
         for col in getattr(dataset, "columns", [])
     ]
@@ -1929,6 +1956,7 @@ def serialize_dataset_object(dataset: Any) -> DatasetInfo | None:
         ),
         sql=getattr(dataset, "sql", None),
         main_dttm_col=getattr(dataset, "main_dttm_col", None),
+        currency_code_column=getattr(dataset, "currency_code_column", None),
         partition_column=getattr(dataset, "partition_column", None),
         partition_mapped_column=getattr(dataset, "partition_mapped_column", None),
         offset=getattr(dataset, "offset", None),

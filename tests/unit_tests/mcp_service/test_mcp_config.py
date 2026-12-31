@@ -108,11 +108,11 @@ def test_get_default_instructions_forbid_disclosing_other_user_access_or_roles()
 
 
 _VERSION_AUTHOR_LIMITS: str = (
-    "next to that version, when the user asks about that specific chart's or "
-    "dashboard's history (only editors can read it). Do NOT use version authors "
-    "to answer who owns, edits, or can access X, do NOT aggregate them across "
-    "charts or dashboards to list people, and do NOT call version tools just to "
-    "identify people."
+    "next to that version, when the user asks about that specific chart's, "
+    "dashboard's or canvas' history (only editors can read it). Do NOT use "
+    "version authors to answer who owns, edits, or can access X, do NOT "
+    "aggregate them across charts, dashboards or canvases to list people, and "
+    "do NOT call version tools just to identify people."
 )
 
 
@@ -122,8 +122,8 @@ def test_get_default_instructions_allow_version_authors_only_for_history() -> No
 
     assert (
         "you may show the author name and time that "
-        "list_chart_versions/list_dashboard_versions return for each version, "
-        + _VERSION_AUTHOR_LIMITS
+        "list_chart_versions/list_dashboard_versions/list_canvas_versions return "
+        "for each version, " + _VERSION_AUTHOR_LIMITS
     ) in flat
     # The general rule and the dashboard-owners exception stay intact.
     assert "Do NOT disclose dashboard access lists" in flat
@@ -136,8 +136,18 @@ def test_get_default_instructions_allow_version_authors_only_for_history() -> No
 @pytest.mark.parametrize(
     ("disabled", "remaining"),
     [
-        ("list_chart_versions", "list_dashboard_versions"),
-        ("list_dashboard_versions", "list_chart_versions"),
+        (
+            "list_chart_versions",
+            "list_dashboard_versions/list_canvas_versions",
+        ),
+        (
+            "list_dashboard_versions",
+            "list_chart_versions/list_canvas_versions",
+        ),
+        (
+            "list_canvas_versions",
+            "list_chart_versions/list_dashboard_versions",
+        ),
     ],
 )
 def test_version_author_exception_stays_whole_when_one_tool_disabled(
@@ -153,10 +163,14 @@ def test_version_author_exception_stays_whole_when_one_tool_disabled(
     assert disabled not in flat
 
 
-def test_version_author_exception_absent_when_both_tools_disabled() -> None:
+def test_version_author_exception_absent_when_all_tools_disabled() -> None:
     """No version tools means no version-author exception at all."""
     instructions: str = get_default_instructions(
-        disabled_tools={"list_chart_versions", "list_dashboard_versions"}
+        disabled_tools={
+            "list_chart_versions",
+            "list_dashboard_versions",
+            "list_canvas_versions",
+        }
     )
 
     assert "Exception to the rule above" not in instructions
@@ -183,6 +197,32 @@ def test_get_default_instructions_read_form_data_before_write() -> None:
     assert '"datasource_type", "filters", "form_data"]' in flat
     assert "_response_truncated" in flat
     assert "Do NOT pass form_data back as config" in flat
+
+
+def test_get_default_instructions_ground_text_filter_values() -> None:
+    """Text filter values come from the column's real values, never a guess."""
+    instructions = get_default_instructions()
+
+    assert "To filter a chart or query on a text column" in instructions
+    assert "Do NOT\n   guess casing" in instructions
+    assert '"columns": ["<column>"], "metrics": ["count"]' in instructions
+    assert "SELECT DISTINCT <column>" in instructions
+    assert "Use the returned value exactly as shown in the filter." in instructions
+
+
+def test_ground_text_filter_values_drops_disabled_lookup_tools() -> None:
+    """A disabled lookup tool is not offered for grounding filter values."""
+    instructions = get_default_instructions(
+        disabled_tools={"query_dataset", "execute_sql"}
+    )
+
+    assert "To filter a chart or query on a text column" in instructions
+    assert "query_dataset" not in instructions
+    assert "execute_sql" not in instructions
+    section = instructions.split("To filter a chart or query on a text column")[1]
+    section = section.split("To find your own")[0]
+    assert "metric" not in section
+    assert "2. Use the returned value exactly as shown" in section
 
 
 def test_get_default_instructions_copy_recipe_routes_semantic_views() -> None:
@@ -243,6 +283,40 @@ def test_init_fastmcp_server_with_custom_app_name():
             assert custom_app_name in mock_mcp._mcp_server.instructions
             # Should not contain default Apache Superset branding
             assert "Apache Superset" not in mock_mcp._mcp_server.instructions
+
+
+@pytest.mark.parametrize(
+    ("configured", "argument", "expected"),
+    [
+        ("From config", None, "From config"),
+        ("From config", "From argument", "From argument"),
+        ("", None, ""),
+    ],
+)
+def test_init_fastmcp_server_uses_configured_instructions(
+    configured: str, argument: str | None, expected: str
+) -> None:
+    """MCP_INSTRUCTIONS replaces the built-in text unless a caller passes its own."""
+    mock_flask_app = MagicMock()
+    mock_flask_app.config = {"MCP_INSTRUCTIONS": configured}
+
+    with patch.dict(
+        "sys.modules",
+        {"superset.mcp_service.flask_singleton": MagicMock(app=mock_flask_app)},
+    ):
+        with patch("superset.mcp_service.app.mcp") as mock_mcp:
+            init_fastmcp_server(instructions=argument)
+
+            assert mock_mcp._mcp_server.instructions == expected
+
+
+def test_get_mcp_config_instructions_default_and_override() -> None:
+    """MCP_INSTRUCTIONS is unset by default and can be set by the operator."""
+    from superset.mcp_service.mcp_config import get_mcp_config
+
+    assert get_mcp_config()["MCP_INSTRUCTIONS"] is None
+    config = get_mcp_config({"MCP_INSTRUCTIONS": "Custom"})
+    assert config["MCP_INSTRUCTIONS"] == "Custom"
 
 
 def test_init_fastmcp_server_derives_server_name_from_app_name():
@@ -314,6 +388,52 @@ def test_get_mcp_config_respects_app_config_override() -> None:
     custom = {"execute_sql", "health_check"}
     config = get_mcp_config({"MCP_DISABLED_TOOLS": custom})
     assert config["MCP_DISABLED_TOOLS"] == custom
+
+
+def test_analytics_timeout_is_opt_in() -> None:
+    from superset.mcp_service.mcp_config import get_mcp_config
+
+    key = "MCP_ANALYTICS_TIMEOUT_SECONDS"
+    assert get_mcp_config()[key] is None
+    assert get_mcp_config({key: None})[key] is None
+    assert get_mcp_config({key: 90})[key] == 90
+
+
+@pytest.mark.parametrize(
+    "value",
+    [0, -1, True, False, 1.5, 30.0, "30", "", pytest.param(10**400, id="overflow")],
+)
+def test_reject_invalid_analytics_timeout(value: object) -> None:
+    from superset.mcp_service.mcp_config import (
+        get_mcp_config,
+        get_mcp_config_with_overrides,
+    )
+
+    for load in (get_mcp_config, get_mcp_config_with_overrides):
+        with pytest.raises(ValueError, match="MCP_ANALYTICS_TIMEOUT_SECONDS"):
+            load({"MCP_ANALYTICS_TIMEOUT_SECONDS": value})
+
+
+@pytest.mark.parametrize("embedded", [True, False], ids=["embedded", "standalone"])
+def test_invalid_analytics_timeout_fails_at_startup(embedded: bool) -> None:
+    from runpy import run_path
+
+    from flask import Flask
+
+    from superset.extensions import appbuilder
+    from superset.mcp_service import flask_singleton
+
+    app = Flask(__name__)
+    app.config["MCP_ANALYTICS_TIMEOUT_SECONDS"] = 0
+    with (
+        app.app_context(),
+        patch.object(appbuilder, "_session", object() if embedded else None),
+        patch("superset.app.create_app", return_value=app) as create_app,
+        patch("superset.mcp_service.chart.registry.configure"),
+        pytest.raises(ValueError, match="MCP_ANALYTICS_TIMEOUT_SECONDS"),
+    ):
+        run_path(flask_singleton.__file__)
+    assert create_app.call_count == (0 if embedded else 1)
 
 
 def test_get_mcp_config_structured_output_is_opt_in() -> None:
@@ -698,3 +818,31 @@ def test_instructions_drop_the_draft_rules_without_the_draft_tools():
 
     assert "Canvas edits go through drafts" not in instructions
     assert "commit_canvas_draft" not in instructions
+
+
+def test_text_filter_lookup_uses_database_identifier_quoting() -> None:
+    """The SQL fallback must not prescribe double quotes for every dialect."""
+    instructions = get_default_instructions()
+    assert "SELECT DISTINCT <column> FROM ... LIMIT 50" in instructions
+    assert "quote identifiers the way this database requires" in instructions
+    assert 'SELECT DISTINCT "<column>"' not in instructions
+
+
+@pytest.mark.parametrize(
+    "disabled_tools",
+    [{"query_dataset"}, {"execute_sql"}, {"query_dataset", "execute_sql"}],
+)
+def test_text_filter_lookup_searches_beyond_the_first_page(
+    disabled_tools: set[str],
+) -> None:
+    """A limited sample cannot establish that a requested value is absent."""
+    instructions = get_default_instructions()
+    assert "A 50-row sample is not exhaustive" in instructions
+    assert "truncated" in instructions
+    assert "ILIKE" in instructions
+    assert "Only after a targeted lookup" in instructions
+    disabled = get_default_instructions(disabled_tools=disabled_tools)
+    for tool in disabled_tools:
+        assert tool not in disabled
+    assert "A 50-row sample is not exhaustive" in disabled
+    assert "Only after a targeted lookup" in disabled

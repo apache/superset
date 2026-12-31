@@ -72,6 +72,7 @@ const data: PlacementData = {
   rows: [{ restricted: 'old row' }],
   query: 'SELECT restricted FROM old_source',
   language: 'sql',
+  monthlyFormats: { month: '%b %Y' },
   fields: {
     restricted: {
       role: 'metric',
@@ -161,6 +162,7 @@ test('clears data for an unbound widget', async () => {
   );
   await waitFor(() => expect(result.current.query).toBe(data.query));
   expect(result.current.fields).toEqual(data.fields);
+  expect(result.current.monthlyFormats).toEqual(data.monthlyFormats);
   rerender({ props: {} });
   expect(result.current).toEqual({
     rows: [],

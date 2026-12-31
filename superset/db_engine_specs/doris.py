@@ -16,8 +16,9 @@
 # under the License.
 import logging
 import re
+from collections.abc import Callable
 from re import Pattern
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 from urllib import parse
 
 from flask_babel import gettext as __, lazy_gettext as _
@@ -150,6 +151,7 @@ class DorisEngineSpec(MySQLEngineSpec):
     encryption_parameters = {"ssl_mode": MYSQL_SSL_MODE_VERIFY_CA}
     supports_dynamic_schema = True
     supports_catalog = supports_dynamic_catalog = True
+    supports_table_swap = False
     # while technically supported by Doris, this generates invalid table identifiers
     supports_cross_catalog_queries = False
 
@@ -428,6 +430,12 @@ class DorisEngineSpec(MySQLEngineSpec):
             {},
         ),
     }
+
+    @classmethod
+    def get_column_description_limit_size(cls) -> int:
+        # The zero-row probe is verified against MySQL and MariaDB only, so keep
+        # the one-row probe until it is confirmed on Doris.
+        return 1
 
     @classmethod
     def epoch_ms_to_dttm(cls) -> str:

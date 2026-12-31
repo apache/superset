@@ -17,15 +17,7 @@
  * under the License.
  */
 import { useAppSelector } from 'src/views/store';
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  KeyboardEvent,
-  memo,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react';
 
 import { shallowEqual, useDispatch, useSelector } from 'react-redux';
 import { selectChartDatasources } from 'src/dashboard/util/charts/getIgnoredDashboardFilterIds';
@@ -144,6 +136,7 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
     indicatorsInitialState,
   );
   const [popoverVisible, setPopoverVisible] = useState(false);
+  const [popoverPinned, setPopoverPinned] = useState(false);
   const popoverTriggerRef = useRef<HTMLButtonElement>(null);
 
   const onHighlightFilterSource = useCallback(
@@ -153,8 +146,9 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
     [dispatch],
   );
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'Enter') {
+  const handleClick = () => {
+    if (!(popoverVisible && popoverPinned)) {
+      setPopoverPinned(true);
       setPopoverVisible(true);
     }
   };
@@ -318,6 +312,8 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
       onHighlightFilterSource={onHighlightFilterSource}
       setPopoverVisible={setPopoverVisible}
       popoverVisible={popoverVisible}
+      popoverPinned={popoverPinned}
+      setPopoverPinned={setPopoverPinned}
       popoverTriggerRef={popoverTriggerRef}
     >
       <StyledFilterCount
@@ -328,12 +324,13 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
             : t('Applied filters (%s)', filterCount)
         }
         aria-haspopup="true"
+        aria-expanded={popoverVisible}
         ref={popoverTriggerRef}
         className={cx(
           'filter-counts',
           !!appliedCrossFilterIndicators.length && 'has-cross-filters',
         )}
-        onKeyDown={handleKeyDown}
+        onClick={handleClick}
       >
         <Icons.FilterOutlined iconSize="m" />
         <StyledBadge
