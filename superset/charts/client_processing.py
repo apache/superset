@@ -339,7 +339,16 @@ def _apply_rollup_totals(  # pylint: disable=too-many-arguments,too-many-locals
             if row not in row_prefix_depth and column not in column_prefix_depth:
                 continue  # a leaf cell, already carrying its own value
             found, value = lookup(row, column)
-            if found:
+            if not found:
+                continue
+            try:
+                df.iloc[row_position, column_position] = value
+            except (TypeError, ValueError):
+                # The leaf-derived totals are numbers, but this one is text, a date,
+                # the placeholder of an empty total or an integer too large for the
+                # column. pandas 3 no longer widens the column for it.
+                as_objects = df.iloc[:, column_position].astype(object)
+                df.isetitem(column_position, as_objects)
                 df.iloc[row_position, column_position] = value
     return df
 
@@ -973,7 +982,12 @@ def _sample_dispersion(
         # zero-observation case, which `getattr(data, method)` otherwise
         # leaves as NaN instead of 0, unlike the Series branch below.
         return result.mask(data.count(axis=axis) <= 1, 0)
-    return getattr(data, method)() if len(data) > 1 else 0
+    # Count non-null observations, not physical rows, as in the DataFrame
+    # branch above: a cell holding one value plus NULLs (for example an
+    # AVG over an empty group next to a real one) is a single observation,
+    # so its spread is 0. Counting rows instead lets pandas return NaN
+    # for that cell, and the pivot then drops the whole row as all-NaN.
+    return getattr(data, method)() if data.count() > 1 else 0
 
 
 def sample_variance(

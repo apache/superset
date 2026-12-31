@@ -14,10 +14,21 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-from typing import Any
+import re
+from typing import Any, Optional
 
 SEPARATOR = ";"
+
+# tab_id comes from the query string and becomes part of a cache key. The frontend
+# sends an integer, or a shortid/nanoid id when browser storage is unavailable.
+TAB_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def cache_key(*args: Any) -> str:
     return SEPARATOR.join(str(arg) for arg in args)
+
+
+def valid_tab_id(tab_id: Optional[str]) -> Optional[str]:
+    if tab_id and TAB_ID_PATTERN.fullmatch(tab_id):
+        return tab_id
+    return None

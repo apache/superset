@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- `INTERVAL` columns on engines that rely on the default column type mappings
+  (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
+  columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not
+  treated as temporal. Filter values on them are passed as text (for example
+  `1 hour` on DuckDB). This applies to existing datasets without a re-sync.
+  Engines with their own interval mapping (ClickHouse, Postgres, Presto/Trino)
+  are unaffected.
+
 - Chart data requests made from a dashboard without a chart (`/api/v1/chart/data`
   with a `dashboardId` but no `slice_id`/`chart_id`, as the drill-to-detail
   CSV/XLSX download sends) now require the `can samples on Datasource`
@@ -120,6 +128,12 @@ assists people when migrating to a new version.
   `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
   groupings, and cached results may show the old values until they expire.
 
+- Apache DataFusion columns whose date format is `epoch_ms` or `epoch_us` now
+  keep their sub-second part when converted to timestamps, and values before
+  1970 are no longer rounded up to the next second. Existing charts on such
+  columns may show different timestamps or groupings, and cached results may
+  show the old values until they expire.
+
 - [48579](https://github.com/apache/superset/pull/48579): **Breaking:** MySQL
   connections using the `pymysql` driver (such as `mysql+pymysql://`,
   `mariadb+pymysql://` and `starrocks://`) now reject `local_infile` in the
@@ -181,6 +195,11 @@ assists people when migrating to a new version.
   format applies. Positive KPI decimals and explicit ECharts templates retain
   precedence; nonempty KPI affixes suppress the entire inherited format. No deployment
   currency default or database migration is introduced (CANVAS remains opt-in).
+- Role export and import are new Admin-only permissions, `can_export_roles` and
+  `can_import_roles`, added to the role export and import endpoints. Run
+  `superset init` after upgrading to register them; grant them to a custom role
+  only where an RBAC-write capability is intended, since an import can change
+  the permissions of any non-built-in role.
 - The MCP `get_table` tool, given a time range but no `time_column` on a
   semantic view, applies the range to the one temporal dimension in
   `dimensions`, else the view's default time dimension, else the only temporal
@@ -360,18 +379,24 @@ assists people when migrating to a new version.
   authorized metadata. This metadata does not grant access or change query
   validation.
 - [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
-- Extensions can now create at most 1000 shared ephemeral (Tier 2) keys each
-  through the storage REST API, which the frontend `ctx.storage.ephemeral.shared`
-  accessor uses. A request creating a new shared key past that is rejected
-  with a 413; updates to existing keys, user-scoped keys and backend writes are
-  not limited. A key counts until its TTL runs out. Change the limit with
-  `MAX_REST_SHARED_KEYS` in `EXTENSIONS_EPHEMERAL_STORAGE`, or set it to `None`
-  to turn it off. A deployment that replaces `EXTENSIONS_EPHEMERAL_STORAGE`
-  without that entry gets the default of 1000. A backend remove of a key, or an
-  overwrite while it is still stored, frees its slot. To reset an extension's
-  count, delete the cache entry `superset-ext:<extension id>:rest-shared-index`
-  from the ephemeral cache, or set the limit to `None` (the next REST write to a
-  new or REST-created shared key drops it). Hitting the limit logs a warning naming the extension.
+- [47880](https://github.com/apache/superset/pull/47880): Extensions can now
+  create at most 1000 shared ephemeral (Tier 2) keys each through the storage
+  REST API, which the frontend `ctx.storage.ephemeral.shared` accessor uses. The
+  limit is best-effort: the count is kept in the ephemeral cache and starts over
+  if the cache evicts it. A request creating a new shared key past the limit is
+  rejected with a 413; updates to existing keys, user-scoped keys and backend
+  writes are not limited. A key counts until its TTL runs out. Change the limit
+  with `MAX_REST_SHARED_KEYS` in `EXTENSIONS_EPHEMERAL_STORAGE`, or set it to
+  `None` to turn it off. A deployment that replaces
+  `EXTENSIONS_EPHEMERAL_STORAGE` without that entry gets the default of 1000. A
+  backend remove of a key, or an overwrite while it is still stored, frees its
+  slot unless the cache reports failure. If the index lock stays busy, a
+  backend overwrite still succeeds but its slot stays counted until its TTL.
+  To reset an extension's count, delete the cache entry
+  `superset-ext:<extension id>:rest-shared-index` from the ephemeral cache, or
+  set the limit to `None` (the next REST write to a new or REST-created shared
+  key drops it). Hitting the limit logs a warning naming the extension, at most
+  once a minute per extension in each process.
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example

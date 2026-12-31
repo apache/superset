@@ -1026,11 +1026,26 @@ def test_membership_rejects_colliding_non_member_view(
 def test_drill_via_dashboard_access_recognizes_semantic_member(
     access_fixtures: SimpleNamespace, app_context: None
 ) -> None:
-    """An embedded guest with dashboard access can pass
+    """A dashboard viewer with promiscuous dashboard access can pass
     the drill membership check for a member semantic view. Capability gating
     (``supports_drill_to_detail``) is separate and still denies semantic
     views today; this pins the membership primitive for the day a provider
     enables drill."""
+    sm: SupersetSecurityManager = _gate_sm()
+    with (
+        patch.object(sm, "is_guest_user", return_value=False),
+        patch.object(sm, "has_promiscuous_dashboard_access", return_value=True),
+    ):
+        assert sm.can_drill_dataset_via_dashboard_access(
+            access_fixtures.view, access_fixtures.semantic_dashboard
+        )
+
+
+def test_drill_via_dashboard_access_guest_semantic_member_needs_table(
+    access_fixtures: SimpleNamespace, app_context: None
+) -> None:
+    """An embedded guest's dataset allowlist lives in dataset-id space, so a
+    member semantic view is not drillable through the guest branch."""
     sm: SupersetSecurityManager = _gate_sm()
     with (
         patch(
@@ -1040,7 +1055,7 @@ def test_drill_via_dashboard_access_recognizes_semantic_member(
         patch.object(sm, "is_guest_user", return_value=True),
         patch.object(sm, "has_guest_access", return_value=True),
     ):
-        assert sm.can_drill_dataset_via_dashboard_access(
+        assert not sm.can_drill_dataset_via_dashboard_access(
             access_fixtures.view, access_fixtures.semantic_dashboard
         )
 

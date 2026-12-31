@@ -36,6 +36,8 @@ from flask import current_app
 from openpyxl.reader.excel import load_workbook
 from openpyxl.styles import Alignment
 
+from superset.utils.core import get_metric_names
+
 # Same grammar as ``superset.utils.number_format.D3_FORMAT_RE``.
 D3_FORMAT_RE = re.compile(
     r"^(?:(.)?([<>=^]))?([+\-( ])?([$#])?(0)?(\d+)?(,)?(?:\.(\d+))?(~)?([a-z%])?$",
@@ -43,6 +45,8 @@ D3_FORMAT_RE = re.compile(
 )
 SMART_NUMBER = "SMART_NUMBER"
 SMART_NUMBER_SIGNED = "SMART_NUMBER_SIGNED"
+# What the chart uses for a percentage metric without a format of its own
+PERCENT_3_POINT = ",.3%"
 
 ALLOWED_ALIGNMENTS = frozenset({"left", "center", "right"})
 
@@ -353,6 +357,17 @@ def styles_from_table_form_data(
         if isinstance(form_data.get("verbose_map"), dict)
         else None
     )
+    labels = verbose_map or {}
+    # The export has renamed the columns to their labels, so match on those
+    percent_metrics = {
+        str(labels.get(f"%{name}", f"%{name}"))
+        for name in get_metric_names(form_data.get("percent_metrics"))
+    }
+    # Styles are set per header, so skip one that a regular metric also has
+    percent_metrics -= {
+        str(labels.get(name, name))
+        for name in get_metric_names(form_data.get("metrics"))
+    }
 
     styles: dict[str, ExcelColumnDisplay] = {}
     for header_value in column_headers:
@@ -378,6 +393,10 @@ def styles_from_table_form_data(
         d3_number = config.get("d3NumberFormat") or _first_mapped_value(
             column_formats, aliases
         )
+        if header in percent_metrics:
+            # The chart gives these a default format and no currency
+            currency = None
+            d3_number = d3_number or PERCENT_3_POINT
         number_format = d3_number_to_excel(
             d3_number if isinstance(d3_number, str) else None, currency
         ) or d3_time_to_excel(config.get("d3TimeFormat"))
