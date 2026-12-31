@@ -44,6 +44,7 @@ from flask_babel import gettext as __
 from superset.charts.query_mode import is_tree_query_mode
 from superset.common.chart_data import ChartDataResultFormat
 from superset.common.grouping_sets import GROUPING_MARKER_SUFFIX
+from superset.common.utils.dataframe_utils import df_columns_to_num
 from superset.constants import SHOW_VALUES_AS_PERCENT_MODES, ShowValuesAs
 from superset.exceptions import QueryObjectValidationError
 from superset.extensions import event_logger
@@ -1524,6 +1525,9 @@ def pivot_table_v2(
         raise QueryObjectValidationError(__("A pivot table needs at least one metric"))
 
     metrics = [frame_label(name) for name in get_metric_names(requested_metrics)]
+    # Text MIN/MAX metrics reach this post-query pivot unconverted; aggregating
+    # them (e.g. Average) needs numbers.
+    df_columns_to_num(df, metrics)
     # A non-additive metric makes the chart query every rollup level at once:
     # the leaf rows describe the table, the rest are its database-computed
     # totals.

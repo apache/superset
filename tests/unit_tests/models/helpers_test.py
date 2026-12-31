@@ -8618,6 +8618,83 @@ def _date_range_comparison_frame(
     return main_df, result["df"]
 
 
+def test_time_comparison_converts_text_max_metric_to_numbers(
+    database: Database,
+) -> None:
+    """
+    The shifted frame of a time comparison carries its text MIN/MAX metric as
+    numbers, because the comparison query's own copy has no time offsets and
+    keeps that metric as text.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+    from superset.connectors.sqla.models import SqlaTable, TableColumn
+    from superset.models.helpers import QueryResult
+
+    table = SqlaTable(
+        database=database,
+        schema=None,
+        table_name="events",
+        columns=[
+            TableColumn(column_name="ts", is_dttm=True, type="TIMESTAMP"),
+            TableColumn(column_name="zip", type="TEXT"),
+        ],
+    )
+    query_object = QueryObject(
+        datasource=table,
+        columns=[
+            {
+                "label": "ts",
+                "sqlExpression": "ts",
+                "columnType": "BASE_AXIS",
+                "timeGrain": "P1D",
+            }
+        ],
+        metrics=[
+            {
+                "expressionType": "SIMPLE",
+                "aggregate": "MAX",
+                "column": {"column_name": "zip"},
+            }
+        ],
+        row_limit=1000,
+        time_offsets=["1 week ago"],
+        filters=[
+            {
+                "col": "ts",
+                "op": FilterOperator.TEMPORAL_RANGE,
+                "val": "2026-06-12 : 2026-06-15",
+            }
+        ],
+    )
+    main_df = pd.DataFrame(
+        {"ts": pd.date_range("2026-06-12", periods=3, freq="D"), "MAX(zip)": [1, 2, 3]}
+    )
+    shifted_df = pd.DataFrame(
+        {
+            "ts": pd.date_range("2026-06-05", periods=3, freq="D"),
+            "MAX(zip)": pd.Series(["02108", "77001", "10001"], dtype=object),
+        }
+    )
+
+    with patch.object(
+        table,
+        "query",
+        return_value=QueryResult(
+            df=shifted_df,
+            query="SELECT 1",
+            duration=timedelta(0),
+            sql_shifted_temporal_labels=set(),
+        ),
+    ):
+        result = table.processing_time_offsets(main_df.copy(), query_object)
+
+    assert result["df"]["MAX(zip)__1 week ago"].tolist() == [2108, 77001, 10001]
+
+
 @with_feature_flags(DATE_RANGE_TIMESHIFTS_ENABLED=True)
 def test_date_range_time_comparison_with_custom_named_x_axis(
     database: Database,
