@@ -18,7 +18,7 @@
  */
 import { ChartProps } from '@superset-ui/core';
 import { supersetTheme } from '@apache-superset/core/theme';
-import transformProps from '../../src/Tree/transformProps';
+import transformProps, { formatTooltip } from '../../src/Tree/transformProps';
 import { EchartsTreeChartProps } from '../../src/Tree/types';
 
 const formData = {
@@ -421,4 +421,24 @@ test('EchartsTree transformProps should find root node with null parent when roo
       }),
     }),
   );
+});
+
+test('renders tooltip title path as text', () => {
+  const tooltip = document.createElement('div');
+  tooltip.innerHTML = formatTooltip({
+    params: {
+      value: 3,
+      treeAncestors: [
+        { name: 'root' },
+        { name: '<NULL>' },
+        { name: '<b>x</b>' },
+      ],
+    } as Parameters<typeof formatTooltip>[0]['params'],
+    metricLabel: 'count',
+  });
+
+  expect(tooltip.querySelector('span')?.textContent).toBe(
+    'root ▸ <NULL> ▸ <b>x</b>',
+  );
+  expect(tooltip.querySelector('b')).toBeNull();
 });
