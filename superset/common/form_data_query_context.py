@@ -424,6 +424,52 @@ def orderby_from_form_data(
     return [[metrics[0], False]]
 
 
+def _is_query_form_metric(metric: Any) -> bool:
+    """Mirror the frontend's ``isQueryFormMetric``: a saved or an ad hoc metric."""
+    if isinstance(metric, str):
+        return True
+    return isinstance(metric, Mapping) and metric.get("expressionType") in {
+        "SIMPLE",
+        "SQL",
+    }
+
+
+def _pie_group_others(form_data: dict[str, Any], query: dict[str, Any]) -> None:
+    """
+    Pie's "Group remaining as Others", as ``Pie/buildQuery.ts`` asks for it.
+
+    The row limit keeps the groups with the largest metric and one more row
+    holds all the others. The frontend expresses that with the series limit:
+    the dimensions are the series, ranked by the chart's metric, and the row
+    limit grows by one to make room for the "Others" row. Without a positive
+    whole row limit, a dimension and a metric there is nothing to group, and
+    the flag is switched off so that a stale series limit in the form data
+    cannot bring the grouping back.
+    """
+    metric = form_data.get("metric")
+    columns = list(query.get("columns") or [])
+    row_limit = query.get("row_limit")
+    try:
+        limit = float(row_limit) if row_limit is not None else 0.0
+    except (TypeError, ValueError):
+        limit = 0.0
+    if (
+        not form_data.get("group_others_when_limit_reached")
+        or isinstance(row_limit, bool)
+        or limit <= 0
+        or not limit.is_integer()
+        or not columns
+        or not _is_query_form_metric(metric)
+    ):
+        query["group_others_when_limit_reached"] = False
+        return
+    query["series_columns"] = columns
+    query["series_limit"] = int(limit)
+    query["series_limit_metric"] = metric
+    query["group_others_when_limit_reached"] = True
+    query["row_limit"] = int(limit) + 1
+
+
 def _pie_contribution_post_processing(metrics: list[Any]) -> list[dict[str, Any]]:
     """
     Pie's ``contribution`` post-processing operator, or ``[]`` when it can't apply.
@@ -2023,6 +2069,7 @@ def build_query_objects_from_form_data(  # noqa: C901
     elif effective_viz == "pie":
         if form_data.get("sort_by_metric") and form_data.get("metric") is not None:
             query["orderby"] = [[form_data["metric"], False]]
+        _pie_group_others(form_data, query)
         query["post_processing"] = _pie_contribution_post_processing(
             list(query.get("metrics") or [])
         )

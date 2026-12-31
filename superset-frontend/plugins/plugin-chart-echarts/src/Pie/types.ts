@@ -52,6 +52,8 @@ export type EchartsPieFormData = QueryFormData &
     showLabelsThreshold: number;
     roseType: 'radius' | 'area' | null;
     thresholdForOther: number;
+    groupOthersWhenLimitReached?: boolean;
+    rowLimit?: number | string | null;
   };
 
 export enum EchartsPieLabelType {

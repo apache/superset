@@ -1217,3 +1217,93 @@ test('pie tooltip shows the saved metric label from the verbose map', () => {
 test('pie tooltip falls back to the metric name without a verbose label', () => {
   expect(getTooltipRow()).toContain('sum__num');
 });
+
+const getGroupedOthersChartProps = (
+  overrides: Partial<SqlaFormData> = {},
+  rows: Record<string, unknown>[] = [
+    { foo: 'Others', bar: 'Others', sum__num: 30, sum__num__contribution: 0.3 },
+    { foo: 'Sylvester', bar: 1, sum__num: 50, sum__num__contribution: 0.5 },
+    { foo: 'Arnold', bar: 2, sum__num: 20, sum__num__contribution: 0.2 },
+  ],
+) =>
+  new ChartProps({
+    formData: {
+      ...formData,
+      row_limit: 2,
+      group_others_when_limit_reached: true,
+      ...overrides,
+    },
+    width: 800,
+    height: 600,
+    queriesData: [{ data: rows }],
+    theme: supersetTheme,
+  }) as unknown as EchartsPieChartProps;
+
+const sliceNames = (transformed: ReturnType<typeof transformProps>) =>
+  (
+    (transformed.echartOptions.series as PieSeriesOption[])[0]
+      .data as PieChartDataItem[]
+  ).map(datum => datum.name);
+
+test('shows the groups beyond the row limit as one "Others" slice, last', () => {
+  const transformed = transformProps(getGroupedOthersChartProps());
+
+  // One name for the slice, whatever the number of dimensions.
+  expect(sliceNames(transformed)).toEqual([
+    'Sylvester, 1',
+    'Arnold, 2',
+    'Others',
+  ]);
+});
+
+test('offers no cross-filter or drill on the "Others" slice', () => {
+  const transformed = transformProps(getGroupedOthersChartProps());
+
+  // The click and context-menu handlers skip a slice without a labelMap
+  // entry: a filter on the literal "Others" would match no row.
+  expect(transformed.labelMap).toEqual({
+    'Sylvester, 1': ['Sylvester', 1],
+    'Arnold, 2': ['Arnold', 2],
+  });
+});
+
+test('treats a group named "Others" as data when the grouping is off', () => {
+  const transformed = transformProps(
+    getGroupedOthersChartProps({ group_others_when_limit_reached: false }),
+  );
+
+  expect(sliceNames(transformed)).toEqual([
+    'Others, Others',
+    'Sylvester, 1',
+    'Arnold, 2',
+  ]);
+  expect(transformed.labelMap['Others, Others']).toEqual(['Others', 'Others']);
+});
+
+test('needs every dimension to hold the literal to see the "Others" row', () => {
+  const transformed = transformProps(
+    getGroupedOthersChartProps({}, [
+      { foo: 'Others', bar: 1, sum__num: 30, sum__num__contribution: 0.6 },
+      { foo: 'Arnold', bar: 2, sum__num: 20, sum__num__contribution: 0.4 },
+    ]),
+  );
+
+  expect(sliceNames(transformed)).toEqual(['Others, 1', 'Arnold, 2']);
+  expect(transformed.labelMap['Others, 1']).toEqual(['Others', 1]);
+});
+
+test('folds a small "Others" row into the threshold\'s "Other" slice by name', () => {
+  const transformed = transformProps(
+    getGroupedOthersChartProps({ threshold_for_other: 10 }, [
+      { foo: 'Sylvester', bar: 1, sum__num: 95, sum__num__contribution: 0.95 },
+      {
+        foo: 'Others',
+        bar: 'Others',
+        sum__num: 5,
+        sum__num__contribution: 0.05,
+      },
+    ]),
+  );
+
+  expect(sliceNames(transformed)).toEqual(['Sylvester, 1', 'Other']);
+});

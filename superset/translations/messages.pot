@@ -12259,6 +12259,9 @@ msgstr ""
 msgid "Other color palettes"
 msgstr ""
 
+msgid "Others"
+msgstr ""
+
 msgid "Outdoors"
 msgstr ""
 
@@ -15619,6 +15622,9 @@ msgid "Shows a list of all series available at that point in time"
 msgstr ""
 
 msgid "Shows or hides markers for the time series"
+msgstr ""
+
+msgid "Shows the groups beyond the row limit as one \"Others\" slice, so the chart adds up to the whole. The row limit then keeps the groups with the largest values of the metric."
 msgstr ""
 
 msgid "Sign in"

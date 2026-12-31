@@ -1096,6 +1096,84 @@ def test_pie_carries_contribution_post_processing() -> None:
     ]
 
 
+def test_pie_groups_rows_beyond_the_limit_as_others() -> None:
+    # Pie/buildQuery.ts asks for the "Others" row through the series limit: the
+    # dimensions are the series, ranked by the metric, and the row limit grows
+    # by one to make room for the extra row.
+    form_data = {
+        "metric": "count",
+        "groupby": ["c", "d"],
+        "row_limit": 10,
+        "group_others_when_limit_reached": True,
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type="pie")[
+        "queries"
+    ][0]
+    assert query["series_columns"] == ["c", "d"]
+    assert query["series_limit"] == 10
+    assert query["series_limit_metric"] == "count"
+    assert query["group_others_when_limit_reached"] is True
+    assert query["row_limit"] == 11
+
+
+def test_pie_ranks_the_kept_groups_by_an_adhoc_metric() -> None:
+    metric = {"expressionType": "SQL", "sqlExpression": "SUM(x)", "label": "Total"}
+    form_data = {
+        "metric": metric,
+        "groupby": ["c"],
+        "row_limit": "5",
+        "group_others_when_limit_reached": True,
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type="pie")[
+        "queries"
+    ][0]
+    assert query["series_limit_metric"] == metric
+    assert query["series_limit"] == 5
+    assert query["row_limit"] == 6
+
+
+def test_pie_without_group_others_keeps_its_row_limit() -> None:
+    form_data = {"metric": "count", "groupby": ["c"], "row_limit": 10}
+    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type="pie")[
+        "queries"
+    ][0]
+    assert query["row_limit"] == 10
+    assert "series_columns" not in query
+    assert query["group_others_when_limit_reached"] is False
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        pytest.param({"row_limit": None}, id="no row limit"),
+        pytest.param({"row_limit": 0}, id="row limit of 0"),
+        pytest.param({"row_limit": 2.5}, id="row limit that is not whole"),
+        pytest.param({"row_limit": "many"}, id="row limit that is not a number"),
+        pytest.param({"groupby": []}, id="no dimension"),
+        pytest.param({"metric": None}, id="no metric"),
+    ],
+)
+def test_pie_does_not_group_others_without_what_it_needs(
+    overrides: dict[str, Any],
+) -> None:
+    # A series limit left over from another chart type must not bring the
+    # grouping back.
+    form_data = {
+        "metric": "count",
+        "groupby": ["c"],
+        "row_limit": 10,
+        "group_others_when_limit_reached": True,
+        "series_limit": 3,
+        **overrides,
+    }
+    query = build_query_context_from_form_data(form_data, DATASOURCE, viz_type="pie")[
+        "queries"
+    ][0]
+    assert query["group_others_when_limit_reached"] is False
+    assert "series_columns" not in query
+    assert query.get("row_limit") == overrides.get("row_limit", 10)
+
+
 def test_pie_contribution_uses_adhoc_metric_label() -> None:
     # getMetricLabel resolves an adhoc metric to its label; the renamed column
     # must match what the chart produces for the same metric.

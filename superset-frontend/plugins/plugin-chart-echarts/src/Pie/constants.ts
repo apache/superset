@@ -17,3 +17,10 @@
  * under the License.
  */
 export const CONTRIBUTION_SUFFIX = '__contribution' as const;
+
+/**
+ * What the server writes into every dimension of the row that holds the groups
+ * beyond the row limit. It is the literal the series limit uses for its own
+ * "Others" group (`_apply_series_others_grouping` in `superset/models/helpers.py`).
+ */
+export const OTHERS_GROUP_VALUE = 'Others' as const;
