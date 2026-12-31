@@ -92,6 +92,11 @@ assists people when migrating to a new version.
   `local_infile` value in `connect_args` is replaced with `0`. Remove the
   parameter from the URI to keep the connection working.
 
+- [48959](https://github.com/apache/superset/pull/48959): **Breaking:** Time
+  comparisons in the Table charts, Big Number with Time Period Comparison and
+  table reports show a change from zero to a negative value as -100%, and from a
+  negative value to zero as 100%. Both signs, and the arrow and color that
+  follow them, were reversed before.
 - `preview_widget` sends every widget type except `chart` to the
   `CANVAS_WIDGET_RENDERER_URL` renderer, not only `echarts`, at
   `<url>/render/<widget type>`, and the
