@@ -20,7 +20,7 @@ import copy
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any, cast
@@ -34,13 +34,14 @@ from superset.common.chart_data import ChartDataResultFormat, ChartDataResultTyp
 from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
-from superset.db_engine_specs.base import BaseEngineSpec
+from superset.db_engine_specs.base import BaseEngineSpec, TIME_LIMIT_EXCEPTIONS
 from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
 from superset.db_engine_specs.databricks import DatabricksPythonConnectorEngineSpec
 from superset.db_engine_specs.impala import ImpalaEngineSpec
 from superset.db_engine_specs.ocient import OcientEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.db_engine_specs.sqlite import SqliteEngineSpec
+from superset.exceptions import QueryStoppedException
 from superset.models.core import Database
 from superset.models.sql_lab import Query
 from superset.superset_typing import AdhocColumn
@@ -2180,3 +2181,75 @@ def test_failed_offset_never_populates_outer_chart_cache(
         context.get_df_payload_result(query)
     assert len(fetches) == 2
     cached.assert_not_called()
+
+
+@pytest.mark.parametrize("capture_path", ["chart", "async_chart", "mcp"])
+@pytest.mark.parametrize("operation", ["execute", "fetchone"])
+@pytest.mark.parametrize(
+    "exception_type", [*TIME_LIMIT_EXCEPTIONS, QueryStoppedException, RuntimeError]
+)
+def test_oracle_capture_interrupt_prevents_sibling_dispatch(
+    app_context: None,
+    capture_path: str,
+    operation: str,
+    exception_type: type[BaseException],
+) -> None:
+    """Every pre-dispatch capture preserves interrupts through the real Oracle hook."""
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+    from superset.mcp_service.worker import _active_call, warehouse_cursor
+    from superset.tasks.async_queries import _QueryCancellation
+    from superset.tasks.query_cancel import cancellable_chart_query
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Session lookup timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    database = MagicMock(id=5, db_engine_spec=OracleEngineSpec)
+    cursor = MagicMock()
+    # Raise once so a swallowed lookup error permits the user statement to run.
+    getattr(cursor, operation).side_effect = [error, None]
+    with ExitStack() as stack:
+        if capture_path == "chart":
+            stack.enter_context(_registry_env(1, _FakeCache()))
+            stack.enter_context(cancellable_chart_query("interrupt-test", database))
+        elif capture_path == "async_chart":
+            stack.enter_context(
+                patch(
+                    "superset.tasks.async_queries.get_context", return_value=MagicMock()
+                )
+            )
+            stack.enter_context(capture_cancel_id(_QueryCancellation(database)))
+        else:
+            token = _active_call.set(MagicMock())
+            stack.callback(_active_call.reset, token)
+
+        def dispatch() -> None:
+            """Enter the production cursor scope before submitting user SQL."""
+            scope = (
+                warehouse_cursor(database, cursor, None, None)
+                if capture_path == "mcp"
+                else tracked_cursor(cursor, database)
+            )
+            with scope:
+                cursor.execute("SELECT 1 FROM dual")
+
+        if exception_type is RuntimeError:
+            dispatch()
+            assert cursor.execute.call_args == call("SELECT 1 FROM dual")
+            assert cursor.execute.call_count == 2
+        else:
+            with pytest.raises(exception_type) as raised:
+                dispatch()
+            assert raised.value is error
+            cursor.execute.assert_called_once_with(
+                "SELECT SYS_CONTEXT('USERENV', 'SID'), "
+                "DBMS_DEBUG_JDWP.CURRENT_SESSION_SERIAL, "
+                "SYS_CONTEXT('USERENV', 'INSTANCE') FROM dual"
+            )
