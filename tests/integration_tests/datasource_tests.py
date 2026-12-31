@@ -460,6 +460,24 @@ class TestDatasource(SupersetTestCase):
         resp = self.get_json_resp("/datasource/save/", data, raise_on_error=False)
         assert "Duplicate column name(s): <new column>" in resp["error"]
 
+    def test_save_refused_keeps_database(self):
+        self.login(ADMIN_USERNAME)
+        new_db_id = self.create_fake_db().id
+        self.addCleanup(self.delete_fake_db)
+
+        with create_and_cleanup_table() as tbl:
+            database_id = tbl.database_id
+            datasource = self.get_json_resp(f"/datasource/get/table/{tbl.id}/")
+            datasource["database"]["id"] = new_db_id
+            datasource["columns"] = [{"column_name": "dup"}, {"column_name": "dup"}]
+            resp = self.client.post(
+                "/datasource/save/", data={"data": json.dumps(datasource)}
+            )
+            db.session.expire_all()
+
+            assert resp.status_code == 409
+            assert tbl.database_id == database_id
+
     def test_get_datasource(self):
         admin_user = self.get_user("admin")
         self.login(admin_user.username)

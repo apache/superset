@@ -355,3 +355,74 @@ def test_save_rolls_back_when_the_update_fails(
 
     mock_db.session.rollback.assert_called_once()
     mock_db.session.commit.assert_not_called()
+
+
+@patch("superset.views.datasource.views.db")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_refused_for_non_owner_keeps_database(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_db: MagicMock,
+) -> None:
+    from superset.commands.dataset.exceptions import DatasetForbiddenError
+
+    mock_orm = MagicMock(database_id=1)
+    mock_get_datasource.return_value = mock_orm
+    mock_security_manager.raise_for_ownership.side_effect = _security_exception()
+
+    with pytest.raises(DatasetForbiddenError):
+        _run_save(database={"id": 999})
+
+    assert mock_orm.database_id == 1
+    mock_orm.update_from_object.assert_not_called()
+    mock_db.session.commit.assert_not_called()
+
+
+@patch("superset.views.datasource.views._", lambda message, **kwargs: message)
+@patch("superset.views.datasource.views.json_error_response")
+@patch("superset.views.datasource.views.populate_owner_list", return_value=[])
+@patch("superset.views.datasource.views.db")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_refused_for_duplicate_columns_keeps_database(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_populate_owner_list: MagicMock,
+    mock_json_error_response: MagicMock,
+) -> None:
+    mock_orm = MagicMock(database_id=1)
+    mock_get_datasource.return_value = mock_orm
+
+    _run_save(
+        database={"id": 999},
+        columns=[{"column_name": "dup"}, {"column_name": "dup"}],
+    )
+
+    assert mock_json_error_response.call_args.kwargs["status"] == 409
+    assert mock_orm.database_id == 1
+    mock_orm.update_from_object.assert_not_called()
+    mock_db.session.commit.assert_not_called()
+
+
+@patch("superset.views.datasource.views.sanitize_datasource_data")
+@patch("superset.views.datasource.views.populate_owner_list", return_value=[])
+@patch("superset.views.datasource.views.db")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_accepted_sets_database(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_populate_owner_list: MagicMock,
+    mock_sanitize: MagicMock,
+) -> None:
+    mock_orm = MagicMock(database_id=1)
+    mock_get_datasource.return_value = mock_orm
+
+    _run_save(database={"id": 999})
+
+    assert mock_orm.database_id == 999
+    mock_orm.update_from_object.assert_called_once()
+    mock_db.session.commit.assert_called_once()

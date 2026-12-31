@@ -88,7 +88,6 @@ class Datasource(BaseSupersetView):
         orm_datasource = DatasourceDAO.get_datasource(
             DatasourceType(datasource_type), datasource_id
         )
-        orm_datasource.database_id = database_id
 
         if orm_datasource.owner_class is not None:
             try:
@@ -116,6 +115,7 @@ class Datasource(BaseSupersetView):
                 status=409,
             )
         try:
+            orm_datasource.database_id = database_id
             orm_datasource.update_from_object(datasource_dict)
             data = orm_datasource.data
             db.session.commit()  # pylint: disable=consider-using-transaction
