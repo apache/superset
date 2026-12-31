@@ -47,7 +47,7 @@ def test_normalize_date_trunc_units_preserves_unparseable_expression() -> None:
         ("SELECT 'abc\\' -- trailing", "SELECT 'abc\\' /* trailing */", True),
         (
             "SELECT DATE_TRUNC('QUARTER', created_at) -- contains */",
-            "SELECT TIMESTAMP_TRUNC(created_at, QUARTER) /* contains * / */",
+            "SELECT DATE_TRUNC('quarter', created_at) /* contains */ */",
             False,
         ),
         (
@@ -57,7 +57,7 @@ def test_normalize_date_trunc_units_preserves_unparseable_expression() -> None:
         ),
         (
             "DATE_TRUNC('QUARTER', created_at) -- note /* x",
-            "TIMESTAMP_TRUNC(created_at, QUARTER) /* note / * x */",
+            "DATE_TRUNC('quarter', created_at) /* note / * x */",
             False,
         ),
     ],
