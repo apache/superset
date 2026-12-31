@@ -24,13 +24,14 @@ import { test, expect, devices, Page } from '@playwright/test';
 // environment (FEATURE_FLAGS = {"MOBILE_CONSUMPTION_MODE": True}).
 import { TIMEOUT } from '../../utils/constants';
 import { URL } from '../../utils/urls';
+import { getDashboardByName } from '../../helpers/api/dashboard';
 import { gotoWithRetry } from '../../helpers/navigation';
 
 /**
  * Mobile dashboard viewing tests verify that dashboards can be viewed
  * and interacted with on mobile devices.
  *
- * These tests assume the World Bank's Data sample dashboard exists.
+ * These tests assume the World Bank's Data and Sales Dashboard examples exist.
  */
 
 // Use iPhone 12 viewport for mobile tests
@@ -44,36 +45,6 @@ async function openExampleDashboard(page: Page): Promise<void> {
     'world_health missing; run superset load_examples',
   ).toBe(200);
   await page.waitForLoadState('networkidle');
-}
-
-/**
- * Navigates to the World Bank's Data dashboard and returns a locator
- * for its mobile filter button. Skips the current test when the fixture
- * has no native filters configured.
- */
-async function getMobileFilterButton(page: Page) {
-  // Navigate directly to the World Bank's Data dashboard, which this
-  // spec's fixtures require, rather than an arbitrary first card from
-  // the list. Whether it has native filters configured depends on the
-  // fixture, so callers skip themselves when none are present.
-  await openExampleDashboard(page);
-
-  // Give filters time to load
-  await page.waitForTimeout(2000);
-
-  const filterButton = page
-    .locator('[data-test="mobile-filters-trigger"]')
-    .or(page.locator('[aria-label="Open filters"]'));
-
-  const filterCount = await filterButton.count();
-
-  test.skip(
-    filterCount === 0,
-    'world_health dashboard fixture has no native filters configured; ' +
-      'cannot verify mobile filter behavior.',
-  );
-
-  return filterButton;
 }
 
 test.describe('Mobile Dashboard Viewing', () => {
@@ -226,23 +197,20 @@ test.describe('Mobile Filter Drawer', () => {
     userAgent: mobileViewport.userAgent,
   });
 
-  test('filter button appears on dashboards with filters', async ({ page }) => {
-    const filterButton = await getMobileFilterButton(page);
+  test('opens the drawer with the Country filter', async ({ page }) => {
+    const dashboard = await getDashboardByName(page, 'Sales Dashboard');
+    expect(
+      dashboard,
+      'Sales Dashboard missing; run superset load_examples',
+    ).toBeTruthy();
 
-    await expect(filterButton.first()).toBeVisible();
-  });
+    await gotoWithRetry(page, `dashboard/${dashboard!.id}/`);
+    const trigger = page.getByTestId('mobile-filters-trigger');
+    await expect(trigger).toBeVisible({ timeout: TIMEOUT.PAGE_LOAD });
+    await trigger.click();
 
-  test('filter drawer opens when filter button is tapped', async ({ page }) => {
-    const filterButton = await getMobileFilterButton(page);
-
-    await filterButton.first().click();
-
-    // Filter drawer should open
-    const drawer = page
-      .locator('.ant-drawer-open')
-      .or(page.locator('[data-test="filter-bar"]'));
-
-    await expect(drawer.first()).toBeVisible({
+    const filters = page.getByRole('dialog').getByTestId('filter-bar');
+    await expect(filters.getByText('Country', { exact: true })).toBeVisible({
       timeout: TIMEOUT.FORM_LOAD,
     });
   });
