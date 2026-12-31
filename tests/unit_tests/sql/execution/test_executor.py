@@ -49,6 +49,7 @@ from superset_core.queries.types import (
 from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
 from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
+from superset.exceptions import QueryStoppedException
 from superset.models.core import Database
 from superset.sql.parse import LimitMethod, SQLScript, SQLStatement
 from tests.unit_tests.conftest import with_feature_flags
@@ -5028,6 +5029,351 @@ def test_build_statement_blocks_rejects_statementless_sql(
         build_statement_blocks(
             parsed_script, mock_database.db_engine_spec, mock_database
         )
+
+
+def _sync_run_with_cancel_id(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    cancel_query_id: str | None | BaseException,
+    committed: bool = True,
+) -> tuple[list[Any], MagicMock, list[str]]:
+    """Run the sync executor's statement stage and record what happened when."""
+    from superset.sql.execution.executor import SQLExecutor
+
+    events: list[str] = []
+    mock_query.set_extra_json_key.side_effect = lambda key, value: (
+        mock_query.extra.__setitem__(key, value)
+    )
+
+    def get_cancel_query_id(cursor: Any, query: Any) -> str | None:
+        events.append("get_cancel_query_id")
+        if isinstance(cancel_query_id, BaseException):
+            raise cancel_query_id
+        return cancel_query_id
+
+    mock_database.db_engine_spec.get_cancel_query_id.side_effect = get_cancel_query_id
+    mock_database.db_engine_spec.execute.side_effect = lambda *args: events.append(
+        "execute"
+    )
+    cursor = create_mock_cursor(["n"])
+    mock_database.get_raw_connection.return_value = create_mock_connection(cursor)
+    mocker.patch.dict(current_app.config, {"QUERY_LOGGER": None, "SQL_MAX_ROW": None})
+    mocker.patch("superset.sql.execution.executor.db.session")
+
+    def commit_unless_stopped(query: Any, keep_success: bool = False) -> bool:
+        events.append("commit")
+        return committed
+
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped",
+        side_effect=commit_unless_stopped,
+    )
+    mocker.patch(
+        "superset.sql.execution.executor.SQLExecutor._log_query", return_value=None
+    )
+    script = SQLScript("SELECT 1", "postgresql")
+    results = SQLExecutor(mock_database)._execute_statements(
+        script, script, None, None, mock_query
+    )
+    return results, cursor, events
+
+
+def test_sync_execution_publishes_cancel_handle_before_running(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """Stop can cancel a sync run: its cancel handle is on the row before it runs."""
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
+
+    results, _, events = _sync_run_with_cancel_id(
+        mocker, mock_database, mock_query, "pid-4242"
+    )
+
+    assert len(results) == 1
+    assert mock_query.extra[QUERY_CANCEL_KEY] == "pid-4242"
+    assert mock_query.extra[QUERY_DISPATCHED_KEY] is True
+    # The handle is committed before the statement is submitted.
+    assert events.index("get_cancel_query_id") < events.index("commit")
+    assert events.index("commit") < events.index("execute")
+
+
+def test_sync_execution_records_dispatch_without_a_cancel_handle(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """An engine with no handle is recorded as dispatched, not as early intent."""
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
+
+    results, _, _ = _sync_run_with_cancel_id(mocker, mock_database, mock_query, None)
+
+    assert len(results) == 1
+    assert QUERY_CANCEL_KEY not in mock_query.extra
+    assert mock_query.extra[QUERY_DISPATCHED_KEY] is True
+
+
+def test_sync_execution_does_not_run_when_stopped_before_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """A Stop that won the row before the handle was published runs nothing."""
+    results, _, events = _sync_run_with_cancel_id(
+        mocker, mock_database, mock_query, "pid-4242", committed=False
+    )
+
+    assert results == []
+    assert events == ["get_cancel_query_id", "commit"]
+
+
+def test_sync_execution_survives_a_failing_cancel_handle_lookup(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+) -> None:
+    """A handle lookup that raises leaves the run without one; it still runs."""
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
+
+    results, _, events = _sync_run_with_cancel_id(
+        mocker, mock_database, mock_query, RuntimeError("handle unavailable")
+    )
+
+    assert len(results) == 1
+    assert QUERY_CANCEL_KEY not in mock_query.extra
+    assert mock_query.extra[QUERY_DISPATCHED_KEY] is True
+    assert events.index("get_cancel_query_id") < events.index("commit")
+    assert events.index("commit") < events.index("execute")
+
+
+@pytest.mark.parametrize("second_handle", [None, RuntimeError("lookup failed")])
+def test_sync_cancel_publication_clears_previous_cursor_handle(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    second_handle: str | None | Exception,
+    app_context: None,
+) -> None:
+    """A retry must not leave Stop targeting the previous connection."""
+    from superset.constants import QUERY_CANCEL_KEY, QUERY_DISPATCHED_KEY
+    from superset.models.sql_lab import Query
+    from superset.sql.execution.executor import publish_cancel_handle
+
+    query = Query(extra_json='{"unrelated": true}')
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped", return_value=True
+    )
+    mock_database.db_engine_spec.get_cancel_query_id.side_effect = [
+        "previous-cursor",
+        second_handle,
+    ]
+    assert publish_cancel_handle(mock_database, MagicMock(), query)
+    assert query.extra[QUERY_CANCEL_KEY] == "previous-cursor"
+    assert publish_cancel_handle(mock_database, MagicMock(), query)
+    assert QUERY_CANCEL_KEY not in query.extra
+    assert query.extra[QUERY_DISPATCHED_KEY] is True
+    assert query.extra["unrelated"] is True
+
+
+def test_sync_clickhouse_dispatch_uses_published_cancel_id(
+    mocker: MockerFixture, mock_database: MagicMock, app_context: None
+) -> None:
+    """The synchronous warehouse call receives exactly the ID Stop reads."""
+    from superset.constants import QUERY_CANCEL_KEY
+    from superset.models.sql_lab import Query
+    from superset.sql.execution.executor import SQLExecutor
+
+    mock_database.db_engine_spec = ClickHouseConnectEngineSpec
+    query = Query(id=42, database=mock_database, status="running", progress=0)
+    cursor = create_mock_cursor(["n"])
+    cursor.description = None
+    mock_database.get_raw_connection.return_value = create_mock_connection(cursor)
+    mocker.patch("superset.sql.execution.executor.db.session")
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped", return_value=True
+    )
+    mocker.patch.object(
+        ClickHouseConnectEngineSpec, "get_log_comment", return_value=None
+    )
+    mocker.patch("superset.sql.execution.executor.SQLExecutor._log_query")
+    script = SQLScript("SELECT 1", "clickhousedb")
+
+    results = SQLExecutor(mock_database)._execute_statements(
+        script, script, None, None, query
+    )
+
+    assert len(results) == 1
+    assert query.extra[QUERY_CANCEL_KEY]
+    assert (
+        cursor.execute.call_args.kwargs["settings"]["query_id"]
+        == (query.extra[QUERY_CANCEL_KEY])
+    )
+
+
+def test_sync_dispatch_retains_deadline_without_async_polling(
+    mocker: MockerFixture, mock_database: MagicMock, app_context: None
+) -> None:
+    """Query-aware dispatch must not opt synchronous runs into async polling."""
+    from superset.models.sql_lab import Query
+    from superset.sql.execution.cancellation import check_deadline
+    from superset.sql.execution.executor import execute_sql_with_cursor
+
+    mock_database.db_engine_spec = PostgresEngineSpec
+    query = Query(id=42, database=mock_database, status="running", progress=0)
+    cursor = create_mock_cursor(["n"])
+    cursor.description = None
+    execute = mocker.patch.object(PostgresEngineSpec, "execute")
+    handle_cursor = mocker.patch.object(PostgresEngineSpec, "handle_cursor")
+    mocker.patch("superset.sql.execution.executor.db.session")
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped", return_value=True
+    )
+    deadline = mocker.Mock(side_effect=[None, TimeoutError("deadline expired")])
+    token = check_deadline.set(deadline)
+    try:
+        with pytest.raises(TimeoutError, match="deadline expired"):
+            execute_sql_with_cursor(
+                mock_database, cursor, ["SELECT 1", "SELECT 2"], query
+            )
+    finally:
+        check_deadline.reset(token)
+
+    execute.assert_called_once_with(cursor, "SELECT 1", mock_database)
+    handle_cursor.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "exception_type", [*TIME_LIMIT_EXCEPTIONS, QueryStoppedException]
+)
+def test_sync_cancel_lookup_interrupt_prevents_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+    exception_type: type[BaseException],
+) -> None:
+    """A one-shot timeout or Stop during handle lookup must prevent execution."""
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Handle lookup timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    with pytest.raises(exception_type) as raised:
+        _sync_run_with_cancel_id(mocker, mock_database, mock_query, error)
+
+    assert raised.value is error
+    mock_database.db_engine_spec.execute.assert_not_called()
+    cursor = (
+        mock_database.get_raw_connection.return_value.__enter__.return_value.cursor()
+    )
+    cursor.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["flush", "refresh"])
+@pytest.mark.parametrize("exception_type", [*TIME_LIMIT_EXCEPTIONS, RuntimeError])
+def test_sync_clickhouse_metadata_interrupt_prevents_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    app_context: None,
+    operation: str,
+    exception_type: type[BaseException],
+) -> None:
+    """Metadata timeouts abort dispatch; ordinary metadata failures fall back."""
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+    from superset.models.sql_lab import Query
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Metadata refresh timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    session = mocker.patch("superset.db_engine_specs.clickhouse.db.session")
+    getattr(session, operation).side_effect = error
+    mocker.patch.object(
+        ClickHouseConnectEngineSpec, "get_log_comment", return_value=None
+    )
+    query = Query(id=42, database=mock_database, status="running", progress=0)
+    cursor = create_mock_cursor(["n"])
+    cursor.description = None
+
+    if isinstance(error, RuntimeError):
+        ClickHouseConnectEngineSpec.execute_sync_with_cursor(cursor, "SELECT 1", query)
+        cursor.execute.assert_called_once()
+    else:
+        with pytest.raises(exception_type) as raised:
+            ClickHouseConnectEngineSpec.execute_sync_with_cursor(
+                cursor, "SELECT 1", query
+            )
+        assert raised.value is error
+        cursor.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["execute", "fetchone"])
+@pytest.mark.parametrize(
+    "exception_type", [*TIME_LIMIT_EXCEPTIONS, QueryStoppedException]
+)
+def test_sync_oracle_cancel_lookup_interrupt_prevents_dispatch(
+    mocker: MockerFixture,
+    mock_database: MagicMock,
+    mock_query: MagicMock,
+    app_context: None,
+    operation: str,
+    exception_type: type[BaseException],
+) -> None:
+    """An interruption in the real Oracle lookup must run only the session lookup."""
+    from superset.db_engine_specs.oracle import OracleEngineSpec
+    from superset.errors import ErrorLevel, SupersetErrorType
+    from superset.exceptions import SupersetTimeoutException
+    from superset.sql.execution.executor import SQLExecutor
+
+    error = (
+        SupersetTimeoutException(
+            error_type=SupersetErrorType.BACKEND_TIMEOUT_ERROR,
+            message="Session lookup timed out",
+            level=ErrorLevel.ERROR,
+        )
+        if exception_type is SupersetTimeoutException
+        else exception_type()
+    )
+    cursor = create_mock_cursor(["n"])
+    getattr(cursor, operation).side_effect = error
+    mock_database.db_engine_spec = OracleEngineSpec
+    mock_database.get_raw_connection.return_value = create_mock_connection(cursor)
+    mocker.patch.dict(current_app.config, {"QUERY_LOGGER": None, "SQL_MAX_ROW": None})
+    mocker.patch("superset.sql.execution.executor.db.session")
+    mocker.patch(
+        "superset.sql.execution.utils.commit_query_unless_stopped", return_value=True
+    )
+    mocker.patch("superset.sql.execution.executor.SQLExecutor._log_query")
+    script = SQLScript("SELECT 1", "oracle")
+
+    with pytest.raises(exception_type) as raised:
+        SQLExecutor(mock_database)._execute_statements(
+            script, script, None, None, mock_query
+        )
+
+    assert raised.value is error
+    cursor.execute.assert_called_once_with(
+        "SELECT SYS_CONTEXT('USERENV', 'SID'), "
+        "DBMS_DEBUG_JDWP.CURRENT_SESSION_SERIAL, "
+        "SYS_CONTEXT('USERENV', 'INSTANCE') FROM dual"
+    )
 
 
 # =============================================================================
