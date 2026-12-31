@@ -801,6 +801,7 @@ def test_unrelated_python_changes_skip_presto_hive(path: str) -> None:
         "superset/semantic_layers/execution.py",
         "superset/integrations/teams/models.py",
         "superset/utils/database.py",
+        "superset/utils/metadata.py",
         # The integration tests themselves: some run on one backend only.
         "tests/integration_tests/query_context_tests.py",
         "tests/integration_tests/dashboards/api_tests.py",
@@ -867,6 +868,203 @@ def test_presto_hive_marked_tests_are_in_db_engines() -> None:
         )
     ]
     assert not missing, f"marked tests outside db-engines: {missing}"
+
+
+# How code asks which backend the metadata database is: a comparison on the
+# dialect's name, or a column type that varies by dialect.
+DIALECT_CHECKS = re.compile(r"\bdialect\.name\b|\.with_variant\(")
+
+# Files with a dialect check that the MySQL and SQLite legs don't have to run
+# for, each with the reason.
+DIALECT_CHECKS_OUTSIDE_DB_BACKENDS = {
+    "superset/jinja_context.py": (
+        "checks the dialect of the database a query runs on, and only for "
+        "postgresql and duckdb"
+    ),
+}
+
+
+def _dialect_check_gaps(allowed: dict[str, str]) -> tuple[list[str], list[str]]:
+    """Returns the files under superset/ with a dialect check that are neither
+    in "db-backends" nor in `allowed`, and the `allowed` entries that no
+    longer need to be there (no dialect check left, or matched by the group)."""
+    repo_root = Path(change_detector.__file__).resolve().parent.parent
+    checked = {
+        path.relative_to(repo_root).as_posix()
+        for path in (repo_root / "superset").rglob("*.py")
+        if DIALECT_CHECKS.search(path.read_text(encoding="utf-8"))
+    }
+    outside = {
+        path
+        for path in checked
+        if not change_detector.detect_changes(
+            [path], change_detector.PATTERNS["db-backends"]
+        )
+    }
+    return sorted(outside - set(allowed)), sorted(set(allowed) - outside)
+
+
+def test_dialect_checks_are_in_db_backends() -> None:
+    """Every file under superset/ that checks the dialect matches the group
+    or is listed with a reason, so a PR that adds a backend-specific branch
+    elsewhere doesn't skip the MySQL and SQLite legs."""
+    missing, stale = _dialect_check_gaps(DIALECT_CHECKS_OUTSIDE_DB_BACKENDS)
+    assert not missing, (
+        'Add these to PATTERNS["db-backends"] in scripts/change_detector.py, or '
+        f"to DIALECT_CHECKS_OUTSIDE_DB_BACKENDS with a reason: {missing}"
+    )
+    assert not stale, f"Remove from DIALECT_CHECKS_OUTSIDE_DB_BACKENDS: {stale}"
+
+
+def test_dialect_check_gaps_reports_unlisted_and_stale_entries() -> None:
+    """An unlisted file is reported, and so is a listed file that is in the
+    group or has no dialect check."""
+    missing, stale = _dialect_check_gaps(
+        {
+            "superset/utils/core.py": "in the group",
+            "superset/charts/schemas.py": "no dialect check",
+        }
+    )
+    assert missing == ["superset/jinja_context.py"]
+    assert stale == ["superset/charts/schemas.py", "superset/utils/core.py"]
+
+
+REPORT_JOB = "report-master-db-leg-failures"
+
+# Stands in for `gh`: logs each call on one line. The issue lookup prints 7
+# (as `--jq` would print the number) for the job named in GH_OPEN_ISSUE_FOR,
+# and fails when GH_LIST_FAILS is set.
+GH_STUB = """#!/bin/sh
+printf '%s\\n' "$(printf '%s' "$*" | tr '\\n' ' ')" >> "$GH_LOG"
+if [ "$1 $2" = "issue list" ]; then
+  [ -z "${GH_LIST_FAILS:-}" ] || exit 1
+  case "$TITLE" in *"${GH_OPEN_ISSUE_FOR:-none}"*) echo 7 ;; esac
+fi
+"""
+
+
+def test_report_job_runs_on_master_pushes_upstream_with_issue_access_only() -> None:
+    """The job that files issues runs for master pushes in apache/superset,
+    whatever the other leg's result, and its token can only write issues."""
+    job = _workflow("superset-python-integrationtest.yml")["jobs"][REPORT_JOB]
+    for term in (
+        "always()",
+        "github.event_name == 'push'",
+        "github.ref == 'refs/heads/master'",
+        "github.repository == 'apache/superset'",
+        "needs.test-mysql.result == 'failure'",
+        "needs.test-sqlite.result == 'failure'",
+    ):
+        assert term in job["if"]
+    assert job["permissions"] == {"issues": "write"}
+    assert job["timeout-minutes"] <= 10
+
+
+def _run_report_script(tmp_path: Path, **env: str) -> tuple[int, list[str]]:
+    """Runs the report step's script against the stand-in `gh` and returns its
+    exit code and the `gh` calls it made."""
+    job = _workflow("superset-python-integrationtest.yml")["jobs"][REPORT_JOB]
+    (script,) = [step["run"] for step in job["steps"]]
+    stub = tmp_path / "gh"
+    stub.write_text(GH_STUB)
+    stub.chmod(0o755)
+    log = tmp_path / "gh.log"
+    log.touch()
+    result = subprocess.run(  # noqa: S603
+        ["bash", "-e", "-c", script],  # noqa: S607
+        env={
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
+            "GH_LOG": str(log),
+            "REPOSITORY": "apache/superset",
+            "RUN_URL": "https://github.com/apache/superset/actions/runs/1",
+            "COMPARE_URL": "https://github.com/apache/superset/compare",
+            "BEFORE": "a" * 40,
+            "SHA": "b" * 40,
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode, log.read_text().splitlines()
+
+
+@pytest.mark.parametrize(
+    "mysql,sqlite,stub_env,expected_calls,returncode",
+    [
+        ("failure", "success", {}, ["list test-mysql", "create test-mysql"], 0),
+        ("cancelled", "failure", {}, ["list test-sqlite", "create test-sqlite"], 0),
+        ("failure", "skipped", {}, ["list test-mysql", "create test-mysql"], 0),
+        (
+            "failure",
+            "failure",
+            {},
+            [
+                "list test-mysql",
+                "create test-mysql",
+                "list test-sqlite",
+                "create test-sqlite",
+            ],
+            0,
+        ),
+        (
+            "failure",
+            "failure",
+            {"GH_OPEN_ISSUE_FOR": "test-mysql"},
+            ["list test-mysql", "comment 7", "list test-sqlite", "create test-sqlite"],
+            0,
+        ),
+        # A failed lookup opens nothing and fails the job; the other backend
+        # is still looked up.
+        (
+            "failure",
+            "failure",
+            {"GH_LIST_FAILS": "1"},
+            ["list test-mysql", "list test-sqlite"],
+            1,
+        ),
+        ("cancelled", "skipped", {}, [], 0),
+    ],
+)
+def test_report_job_script(
+    tmp_path: Path,
+    mysql: str,
+    sqlite: str,
+    stub_env: dict[str, str],
+    expected_calls: list[str],
+    returncode: int,
+) -> None:
+    """One issue per failed backend, a comment when its issue is open, and
+    nothing for any other result."""
+    code, calls = _run_report_script(
+        tmp_path, MYSQL_RESULT=mysql, SQLITE_RESULT=sqlite, **stub_env
+    )
+
+    assert code == returncode
+    assert len(calls) == len(expected_calls), calls
+    for call, expected in zip(calls, expected_calls, strict=True):
+        verb, target = expected.split()
+        if verb == "comment":
+            assert call.startswith(f"issue comment {target} ")
+        else:
+            assert call.startswith(f"issue {verb} ")
+            assert f"Python-Integration {target} is failing on master" in call
+        if verb != "list":
+            assert "actions/runs/1" in call
+            assert f"{'a' * 40}..{'b' * 40}" in call
+        if verb == "create":
+            assert "--label python " in call
+
+
+def test_report_job_script_names_the_commit_when_the_push_has_no_before(
+    tmp_path: Path,
+) -> None:
+    code, calls = _run_report_script(
+        tmp_path, MYSQL_RESULT="failure", SQLITE_RESULT="success", BEFORE="0" * 40
+    )
+    assert code == 0
+    assert f"Commit: {'b' * 40}" in calls[-1]
+    assert "0000" not in calls[-1]
 
 
 def test_detect_languages_classifies_js_outside_frontend_dir() -> None:

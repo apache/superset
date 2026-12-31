@@ -379,3 +379,89 @@ jobs:
           verbose: true
           use_oidc: true
           slug: apache/superset
+
+  # test-mysql and test-sqlite skip on pull requests outside the "db-backends"
+  # group, so a break on one of those backends can first show up on the push
+  # to master, where no pull request shows the result. Each backend gets one
+  # tracking issue, found by its exact title: the first failure opens it and
+  # later failures comment on it. Only a leg whose result is `failure` reports; a
+  # cancelled or skipped leg files nothing. `always()` keeps this job from
+  # being skipped along with a failed, cancelled or skipped need, so one leg's
+  # failure is reported whatever happened to the other.
+  #
+  # Master only: release branches run this workflow too, and their failures
+  # are not reported here.
+  #
+  # Not a required context, and it runs only when a leg has already failed,
+  # so it never changes the run's conclusion.
+  report-master-db-leg-failures:
+    needs: [test-mysql, test-sqlite]
+    if: >-
+      ${{
+        always() &&
+        github.event_name == 'push' &&
+        github.ref == 'refs/heads/master' &&
+        github.repository == 'apache/superset' &&
+        (needs.test-mysql.result == 'failure' ||
+         needs.test-sqlite.result == 'failure')
+      }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Find or open the tracking issues
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMPARE_URL: ${{ github.server_url }}/${{ github.repository }}/compare
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+          MYSQL_RESULT: ${{ needs.test-mysql.result }}
+          SQLITE_RESULT: ${{ needs.test-sqlite.result }}
+        run: |
+          set -euo pipefail
+
+          # A push that creates the branch has no "before" commit.
+          if [[ "$BEFORE" =~ ^0*$ ]]; then
+            commits="Commit: ${SHA}"
+          else
+            commits="Commits in the push: ${COMPARE_URL}/${BEFORE}...${SHA} (\`${BEFORE}..${SHA}\`)"
+          fi
+
+          # Returns non-zero when the lookup or the write fails. `set -e` is
+          # off inside a function called on the left of `||`, so each `gh`
+          # call checks its own status: a failed lookup must not fall through
+          # to opening a second issue.
+          report() {
+            local job="$1" result="$2" title issue_number
+            [ "$result" = "failure" ] || return 0
+            title="Python-Integration ${job} is failing on master"
+            issue_number=$(TITLE="$title" gh issue list \
+              --repo "$REPOSITORY" \
+              --search "\"$title\" in:title" \
+              --state open \
+              --json number,title \
+              --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty') || return 1
+
+            if [ -n "$issue_number" ]; then
+              gh issue comment "$issue_number" --repo "$REPOSITORY" \
+                --body "Still failing: ${RUN_URL}
+          ${commits}" || return 1
+            else
+              gh issue create \
+                --repo "$REPOSITORY" \
+                --title "$title" \
+                --label "python" \
+                --body "\`${job}\` in Python-Integration failed on a push to \`master\`. Pull requests run this leg only when they touch the \`db-backends\` paths in \`scripts/change_detector.py\`, so the change that broke it may have merged without running it. Further failures get commented here rather than filing new issues.
+
+          Failed run: ${RUN_URL}
+          ${commits}" || return 1
+            fi
+          }
+
+          status=0
+          report test-mysql "$MYSQL_RESULT" || status=1
+          report test-sqlite "$SQLITE_RESULT" || status=1
+          exit "$status"

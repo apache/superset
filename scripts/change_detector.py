@@ -224,6 +224,7 @@ PATTERNS = {
         r"^superset/integrations/teams/models\.py$",
         r"^superset/utils/core\.py$",
         r"^superset/utils/database\.py$",
+        r"^superset/utils/metadata\.py$",
         r"^tests/integration_tests/",
     ],
     # The Translations workflow's catalog checks (babel-extract, and the
