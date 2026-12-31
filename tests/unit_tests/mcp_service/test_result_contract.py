@@ -408,7 +408,18 @@ async def test_success_carries_one_envelope(search: bool) -> None:
     result, payload = await _call(_server(search=search), "query_dataset", search)
     assert result.is_error is False
     assert payload is not None
-    assert payload["result_status"] == {"contract_version": "1", "status": "success"}
+    assert payload["result_status"] == {
+        "contract_version": "1",
+        "status": "success",
+        "error_code": None,
+        "completeness": {
+            "status": "unknown",
+            "row_count": 2,
+            "row_limit": None,
+            "reasons": [],
+        },
+        "filters": {"status": "none_requested"},
+    }
     assert result.meta[RESULT_STATUS_META_KEY] == payload["result_status"]
     # Added once even though a proxy call runs the chain twice.
     assert result.content[0].text.count('"result_status"') == 1
@@ -458,8 +469,12 @@ async def test_closed_output_schema_keeps_envelope_out_of_structured_content(
     )
     assert result.structured_content == {"id": 1}
     assert payload is not None
-    assert payload["result_status"] == {"contract_version": "1", "status": "success"}
-    assert result.meta[RESULT_STATUS_META_KEY]["status"] == "success"
+    assert payload["result_status"] == {
+        "contract_version": "1",
+        "status": "success",
+        "error_code": None,
+    }
+    assert result.meta[RESULT_STATUS_META_KEY] == payload["result_status"]
     assert "result_status" not in (result.structured_content or {})
     assert schema_forbids_extra_properties(_Closed.model_json_schema())
 
