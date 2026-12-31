@@ -36,6 +36,7 @@ from sqlalchemy.orm import Session
 from superset.app import SupersetApp
 from superset.common.db_query_status import QueryStatus
 from superset.db_engine_specs import BaseEngineSpec
+from superset.db_engine_specs.athena import AthenaEngineSpec
 from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.db_engine_specs.redshift import RedshiftEngineSpec
 from superset.db_engine_specs.snowflake import SnowflakeEngineSpec
@@ -2616,6 +2617,11 @@ def test_apply_rls_values_rows(
             "UNLOAD ('SELECT * FROM t1') TO 's3://b/p' IAM_ROLE 'r'",
             RedshiftEngineSpec,
             id="unload",
+        ),
+        pytest.param(
+            "UNLOAD (SELECT * FROM t1) TO 's3://b/p' WITH (format = 'PARQUET')",
+            AthenaEngineSpec,
+            id="unload-unquoted",
         ),
     ],
 )

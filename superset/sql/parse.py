@@ -2586,9 +2586,11 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         Return the table nodes read with no query around the read.
 
         That is the table of ``COPY <table> [(columns)] TO ...`` and the tables
-        read by the query ``UNLOAD ('<query>') TO ...`` keeps as a string literal,
-        parsed on its own (nothing is found when it doesn't parse). These nodes are
-        not part of the statement's tree, so they must not be rewritten.
+        read by the query of an ``UNLOAD``, which is kept as text and parsed on its
+        own (nothing is found when it doesn't parse). Redshift writes that query as
+        a string literal (``UNLOAD ('<query>') TO ...``) and Athena as it is
+        (``UNLOAD (<query>) TO ...``). These nodes are not part of the statement's
+        tree, so they must not be rewritten.
         """
         parsed = self._parsed
         if isinstance(parsed, exp.Copy) and parsed.args.get("kind") is False:
@@ -2601,14 +2603,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             body := parsed.expression, exp.Literal
         ):
             try:
-                tokens = Dialect.get_or_raise(self._dialect).tokenize(body.name)
-                if (
-                    len(tokens) < 2
-                    or tokens[0].token_type != TokenType.L_PAREN
-                    or tokens[1].token_type != TokenType.STRING
-                ):
+                sql = _find_unload_query(body.name, self._dialect)
+                if sql is None:
                     return []
-                query = sqlglot.parse_one(tokens[1].text, dialect=self._dialect)
+                query = sqlglot.parse_one(sql, dialect=self._dialect)
             except Exception:  # pylint: disable=broad-except
                 return []
             return _find_table_sources(
@@ -5395,6 +5393,33 @@ class SQLScript:
         `SELECT` statement.
         """
         return len(self.statements) == 1 and self.statements[0].is_select()
+
+
+def _find_unload_query(text: str, dialect: Dialects | None) -> str | None:
+    """
+    Return the query in the parentheses an ``UNLOAD`` body starts with.
+
+    :param text: What follows the ``UNLOAD`` keyword, as ``('<query>') TO ...``
+        (Redshift) or ``(<query>) TO ...`` (Athena)
+    :param dialect: The dialect to tokenize the text with
+    :returns: The query, unquoted when it's a string literal, or ``None`` when the
+        text doesn't start with a closed pair of parentheses
+    """
+    tokens = Dialect.get_or_raise(dialect).tokenize(text)
+    if not tokens or tokens[0].token_type != TokenType.L_PAREN:
+        return None
+    if len(tokens) > 1 and tokens[1].token_type == TokenType.STRING:
+        return tokens[1].text
+
+    depth = 0
+    for token in tokens:
+        if token.token_type == TokenType.L_PAREN:
+            depth += 1
+        elif token.token_type == TokenType.R_PAREN:
+            depth -= 1
+            if depth == 0:
+                return text[tokens[0].end + 1 : token.start]
+    return None
 
 
 def _find_show_statement_tables(statement: exp.Show) -> set[Table]:

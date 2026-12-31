@@ -8372,6 +8372,22 @@ def test_rls_predicate_unplaceable_table(sql: str, engine: str, message: str) ->
             "redshift",
             id="unload-query-join",
         ),
+        pytest.param(
+            "UNLOAD (SELECT * FROM a) TO 's3://b/p' WITH (format = 'PARQUET')",
+            "awsathena",
+            id="unload-unquoted-query",
+        ),
+        pytest.param(
+            "UNLOAD (WITH c AS (SELECT count(x) AS n FROM a) SELECT n FROM c) "
+            "TO 's3://b/p' WITH (format = 'PARQUET')",
+            "awsathena",
+            id="unload-unquoted-cte",
+        ),
+        pytest.param(
+            "UNLOAD (SELECT ')' AS p FROM a) TO 's3://b/p' WITH (format = 'JSON')",
+            "awsathena",
+            id="unload-unquoted-parenthesis-in-literal",
+        ),
     ],
 )
 @pytest.mark.parametrize("method", [RLSMethod.AS_PREDICATE, RLSMethod.AS_SUBQUERY])
@@ -8395,6 +8411,11 @@ def test_rls_opaque_read_with_rule(sql: str, engine: str, method: RLSMethod) -> 
             "UNLOAD ('SELECT * FROM a') TO 's3://b/p' IAM_ROLE 'r'",
             "redshift",
             id="unload-query",
+        ),
+        pytest.param(
+            "UNLOAD (SELECT * FROM a) TO 's3://b/p' WITH (format = 'PARQUET')",
+            "awsathena",
+            id="unload-unquoted-query",
         ),
     ],
 )
@@ -8430,6 +8451,7 @@ def test_rls_opaque_reads_of_other_statements() -> None:
     [
         pytest.param("UNLOAD foo TO 's3://b/p'", id="no-parenthesis"),
         pytest.param("UNLOAD (a) TO 's3://b/p'", id="no-string-query"),
+        pytest.param("UNLOAD (a TO 's3://b/p'", id="unclosed-parenthesis"),
         pytest.param("UNLOAD ('SELECT * FROM (') TO 's3://b/p'", id="unparsable"),
     ],
 )
@@ -8438,6 +8460,23 @@ def test_rls_opaque_reads_of_unload_without_a_query(sql: str) -> None:
     An ``UNLOAD`` whose body is not a parsable quoted query reports no reads.
     """
     assert SQLStatement(sql, "redshift").opaque_reads == set()
+
+
+def test_rls_opaque_reads_of_unquoted_unload() -> None:
+    """
+    The query Athena writes without quotes reports the tables it reads, qualified
+    as written, and not its CTEs or the ``UNLOAD`` options.
+    """
+    statement = SQLStatement(
+        "UNLOAD (WITH c AS (SELECT x FROM s.a) SELECT * FROM c JOIN b ON c.x = b.x) "
+        "TO 's3://b/p' WITH (format = 'PARQUET')",
+        "awsathena",
+    )
+    assert statement.opaque_reads == {Table("a", "s"), Table("b")}
+    assert (
+        SQLStatement("UNLOAD (SELECT 1) TO 's3://b/p'", "awsathena").opaque_reads
+        == set()
+    )
 
 
 @pytest.mark.parametrize(
