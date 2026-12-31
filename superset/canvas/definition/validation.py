@@ -82,6 +82,7 @@ from superset.canvas.definition.schemas import (
     SCOPE_FIELDS,
 )
 from superset.widgets.format_validation import control_value_errors
+from superset.widgets.validation import pointer
 
 # The behavior a placement needs to own each kind of scope override.
 SCOPE_ROLES = {
@@ -104,12 +105,6 @@ class DefinitionValidationError(ValueError):
         # definition came from applying operations.
         self.operation: int | None = None
         super().__init__("; ".join(f"{i.path}: {i.message}" for i in issues))
-
-
-def pointer(*parts: object) -> str:
-    return "/" + "/".join(
-        str(part).replace("~", "~0").replace("/", "~1") for part in parts
-    )
 
 
 def request_pointer(loc: tuple[int | str, ...]) -> str:

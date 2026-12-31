@@ -29,6 +29,7 @@ from typing import Any
 
 from superset_core.widgets import Widget
 
+from superset import extensions
 from superset.widgets.registry import registry
 
 
@@ -52,6 +53,21 @@ def unknown_widget_type_error(widget_type: str) -> dict[str, Any]:
 
 def resolve_widget(widget_type: str) -> type[Widget] | None:
     return registry.get(widget_type)
+
+
+def canvas_definition_version() -> int | None:
+    """
+    The Canvas definition format version while ``CANVAS`` is on, else ``None``.
+
+    The widget tools also run without Canvas (``WIDGETS`` alone), and then
+    report nothing about it and leave the canvas modules unimported.
+    """
+    if not extensions.feature_flag_manager.is_feature_enabled("CANVAS"):
+        return None
+    # pylint: disable=import-outside-toplevel
+    from superset.canvas.definition.schemas import DEFINITION_VERSION
+
+    return DEFINITION_VERSION
 
 
 def unknown_node_error(node_id: str) -> dict[str, Any]:

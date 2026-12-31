@@ -583,6 +583,7 @@ def test_resource_scope_name_covers_all_tool_resource_classes() -> None:
         "Task",
         "Theme",
         "User",
+        "Widget",
     }
 
 

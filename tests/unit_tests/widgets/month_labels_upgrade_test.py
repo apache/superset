@@ -198,9 +198,7 @@ def test_monthly_pin_survives_read_normalization_and_resave(
         upgrade_inline_props,
     )
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     widget = registry["echarts"]
     stored = monthly()
     definition = {

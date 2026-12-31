@@ -24,12 +24,13 @@ from flask_appbuilder.api import expose, protect, safe
 from flask_appbuilder.hooks import before_request
 from flask_babel import gettext as _
 
-from superset import is_feature_enabled
 from superset.extensions import event_logger
 from superset.utils import json
 from superset.views.base_api import BaseSupersetApi, statsd_metrics
+from superset.widgets.flags import widgets_enabled
 from superset.widgets.registry import registry
 from superset.widgets.schema_tools import get_subtrees, SchemaPathError
+from superset.widgets.validation import savable_as_widget
 
 logger = logging.getLogger(__name__)
 
@@ -46,16 +47,16 @@ class WidgetControlsRestApi(BaseSupersetApi):
     """
 
     @before_request
-    def ensure_canvas_enabled(self) -> Response | None:
-        if not is_feature_enabled("CANVAS"):
+    def ensure_widgets_enabled(self) -> Response | None:
+        if not widgets_enabled():
             return self.response_404()
         return None
 
     resource_name = "widgets"
     allow_browser_login = True
-    # Read-only schema serving; reuse the existing Chart permission so no new
-    # permission is introduced.
-    class_permission_name = "Chart"
+    # The Widget resource governs the widget-type API as well as the widget
+    # API (SIP-231 section 5).
+    class_permission_name = "Widget"
     method_permission_name = {
         "types": "read",
         "control_schema": "read",
@@ -88,11 +89,35 @@ class WidgetControlsRestApi(BaseSupersetApi):
                         type: array
                         items:
                           type: object
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type: string
+                            description:
+                              type: string
+                            structural:
+                              type: boolean
+                              description: >-
+                                Part of a canvas's own structure, a container
+                                or text, which a canvas stores on its placement.
+                            savable_as_widget:
+                              type: boolean
+                              description: >-
+                                Whether the widget API saves a widget of this
+                                type. Structural types can't be saved as a
+                                widget.
             401:
               $ref: '#/components/responses/401'
         """
         result = [
-            {"id": cls.widget_type, "name": cls.name, "description": cls.description}
+            {
+                "id": cls.widget_type,
+                "name": cls.name,
+                "description": cls.description,
+                "structural": cls.behavior.structural,
+                "savable_as_widget": savable_as_widget(cls),
+            }
             for cls in registry.values()
         ]
         return self.response(200, result=result)

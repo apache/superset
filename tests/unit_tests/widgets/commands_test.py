@@ -16,13 +16,18 @@
 # under the License.
 """Tests for the saved widget commands, using real database rows."""
 
+from collections.abc import Iterator
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
+from pytest_mock import MockerFixture
 from sqlalchemy import create_engine, event, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm.session import Session
+from superset_core.widgets import Widget as WidgetType, widget, WidgetBehavior
 
 from superset.commands.widget.create import CreateWidgetCommand
 from superset.commands.widget.delete import DeleteWidgetCommand
@@ -35,7 +40,23 @@ from superset.commands.widget.exceptions import (
 from superset.commands.widget.update import UpdateWidgetCommand
 from superset.utils.core import override_user
 from superset.widgets.models import Widget
+from superset.widgets.registry import registry
 from tests.unit_tests.widgets.fixtures import MakeUser, MakeWidget
+
+# A metric tile: saved widgets can't be of a structural type, such as markdown.
+TILE = {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}
+STRUCTURAL_TYPES = ["markdown", "group", "tabs", "tab", "filter.bar"]
+
+
+def structural_error(widget_type: str) -> dict[str, Any]:
+    return {
+        "widget_type": {
+            "/widgetType": [
+                f"{widget_type!r} is a structural widget type, which a canvas "
+                "stores on its placement, not as a saved widget"
+            ]
+        }
+    }
 
 
 @pytest.fixture
@@ -47,39 +68,196 @@ def session_engine(tmp_path: Path) -> Engine:
     return create_engine(f"sqlite:///{tmp_path / 'widgets.db'}")
 
 
+@pytest.fixture
+def readable_datasets(mocker: MockerFixture) -> None:
+    """The user may read every dataset a widget binds."""
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
+
+
 def test_create_defaults_editors_to_the_creator(
-    tables: Session, make_user: MakeUser
+    tables: Session, make_user: MakeUser, readable_datasets: None
 ) -> None:
     alice_user, alice = make_user("alice", "Gamma")
     tables.commit()
 
     with override_user(alice_user):
         widget = CreateWidgetCommand(
-            {"widget_type": "markdown", "name": "Notes", "props": {"content": "Hi"}}
+            {"widget_type": "metric-tile", "name": "Revenue", "props": TILE}
         ).run()
 
     assert widget.uuid is not None
     assert widget.revision == 1
-    assert widget.schema_version == 1
-    assert widget.props == {"content": "Hi"}
+    assert widget.schema_version == registry["metric-tile"].schema_version
+    assert widget.props == TILE
     assert widget.editors == [alice]
+
+
+@pytest.mark.parametrize("widget_type", STRUCTURAL_TYPES)
+def test_create_refuses_a_structural_widget_type(
+    tables: Session, make_user: MakeUser, widget_type: str
+) -> None:
+    alice_user, _ = make_user("alice", "Gamma")
+    tables.commit()
+
+    with override_user(alice_user):
+        with pytest.raises(WidgetInvalidError) as excinfo:
+            CreateWidgetCommand(
+                {"widget_type": widget_type, "name": "Notes", "props": {}}
+            ).run()
+
+    assert excinfo.value.normalized_messages() == structural_error(widget_type)
+    assert tables.query(Widget).count() == 0
+
+
+class PanelControls(BaseModel):
+    title: str = ""
+
+
+@pytest.fixture
+def structural_extension_type() -> Iterator[str]:
+    """An extension's container type, registered through the real decorator."""
+    widget_type = "extensions.acme.layout.panel"
+
+    class Panel(WidgetType):
+        controls_class = PanelControls
+        behavior = WidgetBehavior(container=True, structural=True)
+
+    widget(widget_type=widget_type, name="Panel", description="A panel")(Panel)
+    yield widget_type
+    registry.pop(widget_type, None)
+
+
+def test_create_refuses_an_extension_type_that_is_structural(
+    tables: Session, make_user: MakeUser, structural_extension_type: str
+) -> None:
+    alice_user, _ = make_user("alice", "Gamma")
+    tables.commit()
+
+    with override_user(alice_user):
+        with pytest.raises(WidgetInvalidError) as excinfo:
+            CreateWidgetCommand(
+                {
+                    "widget_type": structural_extension_type,
+                    "name": "Totals",
+                    "props": {"title": "Totals"},
+                }
+            ).run()
+
+    assert excinfo.value.normalized_messages() == structural_error(
+        structural_extension_type
+    )
+    assert tables.query(Widget).count() == 0
+
+
+def test_update_renames_a_widget_whose_type_is_no_longer_registered(
+    tables: Session, make_user: MakeUser, make_widget: MakeWidget
+) -> None:
+    alice_user, alice = make_user("alice", "Gamma")
+    # Its extension is gone, so its type is no longer registered.
+    orphan = make_widget(
+        "Orphan", editors=[alice], widget_type="extensions.gone.kpi.kpi", props={}
+    )
+    tables.commit()
+
+    with override_user(alice_user):
+        renamed = UpdateWidgetCommand(str(orphan.uuid), {"name": "Renamed"}).run()
+
+    assert renamed.name == "Renamed"
+
+
+@pytest.mark.parametrize("widget_type", STRUCTURAL_TYPES)
+def test_update_still_renames_describes_and_shares_a_structural_widget(
+    tables: Session, make_user: MakeUser, make_widget: MakeWidget, widget_type: str
+) -> None:
+    """One saved before the widget API refused structural types can still be
+    managed there: nothing on a canvas changes its sharing after creation.
+    Sending back the content it holds is no change to it."""
+    alice_user, alice = make_user("alice", "Gamma")
+    _, bob = make_user("bob", "Gamma")
+    # The database can hold one that the API wouldn't create.
+    widget = make_widget(
+        "Notes", editors=[alice], viewers=[bob], widget_type=widget_type
+    )
+    tables.commit()
+    props, version = deepcopy(widget.props), widget.schema_version
+
+    with override_user(alice_user):
+        updated = UpdateWidgetCommand(
+            str(widget.uuid),
+            {
+                "name": "Renamed",
+                "description": "Kept for the canvases that place it",
+                "editors": [alice.id, bob.id],
+                "viewers": [],
+                "props": props,
+                "schema_version": version,
+            },
+        ).run()
+
+    assert (updated.name, updated.description, updated.revision) == (
+        "Renamed",
+        "Kept for the canvases that place it",
+        2,
+    )
+    assert {subject.id for subject in updated.editors} == {alice.id, bob.id}
+    assert updated.viewers == []
+    assert (updated.props, updated.schema_version) == (props, version)
+
+
+@pytest.mark.parametrize(
+    ("change", "pointer"),
+    [
+        ({"props": {"content": "Changed"}}, "/props"),
+        ({"schema_version": 2}, "/schemaVersion"),
+    ],
+    ids=["props", "schema_version"],
+)
+def test_update_refuses_new_content_for_a_structural_widget(
+    tables: Session,
+    make_user: MakeUser,
+    make_widget: MakeWidget,
+    change: dict[str, Any],
+    pointer: str,
+) -> None:
+    alice_user, alice = make_user("alice", "Gamma")
+    widget = make_widget(
+        "Notes",
+        editors=[alice],
+        widget_type="markdown",
+        props={"content": "Hi"},
+        schema_version=1,
+    )
+    tables.commit()
+
+    with override_user(alice_user):
+        with pytest.raises(WidgetInvalidError) as excinfo:
+            UpdateWidgetCommand(str(widget.uuid), {"name": "Renamed", **change}).run()
+
+    assert excinfo.value.normalized_messages() == {
+        "props": {
+            pointer: [
+                "'markdown' is a structural widget type, which a canvas stores on "
+                "its placement: the widget API changes only its name, description "
+                "and sharing"
+            ]
+        }
+    }
+    tables.refresh(widget)
+    assert (widget.name, widget.props, widget.revision) == (
+        "Notes",
+        {"content": "Hi"},
+        1,
+    )
 
 
 @pytest.mark.parametrize(
     "data,field",
     [
         ({"widget_type": "no-such-widget", "props": {}}, "widget_type"),
-        # The markdown controls require ``content``.
-        ({"widget_type": "markdown", "props": {}}, "props"),
+        # The metric tile controls require ``dataBinding``.
+        ({"widget_type": "metric-tile", "props": {}}, "props"),
         # Newer than the widget supports.
-        (
-            {
-                "widget_type": "markdown",
-                "props": {"content": "Hi"},
-                "schema_version": 9,
-            },
-            "props",
-        ),
+        ({"widget_type": "metric-tile", "props": TILE, "schema_version": 9}, "props"),
     ],
 )
 def test_create_refuses_what_a_canvas_would_refuse(
@@ -97,19 +275,26 @@ def test_create_refuses_what_a_canvas_would_refuse(
 
 
 def test_update_refuses_props_a_canvas_would_refuse(
-    tables: Session, make_user: MakeUser, make_widget: MakeWidget
+    tables: Session,
+    make_user: MakeUser,
+    make_widget: MakeWidget,
+    readable_datasets: None,
 ) -> None:
     alice_user, alice = make_user("alice", "Gamma")
-    widget = make_widget("Notes", editors=[alice])
+    widget = make_widget(
+        "Revenue", editors=[alice], widget_type="metric-tile", props=TILE
+    )
     tables.commit()
 
     with override_user(alice_user):
         with pytest.raises(WidgetInvalidError) as excinfo:
-            UpdateWidgetCommand(str(widget.uuid), {"props": {"content": 3}}).run()
+            UpdateWidgetCommand(
+                str(widget.uuid), {"props": {**TILE, "decimals": 99}}
+            ).run()
 
-    assert "props" in excinfo.value.normalized_messages()
+    assert list(excinfo.value.normalized_messages()["props"]) == ["/props/decimals"]
     tables.refresh(widget)
-    assert (widget.props, widget.revision) == ({"content": "Notes"}, 1)
+    assert (widget.props, widget.revision) == (TILE, 1)
 
 
 def test_update_bumps_the_revision(
@@ -230,9 +415,9 @@ def test_create_refuses_a_binding_to_a_dataset_the_user_cannot_read(
         with pytest.raises(WidgetInvalidError) as excinfo:
             CreateWidgetCommand(
                 {
-                    "widget_type": "markdown",
-                    "name": "Notes",
-                    "props": {"content": "Hi", "dataBinding": BOUND},
+                    "widget_type": "metric-tile",
+                    "name": "Revenue",
+                    "props": {"dataBinding": BOUND},
                 }
             ).run()
 
@@ -245,18 +430,20 @@ def test_update_without_dataset_access_can_only_rename_a_bound_widget(
     tables: Session, make_user: MakeUser, make_widget: MakeWidget
 ) -> None:
     alice_user, alice = make_user("alice", "Gamma")
-    bound = {"content": "a", "dataBinding": BOUND}
-    widget = make_widget("Notes", editors=[alice], props=bound)
+    bound = {"dataBinding": BOUND}
+    widget = make_widget(
+        "Revenue", editors=[alice], widget_type="metric-tile", props=bound
+    )
     tables.commit()
 
     with override_user(alice_user):
         updated = UpdateWidgetCommand(
             str(widget.uuid), {"name": "Renamed", "props": bound}
         ).run()
-        # The template decides where the bound rows end up.
+        # Any prop but the title decides what the bound rows show.
         with pytest.raises(WidgetInvalidError):
             UpdateWidgetCommand(
-                str(widget.uuid), {"props": {**bound, "content": "b"}}
+                str(widget.uuid), {"props": {**bound, "prefix": "$"}}
             ).run()
 
     assert updated.name == "Renamed"

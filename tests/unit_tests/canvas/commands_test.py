@@ -107,7 +107,7 @@ def test_create_refuses_a_binding_to_a_dataset_the_author_cannot_read(
     from tests.unit_tests.canvas.ops_test import _bound_widget_types
 
     mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets",
+        "superset.widgets.validation.unreadable_datasets",
         side_effect=lambda ids: set(ids),
     )
     definition = canvas({"n": inline("note", {"dataBinding": {"datasetId": 9}})})
@@ -134,14 +134,14 @@ def test_create_refuses_a_semantic_view_whose_provider_is_not_installed(
     from tests.unit_tests.canvas.ops_test import _bound_widget_types
 
     mocker.patch(
-        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+        "superset.widgets.validation.unreadable_semantic_views", return_value=set()
     )
     mocker.patch(
-        "superset.canvas.definition.ops.unsupported_semantic_views",
+        "superset.widgets.validation.unsupported_semantic_views",
         return_value={9: "gone"},
     )
     mocker.patch(
-        "superset.canvas.definition.ops.installed_semantic_providers",
+        "superset.widgets.validation.installed_semantic_providers",
         return_value=["pg"],
     )
     definition = canvas({"n": inline("note", {"dataBinding": {"semanticViewId": 9}})})
@@ -168,13 +168,13 @@ def test_create_stamps_the_selection_version_of_inline_bindings(
     from tests.unit_tests.canvas.ops_test import _bound_widget_types
 
     mocker.patch(
-        "superset.canvas.definition.ops.unreadable_semantic_views", return_value=set()
+        "superset.widgets.validation.unreadable_semantic_views", return_value=set()
     )
     mocker.patch(
-        "superset.canvas.definition.ops.unsupported_semantic_views", return_value={}
+        "superset.widgets.validation.unsupported_semantic_views", return_value={}
     )
     mocker.patch(
-        "superset.canvas.definition.ops.current_selection_version", return_value="v2"
+        "superset.widgets.validation.current_selection_version", return_value="v2"
     )
     definition = canvas({"n": inline("note", {"dataBinding": {"semanticViewId": 9}})})
     command = create_command({"title": "x", "definition": definition})
@@ -197,9 +197,7 @@ def test_create_refuses_a_dataset_id_that_is_not_an_integer(
     from superset.widgets.registry import registry as widget_registry
     from tests.unit_tests.canvas.ops_test import _bound_widget_types
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     definition = canvas(
         {"n": inline("note", {"dataBinding": {"datasetId": dataset_id}})}
     )

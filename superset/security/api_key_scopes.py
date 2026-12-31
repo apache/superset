@@ -64,6 +64,7 @@ RESOURCE_SCOPE_NAME: dict[str, str] = {
     "Task": "task",
     "Theme": "theme",
     "User": "user",
+    "Widget": "widget",
 }
 
 RESOURCE_SCOPE_CLASS: dict[str, str] = {

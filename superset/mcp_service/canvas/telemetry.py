@@ -28,12 +28,11 @@ from typing import Any
 
 # The tools whose *response* describes a canvas.
 #
-# Deliberately not the same as "the tools permissioned on Canvas": the widget
-# tools (``list_widget_types``, ``get_widget_control_schema``,
-# ``get_widget_info``, ``list_widgets``) carry ``class_permission_name="Canvas"``
-# but answer about widgets, and their responses can hold a bare ``id`` that is a
-# widget's. Reading that as a canvas id would attribute a call to a canvas that
-# does not exist.
+# The widget tools (``list_widget_types``, ``get_widget_control_schema``,
+# ``get_widget_info``, ``list_widgets``) are left out: they carry
+# ``class_permission_name="Widget"`` and answer about widgets, and their
+# responses can hold a bare ``id`` that is a widget's. Reading that as a canvas
+# id would attribute a call to a canvas that does not exist.
 CANVAS_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "apply_canvas_draft_ops",

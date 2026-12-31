@@ -18,8 +18,8 @@ from typing import Any, Optional
 
 from marshmallow import ValidationError
 
-from superset.canvas.definition.ops import entity_props, WidgetContentError
 from superset.widgets.models import Widget
+from superset.widgets.validation import entity_props, WidgetContentError
 
 
 def validate_props(

@@ -317,7 +317,7 @@ def _populate_selection_version(
     if not view_id:
         return
     # pylint: disable=import-outside-toplevel
-    from superset.canvas.definition.ops import current_selection_version
+    from superset.widgets.validation import current_selection_version
 
     if version := current_selection_version(view_id):
         node["enum"] = [version]

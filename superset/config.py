@@ -786,11 +786,16 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # Enables experimental tabs UI for Alerts and Reports
     # @lifecycle: development
     "ALERT_REPORT_TABS": False,
-    # Enables Canvas, the next generation of dashboards, and the Widget Framework
-    # it places: schema-driven, extension-delivered widgets and saved widget
-    # instances (SIPs: apache/superset#44989 and apache/superset#44875)
+    # Enables Canvas, the document and UI that place widgets (SIP-232:
+    # apache/superset#44989). Also enables the Widget APIs and MCP tools it
+    # uses, so a Canvas deployment needs no other flag.
     # @lifecycle: development
     "CANVAS": False,
+    # Enables saved widgets, their APIs and MCP tools, without Canvas, for
+    # other surfaces that show widgets (SIP-231: apache/superset#44875). With
+    # WIDGETS alone, no route runs a saved widget's query; only Canvas's do.
+    # @lifecycle: development
+    "WIDGETS": False,
     # Enables experimental chart plugins
     # @lifecycle: development
     "CHART_PLUGINS_EXPERIMENTAL": False,

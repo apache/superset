@@ -148,9 +148,7 @@ def test_canvas_operations_use_the_typed_format_boundary(
     from superset.canvas.definition.validation import DefinitionValidationError
     from tests.unit_tests.canvas.fixtures import FakeResolver, ops
 
-    mocker.patch(
-        "superset.canvas.definition.ops.unreadable_datasets", return_value=set()
-    )
+    mocker.patch("superset.widgets.validation.unreadable_datasets", return_value=set())
     doc = empty_definition()
     doc["root"]["children"] = ["chart"]
     doc["nodes"]["chart"] = {"widgetId": "saved", "layout": {}}

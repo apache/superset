@@ -186,7 +186,7 @@ def test_metadata_is_not_read_before_query_authorization(mocker: MockerFixture) 
             level=ErrorLevel.ERROR,
         )
     )
-    metadata = mocker.patch("superset.canvas.data.bound_field_metadata")
+    metadata = mocker.patch("superset.widgets.data.bound_field_metadata")
     with pytest.raises(SupersetSecurityException):
         run_binding({"datasetId": 1, "metrics": ["total"]})
     command.return_value.run.assert_not_called()

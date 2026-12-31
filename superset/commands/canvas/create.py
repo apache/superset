@@ -24,11 +24,6 @@ from typing import Any
 from flask import current_app
 from marshmallow import ValidationError
 
-from superset.canvas.definition.ops import (
-    newly_unreadable,
-    unsupported_bindings,
-    with_selection_versions,
-)
 from superset.canvas.definition.registry import get_widget_resolver
 from superset.canvas.definition.schemas import canonical_widget_id, empty_definition
 from superset.canvas.definition.validation import (
@@ -50,6 +45,11 @@ from superset.daos.canvas import CanvasDAO
 from superset.models.canvas import Canvas
 from superset.utils import json
 from superset.utils.decorators import on_error, transaction
+from superset.widgets.validation import (
+    newly_unreadable,
+    unsupported_bindings,
+    with_selection_versions,
+)
 
 
 class CreateCanvasCommand(CreateMixin, BaseCommand):

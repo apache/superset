@@ -17578,7 +17578,7 @@
             "type": "array"
           },
           "widget_type": {
-            "description": "The namespaced id of the registered widget this is an instance of.",
+            "description": "The namespaced id of the registered widget this is an instance of. It can't be a structural type, a container or text such as `tab` or `filter.bar`: a canvas stores those on their placement.",
             "maxLength": 250,
             "minLength": 1,
             "type": "string"
@@ -17611,11 +17611,11 @@
             "type": "string"
           },
           "props": {
-            "description": "The widget's type-specific values, as a JSON object.",
+            "description": "The widget's type-specific values, as a JSON object. A widget of a structural type keeps it: the API changes only its name, description and sharing.",
             "type": "object"
           },
           "schema_version": {
-            "description": "The version of the widget's schema that the props conform to.",
+            "description": "The version of the widget's schema that the props conform to. A widget of a structural type keeps it: the API changes only its name, description and sharing.",
             "minimum": 1,
             "type": "integer"
           },
@@ -45790,6 +45790,25 @@
                   "properties": {
                     "result": {
                       "items": {
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "savable_as_widget": {
+                            "description": "Whether the widget API saves a widget of this type. Structural types can't be saved as a widget.",
+                            "type": "boolean"
+                          },
+                          "structural": {
+                            "description": "Part of a canvas's own structure, a container or text, which a canvas stores on its placement.",
+                            "type": "boolean"
+                          }
+                        },
                         "type": "object"
                       },
                       "type": "array"

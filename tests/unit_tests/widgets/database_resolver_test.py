@@ -98,3 +98,20 @@ def test_editable_is_editors_and_admins_only(
         assert resolver.editable({widget}) == {widget}
     with override_user(bob_user):
         assert resolver.editable({widget}) == set()
+
+
+def test_editable_is_editorship_alone(
+    make_user: MakeUser, make_widget: MakeWidget, mocker: MockerFixture
+) -> None:
+    """
+    A canvas checks its own ``Canvas`` permission on the routes that change a
+    placed widget, so the resolver answers editorship without the widget API's
+    flag or its ``can_write`` on ``Widget``.
+    """
+    alice_user, alice = make_user("alice", "Gamma")
+    widget = str(make_widget("shared", editors=[alice]).uuid)
+    can_access = mocker.patch.object(security_manager, "can_access", return_value=False)
+
+    with override_user(alice_user):
+        assert DatabaseWidgetResolver().editable({widget}) == {widget}
+    can_access.assert_not_called()
