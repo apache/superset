@@ -45,6 +45,59 @@ test('should calculate diff comparison correctly', () => {
   expect(result.errorMsg).toBeUndefined();
 });
 
+test('should return null for percentage comparisons when lagged value is zero', () => {
+  const entriesWithZero: Entry[] = [
+    { time: '2023-01-02', sales: 5 },
+    { time: '2023-01-01', sales: 0 },
+  ];
+
+  const percColumn: ColumnConfig = {
+    key: 'test',
+    colType: 'time',
+    comparisonType: 'perc',
+    timeLag: 1,
+  };
+
+  const percChangeColumn: ColumnConfig = {
+    key: 'test',
+    colType: 'time',
+    comparisonType: 'perc_change',
+    timeLag: 1,
+  };
+
+  expect(
+    calculateTimeValue(5, 'sales', entriesWithZero, percColumn).value,
+  ).toBeNull();
+
+  expect(
+    calculateTimeValue(5, 'sales', entriesWithZero, percChangeColumn).value,
+  ).toBeNull();
+
+  expect(
+    calculateTimeValue(0, 'sales', entriesWithZero, percColumn).value,
+  ).toBeNull();
+
+  expect(
+    calculateTimeValue(0, 'sales', entriesWithZero, percChangeColumn).value,
+  ).toBeNull();
+});
+
+test('should calculate diff when lagged value is zero', () => {
+  const entriesWithZero: Entry[] = [
+    { time: '2023-01-02', sales: 5 },
+    { time: '2023-01-01', sales: 0 },
+  ];
+
+  const column: ColumnConfig = {
+    key: 'test',
+    colType: 'time',
+    comparisonType: 'diff',
+    timeLag: 1,
+  };
+
+  expect(calculateTimeValue(5, 'sales', entriesWithZero, column).value).toBe(5);
+});
+
 test('should skip null values when finding lagged data points', () => {
   const entriesWithNulls: Entry[] = [
     { time: '2023-01-05', sales: 500, price: 50 },

@@ -45,6 +45,7 @@ from superset.reports.models import (
     ReportSchedule,
 )
 from superset.tasks.exceptions import ExecutorNotFoundError
+from superset.tasks.utils import naive_utcnow
 
 
 def _user(username: str, active: bool = True) -> Mock:
@@ -240,7 +241,7 @@ def test_send_refuses_disallowed_recipients(mocker: MockerFixture) -> None:
         )
     ]
     schedule.working_timeout = None
-    state = BaseReportState(schedule, datetime.utcnow(), uuid4())
+    state = BaseReportState(schedule, naive_utcnow(), uuid4())
     get_content = mocker.patch.object(state, "_get_notification_content")
     send = mocker.patch.object(state, "_send")
 
@@ -264,7 +265,8 @@ def test_send_skips_policy_when_unrestricted(mocker: MockerFixture) -> None:
     schedule = Mock(spec=ReportSchedule)
     schedule.recipients = ["recipient"]
     schedule.working_timeout = None
-    state = BaseReportState(schedule, datetime.utcnow(), uuid4())
+    schedule.missing_dashboard_references.return_value = []
+    state = BaseReportState(schedule, naive_utcnow(), uuid4())
     content = Mock()
     mocker.patch.object(state, "_get_notification_content", return_value=content)
     send = mocker.patch.object(state, "_send")
@@ -354,7 +356,7 @@ def test_retry_notices_skip_disallowed_recipients_but_notify_editors(
     ]
     schedule.recipients = [Mock()]
     schedule.name = "Daily"
-    state = BaseReportState(schedule, datetime.utcnow(), uuid4())
+    state = BaseReportState(schedule, naive_utcnow(), uuid4())
     mocker.patch.object(
         state,
         "_validate_recipients_policy",
@@ -462,7 +464,7 @@ def test_no_attachment_content_does_not_resolve_unused_executor(
         email_subject="No attachment",
         working_timeout=None,
     )
-    state = BaseReportState(schedule, datetime.utcnow(), uuid4())
+    state = BaseReportState(schedule, naive_utcnow(), uuid4())
     mocker.patch(
         "superset.commands.report.execute.alerts_attach_reports_enabled",
         return_value=attachments_enabled,
@@ -494,7 +496,7 @@ def test_condition_query_uses_latest_attachment_policy(
         email_subject="Snapshot",
         working_timeout=None,
     )
-    state = ReportNotTriggeredErrorState(schedule, datetime.utcnow(), uuid4())
+    state = ReportNotTriggeredErrorState(schedule, naive_utcnow(), uuid4())
     policy = mocker.patch(
         "superset.commands.report.execute.alerts_attach_reports_enabled",
         return_value=enabled,
@@ -532,7 +534,7 @@ def test_attachment_free_alert_without_asset_builds_message(
         description="Alert message",
         working_timeout=None,
     )
-    state = BaseReportState(schedule, datetime.utcnow(), uuid4())
+    state = BaseReportState(schedule, naive_utcnow(), uuid4())
     mocker.patch(
         "superset.commands.report.execute.alerts_attach_reports_enabled",
         return_value=global_enabled,
@@ -563,7 +565,7 @@ def test_attachment_free_alert_without_content_user_uses_plain_dashboard_link(
     schedule.email_subject = None
     schedule.include_cta = True
     schedule.working_timeout = None
-    state = BaseReportState(schedule, datetime.utcnow(), uuid4())
+    state = BaseReportState(schedule, naive_utcnow(), uuid4())
     mocker.patch(
         "superset.commands.report.execute.alerts_attach_reports_enabled",
         return_value=False,
@@ -606,7 +608,7 @@ def test_attachment_free_alert_without_content_user_uses_plain_chart_link(
     schedule.email_subject = None
     schedule.include_cta = True
     schedule.working_timeout = None
-    state = BaseReportState(schedule, datetime.utcnow(), uuid4())
+    state = BaseReportState(schedule, naive_utcnow(), uuid4())
     mocker.patch.object(state, "_get_log_data", return_value={})
     get_url_path = mocker.patch(
         "superset.commands.report.execute.get_url_path",

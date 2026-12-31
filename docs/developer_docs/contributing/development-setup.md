@@ -476,6 +476,7 @@ This feature is only available on Python 3. When debugging your application, you
 ```python
 from console_log import ConsoleLog
 
+
 def FLASK_APP_MUTATOR(app):
     app.wsgi_app = ConsoleLog(app.wsgi_app, app.logger)
 ```
@@ -560,6 +561,8 @@ cd superset-frontend
 # Install dependencies from `package-lock.json`
 npm ci
 ```
+
+Dependency install scripts (`preinstall`, `install`, `postinstall`) only run for packages listed as `true` in the `allowScripts` field of `superset-frontend/package.json`; entries set to `false` are skipped. Today `@scarf/scarf` is the only one allowed. `superset-frontend/.npmrc` sets `strict-allow-scripts=true`, so `npm ci` fails with `ESTRICTALLOWSCRIPTS` when a new or upgraded dependency brings an install script that isn't listed yet. Review that script, then add the package to `allowScripts` (`npm install-scripts approve --no-allow-scripts-pin <pkg>` or `npm install-scripts deny <pkg>` writes a name-only entry for you). This needs npm 11.16 or newer; the `engines` field already asks for 11.21.3.
 
 Note that Superset uses [Scarf](https://docs.scarf.sh) to capture telemetry/analytics about versions being installed, including the `scarf-js` npm package and an analytics pixel. As noted elsewhere in this documentation, Scarf gathers aggregated stats for the sake of security/release strategy and does not capture/retain PII. [You can read here](https://docs.scarf.sh/package-analytics/) about the `scarf-js` package, and various means to opt out of it, but you can opt out of the npm package _and_ the pixel by setting the `SCARF_ANALYTICS` environment variable to `false` or opt out of the pixel by adding this setting in `superset-frontent/package.json`:
 
@@ -675,7 +678,7 @@ Superset supports a server-wide feature flag system, which eases the incremental
 
 ```python
 FEATURE_FLAGS = {
-    'SCOPED_FILTER': True,
+    "SCOPED_FILTER": True,
 }
 ```
 
@@ -1046,7 +1049,7 @@ When contributing new React components to Superset, please try to add a Story al
    For example:
 
    ```python
-   ADDITIONAL_MODULE_DS_MAP = {'superset.my_models': ['MyDatasource', 'MyOtherDatasource']}
+   ADDITIONAL_MODULE_DS_MAP = {"superset.my_models": ["MyDatasource", "MyOtherDatasource"]}
    ```
 
    This means it'll register MyDatasource and MyOtherDatasource in superset.my_models module in the source registry.

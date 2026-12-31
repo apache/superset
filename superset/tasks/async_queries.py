@@ -18,9 +18,10 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
-from typing import Any, cast, Iterator, TYPE_CHECKING
+from typing import Any, cast, TYPE_CHECKING
 from uuid import UUID
 
 from flask import current_app
@@ -36,9 +37,11 @@ from superset.common.query_serialization import (
     SerializedQuery,
 )
 from superset.constants import CacheRegion
+from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
 from superset.exceptions import (
     QueryObjectValidationError,
     QueryObjectValidationMessage,
+    QueryStoppedException,
     SemanticResultCompletenessError,
     SupersetException,
 )
@@ -380,6 +383,8 @@ class _QueryCancellation:
     def _capture(self, cursor: Any) -> str | None:
         try:
             return capture_cancel_query_id(self._database, cursor)
+        except (*TIME_LIMIT_EXCEPTIONS, QueryStoppedException):
+            raise
         except Exception:  # noqa: BLE001 pylint: disable=broad-except
             logger.warning("Cancel-id capture failed", exc_info=True)
             return None

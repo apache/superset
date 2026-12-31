@@ -327,7 +327,7 @@ const DeckMulti = (props: DeckMultiProps) => {
       let adhocFilters: AdhocFilter[] = [];
       const isExplore = (window.location.href || '').includes('explore');
       if (isExplore) {
-        // in explore all the filters are in the adhoc_filters
+        // in explore all the parent's filters are in the adhoc_filters
         const adhocFiltersFromFormData = formData.adhoc_filters || [];
         const finalAdhocFilters = adhocFiltersFromFormData
           .map((filter: AdhocFilter & { layerFilterScope?: number[] }) => {
@@ -348,7 +348,12 @@ const DeckMulti = (props: DeckMultiProps) => {
             return undefined;
           })
           .filter(filter => isDefined(filter));
-        adhocFilters = finalAdhocFilters as AdhocFilter[];
+        // The layer's own saved filters apply in Explore just as they do on a
+        // dashboard (see processLayerFilters).
+        adhocFilters = [
+          ...(subslice.form_data?.adhoc_filters || []),
+          ...(finalAdhocFilters as AdhocFilter[]),
+        ];
       } else {
         const {
           extraFilters: processLayerFiltersResultExtraFilters,

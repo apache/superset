@@ -112,6 +112,23 @@ export function getResultColumnHeader(
 }
 
 /**
+ * The text a cell shows for a value. The keyword search matches against it as
+ * well, so that a row is found by what is on the screen.
+ */
+function getCellText(value: unknown, colType?: GenericDataType): string {
+  if (value === true) {
+    return Constants.BOOL_TRUE_DISPLAY;
+  }
+  if (value === false) {
+    return Constants.BOOL_FALSE_DISPLAY;
+  }
+  if (colType === GenericDataType.Temporal && typeof value === 'number') {
+    return timeFormatter(value);
+  }
+  return String(value);
+}
+
+/**
  * Builds Grid column definitions from query result metadata.
  * Assumes {@link colnames}, {@link coltypes} and {@link collabels}
  * have the same length and align. A missing or empty label falls back to the
@@ -148,12 +165,6 @@ export function useGridColumns(
           label: key,
           headerName: headerLabel,
           render: ({ value }: { value: unknown }) => {
-            if (value === true) {
-              return Constants.BOOL_TRUE_DISPLAY;
-            }
-            if (value === false) {
-              return Constants.BOOL_FALSE_DISPLAY;
-            }
             if (value === null) {
               return (
                 <span style={{ color: 'var(--ant-color-text-tertiary)' }}>
@@ -161,38 +172,43 @@ export function useGridColumns(
                 </span>
               );
             }
-            if (
-              colType === GenericDataType.Temporal &&
-              typeof value === 'number'
-            ) {
-              return timeFormatter(value);
-            }
             // Render string cells as plain text: this grid shows raw
             // query results (untrusted warehouse data) to any viewer,
             // so HTML must stay inert here even after sanitization.
-            if (typeof value === 'string') {
-              return value;
-            }
-            return String(value);
+            return getCellText(value, colType);
           },
         };
       });
   }, [colnames, data, coltypes, collabels, columnDisplayNames, labelMap]);
 }
 
-export function useKeywordFilter(filterText: string) {
+/**
+ * Row filter for the search box: keeps a row when one of its cells shows the
+ * search text. Time values are matched by the date in the cell, not by the
+ * timestamp behind it. Empty cells never match.
+ */
+export function useKeywordFilter(
+  filterText: string,
+  colnames: string[] | undefined,
+  coltypes: GenericDataType[] | undefined,
+) {
   return useCallback(
     (node: IRowNode) => {
       if (filterText && node.data) {
         const lowerFilter = filterText.toLowerCase();
-        return Object.values(node.data).some(
-          (value: unknown) =>
-            value != null && String(value).toLowerCase().includes(lowerFilter),
-        );
+        return (colnames ?? []).some((colname, index) => {
+          const value: unknown = node.data[colname];
+          return (
+            value != null &&
+            getCellText(value, coltypes?.[index])
+              .toLowerCase()
+              .includes(lowerFilter)
+          );
+        });
       }
       return true;
     },
-    [filterText],
+    [filterText, colnames, coltypes],
   );
 }
 

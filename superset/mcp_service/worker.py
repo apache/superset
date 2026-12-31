@@ -30,10 +30,12 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Callable, Coroutine, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
-from typing import Any, Callable, Coroutine, Iterator, ParamSpec, TYPE_CHECKING, TypeVar
+from inspect import iscoroutinefunction
+from typing import Any, ParamSpec, TYPE_CHECKING, TypeVar
 from weakref import WeakKeyDictionary
 
 from fastmcp.exceptions import ToolError
@@ -68,6 +70,8 @@ class WorkerDeadlineExceeded(BaseException):
 
 BUSY_MESSAGE = "MCP server busy: all tool workers are occupied. Retry later."
 
+ANALYTICS_READ_TOOLS = frozenset({"query_dataset", "get_chart_data"})
+
 # Tools that only read Superset's metadata database. They are admitted under a
 # separate, larger bound so they keep answering while slow warehouse queries
 # hold every warehouse slot. Anything that can reach a warehouse, a semantic
@@ -81,6 +85,7 @@ METADATA_ONLY_TOOLS = frozenset(
         "get_chart_info",
         "get_chart_performance",
         "get_chart_type_schema",
+        "list_chart_types",
         "get_dashboard_info",
         "get_database_info",
         "get_dataset_info",
@@ -485,7 +490,7 @@ class TransportContext:
 
     def __getattr__(self, name: str) -> Any:
         value = getattr(self.context, name)
-        if not asyncio.iscoroutinefunction(value):
+        if not iscoroutinefunction(value):
             return value
 
         @functools.wraps(value)
@@ -834,11 +839,15 @@ class QueryCancellation:
         republishing a stale handle for a statement that has already
         finished.
         """
+        from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
+        from superset.exceptions import QueryStoppedException
         from superset.tasks.query_cancel import capture_cancel_query_id
 
         self.cancel_id = None
         try:
             self.cancel_id = capture_cancel_query_id(self.database, self.cursor)
+        except (*TIME_LIMIT_EXCEPTIONS, QueryStoppedException):
+            raise
         except Exception:
             logger.warning(
                 "MCP call %s: cancel-id capture failed",

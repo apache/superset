@@ -72,6 +72,51 @@ def test_time_expression_week_grain_starts_on_monday() -> None:
     assert str(expr.compile()) == "TRUNC(ts, 'D')"
 
 
+@pytest.mark.parametrize(
+    "pdf,time_grain,expected",
+    [
+        ("epoch_s", None, "from_unixtime(ts)"),
+        (
+            "epoch_ms",
+            None,
+            "MILLISECONDS_ADD(CAST(from_unixtime((ts) DIV 1000) AS TIMESTAMP),"
+            " MOD((ts), 1000))",
+        ),
+        (
+            "epoch_ms",
+            "P1D",
+            "TRUNC(MILLISECONDS_ADD("
+            "CAST(from_unixtime((ts) DIV 1000) AS TIMESTAMP),"
+            " MOD((ts), 1000)), 'DD')",
+        ),
+        (
+            "epoch_us",
+            None,
+            "MICROSECONDS_ADD(CAST(from_unixtime((ts) DIV 1000000) AS TIMESTAMP),"
+            " MOD((ts), 1000000))",
+        ),
+        (
+            "epoch_us",
+            "P1D",
+            "TRUNC(MICROSECONDS_ADD("
+            "CAST(from_unixtime((ts) DIV 1000000) AS TIMESTAMP),"
+            " MOD((ts), 1000000)), 'DD')",
+        ),
+    ],
+)
+def test_get_timestamp_expr_epoch(
+    pdf: str, time_grain: Optional[str], expected: str
+) -> None:
+    """
+    Impala's `/` returns DOUBLE, which `from_unixtime(BIGINT)` does not accept,
+    so epoch_ms/epoch_us must reach it through integer division.
+    """
+    from sqlalchemy import column
+
+    expr = spec.get_timestamp_expr(column("ts"), pdf, time_grain)
+    assert str(expr.compile()) == expected
+
+
 def test_get_cancel_query_id() -> None:
     query = Query()
 

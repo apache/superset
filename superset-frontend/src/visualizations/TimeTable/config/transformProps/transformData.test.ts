@@ -94,6 +94,33 @@ test('preserves sub-second timestamps as distinct keys', () => {
   ]);
 });
 
+test('treats a "__proto__" time value as an ordinary row key', () => {
+  // A non-date time value is stringified as-is by formatTimestamp, so a record
+  // can produce the row key "__proto__". The pivot must store it as a plain
+  // key and write the metric into that row, keeping the value a string key
+  // rather than one of the map's inherited members.
+  expect(({} as Record<string, unknown>).sum__num).toBeUndefined();
+
+  const { records } = transformData(
+    [
+      { __timestamp: '__proto__', sum__num: 1 },
+      { __timestamp: jan1, sum__num: 2 },
+    ],
+    [],
+    ['sum__num'],
+  );
+
+  // An unrelated empty object gains nothing from the transform.
+  expect(Object.keys({})).toHaveLength(0);
+  expect(({} as Record<string, unknown>).sum__num).toBeUndefined();
+
+  // Normal rows still pivot exactly as before, and the odd key is kept.
+  expect(records['2024-01-01 00:00:00']).toEqual({ sum__num: 2 });
+  expect(Object.getOwnPropertyDescriptor(records, '__proto__')?.value).toEqual({
+    sum__num: 1,
+  });
+});
+
 test('escapes backslashes so escaped commas cannot collide with literal ones', () => {
   // Under comma-only escaping, group tuples ("a\\", "b") and ("a,", "b")
   // both flattened to "a\\, b"; escaping backslashes first keeps them apart.

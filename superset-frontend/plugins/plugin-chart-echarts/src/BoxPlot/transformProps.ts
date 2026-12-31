@@ -113,6 +113,55 @@ const renderViolin =
     };
   };
 
+// One curve per row: the baseline is the bottom of the row and the peak may
+// extend `overlap` rows above it. Rows are drawn top to bottom, so a lower
+// curve covers the one behind it.
+const renderRidgeline =
+  (ridgelineItems: ViolinItem[], overlap: number): CustomSeriesRenderItem =>
+  (params: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
+    const item = ridgelineItems[params.dataIndex];
+    if (!item || item.density.length === 0) {
+      return null;
+    }
+    const category = api.value(0);
+    const rowHeight = Math.abs(
+      (api.size?.([0, 1]) as number[] | undefined)?.[1] ?? 0,
+    );
+    const toPoint = ([value, height]: [number, number]) => {
+      const [x, y] = api.coord([value, category]);
+      return [x, y + rowHeight / 2 - height * rowHeight * (1 + overlap)];
+    };
+    const style = {
+      fill: item.color,
+      stroke: item.color,
+      opacity: item.isFiltered
+        ? OpacityEnum.SemiTransparent
+        : OpacityEnum.NonTransparent,
+      fillOpacity: 0.6,
+    };
+
+    // a constant group has a single density point, so draw it as a dot
+    if (item.density.length === 1) {
+      const [cx, cy] = toPoint([item.density[0][0], 0]);
+      return { type: 'circle', shape: { cx, cy: cy - 4, r: 4 }, style };
+    }
+
+    const peak = item.peak || 1;
+    return {
+      type: 'polygon',
+      shape: {
+        points: [
+          toPoint([item.density[0][0], 0]),
+          ...item.density.map(([value, density]) =>
+            toPoint([value, density / peak]),
+          ),
+          toPoint([item.density[item.density.length - 1][0], 0]),
+        ],
+      },
+      style,
+    };
+  };
+
 export default function transformProps(
   chartProps: EchartsBoxPlotChartProps,
 ): BoxPlotChartTransformedProps {
@@ -147,6 +196,7 @@ export default function transformProps(
     yAxisSlider,
     distributionStyle,
     showInnerBox = DEFAULT_FORM_DATA.showInnerBox,
+    ridgelineOverlap = DEFAULT_FORM_DATA.ridgelineOverlap,
   } = formData as BoxPlotQueryFormData;
   const refs: Refs = {};
   const colorFn = CategoricalColorNamespace.getScale(colorScheme as string);
@@ -154,6 +204,10 @@ export default function transformProps(
   const metricLabels = metrics.map(getMetricLabel);
   const groupbyLabels = groupby.map(getColumnLabel);
   const isViolin = distributionStyle === 'violin';
+  const isRidgeline = distributionStyle === 'ridgeline';
+  const overlap = Math.max(0, Number(ridgelineOverlap) || 0);
+  // blank rows at the top keep the first curve from being clipped
+  const headroom = isRidgeline ? Math.ceil(overlap) : 0;
 
   const statFormatter = (name: string, stats: Stats): string => {
     const headline = name
@@ -182,6 +236,7 @@ export default function transformProps(
         coltypeMapping,
         timeFormatter: getTimeFormatter(dateFormat),
       });
+      const groupValues = groupbyLabels.map(col => datum[col] as string);
       return metricLabels.map(metric => {
         const name =
           metricLabels.length === 1
@@ -194,6 +249,7 @@ export default function transformProps(
 
         return {
           name,
+          groupValues,
           color: colorFn(groupbyLabel, sliceId),
           isFiltered,
           density,
@@ -264,18 +320,10 @@ export default function transformProps(
     return statFormatter(item.name, item.stats);
   };
 
-  const labelMap = data.reduce((acc: Record<string, string[]>, datum) => {
-    const label = extractGroupbyLabel({
-      datum,
-      groupby: groupbyLabels,
-      coltypeMapping,
-      timeFormatter: getTimeFormatter(dateFormat),
-    });
-    return {
-      ...acc,
-      [label]: groupbyLabels.map(col => datum[col] as string),
-    };
-  }, {});
+  // keyed by the drawn name, which includes the metric when there are several
+  const labelMap: Record<string, string[]> = Object.fromEntries(
+    items.map(({ name, groupValues }) => [name, groupValues]),
+  );
 
   const selectedValues = (filterState.selectedValues || []).reduce(
     (acc: Record<string, number>, selectedValue: string) => {
@@ -354,19 +402,40 @@ export default function transformProps(
     },
   };
 
+  const ridgelineSeries = {
+    name: 'ridgeline',
+    type: 'custom',
+    renderItem: renderRidgeline(violinItems, overlap),
+    clip: true,
+    data: violinItems.map((item, index) => ({
+      name: item.name,
+      value: [index + headroom, item.density[0]?.[0], item.density.at(-1)?.[0]],
+    })),
+    encode: { x: [1, 2], y: 0 },
+    tooltip: {
+      ...getDefaultTooltip(refs),
+      formatter: violinTooltip,
+    },
+  };
+
   // in violin mode, the inner box and outliers are drawn on top of the curve
-  const series = isViolin
+  const distributionSeries = isViolin
     ? [
         violinSeries,
         ...(showInnerBox ? [{ ...boxSeries, boxWidth: [4, 12] }] : []),
         ...outlierData,
       ]
     : [boxSeries, ...outlierData];
+  const series = isRidgeline ? [ridgelineSeries] : distributionSeries;
 
+  // titles follow their axes when ridgeline puts the groups on the y-axis
+  const [bottomTitle, sideTitle] = isRidgeline
+    ? [yAxisTitle, xAxisTitle]
+    : [xAxisTitle, yAxisTitle];
   const addYAxisTitleOffset =
-    !!yAxisTitle && convertInteger(yAxisTitleMargin) !== 0;
+    !!sideTitle && convertInteger(yAxisTitleMargin) !== 0;
   const addXAxisTitleOffset =
-    !!xAxisTitle && convertInteger(xAxisTitleMargin) !== 0;
+    !!bottomTitle && convertInteger(xAxisTitleMargin) !== 0;
   const chartPadding = getPadding(
     true,
     legendOrientation,
@@ -385,10 +454,12 @@ export default function transformProps(
             type: 'inside',
             zoomOnMouseWheel: false,
             moveOnMouseWheel: true,
+            // keep curves that are only partly inside the zoomed value range
+            ...(isRidgeline ? { filterMode: 'none' } : {}),
           },
         ]
       : []),
-    ...(yAxisSlider
+    ...(yAxisSlider && !isRidgeline
       ? [
           {
             type: 'slider',
@@ -400,26 +471,47 @@ export default function transformProps(
         ]
       : []),
   ];
+  const categoryAxis = {
+    type: 'category',
+    data: transformedData.map(row => row.name),
+  };
+  const valueAxis = { ...defaultYAxis, type: 'value' };
   const echartOptions: EChartsCoreOption = {
     grid: {
       ...defaultGrid,
       ...chartPadding,
     },
     xAxis: {
-      type: 'category',
-      data: transformedData.map(row => row.name),
-      axisLabel,
-      name: xAxisTitle,
+      ...(isRidgeline ? valueAxis : categoryAxis),
+      axisLabel: isRidgeline
+        ? { ...axisLabel, formatter: numberFormatter }
+        : axisLabel,
+      name: bottomTitle,
       nameGap: convertInteger(xAxisTitleMargin),
       nameLocation: 'middle',
     },
     yAxis: {
-      ...defaultYAxis,
-      type: 'value',
-      axisLabel: { formatter: numberFormatter },
-      name: yAxisTitle,
+      ...(isRidgeline
+        ? {
+            ...categoryAxis,
+            data: [...Array(headroom).fill(''), ...categoryAxis.data],
+            // first group at the top, reading downwards
+            inverse: true,
+            axisTick: { show: false },
+            axisLabel: { width: width * 0.25, overflow: 'truncate' },
+            // the lines between categories are the baselines of the curves
+            splitLine: { show: true, interval: 0 },
+          }
+        : { ...valueAxis, axisLabel: { formatter: numberFormatter } }),
+      name: sideTitle,
       nameGap: convertInteger(yAxisTitleMargin),
-      nameLocation: yAxisTitlePosition === 'Left' ? 'middle' : 'end',
+      ...(isRidgeline ? { nameMoveOverlap: true } : {}),
+      nameLocation:
+        yAxisTitlePosition === 'Left'
+          ? 'middle'
+          : isRidgeline
+            ? 'start' // the axis is inverted, so its start is at the top
+            : 'end',
     },
     tooltip: {
       ...getDefaultTooltip(refs),
@@ -430,6 +522,8 @@ export default function transformProps(
       },
     },
     series,
+    // the rows are already labelled on the axis
+    ...(isRidgeline ? { legend: { show: false } } : {}),
     toolbox: {
       show: zoomable,
       feature: {
@@ -438,6 +532,7 @@ export default function transformProps(
             zoom: 'zoom area',
             back: 'restore zoom',
           },
+          ...(isRidgeline ? { filterMode: 'none' } : {}),
         },
       },
     },
