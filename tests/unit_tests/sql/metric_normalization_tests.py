@@ -47,7 +47,7 @@ def test_normalize_date_trunc_units_preserves_unparseable_expression() -> None:
         ("SELECT 'abc\\' -- trailing", "SELECT 'abc\\' /* trailing */", True),
         (
             "SELECT DATE_TRUNC('QUARTER', created_at) -- contains */",
-            "SELECT DATE_TRUNC('quarter', created_at) /* contains */ */",
+            "SELECT DATE_TRUNC('quarter', created_at) /* contains * / */",
             False,
         ),
         (
