@@ -156,9 +156,11 @@ const SaveQuery = ({
     remoteId: query?.remoteId || undefined,
   });
 
+  // Also covers a save that finishes after the modal was opened again.
   useEffect(() => {
-    if (!isSaved) setLabel(defaultLabel);
-  }, [defaultLabel]);
+    setLabel(defaultLabel);
+    setDescription(query.description || '');
+  }, [defaultLabel, query.description]);
 
   const close = () => {
     generation.current += 1;
@@ -166,6 +168,18 @@ const SaveQuery = ({
     setShowSave(false);
     setLabelError('');
     setSubmitting(false);
+  };
+
+  // Reset from the latest query values on open rather than in close(), because
+  // close() also runs right after a save before Redux reflects the new values.
+  const setModalOpen = (open: boolean) => {
+    if (open) {
+      setLabel(defaultLabel);
+      setDescription(query.description || '');
+      setShowSave(true);
+    } else {
+      close();
+    }
   };
 
   // A rejected save keeps the modal open with the user's input so the name
@@ -272,7 +286,7 @@ const SaveQuery = ({
     <Styles className="SaveQuery">
       {shouldShowSaveButton && (
         <SaveDatasetActionButton
-          setShowSave={setShowSave}
+          setShowSave={setModalOpen}
           onSaveAsExplore={canExploreDatabase ? onSaveAsExplore : undefined}
           canSaveDataset={canSaveDataset}
         />
