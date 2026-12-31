@@ -336,6 +336,8 @@ class RedisCacheBackend(RedisCommandsMixin, RedisCache):
                 url_options["ssl"] = True
             if "path" in url_options:
                 url_options["unix_socket_path"] = url_options.pop("path")
+            # Stream reads expect RESP2 replies, so the URL can't change the protocol.
+            url_options.pop("protocol", None)
             kwargs.update(url_options)
 
         return cls(**kwargs)

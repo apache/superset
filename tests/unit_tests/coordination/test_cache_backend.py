@@ -175,6 +175,17 @@ def test_redis_cache_backend_redis_url_without_db_uses_cache_redis_db() -> None:
     assert pool.connection_kwargs["db"] == 3
 
 
+def test_redis_cache_backend_redis_url_cannot_override_protocol() -> None:
+    from superset.coordination.cache_backend import RedisCacheBackend
+
+    backend = RedisCacheBackend.from_config(
+        {"CACHE_REDIS_URL": "redis://cache.example.com/0?protocol=3"}
+    )
+
+    pool = backend._cache.connection_pool
+    assert pool.connection_kwargs["protocol"] == 2
+
+
 def test_redis_sentinel_cache_backend_pins_protocol_and_timeout_defaults(
     mocker: MockerFixture,
 ) -> None:
