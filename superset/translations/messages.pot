@@ -828,6 +828,12 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s saved query on this database will also be permanently deleted, for every user who saved it."
+msgid_plural "%s saved queries on this database will also be permanently deleted, for every user who saved them."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%s second"
 msgid_plural "%s seconds"
 msgstr[0] ""

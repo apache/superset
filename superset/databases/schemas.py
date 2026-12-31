@@ -1310,10 +1310,17 @@ class DatabaseRelatedDatasets(Schema):
     )
 
 
+class DatabaseRelatedSavedQueries(Schema):
+    count = fields.Integer(
+        metadata={"description": "Saved queries deleted along with the database"}
+    )
+
+
 class DatabaseRelatedObjectsResponse(Schema):
     charts = fields.Nested(DatabaseRelatedCharts)
     dashboards = fields.Nested(DatabaseRelatedDashboards)
     datasets = fields.Nested(DatabaseRelatedDatasets)
+    saved_queries = fields.Nested(DatabaseRelatedSavedQueries)
 
 
 class DatabaseFunctionNamesResponse(Schema):
