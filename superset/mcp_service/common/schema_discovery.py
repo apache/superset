@@ -342,6 +342,12 @@ CHART_EXTRA_COLUMNS: dict[str, ColumnMetadata] = {
     "editors": ColumnMetadata(
         name="editors", description="Chart editors", type="list", is_default=False
     ),
+    "dashboards": ColumnMetadata(
+        name="dashboards",
+        description="Dashboards containing the chart that the current user can access",
+        type="list",
+        is_default=False,
+    ),
 }
 
 # Dataset configuration
