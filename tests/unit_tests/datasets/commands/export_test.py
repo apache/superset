@@ -336,12 +336,9 @@ def test_export_database_bundle_includes_child_uuids(session: Session) -> None:
     """
     Datasets embedded in a *database* export must carry metric/column UUIDs.
 
-    ``ExportDatabasesCommand`` reaches datasets through its own
-    ``export_to_dict(recursive=True, export_uuids=True)`` call rather than
-    through ``ExportDatasetsCommand``, so it needs its own coverage: without
-    ``export_uuids`` being forwarded to the recursive child export, the
-    ``datasets/`` files in a database bundle would drop the UUIDs that custom
-    folder assignments reference.
+    Pins that ``ExportDatabasesCommand`` forwards recursive UUID export for
+    datasets and children inside ``datasets/`` files so custom folder
+    assignments stay valid.
     """
     from superset.commands.database.export import ExportDatabasesCommand
     from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
@@ -592,3 +589,216 @@ def test_export_slug_colliding_database_names(
     files = dict(ExportDatabasesCommand([database.id for database in databases]).run())
     database_files = [name for name in files if name.startswith("databases/")]
     assert len(database_files) == 2
+
+
+def test_export_database_round_trips_dataset_json_fields(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """
+    Datasets inside a database export bundle must parse JSON fields so
+    round-trip import via ``ImportDatabasesCommand`` succeeds.
+    """
+    from superset import security_manager
+    from superset.commands.database.export import ExportDatabasesCommand
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.models.core import Database
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="analytics_db",
+        sqlalchemy_uri="sqlite://",
+        cache_timeout=300,
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    orders = SqlaTable(
+        table_name="orders",
+        database=database,
+        params=json.dumps({"remote_id": 42}),
+        template_params=json.dumps({"env": "prod"}),
+        extra=json.dumps({"certification": {"certified_by": "Data Team"}}),
+        columns=[
+            TableColumn(
+                column_name="order_id",
+                type="INTEGER",
+                extra=json.dumps({"warning_markdown": "Internal key"}),
+            )
+        ],
+        metrics=[
+            SqlMetric(
+                metric_name="cnt",
+                expression="COUNT(*)",
+                extra=json.dumps({"warning_markdown": "Approximate"}),
+            )
+        ],
+    )
+    events = SqlaTable(
+        table_name="events",
+        database=database,
+        params=json.dumps({}),
+        template_params="",
+        extra=json.dumps({"description": "raw"}),
+        columns=[
+            TableColumn(
+                column_name="event_time",
+                is_dttm=True,
+                partition_value_transform="unix_timestamp(:value)",
+                partition_transform_is_monotonic=True,
+            ),
+            TableColumn(column_name="dt_epoch"),
+        ],
+        partition_column="dt_epoch",
+        partition_mapped_column="event_time",
+    )
+    db.session.add_all([orders, events])
+    db.session.flush()
+
+    mocker.patch.object(
+        ExportDatabasesCommand.dao, "find_by_ids", return_value=[database]
+    )
+    exported_contents = {
+        path: content_fn()
+        for path, content_fn in ExportDatabasesCommand([int(database.id)]).run()
+    }
+
+    database_paths = [
+        path for path in exported_contents if path.startswith("databases/")
+    ]
+    dataset_paths = [path for path in exported_contents if path.startswith("datasets/")]
+    assert len(database_paths) == 1
+    assert len(dataset_paths) == 2
+
+    payloads_by_table = {
+        payload["table_name"]: payload
+        for payload in (yaml.safe_load(exported_contents[p]) for p in dataset_paths)
+    }
+    orders_payload = payloads_by_table["orders"]
+    assert orders_payload["database_uuid"] == str(database.uuid)
+    assert orders_payload["params"] == {"remote_id": 42}
+    assert orders_payload["template_params"] == {"env": "prod"}
+    assert orders_payload["extra"] == {"certification": {"certified_by": "Data Team"}}
+    assert orders_payload["columns"][0]["extra"] == {"warning_markdown": "Internal key"}
+    assert orders_payload["metrics"][0]["extra"] == {"warning_markdown": "Approximate"}
+    assert orders_payload["cache_timeout"] == 300
+    assert "partition_column" not in orders_payload
+    assert "partition_mapped_column" not in orders_payload
+    assert "partition_value_transform" not in orders_payload["columns"][0]
+    assert "partition_transform_is_monotonic" not in orders_payload["columns"][0]
+
+    events_payload = payloads_by_table["events"]
+    assert events_payload["params"] == {}
+    assert events_payload["partition_column"] == "dt_epoch"
+    assert events_payload["partition_mapped_column"] == "event_time"
+
+    db.session.delete(orders)
+    db.session.delete(events)
+    db.session.delete(database)
+    db.session.flush()
+
+    ImportDatabasesCommand(exported_contents, overwrite=True).run()
+
+    imported_orders = db.session.query(SqlaTable).filter_by(table_name="orders").one()
+    assert imported_orders.cache_timeout == 300
+    assert json.loads(imported_orders.params) == {"remote_id": 42}
+    assert json.loads(imported_orders.template_params) == {"env": "prod"}
+    assert json.loads(imported_orders.extra) == {
+        "certification": {"certified_by": "Data Team"}
+    }
+    assert json.loads(imported_orders.columns[0].extra) == {
+        "warning_markdown": "Internal key"
+    }
+    assert json.loads(imported_orders.metrics[0].extra) == {
+        "warning_markdown": "Approximate"
+    }
+    imported_events = db.session.query(SqlaTable).filter_by(table_name="events").one()
+    assert json.loads(imported_events.params) == {}
+    assert imported_events.template_params is None
+    assert imported_events.partition_column == "dt_epoch"
+    assert imported_events.partition_mapped_column == "event_time"
+
+
+def test_export_database_dataset_entries_match_export_datasets_command(
+    session: Session,
+) -> None:
+    """
+    Database export must emit the exact same path and YAML payload for each
+    dataset as ``ExportDatasetsCommand``.
+    """
+    from superset.commands.database.export import ExportDatabasesCommand
+    from superset.commands.dataset.export import ExportDatasetsCommand
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.models.core import Database
+
+    engine = db.session.get_bind()
+    SqlaTable.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(
+        database_name="warehouse",
+        sqlalchemy_uri="sqlite://",
+        cache_timeout=600,
+    )
+    db.session.add(database)
+    db.session.flush()
+
+    metric_uuid = UUID("00000000-0000-0000-0000-0000000000a1")
+    column_uuid = UUID("00000000-0000-0000-0000-0000000000a2")
+    dataset = SqlaTable(
+        table_name="events",
+        database=database,
+        params=json.dumps({"remote_id": 7}),
+        template_params=json.dumps({"schema": "prod"}),
+        extra=json.dumps({"description": "raw"}),
+        folders=[
+            {
+                "uuid": "00000000-0000-0000-0000-0000000000a0",
+                "type": "folder",
+                "name": "Core",
+                "children": [{"uuid": str(column_uuid), "type": "column"}],
+            }
+        ],
+        columns=[
+            TableColumn(
+                column_name="ds",
+                is_dttm=True,
+                extra=json.dumps({"certified_by": "Analytics"}),
+                uuid=column_uuid,
+            )
+        ],
+        metrics=[
+            SqlMetric(
+                metric_name="cnt",
+                expression="COUNT(*)",
+                extra=json.dumps({"warning_markdown": "Sampled"}),
+                uuid=metric_uuid,
+            )
+        ],
+    )
+    db.session.add(dataset)
+    db.session.flush()
+
+    db_dataset_entries = {
+        path: content_fn()
+        for path, content_fn in ExportDatabasesCommand._export(database)  # pylint: disable=protected-access
+        if path.startswith("datasets/")
+    }
+    direct_dataset_entries = {
+        path: content_fn()
+        for path, content_fn in ExportDatasetsCommand._export(  # pylint: disable=protected-access
+            dataset, export_related=False
+        )
+    }
+    assert len(db_dataset_entries) == 1
+    assert db_dataset_entries == direct_dataset_entries
+    assert [
+        path
+        for path, _ in ExportDatabasesCommand._export(  # pylint: disable=protected-access
+            database, export_related=False
+        )
+    ] == [ExportDatabasesCommand._file_name(database)]  # pylint: disable=protected-access
