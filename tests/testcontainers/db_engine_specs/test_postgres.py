@@ -787,3 +787,187 @@ def test_repeated_stop_cancels_postgres_only_once(
         autocommit=False,
         repeat_stop=True,
     )
+
+
+def test_stop_cancels_sync_executor_statement_on_postgres(
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stop ends a synchronous (``Database.execute``/MCP) statement on the server.
+
+    The sync executor has to record the backend's cancel handle on the run's
+    row, as SQL Lab does; otherwise Stop only marks the row and the statement
+    keeps running on the warehouse.
+    """
+    import inspect as python_inspect
+    import time
+    from collections.abc import Iterator
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import contextmanager
+    from typing import Any
+    from unittest.mock import MagicMock, PropertyMock
+
+    from psycopg2 import OperationalError
+    from sqlalchemy import text
+    from sqlalchemy.orm import scoped_session, Session, sessionmaker
+
+    from superset import sql_lab
+    from superset.models.sql_lab import Query
+    from superset.queries.api import QueryRestApi
+    from superset.sql.execution.executor import SQLExecutor
+    from tests.integration_tests.test_app import app
+
+    with engine.begin() as connection:
+        connection.execute(
+            text("CREATE TABLE IF NOT EXISTS dbs (id INTEGER PRIMARY KEY)")
+        )
+        connection.execute(
+            text("CREATE TABLE IF NOT EXISTS ab_user (id INTEGER PRIMARY KEY)")
+        )
+        connection.execute(text("INSERT INTO dbs VALUES (1) ON CONFLICT DO NOTHING"))
+        connection.execute(
+            text("INSERT INTO ab_user VALUES (7) ON CONFLICT DO NOTHING")
+        )
+    Query.__table__.create(engine, checkfirst=True)
+    sessions = scoped_session(sessionmaker(bind=engine))
+    sql = "SELECT pg_sleep(30) AS sync_stop_marker"
+
+    @contextmanager
+    def raw_connection(**kwargs: Any) -> Iterator[Any]:
+        connection = engine.raw_connection()
+        try:
+            yield connection
+        finally:
+            # Pool cleanup preserves the execution error on a terminated connection.
+            connection.close()
+
+    database = MagicMock()
+    database.database_name = "Postgres sync stop regression"
+    database.db_engine_spec = PostgresEngineSpec
+    database.allow_dml = True
+    database.get_default_schema_for_query.return_value = "public"
+    database.mutate_sql_based_on_config.side_effect = lambda sql, is_split=False: sql
+    database.get_raw_connection = raw_connection
+    database.get_sqla_engine.return_value.__enter__.return_value = engine
+    monkeypatch.setattr(Query, "database", PropertyMock(return_value=database))
+    monkeypatch.setattr(sql_lab.db, "session", sessions)
+    monkeypatch.setattr("superset.daos.query.get_user_id", lambda: 7)
+    monkeypatch.setitem(app.config, "QUERY_LOGGER", None)
+
+    from superset.sql.parse import SQLScript
+
+    script = SQLScript(sql, "postgresql")
+
+    def work() -> Exception | None:
+        """Run the sync executor's statement stage on a real cursor."""
+        try:
+            with app.test_request_context():
+                query = sessions.get(Query, 126)
+                SQLExecutor(database)._execute_statements(
+                    script, script, None, None, query
+                )
+        except Exception as ex:  # noqa: BLE001
+            return ex
+        finally:
+            sessions.remove()
+        return None
+
+    def pids() -> list[int]:
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as obs:
+            return [
+                row[0]
+                for row in obs.execute(
+                    text(
+                        "SELECT pid FROM pg_stat_activity "
+                        "WHERE query LIKE '%sync_stop_marker%' "
+                        "AND query NOT LIKE '%pg_stat_activity%'"
+                    )
+                )
+            ]
+
+    with app.test_request_context():
+        sessions.add(
+            Query(
+                id=126,
+                client_id="sync-stop",
+                user_id=7,
+                database_id=1,
+                sql=sql,
+                status="running",
+            )
+        )
+        sessions.commit()
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                started = time.monotonic()
+                worker = pool.submit(work)
+                deadline = started + 10
+                backend: list[int] = []
+                while not backend and time.monotonic() < deadline:
+                    backend = pids()
+                    time.sleep(0.02)
+                assert backend, "The statement did not start on Postgres"
+
+                def stop_request() -> int:
+                    try:
+                        with app.test_request_context(json={"client_id": "sync-stop"}):
+                            return python_inspect.unwrap(QueryRestApi.stop_query)(
+                                QueryRestApi()
+                            ).status_code
+                    finally:
+                        sessions.remove()
+
+                assert pool.submit(stop_request).result(timeout=10) == 200
+                result = worker.result(timeout=10)
+                assert isinstance(result, OperationalError), repr(result)
+                assert "server closed the connection unexpectedly" in str(result)
+                # The 30 s statement ends with the Stop, not when it completes.
+                assert time.monotonic() - started < 15
+                assert not set(backend) & set(pids())
+            with Session(engine) as verifier:
+                stopped = verifier.get(Query, 126)
+                assert stopped is not None
+                assert stopped.status == "stopped"
+        finally:
+            sessions.rollback()
+            sessions.query(Query).filter_by(id=126).delete()
+            sessions.commit()
+            sessions.remove()
+
+
+@pytest.mark.parametrize("argument_type", ["real", "double precision"])
+@pytest.mark.parametrize("aggregate", ["SUM", "MIN", "MAX"])
+def test_round_retry_preserves_floating_point_precision(
+    engine: Engine, argument_type: str, aggregate: str
+) -> None:
+    """The actual PostgreSQL error selects a cast without losing real digits."""
+    from decimal import Decimal
+    from unittest.mock import Mock
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import ProgrammingError
+    from superset_core.queries.types import QueryResult, QueryStatus
+
+    from superset.mcp_service.sql_lab.tool.execute_sql import _round_retry_sql
+
+    sql = (
+        f"SELECT ROUND({aggregate}(x), 2) FROM "  # noqa: S608
+        f"(VALUES (CAST(1234567.89 AS {argument_type}))) AS t(x)"
+    )
+    with engine.connect() as connection:
+        with pytest.raises(ProgrammingError) as error:
+            connection.execute(text(sql))
+        connection.rollback()
+        database = Mock(db_engine_spec=PostgresEngineSpec)
+        retry = _round_retry_sql(
+            database,
+            sql,
+            QueryResult(status=QueryStatus.FAILED, error_message=str(error.value.orig)),
+        )
+        assert retry is not None
+        result = connection.execute(text(retry)).scalar()
+        # REAL stores 1234567.875; double precision retains enough digits to
+        # round to 1234567.89. Direct REAL -> NUMERIC would yield 1234570.00.
+        assert result == Decimal(
+            "1234567.88" if argument_type == "real" else "1234567.89"
+        )

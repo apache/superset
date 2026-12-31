@@ -320,6 +320,17 @@ test('fetchGroupOptions sends filters array with search term', async () => {
   expect(addDangerToast).not.toHaveBeenCalled();
 });
 
+test('fetchGroupOptions keeps special characters in the search term', async () => {
+  getMock.mockResolvedValue({ json: { count: 0, result: [] } } as any);
+
+  await fetchGroupOptions('R&D #1 C++', 0, 25, jest.fn());
+
+  const { endpoint } = getMock.mock.calls[0][0] as { endpoint: string };
+  expect(decodeQuery(endpoint)).toMatchObject({
+    filters: [{ col: 'name', opr: 'ct', value: 'R&D #1 C++' }],
+  });
+});
+
 test('fetchGroupOptions omits filters when search term is empty', async () => {
   getMock.mockResolvedValue({
     json: { count: 0, result: [] },

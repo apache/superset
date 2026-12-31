@@ -306,11 +306,11 @@
     "speed-measure-webpack-plugin": "^1.6.0",
     "storybook": "^11.1.0",
     "style-loader": "^4.0.0",
-    "stylelint": "^18.2.0",
+    "stylelint": "^18.3.0",
     "swc-loader": "^0.2.7",
     "tiny-open": "^1.3.0",
     "tscw-config": "^1.1.2",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "7.1.2",
     "unzipper": "^0.12.5",
     "webpack": "^5.113.0",
@@ -351,7 +351,7 @@
     "core-js": "^3.38.1",
     "css-what": "^8.1.0",
     "fast-xml-parser": "^5.8.0",
-    "glob": "^14.0.2",
+    "glob": "^15.0.5",
     "lerna": {
       "@nx/devkit": "24.0.6",
       "nx": "24.0.6"

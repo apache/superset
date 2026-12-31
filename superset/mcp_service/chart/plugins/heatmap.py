@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_heatmap_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import ColumnRef, HeatmapChartConfig
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
@@ -38,6 +39,37 @@ class HeatmapChartPlugin(BaseChartPlugin):
 
     chart_type = "heatmap_v2"
     display_name = "Heatmap"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=(
+            "comparison",
+            "correlation",
+        ),
+        question=(
+            "Where are the high and low values across two dimensions, such as "
+            "weekday and hour?"
+        ),
+        data=(
+            "Two categorical or bucketed columns, `x_axis` and `y_axis`, and one "
+            "`metric`. Works from about 5 to 50 values per axis, with most "
+            "combinations present."
+        ),
+        method=(
+            "Color shows magnitude, which readers can order but not measure. With "
+            "`normalized`, color is the percentile rank within `normalize_across`, "
+            "so it shows order and hides the size of differences. An empty cell "
+            "means that no row was returned, because none exists or `row_limit` "
+            "cut it off. It does not mean zero."
+        ),
+        avoid=(
+            "Reading exact values; axes in arbitrary order, which hides patterns; "
+            "very sparse combinations; one outlier that flattens the color scale."
+        ),
+        alternatives={
+            "pivot_table": ("exact values are needed"),
+            "xy": ("one dimension is time and there are only a few series"),
+            "histogram": ("one numeric column is studied"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "heatmap_v2": "Heatmap",
     }
