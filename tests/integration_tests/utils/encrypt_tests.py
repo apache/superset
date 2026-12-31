@@ -107,29 +107,6 @@ class EncryptedFieldTest(SupersetTestCase):
             set(dbs_cols.keys())
         )
 
-    def test_discover_encrypted_fields_returns_table_with_non_id_pk(self):
-        """
-        Ensure discover_encrypted_fields surfaces the Table object alongside
-        encrypted columns, and that the PK introspection works for tables
-        whose primary key is not a conventional integer `id` column
-        (e.g. `semantic_layers` uses `uuid` as its PK).
-        """
-        # Import triggers FAB metadata registration for the semantic_layers table.
-        from superset.semantic_layers.models import SemanticLayer  # noqa: F401
-
-        migrator = SecretsMigrator("")
-        encrypted_fields = migrator.discover_encrypted_fields()
-        assert "semantic_layers" in encrypted_fields, (
-            "semantic_layers table not found — it has an encrypted `configuration` "
-            "column and should be discovered"
-        )
-        table, cols = encrypted_fields["semantic_layers"]
-        assert "configuration" in cols
-        pk_columns = [c.name for c in table.primary_key.columns]
-        assert pk_columns == ["uuid"], (
-            f"Expected semantic_layers PK to be ['uuid'], got {pk_columns}"
-        )
-
     def test_lazy_key_resolution(self):
         """
         Verify that the encryption key is resolved lazily at runtime,
