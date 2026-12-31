@@ -25,7 +25,6 @@ from zipfile import is_zipfile, ZipFile
 
 import prison
 import pytest
-import rison
 import yaml
 from freezegun import freeze_time
 from sqlalchemy import inspect
@@ -309,7 +308,7 @@ class TestDatasetApi(SupersetTestCase):
         try:
             client = self.create_app().test_client()
             arguments = {"filters": [{"col": "id", "opr": "eq", "value": dataset.id}]}
-            uri = f"api/v1/dataset/?q={rison.dumps(arguments)}"
+            uri = f"api/v1/dataset/?q={prison.dumps(arguments)}"
             rv = client.get(uri, headers=headers)
             assert rv.status_code == 200
             response = json.loads(rv.data.decode("utf-8"))

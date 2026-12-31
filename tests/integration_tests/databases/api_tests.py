@@ -17,7 +17,6 @@
 # isort:skip_file
 """Unit tests for Superset"""
 
-import rison
 import dataclasses
 from collections import defaultdict
 from io import BytesIO
@@ -232,7 +231,7 @@ class TestDatabaseApi(SupersetTestCase):
                     }
                 ]
             }
-            uri = f"api/v1/database/?q={rison.dumps(arguments)}"
+            uri = f"api/v1/database/?q={prison.dumps(arguments)}"
             rv = client.get(uri, headers=headers)
             assert rv.status_code == 200
             response = json.loads(rv.data.decode("utf-8"))

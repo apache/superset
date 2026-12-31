@@ -17,7 +17,6 @@
 # isort:skip_file
 """Unit tests for Superset"""
 
-import rison
 from datetime import datetime
 from io import BytesIO
 from typing import Optional
@@ -863,7 +862,7 @@ class TestSavedQueryApi(SupersetTestCase):
         self.login(ADMIN_USERNAME)
         argument = [sample_query.id]
         token = "valid_token-123"  # noqa: S105
-        uri = f"api/v1/saved_query/export/?q={rison.dumps(argument)}&token={token}"
+        uri = f"api/v1/saved_query/export/?q={prison.dumps(argument)}&token={token}"
         rv = self.client.get(uri)
         assert rv.status_code == 200
         cookie = self.client.get_cookie(token)
@@ -884,7 +883,7 @@ class TestSavedQueryApi(SupersetTestCase):
         self.login(ADMIN_USERNAME)
         argument = [sample_query.id]
         token = "bad token;with=chars"  # noqa: S105
-        uri = f"api/v1/saved_query/export/?q={rison.dumps(argument)}&token={token}"
+        uri = f"api/v1/saved_query/export/?q={prison.dumps(argument)}&token={token}"
         rv = self.client.get(uri)
         assert rv.status_code == 200
         assert self.client.get_cookie(token) is None
