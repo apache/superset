@@ -21,6 +21,7 @@ from typing import Any
 
 import redis
 from flask_caching.backends.rediscache import RedisCache, RedisSentinelCache
+from redis.connection import parse_url, SSLConnection
 from redis.sentinel import Sentinel
 
 # Atomic compare-and-delete: delete the key only if its current value still
@@ -328,6 +329,14 @@ class RedisCacheBackend(RedisCommandsMixin, RedisCache):
         # Handle username separately as it's optional for Redis authentication.
         if configured_username := config.get("CACHE_REDIS_USER"):
             kwargs["username"] = configured_username
+
+        if redis_url := config.get("CACHE_REDIS_URL"):
+            url_options = parse_url(redis_url)
+            if url_options.pop("connection_class", None) is SSLConnection:
+                url_options["ssl"] = True
+            if "path" in url_options:
+                url_options["unix_socket_path"] = url_options.pop("path")
+            kwargs.update(url_options)
 
         return cls(**kwargs)
 
