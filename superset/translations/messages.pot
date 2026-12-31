@@ -6954,6 +6954,9 @@ msgstr ""
 msgid "Duplicate"
 msgstr ""
 
+msgid "Duplicate canvas"
+msgstr ""
+
 #, python-format
 msgid "Duplicate column name(s): %(columns)s"
 msgstr ""
@@ -18050,6 +18053,10 @@ msgstr ""
 
 #, python-format
 msgid "There was an issue deleting: %s"
+msgstr ""
+
+#, python-format
+msgid "There was an issue duplicating %s: %s"
 msgstr ""
 
 #, python-format
