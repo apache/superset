@@ -1935,6 +1935,43 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # channel observes, so the call changes shared state even though it
             # reads like a SELECT.
             "PG_NOTIFY",
+            # Replication slot and origin management: creating, copying,
+            # advancing or consuming a slot (pg_logical_slot_get_changes
+            # advances it) changes shared replication state.
+            "PG_CREATE_PHYSICAL_REPLICATION_SLOT",
+            "PG_CREATE_LOGICAL_REPLICATION_SLOT",
+            "PG_COPY_PHYSICAL_REPLICATION_SLOT",
+            "PG_COPY_LOGICAL_REPLICATION_SLOT",
+            "PG_REPLICATION_SLOT_ADVANCE",
+            "PG_LOGICAL_SLOT_GET_CHANGES",
+            "PG_LOGICAL_SLOT_GET_BINARY_CHANGES",
+            "PG_SYNC_REPLICATION_SLOTS",
+            "PG_REPLICATION_ORIGIN_CREATE",
+            "PG_REPLICATION_ORIGIN_DROP",
+            "PG_REPLICATION_ORIGIN_ADVANCE",
+            "PG_REPLICATION_ORIGIN_SESSION_SETUP",
+            "PG_REPLICATION_ORIGIN_SESSION_RESET",
+            "PG_REPLICATION_ORIGIN_XACT_SETUP",
+            "PG_REPLICATION_ORIGIN_XACT_RESET",
+            # Recovery, WAL and backup control.
+            "PG_PROMOTE",
+            "PG_WAL_REPLAY_PAUSE",
+            "PG_WAL_REPLAY_RESUME",
+            "PG_BACKUP_START",
+            "PG_BACKUP_STOP",
+            "PG_LOG_STANDBY_SNAPSHOT",
+            "PG_LOG_BACKEND_MEMORY_CONTEXTS",
+            # Catalog writers.
+            "PG_IMPORT_SYSTEM_COLLATIONS",
+            "PG_EXTENSION_CONFIG_DUMP",
+            # Statistics resets, siblings of pg_stat_reset.
+            "PG_STAT_RESET_SHARED",
+            "PG_STAT_RESET_SINGLE_TABLE_COUNTERS",
+            "PG_STAT_RESET_SINGLE_FUNCTION_COUNTERS",
+            "PG_STAT_RESET_SLRU",
+            "PG_STAT_RESET_REPLICATION_SLOT",
+            "PG_STAT_RESET_SUBSCRIPTION_STATS",
+            "PG_STAT_STATEMENTS_RESET",
         }
     )
 
@@ -1970,6 +2007,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "REFRESH",  # REFRESH MATERIALIZED VIEW
             "REINDEX",
             "VACUUM",
+            # ClickHouse SYSTEM STOP/START MERGES, FLUSH LOGS, RELOAD, DROP
+            # CACHE, etc. control server state and have no structured node.
+            "SYSTEM",
             # StarRocks/MySQL-family admin and job-control commands that
             # sqlglot has no structured node for, so every form always falls
             # back to an opaque exp.Command with one of these heads:
@@ -2006,10 +2046,6 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # MySQL LOAD DATA INFILE ingests server files into a table;
             # PostgreSQL LOAD '/path/lib.so' dlopens a shared library.
             "LOAD",
-            # ClickHouse statements without a structured node. SYSTEM covers the
-            # server administration family (SHUTDOWN, KILL, RELOAD, DROP ... CACHE,
-            # STOP/START MERGES, FLUSH LOGS, ...), none of which reads data.
-            "SYSTEM",
             # MySQL REPLACE INTO is destructive DML and RENAME TABLE is DDL;
             # both fall back to an opaque exp.Command with these heads (no
             # structured node), and neither has a read-only form.
@@ -2125,6 +2161,17 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             Dialects.POSTGRES,
             Dialects.REDSHIFT,
             Dialects.TSQL,
+        }
+    )
+
+    # SQLite pragmas whose assignment form writes to the database file header
+    # or changes its on-disk journal mode. Names are uppercased for comparison.
+    _WRITE_PRAGMA_NAMES: frozenset[str] = frozenset(
+        {
+            "USER_VERSION",
+            "APPLICATION_ID",
+            "SCHEMA_VERSION",
+            "JOURNAL_MODE",
         }
     )
 
@@ -3591,6 +3638,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # object. Structured on Snowflake, so the exp.Command fallback
             # never sees it there.
             exp.Undrop,
+            # Spark `CACHE TABLE` / `UNCACHE TABLE` materialize or evict a
+            # table in the shared cache (`CACHE TABLE t AS SELECT ...` also
+            # registers a new view). Structured nodes, so the exp.Command
+            # fallback never sees them.
+            exp.Cache,
+            exp.Uncache,
         )
 
         if self._parsed.find(*mutating_nodes):
@@ -3626,6 +3679,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 "IMPORT_DATABASE",
                 "COPY_DATABASE",
             }:
+                return True
+            # SQLite header pragmas such as `PRAGMA user_version = 42` (or the
+            # call form `PRAGMA user_version(42)`) write to the database file.
+            # Both forms parse to an `exp.EQ` body, as does the read-only
+            # `table_info(t)`, so they are matched by name; the bare form
+            # (`PRAGMA user_version`) parses to an `exp.Var` and stays a read.
+            if (
+                isinstance(pragma_body, exp.EQ)
+                and pragma_body.this.name.upper() in self._WRITE_PRAGMA_NAMES
+            ):
                 return True
 
         if self._has_select_into_table():

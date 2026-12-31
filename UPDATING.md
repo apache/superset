@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48801](https://github.com/apache/superset/pull/48801): **Breaking:** Integers
+  beyond JavaScript's safe range (`9007199254740991`) nested inside array or JSON
+  column values are sent as strings in chart data and SQL Lab responses, like
+  top-level big integers already were. Previously they were sent as bare JSON
+  numbers, which clients using `JSON.parse` rounded and which SQL Lab failed to
+  display. API clients that read these nested values as numbers should accept
+  strings for out-of-range integers.
 - `INTERVAL` columns on engines that rely on the default column type mappings
   (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
   columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not
