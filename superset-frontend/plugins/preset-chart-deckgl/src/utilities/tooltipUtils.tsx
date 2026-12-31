@@ -88,12 +88,19 @@ function extractValue(
   fieldName: string,
   checkPoints = true,
 ): any {
-  // Tooltip fields can come from transformed feature props, extraProps, or
-  // metric maps depending on chart path, so check all canonical containers.
+  // A column or metric can share its name with a prop the layer computes: Path
+  // scales `width` and Scatter scales `radius`. Its own value is in extraProps,
+  // which wins even when that value is empty.
+  const extraProps = o.object?.extraProps ?? {};
+  if (Object.prototype.hasOwnProperty.call(extraProps, fieldName)) {
+    return { value: extraProps[fieldName] ?? '', allValues: [] };
+  }
+
+  // Tooltip fields can come from transformed feature props or metric maps
+  // depending on chart path, so check all canonical containers.
   let value =
     [
       o.object?.[fieldName],
-      o.object?.extraProps?.[fieldName],
       o.object?.metrics?.[fieldName],
       o.object?.properties?.[fieldName],
       o.object?.data?.[fieldName],
@@ -110,22 +117,6 @@ function extractValue(
   }
 
   return { value, allValues: [] };
-}
-
-/**
- * Reads a metric by its label. A layer can reuse that name for a value it
- * computes: Path scales `width` and Scatter scales `radius`. So the metric's
- * own entry in extraProps wins, even when it is empty.
- */
-function extractMetricValue(
-  o: JsonObject,
-  metricLabel: string,
-  checkPoints = true,
-): ReturnType<typeof extractValue> {
-  const extraProps = o.object?.extraProps ?? {};
-  return Object.prototype.hasOwnProperty.call(extraProps, metricLabel)
-    ? { value: extraProps[metricLabel] ?? '', allValues: [] }
-    : extractValue(o, metricLabel, checkPoints);
 }
 
 function formatValue(value: any): string {
@@ -164,10 +155,7 @@ function buildFieldBasedTooltipItems(
 
     if (!label || !fieldName) return;
 
-    const extracted =
-      item.item_type === 'metric'
-        ? extractMetricValue(o, fieldName)
-        : extractValue(o, fieldName);
+    const extracted = extractValue(o, fieldName);
     let { value } = extracted;
 
     if (
@@ -221,7 +209,7 @@ function buildFieldBasedTooltipItems(
   );
 
   if (!hasSelectedMetricItem && foundMetricAlias) {
-    const { value } = extractMetricValue(o, foundMetricAlias, false);
+    const { value } = extractValue(o, foundMetricAlias, false);
     const metricValue = value === '' ? (o.object?.metric ?? '') : value;
     if (metricValue !== '') {
       tooltipItems.push(
@@ -276,10 +264,7 @@ function processTooltipContentItem(
 
   if (!fieldName) return {};
 
-  const isMetric = item?.item_type === 'metric';
-  const extractResult = isMetric
-    ? extractMetricValue(o, fieldName)
-    : extractValue(o, fieldName);
+  const extractResult = extractValue(o, fieldName);
   const { value } = extractResult;
 
   if (formData.viz_type === 'deck_screengrid' && !value) {
@@ -294,9 +279,9 @@ function processTooltipContentItem(
     };
   }
 
-  // The template data starts as a copy of the layer's props, so an empty metric
+  // The template data starts as a copy of the layer's props, so an empty value
   // has to replace a prop of the same name.
-  if (value !== '' || (isMetric && o.object?.[fieldName] != null)) {
+  if (value !== '' || o.object?.[fieldName] != null) {
     return { [fieldName]: value };
   }
 

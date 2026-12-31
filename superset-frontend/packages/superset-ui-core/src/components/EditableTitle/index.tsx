@@ -126,7 +126,9 @@ export function EditableTitle({
     if (isEditing && contentRef.current) {
       const textArea = contentRef.current.resizableTextArea?.textArea;
       if (textArea) {
-        textArea.focus();
+        // A dashboard tab bar scrolls to its active tab by itself. A scroll by
+        // the browser would add to that and move the tab out of view.
+        textArea.focus({ preventScroll: true });
         const { length } = textArea.value;
         textArea.setSelectionRange(length, length);
         textArea.scrollTop = textArea.scrollHeight;
