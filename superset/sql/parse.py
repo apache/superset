@@ -485,6 +485,10 @@ def _normalized_generator(
     return normalized_cls(dialect=dialect, pretty=pretty, comments=comments)
 
 
+# Join sides whose joined table keeps its rows when the ON clause is false.
+PRESERVING_JOIN_SIDES = frozenset({"RIGHT", "FULL"})
+
+
 class RLSMethod(enum.Enum):
     """
     Methods for enforcing RLS.
@@ -603,28 +607,41 @@ class RLSAsPredicateTransformer(RLSTransformer):
         return node
 
     @staticmethod
-    def _add_to_where(select: exp.Expression, predicate: exp.Expression) -> None:
-        """AND ``predicate`` onto ``select``'s WHERE, or add one if absent."""
-        if where := select.args.get("where"):
+    def _add_to_where(query: exp.Expression, predicate: exp.Expression) -> None:
+        """AND ``predicate`` onto ``query``'s WHERE, or add one if absent."""
+        if not isinstance(query, (exp.Select, exp.Update, exp.Delete)):
+            raise ValueError(
+                "Cannot apply a predicate to a node without a WHERE clause"
+            )
+        if where := query.args.get("where"):
             predicate = exp.And(this=predicate, expression=exp.Paren(this=where.this))
-        select.set("where", exp.Where(this=predicate))
+        query.set("where", exp.Where(this=predicate))
 
     def _apply_to_join(self, join: exp.Join, predicate: exp.Expression) -> None:
         """Attach ``predicate`` to a joined table, honouring the join side.
 
-        On a RIGHT or FULL outer join the joined table is on the preserved side:
-        its rows survive even when the ON clause evaluates false, so placing the
-        predicate in ON does not actually constrain them. Attach it to the
-        enclosing SELECT's WHERE instead, so non-matching rows of the joined table
-        are excluded. INNER and LEFT joins already constrain the joined table
-        through ON, so they keep that placement.
+        INNER and LEFT joins keep the predicate in ON. A RIGHT join preserves the
+        joined table's rows whatever ON evaluates to, so the predicate goes to the
+        query's WHERE, which matches filtering the table first only while no later
+        RIGHT or FULL join can null-extend those rows. FULL joins and those later
+        joins are refused rather than given a predicate that changes results.
         """
-        if join.side in ("RIGHT", "FULL"):
-            self._add_to_where(join.parent, predicate)
+        if join.side not in PRESERVING_JOIN_SIDES:
+            if on := join.args.get("on"):
+                predicate = exp.And(this=predicate, expression=exp.Paren(this=on))
+            join.set("on", predicate)
             return
-        if on := join.args.get("on"):
-            predicate = exp.And(this=predicate, expression=exp.Paren(this=on))
-        join.set("on", predicate)
+
+        owner = join.parent
+        if join.side == "FULL" or any(
+            later.side in PRESERVING_JOIN_SIDES
+            for later in owner.args.get("joins", [])[join.index + 1 :]
+        ):
+            raise ValueError(
+                "Cannot apply a predicate to a table on the preserved side of "
+                "this outer join"
+            )
+        self._add_to_where(owner, predicate)
 
 
 class RLSAsSubqueryTransformer(RLSTransformer):
