@@ -6698,6 +6698,9 @@ msgstr ""
 msgid "Display charts on a map. For using this plugin, users first have to create any other chart that can then be placed on the map."
 msgstr ""
 
+msgid "Display column"
+msgstr ""
+
 msgid "Display column in the chart"
 msgstr ""
 
@@ -14236,6 +14239,9 @@ msgstr ""
 msgid "Same as \"Run as\""
 msgstr ""
 
+msgid "Same as the filter column"
+msgstr ""
+
 msgid "Sample Standard Deviation"
 msgstr ""
 
@@ -15576,6 +15582,9 @@ msgid "Show the numbers along the value axis."
 msgstr ""
 
 msgid "Show the saved canvas"
+msgstr ""
+
+msgid "Show the values of another column in the filter, such as a name for an id. Charts are still filtered by the values of the filter column. Values that are not listed cannot be typed in."
 msgstr ""
 
 msgid "Show total"

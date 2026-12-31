@@ -310,6 +310,26 @@ column resets the setting to **Exact match**. `ILIKE` queries cannot use indexes
 effectively, so they may be slow on large datasets. Support for `ILIKE` and its
 case-insensitivity depends on the database engine.
 
+### Showing a name for an id in a Value filter
+
+A **Value** filter can filter by one column and list the values of another, for
+example filter by `channel_id` and list the channel names. In the filter's
+settings, pick the column to filter by in **Column**, then the column viewers
+should read in **Display column**. Both columns come from the filter's dataset.
+
+- Viewers see and search the display column's text. Charts are still filtered
+  by the filter column, so charts built on other datasets only need that column.
+- The options are sorted by the display text, unless **Sort Metric** is set.
+- With **Dynamically search all filter values** on, a search looks at the
+  display column only.
+- A value whose display text is empty is listed by the value itself. If one
+  value comes with several texts, the first one is shown.
+- Values that are not in the list cannot be typed in, because typed text would
+  be a display text and not a value of the filter column.
+
+**Display column** is only offered for datasets and with **Match type** set to
+**Exact match (IN)**. Leave it empty to list the filter column's own values.
+
 ### Limiting the grains in a Time Grain filter
 
 A **Time grain** filter (or chart customization) offers every time grain the

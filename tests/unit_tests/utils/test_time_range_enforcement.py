@@ -133,6 +133,12 @@ NATIVE_FILTERS: list[dict[str, Any]] = [
         "targets": [{"datasetId": 7, "column": {"name": "name"}}],
         "granularity_sqla": "ds",
     },
+    {
+        "id": "NATIVE_FILTER-labelled",
+        "filterType": "filter_select",
+        "targets": [{"datasetId": 7, "column": {"name": "name"}}],
+        "controlValues": {"displayColumn": "label"},
+    },
 ]
 
 
@@ -1111,6 +1117,12 @@ NATIVE_PASS = {
         {"orderby": [["name", True]], "granularity": "ds", "time_range": "No filter"},
     ),
     "range": native_body("NATIVE_FILTER-range", [], min_max("value")),
+    "select with a display column": native_body(
+        "NATIVE_FILTER-labelled",
+        ["name", "label"],
+        [],
+        {"orderby": [["label", True], ["name", True]]},
+    ),
 }
 
 
@@ -1177,6 +1189,12 @@ NATIVE_FAIL = {
     "unknown filter id": native_body("NATIVE_FILTER-nope", ["name"], []),
     "another dashboard": select_body(dashboardId=4),
     "extra column": native_body("NATIVE_FILTER-select", ["name", "value"], []),
+    "column that is not the display column": native_body(
+        "NATIVE_FILTER-labelled", ["name", "value"], []
+    ),
+    "orderby on a column that is not the display column": native_body(
+        "NATIVE_FILTER-labelled", ["name", "label"], [], {"orderby": [["value", True]]}
+    ),
     "extra metric": native_body("NATIVE_FILTER-sorted", ["name"], ["count", "sum"]),
     "metric without sort metric": native_body(
         "NATIVE_FILTER-select", ["name"], ["count"]

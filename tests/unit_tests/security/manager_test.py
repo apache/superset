@@ -2944,6 +2944,7 @@ def _native_filter_ctx(
     dataset_id: int = 20,
     targets: list[Any] | None = None,
     control_values: dict[str, Any] | None = None,
+    filter_type: str | None = None,
 ) -> Any:
     """Build a native-filter query context (no slice_) + patched dashboard."""
     if targets is None:
@@ -2967,6 +2968,7 @@ def _native_filter_ctx(
                     "id": "F1",
                     "targets": targets,
                     "controlValues": control_values or {},
+                    **({"filterType": filter_type} if filter_type else {}),
                 }
             ]
         }
@@ -3079,6 +3081,51 @@ def test_query_context_modified_native_filter_arbitrary_saved_metric_blocked(
     """A saved metric other than the filter's configured sort metric is modified."""
     query = SimpleNamespace(columns=["region"], metrics=["salary_total"], groupby=[])
     qc = _native_filter_ctx(mocker, [query], control_values={"sortMetric": "total"})
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_native_filter_display_column_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """A Value filter reads the column it shows next to the one it filters by."""
+    query = SimpleNamespace(
+        columns=["region", "name"],
+        metrics=[],
+        groupby=[],
+        orderby=[["name", True], ["region", True]],
+    )
+    qc = _native_filter_ctx(
+        mocker,
+        [query],
+        control_values={"displayColumn": "name"},
+        filter_type="filter_select",
+    )
+    assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    ("control_values", "filter_type"),
+    [
+        # Another column than the configured one.
+        ({"displayColumn": "salary"}, "filter_select"),
+        ({}, "filter_select"),
+        # Only a Value filter with an exact match shows a list to label.
+        ({"displayColumn": "name"}, "filter_range"),
+        ({"displayColumn": "name"}, None),
+        ({"displayColumn": "name", "operatorType": "ilike_contains"}, "filter_select"),
+        ({"displayColumn": ["name"]}, "filter_select"),
+    ],
+)
+def test_query_context_modified_native_filter_other_display_column_blocked(
+    mocker: MockerFixture,
+    control_values: dict[str, Any],
+    filter_type: str | None,
+) -> None:
+    """A second column is only read when the filter is set to show it."""
+    query = SimpleNamespace(columns=["region", "name"], metrics=[], groupby=[])
+    qc = _native_filter_ctx(
+        mocker, [query], control_values=control_values, filter_type=filter_type
+    )
     assert query_context_modified(qc)
 
 

@@ -19,6 +19,8 @@ from __future__ import annotations
 from typing import Any
 from unittest import mock
 
+import pytest
+
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.query_context import QueryContext
 from superset.tasks.native_filter_cache import (
@@ -210,6 +212,82 @@ def test_build_native_filter_option_form_data_correct_shape() -> None:
         "sortAscending": False,
         "sortMetric": "sum__value",
     }
+
+
+def test_build_native_filter_option_form_data_keeps_display_column() -> None:
+    result: dict[str, Any] | None = build_native_filter_option_form_data(
+        _dashboard(json_metadata=None),
+        {**_filter_config(), "controlValues": {"displayColumn": "country_name"}},
+    )
+
+    assert result is not None
+    assert result["groupby"] == ["country"]
+    assert result["displayColumn"] == "country_name"
+
+
+@pytest.mark.parametrize(
+    "control_values",
+    [
+        {},
+        {"displayColumn": None},
+        {"displayColumn": ""},
+        {"displayColumn": ["country_name"]},
+        # A text match shows no list of options to label.
+        {"displayColumn": "country_name", "operatorType": "ilike_contains"},
+    ],
+)
+def test_build_native_filter_option_form_data_without_display_column(
+    control_values: dict[str, Any],
+) -> None:
+    result: dict[str, Any] | None = build_native_filter_option_form_data(
+        _dashboard(json_metadata=None),
+        {**_filter_config(), "controlValues": control_values},
+    )
+
+    assert result is not None
+    assert "displayColumn" not in result
+
+
+@pytest.mark.parametrize(
+    ("form_data", "groupby", "orderby"),
+    [
+        ({}, ["country"], [["country", True]]),
+        (
+            {"displayColumn": "country_name"},
+            ["country", "country_name"],
+            [["country_name", True], ["country", True]],
+        ),
+        (
+            {"displayColumn": "country_name", "sortAscending": False},
+            ["country", "country_name"],
+            [["country_name", False], ["country", False]],
+        ),
+        (
+            {"displayColumn": "country_name", "sortMetric": "sum__value"},
+            ["country", "country_name"],
+            [["sum__value", True]],
+        ),
+        ({"displayColumn": "country"}, ["country"], [["country", True]]),
+    ],
+)
+def test_build_native_filter_option_query_context_reads_display_column(
+    form_data: dict[str, Any],
+    groupby: list[str],
+    orderby: list[list[Any]],
+) -> None:
+    """The warm-up sends the query the dashboard's own filter sends."""
+    with mock.patch(
+        "superset.tasks.native_filter_cache.ChartDataQueryContextSchema"
+    ) as schema_class:
+        build_native_filter_option_query_context(
+            {"datasource": "10__table", "groupby": ["country"], **form_data}
+        )
+
+    query: dict[str, Any] = schema_class.return_value.load.call_args.args[0]["queries"][
+        0
+    ]
+    assert query["groupby"] == groupby
+    assert query["orderby"] == orderby
 
 
 def test_build_native_filter_option_form_data_uses_filter_level_prefilters() -> None:

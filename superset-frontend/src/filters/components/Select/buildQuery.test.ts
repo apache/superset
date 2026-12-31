@@ -244,3 +244,81 @@ test('getSelectExtraFormData returns adhoc_filters for emptyFilter with LIKE ope
     },
   ]);
 });
+
+test('reads the display column next to the filter column and sorts by it', () => {
+  const [query] = buildQuery({
+    ...formData,
+    displayColumn: 'my_label',
+    sortAscending: true,
+  }).queries;
+  expect(query.columns).toEqual(['my_col', 'my_label']);
+  expect(query.metrics).toEqual([]);
+  expect(query.orderby).toEqual([
+    ['my_label', true],
+    ['my_col', true],
+  ]);
+});
+
+test('keeps the sort metric when a display column is set', () => {
+  const [query] = buildQuery({
+    ...formData,
+    displayColumn: 'my_label',
+    sortMetric: 'my_metric',
+    sortAscending: false,
+  }).queries;
+  expect(query.columns).toEqual(['my_col', 'my_label']);
+  expect(query.metrics).toEqual(['my_metric']);
+  expect(query.orderby).toEqual([['my_metric', false]]);
+});
+
+test('searches the display column, which is the text the viewer sees', () => {
+  const [query] = buildQuery(
+    { ...formData, displayColumn: 'my_label' },
+    {
+      ownState: {
+        search: 'spo',
+        coltypeMap: {
+          my_col: GenericDataType.String,
+          my_label: GenericDataType.String,
+        },
+      },
+    },
+  ).queries;
+  expect(query.columns).toEqual(['my_col', 'my_label']);
+  expect(query.filters).toEqual([
+    { col: 'my_label', op: 'ILIKE', val: '%spo%' },
+  ]);
+});
+
+test('does not search a numeric filter column for digits typed for the display column', () => {
+  const [query] = buildQuery(
+    { ...formData, displayColumn: 'my_label' },
+    {
+      ownState: {
+        search: '12',
+        coltypeMap: {
+          my_col: GenericDataType.Numeric,
+          my_label: GenericDataType.String,
+        },
+      },
+    },
+  ).queries;
+  expect(query.filters).toEqual([
+    { col: 'my_label', op: 'ILIKE', val: '%12%' },
+  ]);
+});
+
+test.each([
+  ['a text match', { operatorType: SelectFilterOperatorType.Contains }],
+  ['the filter column itself', { displayColumn: 'my_col' }],
+  ['an empty setting', { displayColumn: null }],
+])('reads only the filter column with %s', (_, overrides) => {
+  const [query] = buildQuery({
+    ...formData,
+    displayColumn: 'my_label',
+    sortAscending: true,
+    ...overrides,
+  }).queries;
+  expect(query.columns).toEqual(['my_col']);
+  expect(query.orderby).toEqual([['my_col', true]]);
+});

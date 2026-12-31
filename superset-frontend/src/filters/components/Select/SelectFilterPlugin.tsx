@@ -29,6 +29,7 @@ import { t, tn } from '@apache-superset/core/translation';
 import {
   AppSection,
   DataMask,
+  DataRecordValue,
   ensureIsArray,
   ExtraFormData,
   getColumnLabel,
@@ -61,6 +62,7 @@ import {
   getSingleOptionValue,
   isAutoSelectSingleValueEnabled,
 } from './autoSelect';
+import { getDisplayColumn } from './displayColumn';
 import {
   PluginFilterSelectProps,
   SelectFilterOperatorType,
@@ -213,6 +215,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     [formData.groupby],
   );
   const [col] = groupby;
+  const displayCol = useMemo(
+    () => getDisplayColumn(formData),
+    [formData.groupby, formData.displayColumn, formData.operatorType],
+  );
   const [initialColtypeMap] = useState(coltypeMap);
   const [searchInput, setSearchInput] = useState('');
   const deferredSearchInput = useDeferredValue(searchInput);
@@ -252,13 +258,51 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   const isLikeOperator =
     operatorType !== SelectFilterOperatorType.Exact &&
     datatype === GenericDataType.String;
-  const labelFormatter = useMemo(
+  const valueFormatter = useMemo(
     () =>
       getDataRecordFormatter({
         timeFormatter: finestTemporalGrainFormatter(data.map(el => el[col])),
       }),
     [data, col],
   );
+  // With a display column, every value the options have ever offered keeps
+  // the text it came with. A selected value can drop out of the options (a
+  // search or a parent filter narrows them) and must not turn back into its
+  // raw value while it is still selected.
+  const displayLabelsRef = useRef({
+    column: displayCol,
+    labels: new Map<DataRecordValue, string>(),
+  });
+  const labelFormatter = useMemo(() => {
+    if (!displayCol) {
+      return valueFormatter;
+    }
+    if (displayLabelsRef.current.column !== displayCol) {
+      displayLabelsRef.current = {
+        column: displayCol,
+        labels: new Map<DataRecordValue, string>(),
+      };
+    }
+    const { labels } = displayLabelsRef.current;
+    const displayFormatter = getDataRecordFormatter({
+      timeFormatter: finestTemporalGrainFormatter(
+        data.map(el => el[displayCol]),
+      ),
+    });
+    const current = new Set<DataRecordValue>();
+    data.forEach(row => {
+      const text = row[displayCol];
+      // A value that comes with several texts shows the first one, and a
+      // value with no text shows itself.
+      if (text != null && !current.has(row[col])) {
+        current.add(row[col]);
+        labels.set(row[col], displayFormatter(text, coltypeMap[displayCol]));
+      }
+    });
+    const formatter: typeof valueFormatter = (value, dtype) =>
+      labels.get(value) ?? valueFormatter(value, dtype);
+    return formatter;
+  }, [coltypeMap, col, data, displayCol, valueFormatter]);
   const [excludeFilterValues, setExcludeFilterValues] = useState(
     isUndefined(filterState?.excludeFilterValues)
       ? true
@@ -455,6 +499,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       ? t('No data')
       : tn('%s option', '%s options', data.length, data.length);
 
+  // The options show the display column's text, so text typed in is not one
+  // of the values the filter's own column holds.
+  const allowNewValues = creatable !== false && !displayCol;
+
   const rowLimit = Number(formData.rowLimit) || 0;
   const optionsMayBeTruncated = rowLimit > 0 && data.length >= rowLimit;
   const singleOptionValue = optionsMayBeTruncated
@@ -478,13 +526,13 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     return [
       t('Only the first %s values are listed.', data.length),
       searchAllOptions ? t('Type to search all of them.') : undefined,
-      creatable !== false
+      allowNewValues
         ? t('You can enter a value that is not listed.')
         : undefined,
     ]
       .filter(Boolean)
       .join(' ');
-  }, [creatable, data.length, rowLimit, searchAllOptions]);
+  }, [allowNewValues, data.length, rowLimit, searchAllOptions]);
 
   const formItemExtra = useMemo(() => {
     if (filterState.validateMessage) {
@@ -542,21 +590,33 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       value,
       isNewOption: false,
     }));
-    if (creatable !== false && filterState.value) {
+    if ((creatable !== false || displayCol) && filterState.value) {
       ensureIsArray(filterState.value)
-        .filter(v => v != null && !hasOption(v, baseOptions, true))
+        .filter(v => v != null && !hasOption(v, baseOptions, !displayCol))
         .forEach(v => {
-          baseOptions.push({ label: String(v), value: v, isNewOption: true });
+          baseOptions.push({
+            label: displayCol ? labelFormatter(v, datatype) : String(v),
+            value: v,
+            isNewOption: true,
+          });
         });
     }
     return baseOptions;
-  }, [data, datatype, col, labelFormatter, creatable, filterState.value]);
+  }, [
+    data,
+    datatype,
+    col,
+    displayCol,
+    labelFormatter,
+    creatable,
+    filterState.value,
+  ]);
 
   const options = useMemo(() => {
     const unquotedSearch = stripSurroundingQuotes(deferredSearchInput);
     if (
       unquotedSearch &&
-      creatable !== false &&
+      allowNewValues &&
       !hasOption(unquotedSearch, uniqueOptions, true)
     ) {
       return [
@@ -565,7 +625,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       ];
     }
     return uniqueOptions;
-  }, [deferredSearchInput, uniqueOptions, creatable]);
+  }, [deferredSearchInput, uniqueOptions, allowNewValues]);
 
   const sortComparator = useCallback(
     (a: LabeledValue, b: LabeledValue) => {
@@ -580,15 +640,16 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       // never reaches propertyComparator's numeric branch; numeric columns
       // sort by the raw `value` instead so "2, 10, 100" doesn't collapse
       // into lexicographic "10, 100, 2".
+      // With a display column the viewer reads its text, so that is the order.
       const comparator = propertyComparator(
-        datatype === GenericDataType.Numeric ? 'value' : 'label',
+        datatype === GenericDataType.Numeric && !displayCol ? 'value' : 'label',
       );
       if (formData.sortAscending) {
         return comparator(a, b);
       }
       return comparator(b, a);
     },
-    [formData.sortAscending, formData.sortMetric, datatype],
+    [formData.sortAscending, formData.sortMetric, datatype, displayCol],
   );
 
   // `undefined` means "never set", as opposed to `null` for "user cleared".
@@ -1117,8 +1178,10 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           key={resetToken}
           allowClear
           autoClearSearchValue
-          allowNewOptions={creatable !== false}
-          allowNewOptionsOnPaste={multiSelect && searchAllOptions}
+          allowNewOptions={allowNewValues}
+          allowNewOptionsOnPaste={
+            !displayCol && multiSelect && searchAllOptions
+          }
           allowSelectAll={!searchAllOptions}
           stableSelectAll={!searchAllOptions}
           value={multiSelect ? filterState.value || [] : filterState.value}
