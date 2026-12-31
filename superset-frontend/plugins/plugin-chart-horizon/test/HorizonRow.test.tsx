@@ -109,14 +109,14 @@ const getDrawnIndexes = () => [
 test('compares each value with the first one in change mode', () => {
   render(
     <HorizonRow
-      data={[{ y: 100 }, { y: 101 }, { y: 103 }]}
+      data={[{ y: 100 }, { y: 101 }, { y: 100 }]}
       colorScale="change"
       width={30}
       height={20}
     />,
   );
 
-  expect(getDrawnIndexes()).toEqual([1, 2]);
+  expect(getDrawnIndexes()).toEqual([1]);
 });
 
 test('draws nothing for a missing value in change mode', () => {

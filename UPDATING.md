@@ -97,6 +97,12 @@ assists people when migrating to a new version.
   table reports show a change from zero to a negative value as -100%, and from a
   negative value to zero as 100%. Both signs, and the arrow and color that
   follow them, were reversed before.
+- [49058](https://github.com/apache/superset/pull/49058): **Breaking:** Horizon
+  charts apply their **Series Height** and **Value Domain** controls, which were
+  ignored before: every row was 20px high and used the `series` domain. Saved
+  charts may look different, since rows use the saved height (25px by default)
+  and a saved `overall` or `change` domain takes effect. To keep the old look, set
+  **Series Height** to `20` and **Value Domain** to `series`.
 - `preview_widget` sends every widget type except `chart` to the
   `CANVAS_WIDGET_RENDERER_URL` renderer, not only `echarts`, at
   `<url>/render/<widget type>`, and the

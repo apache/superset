@@ -51,3 +51,7 @@ test('applies the series height control as a number', () => {
 test('falls back to a series height of 20 when it is not set', () => {
   expect(getProps().seriesHeight).toBe(20);
 });
+
+test('falls back to a series height of 20 when it is not a number', () => {
+  expect(getProps({ series_height: 'auto' }).seriesHeight).toBe(20);
+});

@@ -51,7 +51,7 @@ export default function transformProps(chartProps: ChartProps) {
     }),
     data,
     height,
-    seriesHeight: parseInt(String(seriesHeight ?? 20), 10),
+    seriesHeight: parseInt(String(seriesHeight), 10) || 20,
     width,
   };
 }
