@@ -2524,6 +2524,20 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             raise
 
     @classmethod
+    def execute_sync_with_cursor(
+        cls,
+        cursor: Any,
+        sql: str,
+        query: Query,
+    ) -> None:
+        """Dispatch with query metadata without enabling async cursor polling.
+
+        Synchronous callers retain their deadline and cursor cleanup scope.
+        Engines needing per-query execution settings can override this hook.
+        """
+        cls.execute(cursor, sql, query.database)
+
+    @classmethod
     # pylint: disable=consider-using-transaction
     def execute_with_cursor(
         cls,
