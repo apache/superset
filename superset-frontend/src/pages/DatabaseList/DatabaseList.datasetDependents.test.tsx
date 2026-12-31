@@ -72,9 +72,11 @@ const dataset = (id: number, tableName: string) => ({
 const setupMocks = ({
   datasets,
   datasetCount,
+  savedQueryCount,
 }: {
   datasets: { id: number; table_name: string }[];
   datasetCount?: number;
+  savedQueryCount?: number;
 }) => {
   fetchMock.clearHistory().removeRoutes();
   fetchMock.get('glob:*/api/v1/database/_info*', {
@@ -89,6 +91,9 @@ const setupMocks = ({
       count: datasetCount ?? datasets.length,
       result: datasets,
     },
+    ...(savedQueryCount === undefined
+      ? {}
+      : { saved_queries: { count: savedQueryCount } }),
   });
   fetchMock.get(DATABASE_LIST_ROUTE, {
     result: [databaseRow],
@@ -286,4 +291,39 @@ test('the dataset list footer reports dependents beyond the listed page', async 
   expect(within(dialog).getByText('qa_table_10')).toBeInTheDocument();
   expect(within(dialog).queryByText('qa_table_11')).not.toBeInTheDocument();
   expect(within(dialog).getByText('... and 2 others')).toBeInTheDocument();
+});
+
+test('the delete confirmation warns that saved queries will be deleted', async () => {
+  // Saved queries are deleted with the connection, for every user who saved one.
+  setupMocks({ datasets: [], savedQueryCount: 5 });
+  renderDatabaseList();
+
+  const dialog = await openDeleteModal();
+
+  expect(
+    within(dialog).getByText(
+      /5 saved queries on this database will also be permanently deleted/i,
+    ),
+  ).toBeInTheDocument();
+});
+
+test('the delete confirmation does not mention saved queries when there are none', async () => {
+  setupMocks({ datasets: [], savedQueryCount: 0 });
+  renderDatabaseList();
+
+  const dialog = await openDeleteModal();
+
+  expect(within(dialog).queryByText(/saved quer/i)).not.toBeInTheDocument();
+});
+
+test('the delete confirmation still opens when the backend sends no saved query count', async () => {
+  setupMocks({ datasets: [] });
+  renderDatabaseList();
+
+  const dialog = await openDeleteModal();
+
+  expect(
+    within(dialog).getByText(/will break those objects/i),
+  ).toBeInTheDocument();
+  expect(within(dialog).queryByText(/saved quer/i)).not.toBeInTheDocument();
 });

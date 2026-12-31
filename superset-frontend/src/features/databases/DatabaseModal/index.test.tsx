@@ -1195,6 +1195,57 @@ test('SSH switch and tunnel fields follow the display name', async () => {
   ).toBeTruthy();
 });
 
+test.each([
+  ['', null],
+  ['0', '0'],
+  ['-1', '-1'],
+])('edit saves chart cache timeout %j as %j', async (value, expected) => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  fetchMock.get('glob:*/api/v1/database/10/connection', {
+    result: {
+      id: 10,
+      database_name: 'Existing connection',
+      backend: 'sqlite',
+      configuration_method: ConfigurationMethod.SqlalchemyUri,
+      sqlalchemy_uri: 'sqlite:///existing.db',
+      cache_timeout: 600,
+    },
+  });
+  fetchMock.put(DATABASE_FETCH_ENDPOINT, {
+    id: 10,
+    result: { database_name: 'Existing connection' },
+  });
+  try {
+    render(<DatabaseModal {...dbProps} databaseId={10} />, {
+      useRedux: true,
+    });
+    await screen.findByDisplayValue('Existing connection');
+    await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    await userEvent.click(screen.getByTestId('performance-label-test'));
+    const timeout = screen.getByTestId('cache-timeout-test');
+    expect(timeout).toHaveValue(600);
+    fireEvent.change(timeout, { target: { value } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(DATABASE_FETCH_ENDPOINT, {
+          method: 'PUT',
+        }),
+      ).toHaveLength(1),
+    );
+    const body = JSON.parse(
+      fetchMock.callHistory.lastCall(DATABASE_FETCH_ENDPOINT, {
+        method: 'PUT',
+      })!.options.body as string,
+    );
+    expect(body).toHaveProperty('cache_timeout', expected);
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
+});
+
 test('edit submits string cache timeouts as integers', async () => {
   const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
   const previousImplementation = resourceHook.getMockImplementation()!;
@@ -4457,7 +4508,7 @@ test('InputChange stores cache_timeout, allowing -1 (bypass cache)', () => {
   });
 });
 
-test('InputChange clears cache_timeout back to unset on empty input', () => {
+test('InputChange clears cache_timeout with null on empty input', () => {
   const action: DBReducerActionType = {
     type: ActionType.InputChange,
     payload: { name: 'cache_timeout', value: '' },
@@ -4467,10 +4518,7 @@ test('InputChange clears cache_timeout back to unset on empty input', () => {
     action,
   );
 
-  // Number('') is 0, not NaN, so the empty string is mapped to NaN first;
-  // that falls through to undefined and clears back to the global default.
-  expect(currentState?.cache_timeout).toBeUndefined();
-  expect(currentState).toEqual({ ...databaseFixture });
+  expect(currentState).toEqual({ ...databaseFixture, cache_timeout: null });
 });
 
 test.each([

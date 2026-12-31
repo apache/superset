@@ -18,12 +18,13 @@
  */
 
 import { useCallback, useMemo, useState } from 'react';
-import { t } from '@apache-superset/core/translation';
-import { SupersetClient } from '@superset-ui/core';
+import { t, tn } from '@apache-superset/core/translation';
+import { SupersetClient, getClientErrorObject } from '@superset-ui/core';
 import { useListViewResource } from 'src/views/CRUD/hooks';
 import RoleListAddModal from 'src/features/roles/RoleListAddModal';
 import RoleListEditModal from 'src/features/roles/RoleListEditModal';
 import RoleListDuplicateModal from 'src/features/roles/RoleListDuplicateModal';
+import RoleListImportModal from 'src/features/roles/RoleListImportModal';
 import withToasts from 'src/components/MessageToasts/withToasts';
 import SubMenu, { SubMenuProps } from 'src/features/home/SubMenu';
 import { ConfirmStatusChange, DeleteModal } from '@superset-ui/core/components';
@@ -36,11 +37,13 @@ import {
   type ListViewActionProps,
   type ListViewFilters,
 } from 'src/components';
-import { UserObject } from 'src/features/roles/types';
+import { RolesExportResponse, UserObject } from 'src/features/roles/types';
 import { isUserAdmin } from 'src/dashboard/util/permissionUtils';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { fetchUserOptions } from 'src/features/groups/utils';
+import { downloadBlob } from 'src/utils/export';
 import {
+  exportRoles,
   fetchGroupOptions,
   fetchPermissionOptions,
 } from 'src/features/roles/utils';
@@ -72,6 +75,7 @@ enum ModalType {
   ADD = 'add',
   EDIT = 'edit',
   DUPLICATE = 'duplicate',
+  IMPORT = 'import',
 }
 
 // Defined at module scope so the cells keep a stable component type across
@@ -150,6 +154,7 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
     edit: false,
     add: false,
     duplicate: false,
+    import: false,
   });
   const openModal = useCallback(
     (type: ModalType) => setModalState(prev => ({ ...prev, [type]: true })),
@@ -175,6 +180,41 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
       addSuccessToast(t('Deleted role: %s', name));
     } catch (error) {
       addDangerToast(t('There was an issue deleting %s', name));
+    }
+  };
+
+  const handleExport = async (rolesToExport: RoleObject[] = []) => {
+    try {
+      const { json } = await exportRoles(rolesToExport.map(role => role.id));
+      const exportedRoles = (json as RolesExportResponse | undefined)?.result;
+      // A success status with an unexpected body would otherwise save an
+      // empty file while reporting success.
+      if (!Array.isArray(exportedRoles)) {
+        throw new Error(t('Invalid response from the server'));
+      }
+      const [timestamp] = new Date()
+        .toISOString()
+        .replace(/[-:]/g, '')
+        .split('.');
+      downloadBlob(
+        new Blob([JSON.stringify(exportedRoles, null, 2)], {
+          type: 'application/json',
+        }),
+        `roles_export_${timestamp}.json`,
+      );
+      addSuccessToast(
+        tn(
+          'Exported %s role(s)',
+          'Exported %s role(s)',
+          exportedRoles.length,
+          exportedRoles.length,
+        ),
+      );
+    } catch (error) {
+      // A 403 here usually means can_export_roles has not been registered yet
+      // (`superset init`), so surface the server's message.
+      const { error: errorMessage } = await getClientErrorObject(error);
+      addDangerToast(t('There was an issue exporting roles: %s', errorMessage));
     }
   };
 
@@ -289,6 +329,22 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
         buttonStyle: 'secondary',
       },
       {
+        icon: <Icons.UploadOutlined iconSize="m" />,
+        name: t('Import'),
+        buttonStyle: 'secondary',
+        onClick: () => {
+          openModal(ModalType.IMPORT);
+        },
+        'data-test': 'import-roles-button',
+      },
+      {
+        icon: <Icons.DownloadOutlined iconSize="m" />,
+        name: t('Export all'),
+        buttonStyle: 'secondary',
+        onClick: () => handleExport(),
+        'data-test': 'export-all-roles-button',
+      },
+      {
         icon: <Icons.PlusOutlined iconSize="m" />,
         name: t('Role'),
         buttonStyle: 'primary',
@@ -374,6 +430,11 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
           closeModal(ModalType.ADD);
         }}
       />
+      <RoleListImportModal
+        onHide={() => closeModal(ModalType.IMPORT)}
+        show={modalState.import}
+        onSave={refreshData}
+      />
       {modalState.edit && currentRole && (
         <RoleListEditModal
           role={currentRole}
@@ -417,6 +478,12 @@ function RolesList({ addDangerToast, addSuccessToast, user }: RolesListProps) {
         {confirmDelete => {
           const bulkActions: ListViewProps['bulkActions'] = isAdmin
             ? [
+                {
+                  key: 'export',
+                  name: t('Export'),
+                  onSelect: handleExport,
+                  type: 'secondary',
+                },
                 {
                   key: 'delete',
                   name: t('Delete'),
