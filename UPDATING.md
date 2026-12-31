@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48459](https://github.com/apache/superset/pull/48459): On engines whose
+  `AVG` of an integer column truncates to an integer (SQL Server, Azure
+  Synapse, Redshift, Db2 and IBM i), Superset now casts integer inputs before
+  averaging, so chart and SQL Lab averages keep their fractional part instead
+  of returning a whole number. Averages on those engines will visibly change
+  after upgrading, and alerts or thresholds set against the old truncated
+  values may start or stop firing; review any alert conditions that compare
+  against an average of an integer column.
 - [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
   Superset builds a chart's query on the server from saved form data (the MCP
   chart tools, the dashboard Excel export, and the query context generated for

@@ -172,3 +172,42 @@ def test_adhoc_avg_metric_dataset_type_wins_over_metric_type() -> None:
     rendered = _render(table.adhoc_metric_to_sqla(metric, {"rating": table.columns[0]}))
     assert "avg(rating)" in rendered
     assert "cast" not in rendered
+
+
+@pytest.mark.parametrize(
+    "column_type,metric_type,expect_cast",
+    [
+        # SQL Lab: the query's own column type drives the cast even when
+        # the request's metric column carries no type.
+        ("INTEGER", None, True),
+        # A known non-integer column type wins over the metric's type.
+        ("DECIMAL(38,10)", "INTEGER", False),
+        # A blank column type falls back to the metric's type.
+        ("   ", "INTEGER", True),
+    ],
+)
+def test_adhoc_avg_metric_sql_lab_uses_query_column_type(
+    column_type, metric_type, expect_cast
+) -> None:
+    from superset.connectors.sqla.models import TableColumn
+    from superset.models.core import Database
+    from superset.models.sql_lab import Query
+    from superset.superset_typing import AdhocMetric
+
+    query = Query(
+        database=Database(
+            id=1,
+            database_name="ms",
+            sqlalchemy_uri="mssql+pymssql://user:pass@host/db",
+        ),
+        sql="SELECT rating FROM reviews",
+    )
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "aggregate": "AVG",
+        "column": {"column_name": "rating", "type": metric_type},
+        "label": "avg_rating",
+    }
+    column = TableColumn(column_name="rating", type=column_type)
+    rendered = _render(query.adhoc_metric_to_sqla(metric, {"rating": column}))
+    assert ("cast(rating as numeric(38, 6))" in rendered) is expect_cast
