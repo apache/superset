@@ -25,7 +25,8 @@ content, so most of a dashboard maps one to one:
 - a ``ROW`` becomes a band of the parent grid, each child ``width`` (of 12)
   scaled to the grid's columns and each ``height`` (in 8px units) to rows;
 - a ``COLUMN`` is a stack: its children go in the column's columns, one band
-  under another, on the same grid;
+  under another, on the same grid; in a row it keeps those columns even when
+  nothing is placed in them;
 - ``TABS`` and ``TAB`` become ``tabs`` and ``tab``;
 - a ``CHART`` becomes a ``chart`` widget holding the saved chart, ``MARKDOWN``,
   ``HEADER`` and ``DIVIDER`` become ``markdown``;
@@ -307,8 +308,9 @@ class _Converter:
                 span=span,
             )
             if rows:
-                used += units
                 tallest = max(tallest, rows)
+            if keeps_width(child, rows):
+                used += units
         return row - start + tallest
 
     def place_component(  # noqa: C901
@@ -799,6 +801,17 @@ class _Converter:
                     f"The dashboard's {what} ({key}) have no canvas equivalent.",
                     key,
                 )
+
+
+def keeps_width(component: dict[str, Any], rows: int) -> bool:
+    """
+    Whether a row child holds its columns, so the next one starts after it.
+
+    Anything placed does. So does a column with nothing placed in it, as on the
+    dashboard, where it keeps its width and serves as a spacer. ``rows`` is
+    what placing the child took, 0 when nothing was placed.
+    """
+    return rows > 0 or component.get("type") == "COLUMN"
 
 
 def default_selection(values: list[Any]) -> list[str] | None:

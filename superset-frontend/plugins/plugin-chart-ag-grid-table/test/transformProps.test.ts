@@ -19,9 +19,10 @@
 import transformProps from '../src/transformProps';
 import { buildQueryUncached } from '../src/buildQuery';
 import { TableChartFormData, TableChartProps } from '../src/types';
+import getRowBasicColorFormatter from '../src/utils/getRowBasicColorFormatter';
 import { GenericDataType } from '@apache-superset/core/common';
 import { ComparisonType, QueryMode } from '@superset-ui/core';
-import { BoundUnit } from '@superset-ui/chart-controls';
+import { BoundUnit, ColorSchemeEnum } from '@superset-ui/chart-controls';
 
 function createMockChartProps(
   overrides: Partial<TableChartProps> = {},
@@ -423,6 +424,46 @@ test('excludes Green/Red color-scheme rules from columnColorFormatters', () => {
   expect(formattedColumns).toContain('metric_b');
   // ...but the Green rule is excluded.
   expect(formattedColumns).not.toContain('metric_a');
+});
+
+test('colors memoized comparison rows again after they were frozen', () => {
+  // The grid publishes its rows in ownState, where the store freezes them
+  const queriesData = [
+    {
+      data: [{ metric_1: 100, 'metric_1__1 year ago': 80 }],
+      colnames: ['metric_1', 'metric_1__1 year ago'],
+      coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+      rowcount: 1,
+    },
+  ];
+  const getProps = (comparison_color_scheme: ColorSchemeEnum) =>
+    createMockChartProps({
+      rawFormData: {
+        viz_type: 'table',
+        datasource: '1__table',
+        slice_id: 1,
+        query_mode: QueryMode.Aggregate,
+        metrics: ['metric_1'],
+        percent_metrics: [],
+        column_config: {},
+        table_timestamp_format: '',
+        time_compare: ['1 year ago'],
+        comparison_type: 'values',
+        comparison_color_enabled: true,
+        comparison_color_scheme,
+      },
+      queriesData,
+    } as unknown as Partial<TableChartProps>);
+  const getColors = (row: object) =>
+    getRowBasicColorFormatter({ data: row }, null, undefined)?.metric_1;
+
+  const [row] = transformProps(getProps(ColorSchemeEnum.Green)).data;
+  expect(getColors(row)).toMatchObject({ mainArrow: '↑', arrowColor: 'Green' });
+
+  Object.freeze(row);
+  const [sameRow] = transformProps(getProps(ColorSchemeEnum.Red)).data;
+  expect(sameRow).toBe(row);
+  expect(getColors(row)).toMatchObject({ mainArrow: '↑', arrowColor: 'Red' });
 });
 
 test('allowRearrangeColumns defaults to true when allow_rearrange_columns is unset', () => {

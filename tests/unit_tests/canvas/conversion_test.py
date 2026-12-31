@@ -183,6 +183,42 @@ def test_a_column_stacks_its_children_in_its_columns() -> None:
     }
 
 
+def test_an_empty_column_keeps_its_width_as_a_spacer() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1", "COLUMN-1", "CHART-2"]),
+        component("ROW", "ROW-2", ["COLUMN-2", "CHART-3"]),
+        **{
+            "CHART-1": component("CHART", "CHART-1", chartId=1, width=4),
+            "COLUMN-1": component("COLUMN", "COLUMN-1", width=4),
+            "CHART-2": component("CHART", "CHART-2", chartId=2, width=4),
+            "COLUMN-2": component("COLUMN", "COLUMN-2", width=6),
+            "CHART-3": component("CHART", "CHART-3", chartId=1, width=6),
+        },
+    )
+    result = convert_dashboard(position, {}, CHARTS)
+
+    assert [
+        (op["layout"]["col"], op["layout"]["row"], op["layout"]["colSpan"])
+        for op in result.ops
+        if op["op"] == "add"
+    ] == [(1, 1, 8), (17, 1, 8), (13, 8, 12)]
+
+
+def test_a_column_whose_charts_are_left_out_keeps_its_width() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["COLUMN-1", "CHART-1"]),
+        **{
+            "COLUMN-1": component("COLUMN", "COLUMN-1", ["CHART-3"], width=6),
+            "CHART-3": component("CHART", "CHART-3", chartId=3, width=6),
+            "CHART-1": component("CHART", "CHART-1", chartId=1, width=6),
+        },
+    )
+    result = convert_dashboard(position, {}, CHARTS)
+
+    assert adds(result.ops)["revenue-trend"]["layout"]["col"] == 13
+    assert result.report[0].code == "unreadable_chart"
+
+
 def test_tabs_become_a_tabs_container_sized_to_the_tallest_tab() -> None:
     position = dashboard(
         component("TABS", "TABS-1", ["TAB-a", "TAB-b"]),
