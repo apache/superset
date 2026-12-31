@@ -95,6 +95,9 @@ export type Filter = {
   chartsInScope?: number[];
   type: typeof NativeFilterType.NativeFilter;
   description: string;
+  /** ID and space-separated classes for use in CSS */
+  cssId?: string;
+  cssClass?: string;
 };
 
 export type ChartCustomization = {

@@ -26,9 +26,11 @@ import { DynamicTitleConfig, LayoutItem, RootState } from 'src/dashboard/types';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
 import Chart from 'src/dashboard/components/gridComponents/Chart';
 import DeleteComponentButton from 'src/dashboard/components/DeleteComponentButton';
+import CssHooksSettings from 'src/dashboard/components/CssHooksSettings';
 import ChartTitleEditor from 'src/dashboard/components/ChartTitleEditor';
 import IconButton from 'src/dashboard/components/IconButton';
 import { useDynamicChartTitle } from 'src/dashboard/util/useDynamicChartTitle';
+import { getCssHookProps } from 'src/dashboard/util/cssHooks';
 import { getChartBaseTitle } from 'src/dashboard/util/dynamicTitle';
 import { t } from '@apache-superset/core/translation';
 import { Draggable } from 'src/dashboard/components/dnd/DragDroppable';
@@ -77,7 +79,7 @@ export interface ChartHolderProps {
 
   // dnd
   deleteComponent: (id: string, parentId: string) => void;
-  updateComponents: Function;
+  updateComponents: (components: Record<string, LayoutItem>) => void;
   handleComponentDrop: (...args: unknown[]) => unknown;
   setFullSizeChartId: (chartId: number | null) => void;
   isInView: boolean;
@@ -118,6 +120,7 @@ const ChartHolder = ({
     }
   `;
   const { chartId } = component.meta;
+  const cssHookProps = getCssHookProps(component.meta);
   const [isTitleEditorOpen, setTitleEditorOpen] = useState(false);
   const titleEditorButtonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -397,7 +400,9 @@ const ChartHolder = ({
             // The following class is added to support custom dashboard styling via the CSS editor
             `dashboard-chart-id-${chartId}`,
             outlinedComponentId ? 'fade-in' : 'fade-out',
+            cssHookProps.className,
           )}
+          id={cssHookProps.id}
         >
           <AntdThemeProvider
             getPopupContainer={(triggerNode?: HTMLElement) => {
@@ -453,6 +458,10 @@ const ChartHolder = ({
                   icon={<Icons.EditOutlined iconSize="l" />}
                   onClick={() => setTitleEditorOpen(true)}
                 />
+                <CssHooksSettings
+                  component={component}
+                  updateComponents={updateComponents}
+                />
                 <div data-test="dashboard-delete-component-button">
                   <DeleteComponentButton onDelete={handleDeleteComponent} />
                 </div>
@@ -463,8 +472,10 @@ const ChartHolder = ({
       </ResizableContainer>
     ),
     [
-      component.id,
-      component.meta.chartId,
+      component,
+      updateComponents,
+      cssHookProps.id,
+      cssHookProps.className,
       baseTitle,
       displayTitle,
       parentComponent.type,

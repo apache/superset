@@ -37,6 +37,8 @@ import { setEditMode, onRefresh } from 'src/dashboard/actions/dashboardState';
 import getChartIdsFromComponent from 'src/dashboard/util/getChartIdsFromComponent';
 import DashboardComponent from 'src/dashboard/containers/DashboardComponent';
 import AnchorLink from 'src/dashboard/components/AnchorLink';
+import CssHooksSettings from 'src/dashboard/components/CssHooksSettings';
+import { getCssHookProps } from 'src/dashboard/util/cssHooks';
 import TabUrlNameSettings from './TabUrlNameSettings';
 import { Typography } from '@superset-ui/core/components/Typography';
 import { ensureAppRoot } from 'src/utils/navigationUtils';
@@ -487,6 +489,8 @@ const Tab = (props: TabProps): ReactElement => {
         <TabTitleContainer
           isHighlighted={isHighlighted}
           className="dragdroppable-tab"
+          // Tabs that don't fit are listed in a menu that has only their label
+          data-css-class={getCssHookProps(component.meta).className}
           ref={dragSourceRef}
           // The tab bar moves focus back to the tab for a focus event that
           // bubbles up from the controls in its label.
@@ -504,10 +508,16 @@ const Tab = (props: TabProps): ReactElement => {
             onEditingChange={onTabTitleEditingChange}
           />
           {editMode && (
-            <TabUrlNameSettings
-              component={component}
-              updateComponents={props.updateComponents}
-            />
+            <>
+              <TabUrlNameSettings
+                component={component}
+                updateComponents={props.updateComponents}
+              />
+              <CssHooksSettings
+                component={component}
+                updateComponents={props.updateComponents}
+              />
+            </>
           )}
           {!editMode && !embeddedMode && (
             <AnchorLink

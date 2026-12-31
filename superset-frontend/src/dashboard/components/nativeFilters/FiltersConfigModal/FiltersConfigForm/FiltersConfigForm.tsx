@@ -104,6 +104,8 @@ import {
   limitsUnavailableMessage,
   mergeExtraFormData,
 } from 'src/dashboard/components/nativeFilters/utils';
+import { getCssClassError, getCssIdError } from 'src/dashboard/util/cssHooks';
+import { useUsedCssIds } from 'src/dashboard/util/useUsedCssIds';
 import { DatasetSelectLabel } from 'src/features/datasets/DatasetSelectLabel';
 import { ChartCustomizationPlugins } from 'src/constants';
 import {
@@ -367,6 +369,7 @@ const FiltersConfigForm = (
   ref: RefObject<FiltersConfigFormHandle>,
 ) => {
   const theme = useTheme();
+  const usedCssIds = useUsedCssIds(filterId);
   const isChartCustomization = itemType === 'chartCustomization';
   const isRemoved = !!removedFilters[filterId];
   const [error, setError] = useState<ClientErrorObject>();
@@ -2475,6 +2478,55 @@ const FiltersConfigForm = (
                           >
                             <Input.TextArea onChange={debouncedFormChanged} />
                           </StyledFormItem>
+                          {!isChartCustomization && (
+                            <>
+                              <StyledFormItem
+                                expanded={expanded}
+                                name={['filters', filterId, 'cssId']}
+                                initialValue={
+                                  (filterToEdit as Filter | undefined)?.cssId
+                                }
+                                label={<StyledLabel>{t('CSS ID')}</StyledLabel>}
+                                rules={[
+                                  {
+                                    validator: (_, value?: string) => {
+                                      const error = getCssIdError(
+                                        value,
+                                        usedCssIds,
+                                      );
+                                      return error
+                                        ? Promise.reject(new Error(error))
+                                        : Promise.resolve();
+                                    },
+                                  },
+                                ]}
+                              >
+                                <Input onChange={debouncedFormChanged} />
+                              </StyledFormItem>
+                              <StyledFormItem
+                                expanded={expanded}
+                                name={['filters', filterId, 'cssClass']}
+                                initialValue={
+                                  (filterToEdit as Filter | undefined)?.cssClass
+                                }
+                                label={
+                                  <StyledLabel>{t('CSS classes')}</StyledLabel>
+                                }
+                                rules={[
+                                  {
+                                    validator: (_, value?: string) => {
+                                      const error = getCssClassError(value);
+                                      return error
+                                        ? Promise.reject(new Error(error))
+                                        : Promise.resolve();
+                                    },
+                                  },
+                                ]}
+                              >
+                                <Input onChange={debouncedFormChanged} />
+                              </StyledFormItem>
+                            </>
+                          )}
                           <FormItem
                             name={['filters', filterId, 'type']}
                             hidden

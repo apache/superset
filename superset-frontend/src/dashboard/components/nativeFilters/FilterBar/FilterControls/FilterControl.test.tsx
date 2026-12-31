@@ -252,3 +252,15 @@ test('keeps the warning beside the name in the horizontal More filters layout', 
   );
   expect(screen.getAllByRole('button')).toHaveLength(2);
 });
+
+test('puts the CSS ID and classes around the label and control', () => {
+  render(
+    <FilterControl
+      filter={{ ...nativeFilter, cssId: 'region', cssClass: 'internal' }}
+      onFilterSelectionChange={jest.fn()}
+    />,
+  );
+  const container = document.getElementById('region');
+  expect(container).toHaveClass('internal');
+  expect(container).toHaveTextContent('Select Filter');
+});

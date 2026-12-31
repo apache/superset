@@ -23,6 +23,7 @@ import {
   OutPortal,
 } from 'react-reverse-portal';
 import { FilterBarOrientation } from 'src/dashboard/types';
+import { getCssHookProps } from 'src/dashboard/util/cssHooks';
 import { isChartCustomization } from '@superset-ui/core';
 import { ChartCustomizationPlugins } from 'src/constants';
 import { checkIsMissingRequiredValue } from '../utils';
@@ -172,6 +173,7 @@ const FilterControl = ({
         />
       </InPortal>
       <FilterControlContainer
+        {...getCssHookProps(isChartCustomization(filter) ? undefined : filter)}
         layout={
           orientation === FilterBarOrientation.Horizontal && !overflow
             ? 'horizontal'

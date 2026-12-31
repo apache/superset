@@ -27,7 +27,9 @@ import {
   useRef,
   useState,
 } from 'react';
+import cx from 'classnames';
 import { css, styled } from '@apache-superset/core/theme';
+import { getCssHookProps, type CssHooks } from 'src/dashboard/util/cssHooks';
 import { isMobileConsumptionEnabled } from 'src/hooks/useIsMobile';
 import {
   LineEditableTabs,
@@ -171,6 +173,7 @@ export interface TabItem {
   label: ReactElement;
   closeIcon: ReactElement;
   children?: ReactElement;
+  cssHooks?: CssHooks;
 }
 
 export interface TabsComponent {
@@ -376,6 +379,21 @@ const TabsRenderer = memo<TabsRendererProps>(
             items={tabItems}
             tabBarStyle={{ paddingLeft: tabBarPaddingLeft }}
             fullHeight
+            {...(!editMode && {
+              renderTabBar: (tabBarProps, DefaultTabBar) => (
+                <DefaultTabBar {...tabBarProps}>
+                  {(node: React.ReactElement<{ className?: string }>) => {
+                    const hookProps = getCssHookProps(
+                      tabItems.find(({ key }) => key === node.key)?.cssHooks,
+                    );
+                    return cloneElement(node, {
+                      ...hookProps,
+                      className: cx(node.props.className, hookProps.className),
+                    });
+                  }}
+                </DefaultTabBar>
+              ),
+            })}
             {...(editMode && {
               renderTabBar: (tabBarProps, DefaultTabBar) => (
                 <DndContext

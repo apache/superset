@@ -56,6 +56,8 @@ export interface NativeFiltersFormItem {
   granularity_sqla?: string;
   time_grains?: string[];
   type: typeof NativeFilterType.NativeFilter;
+  cssId?: string;
+  cssClass?: string;
   description: string;
   datasourceType?: DatasourceType;
   semantic_selection_version?: string;

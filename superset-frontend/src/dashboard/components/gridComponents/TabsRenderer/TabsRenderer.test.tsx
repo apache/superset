@@ -425,3 +425,16 @@ test('leaves the page alone without a dashboard offset', () => {
   expect(scrollTo).not.toHaveBeenCalled();
   scrollTo.mockRestore();
 });
+
+test('puts the CSS ID and classes on the tab in view mode', () => {
+  const tabItems = [
+    mockTabItems[0],
+    { ...mockTabItems[1], cssHooks: { cssId: 'sales', cssClass: 'a b' } },
+  ];
+  render(<TabsRenderer {...mockProps} tabItems={tabItems} />);
+
+  const tab = document.getElementById('sales');
+  expect(tab).toHaveClass('ant-tabs-tab', 'a', 'b');
+  expect(tab).toHaveTextContent('Tab 2');
+  expect(document.querySelectorAll('.ant-tabs-tab.a')).toHaveLength(1);
+});
