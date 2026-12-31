@@ -27,13 +27,8 @@ import transformData from './transformData';
 
 export default function transformProps(chartProps: ChartProps) {
   const { height, width, formData, queriesData } = chartProps;
-  const {
-    horizon_color_scale: horizonColorScale,
-    series_height: seriesHeight,
-    groupby,
-    metrics,
-    contribution,
-  } = formData;
+  const { horizonColorScale, seriesHeight, groupby, metrics, contribution } =
+    formData;
 
   // v1 responses arrive as flat records; the legacy explore_json endpoint
   // delivered pre-pivoted series.
