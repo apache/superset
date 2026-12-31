@@ -1013,7 +1013,7 @@ from flask import Flask, abort, request
 
 INTERNAL_NETWORK = ip_network("10.0.0.0/8")
 # These carry SQL and free text on normal pages.
-UNCHECKED_PARAMS = {"q", "form_data"}
+UNCHECKED_PARAMS = {"q", "form_data", "sql", "native_filters"}
 
 
 def looks_malicious(value: str) -> bool:
