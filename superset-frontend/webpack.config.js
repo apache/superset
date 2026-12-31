@@ -107,7 +107,7 @@ const output = {
       from: 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs',
     },
   ],
-  // CSS extraction for production builds
+  // Keep the production stylesheet filenames used in the manifest.
   ...(!isDevMode
     ? {
         cssFilename: '[name].[chunkhash].entry.css',
@@ -451,13 +451,6 @@ const config = {
   },
   context: APP_DIR, // to automatically find tsconfig.json
   module: {
-    parser: {
-      'css/auto': {
-        // Extract .css file only for production builds, see above output.cssFilename config
-        // For development, injects a <style> element, similar to what deprecated `style-loader` does
-        exportType: isDevMode ? 'style' : 'link',
-      },
-    },
     rules: [
       {
         test: /node_modules\/(geostyler|geostyler-openlayers-parser|geostyler-mapbox-parser|geostyler-sld-parser)\/.*\.js$/,
@@ -539,17 +532,13 @@ const config = {
         test: /\.geojson$/,
         type: 'asset/resource',
       },
-      ...(!isDevMode
-        ? [
-            {
-              // Extracted stylesheets and their assets share an output directory.
-              // Relative URLs inherit the stylesheet's deployment prefix.
-              issuer: /\.css$/i,
-              dependency: 'url',
-              generator: { publicPath: './' },
-            },
-          ]
-        : []),
+      {
+        // Extracted stylesheets and their assets share an output directory.
+        // Relative URLs inherit the stylesheet's deployment prefix.
+        issuer: /\.css$/i,
+        dependency: 'url',
+        generator: { publicPath: './' },
+      },
     ],
   },
   externals: {
