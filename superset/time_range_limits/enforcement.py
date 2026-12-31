@@ -1211,20 +1211,20 @@ def _has_member_chart(
 ) -> bool:
     """
     Whether chart ``slice_id`` (any chart, when ``None``) of ``dashboard`` uses
-    ``datasource``. Asks the database with one ``EXISTS`` unless the dashboard's
-    charts are already loaded.
+    ``datasource``, as its own dataset or its saved secondary one. Asks the
+    database unless the dashboard's charts are already loaded.
     """
     from sqlalchemy import inspect
 
     from superset import db
     from superset.models.dashboard import dashboard_slices
     from superset.models.slice import Slice
+    from superset.security.manager import _matches_chart_datasource_or_secondary
 
     if "slices" not in inspect(dashboard).unloaded:
         return any(
-            slc.datasource_id == datasource.id
-            and slc.datasource_type == datasource.type
-            and (slice_id is None or slc.id == slice_id)
+            (slice_id is None or slc.id == slice_id)
+            and _matches_chart_datasource_or_secondary(datasource, slc)
             for slc in dashboard.slices
         )
     if not isinstance(datasource.id, int):
@@ -1240,7 +1240,25 @@ def _has_member_chart(
     )
     if slice_id is not None:
         members = members.filter(Slice.id == slice_id)
-    return bool(db.session.query(members.exists()).scalar())
+    if db.session.query(members.exists()).scalar():
+        return True
+
+    # A secondary counts only while the chart's params still declare it, which
+    # the model checks, so load the candidates.
+    candidates = (
+        db.session.query(Slice)
+        .join(dashboard_slices, dashboard_slices.c.slice_id == Slice.id)
+        .filter(
+            dashboard_slices.c.dashboard_id == dashboard.id,
+            Slice.secondary_datasource_id == datasource.id,
+            Slice.secondary_datasource_type == datasource.type,
+        )
+    )
+    if slice_id is not None:
+        candidates = candidates.filter(Slice.id == slice_id)
+    return any(
+        _matches_chart_datasource_or_secondary(datasource, slc) for slc in candidates
+    )
 
 
 def _contribution_totals_index(queries: list[QueryObject]) -> int | None:

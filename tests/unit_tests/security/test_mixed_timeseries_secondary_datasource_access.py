@@ -17,13 +17,18 @@
 """Authorization boundaries for Mixed Timeseries secondary datasources."""
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 from flask import current_app
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
+from superset.commands.deletion_retention.purge_policy import (
+    _detach_dataset_charts,
+    detach_semantic_view_charts,
+)
 from superset.common.chart_data import ChartDataResultType
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, TableColumn
@@ -41,6 +46,7 @@ from superset.security.manager import (
     SupersetSecurityManager,
 )
 from superset.semantic_layers.models import SemanticView
+from superset.time_range_limits.enforcement import _has_member_chart
 from superset.utils import json
 
 
@@ -873,3 +879,127 @@ def test_chartless_requests_keep_query_b_sql_with_its_dataset(
 
     assert "a = 1" in allowed
     assert ("secret = 1" in allowed) is query_b_allowed
+
+
+@pytest.mark.parametrize(("source_id", "expected"), [(1, True), (2, True), (3, False)])
+def test_secondary_counts_as_dashboard_member(
+    app_context: None, source_id: int, expected: bool
+) -> None:
+    """Dashboard time range limits reach both datasets of a chart."""
+    chart = _chart()
+    dashboard = Dashboard(id=5, slices=[chart])
+
+    assert (
+        _has_member_chart(dashboard, _datasource("table", source_id), chart.id)
+        is expected
+    )
+
+
+@pytest.mark.parametrize("params_declare_it", [True, False])
+def test_unloaded_dashboard_secondary_membership(
+    session: Session, params_declare_it: bool
+) -> None:
+    """The database lookup also requires the params to declare the secondary."""
+    Slice.metadata.create_all(session.get_bind())
+    chart = _chart()
+    if not params_declare_it:
+        chart.params = json.dumps({"use_secondary_dataset": False})
+    session.add(Dashboard(id=5, slices=[chart]))
+    session.commit()
+    dashboard = session.get(Dashboard, 5)
+    session.expire(dashboard, ["slices"])
+
+    assert (
+        _has_member_chart(dashboard, _datasource("table", 2), 10) is params_declare_it
+    )
+
+
+def test_guest_query_b_on_the_primary_dataset() -> None:
+    """Query B on the chart's own dataset keeps the saved query context."""
+    chart = _chart(secondary_id=1)
+    params = {**chart.params_dict, "metrics": ["a"], "metrics_b": ["b"]}
+    chart.params = json.dumps(params)
+    chart.query_context = json.dumps(
+        {"queries": [{"metrics": ["a"]}, {"metrics": ["b"]}]}
+    )
+    context = MagicMock()
+    context.datasource = _datasource("table", 1)
+    context.form_data = {"slice_id": chart.id, **params}
+    context.queries = [QueryObject(metrics=["b"])]
+    context.result_type = ChartDataResultType.FULL
+    context.slice_ = chart
+    context._from_cache_replay = False
+
+    assert query_context_modified(context) is False
+
+
+def test_guest_labels_survive_a_saved_secondary(app_context: None) -> None:
+    """Member labels of the chart's own dataset stay requestable."""
+    chart = _chart()
+    chart.params = json.dumps(
+        {**chart.params_dict, "groupby": ["country"], "metrics": ["count"]}
+    )
+
+    assert SupersetSecurityManager.guest_queryable_chart_members(chart) == (
+        {"country"},
+        {"count"},
+    )
+
+
+@pytest.mark.parametrize("secondary_allowed", [True, False])
+@pytest.mark.parametrize("allowed_datasets", [None, [1, 2], [1]])
+def test_guest_token_minting_checks_saved_secondary(
+    manager: SupersetSecurityManager,
+    mocker: MockerFixture,
+    secondary_allowed: bool,
+    allowed_datasets: list[int] | None,
+) -> None:
+    """Minting requires access to a secondary that the token would grant."""
+    primary = _datasource("table", 1)
+    secondary = _datasource("table", 2)
+    mocker.patch.object(manager, "is_admin", return_value=False)
+    mocker.patch.object(manager, "is_viewer", return_value=False)
+    mocker.patch.object(
+        Slice, "resolved_datasource", new_callable=PropertyMock, return_value=primary
+    )
+    mocker.patch("superset.commands.utils.get_datasource_by_id", return_value=secondary)
+    mocker.patch.object(
+        manager,
+        "can_access_datasource",
+        side_effect=lambda source: source is primary or secondary_allowed,
+    )
+    mocker.patch.object(
+        manager, "get_datasource_access_error_object", return_value=MagicMock()
+    )
+    dashboard = Dashboard(id=20, slices=[_chart()])
+
+    if not secondary_allowed and allowed_datasets != [1]:
+        with pytest.raises(SupersetSecurityException):
+            manager._raise_for_guest_token_datasource_access(  # noqa: SLF001
+                dashboard, allowed_datasets
+            )
+    else:
+        manager._raise_for_guest_token_datasource_access(  # noqa: SLF001
+            dashboard, allowed_datasets
+        )
+
+
+@pytest.mark.parametrize("kind", ["table", "semantic_view"])
+def test_purge_clears_saved_secondary(session: Session, kind: str) -> None:
+    """A purged datasource leaves no secondary grant behind."""
+    Slice.metadata.create_all(session.get_bind())
+    purged = _chart(secondary_type=kind)
+    other = _chart(secondary_id=3, secondary_type=kind)
+    other.id = 11
+    session.add_all([purged, other])
+    session.commit()
+
+    if kind == "table":
+        _detach_dataset_charts(session, 2)
+    else:
+        detach_semantic_view_charts(session, MagicMock(), 2)
+    session.expire_all()
+
+    assert purged.secondary_datasource_id is None
+    assert purged.secondary_datasource_type is None
+    assert other.secondary_datasource_id == 3

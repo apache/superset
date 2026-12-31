@@ -1015,6 +1015,13 @@ def _guest_check_admits(
     # pylint: disable=import-outside-toplevel
     from superset.common.query_object import QueryObject
 
+    # A chart with a saved secondary rejects a request that names neither of its
+    # datasets, so the probe stands for one on the chart's own dataset.
+    datasource: Any = (
+        None
+        if _trusted_secondary_reference(chart) is None
+        else SimpleNamespace(id=chart.datasource_id, type=chart.datasource_type)
+    )
     probe: Any = SimpleNamespace(
         form_data={"slice_id": chart.id},
         slice_=chart,
@@ -1025,7 +1032,7 @@ def _guest_check_admits(
             )
         ],
         result_type=ChartDataResultType.FULL,
-        datasource=None,
+        datasource=datasource,
     )
     try:
         return not query_context_modified(probe)
@@ -3068,8 +3075,14 @@ def query_context_modified(query_context: "QueryContext") -> bool:
     # metric, column, or SQL expression. Query B is compared only with its
     # projected saved ``*_b`` params.
     secondary = _trusted_secondary_reference(stored_chart)
-    if secondary is not None and _datasource_matches(
-        query_context.datasource, secondary[0], secondary[1]
+    if (
+        secondary is not None
+        and not _datasource_matches(
+            query_context.datasource,
+            stored_chart.datasource_id,
+            stored_chart.datasource_type,
+        )
+        and _datasource_matches(query_context.datasource, secondary[0], secondary[1])
     ):
         stored_query_context = None
 
@@ -8231,12 +8244,45 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 except SupersetSecurityException as ex:
                     raise EmbeddedDashboardAccessDeniedError() from ex
 
+    @staticmethod
+    def _guest_token_member_datasources(dashboard: "Dashboard") -> Iterator[Any]:
+        """
+        Resolve each datasource the dashboard's charts read, once: a chart's own
+        and its saved secondary. Yields ``None`` for one that cannot be resolved.
+        """
+        # pylint: disable=import-outside-toplevel
+        from marshmallow import ValidationError
+
+        from superset.commands.utils import get_datasource_by_id
+
+        seen: set[tuple[str | None, int | None]] = set()
+        for slc in dashboard.slices:
+            key = (slc.datasource_type, slc.datasource_id)
+            if key not in seen:
+                seen.add(key)
+                yield slc.resolved_datasource
+
+            if (secondary := _trusted_secondary_reference(slc)) is None:
+                continue
+            key = (secondary[1], secondary[0])
+            if key in seen:
+                continue
+            seen.add(key)
+            resolved: Any = None
+            if secondary[1] in (DatasourceType.TABLE, DatasourceType.SEMANTIC_VIEW):
+                try:
+                    resolved = get_datasource_by_id(*secondary)
+                except ValidationError:
+                    pass
+            yield resolved
+
     def _raise_for_guest_token_datasource_access(
         self, dashboard: "Dashboard", datasets: Optional[list[int]]
     ) -> None:
         """
         Require the minting principal to be entitled to every datasource the
-        guest token will grant, not merely to the dashboard.
+        guest token will grant, including each chart's saved secondary, not
+        merely to the dashboard.
 
         A dashboard-scoped guest token reads every member datasource (or the
         ``datasets`` allowlist, when the token carries one), whereas
@@ -8252,13 +8298,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
             return
         if dashboard.viewers and dashboard.published and self.is_viewer(dashboard):
             return
-        seen: set[tuple[str | None, int | None]] = set()
-        for slc in dashboard.slices:
-            key = (slc.datasource_type, slc.datasource_id)
-            if key in seen:
-                continue
-            seen.add(key)
-            resolved = slc.resolved_datasource
+        for resolved in self._guest_token_member_datasources(dashboard):
             if resolved is None:
                 # Unresolvable datasource: inaccessible, never absent (same
                 # stance as raise_for_access).

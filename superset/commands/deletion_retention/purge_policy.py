@@ -1048,6 +1048,26 @@ def detach_semantic_view_charts(
             query_context=None,
         )
     )
+    _detach_secondary_charts(session, "semantic_view", entity_id)
+
+
+def _detach_secondary_charts(
+    session: Session, datasource_type: str, entity_id: int
+) -> None:
+    """Clear saved secondary references to a purged datasource, so a chart does
+    not go on to grant access to a later datasource that reuses the id.
+    """
+    from superset.models.slice import Slice
+
+    slices: sa.Table = Slice.__table__  # pylint: disable=no-member
+    session.execute(
+        sa.update(slices)
+        .where(
+            slices.c.secondary_datasource_type == datasource_type,
+            slices.c.secondary_datasource_id == entity_id,
+        )
+        .values(secondary_datasource_id=None, secondary_datasource_type=None)
+    )
 
 
 def semantic_view_permission_name(
@@ -2190,6 +2210,7 @@ def _detach_dataset_charts(session: Session, entity_id: int) -> None:
         )
         .values(datasource_id=None, perm=None, schema_perm=None, catalog_perm=None)
     )
+    _detach_secondary_charts(session, DatasourceType.TABLE.value, entity_id)
 
 
 def delete_owned_children(
