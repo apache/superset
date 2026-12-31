@@ -48,7 +48,6 @@ from superset.mcp_service.dashboard_scope import (
     MCPDashboardScopeError,
 )
 from superset.mcp_service.utils.tool_errors import log_tool_exception
-from superset.sql.parse import ALLOWED_UNMODELLED_FUNCTIONS
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable, TableColumn
@@ -256,11 +255,7 @@ def _check_statement(statement: Any) -> SQLStatement:
             "statements that modify data cannot run while dashboard filters apply.",
             _SQL_GUIDANCE,
         )
-    if unmodelled := {
-        name
-        for name in statement.get_unmodelled_functions()
-        if name.upper() not in ALLOWED_UNMODELLED_FUNCTIONS
-    }:
+    if unmodelled := statement.get_unallowed_unmodelled_functions():
         raise MCPDashboardScopeError(
             "the SQL calls functions whose table reads cannot be checked "
             f"({', '.join(sorted(unmodelled))}).",

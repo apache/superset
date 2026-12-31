@@ -166,11 +166,11 @@ from superset.sql.metric_normalization import normalize_custom_metric
 from superset.sql.parse import (
     is_atomic_expression,
     is_constant_expression,
-    ALLOWED_UNMODELLED_FUNCTIONS,
     sanitize_clause,
     SQLScript,
     SQLStatement,
     Table,
+    UNMODELLED_FUNCTION_ENGINES,
 )
 from superset.superset_typing import (
     AdhocColumn,
@@ -894,11 +894,6 @@ def _unwrap_select_clause(sql: str, engine: str, *, orderby: bool = False) -> st
     )
 
 
-# Engines where request-supplied adhoc SQL is restricted to functions the
-# parser models, matching the MCP dashboard-scoped SQL path.
-UNMODELLED_FUNCTION_ENGINES = frozenset({"postgres", "postgresql"})
-
-
 def validate_adhoc_subquery(
     sql: str,
     database: Database,
@@ -927,13 +922,7 @@ def validate_adhoc_subquery(
     if (
         not allow_unmodelled_functions
         and engine in UNMODELLED_FUNCTION_ENGINES
-        and (
-            unmodelled := {
-                name
-                for name in parsed_statement.get_unmodelled_functions()
-                if name.upper() not in ALLOWED_UNMODELLED_FUNCTIONS
-            }
-        )
+        and (unmodelled := parsed_statement.get_unallowed_unmodelled_functions())
     ):
         raise SupersetSecurityException(
             SupersetError(

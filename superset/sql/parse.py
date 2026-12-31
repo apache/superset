@@ -326,6 +326,10 @@ ALLOWED_UNMODELLED_FUNCTIONS = frozenset(
     }
 )
 
+# Engines where request-supplied adhoc SQL is restricted to functions the
+# parser models, matching the MCP dashboard-scoped SQL path.
+UNMODELLED_FUNCTION_ENGINES = frozenset({"postgres", "postgresql"})
+
 # Reserved words that a dialect evaluates as niladic functions when written
 # without parentheses, but that sqlglot parses as plain column references. Each
 # keyword maps to the names of the functions it is equivalent to, so a
@@ -4778,6 +4782,18 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             else:
                 names.add(node.name)
         return names
+
+    def get_unallowed_unmodelled_functions(self) -> set[str]:
+        """
+        Return unmodelled function calls not in ``ALLOWED_UNMODELLED_FUNCTIONS``.
+
+        :return: The function names, as written
+        """
+        return {
+            name
+            for name in self.get_unmodelled_functions()
+            if name.upper() not in ALLOWED_UNMODELLED_FUNCTIONS
+        }
 
     def has_dynamic_table_source(self) -> bool:
         """
