@@ -37,6 +37,7 @@ from superset.constants import CacheRegion
 from superset.daos.exceptions import DatasourceNotFound, DatasourceTypeNotSupportedError
 from superset.exceptions import SupersetGenericDBErrorException
 from superset.models.core import Database
+from superset.subjects.utils import get_user_subject
 from superset.utils import json
 from superset.utils.core import backend, get_example_default_schema  # noqa: F401
 from superset.utils.database import (  # noqa: F401
@@ -45,7 +46,11 @@ from superset.utils.database import (  # noqa: F401
 )
 from tests.integration_tests.base_tests import db_insert_temp_object, SupersetTestCase
 from tests.integration_tests.conftest import with_feature_flags
-from tests.integration_tests.constants import ADMIN_USERNAME, GAMMA_USERNAME
+from tests.integration_tests.constants import (
+    ADMIN_USERNAME,
+    ALPHA_USERNAME,
+    GAMMA_USERNAME,
+)
 from tests.integration_tests.fixtures.birth_names_dashboard import (
     load_birth_names_dashboard_with_slices,  # noqa: F401
     load_birth_names_data,  # noqa: F401
@@ -466,6 +471,51 @@ class TestDatasource(SupersetTestCase):
         data = dict(data=json.dumps(datasource_post))  # noqa: C408
         resp = self.get_json_resp("/datasource/save/", data, raise_on_error=False)
         assert "Duplicate column name(s): <new column>" in resp["error"]
+
+    def test_save_refused_keeps_database(self):
+        self.login(ADMIN_USERNAME)
+        new_db_id = self.create_fake_db().id
+        self.addCleanup(self.delete_fake_db)
+
+        with create_and_cleanup_table() as tbl:
+            database_id = tbl.database_id
+            datasource = self.get_json_resp(f"/datasource/get/table/{tbl.id}/")
+            datasource["database"]["id"] = new_db_id
+            datasource["columns"] = [{"column_name": "dup"}, {"column_name": "dup"}]
+            resp = self.client.post(
+                "/datasource/save/", data={"data": json.dumps(datasource)}
+            )
+            db.session.expire_all()
+
+            assert resp.status_code == 409
+            assert tbl.database_id == database_id
+
+    def test_save_round_trip_keeps_editors(self):
+        editors = [
+            get_user_subject(self.get_user(username).id)
+            for username in (ALPHA_USERNAME, GAMMA_USERNAME)
+        ]
+        editor_ids = {editor.id for editor in editors}
+        table = SqlaTable(
+            table_name="editors_round_trip",
+            database=get_example_database(),
+            sql="select 1 as one",
+            editors=editors,
+        )
+        self.login(ALPHA_USERNAME)
+
+        with create_and_cleanup_table(table) as tbl:
+            datasource = self.get_json_resp(f"/datasource/get/table/{tbl.id}/")
+            assert {editor["id"] for editor in datasource["editors"]} == editor_ids
+            datasource["description"] = "changed"
+            resp = self.client.post(
+                "/datasource/save/", data={"data": json.dumps(datasource)}
+            )
+            db.session.expire_all()
+
+            assert resp.status_code == 200
+            assert tbl.description == "changed"
+            assert {editor.id for editor in tbl.editors} == editor_ids
 
     def test_get_datasource(self):
         admin_user = self.get_user("admin")

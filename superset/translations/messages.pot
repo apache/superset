@@ -10196,7 +10196,7 @@ msgstr ""
 msgid "Limit type"
 msgstr ""
 
-msgid "Limit which MCP resources and actions this key can access. These scopes do not restrict REST API requests and never grant permissions the user does not already have. Leave empty for legacy RBAC-only behavior."
+msgid "Limit access to MCP resources and actions. Scopes do not restrict REST API requests or grant new permissions. Leave empty for no additional scope restrictions. If the server requires scopes, MCP rejects keys missing any of them."
 msgstr ""
 
 msgid "Limits of a day or longer count whole calendar days, from midnight in the server's time zone."
@@ -11592,6 +11592,9 @@ msgid "No saved metrics found"
 msgstr ""
 
 msgid "No saved version to preview"
+msgstr ""
+
+msgid "No scopes"
 msgstr ""
 
 msgid "No selection modes are available for this control."
@@ -13093,9 +13096,6 @@ msgid "Query was stopped."
 msgstr ""
 
 msgid "Queued"
-msgstr ""
-
-msgid "RBAC only"
 msgstr ""
 
 msgid "RGB Color"
@@ -16693,6 +16693,9 @@ msgstr ""
 msgid "The Length filter requires a numeric value."
 msgstr ""
 
+msgid "The MUTATE_AFTER_SPLIT setting changed after this query ran, so its export cannot be replayed faithfully. Run the query again, then export."
+msgstr ""
+
 #, python-format
 msgid "The PDF shows %s of %s columns. Use CSV or Excel export to get all the data."
 msgstr ""
@@ -17607,6 +17610,10 @@ msgid "The table \"%(table_name)s\" does not exist. A valid table must be used t
 msgstr ""
 
 msgid "The table was deleted or renamed in the database."
+msgstr ""
+
+#, python-format
+msgid "The table was replaced, but a foreign key in another table still points at the old one, which is now called %(old_table)s. %(error)s"
 msgstr ""
 
 msgid "The time column for the visualization. Note that you can define arbitrary expression that return a DATETIME column in the table. Also note that the filter below is applied against this column or expression"

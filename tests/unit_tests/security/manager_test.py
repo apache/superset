@@ -1453,6 +1453,118 @@ def test_raise_for_access_checks_executed_sql_as_is(
 
 
 @with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_checks_every_statement_of_stored_script(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """Re-validation covers every statement of a stored multi-statement script."""
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[MySQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "mysql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT 1"
+    query.executed_sql = "SELECT * FROM ab_user WHERE id = @v"
+    query.extra = {
+        "executed_script": (
+            "SELECT @v := MAX(id) FROM ab_role;\nSELECT * FROM ab_user WHERE id = @v"
+        ),
+    }
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with(
+        {Table("ab_user", "public", None), Table("ab_role", "public", None)}
+    )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_ignores_mutator_added_statement_of_stored_script(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """A statement SQL_QUERY_MUTATOR prepends is not parsed as the user's SQL."""
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[MySQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "mysql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT a FROM t1; SELECT c FROM t"
+    query.executed_sql = "SELECT c FROM t"
+    query.extra = {
+        "executed_script": "SET ROLE analyst\n;\nSELECT a FROM t1\n;\nSELECT c FROM t",
+        "executed_script_submitted": "SELECT a FROM t1\n;\nSELECT c FROM t",
+    }
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with(
+        {Table("t1", "public", None), Table("t", "public", None)}
+    )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_ignores_stored_script_keys_on_saved_query(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """A saved query's user-set extra_json cannot replace the SQL that is checked."""
+    from superset.models.sql_lab import SavedQuery
+
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[MySQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "mysql"
+    query = mocker.MagicMock(spec=SavedQuery)
+    query.catalog = None
+    query.database = database
+    query.schema = "public"
+    query.sql = "SELECT * FROM ab_user"
+    query.extra = {"executed_script": "SELECT 1"}
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with({Table("ab_user", "public", None)})
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
 @pytest.mark.parametrize("force_dataset_match", [False, True])
 def test_executed_sql_requires_partition_macro_table_access(
     mocker: MockerFixture, app_context: None, force_dataset_match: bool
@@ -7434,6 +7546,7 @@ def test_prefetch_rls_filters_populates_cache(
     mock_query = mocker.MagicMock()
     mock_query.join.return_value = mock_query
     mock_query.filter.return_value = mock_query
+    mock_query.order_by.return_value = mock_query
     mock_query.all.return_value = [
         (1, 100, "group_a", "id > 0"),  # table_id=1
         (1, 101, None, "active = 1"),  # table_id=1

@@ -104,7 +104,12 @@ from werkzeug.local import LocalProxy
 
 from superset.charts.query_mode import is_tree_query_mode
 from superset.common.chart_data import ChartDataResultType
-from superset.constants import EMPTY_FILTER_SQL_EXPRESSION, RouteMethod
+from superset.constants import (
+    EMPTY_FILTER_SQL_EXPRESSION,
+    QUERY_EXECUTED_SCRIPT_KEY,
+    QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY,
+    RouteMethod,
+)
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     DatasetInvalidPermissionEvaluationException,
@@ -7853,7 +7858,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # If the DB engine spec doesn't implement the logic the schema is read
                 # from the SQLAlchemy URI if possible; if not, we use the SQLAlchemy
                 # inspector to read it.
-                from superset.models.sql_lab import Query
+                from superset.models.sql_lab import Query, SavedQuery
 
                 # Prefer the caller's ``rendered_sql`` (SQL Lab execution hands
                 # over the text it is about to run), then the rendered
@@ -7866,7 +7871,23 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # as-is, into engine-spec schema resolution (e.g. Postgres
                 # ``search_path`` detection).
                 typed_query = cast(Query, query)
+                # Only SQL Lab queries carry a stored script; a saved query's
+                # `extra_json` is user-set, so it is checked on its `sql`.
+                query_extra = {} if isinstance(query, SavedQuery) else typed_query.extra
                 executed_sql = getattr(typed_query, "executed_sql", None)
+                submitted_script = query_extra.get(QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY)
+                executed_script = query_extra.get(QUERY_EXECUTED_SCRIPT_KEY)
+                if isinstance(submitted_script, str):
+                    # The submitted statements plus the last executed block, which
+                    # is what the check read before scripts were stored; the
+                    # mutated blocks are kept only for the export replay.
+                    executed_sql = (
+                        f"{submitted_script}\n;\n{executed_sql}"
+                        if isinstance(executed_sql, str) and executed_sql
+                        else submitted_script
+                    )
+                elif isinstance(executed_script, str):
+                    executed_sql = executed_script
                 stored_executed_sql: str | None = (
                     executed_sql
                     if rendered_sql is None
@@ -8599,6 +8620,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                     ),
                 )
             )
+            # Keep each table's filters in the same order however many tables
+            # are fetched together
+            .order_by(RLSFilterTables.c.table_id, RowLevelSecurityFilter.id)
             .all()
         )
 
