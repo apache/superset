@@ -15,10 +15,14 @@
 # specific language governing permissions and limitations
 # under the License.
 
+import re
 from typing import Any
 
-from superset.db_engine_specs.base import DatabaseCategory
+from sqlalchemy import types
+
+from superset.db_engine_specs.base import ColumnTypeMapping, DatabaseCategory
 from superset.db_engine_specs.mssql import MssqlEngineSpec
+from superset.utils.core import GenericDataType
 
 
 class SybaseEngineSpec(MssqlEngineSpec):
@@ -39,6 +43,21 @@ class SybaseEngineSpec(MssqlEngineSpec):
     # identifiers. Square brackets, inherited from MssqlEngineSpec, work
     # regardless of that setting, so no override is needed here.
     default_driver = "pyodbc"
+
+    # `timestamp` means opposite things in the two dialects this spec
+    # serves: in SAP ASE it is a binary(8) version stamp like SQL Server's
+    # `rowversion`, while in SQL Anywhere (the `sybase_sqlany` alias) it is
+    # a real datetime. The reflected type name cannot tell them apart, so
+    # keep `timestamp` temporal here rather than breaking SQL Anywhere
+    # datasets; the inherited `rowversion` mapping still applies, since
+    # that name is binary in every T-SQL dialect that has it.
+    column_type_mappings: tuple[ColumnTypeMapping, ...] = (
+        (
+            re.compile(r"^timestamp\b", re.IGNORECASE),
+            types.TIMESTAMP(),
+            GenericDataType.TEMPORAL,
+        ),
+    ) + MssqlEngineSpec.column_type_mappings
 
     @classmethod
     def parameters_json_schema(cls) -> Any:

@@ -56,3 +56,24 @@ def test_generate_yaml_docs_keeps_ase_and_sqlany_separate(
     assert docs["SAP SQL Anywhere"]["documentation"]["connection_string"].startswith(
         "sybase_sqlany+"
     )
+
+
+def test_timestamp_stays_temporal_but_rowversion_does_not() -> None:
+    """This spec serves SAP ASE, where `timestamp` is a binary(8) version
+    stamp, and SQL Anywhere (the `sybase_sqlany` alias), where `timestamp`
+    is a real datetime. The type name alone cannot tell the two apart, so
+    `timestamp` keeps its temporal classification here rather than breaking
+    SQL Anywhere datasets; `rowversion` is binary in every T-SQL dialect
+    that has it, so it is never temporal."""
+    from superset.db_engine_specs.sybase import SybaseEngineSpec
+    from superset.utils.core import GenericDataType
+
+    timestamp_spec = SybaseEngineSpec.get_column_spec("TIMESTAMP")
+    assert timestamp_spec is not None
+    assert timestamp_spec.generic_type == GenericDataType.TEMPORAL
+    assert timestamp_spec.is_dttm is True
+
+    rowversion_spec = SybaseEngineSpec.get_column_spec("ROWVERSION")
+    assert rowversion_spec is not None
+    assert rowversion_spec.generic_type == GenericDataType.STRING
+    assert rowversion_spec.is_dttm is False
