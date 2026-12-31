@@ -4312,8 +4312,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
 
         ``RECEIVE``, ``RENAME`` and ``REORG`` always take an argument, so the
         word is a name when what follows can only continue an expression:
-        a closing parenthesis, a comma, a binary operator or a predicate
-        keyword, as in ``SUM(receive * 2)``, ``(receive)`` or
+        a closing parenthesis, a comma, a binary operator, ``AS`` in a cast
+        or alias, or a predicate keyword, as in ``SUM(receive * 2)``, ``(receive)`` or
         ``ON receive = u.x``. ``RECEIVE * FROM q`` and ``RECEIVE *, x FROM q``
         select every column, so a ``*`` followed by ``FROM`` or a comma keeps
         the statement. End-of-input and query clauses can follow a bare alias,
@@ -4337,6 +4337,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             or words[index + 1]
             in self._TSQL_OPERAND_FOLLOWING_WORDS
             | {
+                "AS",
                 "WITH",
                 "OPTION",
                 "OFFSET",

@@ -786,3 +786,55 @@ def test_ase_other_scalar_temporal_ast_types(
             Sybase().generate(dtype)
     else:
         assert Sybase().generate(dtype) == expected
+
+
+@pytest.mark.parametrize("name", ["receive", "rename", "reorg", "send", "call"])
+@pytest.mark.parametrize("cast", ["CAST", "TRY_CAST"])
+@pytest.mark.parametrize(
+    "engine, batch",
+    [
+        (engine, batch)
+        for engine in ("mssql", "sybase", "sybase_sqlany")
+        for batch in (
+            "SELECT {expression} FROM t",
+            "SET NOCOUNT ON SELECT {expression} FROM t",
+            "BEGIN SELECT {expression} FROM t END",
+            "DECLARE @x INT SELECT {expression} FROM t",
+        )
+        # SQL Anywhere's generic parser does not support T-SQL blocks/declarations.
+        if engine != "sybase_sqlany" or batch.startswith(("SELECT", "SET"))
+    ],
+)
+def test_tsql_cast_command_name_is_read_only(
+    engine: str, name: str, cast: str, batch: str
+) -> None:
+    """Cast operands spelled like command heads must not count as statements."""
+    from superset.sql.parse import SQLStatement
+
+    sql = batch.format(expression=f"{cast}({name} AS INT)")
+    assert not SQLStatement(sql, engine)._has_tsql_unmodeled_write()
+    assert not SQLStatement(sql, engine).is_mutating()
+    assert not SQLScript(sql, engine).has_mutation()
+
+
+@pytest.mark.parametrize("engine", ["mssql", "sybase", "sybase_sqlany"])
+@pytest.mark.parametrize("cast", ["CAST", "TRY_CAST"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SET NOCOUNT ON SELECT {cast}(receive AS INT) FROM t RECEIVE * FROM q",
+        "BEGIN SELECT {cast}(receive AS INT) FROM t RECEIVE message_body FROM q END",
+        "BEGIN WAITFOR (RECEIVE message_body FROM q) END",
+        "SET NOCOUNT ON REORG REBUILD t",
+        "SET NOCOUNT ON RENAME OBJECT t TO u",
+    ],
+)
+def test_tsql_cast_does_not_hide_real_commands(
+    engine: str, cast: str, sql: str
+) -> None:
+    """Recognizing cast operands must preserve adjacent and parenthesized writes."""
+    if engine == "sybase_sqlany" and sql.startswith("BEGIN"):
+        with pytest.raises(SupersetParseError):
+            SQLScript(sql.format(cast=cast), engine)
+    else:
+        assert SQLScript(sql.format(cast=cast), engine).has_mutation()
