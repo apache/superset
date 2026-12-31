@@ -21,7 +21,6 @@ from collections.abc import Iterator
 from collections.abc import Callable
 
 import yaml
-from werkzeug.utils import secure_filename
 
 from superset.commands.export.models import ExportModelsCommand
 from superset.models.sql_lab import SavedQuery
@@ -43,15 +42,21 @@ class ExportSavedQueriesCommand(ExportModelsCommand):
 
     @staticmethod
     def _file_name(model: SavedQuery) -> str:
-        # build filename based on database, optional schema, and label
-        # we call secure_filename() multiple times and join the directories afterwards,
-        # as secure_filename() replaces "/" with "_".
-        database_slug = secure_filename(model.database.database_name)
-        query_slug = secure_filename(model.label) or str(model.uuid)
+        # Build the path from the database, optional schema, and label, with
+        # the database and query ids included like the other exporters.
+        # Labels are not unique -- queries owned by different users, in
+        # different catalogs, or differing only in punctuation can slugify
+        # to the same name -- and the export drivers de-duplicate on file
+        # name, so a name-only path silently drops every colliding query
+        # after the first. ``get_filename`` also truncates over-long names
+        # and falls back to the id when nothing usable remains (including a
+        # null label).
+        database_slug = get_filename(model.database.database_name, model.database.id)
+        query_slug = get_filename(model.label or "", model.id)
         if model.schema is None:
             file_name = f"queries/{database_slug}/{query_slug}.yaml"
         else:
-            schema_slug = secure_filename(model.schema)
+            schema_slug = get_filename(model.schema, model.id, skip_id=True)
             file_name = f"queries/{database_slug}/{schema_slug}/{query_slug}.yaml"
         return file_name
 
