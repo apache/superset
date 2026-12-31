@@ -748,6 +748,48 @@ test('refreshes time comparison header group labels from verboseMap', () => {
   expect(result.headerGroups?.[0].label).toBe('Net revenue');
 });
 
+test.each([
+  ['a loss against zero', -500, 0, -1, '↓'],
+  ['a loss against no value', -500, null, -1, '↓'],
+  ['zero against a loss', 0, -400, 1, '↑'],
+  ['a gain against zero', 500, 0, 1, '↑'],
+  ['zero against a gain', 0, 400, -1, '↓'],
+])(
+  'time comparison of %s takes the direction of the change',
+  (_, current, previous, percent, arrow) => {
+    const result = transformProps(
+      createMockChartProps({
+        rawFormData: {
+          viz_type: 'table',
+          datasource: '1__table',
+          query_mode: QueryMode.Aggregate,
+          metrics: ['revenue'],
+          percent_metrics: [],
+          column_config: {},
+          table_timestamp_format: '',
+          time_compare: ['1 year ago'],
+          comparison_type: ComparisonType.Values,
+          comparison_color_enabled: true,
+        },
+        queriesData: [
+          {
+            data: [{ revenue: current, 'revenue__1 year ago': previous }],
+            colnames: ['revenue', 'revenue__1 year ago'],
+            coltypes: [GenericDataType.Numeric, GenericDataType.Numeric],
+            rowcount: 1,
+            applied_filters: [],
+            rejected_filters: [],
+          },
+        ] as unknown as TableChartProps['queriesData'],
+      }),
+    );
+
+    expect(result.data[0]['△ revenue']).toBe(current - (previous ?? 0));
+    expect(result.data[0]['% revenue']).toBe(percent);
+    expect(result.basicColorFormatters?.[0]?.revenue?.mainArrow).toBe(arrow);
+  },
+);
+
 test('does not create time comparison header groups for non-numeric metrics', () => {
   const result = transformProps(
     createMockChartProps({

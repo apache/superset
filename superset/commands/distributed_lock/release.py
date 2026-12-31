@@ -23,6 +23,7 @@ from typing import Any
 
 import redis
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from superset.commands.distributed_lock.base import BaseDistributedLockCommand
 from superset.coordination.base import CoordinationService
@@ -52,8 +53,11 @@ class ReleaseDistributedLock(BaseDistributedLockCommand):
         namespace: str,
         params: dict[str, Any] | None = None,
         token: str | None = None,
+        *,
+        session: Session | None = None,
     ) -> None:
         super().__init__(namespace, params)
+        self.session = session
         # The acquisition token to match on release (see AcquireDistributedLock).
         # None means "delete unconditionally" — only for callers that did not
         # acquire via the token-aware path.
@@ -62,6 +66,12 @@ class ReleaseDistributedLock(BaseDistributedLockCommand):
     def run(self) -> None:
         if CoordinationService.is_backend_defined():
             self._release_redis()
+        elif self.session is not None:
+            try:
+                with self.session.begin():
+                    self._release_kv_in_session(self.session)
+            except (KeyValueDeleteFailedError, SQLAlchemyError) as ex:
+                raise ReleaseDistributedLockFailedException() from ex
         else:
             self._release_kv()
 
@@ -102,6 +112,10 @@ class ReleaseDistributedLock(BaseDistributedLockCommand):
         ),
     )
     def _release_kv(self) -> None:
+        """Release the lock in the caller's transaction."""
+        self._release_kv_in_session(db.session)
+
+    def _release_kv_in_session(self, session: Session) -> None:
         """Release the KV lock only if we still own it (ownership-checked).
 
         Row-locks the entry (``SELECT ... FOR UPDATE``) before the token check so
@@ -110,7 +124,9 @@ class ReleaseDistributedLock(BaseDistributedLockCommand):
         the delete, and this delete would then remove *their* lock. This is the KV
         equivalent of the Redis path's compare-and-delete.
         """
-        entry = KeyValueDAO.get_entry(self.resource, self.key, lock=RowLock())
+        entry = KeyValueDAO.get_entry(
+            self.resource, self.key, lock=RowLock(), session=session
+        )
         if entry is None or entry.is_expired():
             # Nothing to release (already gone or expired). A later holder that
             # re-created the row holds its own (locked) entry, untouched here.
@@ -126,7 +142,7 @@ class ReleaseDistributedLock(BaseDistributedLockCommand):
                     self.key,
                 )
                 return
-        db.session.delete(entry)
+        session.delete(entry)
         logger.debug(
             "Released KV lock: namespace=%s key=%s",
             self.namespace,
