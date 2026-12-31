@@ -51,11 +51,11 @@ def test_epoch_to_dttm() -> None:
     assert ParseableEngineSpec.epoch_to_dttm().format(col="ts") == "to_timestamp(ts)"
     assert (
         ParseableEngineSpec.epoch_ms_to_dttm().format(col="ts")
-        == "to_timestamp_millis(ts)"
+        == "to_timestamp_millis(ts::BIGINT)"
     )
     assert (
         ParseableEngineSpec.epoch_us_to_dttm().format(col="ts")
-        == "to_timestamp_micros(ts)"
+        == "to_timestamp_micros(ts::BIGINT)"
     )
 
 
@@ -113,8 +113,11 @@ def test_alter_new_orm_column() -> None:
 @pytest.mark.parametrize(
     "time_grain,expected",
     [
-        (None, "to_timestamp_millis(p_timestamp)"),
-        (TimeGrain.DAY, "date_trunc('day', to_timestamp_millis(p_timestamp))"),
+        (None, "to_timestamp_millis(p_timestamp::BIGINT)"),
+        (
+            TimeGrain.DAY,
+            "date_trunc('day', to_timestamp_millis(p_timestamp::BIGINT))",
+        ),
     ],
 )
 def test_p_timestamp_expression(time_grain: str | None, expected: str) -> None:
