@@ -1792,6 +1792,8 @@ result was classified.
 Filters supplied by an active dashboard scope also require engine evidence.
 A chart's `filtered: true` flag without that evidence yields `unverified`,
 not `none_requested`, even when the caller supplied no filter arguments.
+Malformed filter-status entries also yield `unverified`, including when mixed
+with valid applied entries.
 
 The response-size guard includes `result_status` when measuring JSON payloads
 and truncation candidates, before the envelope is attached. This uses the
@@ -1842,7 +1844,8 @@ classification warns on truncated widget rows, skipped or unread placements, and
 widget query errors when some widgets remain usable. If every widget fails,
 the result is a failure and blocks reporting, like an all-failed dashboard.
 A Canvas result without these signals still has unknown
-source-query completeness, not proven complete coverage. Calendar-date
+source-query completeness, not proven complete coverage, even if a top-level
+or per-widget `truncated` flag is `false`. Calendar-date
 filters (`start_date` and `end_date`) count as requested filters even when the
 tool does not report engine enforcement. Failures are also
 flagged `isError: true`. A tool whose output schema forbids extra properties

@@ -545,9 +545,14 @@ def _completeness(  # noqa: C901
         reasons.append("rows_not_returned")
     if reasons:
         status = "truncated"
-    elif not chart_coverage_unknown and (
-        payload.get("truncated") is False
-        or (payload.get("charts") and payload.get("charts_truncated") is False)
+    # Canvas row-cap flags do not establish source-query coverage.
+    elif (
+        "widgets" not in payload
+        and not chart_coverage_unknown
+        and (
+            payload.get("truncated") is False
+            or (payload.get("charts") and payload.get("charts_truncated") is False)
+        )
     ):
         status = "complete"
     else:
@@ -575,18 +580,24 @@ def _filters(arguments: dict[str, Any], payload: dict[str, Any]) -> dict[str, An
         for key in source.get("ignored_extra_form_data_keys") or []
         if isinstance(key, str)
     }
+    malformed = False
     statuses = payload.get("filter_status")
     if isinstance(statuses, list):
         for entry in statuses:
             if not isinstance(entry, dict):
+                malformed = True
                 continue
             state = entry.get("status")
             column = entry.get("col")
-            if state in grouped and isinstance(column, str):
+            if isinstance(state, str) and state in grouped and isinstance(column, str):
                 grouped[state].append(column)
+            else:
+                malformed = True
     if ignored or (isinstance(statuses, list) and statuses):
         grouped["rejected"] = sorted(set(grouped["rejected"]) | ignored)
-        verified = not grouped["rejected"] and not grouped["unresolved"]
+        verified = (
+            not malformed and not grouped["rejected"] and not grouped["unresolved"]
+        )
         return {"status": "verified" if verified else "unverified", **grouped}
     # Dashboard scope can supply filters absent from the caller's arguments.
     if not _requested_filters(arguments) and not any(

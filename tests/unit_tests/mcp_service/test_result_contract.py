@@ -1329,3 +1329,47 @@ async def test_documented_classification_fallback_matches_client_rules(
         assert "warn" in description
         assert "block" in description
         assert "every json tool result" not in description.lower()
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        None,
+        {},
+        {"col": "region"},
+        {"col": "region", "status": "other"},
+        {"col": 1, "status": "applied"},
+        {"col": "region", "status": []},
+    ],
+)
+@pytest.mark.parametrize("include_valid", [False, True])
+def test_malformed_filter_evidence_is_unverified(
+    entry: Any, include_valid: bool
+) -> None:
+    """Malformed evidence cannot verify either all or part of a filter report."""
+    statuses = [{"col": "region", "status": "applied"}] if include_valid else []
+    statuses.append(entry)
+    envelope = _status(
+        {"data": ROWS, "truncated": False, "filter_status": statuses},
+        arguments=FILTERED,
+    )
+    assert envelope["filters"]["status"] == "unverified"
+    assert client_action(envelope, strict=True) == ("block", ["filters_unverified"])
+
+
+@pytest.mark.parametrize(
+    "widgets",
+    [
+        [],
+        [{}],
+        [{"row_count": 2, "rows": ROWS}],
+        [{"row_count": 2, "rows": ROWS, "truncated": False}],
+    ],
+)
+def test_canvas_top_level_false_does_not_prove_source_coverage(
+    widgets: list[dict[str, Any]],
+) -> None:
+    """Canvas response and widget row caps do not measure source-query coverage."""
+    envelope = _status({"widgets": widgets, "truncated": False}, "get_canvas_data")
+    assert envelope["completeness"]["status"] == "unknown"
+    assert client_action(envelope, strict=True)[0] == "block"
