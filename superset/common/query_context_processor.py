@@ -1143,6 +1143,7 @@ class QueryContextProcessor:
         same cache entry as the dataframe, so the key also binds the requesting
         user and, for chart-backed layers, the RLS clauses of the referenced
         chart's datasource, including those injected into the tables its SQL
+        reads and into the tables a fetch values predicate its queries apply
         reads. The user id cannot tell embedded guests apart, so for them the
         RLS and the identity they get on the source's connection are the only
         things that do.
@@ -1152,6 +1153,7 @@ class QueryContextProcessor:
         source_rendered_rls: dict[str, list[str]] = {}
         source_embedded_identity: dict[str, dict[str, Any]] = {}
         source_fetch_values_predicate: dict[str, str] = {}
+        source_fetch_values_predicate_rls: dict[str, list[str]] = {}
         source_versions: dict[str, tuple[str, str]] = {}
         metadata_versions: dict[str, str] = {}
         for layer in query_obj.annotation_layers:
@@ -1187,12 +1189,14 @@ class QueryContextProcessor:
                 )
             ):
                 source_embedded_identity[str(layer_value)] = embedded_identity
-            if isinstance(annotation_datasource, SqlaTable) and (
-                predicate_key := self._annotation_source_predicate_key(
+            if isinstance(annotation_datasource, SqlaTable):
+                predicate_key, predicate_rls = self._annotation_source_predicate_key(
                     layer, annotation_datasource, query_obj
                 )
-            ):
-                source_fetch_values_predicate[str(layer_value)] = predicate_key
+                if predicate_key:
+                    source_fetch_values_predicate[str(layer_value)] = predicate_key
+                if predicate_rls:
+                    source_fetch_values_predicate_rls[str(layer_value)] = predicate_rls
             if isinstance(annotation_datasource, SemanticView):
                 discriminator: tuple[str, str] | None = (
                     annotation_datasource.result_cache_discriminator
@@ -1216,6 +1220,10 @@ class QueryContextProcessor:
             ("source_inner_rls", source_inner_rls),
             ("source_embedded_identity", source_embedded_identity),
             ("source_fetch_values_predicate", source_fetch_values_predicate),
+            (
+                "source_fetch_values_predicate_rls",
+                source_fetch_values_predicate_rls,
+            ),
         ):
             if component:
                 context[key] = component
@@ -1224,35 +1232,48 @@ class QueryContextProcessor:
     @staticmethod
     def _annotation_source_predicate_key(
         layer: dict[str, Any], source: SqlaTable, host_query: QueryObject
-    ) -> str | None:
+    ) -> tuple[str | None, list[str]]:
         """
         The fetch values predicate marker of the queries a chart-backed
-        annotation layer runs on ``source``, or ``None`` when none of them
-        embeds a rewritten predicate.
+        annotation layer runs on ``source``, with the row filter keys of those
+        queries, or ``(None, [])`` when none of them embeds a rewritten
+        predicate.
 
         The layer runs the source chart's saved query context with the layer's
-        overrides applied, so the marker is looked up for those queries. The
-        chart is only loaded and its queries only built for a dataset that has
-        a predicate. A chart without a usable saved query context fetches no
-        rows, so it has no result to mark.
+        overrides applied, so both are looked up for those queries. The marker
+        is the same under any row filter, so the keys are what tells apart
+        results computed under different ones. They come from the collector
+        the source chart's own key uses, for each query that has the marker.
+        The chart is only loaded and its queries only built for a dataset that
+        has a predicate. A chart without a usable saved query context fetches
+        no rows, so it has no result to mark.
         """
         if not source.fetch_values_predicate:
-            return None
+            return None, []
         if not (chart := ChartDAO.find_by_id(layer["value"])):
-            return None
+            return None, []
         try:
             if not (query_context := chart.get_query_context()):
-                return None
+                return None, []
             _apply_annotation_overrides(query_context, layer, host_query)
-            predicate_keys = [
-                source.get_fetch_values_predicate_cache_key(query_object.to_dict())
-                for query_object in query_context.queries
+            queries = [query_object.to_dict() for query_object in query_context.queries]
+            marked = [
+                query
+                for query in queries
+                if source.get_fetch_values_predicate_cache_key(query)
             ]
         except SupersetException:
             # The layer's fetch builds the same queries. Key with the marked
-            # results, apart from rows computed from the stored text.
-            return FETCH_VALUES_PREDICATE_QUERY_TIME_CACHE_KEY
-        return next(filter(None, predicate_keys), None)
+            # results, apart from rows computed from the stored text, under
+            # the row filters of the predicate as stored.
+            marked = [{"apply_fetch_values_predicate": True}]
+        if not marked:
+            return None, []
+        rls: set[str] = set()
+        for query in marked:
+            # pylint: disable-next=protected-access
+            rls.update(source._get_query_rls_cache_keys(query))
+        return FETCH_VALUES_PREDICATE_QUERY_TIME_CACHE_KEY, sorted(rls)
 
     @staticmethod
     def _annotation_source_datasource(layer_value: Any) -> Datasource | None:

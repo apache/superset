@@ -937,6 +937,16 @@ BASE_ANNOTATION_CONTEXT: dict[str, Any] = {
     "semantic_filter_protocol": "semantic-null-filters-v2",
     "source_versions": {},
 }
+PREDICATE_RULES_COMPONENT = "source_fetch_values_predicate_rls"
+# what a host hashes for a source whose queries embed the rewritten predicate
+MARKED_SOURCE: dict[str, Any] = {
+    "source_fetch_values_predicate": {str(SOURCE_CHART_ID): MARKER},
+    PREDICATE_RULES_COMPONENT: {str(SOURCE_CHART_ID): [RULE_KEY]},
+}
+
+
+def _rule_key(clause: str) -> str:
+    return f'["rls", null, "main", "ruled_sales", "({clause})"]'
 
 
 def _layer(value: int = SOURCE_CHART_ID, **kwargs: Any) -> dict[str, Any]:
@@ -1006,9 +1016,9 @@ def test_host_cache_key_changes_when_only_the_annotation_source_applies_the_pred
     layer = _layer(sourceType=source_type)
 
     marked = _chart_cache_key(orders, annotation_layers=[layer])
-    assert _annotation_material(orders, layer) == BASE_ANNOTATION_CONTEXT | {
-        "source_fetch_values_predicate": {str(SOURCE_CHART_ID): MARKER}
-    }
+    assert _annotation_material(orders, layer) == (
+        BASE_ANNOTATION_CONTEXT | MARKED_SOURCE
+    )
 
     mocker.patch.object(
         SqlaTable, "get_fetch_values_predicate_cache_key", return_value=None
@@ -1094,6 +1104,7 @@ def test_host_cache_key_marks_each_annotation_source_on_its_own(
     assert material == BASE_ANNOTATION_CONTEXT | {
         "source_rls": {"8": [], "7": [], "9": None},
         "source_fetch_values_predicate": {"7": MARKER},
+        PREDICATE_RULES_COMPONENT: {"7": [RULE_KEY]},
     }
 
 
@@ -1140,11 +1151,10 @@ def test_annotation_source_marker_reads_the_query_the_layer_runs(
     _use_charts(mocker, _source_chart(orders, {"apply_fetch_values_predicate": True}))
 
     assert _annotation_material(orders, _layer()) == BASE_ANNOTATION_CONTEXT
-    assert _annotation_material(
-        orders, _layer(overrides={"time_grain_sqla": "P1D"})
-    ) == BASE_ANNOTATION_CONTEXT | {
-        "source_fetch_values_predicate": {str(SOURCE_CHART_ID): MARKER}
-    }
+    assert (
+        _annotation_material(orders, _layer(overrides={"time_grain_sqla": "P1D"}))
+        == BASE_ANNOTATION_CONTEXT | MARKED_SOURCE
+    )
 
 
 @with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
@@ -1152,7 +1162,8 @@ def test_annotation_source_is_marked_when_its_queries_cannot_be_built(
     orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
 ) -> None:
     """A source that applies the predicate and whose queries cannot be read
-    is keyed with the marked results."""
+    is keyed with the marked results, under the rules of the stored predicate
+    when it reads a ruled table."""
     orders, _ = orders_dataset
     orders.fetch_values_predicate = PREDICATE
     chart = _source_chart(orders, {"apply_fetch_values_predicate": True})
@@ -1163,6 +1174,11 @@ def test_annotation_source_is_marked_when_its_queries_cannot_be_built(
         side_effect=QueryObjectValidationError("unreadable"),
     )
 
+    assert _annotation_material(orders, _layer()) == (
+        BASE_ANNOTATION_CONTEXT | MARKED_SOURCE
+    )
+
+    _use_rule(mocker, None)
     assert _annotation_material(orders, _layer()) == BASE_ANNOTATION_CONTEXT | {
         "source_fetch_values_predicate": {str(SOURCE_CHART_ID): MARKER}
     }
@@ -1205,4 +1221,142 @@ def test_annotation_source_of_another_datasource_type_is_not_looked_up(
     material = _annotation_material(orders, _layer())
 
     assert "source_fetch_values_predicate" not in material
+    assert PREDICATE_RULES_COMPONENT not in material
     find.assert_not_called()
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_host_cache_key_follows_the_rules_of_the_annotation_source_predicate(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """Annotation rows are stored on the host chart's entry, and the marker is
+    the same under any rule, so the host key also holds the row filters of the
+    tables the source predicate reads, as the source chart's own key does."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+    _use_charts(mocker, _source_chart(orders, {"apply_fetch_values_predicate": True}))
+    layer = _layer()
+
+    def keys(clause: str | None) -> tuple[str | None, str | None]:
+        _use_rule(mocker, clause)
+        return (
+            _chart_cache_key(orders, annotation_layers=[layer]),
+            _chart_cache_key(orders, apply_fetch_values_predicate=True),
+        )
+
+    by_rule = [keys("warehouse_id = 23"), keys("warehouse_id = 40"), keys(None)]
+    hosts = [host for host, _ in by_rule]
+    sources = [source for _, source in by_rule]
+
+    assert all(hosts)
+    assert len(set(sources)) == 3
+    assert len(set(hosts)) == 3
+    assert keys("warehouse_id = 23") == by_rule[0]
+
+    _use_rule(mocker, "warehouse_id = 40")
+    assert _annotation_material(orders, layer) == BASE_ANNOTATION_CONTEXT | {
+        "source_fetch_values_predicate": {str(SOURCE_CHART_ID): MARKER},
+        PREDICATE_RULES_COMPONENT: {
+            str(SOURCE_CHART_ID): [_rule_key("warehouse_id = 40")]
+        },
+    }
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+def test_host_cache_key_holds_the_rules_of_each_query_that_applies_the_predicate(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """The rules are collected per query the layer runs, with that query's
+    other expressions, as the source chart's own key collects them. A query
+    that does not apply the predicate adds nothing."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = (
+        "amount = (SELECT MAX(amount) FROM "
+        "{{ 'ruled_sales' if row_limit == 5 else 'orders' }})"
+    )
+    _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
+    collected = mocker.spy(SqlaTable, "_get_query_rls_cache_keys")
+    applied = {"apply_fetch_values_predicate": True}
+    _use_charts(
+        mocker,
+        _source_chart(
+            orders,
+            applied | {"row_limit": 5},
+            applied | {"row_limit": 6},
+            {"row_limit": 7, "extras": {"where": PREDICATE}},
+        ),
+    )
+
+    material = _annotation_material(orders, _layer())
+
+    assert material == BASE_ANNOTATION_CONTEXT | MARKED_SOURCE
+    whole_queries = [
+        call.args[1]["row_limit"]
+        for call in collected.call_args_list
+        if call.args[1].get("row_limit") in (5, 6, 7)
+        and call.kwargs.get("template_processor") is None
+    ]
+    assert whole_queries == [5]
+
+
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True, EMBEDDED_SUPERSET=True)
+def test_host_cache_key_differs_for_embedded_guests_under_different_rules(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """Every embedded guest has the same user id, so the rules their tokens
+    put on the table the source predicate reads are what keys them apart."""
+    orders, _ = orders_dataset
+    orders.fetch_values_predicate = PREDICATE
+    _use_rule(mocker, None)
+    _use_charts(mocker, _source_chart(orders, {"apply_fetch_values_predicate": True}))
+    layer = _layer()
+    guest: dict[str, list[dict[str, Any]]] = {"rules": []}
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_guest_rls_filters",
+        side_effect=lambda dataset: [
+            rule for rule in guest["rules"] if rule["dataset"] == dataset.id
+        ],
+    )
+    mocker.patch(
+        "superset.utils.rls.security_manager.get_current_guest_user_if_guest",
+        side_effect=lambda: MagicMock(guest_token={"rls_rules": guest["rules"]}),
+    )
+
+    def as_guest(clause: str) -> tuple[str | None, dict[str, Any]]:
+        # scoped to ``ruled_sales``, which neither chart is built on
+        guest["rules"] = [{"dataset": 1, "clause": clause}]
+        return (
+            _chart_cache_key(orders, annotation_layers=[layer]),
+            _annotation_material(orders, layer),
+        )
+
+    first_key, first = as_guest("warehouse_id = 23")
+    second_key, second = as_guest("warehouse_id = 40")
+
+    assert first["user_id"] == second["user_id"]
+    assert first_key
+    assert second_key
+    assert first_key != second_key
+    assert first[PREDICATE_RULES_COMPONENT] == {
+        str(SOURCE_CHART_ID): [_rule_key("warehouse_id = 23")]
+    }
+    assert second[PREDICATE_RULES_COMPONENT] == {
+        str(SOURCE_CHART_ID): [_rule_key("warehouse_id = 40")]
+    }
+    assert as_guest("warehouse_id = 23") == (first_key, first)
+
+
+def test_host_cache_key_holds_the_rendered_row_filters_of_an_annotation_source(
+    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+) -> None:
+    """A source whose own row filters are templated adds their rendered form
+    under its own entry, next to the entries for its predicate."""
+    orders, _ = orders_dataset
+    _use_charts(mocker, _source_chart(orders, {}))
+    mocker.patch.object(
+        SqlaTable, "get_rendered_rls_cache_key", return_value=["(tenant = 1)"]
+    )
+
+    assert _annotation_material(orders, _layer()) == BASE_ANNOTATION_CONTEXT | {
+        "source_rendered_rls": {str(SOURCE_CHART_ID): ["(tenant = 1)"]}
+    }
