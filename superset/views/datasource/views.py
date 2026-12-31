@@ -115,9 +115,13 @@ class Datasource(BaseSupersetView):
                 ),
                 status=409,
             )
-        orm_datasource.update_from_object(datasource_dict)
-        data = orm_datasource.data
-        db.session.commit()  # pylint: disable=consider-using-transaction
+        try:
+            orm_datasource.update_from_object(datasource_dict)
+            data = orm_datasource.data
+            db.session.commit()  # pylint: disable=consider-using-transaction
+        except Exception:
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            raise
 
         return self.json_response(sanitize_datasource_data(data))
 

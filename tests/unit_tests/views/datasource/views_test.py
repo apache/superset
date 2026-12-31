@@ -312,3 +312,46 @@ def test_save_non_owner_with_owners_field_is_rejected(
             raw_save(_view_self())
 
     mock_security_manager.raise_for_ownership.assert_called_once_with(mock_orm)
+
+
+# ---------------------------------------------------------------------------
+# Datasource.save — a refused or failed save leaves the dataset unchanged
+# ---------------------------------------------------------------------------
+
+
+def _run_save(**payload: object) -> object:
+    """Call the unwrapped ``save`` view with ``payload`` as the request body."""
+    from flask import Flask
+
+    app = Flask(__name__)
+    with app.test_request_context(
+        "/datasource/save/",
+        method="POST",
+        data={
+            "data": superset_json.dumps(
+                {"id": 1, "type": "table", "columns": [], "owners": [], **payload}
+            )
+        },
+    ):
+        return _get_view_func("save")(_view_self())
+
+
+@patch("superset.views.datasource.views.populate_owner_list", return_value=[])
+@patch("superset.views.datasource.views.db")
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_rolls_back_when_the_update_fails(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_populate_owner_list: MagicMock,
+) -> None:
+    mock_orm = MagicMock(database_id=1)
+    mock_orm.update_from_object.side_effect = AttributeError("boom")
+    mock_get_datasource.return_value = mock_orm
+
+    with pytest.raises(AttributeError):
+        _run_save(database={"id": 1}, description="changed")
+
+    mock_db.session.rollback.assert_called_once()
+    mock_db.session.commit.assert_not_called()
