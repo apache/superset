@@ -23,6 +23,7 @@ from typing import Any, cast, Optional
 from uuid import UUID
 
 from flask_appbuilder.models.sqla import Model
+from jinja2.exceptions import TemplateError
 from marshmallow import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -44,6 +45,7 @@ from superset.commands.dataset.exceptions import (
     DatasetUpdateFailedError,
     MultiCatalogDisabledValidationError,
 )
+from superset.commands.dataset.utils import raise_for_dataset_target_access
 from superset.connectors.sqla.models import SqlaTable, validate_stored_expression
 from superset.daos.dataset import DatasetDAO
 from superset.datasets.schemas import FolderSchema
@@ -51,6 +53,7 @@ from superset.exceptions import (
     QueryClauseValidationException,
     SupersetParseError,
     SupersetSecurityException,
+    SupersetTemplateException,
 )
 from superset.models.core import Database
 from superset.sql.parse import Table
@@ -179,37 +182,47 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
         ):
             exceptions.append(DatasetExistsValidationError(table))
 
-        self._validate_sql_access(db, catalog, schema, exceptions)
+        self._validate_target_access(
+            db, new_db_connection is not None, table, exceptions
+        )
 
-    def _validate_sql_access(
+    def _validate_target_access(
         self,
         db: Database,
-        catalog: str | None,
-        schema: str | None,
+        database_changed: bool,
+        table: Table,
         exceptions: list[ValidationError],
     ) -> None:
-        """Validate SQL query access if SQL is being updated."""
+        """Validate access to the database, table or SQL the update points at."""
         # we know we have a valid model
         self._model = cast(SqlaTable, self._model)
 
-        sql = self._properties.get("sql")
-        if sql and sql != self._model.sql:
-            try:
-                security_manager.raise_for_access(
-                    database=db,
-                    sql=sql,
-                    catalog=catalog,
-                    schema=schema,
+        try:
+            raise_for_dataset_target_access(
+                self._model,
+                db,
+                database_changed,
+                # a property that is left out keeps its stored value
+                self._properties.get("sql", self._model.sql),
+                table,
+                self._properties.get("template_params", self._model.template_params),
+            )
+        except SupersetSecurityException as ex:
+            exceptions.append(DatasetDataAccessIsNotAllowed(ex.error.message))
+        except SupersetParseError as ex:
+            exceptions.append(
+                ValidationError(
+                    f"Invalid SQL: {ex.error.message}",
+                    field_name="sql",
                 )
-            except SupersetSecurityException as ex:
-                exceptions.append(DatasetDataAccessIsNotAllowed(ex.error.message))
-            except SupersetParseError as ex:
-                exceptions.append(
-                    ValidationError(
-                        f"Invalid SQL: {ex.error.message}",
-                        field_name="sql",
-                    )
+            )
+        except (SupersetTemplateException, TemplateError) as ex:
+            exceptions.append(
+                ValidationError(
+                    f"Invalid SQL template: {ex}",
+                    field_name="sql",
                 )
+            )
 
     def _validate_semantics(self, exceptions: list[ValidationError]) -> None:
         # we know we have a valid model

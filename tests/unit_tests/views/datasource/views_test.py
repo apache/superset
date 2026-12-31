@@ -426,3 +426,152 @@ def test_save_accepted_sets_database(
     assert mock_orm.database_id == 999
     mock_orm.update_from_object.assert_called_once()
     mock_db.session.commit.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Datasource.save — access to the database, table or SQL the save points at
+# ---------------------------------------------------------------------------
+
+
+def _dataset_mock(**attributes: object) -> MagicMock:
+    from superset.connectors.sqla.models import SqlaTable
+
+    mock_orm = MagicMock(spec=SqlaTable)
+    for name, value in {
+        "database_id": 1,
+        "table_name": "orders",
+        "schema": "public",
+        "catalog": None,
+        "sql": None,
+        "template_params": None,
+        **attributes,
+    }.items():
+        setattr(mock_orm, name, value)
+    mock_orm.database.get_default_catalog.return_value = None
+    return mock_orm
+
+
+@patch("superset.views.datasource.views.DatasetDAO.get_database_by_id")
+@patch("superset.views.datasource.views.populate_owner_list", return_value=[])
+@patch("superset.views.datasource.views.db")
+@patch("superset.commands.dataset.utils.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_to_another_database_needs_access_to_it(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_utils_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_populate_owner_list: MagicMock,
+    mock_get_database_by_id: MagicMock,
+) -> None:
+    from superset.commands.dataset.exceptions import DatasetForbiddenError
+
+    mock_orm = _dataset_mock()
+    mock_get_datasource.return_value = mock_orm
+    new_database = mock_get_database_by_id.return_value
+    new_database.get_default_catalog.return_value = None
+    mock_utils_security_manager.raise_for_access.side_effect = _security_exception()
+
+    with pytest.raises(DatasetForbiddenError):
+        _run_save(database={"id": 999}, table_name="orders", schema="public")
+
+    kwargs = mock_utils_security_manager.raise_for_access.call_args.kwargs
+    assert kwargs["database"] is new_database
+    assert kwargs["table"].table == "orders"
+    assert mock_orm.database_id == 1
+    mock_orm.update_from_object.assert_not_called()
+    mock_db.session.commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "payload, checked",
+    [
+        ({"table_name": "payments", "schema": "public"}, "table"),
+        ({"table_name": "orders", "schema": "finance"}, "table"),
+        ({"table_name": "orders", "schema": "public", "sql": "SELECT 1"}, "sql"),
+    ],
+)
+@patch("superset.views.datasource.views.populate_owner_list", return_value=[])
+@patch("superset.views.datasource.views.db")
+@patch("superset.commands.dataset.utils.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_to_another_table_or_sql_needs_access_to_it(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_utils_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_populate_owner_list: MagicMock,
+    payload: dict[str, str],
+    checked: str,
+) -> None:
+    from superset.commands.dataset.exceptions import DatasetForbiddenError
+
+    mock_orm = _dataset_mock()
+    mock_get_datasource.return_value = mock_orm
+    mock_utils_security_manager.raise_for_access.side_effect = _security_exception()
+
+    with pytest.raises(DatasetForbiddenError):
+        _run_save(database={"id": 1}, **payload)
+
+    kwargs = mock_utils_security_manager.raise_for_access.call_args.kwargs
+    assert kwargs["database"] is mock_orm.database
+    assert checked in kwargs
+    mock_orm.update_from_object.assert_not_called()
+    mock_db.session.commit.assert_not_called()
+
+
+@patch("superset.views.datasource.views.sanitize_datasource_data")
+@patch("superset.views.datasource.views.populate_owner_list", return_value=[])
+@patch("superset.views.datasource.views.db")
+@patch("superset.commands.dataset.utils.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_with_unchanged_target_runs_no_target_check(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_utils_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_populate_owner_list: MagicMock,
+    mock_sanitize: MagicMock,
+) -> None:
+    mock_orm = _dataset_mock()
+    mock_get_datasource.return_value = mock_orm
+
+    _run_save(
+        database={"id": 1},
+        table_name="orders",
+        schema="public",
+        description="changed",
+    )
+
+    mock_utils_security_manager.raise_for_access.assert_not_called()
+    mock_orm.update_from_object.assert_called_once()
+    mock_db.session.commit.assert_called_once()
+
+
+@patch("superset.views.datasource.views._", lambda message, **kwargs: message)
+@patch("superset.views.datasource.views.json_error_response")
+@patch("superset.views.datasource.views.populate_owner_list", return_value=[])
+@patch("superset.views.datasource.views.db")
+@patch("superset.commands.dataset.utils.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.security_manager", new_callable=MagicMock)
+@patch("superset.views.datasource.views.DatasourceDAO.get_datasource")
+def test_save_with_non_string_target_field_is_refused(
+    mock_get_datasource: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_utils_security_manager: MagicMock,
+    mock_db: MagicMock,
+    mock_populate_owner_list: MagicMock,
+    mock_json_error_response: MagicMock,
+) -> None:
+    mock_orm = _dataset_mock()
+    mock_get_datasource.return_value = mock_orm
+
+    _run_save(database={"id": 1}, table_name="orders", sql=["SELECT 1"])
+
+    assert mock_json_error_response.call_args.kwargs["status"] == 422
+    mock_utils_security_manager.raise_for_access.assert_not_called()
+    mock_orm.update_from_object.assert_not_called()
+    mock_db.session.commit.assert_not_called()

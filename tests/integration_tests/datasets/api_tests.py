@@ -1852,6 +1852,55 @@ class TestDatasetApi(SupersetTestCase):
 
         self.items_to_delete = [dataset]
 
+    def test_update_dataset_change_db_connection_needs_access(self):
+        """
+        Dataset API: Test that an owner without access to another DB
+        connection cannot move the dataset to it.
+        """
+        gamma = self.get_user("gamma")
+        gamma_role = security_manager.find_role("Gamma")
+        can_write = security_manager.find_permission_view_menu("can_write", "Dataset")
+        had_can_write = can_write in gamma_role.permissions
+        if not had_can_write:
+            security_manager.add_permission_role(gamma_role, can_write)
+
+        new_db_connection = self.insert_database("new_db_connection")
+        dataset = self.insert_dataset(
+            table_name="test_dataset_needs_access",
+            owners=[gamma.id],
+            database=get_example_database(),
+            fetch_metadata=False,
+        )
+        database_id = dataset.database_id
+        self.items_to_delete = [dataset, new_db_connection]
+        # the owner can read the dataset, and nothing else on either connection
+        dataset_access = security_manager.add_permission_view_menu(
+            "datasource_access", dataset.perm
+        )
+        security_manager.add_permission_role(gamma_role, dataset_access)
+
+        try:
+            self.login(GAMMA_USERNAME)
+            uri = f"api/v1/dataset/{dataset.id}"
+            rv = self.client.put(uri, json={"database_id": new_db_connection.id})
+            assert rv.status_code == 422
+
+            rv = self.client.put(uri, json={"table_name": "ab_user"})
+            assert rv.status_code == 422
+
+            rv = self.client.put(uri, json={"description": "changed"})
+            assert rv.status_code == 200
+
+            db.session.expire_all()
+            model = db.session.query(SqlaTable).get(dataset.id)
+            assert model.database_id == database_id
+            assert model.table_name == "test_dataset_needs_access"
+            assert model.description == "changed"
+        finally:
+            security_manager.del_permission_role(gamma_role, dataset_access)
+            if not had_can_write:
+                security_manager.del_permission_role(gamma_role, can_write)
+
     def test_update_dataset_change_catalog(self):
         """
         Dataset API: Test changing the catalog associated with the dataset.

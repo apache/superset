@@ -478,6 +478,47 @@ class TestDatasource(SupersetTestCase):
             assert resp.status_code == 409
             assert tbl.database_id == database_id
 
+    def test_save_to_another_database_needs_access(self):
+        self.login(ADMIN_USERNAME)
+        new_db_id = self.create_fake_db().id
+        self.addCleanup(self.delete_fake_db)
+        gamma = self.get_user("gamma")
+        gamma_role = sm.find_role("Gamma")
+        can_save = sm.find_permission_view_menu("can_save", "Datasource")
+        had_can_save = can_save in gamma_role.permissions
+        if not had_can_save:
+            sm.add_permission_role(gamma_role, can_save)
+
+        try:
+            with create_and_cleanup_table() as tbl:
+                tbl.owners = [gamma]
+                db.session.commit()
+                database_id = tbl.database_id
+                datasource = self.get_json_resp(f"/datasource/get/table/{tbl.id}/")
+                datasource["owners"] = [gamma.id]
+                self.logout()
+                self.login(GAMMA_USERNAME)
+
+                # the owner can still save the dataset where it is
+                datasource["description"] = "changed"
+                resp = self.client.post(
+                    "/datasource/save/", data={"data": json.dumps(datasource)}
+                )
+                assert resp.status_code == 200
+
+                datasource["database"]["id"] = new_db_id
+                resp = self.client.post(
+                    "/datasource/save/", data={"data": json.dumps(datasource)}
+                )
+                db.session.expire_all()
+
+                assert resp.status_code == 403
+                assert tbl.database_id == database_id
+                assert tbl.description == "changed"
+        finally:
+            if not had_can_save:
+                sm.del_permission_role(gamma_role, can_save)
+
     def test_get_datasource(self):
         admin_user = self.get_user("admin")
         self.login(admin_user.username)

@@ -15,13 +15,14 @@
 # specific language governing permissions and limitations
 # under the License.
 from collections import Counter
-from typing import Any
+from typing import Any, cast
 
 from flask import redirect, request
 from flask_appbuilder import expose, permission_name
 from flask_appbuilder.api import rison
 from flask_appbuilder.security.decorators import has_access, has_access_api
 from flask_babel import _
+from jinja2.exceptions import TemplateError
 from marshmallow import ValidationError
 from sqlalchemy.exc import NoResultFound, NoSuchTableError
 
@@ -30,13 +31,19 @@ from superset.commands.dataset.exceptions import (
     DatasetForbiddenError,
     DatasetNotFoundError,
 )
+from superset.commands.dataset.utils import raise_for_dataset_target_access
 from superset.commands.utils import populate_owner_list
 from superset.connectors.sqla.models import SqlaTable
 from superset.connectors.sqla.utils import get_physical_table_metadata
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.dataset import DatasetDAO
 from superset.daos.datasource import DatasourceDAO
-from superset.exceptions import SupersetException, SupersetSecurityException
+from superset.exceptions import (
+    SupersetException,
+    SupersetParseError,
+    SupersetSecurityException,
+    SupersetTemplateException,
+)
 from superset.models.core import Database
 from superset.sql.parse import Table
 from superset.superset_typing import FlaskResponse
@@ -58,6 +65,65 @@ from superset.views.datasource.schemas import (
 from superset.views.datasource.utils import get_samples
 from superset.views.error_handling import handle_api_exception
 from superset.views.utils import sanitize_datasource_data
+
+
+def _check_target_access(
+    dataset: SqlaTable,
+    datasource_dict: dict[str, Any],
+    database_id: int | None,
+    database_changed: bool,
+) -> FlaskResponse | None:
+    """
+    Check access to the database, table or SQL a save points the dataset at.
+
+    ``update_from_object`` writes a key that is left out as ``None``, so the
+    request body alone says what the dataset will read after the save.
+
+    :returns: An error response when the target is not valid, ``None`` once
+        access is confirmed or the save leaves the target as it is
+    :raises DatasetForbiddenError: If the user cannot access the target
+    """
+    values: dict[str, str | None] = {}
+    for field in ("sql", "table_name", "schema", "catalog", "template_params"):
+        value = datasource_dict.get(field)
+        if value is not None and not isinstance(value, str):
+            return json_error_response(
+                _("The `%(field)s` field must be a string.", field=field),
+                status=422,
+            )
+        values[field] = value
+
+    database = dataset.database
+    if database_changed:
+        new_database = (
+            DatasetDAO.get_database_by_id(database_id)
+            if database_id is not None
+            else None
+        )
+        if new_database is None:
+            return json_error_response(_("Database not found."), status=422)
+        database = new_database
+
+    try:
+        raise_for_dataset_target_access(
+            dataset,
+            database,
+            database_changed,
+            values["sql"],
+            Table(
+                cast(str, values["table_name"]),
+                values["schema"] or None,
+                values["catalog"] or None,
+            ),
+            values["template_params"],
+        )
+    except SupersetSecurityException as ex:
+        raise DatasetForbiddenError() from ex
+    except (SupersetParseError, SupersetTemplateException, TemplateError) as ex:
+        return json_error_response(
+            _("Invalid SQL: %(error)s", error=str(ex)), status=422
+        )
+    return None
 
 
 class Datasource(BaseSupersetView):
@@ -99,6 +165,13 @@ class Datasource(BaseSupersetView):
             datasource_dict["owners"], default_to_user=False
         )
 
+        database_changed = database_id != orm_datasource.database_id
+        if isinstance(orm_datasource, SqlaTable):
+            if error := _check_target_access(
+                orm_datasource, datasource_dict, database_id, database_changed
+            ):
+                return error
+
         duplicates = [
             name
             for name, count in Counter(
@@ -115,7 +188,8 @@ class Datasource(BaseSupersetView):
                 status=409,
             )
         try:
-            orm_datasource.database_id = database_id
+            if database_changed:
+                orm_datasource.database_id = database_id
             orm_datasource.update_from_object(datasource_dict)
             data = orm_datasource.data
             db.session.commit()  # pylint: disable=consider-using-transaction

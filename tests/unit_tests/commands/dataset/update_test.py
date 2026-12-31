@@ -216,6 +216,7 @@ def test_update_dataset_validation_errors(
     mocker.patch(
         "superset.commands.utils.security_manager.get_user_by_id", return_value=None
     )
+    mocker.patch("superset.commands.dataset.utils.security_manager.raise_for_access")
     mock_database = mocker.MagicMock()
     mock_database.id = 1
     mock_database.get_default_catalog.return_value = "catalog"
@@ -1114,3 +1115,104 @@ def test_validate_folders_metrics_vs_columns_behavior(mocker: MockerFixture) -> 
         command2._validate_semantics([])
     except Exception as e:
         pytest.fail(f"Should work with new metric UUIDs when new metrics provided: {e}")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"database_id": 2},
+        {"table_name": "other_table"},
+        {"schema": "other_schema"},
+    ],
+)
+def test_update_dataset_new_target_needs_access(
+    payload: dict[str, Any], mocker: MockerFixture
+) -> None:
+    """
+    Pointing a physical dataset at another database, table or schema needs
+    access to the new target.
+    """
+    mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_ownership",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.utils.security_manager.raise_for_access",
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.TABLE_SECURITY_ACCESS_ERROR,
+                message="You need access to the following tables: other",
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+
+    def database(database_id: int) -> Any:
+        mock_database = mocker.MagicMock()
+        mock_database.id = database_id
+        mock_database.get_default_catalog.return_value = "catalog"
+        mock_database.allow_multi_catalog = False
+        return mock_database
+
+    mock_dataset = mocker.MagicMock()
+    mock_dataset.database = database(1)
+    mock_dataset.owners = []
+    mock_dataset.table_name = "table"
+    mock_dataset.schema = "schema"
+    mock_dataset.catalog = "catalog"
+    mock_dataset.sql = None
+    mock_dataset.template_params = None
+    mock_dataset_dao.find_by_id.return_value = mock_dataset
+    new_database = database(2)
+    mock_dataset_dao.get_database_by_id.return_value = new_database
+    mock_dataset_dao.validate_update_uniqueness.return_value = True
+
+    with pytest.raises(DatasetInvalidError) as excinfo:
+        UpdateDatasetCommand(1, payload).run()
+
+    assert any(
+        "You need access to the following tables" in str(exc)
+        for exc in excinfo.value._exceptions
+    )
+    kwargs = raise_for_access.call_args.kwargs
+    assert kwargs["database"] is (
+        new_database if "database_id" in payload else mock_dataset.database
+    )
+    assert kwargs["table"].table == payload.get("table_name", "table")
+    assert kwargs["table"].schema == payload.get("schema", "schema")
+    mock_dataset_dao.update.assert_not_called()
+
+
+def test_update_dataset_unchanged_target_is_not_checked(mocker: MockerFixture) -> None:
+    """
+    An update that leaves the database, table and SQL as they are runs no
+    access check on them.
+    """
+    mock_dataset_dao = mocker.patch("superset.commands.dataset.update.DatasetDAO")
+    mocker.patch(
+        "superset.commands.dataset.update.security_manager.raise_for_ownership",
+    )
+    mocker.patch("superset.commands.utils.security_manager.is_admin", return_value=True)
+    raise_for_access = mocker.patch(
+        "superset.commands.dataset.utils.security_manager.raise_for_access"
+    )
+    mock_database = mocker.MagicMock()
+    mock_database.id = 1
+    mock_database.get_default_catalog.return_value = "catalog"
+    mock_database.allow_multi_catalog = False
+    mock_dataset = mocker.MagicMock()
+    mock_dataset.database = mock_database
+    mock_dataset.owners = []
+    mock_dataset.table_name = "table"
+    mock_dataset.schema = "schema"
+    mock_dataset.catalog = None
+    mock_dataset.sql = None
+    mock_dataset.template_params = None
+    mock_dataset_dao.find_by_id.return_value = mock_dataset
+    mock_dataset_dao.validate_update_uniqueness.return_value = True
+
+    UpdateDatasetCommand(1, {"description": "changed", "database_id": 1}).run()
+
+    raise_for_access.assert_not_called()
+    mock_dataset_dao.update.assert_called_once()
