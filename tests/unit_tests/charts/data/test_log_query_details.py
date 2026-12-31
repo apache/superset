@@ -351,7 +351,9 @@ def test_cached_pages_survive_float_drift_in_the_totals(
     ):
         assert load(0) == [None, True]
         assert load(1) == [None, True]
+        assert totals_runs == 2
         assert load(0) == [True, True]
+        assert totals_runs == 2
 
 
 def test_null_contribution_totals_use_the_frame_sums(
