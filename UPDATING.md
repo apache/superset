@@ -31,9 +31,6 @@ assists people when migrating to a new version.
   numbers, which clients using `JSON.parse` rounded and which SQL Lab failed to
   display. API clients that read these nested values as numbers should accept
   strings for out-of-range integers.
-
-  - [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
-
 - `INTERVAL` columns on engines that rely on the default column type mappings
   (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
   columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not

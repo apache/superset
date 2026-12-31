@@ -920,3 +920,14 @@ def test_df_to_records_converts_typed_columns() -> None:
 def test_df_to_records_rows_without_columns() -> None:
     """Each row becomes an empty record when the DataFrame has no columns."""
     assert df_to_records(pd.DataFrame(index=range(3))) == [{}, {}, {}]
+
+
+def test_structured_ndarray_cell_records() -> None:
+    """Structured ndarray cells become lists of tuples with converted fields."""
+    big = 2**53 + 1
+    records = np.array([(big, "a"), (7, "b")], dtype=[("id", "i8"), ("name", "U1")])
+    frame = pd.DataFrame({"items": pd.Series([records], dtype=object)})
+
+    assert superset_json.loads(superset_json.dumps(df_to_records(frame))) == [
+        {"items": [[str(big), "a"], [7, "b"]]}
+    ]

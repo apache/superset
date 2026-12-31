@@ -99,6 +99,9 @@ def _convert_container(
             _convert_value(item, convert_big_integers, convert_decimals)
             for item in value
         )
+    if type(value) is np.ndarray and value.dtype.names is not None:
+        # Structured records become tuples of their fields, as in ``tolist()``.
+        return _convert_value(value.tolist(), convert_big_integers, convert_decimals)
     if type(value) is np.ndarray and value.ndim == 0:
         return _convert_value(value[()], convert_big_integers, convert_decimals)
     # Lists and ndarrays both become lists of converted items; iterating an
