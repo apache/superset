@@ -406,6 +406,11 @@ def test_image_tag_compose_changes_trigger_python_tests() -> None:
     [
         "superset-frontend/src/features/canvas/gridCases.json",
         "superset-frontend/src/dashboard/util/tabUrlNamesCases.json",
+        "superset-frontend/packages/superset-ui-core/src/chart/types/VizType.ts",
+        "superset-frontend/plugins/preset-chart-deckgl/src/preset.ts",
+        "superset-frontend/src/visualizations/presets/MainPreset.ts",
+        "superset-frontend/src/setup/setupPlugins.ts",
+        "superset-frontend/src/setup/setupPluginsExtra.ts",
     ],
 )
 def test_shared_test_fixtures_trigger_python_tests(path: str) -> None:

@@ -44,6 +44,7 @@ from superset.db_engine_specs.base import (
     BasicParametersType,
     BasicPropertiesType,
     DatabaseCategory,
+    TIME_LIMIT_EXCEPTIONS,
 )
 from superset.db_engine_specs.exceptions import SupersetDBAPIDatabaseError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -934,6 +935,16 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
         return str(uuid.uuid4())
 
     @classmethod
+    def execute_sync_with_cursor(
+        cls,
+        cursor: Any,
+        sql: str,
+        query: Query,
+    ) -> None:
+        """Forward the published cancellation ID for synchronous execution."""
+        cls.execute_with_cursor(cursor, sql, query)
+
+    @classmethod
     def execute_with_cursor(
         cls,
         cursor: Any,
@@ -969,9 +980,11 @@ class ClickHouseConnectEngineSpec(BasicParametersMixin, ClickHouseEngineSpec):
             db.session.flush()
             db.session.refresh(query)
             already_stopped = query.status == QueryStatus.STOPPED
+        except TIME_LIMIT_EXCEPTIONS:
+            raise
         except Exception:  # pylint: disable=broad-except
             # Best-effort, same as cancel_query()'s own refresh below: if
-            # this fails for any reason, fall back to dispatching the
+            # this fails without interrupting execution, fall back to dispatching the
             # statement rather than letting a diagnostic check become a
             # new failure mode of query execution itself.
             already_stopped = False
