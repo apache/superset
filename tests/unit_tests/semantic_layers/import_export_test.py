@@ -642,8 +642,11 @@ def test_import_transaction_rolls_back_late_failure(
 
     module: ModuleType = importlib.import_module(module_name)
     command: Any = getattr(module, command_name)({})
-    command._configs = {"charts/chart.yaml": chart_config()}
-    monkeypatch.setattr(command, "validate", lambda: None)
+    monkeypatch.setattr(
+        command,
+        "_validated_configs",
+        lambda: ({"charts/chart.yaml": chart_config()}, []),
+    )
     monkeypatch.setattr(module, "get_default_viewers_for_current_user", lambda: [])
 
     def write_then_fail(config: dict[str, Any], **kwargs: Any) -> Slice:
@@ -682,8 +685,11 @@ def test_public_command_preserves_clear_dependency_error(
     """Dependency failures must not turn into a generic unknown-error HTTP 500."""
     module: ModuleType = importlib.import_module(module_name)
     command: Any = getattr(module, command_name)({})
-    command._configs = {"charts/chart.yaml": chart_config()}
-    monkeypatch.setattr(command, "validate", lambda: None)
+    monkeypatch.setattr(
+        command,
+        "_validated_configs",
+        lambda: ({"charts/chart.yaml": chart_config()}, []),
+    )
     monkeypatch.setattr(security_manager, "can_access", lambda *args: False)
     error: pytest.ExceptionInfo[CommandInvalidError]
     with pytest.raises(

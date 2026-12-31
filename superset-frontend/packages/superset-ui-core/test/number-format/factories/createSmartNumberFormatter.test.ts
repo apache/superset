@@ -54,6 +54,12 @@ test('createSmartNumberFormatter(options) using default options for positive num
   expect(formatter(274.2856)).toBe('274.29');
   expect(formatter(999)).toBe('999');
 });
+
+test('createSmartNumberFormatter(options) uses SI format when positive rounding reaches 1,000', () => {
+  expect(formatter(999.994)).toBe('999.99');
+  expect(formatter(999.999)).toBe('1k');
+});
+
 test('createSmartNumberFormatter(options) using default options for positive numbers formats numbers that are < 1 & >= 0.001 as float with at most 4 decimal points', () => {
   expect(formatter(0.1)).toBe('0.1');
   expect(formatter(0.23)).toBe('0.23');
@@ -99,6 +105,12 @@ test('createSmartNumberFormatter(options) using default options for negative num
   expect(formatter(-274.2856)).toBe('-274.29');
   expect(formatter(-999)).toBe('-999');
 });
+
+test('createSmartNumberFormatter(options) uses SI format when negative rounding reaches -1,000', () => {
+  expect(formatter(-999.994)).toBe('-999.99');
+  expect(formatter(-999.999)).toBe('-1k');
+});
+
 test('createSmartNumberFormatter(options) using default options for negative numbers formats numbers that are < 1 & >= 0.001 as float with at most 4 decimal points', () => {
   expect(formatter(-0.1)).toBe('-0.1');
   expect(formatter(-0.23)).toBe('-0.23');

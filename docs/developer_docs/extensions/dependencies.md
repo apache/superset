@@ -78,7 +78,8 @@ Internal code can change at any time without notice. If you depend on internal m
 
 ```typescript
 // ✅ Public API - stable
-import { Button, sqlLab } from '@apache-superset/core';
+import { sqlLab } from '@apache-superset/core';
+import { Button } from '@apache-superset/core/components';
 
 // ❌ Internal code - may break without notice
 import { someInternalFunction } from 'src/explore/components/SomeComponent';

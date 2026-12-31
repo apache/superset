@@ -26,12 +26,29 @@ export interface ExtractedTable {
 
 const textOf = (cell: Element) => (cell.textContent ?? '').trim();
 
+/** The rows' cells by column, a cell that spans several rows repeated in each. */
+function toGrid(rows: HTMLTableRowElement[]): HTMLTableCellElement[][] {
+  const grid: HTMLTableCellElement[][] = rows.map(() => []);
+  rows.forEach((row, r) => {
+    let column = 0;
+    Array.from(row.cells).forEach(cell => {
+      while (grid[r][column]) column += 1;
+      // rowspan="0" spans to the end.
+      const end = Math.min(rows.length, r + (cell.rowSpan || rows.length));
+      for (let i = r; i < end; i += 1) grid[i][column] = cell;
+      column += 1;
+    });
+  });
+  return grid;
+}
+
 /**
  * Reads the single table of a table chart from the page: its header and body
  * text, up to the most the PDF reads (the PDF itself then fits what it can on
- * its pages). Returns null when `root` is not a plain table
- * chart (a dashboard, a chart with a canvas, several tables, merged cells), so
- * the caller can use the picture-based export instead.
+ * its pages). A body cell merged down several rows is repeated on each of them.
+ * Returns null when `root` is not a plain table chart (a dashboard, a chart with
+ * a canvas, several tables, cells merged across columns or in the header), so the
+ * caller can use the picture-based export instead.
  */
 export default function extractPdfTable(
   root: HTMLElement,
@@ -53,7 +70,8 @@ export default function extractPdfTable(
       Array.from(table.querySelectorAll('td, th')).some(
         cell =>
           (cell as HTMLTableCellElement).colSpan > 1 ||
-          (cell as HTMLTableCellElement).rowSpan > 1,
+          ((cell as HTMLTableCellElement).rowSpan !== 1 &&
+            !cell.closest('tbody')),
       ),
     )
   ) {
@@ -63,10 +81,11 @@ export default function extractPdfTable(
   const headerRow = tables
     .map(table => table.tHead?.rows[0])
     .find((row): row is HTMLTableRowElement => !!row);
+  // A merged cell cannot reach past its own <tbody>.
   const bodyRows = Array.from(bodyTable.tBodies).flatMap(body =>
-    Array.from(body.rows),
+    toGrid(Array.from(body.rows)),
   );
-  const totalColumns = bodyRows[0].cells.length;
+  const totalColumns = bodyRows[0].length;
   const headers = headerRow ? Array.from(headerRow.cells).map(textOf) : [];
   if (headers.length !== totalColumns) return null;
 
@@ -77,15 +96,18 @@ export default function extractPdfTable(
   const footRows = tables
     .flatMap(table => Array.from(table.tFoot?.rows ?? []))
     .filter(row => row.cells.length === totalColumns);
-  const readRow = (row: HTMLTableRowElement) =>
-    Array.from(row.cells).slice(0, maxColumns).map(textOf);
+  // A row that is short of cells leaves holes, which read as blanks.
+  const readRow = (cells: ArrayLike<Element>) =>
+    Array.from(cells)
+      .slice(0, maxColumns)
+      .map(cell => (cell ? textOf(cell) : ''));
 
   return {
     table: {
       title,
       headers: headers.slice(0, maxColumns),
       rows: bodyRows.slice(0, maxRows).map(readRow),
-      footerRows: footRows.map(readRow),
+      footerRows: footRows.map(row => readRow(row.cells)),
     },
     totalRows: bodyRows.length,
     totalColumns,

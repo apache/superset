@@ -222,6 +222,25 @@ def test_post_different_key_for_no_tab_id(
     assert first_key != second_key
 
 
+def test_post_malformed_tab_id_is_ignored(
+    test_client, login_as_admin, chart_id: int, datasource: SqlaTable
+):
+    # tab_id becomes part of a cache key; a malformed value is treated as no tab_id
+    payload = {
+        "datasource_id": datasource.id,
+        "datasource_type": datasource.type,
+        "chart_id": chart_id,
+        "form_data": INITIAL_FORM_DATA,
+    }
+    url = "api/v1/explore/form_data?tab_id=not%2Fvalid"
+    resp = test_client.post(url, json=payload)
+    assert resp.status_code == 201
+    first_key = json.loads(resp.data.decode("utf-8")).get("key")
+    resp = test_client.post(url, json=payload)
+    second_key = json.loads(resp.data.decode("utf-8")).get("key")
+    assert first_key != second_key
+
+
 def test_put(test_client, login_as_admin, chart_id: int, datasource: SqlaTable):
     payload = {
         "datasource_id": datasource.id,
