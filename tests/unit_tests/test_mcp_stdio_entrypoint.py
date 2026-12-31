@@ -42,15 +42,25 @@ def _install_entrypoint_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
     app_module.init_fastmcp_server = MagicMock()
     app_module.mcp = MagicMock()
 
+    caching_module = cast(Any, ModuleType("superset.mcp_service.caching"))
+    caching_module.create_response_caching_middleware = lambda: None
+
+    mcp_config_module = cast(Any, ModuleType("superset.mcp_service.mcp_config"))
+    mcp_config_module.MCP_STRUCTURED_OUTPUT_ENABLED = False
+
     middleware_module = cast(Any, ModuleType("superset.mcp_service.middleware"))
     middleware_module.create_response_size_guard_middleware = lambda: None
 
     server_module = cast(Any, ModuleType("superset.mcp_service.server"))
-    server_module.build_middleware_list = lambda: []
+    server_module.build_middleware_list = lambda **_kwargs: []
 
     monkeypatch.setitem(sys.modules, "superset", superset_module)
     monkeypatch.setitem(sys.modules, "superset.mcp_service", mcp_service_module)
     monkeypatch.setitem(sys.modules, "superset.mcp_service.app", app_module)
+    monkeypatch.setitem(sys.modules, "superset.mcp_service.caching", caching_module)
+    monkeypatch.setitem(
+        sys.modules, "superset.mcp_service.mcp_config", mcp_config_module
+    )
     monkeypatch.setitem(
         sys.modules,
         "superset.mcp_service.middleware",

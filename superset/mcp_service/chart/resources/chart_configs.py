@@ -23,6 +23,7 @@ import logging
 
 from superset.mcp_service.app import mcp
 from superset.mcp_service.auth import mcp_auth_hook
+from superset.mcp_service.chart.registry import get_registry
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ def get_chart_configs_resource() -> str:
     - Working configurations that pass schema validation
     - Examples with proper ColumnRef, FilterConfig, AxisConfig, and LegendConfig
     - Best practices for each chart type configuration
+    - Guidance on when to use each enabled chart type and how to read it
     """
 
     # XY chart examples covering all chart kinds and features
@@ -330,8 +332,6 @@ def get_chart_configs_resource() -> str:
         },
     }
 
-    from superset.mcp_service.chart.registry import get_registry
-
     interactive_pivot_configs = {}
     if get_registry().get("interactive_pivot") is not None:
         interactive_pivot_configs["ag_grid_interactive_pivot"] = {
@@ -472,6 +472,11 @@ def get_chart_configs_resource() -> str:
             },
         },
         "best_practices": best_practices,
+        "chart_type_guidance": {
+            chart_type: plugin.guidance.details()
+            for chart_type in get_registry().all_types()
+            if (plugin := get_registry().get(chart_type)) and plugin.guidance
+        },
         "usage_notes": [
             "All examples are valid ChartConfig objects that pass validation",
             "Modify column names and labels to match your actual dataset",

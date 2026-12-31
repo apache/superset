@@ -145,6 +145,14 @@ class ChartLike(Protocol):
     editors: list[Any] | None
 
 
+class ChartDashboardInfo(BaseModel):
+    """A dashboard that contains the chart."""
+
+    id: int = Field(description="Dashboard ID")
+    dashboard_title: str | None = Field(None, description="Dashboard title")
+    url: str = Field(description="Dashboard URL")
+
+
 class ChartInfo(BaseModel):
     """Full chart model with all possible attributes."""
 
@@ -200,6 +208,16 @@ class ChartInfo(BaseModel):
     tags: list[TagInfo] = Field(default_factory=list, description="Chart tags")
     editors: list[SubjectInfo] = Field(
         default_factory=list, description="Chart editors"
+    )
+    dashboards: list[ChartDashboardInfo] | None = Field(
+        None,
+        description=(
+            "Dashboards that contain the saved chart and that the current user "
+            "can access. The chart may also be on dashboards the user cannot "
+            "access. Omitted when it was not looked up, including for a user who "
+            "cannot read dashboards. Shortened, possibly to an "
+            "empty list, when _truncation_notes names it."
+        ),
     )
 
     # Filters extracted from form_data for easy inspection
@@ -274,6 +292,9 @@ class ChartInfo(BaseModel):
         data: dict[str, Any] = filter_user_directory_fields(serializer(self))
         if data.get("unavailable_reason") is None:
             data.pop("unavailable_reason", None)
+        # None means "not looked up"; do not report it as "on no dashboard".
+        if data.get("dashboards") is None:
+            data.pop("dashboards", None)
 
         # Check if we have a context with select_columns
         if info.context and isinstance(info.context, dict):
@@ -369,6 +390,7 @@ DEFAULT_GET_CHART_INFO_COLUMNS: list[str] = [
     "certification_details",
     "uuid",
     "tags",
+    "dashboards",
     "filters",
     "form_data_key",
     "is_unsaved_state",
@@ -1500,7 +1522,7 @@ class GaugeChartConfig(BaseChartConfig):
 
     Matches the frontend Gauge buildQuery contract: a single ``metric`` whose
     value the dial displays, plus an optional multi ``groupby`` — with no
-    groupby the chart is one dial; with a groupby it renders one dial per row
+    groupby the dial has one pointer; with a groupby it has one pointer per row
     (capped at the frontend's 10). ``min_val``/``max_val`` fix the dial scale
     (both default to auto).
     """
@@ -1517,15 +1539,15 @@ class GaugeChartConfig(BaseChartConfig):
     )
     groupby: list[ColumnRef] | None = Field(
         None,
-        description="Optional category columns; each row becomes one dial. "
+        description="Optional category columns; each row adds a pointer to the dial. "
         "Omit for a single-value gauge.",
     )
     sort_by_metric: bool = Field(
         True,
-        description="Order the dials by the metric descending, so a row_limit "
-        "keeps the top-N dials deterministically rather than an arbitrary set",
+        description="Order the pointers by the metric descending, so a row_limit "
+        "keeps the top-N pointers deterministically rather than an arbitrary set",
     )
-    row_limit: int = Field(10, description="Max dials", ge=1, le=10)
+    row_limit: int = Field(10, description="Max pointers", ge=1, le=10)
     min_val: float | None = Field(
         None, description="Minimum value of the dial scale (default: auto)"
     )
@@ -2941,7 +2963,7 @@ class BubbleChartConfig(BaseChartConfig):
     )
     size: ColumnRef = Field(
         ...,
-        description="Metric for the bubble's area",
+        description="Metric for the bubble's size (diameter)",
     )
     series: ColumnRef | None = Field(
         None,

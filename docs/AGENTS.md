@@ -135,6 +135,7 @@ admin_docs/
 └── security/               # Security documentation
     ├── cves.mdx
     ├── dependency-vulnerability-remediation.mdx
+    ├── importing-and-exporting-roles.mdx
     ├── oauth.mdx
     ├── securing_superset.mdx
     └── security.mdx
