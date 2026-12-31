@@ -498,3 +498,34 @@ test('labels null, zero, false and empty string categories', () => {
     xAxisLabels({ x_axis: 'year', groupby: 'category', showTotal: false }),
   ).toEqual(expected);
 });
+
+test('renders NULL and empty string tooltip titles as text', () => {
+  const transformedProps = transformWaterfall(
+    [
+      { category: null, sum: 10 },
+      { category: '', sum: 5 },
+    ],
+    { x_axis: 'category' },
+  );
+  const { formatter } = transformedProps.echartOptions.tooltip as unknown as {
+    formatter: (params: unknown) => string;
+  };
+  const xAxis = transformedProps.echartOptions.xAxis as {
+    axisLabel: { formatter: (value: string, index: number) => string };
+  };
+  const titles = ['<NULL>', '<empty string>'].map((name, dataIndex) => {
+    const tooltip = document.createElement('div');
+    tooltip.innerHTML = formatter([
+      {
+        seriesName: LEGEND.INCREASE,
+        name,
+        dataIndex,
+        data: { value: 1, originalValue: 1, totalSum: 1 },
+      },
+    ]);
+    return tooltip.querySelector('span')?.textContent;
+  });
+
+  expect(titles).toEqual(['<NULL>', '<empty string>']);
+  expect(xAxis.axisLabel.formatter('<NULL>', 0)).toBe('<NULL>');
+});
