@@ -54,7 +54,14 @@ import PanelToolbar from 'src/components/PanelToolbar';
 import { ViewLocations } from 'src/core/viewLocations';
 import TreeNodeRenderer from './TreeNodeRenderer';
 import useTreeData, { EMPTY_NODE_ID_PREFIX } from './useTreeData';
-import { type TreeNodeData, type TableReference, getTableKey } from './types';
+import {
+  type TreeNodeData,
+  type TableReference,
+  getSchemaNodeId,
+  getTableKey,
+  getTableNodeId,
+  tableReferenceKey,
+} from './types';
 import type { TableMetaData } from 'src/hooks/apiResources';
 import { ErrorMessageWithStackTrace } from 'src/components';
 
@@ -75,6 +82,11 @@ export interface TableBrowserProps {
   existingTableKeys?: Set<string>;
   selectedTable?: TableReference | null;
   onPreviewTable?: (table: TableReference) => void;
+  selectedTables?: TableReference[];
+  onSelectionChange?: (tables: TableReference[]) => void;
+  maxSelection?: number;
+  disabled?: boolean;
+  showSelectAll?: boolean;
 }
 
 const EMPTY_PINNED_TABLES = {};
@@ -88,6 +100,10 @@ const StyledTreeContainer = styled.div`
   .tree-node {
     display: flex;
     align-items: center;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow: hidden;
     padding: 0 ${({ theme }) => theme.sizeUnit}px;
     position: relative;
     cursor: pointer;
@@ -117,10 +133,16 @@ const StyledTreeContainer = styled.div`
     }
   }
 
+  .ant-checkbox-wrapper {
+    flex-shrink: 0;
+    margin-right: ${({ theme }) => theme.sizeUnit}px;
+  }
+
   .tree-node-icon {
     margin-right: ${({ theme }) => theme.sizeUnit}px;
     display: flex;
     align-items: center;
+    flex-shrink: 0;
     gap: ${({ theme }) => theme.sizeUnit}px;
   }
 
@@ -129,6 +151,7 @@ const StyledTreeContainer = styled.div`
     overflow: hidden;
     text-overflow: ellipsis;
     flex: 1;
+    min-width: 0;
   }
 
   .highlighted {
@@ -200,6 +223,11 @@ export const TableBrowser = ({
   existingTableKeys = EMPTY_PINNED_KEYS,
   selectedTable,
   onPreviewTable,
+  selectedTables = [],
+  onSelectionChange,
+  maxSelection = 100,
+  disabled = false,
+  showSelectAll = true,
 }: TableBrowserProps) => {
   const theme = useTheme();
   const treeRef = useRef<TreeApi<TreeNodeData>>(null);
@@ -321,7 +349,7 @@ export const TableBrowser = ({
   const treeSelectedSchemaRef = useRef<string | undefined>(undefined);
   const handlePreviewTable = useCallback(
     (table: TableReference) => {
-      const tableId = `table:${dbId}:${table.schema}:${table.table_name}`;
+      const tableId = getTableNodeId(dbId, table.schema, table.table_name);
       const previousId = selectedTableIdRef.current;
       if (previousId && previousId !== tableId) {
         treeRef.current?.close(previousId);
@@ -332,7 +360,7 @@ export const TableBrowser = ({
       selectedTableIdRef.current = tableId;
       treeSelectedSchemaRef.current =
         dbId && table.schema != null
-          ? `schema:${dbId}:${table.schema}`
+          ? getSchemaNodeId(dbId, table.schema)
           : undefined;
       onPreviewTable?.(table);
     },
@@ -341,7 +369,7 @@ export const TableBrowser = ({
   const previewTableHandler = onPreviewTable ? handlePreviewTable : undefined;
   const selectedTableId =
     dbId && selectedTable
-      ? `table:${dbId}:${selectedTable.schema}:${selectedTable.table_name}`
+      ? getTableNodeId(dbId, selectedTable.schema, selectedTable.table_name)
       : undefined;
 
   useEffect(() => {
@@ -372,7 +400,7 @@ export const TableBrowser = ({
   const revealedSchemaRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     const schemaId =
-      dbId && schema != null ? `schema:${dbId}:${schema}` : undefined;
+      dbId && schema != null ? getSchemaNodeId(dbId, schema) : undefined;
     if (revealedSchemaRef.current === schemaId) return;
     revealedSchemaRef.current = schemaId;
     const fromTree = treeSelectedSchemaRef.current === schemaId;
@@ -434,6 +462,35 @@ export const TableBrowser = ({
     return displayTreeData.some(node => checkNode(node));
   }, [deferredSearchTerm, displayTreeData]);
 
+  const loadedTables = useMemo(() => {
+    const lowerTerm = deferredSearchTerm.trim().toLowerCase();
+    return displayTreeData.flatMap(schemaNode =>
+      (schemaNode.children ?? [])
+        .filter(
+          tableNode =>
+            tableNode.type === 'table' &&
+            (!lowerTerm ||
+              tableNode.name.toLowerCase().includes(lowerTerm) ||
+              schemaNode.name.toLowerCase().includes(lowerTerm)),
+        )
+        .map(tableNode => ({
+          schema: tableNode.schema ?? schemaNode.name,
+          table_name: tableNode.name,
+        })),
+    );
+  }, [displayTreeData, deferredSearchTerm]);
+
+  const loadedSelection = useMemo(() => {
+    const selectedByKey = new Map<string, TableReference>();
+    selectedTables.forEach(table =>
+      selectedByKey.set(tableReferenceKey(table), table),
+    );
+    loadedTables.forEach(table =>
+      selectedByKey.set(tableReferenceKey(table), table),
+    );
+    return Array.from(selectedByKey.values());
+  }, [loadedTables, selectedTables]);
+
   // Node renderer for react-arborist
   const renderNode = useCallback(
     (props: Parameters<typeof TreeNodeRenderer>[0]) => (
@@ -457,6 +514,10 @@ export const TableBrowser = ({
         showTablePins={Boolean(toolbarViewId)}
         existingTableKeys={existingTableKeys}
         onPreviewTable={previewTableHandler}
+        selectedTables={selectedTables}
+        onSelectionChange={onSelectionChange}
+        maxSelection={maxSelection}
+        disabled={disabled}
       />
     ),
     [
@@ -478,6 +539,10 @@ export const TableBrowser = ({
       toolbarViewId,
       existingTableKeys,
       previewTableHandler,
+      selectedTables,
+      onSelectionChange,
+      maxSelection,
+      disabled,
     ],
   );
 
@@ -532,6 +597,35 @@ export const TableBrowser = ({
           margin-bottom: 2px;
         `}
       />
+      {onSelectionChange && (
+        <Flex gap="small" align="center" wrap>
+          {showSelectAll && (
+            <Button
+              buttonSize="small"
+              disabled={
+                disabled ||
+                !loadedTables.length ||
+                loadedSelection.length > maxSelection
+              }
+              tooltip={t(
+                'Select all tables in the loaded schemas that match your search, up to %s tables.',
+                maxSelection,
+              )}
+              onClick={() => onSelectionChange(loadedSelection)}
+            >
+              {t('Select all')}
+            </Button>
+          )}
+          <Button
+            buttonSize="small"
+            disabled={disabled || !selectedTables.length}
+            onClick={() => onSelectionChange([])}
+          >
+            {t('Clear selection')}
+          </Button>
+          <span>{t('%s selected', selectedTables.length)}</span>
+        </Flex>
+      )}
       {errorPayload && (
         <ErrorMessageWithStackTrace error={errorPayload} source="crud" />
       )}

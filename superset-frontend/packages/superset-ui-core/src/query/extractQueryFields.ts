@@ -17,7 +17,7 @@
  * under the License.
  */
 import { t } from '@apache-superset/core/translation';
-import { removeDuplicates } from '../utils';
+import { ensureIsArray, removeDuplicates } from '../utils';
 import getColumnLabel from './getColumnLabel';
 import getMetricLabel from './getMetricLabel';
 import {
@@ -29,6 +29,41 @@ import {
   FormDataResidual,
   QueryMode,
 } from './types/QueryFormData';
+
+/**
+ * Reads one value stored under a form field that maps to `orderby`.
+ *
+ * A column sort control such as `order_by_cols` stores JSON-serialized
+ * `[column, ascending]` options that come directly from `order_by_choices`,
+ * so a string that is not valid JSON there is a broken option.
+ *
+ * The `orderby` field is also the name of a sort-by control
+ * (`dndSortByControl`), whose value is a saved metric's plain name or an
+ * ad-hoc metric. That value is kept as is, for the chart's own `buildQuery`
+ * to pair with a direction.
+ */
+function parseOrderByItem(
+  item: unknown,
+  isSerializedOption: boolean,
+): QueryFormOrderBy {
+  if (typeof item !== 'string') {
+    return item as QueryFormOrderBy;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(item);
+  } catch (error) {
+    if (isSerializedOption) {
+      throw new Error(t('Found invalid orderby options'));
+    }
+  }
+  if (isSerializedOption || Array.isArray(parsed)) {
+    return parsed as QueryFormOrderBy;
+  }
+  // A saved metric name. It is not an orderby clause yet: the cast keeps the
+  // exported `QueryFields` type unchanged for the charts that never see one.
+  return item as unknown as QueryFormOrderBy;
+}
 
 /**
  * Extra SQL query related fields from chart form data.
@@ -102,7 +137,11 @@ export default function extractQueryFields(
       // currently the columns field only accept pre-defined columns (string shortcut)
       columns = columns.concat(value);
     } else if (normalizedKey === 'orderby') {
-      orderby = orderby.concat(value);
+      orderby = orderby.concat(
+        ensureIsArray(value).map(item =>
+          parseOrderByItem(item, key !== 'orderby'),
+        ),
+      );
     }
   });
 
@@ -115,20 +154,6 @@ export default function extractQueryFields(
       queryMode === QueryMode.Raw
         ? undefined
         : removeDuplicates(metrics, getMetricLabel),
-    orderby:
-      orderby.length > 0
-        ? orderby.map(item => {
-            // value can be in the format of `['["col1", true]', '["col2", false]'],
-            // where the option strings come directly from `order_by_choices`.
-            if (typeof item === 'string') {
-              try {
-                return JSON.parse(item);
-              } catch (error) {
-                throw new Error(t('Found invalid orderby options'));
-              }
-            }
-            return item;
-          })
-        : undefined,
+    orderby: orderby.length > 0 ? orderby : undefined,
   };
 }

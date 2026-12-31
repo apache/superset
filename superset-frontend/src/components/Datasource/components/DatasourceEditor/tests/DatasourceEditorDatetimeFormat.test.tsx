@@ -115,3 +115,15 @@ test('datetime format description renders as one sentence with Python 3 and ISO 
     expect(within(tooltip).getByText(code).tagName).toBe('CODE'),
   );
 });
+
+test('datetime format description says PostgreSQL parses non-ISO string patterns', async () => {
+  await openFirstColumn();
+  const [msgid] = sentenceMsgid();
+
+  // A non-ISO pattern on a PostgreSQL string column is parsed, so it no
+  // longer needs an expression and type there.
+  expect(msgid).toContain('PostgreSQL');
+  expect(msgid).not.toMatch(/ISO 8601 standard you will need to define/);
+  // sprintf would read a literal percent sign as a placeholder.
+  expect(msgid.replace(/%\(\w+\)s/g, '')).not.toContain('%');
+});

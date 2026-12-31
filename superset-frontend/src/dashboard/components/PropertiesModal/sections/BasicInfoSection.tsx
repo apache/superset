@@ -28,6 +28,16 @@ import { slugifyTitle } from 'src/dashboard/util/tabUrlNames';
 import { ModalFormField } from 'src/components/Modal';
 import { ValidationObject } from 'src/components/Modal/useModalValidation';
 
+/**
+ * Whether the dashboard URL would read this slug as an ID instead: the
+ * server's `id_or_slug_filter` treats an integer or anything Python's
+ * `uuid.UUID` parses (hyphens optional, a `0x` prefix allowed) as one, so
+ * such a slug would open another dashboard.
+ */
+const readsAsDashboardId = (slug: string) =>
+  /^\d+$/.test(slug) ||
+  /^(?:[0-9a-f]{32}|0x[0-9a-f]{30})$/.test(slug.replace(/-/g, ''));
+
 interface BasicInfoSectionProps {
   form: FormInstance;
   validationStatus: ValidationObject;
@@ -41,7 +51,9 @@ const BasicInfoSection = ({
   const watchedTitle = Form.useWatch('title');
   const watchedSlug = Form.useWatch('slug');
   // Slugs stay optional; a readable one is only suggested from the title
-  const suggestedSlug = watchedSlug?.trim() ? '' : slugifyTitle(watchedTitle);
+  const titleSlug = slugifyTitle(watchedTitle);
+  const suggestedSlug =
+    watchedSlug?.trim() || readsAsDashboardId(titleSlug) ? '' : titleSlug;
   const hasError =
     validationStatus.basic?.hasErrors &&
     (!titleValue || titleValue.trim().length === 0);

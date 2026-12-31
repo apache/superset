@@ -17,6 +17,7 @@
  * under the License.
  */
 import {
+  FocusEvent,
   Fragment,
   useCallback,
   memo,
@@ -102,6 +103,29 @@ interface TabTitleContainerProps {
   isHighlighted?: boolean;
 }
 
+const stopPropagation = (event: FocusEvent) => event.stopPropagation();
+
+const handleLabelBlur = (event: FocusEvent) => {
+  event.stopPropagation();
+  const tabBar = event.currentTarget.closest('.ant-tabs-nav-wrap');
+  // Without a next element, the focus is lost to a click on something that
+  // can't have it, or the window itself lost it.
+  const nextFocus =
+    event.relatedTarget ??
+    document.querySelector('.ant-popover:not(.ant-popover-hidden)') ??
+    document.activeElement;
+  // The browser scrolls an overflowing tab bar to a focused control. Undo that
+  // once the focus is elsewhere, but not while the bar or the popover of a tab
+  // is in use: it would move the control under the pointer.
+  if (
+    tabBar &&
+    !tabBar.contains(nextFocus) &&
+    !nextFocus?.closest('.ant-popover')
+  ) {
+    tabBar.scrollLeft = 0;
+  }
+};
+
 const TabTitleContainer = styled.div<TabTitleContainerProps>`
   ${({ isHighlighted, theme: { sizeUnit, colorPrimaryBg } }) => `
     display: inline-flex;
@@ -176,6 +200,7 @@ const Tab = (props: TabProps): ReactElement => {
     (state: RootState) => state.dashboardState.tabActivationTimes?.[props.id],
   );
   const dashboardInfo = useSelector((state: RootState) => state.dashboardInfo);
+  const canShare = !!dashboardInfo?.dash_share_perm;
   const isAutoRefreshing = useIsAutoRefreshing();
   const isRefreshInFlight = useIsRefreshInFlight();
 
@@ -463,6 +488,10 @@ const Tab = (props: TabProps): ReactElement => {
           isHighlighted={isHighlighted}
           className="dragdroppable-tab"
           ref={dragSourceRef}
+          // The tab bar moves focus back to the tab for a focus event that
+          // bubbles up from the controls in its label.
+          onFocus={stopPropagation}
+          onBlur={handleLabelBlur}
         >
           <EditableTitle
             title={component.meta.text}
@@ -485,6 +514,7 @@ const Tab = (props: TabProps): ReactElement => {
               id={component.id}
               dashboardId={dashboardId}
               placement={index >= 5 ? 'left' : 'right'}
+              showShortLinkButton={canShare}
             />
           )}
 
@@ -507,6 +537,7 @@ const Tab = (props: TabProps): ReactElement => {
       props.onTabTitleEditingChange,
       props.updateComponents,
       handleChangeText,
+      canShare,
     ],
   );
 

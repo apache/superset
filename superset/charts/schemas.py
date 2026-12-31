@@ -150,12 +150,6 @@ MAX_VIZ_TYPE_ORDER_LENGTH = 256
 MAX_VIZ_TYPE_LENGTH = 250
 
 
-def validate_chart_name(value: str) -> None:
-    """Reject chart names that contain only whitespace."""
-    if value and not value.replace("\ufeff", "").strip():
-        raise ValidationError([_("Name cannot consist of whitespace only.")])
-
-
 chart_get_list_schema = {
     **get_list_schema,
     "properties": {
@@ -242,6 +236,12 @@ query_context_description = (
     "The query context represents the queries that need to run "
     "in order to generate the data the visualization, and in what "
     "format the data should be returned."
+)
+query_context_basis_changed_on_description = (
+    "The chart's `changed_on` that the supplied query context was built from, "
+    "as returned by `/api/v1/explore/` (no UTC offset). "
+    "When given, the update is refused if the chart has changed since, so a "
+    "query context prepared from older settings is not stored."
 )
 query_context_generation_description = (
     "The query context generation represents whether the query_context"
@@ -331,7 +331,7 @@ class ChartPostSchema(Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         required=True,
-        validate=[Length(1, 250), validate_chart_name],
+        validate=[Length(1, 250), utils.validate_not_whitespace_only],
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -398,7 +398,9 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     slice_name = fields.String(
         metadata={"description": slice_name_description},
         allow_none=True,
-        validate=[Length(0, 250), validate_chart_name],
+        # Whitespace-only names are refused by UpdateChartCommand, and only when
+        # the name changes: clients resend the stored name, which can be blank.
+        validate=Length(0, 250),
     )
     description = fields.String(
         metadata={"description": description_description}, allow_none=True
@@ -429,6 +431,12 @@ class ChartPutSchema(utils.DiscardIsManagedExternallyMixin, Schema):
     )
     query_context_generation = fields.Boolean(
         metadata={"description": query_context_generation_description}, allow_none=True
+    )
+    # Naive, like the stored column: databases compare an offset-aware value
+    # against it differently.
+    query_context_basis_changed_on = fields.NaiveDateTime(
+        metadata={"description": query_context_basis_changed_on_description},
+        allow_none=True,
     )
     cache_timeout = fields.Integer(
         metadata={"description": cache_timeout_description}, allow_none=True
@@ -1540,8 +1548,10 @@ class ChartDataQueryObjectSchema(Schema):
     )
     time_shift = fields.String(
         metadata={
-            "description": "A human-readable date/time string. "
-            "Please refer to [parsdatetime](https://github.com/bear/parsedatetime) "
+            "description": "A human-readable date/time shift, applied per row "
+            "as calendar arithmetic (e.g. `1 month ago`). An empty value "
+            "applies no shift. Please refer to "
+            "[parsedatetime](https://github.com/bear/parsedatetime) "
             "documentation for details on valid values."
         },
         allow_none=True,
@@ -1945,10 +1955,13 @@ class ChartDataResponseResult(Schema):
         metadata={"description": "Error"},
         allow_none=True,
     )
-    is_cached = fields.Boolean(
-        metadata={"description": "Is the result cached"},
+    is_cached: fields.Boolean = fields.Boolean(
+        metadata={
+            "description": "True for a result cache hit. A miss or forced refresh "
+            "can return null."
+        },
         required=True,
-        allow_none=None,
+        allow_none=True,
     )
     semantic_cache_status: fields.String = fields.String(
         metadata={
@@ -1996,6 +2009,10 @@ class ChartDataResponseResult(Schema):
     colnames = fields.List(
         fields.String(), metadata={"description": "A list of column names"}
     )
+    collabels = fields.List(
+        fields.String(),
+        metadata={"description": "A list of column labels, for display purposes"},
+    )
     coltypes = fields.List(
         fields.Integer(),
         metadata={"description": "A list of generic data types of each column"},
@@ -2026,7 +2043,12 @@ class ChartDataResponseResult(Schema):
         allow_none=True,
     )
     warning = fields.String(
-        metadata={"description": "Warning message when results were truncated"},
+        metadata={
+            "description": (
+                "Advisory warning about the query result, "
+                "including truncation or NULL metrics"
+            )
+        },
         allow_none=True,
     )
     timing = fields.Nested(
@@ -2194,6 +2216,12 @@ class ChartCacheWarmUpResponseSingleSchema(Schema):
     viz_status = fields.String(
         metadata={"description": "Status of the underlying query for the viz"}
     )
+    errors = fields.List(
+        fields.Dict(),
+        metadata={
+            "description": "SIP-40 errors, when the chart breaks the time range limits"
+        },
+    )
 
 
 class ChartCacheWarmUpResponseSchema(Schema):
@@ -2248,7 +2276,15 @@ class ChartGetResponseSchema(Schema):
     datasource_name_text = fields.Function(lambda obj: obj.datasource_name_text())
     datasource_type = fields.String()
     datasource_url = fields.Function(lambda obj: obj.datasource_url())
-    datasource_uuid = fields.UUID(attribute="table.uuid")
+    datasource_uuid = fields.Function(
+        lambda obj: (
+            str(datasource_uuid)
+            if (datasource_uuid := getattr(obj._display_datasource(), "uuid", None))
+            else None
+        ),
+        allow_none=True,
+        metadata={"type": "string", "format": "uuid"},
+    )
 
 
 CHART_SCHEMAS = (

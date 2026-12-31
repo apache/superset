@@ -14,13 +14,13 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Integration tests for the cross-entity activity-view API (sc-107283).
+"""Integration tests for the cross-entity activity-view API.
 
 US1 — dashboard activity stream: ``GET /api/v1/dashboard/<uuid>/activity/``.
 Tests for US2 (chart activity) and US3 (dataset activity) come in later
 phases.
 
-Per spec T053 / sc-103156 T062, every test that mutates a fixture entity
+Every test that mutates a fixture entity
 wraps the test body in ``try``/``finally`` with
 ``metadata_db.session.rollback()`` in the ``finally``. The rationale is
 documented in the spec — Continuum captures dirty mappers during
@@ -125,7 +125,7 @@ class TestDashboardActivityView(SupersetTestCase):
         assert rv.status_code == 400
 
     def test_activity_denies_write_capable_non_editor(self) -> None:
-        """sc-120001: activity is EDIT-gated.
+        """Activity is EDIT-gated.
 
         A non-editor with broad read +
         datasource access (Alpha) is refused — the endpoint enforces
@@ -1010,7 +1010,7 @@ class TestChartActivityView(SupersetTestCase):
     def test_chart_activity_denies_write_capable_non_editor(self) -> None:
         """The chart activity endpoint refuses a write-capable non-editor.
 
-        Same edit gate as the dashboard endpoint (sc-120001)."""
+        Same edit gate as the dashboard endpoint."""
         _persist_fixture_state()
         chart = self._get_birth_names_chart()
         assert chart is not None
@@ -1211,7 +1211,7 @@ class TestDatasetActivityView(SupersetTestCase):
     def test_dataset_activity_denies_write_capable_non_editor(self) -> None:
         """The dataset activity endpoint refuses a write-capable non-editor.
 
-        It shares the same edit gate (sc-120001)."""
+        It shares the same edit gate."""
         _persist_fixture_state()
         dataset = _get_birth_names_dataset()
         assert dataset is not None

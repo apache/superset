@@ -25,7 +25,7 @@ from flask import current_app
 from pytest_mock import MockerFixture
 
 from superset.common.query_object import QueryObject
-from superset.connectors.sqla.models import SqlaTable
+from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import appbuilder
 from superset.models.dashboard import Dashboard
@@ -43,7 +43,12 @@ from superset.utils import json
 def datasource(kind: str) -> SqlaTable | SemanticView:
     """Return persisted identities from independently allocated ID spaces."""
     if kind == "table":
-        return SqlaTable(id=7, table_name="region", perm="table-perm")
+        return SqlaTable(
+            id=7,
+            table_name="region",
+            perm="table-perm",
+            columns=[TableColumn(column_name="region")],
+        )
     return SemanticView(id=7, name="region", perm="semantic-perm")
 
 
@@ -171,6 +176,49 @@ def test_native_filter_access_requires_typed_target(
     # A missing or null target type refers to a SQL dataset.
     effective_type: str = "table" if target_type in (None, "null") else str(target_type)
     if effective_type == requested_type:
+        manager.raise_for_access(query_context=context)
+    else:
+        with pytest.raises(SupersetSecurityException):
+            manager.raise_for_access(query_context=context)
+
+
+@pytest.mark.parametrize(
+    "native_filters,allowed",
+    [
+        pytest.param(None, False, id="null-filter-list"),
+        pytest.param([{"id": "F1", "targets": None}], False, id="null-targets"),
+        pytest.param(
+            [
+                {"id": "F0", "targets": None},
+                {
+                    "id": "F1",
+                    "targets": [{"datasetId": 7, "column": {"name": "region"}}],
+                },
+            ],
+            True,
+            id="null-targets-on-another-filter",
+        ),
+    ],
+)
+@pytest.mark.parametrize("guest", [False, True])
+def test_native_filter_access_with_null_lists(
+    manager: SupersetSecurityManager,
+    mocker: MockerFixture,
+    native_filters: list[dict[str, Any]] | None,
+    allowed: bool,
+    guest: bool,
+) -> None:
+    """A null filter or target list matches nothing instead of failing the
+    request, and does not affect access through another filter."""
+    context: MagicMock = native_filter_context(mocker, manager, "table", None)
+    dashboard: Dashboard = (
+        manager.session.query.return_value.filter.return_value.one_or_none.return_value
+    )
+    dashboard.json_metadata = json.dumps(
+        {"native_filter_configuration": native_filters}
+    )
+    mocker.patch.object(manager, "is_guest_user", return_value=guest)
+    if allowed:
         manager.raise_for_access(query_context=context)
     else:
         with pytest.raises(SupersetSecurityException):

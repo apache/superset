@@ -19,6 +19,7 @@
 import {
   ControlPanelsContainerProps,
   ControlSetItem,
+  sortBySelectedMetrics,
 } from '@superset-ui/chart-controls';
 import { isAggMode } from './shared';
 
@@ -35,5 +36,7 @@ export const timeSeriesLimitMetricControlSetItem: ControlSetItem = {
   override: {
     visibility: isAggMode,
     resetOnHide: false,
+    // Handlebars queries only `metrics`; percent metrics stay out of the query.
+    ...sortBySelectedMetrics(['metrics']),
   },
 };

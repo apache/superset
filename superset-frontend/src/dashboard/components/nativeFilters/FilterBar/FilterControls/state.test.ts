@@ -106,7 +106,7 @@ test('useTransitiveParentIds reads filter config from redux', () => {
 });
 
 test('useFilterDependencies merges extraFormData across the full chain', () => {
-  // Regression test for sc-102912: a chain A -> B -> C -> D where each level
+  // Regression test: a chain A -> B -> C -> D where each level
   // only lists its direct parent must still produce extra_form_data that
   // includes clauses from every ancestor, not just the closest parent.
   const wrapper = buildWrapper({

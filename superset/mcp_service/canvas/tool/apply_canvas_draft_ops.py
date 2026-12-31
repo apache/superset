@@ -107,6 +107,8 @@ def apply_canvas_draft_ops(
     draft changes, until it is published at the user's explicit request. Send
     the last ``draft_revision`` as ``revision``; the response carries the next
     one. On ``DraftRevisionConflict``, reload the draft before writing again.
+    On ``DraftUnavailable`` the token can't be used; start a new draft with
+    ``create_canvas_draft`` and apply the change there.
 
     On any error nothing changes, and the error names the operation and the
     path at fault. ``ValidationError`` leaves the draft unchanged.
@@ -117,7 +119,9 @@ def apply_canvas_draft_ops(
     - ``add`` takes either ``widgetType`` with ``props`` for a new widget
       (get its props schema with ``get_widget_control_schema``) or
       ``widgetId`` to place an existing one, never both. A new chart, table
-      or filter becomes a saved widget when the draft is published.
+      or filter becomes a saved widget when the draft is published. A type
+      ``list_widget_types`` marks ``createdElsewhere`` is only placed by
+      ``widgetId``.
     - ``set_props`` replaces all props, on every canvas that places the
       widget after commit. Read its effective props from
       ``get_canvas_draft``'s ``widgets`` map and send the complete
@@ -136,9 +140,12 @@ def apply_canvas_draft_ops(
 
     Overlaps push the later placement (in ``children`` order) down; a
     ``place`` first moves its node ahead of whatever it lands on, so it wins
-    the spot. Nothing moves back up, so close gaps with ``place``.
-    Containers grow to fit. The response has every resolved ``placements``
-    and ``displaced``, what got pushed without being named.
+    the spot. Nothing moves up on its own, so a gap above a widget stays; a
+    same-size ``place``/``move`` into a gap in a row grows to the
+    row's height. Containers grow to fit. The response has every resolved
+    ``placements`` and ``displaced``, what moved without being named.
+    ``{"op": "tidy"}`` evens out row heights and closes gaps; offer it when a
+    layout looks ragged.
     """
     return CanvasDraftResponse.model_validate(
         _apply_canvas_draft_ops_impl(token, revision, ops)

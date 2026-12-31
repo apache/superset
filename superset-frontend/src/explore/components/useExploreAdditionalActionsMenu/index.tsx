@@ -396,11 +396,8 @@ export const useExploreAdditionalActionsMenu = (
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const [dashboardSearchTerm, setDashboardSearchTerm] = useState('');
   const deferredDashboardSearchTerm = useDeferredValue(dashboardSearchTerm);
-  // Key Explore renders the chart under (`#chart-id-<key>`). Unsaved charts
-  // have no slice, so this falls back to the unsaved chart id.
-  const chartKey = useSelector<ExploreState, number | undefined>(state =>
-    state.explore ? getChartKey(state.explore) : undefined,
-  );
+  // `chart.id` is the key Explore renders the chart under
+  // (`#chart-id-<key>`), which also covers unsaved charts with no slice.
   const chart = useSelector<ExploreState, ChartState | undefined>(state =>
     state.explore ? state.charts?.[getChartKey(state.explore)] : undefined,
   );
@@ -448,6 +445,12 @@ export const useExploreAdditionalActionsMenu = (
   const canViewQuery = findPermission(
     'can_view_query',
     'Dashboard',
+    user?.roles,
+  );
+  // Same permission the dashboard chart menu checks before offering Share.
+  const canShareChart = findPermission(
+    'can_share_chart',
+    'Superset',
     user?.roles,
   );
 
@@ -665,35 +668,22 @@ export const useExploreAdditionalActionsMenu = (
       const XLSX = (await import(/* webpackChunkName: "xlsx" */ 'xlsx'))
         .default;
 
-      // Build a flat array of objects keyed by backend column key
-      const data = rows.map(r => {
-        const o: Record<string, unknown> = {};
-        columns.forEach(c => {
-          const v = r[c.key];
-          if (v && typeof v === 'object' && 'input' in v && 'formatter' in v) {
-            const typedV = v as { input?: unknown; value?: unknown };
-            o[c.label ?? c.key] =
-              typedV.input instanceof Date
-                ? typedV.input.toISOString()
-                : (typedV.input ?? typedV.value ?? '');
-          } else if (v instanceof Date) {
-            o[c.label ?? c.key] = v.toISOString();
-          } else {
-            o[c.label ?? c.key] = v;
-          }
-        });
-        return o;
-      });
-
-      // json_to_sheet infers headers from the first data object's keys, so
-      // with zero rows it would emit a completely blank sheet -- pass the
-      // column labels explicitly so an empty filtered view still exports a
-      // header-only sheet instead of nothing.
+      const cell = (raw: unknown) => {
+        let v = raw;
+        if (v && typeof v === 'object' && 'input' in v && 'formatter' in v) {
+          const typedV = v as { input?: unknown; value?: unknown };
+          v = typedV.input ?? typedV.value ?? '';
+        }
+        // aoa_to_sheet reads an array as [value, formula].
+        if (Array.isArray(v)) return undefined;
+        return v instanceof Date ? v.toISOString() : v;
+      };
+      // Rows by position, as two columns can have the same label.
       const headers = columns.map(c => c.label ?? c.key);
-      const ws = XLSX.utils.json_to_sheet(data, {
-        header: headers,
-        skipHeader: false,
-      });
+      const ws = XLSX.utils.aoa_to_sheet([
+        headers,
+        ...rows.map(r => columns.map(c => cell(r[c.key]))),
+      ]);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Current View');
 
@@ -828,7 +818,7 @@ export const useExploreAdditionalActionsMenu = (
           icon: <Icons.FileOutlined />,
           disabled: !canDownloadCSV,
           onClick: () => {
-            const sliceSelector = `#chart-id-${chartKey ?? slice?.slice_id}`;
+            const sliceSelector = `#chart-id-${chart?.id ?? slice?.slice_id}`;
             exportPivotExcel(
               `${sliceSelector} .pvtTable`,
               slice?.slice_name ?? t('pivoted_xlsx'),
@@ -1164,12 +1154,14 @@ export const useExploreAdditionalActionsMenu = (
       });
     }
 
-    menuItems.push({
-      key: MENU_KEYS.SHARE_SUBMENU,
-      type: 'submenu' as const,
-      label: t('Share'),
-      children: shareChildren,
-    });
+    if (canShareChart) {
+      menuItems.push({
+        key: MENU_KEYS.SHARE_SUBMENU,
+        type: 'submenu' as const,
+        label: t('Share'),
+        children: shareChildren,
+      });
+    }
 
     // Divider
     menuItems.push({ type: 'divider' as const });
@@ -1247,8 +1239,9 @@ export const useExploreAdditionalActionsMenu = (
     canDownloadCSV,
     canEditProperties,
     canModifySlice,
+    canShareChart,
     canViewQuery,
-    chartKey,
+    chart?.id,
     copyLink,
     dashboards,
     dashboardMenuItems,

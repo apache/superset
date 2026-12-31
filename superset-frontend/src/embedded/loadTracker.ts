@@ -30,12 +30,13 @@ import {
   TAB_TYPE,
   TABS_TYPE,
 } from 'src/dashboard/util/componentTypes';
+import { isEmptyFilterValue } from 'src/dataMask/utils';
 
 /**
  * loading: still waiting on the dashboard, its native filters or its charts;
  * partial: done with failures; ready: all loaded; failed: the dashboard
- * itself could not load (e.g. a guest token without access), or a filter it
- * waits on before rendering failed.
+ * itself could not load (e.g. a guest token without access), or it waits on a
+ * filter that the hidden filter bar can never apply.
  */
 export type DashboardLoadStatus = 'loading' | 'ready' | 'partial' | 'failed';
 
@@ -177,24 +178,6 @@ function getVisibleCharts(state: LoadTrackerInput): number[] {
 }
 
 /**
- * Whether a native filter's value is a real selection. `[]` and the
- * `[null, null]` cleared range are empty; `[null]` (a selected NULL) and
- * `[null, 5]` (an open-ended range) are values. Narrower than the dataMask
- * reducer's check, which also treats `[null]` as empty.
- */
-function hasFilterValue(value: unknown): boolean {
-  return (
-    value !== undefined &&
-    value !== null &&
-    !(
-      Array.isArray(value) &&
-      (value.length === 0 ||
-        (value.length === 2 && value.every(v => v === null)))
-    )
-  );
-}
-
-/**
  * Returns true while a native filter has a value (e.g. its default) that has
  * not been turned into a query filter yet. The filter bar applies it once the
  * filter has loaded, which makes the charts query again, so the charts'
@@ -231,31 +214,27 @@ function hasPendingNativeFilters(state: LoadTrackerInput): boolean {
       return true;
     }
     return (
-      hasFilterValue(mask?.filterState?.value) &&
+      !isEmptyFilterValue(mask?.filterState?.value, filter.filterType) &&
       Object.keys(mask?.extraFormData ?? {}).length === 0
     );
   });
 }
 
 /**
- * Returns true when a failed filter is holding the whole dashboard back. The
+ * Returns true when a filter is holding the whole dashboard back for good. The
  * dashboard waits for every `requiredFirst` filter (e.g. "Select first filter
- * value by default") to have a value before it renders (`useNativeFilters`),
- * so if that filter's query failed the charts never query and it can't
- * recover on its own.
+ * value by default") to have a value before it renders (`useNativeFilters`).
+ * With the filter bar off nothing will ever pick the value, so the dashboard
+ * shows "Unable to load dashboard" in place of its charts. A filter whose
+ * query failed does not block: the filter bar settles it on null.
  */
-function hasBlockingFailedFilter(state: LoadTrackerInput): boolean {
-  // With the filter bar off nothing will ever pick the value, so the
-  // dashboard shows "Unable to load dashboard" in place of its charts.
-  if (!state.failedNativeFilterIds?.size && !state.filterBarHidden) {
-    return false;
-  }
+function hasBlockingFilter(state: LoadTrackerInput): boolean {
+  if (!state.filterBarHidden) return false;
   return Object.values(state.nativeFilters?.filters ?? {}).some(
     filter =>
       filter?.type === NativeFilterType.NativeFilter &&
       filter.requiredFirst === true &&
       filter.filterType !== 'filter_time' &&
-      (state.filterBarHidden || state.failedNativeFilterIds?.has(filter.id)) &&
       state.dataMask?.[filter.id]?.filterState?.value === undefined,
   );
 }
@@ -264,7 +243,7 @@ function hasBlockingFailedFilter(state: LoadTrackerInput): boolean {
 export function summarizeLoadState(
   state: LoadTrackerInput,
 ): DashboardLoadState {
-  if (state.dashboardLoadFailed || hasBlockingFailedFilter(state)) {
+  if (state.dashboardLoadFailed || hasBlockingFilter(state)) {
     return {
       status: 'failed',
       totalCharts: 0,

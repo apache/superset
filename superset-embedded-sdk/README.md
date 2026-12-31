@@ -72,8 +72,22 @@ embedDashboard({
   referrerPolicy: "same-origin",
   // optional callback to customize permalink URLs
   resolvePermalinkUrl: ({ key }) => `https://my-app.com/analytics/share/${key}`,
+  // optional timeout in ms for each fetchGuestToken call (default: 30000, 0 disables it)
+  guestTokenFetchTimeoutMs: 10000,
 });
 ```
+
+`fetchGuestToken` must resolve to the guest token string. Superset's guest token endpoint responds with `{"token": "..."}`, so unwrap it before returning it. If the function resolves to the JSON object instead, the dashboard shows "Something went wrong with embedded authentication", and if it resolves to a `Response`, it stays on the loading spinner:
+
+```js
+async function fetchGuestTokenFromBackend() {
+  const response = await fetch("/my-backend/superset-guest-token");
+  const { token } = await response.json();
+  return token;
+}
+```
+
+Entries in `urlParams` other than Superset's own parameters reach the dashboard's charts, where a virtual dataset can read them with the `url_param` Jinja macro (with the `ENABLE_TEMPLATE_PROCESSING` feature flag on).
 
 You can also load the Embedded SDK from a CDN. The SDK will be available as `supersetEmbeddedSdk` globally:
 
@@ -86,6 +100,22 @@ You can also load the Embedded SDK from a CDN. The SDK will be available as `sup
   });
 </script>
 ```
+
+### Controlling the embedded dashboard
+
+`embedDashboard()` resolves to a handle with these methods: `getScrollSize`, `unmount`,
+`getDashboardPermalink`, `getActiveTabs`, `getDataMask`, `observeDataMask`, `setDataMask`,
+`getChartStates`, `getChartDataPayloads`, `setThemeConfig` and `setThemeMode`.
+`setDataMask` is not in the 0.4.0 release; it needs a later SDK release and a
+Superset version that includes it.
+
+```js
+const dashboard = await embedDashboard({ /* ... */ });
+const { height } = await dashboard.getScrollSize();
+```
+
+See [Dashboard handle methods](https://superset.apache.org/user-docs/using-superset/embedding#dashboard-handle-methods)
+in the Superset docs for what each one does.
 
 ## Authentication/Authorization with Guest Tokens
 
@@ -101,8 +131,11 @@ From the backend, http `POST` to `/security/guest_token` with some parameters to
 Guest tokens can have Row Level Security rules which filter data for the user carrying the token.
 
 The agent making the `POST` request must be authenticated with the `can_grant_guest_token` permission.
+If Superset is set up with OAuth or another SSO login, the agent can't log in to the API with a password by default. See [Logging in to the REST API with OAuth or SSO](https://superset.apache.org/admin-docs/security/#logging-in-to-the-rest-api-with-oauth-or-sso).
 
 Within your app, using the Guest Token will then allow authentication to your Superset instance via creating an Anonymous user object. This guest anonymous user will default to the public role as per this setting `GUEST_ROLE_NAME = "Public"`.
+
+Every guest gets that one role, so create a dedicated role with only the permissions embedded dashboards need and set `GUEST_ROLE_NAME` to it, rather than sharing `Public` with anonymous users. Leave `can explore on Superset` out of that role (`Admin`, `Alpha` and `Gamma` all include it): it is what adds actions such as **Edit chart** to the embedded dashboard. Scope each user in your backend instead: list only the dashboards that user should see in `resources`, and add `rls` clauses for their rows.
 
 The user parameters in the example below are optional and are provided as a means of passing user attributes that may be accessed in jinja templates inside your charts.
 
@@ -154,7 +187,7 @@ in the Superset [config.py](https://github.com/apache/superset/blob/master/super
 In this example, the configuration file includes the following setting:
 
 ```python
-GUEST_TOKEN_JWT_AUDIENCE="superset"
+GUEST_TOKEN_JWT_AUDIENCE = "superset"
 ```
 
 ### Setting the Initial Theme Mode
@@ -307,7 +340,7 @@ dashboard.observeChartFailure(({ chartId, chartName, errorMessage }) => {
 
 `ready` and `partial` wait for native filters with a default value to be applied, so the charts' results are already filtered. Without that wait, a dashboard with a default filter would go `ready`, then `loading` while the charts query again with the filter, then `ready` again.
 
-A filter that cannot apply its value is not waited for, so it never holds the status at `loading`. That covers every filter when the filter bar is turned off with `filters: { visible: false }`, and a filter whose own query fails (the filter bar shows an error in its place). In both cases the charts load without that filter's value. The exception is a filter set to "Select first filter value by default": the dashboard waits for it to pick a value before showing any charts, so if its query fails the status is `failed`.
+A filter that cannot apply its value is not waited for, so it never holds the status at `loading`. That covers every filter when the filter bar is turned off with `filters: { visible: false }`, and a filter whose own query fails (the filter bar shows an error in its place). In both cases the charts load without that filter's value. The exception is a filter set to "Select first filter value by default" when the filter bar is turned off: the dashboard waits for it to pick a value before showing any charts, so the status is `failed`. With the filter bar on, if the query of a "Select first filter value by default" filter fails before it has picked a value, and it is also set to "Filter value is required" without "Inverse selection", its charts load empty and the status is still `ready`.
 
 Only the charts in the tab or tabs the user is looking at are counted. Charts in other tabs are ignored until the user opens that tab. A dashboard without tabs counts every chart. A chart whose query was cancelled counts as loaded.
 

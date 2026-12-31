@@ -638,3 +638,42 @@ def test_send_wraps_other_errors_in_notification_error(
 
     with pytest.raises(NotificationError, match="connection refused"):
         _make_sendable_notification().send()
+
+
+def test_email_notification_embedded_data_float_format() -> None:
+    """Float formatting in email tables preserves full precision."""
+    from superset.reports.models import ReportRecipients, ReportRecipientType
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.email import EmailNotification
+
+    content = NotificationContent(
+        name="test float alert",
+        embedded_data=pd.DataFrame(
+            {
+                "big_float": [12345678901234.56],
+                "small_float": [0.1234567891],
+                "simple_float": [1.5],
+            }
+        ),
+        description="Float test",
+        header_data={
+            "notification_format": "PNG",
+            "notification_type": "Alert",
+            "editors": [1],
+            "notification_source": None,
+            "chart_id": None,
+            "dashboard_id": None,
+            "slack_channels": None,
+            "execution_id": "test-execution-id",
+        },
+    )
+    recipient = ReportRecipients(
+        type=ReportRecipientType.EMAIL,
+        recipient_config_json='{"target": "test@example.com"}',
+    )
+    notification = EmailNotification(recipient=recipient, content=content)
+    body = notification._get_content().body
+
+    assert "12345678901234.56" in body
+    assert "0.1234567891" in body
+    assert "<td>1.5</td>" in body

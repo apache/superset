@@ -52,6 +52,16 @@ jest.mock('src/utils/downloadAsPivotExcel', () => ({
   default: jest.fn(),
 }));
 
+const mockXlsxWriteFile = jest.fn();
+jest.mock('xlsx', () => {
+  const actual = jest.requireActual('xlsx');
+  return {
+    __esModule: true,
+    ...actual,
+    default: { ...actual, writeFile: mockXlsxWriteFile },
+  };
+});
+
 const mockDownloadAsImage = downloadAsImage as jest.MockedFunction<
   typeof downloadAsImage
 >;
@@ -459,6 +469,47 @@ test('Export Current View JSON keeps BigInt row values instead of throwing', asy
   expect(mockExportChart).not.toHaveBeenCalled();
 });
 
+test('Export Current View Excel keeps two columns with the same header, in order', async () => {
+  render(
+    <TestComponent
+      {...defaultProps}
+      latestQueryFormData={{
+        datasource: '1__table',
+        viz_type: 'table',
+      }}
+      ownState={{
+        clientView: {
+          rows: [{ city: 'Oslo', 'Main total': 60, '# total': 78 }],
+          columns: [
+            { key: 'city', label: 'city' },
+            { key: 'Main total', label: 'total' },
+            { key: '# total', label: 'total' },
+          ],
+        },
+      }}
+    />,
+    { useRedux: true },
+  );
+
+  await userEvent.hover(await screen.findByText('Data Export Options'));
+  await userEvent.hover(await screen.findByText('Export Current View'));
+  const items = await screen.findAllByText('Export to Excel');
+  await userEvent.click(items[items.length - 1]);
+
+  await waitFor(() => {
+    expect(mockXlsxWriteFile).toHaveBeenCalled();
+  });
+  const { utils } = jest.requireActual('xlsx');
+  const [[workbook]] = mockXlsxWriteFile.mock.calls;
+  expect(
+    utils.sheet_to_json(workbook.Sheets['Current View'], { header: 1 }),
+  ).toEqual([
+    ['city', 'total', 'total'],
+    ['Oslo', 60, 78],
+  ]);
+  expect(mockExportChart).not.toHaveBeenCalled();
+});
+
 const CHART_SELECTOR = '.panel-body .chart-container';
 const SLICE_NAME = 'My chart';
 const CHART_ID = 42;
@@ -614,6 +665,25 @@ test('the item stays hidden while the feature flag is off', async () => {
   expect(screen.queryByText('View version history')).not.toBeInTheDocument();
 });
 
+test('shows the Share submenu to a user with can_share_chart', async () => {
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    { ...gammaUser, roles: { Gamma: [['can_share_chart', 'Superset']] } },
+  );
+
+  expect(await screen.findByText('Share')).toBeInTheDocument();
+});
+
+test('hides the Share submenu from a user without can_share_chart', async () => {
+  renderMenuFor(
+    { slice_id: 1, slice_name: 'Test Chart', editors: [] },
+    gammaUser,
+  );
+
+  await screen.findByText('View query');
+  expect(screen.queryByText('Share')).not.toBeInTheDocument();
+});
+
 test('Export All Data JPEG screenshot passes addWarningToast to downloadAsImage', async () => {
   render(<TestComponent {...defaultProps} />, {
     useRedux: true,
@@ -708,33 +778,51 @@ test('A Big Number with Trendline chart keeps its data exports', async () => {
   expect(await screen.findByText('Export to .CSV')).toBeInTheDocument();
 });
 
-test('Export to Pivoted Excel finds the pivot table of an unsaved chart', async () => {
-  const mockGetChartKey = exploreUtils.getChartKey as jest.Mock;
-  const { getChartKey: actualGetChartKey } = jest.requireActual(
-    'src/explore/exploreUtils',
-  );
-  mockGetChartKey.mockImplementation(actualGetChartKey);
-  try {
-    render(
-      <TestComponent {...defaultProps} slice={undefined as unknown as Slice} />,
-      {
-        useRedux: true,
-        initialState: {
-          explore: { form_data: { viz_type: 'pivot_table_v2' } },
+test.each([
+  ['a saved chart', { slice: { slice_id: 42 } }, 42],
+  ['a chart known only by form data', { form_data: { slice_id: 42 } }, 42],
+  ['an unsaved chart', {}, 0],
+])(
+  'Export to Pivoted Excel finds the pivot table of %s',
+  async (_label, exploreState, expectedKey) => {
+    const mockGetChartKey = exploreUtils.getChartKey as jest.Mock;
+    const { getChartKey: actualGetChartKey } = jest.requireActual(
+      'src/explore/exploreUtils',
+    );
+    mockGetChartKey.mockImplementation(actualGetChartKey);
+    try {
+      // No `slice` prop, so the selector can only come from Explore state.
+      render(
+        <TestComponent
+          {...defaultProps}
+          slice={undefined as unknown as Slice}
+        />,
+        {
+          useRedux: true,
+          initialState: {
+            explore: {
+              ...exploreState,
+              form_data: {
+                viz_type: 'pivot_table_v2',
+                ...(exploreState as { form_data?: object }).form_data,
+              },
+            },
+            charts: { [expectedKey]: { ...chart, id: expectedKey } },
+          },
         },
-      },
-    );
+      );
 
-    await userEvent.hover(await screen.findByText('Data Export Options'));
-    await userEvent.hover(await screen.findByText('Export All Data'));
-    await userEvent.click(await screen.findByText('Export to Pivoted Excel'));
+      await userEvent.hover(await screen.findByText('Data Export Options'));
+      await userEvent.hover(await screen.findByText('Export All Data'));
+      await userEvent.click(await screen.findByText('Export to Pivoted Excel'));
 
-    expect(exportPivotExcel).toHaveBeenCalledWith(
-      '#chart-id-0 .pvtTable',
-      'pivoted_xlsx',
-      mockAddWarningToast,
-    );
-  } finally {
-    mockGetChartKey.mockImplementation(() => 'test_chart_key');
-  }
-});
+      expect(exportPivotExcel).toHaveBeenCalledWith(
+        `#chart-id-${expectedKey} .pvtTable`,
+        'pivoted_xlsx',
+        mockAddWarningToast,
+      );
+    } finally {
+      mockGetChartKey.mockImplementation(() => 'test_chart_key');
+    }
+  },
+);

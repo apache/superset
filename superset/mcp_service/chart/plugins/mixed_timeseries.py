@@ -29,6 +29,7 @@ from superset.mcp_service.chart.chart_utils import (
     is_column_truly_temporal,
     map_mixed_timeseries_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import (
     ChartError,
@@ -48,6 +49,38 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
     resizes_saved_preview = True
     chart_type = "mixed_timeseries"
     display_name = "Mixed Timeseries"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=(
+            "trend",
+            "correlation",
+        ),
+        question=(
+            "How do two metrics with different units or shapes develop over the "
+            "same period?"
+        ),
+        data=(
+            "A shared temporal `x`, primary `y` metrics and `y_secondary` metrics, "
+            "each with its own kind and filters. Works best with one or two series "
+            "on each side."
+        ),
+        method=(
+            "Two queries share one time axis, and the secondary metrics use their own "
+            "y axis. The two scales are independent, so where the lines cross and how "
+            "steep they look are results of scaling, not facts. Two series that both "
+            "trend upward correlate even when unrelated: compare changes or rates "
+            "before claiming a relation."
+        ),
+        avoid=(
+            "Metrics with the same unit, which belong on one axis; many series; "
+            "proving a causal relation."
+        ),
+        alternatives={
+            "xy": ("the metrics share a unit"),
+            "bubble_v2": (
+                "the relation between measures across entities is the question"
+            ),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "mixed_timeseries": "Mixed Timeseries Chart",
     }
@@ -119,6 +152,9 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
         refs: list[ColumnRef] = [config.x]
         refs.extend(config.y)
         refs.extend(config.y_secondary)
+        for metric in (config.series_limit_metric_b, config.timeseries_limit_metric_b):
+            if metric is not None:
+                refs.append(metric)
         if config.group_by:
             refs.extend(config.group_by)
         if config.group_by_secondary:
@@ -158,28 +194,30 @@ class MixedTimeseriesChartPlugin(BaseChartPlugin):
         config_dict = config.model_dump(exclude_unset=True)
 
         def _norm_single(key: str) -> None:
-            if config_dict.get(key):
-                config_dict[key]["name"] = DatasetValidator.get_canonical_column_name(
-                    config_dict[key]["name"], dataset_context
-                )
+            if col := config_dict.get(key):
+                _norm_ref(col)
+
+        def _norm_ref(col: dict[str, Any]) -> None:
+            """Canonicalize saved identities without changing SQL expressions."""
+            if col.get("sql_expression"):
+                return
+            canonical = (
+                DatasetValidator.get_canonical_metric_name
+                if col.get("saved_metric")
+                else DatasetValidator.get_canonical_column_name
+            )
+            col["name"] = canonical(col["name"], dataset_context)
 
         def _norm_list(key: str) -> None:
             if config_dict.get(key):
                 for col in config_dict[key]:
-                    if col.get("sql_expression"):
-                        continue
-                    if col.get("saved_metric"):
-                        col["name"] = DatasetValidator.get_canonical_metric_name(
-                            col["name"], dataset_context
-                        )
-                    else:
-                        col["name"] = DatasetValidator.get_canonical_column_name(
-                            col["name"], dataset_context
-                        )
+                    _norm_ref(col)
 
         _norm_single("x")
         _norm_list("y")
         _norm_list("y_secondary")
+        _norm_single("series_limit_metric_b")
+        _norm_single("timeseries_limit_metric_b")
         _norm_list("group_by")
         _norm_list("group_by_secondary")
         DatasetValidator.normalize_filters(config_dict, dataset_context)

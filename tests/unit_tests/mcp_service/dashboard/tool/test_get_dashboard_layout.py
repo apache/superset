@@ -438,6 +438,24 @@ def test_extract_layout_handles_missing_root():
     assert charts == []
 
 
+def test_extract_layout_lists_tabs_in_children_order_not_key_order() -> None:
+    def tab(name: str, children: list[str]) -> dict[str, Any]:
+        return {"type": "TAB", "children": children, "meta": {"text": name}}
+
+    position = {
+        "ROOT_ID": {"type": "ROOT", "children": ["TABS-1"]},
+        "TAB-second": tab("Second", []),
+        "TAB-inner": tab("Inner", []),
+        "TAB-first": tab("First", ["TABS-2"]),
+        "TABS-2": {"type": "TABS", "children": ["TAB-inner"]},
+        "TABS-1": {"type": "TABS", "children": ["TAB-first", "TAB-second"]},
+    }
+
+    tabs, _ = _extract_layout_from_position(json.dumps(position))
+
+    assert [tab.name for tab in tabs] == ["First", "Inner", "Second"]
+
+
 def test_get_dashboard_info_omitted_fields_references_layout_tool():
     """The position_json omission message must point agents at get_dashboard_layout."""
     from superset.mcp_service.dashboard.schemas import _build_omitted_fields
