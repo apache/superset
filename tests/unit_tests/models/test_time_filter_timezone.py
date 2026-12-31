@@ -788,6 +788,7 @@ def test_last_hour_across_a_dst_change(
     assert f"day < '{until}'" in result.query, result.query
 
 
+@pytest.mark.parametrize("time_range", ["1 hour ago : now", "-1 hour : now"])
 @pytest.mark.parametrize(
     ("utc_now", "since", "until"),
     [
@@ -800,6 +801,7 @@ def test_last_hour_across_a_dst_change(
 def test_sub_day_human_shift_across_a_dst_change(
     mocker: MockerFixture,
     request: pytest.FixtureRequest,
+    time_range: str,
     utc_now: str,
     since: str,
     until: str,
@@ -815,7 +817,7 @@ def test_sub_day_human_shift_across_a_dst_change(
             {
                 "col": "day",
                 "op": "TEMPORAL_RANGE",
-                "val": "1 hour ago : now",
+                "val": time_range,
             }
         ],
         is_timeseries=False,

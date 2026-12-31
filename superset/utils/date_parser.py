@@ -361,14 +361,13 @@ def parse_human_datetime(human_readable: str) -> datetime:
         )
     if (
         shift
-        and shift[3] is not None
         and shift[2] in _SUBDAY_UNITS
         and (zone := _reference_zone.get()) is not None
         and _reference_now.get() is not None
     ):
         # A sub-day shift counts elapsed time, so across a DST change the wall
         # clock does not move by the same amount (or, in the skipped hour, at
-        # all). Parsedatetime works on wall-clock fields; do the arithmetic on
+        # all). The parsers work on wall-clock fields; do the arithmetic on
         # the dataset zone's timeline instead.
         sign, digits, unit, direction = shift
         count = -int(digits) if sign == "-" or direction == "ago" else int(digits)
