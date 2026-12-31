@@ -3553,6 +3553,8 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # MySQL-family dialects, so the exp.Command fallback below never
             # sees it there.
             exp.Analyze,
+            # Databricks OPTIMIZE rewrites table storage, including ZORDER.
+            exp.Optimize,
             # KILL terminates another session's connection or running query.
             # Structured on MySQL-family dialects (never falls back to
             # exp.Command), so without this it reads as a safe no-op.

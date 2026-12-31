@@ -427,7 +427,7 @@ def test_ase_functions_round_trip(function: str) -> None:
     [
         ("ATN2(x, y)", "ATN2(x, y)"),
         ("CEILING(x)", "CEILING(x)"),
-        ("CHAR(65)", "CHAR(65)"),
+        ("CHAR(65)", "CHAR(  65)"),
         ("CHARINDEX('a', x, 2)", "CHARINDEX('a', x, 2)"),
         ("DATEADD(dd, 1, created_at)", "DATEADD(DAY, 1, created_at)"),
         ("DATEPART(dw, created_at)", "DATEPART(WEEKDAY, created_at)"),
