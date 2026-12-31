@@ -229,6 +229,7 @@ def _inject_contribution_totals(
     stripped from the cache key, so this affects only the result, not the key.
     """
     from superset.common.query_context_processor import declares_window, is_summable
+    from superset.common.utils.dataframe_utils import df_columns_to_num
     from superset.common.utils.query_cache_manager import QueryCacheManager
 
     cache = QueryCacheManager.get(key=totals_cache_key, region=CacheRegion.DATA)
@@ -251,6 +252,7 @@ def _inject_contribution_totals(
         raise SupersetException(
             f"Window totals expected but not found under {totals_cache_key}"
         )
+    df_columns_to_num(df, list(df.columns))
     totals = {col: df[col].sum() for col in df.columns if is_summable(df[col])}
     for post_processing in query_obj.post_processing or []:
         if post_processing.get("operation") == "contribution":
