@@ -1003,6 +1003,12 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s saved query on this database will also be permanently deleted, for every user who saved it."
+msgid_plural "%s saved queries on this database will also be permanently deleted, for every user who saved them."
+msgstr[0] ""
+msgstr[1] ""
+
+#, python-format
 msgid "%s second"
 msgid_plural "%s seconds"
 msgstr[0] ""
@@ -17753,6 +17759,10 @@ msgid "The table \"%(table_name)s\" does not exist. A valid table must be used t
 msgstr ""
 
 msgid "The table was deleted or renamed in the database."
+msgstr ""
+
+#, python-format
+msgid "The table was replaced, but a foreign key in another table still points at the old one, which is now called %(old_table)s. %(error)s"
 msgstr ""
 
 msgid "The time column for the visualization. Note that you can define arbitrary expression that return a DATETIME column in the table. Also note that the filter below is applied against this column or expression"

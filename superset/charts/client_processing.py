@@ -562,6 +562,22 @@ def _numeric_guarded(
     return reduce
 
 
+def _group_spans(index: pd.MultiIndex) -> dict[tuple[Any, ...], tuple[int, int]]:
+    """Map every label prefix of a MultiIndex to its `(start, stop)` positions.
+
+    Computed in one pass so that locating a group never needs a prefix lookup
+    on an index that has since had totals inserted, which is no longer
+    lexsorted and logs a PerformanceWarning per lookup. The empty prefix spans
+    the whole index; groups are contiguous because pivoting sorts by group.
+    """
+    spans: dict[tuple[Any, ...], list[int]] = {}
+    for position, label in enumerate(index):
+        for level in range(index.nlevels):
+            span = spans.setdefault(label[:level], [position, position])
+            span[1] = position + 1
+    return {prefix: (start, stop) for prefix, (start, stop) in spans.items()}
+
+
 def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-statements, too-many-branches  # noqa: C901
     df: pd.DataFrame,
     rows: list[str],
@@ -756,56 +772,60 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
             # when we applied metrics on rows, we switched the columns and rows
             # so checking column type doesn't apply. Replace everything with np.nan
             df.replace("SUPERSET_PANDAS_NAN", np.nan, inplace=True)
-        for level in range(df.columns.nlevels):
-            subgroups = {group[:level] for group in groups}
-            subtotals: dict[tuple[Any, ...], pd.Series] = {}
-            positions: list[tuple[int, tuple[Any, ...]]] = []
-            for subgroup in subgroups:
-                slice_ = df.columns.get_loc(subgroup)
-                block = df.iloc[:, slice_]
-                if aggfunc != CURRENCY_CONTEXT_AGGREGATION:
-                    # A metric column can hold non-numeric values (a literal
-                    # "NULL", say), which a reduction across columns cannot add
-                    # to a number. The row totals below already coerce; do the
-                    # same here so a total means the same thing on both axes.
-                    block = block.apply(pd.to_numeric, errors="coerce")
-                source, reducer = collapse(block)
-                mixed_metrics = (
-                    source is None and aggfunc != CURRENCY_CONTEXT_AGGREGATION
-                )
-                if mixed_metrics:
-                    subtotal = pd.Series(np.nan, index=block.index)
-                elif percent_mode:
-                    subtotal = _reduce(source, reducer, axis=1)
-                else:
-                    subtotal = summarize_frame(aggfunc, block, axis=1)
-                depth = df.columns.nlevels - len(subgroup) - 1
-                total = metric_name if level == 0 else __("Subtotal")
-                subtotal_name = tuple([*subgroup, total, *([""] * depth)])  # noqa: C409
-                subtotals[subtotal_name] = subtotal
-                positions.append((int(slice_.stop), subtotal_name))
-                inserted_columns.append(subtotal_name)
-                if mixed_metrics:
-                    mixed_metric_totals.append(subtotal_name)
-                column_prefix_depth[subtotal_name] = (
-                    level if combine_metrics else max(0, level - 1)
-                )
+        # Every group's columns are located on the leaf columns before anything
+        # is inserted: the columns lose their lexsort order as soon as a total
+        # is added, and a prefix lookup on such an index logs a
+        # PerformanceWarning per subgroup. A subtotal only ever reads the leaf
+        # columns of its own group, so all levels are computed from the leaf
+        # frame and spliced in together, which also keeps the frame from
+        # fragmenting when many subtotals are added.
+        group_spans = _group_spans(groups)
 
-            if not subtotals:
-                continue
-            # Batch each level so adding many subtotals does not fragment the
-            # frame. Deeper levels still see the preceding levels' totals.
-            # Preserve level ordering: rebuilding from tuples can make this
-            # unsorted and trigger lexsort PerformanceWarnings on prefix lookup.
+        subtotals: dict[tuple[Any, ...], pd.Series] = {}
+        positions: list[tuple[int, int, tuple[Any, ...]]] = []
+        for subgroup, (start, stop) in group_spans.items():
+            level = len(subgroup)
+            block = df.iloc[:, start:stop]
+            if aggfunc != CURRENCY_CONTEXT_AGGREGATION:
+                # A metric column can hold non-numeric values (a literal
+                # "NULL", say), which a reduction across columns cannot add
+                # to a number. The row totals below already coerce; do the
+                # same here so a total means the same thing on both axes.
+                block = block.apply(pd.to_numeric, errors="coerce")
+            source, reducer = collapse(block)
+            mixed_metrics = source is None and aggfunc != CURRENCY_CONTEXT_AGGREGATION
+            if mixed_metrics:
+                subtotal = pd.Series(np.nan, index=block.index)
+            elif percent_mode:
+                subtotal = _reduce(source, reducer, axis=1)
+            else:
+                subtotal = summarize_frame(aggfunc, block, axis=1)
+            depth = groups.nlevels - level - 1
+            total = metric_name if level == 0 else __("Subtotal")
+            subtotal_name = tuple([*subgroup, total, *([""] * depth)])  # noqa: C409
+            subtotals[subtotal_name] = subtotal
+            # A deeper subtotal sits before the shallower one closing at the
+            # same column, so ties sort by descending level.
+            positions.append((stop, -level, subtotal_name))
+            inserted_columns.append(subtotal_name)
+            if mixed_metrics:
+                mixed_metric_totals.append(subtotal_name)
+            column_prefix_depth[subtotal_name] = (
+                level if combine_metrics else max(0, level - 1)
+            )
+
+        if subtotals:
             # Place values by position: Index.insert can coerce the empty
             # padding of a temporal label to NaT, which label lookup would miss.
             width = df.shape[1]
             column_order = df.columns
             take = list(range(width))
-            for offset, (position, name) in sorted(
-                enumerate(positions), key=lambda item: item[1][0], reverse=True
-            ):
-                if name in df.columns:
+            known = set(column_order)
+            order = sorted(
+                enumerate(positions), key=lambda item: item[1][:2], reverse=True
+            )
+            for offset, (position, _level, name) in order:
+                if name in known:
                     raise ValueError(f"cannot insert {name}, already exists")
                 column_order = column_order.insert(position, name)
                 take.insert(position, width + offset)
@@ -815,48 +835,50 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
             df.columns = column_order
 
     if rows and show_columns_total:
-        # add subtotal for each group and overall total; we start from the
-        # overall group, and iterate deeper into subgroups
+        # add subtotal for each group and overall total. Every group's rows are
+        # located on the leaf index before anything is inserted: the index
+        # loses its lexsort order as soon as a total row is added, and a prefix
+        # lookup on such an index logs a PerformanceWarning per subgroup. A
+        # subtotal only ever reads the leaf rows of its own group, so all
+        # levels are computed from the leaf frame and spliced in together.
         groups = df.index
-        for level in range(df.index.nlevels):
-            subgroups = {group[:level] for group in groups}
-            for subgroup in subgroups:
-                try:
-                    slice_ = df.index.get_loc(subgroup)
-                except Exception:  # pylint: disable=broad-except
-                    logger.exception(
-                        "Error getting location for subgroup %s from %s",
-                        subgroup,
-                        groups,
-                    )
-                    raise
+        leaf_values = df.drop(columns=mixed_metric_totals)
+        group_spans = _group_spans(groups)
 
-                # These labels were inserted above; no columns are removed
-                # before this point. Keep strict lookup to catch broken invariants.
-                subtotal_values = df.iloc[slice_, :].drop(columns=mixed_metric_totals)
-                if aggfunc != CURRENCY_CONTEXT_AGGREGATION:
-                    subtotal_values = subtotal_values.apply(
-                        pd.to_numeric, errors="coerce"
-                    )
-                if percent_mode:
-                    subtotal = subtotal_values.apply(
-                        lambda series: _reduce(series, collapse(series.to_frame())[1])
-                    )
-                else:
-                    subtotal = summarize_frame(aggfunc, subtotal_values, axis=0)
-                depth = groups.nlevels - len(subgroup) - 1
-                total = metric_name if level == 0 else __("Subtotal")
-                subtotal.name = tuple([*subgroup, total, *([""] * depth)])  # noqa: C409
-                # insert row after subgroup
-                df = pd.concat(
-                    [
-                        df[: slice_.stop],
-                        subtotal.to_frame().T.reindex(columns=df.columns),
-                        df[slice_.stop :],
-                    ]
+        pending: list[tuple[int, int, pd.DataFrame]] = []
+        for subgroup, (start, stop) in group_spans.items():
+            level = len(subgroup)
+            subtotal_values = leaf_values.iloc[start:stop, :]
+            if aggfunc != CURRENCY_CONTEXT_AGGREGATION:
+                subtotal_values = subtotal_values.apply(pd.to_numeric, errors="coerce")
+            if percent_mode:
+                subtotal = subtotal_values.apply(
+                    lambda series: _reduce(series, collapse(series.to_frame())[1])
                 )
-                inserted_rows.append(subtotal.name)
-                row_prefix_depth[subtotal.name] = level
+            else:
+                subtotal = summarize_frame(aggfunc, subtotal_values, axis=0)
+            depth = groups.nlevels - level - 1
+            total = metric_name if level == 0 else __("Subtotal")
+            subtotal.name = tuple([*subgroup, total, *([""] * depth)])  # noqa: C409
+            # A deeper subtotal sits before the shallower one closing at the
+            # same row, so sort ties by descending level.
+            pending.append(
+                (
+                    stop,
+                    -level,
+                    subtotal.to_frame().T.reindex(columns=df.columns),
+                )
+            )
+            inserted_rows.append(subtotal.name)
+            row_prefix_depth[subtotal.name] = level
+
+        pending.sort(key=lambda item: item[:2])
+        height = df.shape[0]
+        take = list(range(height))
+        for offset, (stop, _level, _frame) in reversed(list(enumerate(pending))):
+            take.insert(stop, height + offset)
+        df = pd.concat([df, *(frame for _stop, _level, frame in pending)])
+        df = df.iloc[take, :]
 
     # A non-additive metric's totals come from the database rollups the chart
     # computed, in Actual Values mode as in the percent modes: reducing the
@@ -1731,14 +1753,16 @@ def percent_difference(original: Any, comparison: Any) -> float:
     """
     ``calculateDifferences``' percent difference, which is a ratio not a percent.
 
-    A zero operand short-circuits to a whole step in one direction rather than
-    dividing, and the denominator is an absolute value, so a positive metric
-    against a negative comparison grows the ratio instead of flipping its sign.
+    A zero operand short-circuits to a whole step in the direction of the
+    change rather than dividing, and the denominator is an absolute value, so
+    the ratio always has the sign of ``original - comparison``: a positive
+    metric against a negative comparison grows the ratio instead of flipping
+    its sign, and a loss measured against zero is a decrease.
     """
     if not original and not comparison:
         return 0
     if not original or not comparison:
-        return 1 if original else -1
+        return 1 if original - comparison > 0 else -1
     return (original - comparison) / abs(comparison)
 
 
