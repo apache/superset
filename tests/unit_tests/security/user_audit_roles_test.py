@@ -85,6 +85,13 @@ def _commit_in_another_session(user_id: int, **changes: Any) -> None:
         other.commit()
 
 
+def _rename_role_in_another_session(name: str, new_name: str) -> None:
+    """Rename a role the way another request would, in a session of its own."""
+    with Session(db.session.get_bind()) as other:
+        other.query(Role).filter_by(name=name).one().name = new_name
+        other.commit()
+
+
 def _stored(user_id: int) -> dict[str, Any]:
     """The audit payload as the database holds it."""
     db.session.expire_all()
@@ -372,6 +379,112 @@ def test_user_updated_keeps_pending_changes_over_an_earlier_edit(
     }
     audit.assert_called_once_with("UserUpdated", expected)
     assert _stored(user_id) == expected
+
+
+@pytest.mark.parametrize(
+    "case,stored_roles,pending_roles,recorded_roles",
+    [
+        ("removed", ["keep", "blue"], ["keep"], ["keep"]),
+        ("added", ["keep"], ["keep", "blue"], ["green", "keep"]),
+        ("kept", ["keep", "blue"], ["keep", "blue"], ["green", "keep"]),
+        ("only_one_removed", ["blue"], [], []),
+    ],
+)
+@patch("superset.security.manager._log_audit_event")
+def test_user_updated_follows_a_role_another_session_renamed(
+    audit: MagicMock,
+    case: str,
+    stored_roles: list[str],
+    pending_roles: list[str],
+    recorded_roles: list[str],
+    after_each: None,  # noqa: F811
+) -> None:
+    """The edit being saved replaces the user's roles, and another session
+    renames one of those roles before ``pre_update``. The edit still holds
+    the role under its old name; the record lists the roles the save leaves
+    stored, under the names they are stored with."""
+    prefix = f"audit_values_role_renamed_{case}"
+    user = _make_persisted_user(prefix)
+    user_id = user.id
+    user.roles = [_role(db.session, f"{prefix}_{name}") for name in stored_roles]
+    for name in pending_roles:
+        _role(db.session, f"{prefix}_{name}")
+    db.session.commit()
+    api = _api_for()
+    api.appbuilder.sm.current_user.id = user_id
+    db.session.expire_all()
+    user = api.datamodel.get(user_id)
+    # The edit loads the roles it sets, and the ones it replaces, before the
+    # other session renames one.
+    with db.session.no_autoflush:
+        user.roles = [_role(db.session, f"{prefix}_{name}") for name in pending_roles]
+
+    _rename_role_in_another_session(f"{prefix}_blue", f"{prefix}_green")
+    api.pre_update(user, {})
+    api.datamodel.edit(user)
+    api.post_update(user)
+
+    expected = {
+        "target_username": prefix,
+        "target_user_id": user_id,
+        "email": f"{prefix}@example.org",
+        "active": True,
+        "roles": [f"{prefix}_{name}" for name in recorded_roles],
+    }
+    audit.assert_called_once_with("UserUpdated", expected)
+    assert _stored(user_id) == expected
+
+
+@patch("superset.security.manager._log_audit_event")
+def test_user_updated_lists_a_role_the_edit_creates(
+    audit: MagicMock,
+    after_each: None,  # noqa: F811
+) -> None:
+    """A role added to the user before it has a stored row of its own has no
+    id to read by; it is recorded under the name the save stores it with."""
+    username = "audit_values_role_created"
+    user_id = _make_persisted_user(username).id
+    api = _api_for()
+    api.appbuilder.sm.current_user.id = user_id
+    db.session.expire_all()
+    user = api.datamodel.get(user_id)
+    with db.session.no_autoflush:
+        user.roles = [*user.roles, Role(name=f"{username}_role")]
+
+        api.pre_update(user, {})
+    api.datamodel.edit(user)
+    api.post_update(user)
+
+    expected = {
+        "target_username": username,
+        "target_user_id": user_id,
+        "email": f"{username}@example.org",
+        "active": True,
+        "roles": ["Admin", f"{username}_role"],
+    }
+    audit.assert_called_once_with("UserUpdated", expected)
+    assert _stored(user_id) == expected
+
+
+def test_role_deleted_by_another_session_is_left_out(
+    after_each: None,  # noqa: F811
+) -> None:
+    """A role the edit adds, deleted by another session before the values are
+    read, has no stored name to record."""
+    username = "audit_values_role_deleted"
+    user = _make_persisted_user(username)
+    role_name = f"{username}_role"
+    _role(db.session, role_name)
+    db.session.expire_all()
+    with db.session.no_autoflush:
+        user.roles = [*user.roles, _role(db.session, role_name)]
+    with Session(db.session.get_bind()) as other:
+        other.delete(other.query(Role).filter_by(name=role_name).one())
+        other.commit()
+
+    _capture_user_audit_values(user)
+
+    assert user._audit_values["roles"] == ["Admin"]
 
 
 def test_user_without_a_stored_row_is_read_as_it_is(

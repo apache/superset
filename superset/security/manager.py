@@ -95,7 +95,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine.base import Connection
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import joinedload, object_session
+from sqlalchemy.orm import aliased, joinedload, object_session
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.exc import MultipleResultsFound
 from sqlalchemy.orm.mapper import Mapper
@@ -456,6 +456,12 @@ def _stored_user_audit_values(
     those and leaves every other column and role as stored. The pending
     changes come from the attribute history, which loads nothing.
 
+    Pending role changes are matched by role id, and the statement reads the
+    roles being added along with the stored ones, so a role another session
+    renamed after ``user`` was loaded is recorded under its stored name. A
+    role being added that has no stored row yet is recorded under the name it
+    has in memory; one whose row is gone by the read is left out.
+
     A save that commits between this read and the write of ``user`` is not
     seen; the row is not locked for the audit record.
 
@@ -468,10 +474,30 @@ def _stored_user_audit_values(
     state = inspect(user)
     model = state.mapper.class_
     role_model = state.mapper.relationships["roles"].mapper.class_
+    stored_role = aliased(role_model)
+    pending_roles = state.attrs.roles.history
+    # The identity is read from the instance state, which loads nothing; a
+    # role that was never flushed has none.
+    added = {role: inspect(role).identity for role in pending_roles.added}
+    added_ids = [identity[0] for identity in added.values() if identity]
+    removed_ids = {
+        identity[0]
+        for identity in (inspect(role).identity for role in pending_roles.deleted)
+        if identity
+    }
+    is_role_read = model.roles.any(role_model.id == stored_role.id)
+    if added_ids:
+        is_role_read = or_(is_role_read, stored_role.id.in_(added_ids))
     rows = connection.execute(
-        select(model.username, model.email, model.active, role_model.name)
+        select(
+            model.username,
+            model.email,
+            model.active,
+            stored_role.id,
+            stored_role.name,
+        )
         .select_from(model)
-        .outerjoin(model.roles)
+        .outerjoin(stored_role, is_role_read)
         .where(model.id == user.id)
     ).all()
     if not rows:
@@ -485,11 +511,9 @@ def _stored_user_audit_values(
         attribute = _USER_AUDIT_ATTRIBUTES[key]
         if state.attrs[attribute].history.has_changes():
             values[key] = getattr(user, attribute)
-    # The outer join returns one row with no role name for a user without roles.
-    roles = {row[3] for row in rows if row[3] is not None}
-    pending_roles = state.attrs.roles.history
-    roles.difference_update(role.name for role in pending_roles.deleted)
-    roles.update(role.name for role in pending_roles.added)
+    # The outer join returns one row with no role for a user without roles.
+    roles = {row[4] for row in rows if row[3] is not None and row[3] not in removed_ids}
+    roles.update(role.name for role, identity in added.items() if not identity)
     values["roles"] = sorted(roles)
     return values
 
