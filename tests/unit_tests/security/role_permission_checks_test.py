@@ -231,7 +231,10 @@ def test_role_sync_runs_the_guest_role_check(
 @pytest.fixture
 def custom_role() -> Iterator[tuple[Role, dict[str, int]]]:
     """A role plus one Admin-only and one ordinary permission view, persisted."""
-    db.metadata.create_all(db.engine)
+    # The role tables live in Flask-AppBuilder's metadata. ``db.metadata`` is a
+    # separate registry holding only ``db.Model`` tables that other test modules
+    # declare, which this fixture has no use for.
+    Role.metadata.create_all(db.engine)
     pvms = {
         "admin_only": _pvm("can_write", "Role"),
         "ordinary": _pvm("can_read", "Dashboard"),
