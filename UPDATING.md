@@ -139,6 +139,17 @@ assists people when migrating to a new version.
   `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
   groupings, and cached results may show the old values until they expire.
 
+- Microsoft SQL Server and Azure Synapse `timestamp`/`rowversion` columns are no
+  longer classified as temporal. In T-SQL, `timestamp` is a synonym for
+  `rowversion`, a binary(8) version stamp with no date or time in it. Existing
+  datasets keep their stored temporal flag, and syncing columns does not clear
+  it. Charts that apply a time range to such a column fail with a SQL Server
+  conversion error, so dataset owners should untick "Is temporal" on the column
+  in the dataset editor, pick a real datetime column as the default if this one
+  was the default, and update any charts that use it. SAP Sybase `timestamp`
+  columns are unchanged, since that spec also serves SQL Anywhere, where
+  `timestamp` is a real datetime.
+
 - IBM Netezza columns whose date format is `epoch_ms` or `epoch_us` now keep
   their sub-second part when converted to timestamps. Previously an integer
   column was divided by 1000 in integer arithmetic (twice for `epoch_us`),
