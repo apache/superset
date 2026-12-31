@@ -19,7 +19,7 @@
 
 // TODO: These tests should be made atomic in separate files
 
-import { useState } from 'react';
+import { ComponentType, useState } from 'react';
 import fetchMock from 'fetch-mock';
 import {
   render,
@@ -36,7 +36,7 @@ import { extendedDayjs } from '@superset-ui/core/utils/dates';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import setupCodeOverrides from 'src/setup/setupCodeOverrides';
 import * as hooks from 'src/views/CRUD/hooks';
-import { DatabaseObject, ConfigurationMethod } from '../types';
+import { DatabaseObject, ConfigurationMethod, SwitchProps } from '../types';
 import DatabaseModal, {
   dbReducer,
   DBReducerActionType,
@@ -854,6 +854,16 @@ test('a Test connection failure that lands after an edit is ignored', async () =
   }
 });
 
+/** The connection banner alert; field-level errors also carry role="alert". */
+const findBannerAlert = async () =>
+  waitFor(() => {
+    const banner = document.querySelector<HTMLElement>(
+      '.ant-alert[role="alert"]',
+    );
+    expect(banner).toBeInTheDocument();
+    return banner!;
+  });
+
 // Blur validation (not just Connect) keeps a connection-wide reason, e.g. an
 // access-denied error that names no field.
 test('a connection-wide error on blur shows its reason over field messages', async () => {
@@ -898,7 +908,7 @@ test('a connection-wide error on blur shows its reason over field messages', asy
     await userEvent.type(host, 'db.example.com');
     fireEvent.blur(host);
     // The connection-wide reason wins over a later field error's message.
-    expect(await screen.findByRole('alert')).toHaveTextContent(
+    expect(await findBannerAlert()).toHaveTextContent(
       "Couldn't connect to PostgreSQL: Either the username or the password is wrong.",
     );
   } finally {
@@ -963,7 +973,7 @@ test('a wrong password on Connect shows its reason in the form and allows a retr
     });
     await userEvent.click(connect);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
+    expect(await findBannerAlert()).toHaveTextContent(
       'Couldn\'t connect to PostgreSQL: The password provided for username "postgres" is incorrect.',
     );
     expect(toastTexts(store)).toEqual([]);
@@ -1017,7 +1027,9 @@ test('missing required fields on Connect keep Connect disabled', async () => {
     await userEvent.click(connect);
 
     await waitFor(() => expect(connect).toBeDisabled());
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(
+      document.querySelector('.ant-alert[role="alert"]'),
+    ).not.toBeInTheDocument();
   } finally {
     resourceHook.mockImplementation(previousImplementation);
   }
@@ -1181,6 +1193,57 @@ test('SSH switch and tunnel fields follow the display name', async () => {
     sshSwitch.compareDocumentPosition(tunnelHost) &
       Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+});
+
+test.each([
+  ['', null],
+  ['0', '0'],
+  ['-1', '-1'],
+])('edit saves chart cache timeout %j as %j', async (value, expected) => {
+  const resourceHook = jest.spyOn(hooks, 'useSingleViewResource');
+  const previousImplementation = resourceHook.getMockImplementation()!;
+  resourceHook.mockImplementation(realUseSingleViewResource);
+  fetchMock.get('glob:*/api/v1/database/10/connection', {
+    result: {
+      id: 10,
+      database_name: 'Existing connection',
+      backend: 'sqlite',
+      configuration_method: ConfigurationMethod.SqlalchemyUri,
+      sqlalchemy_uri: 'sqlite:///existing.db',
+      cache_timeout: 600,
+    },
+  });
+  fetchMock.put(DATABASE_FETCH_ENDPOINT, {
+    id: 10,
+    result: { database_name: 'Existing connection' },
+  });
+  try {
+    render(<DatabaseModal {...dbProps} databaseId={10} />, {
+      useRedux: true,
+    });
+    await screen.findByDisplayValue('Existing connection');
+    await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
+    await userEvent.click(screen.getByTestId('performance-label-test'));
+    const timeout = screen.getByTestId('cache-timeout-test');
+    expect(timeout).toHaveValue(600);
+    fireEvent.change(timeout, { target: { value } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls(DATABASE_FETCH_ENDPOINT, {
+          method: 'PUT',
+        }),
+      ).toHaveLength(1),
+    );
+    const body = JSON.parse(
+      fetchMock.callHistory.lastCall(DATABASE_FETCH_ENDPOINT, {
+        method: 'PUT',
+      })!.options.body as string,
+    );
+    expect(body).toHaveProperty('cache_timeout', expected);
+  } finally {
+    resourceHook.mockImplementation(previousImplementation);
+  }
 });
 
 test('edit submits string cache timeouts as integers', async () => {
@@ -2132,7 +2195,6 @@ test('renders the unexpanded "Advanced" tab correctly', async () => {
     }),
   );
   expect(await screen.findByText(/step 2 of 2/i)).toBeInTheDocument();
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
 
   // ---------- Components ----------
@@ -2210,9 +2272,7 @@ test('renders the "Advanced" - SQL LAB tab correctly (unexpanded)', async () => 
     }),
   );
   expect(await screen.findByText(/step 2 of 2/i)).toBeInTheDocument();
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
-  // Click the "SQL Lab" tab
   await userEvent.click(screen.getByTestId('sql-lab-label-test'));
 
   // ----- BEGIN STEP 2 (ADVANCED - SQL LAB)
@@ -2363,7 +2423,6 @@ test('renders the "Advanced" - PERFORMANCE tab correctly', async () => {
       name: /sqlite/i,
     }),
   );
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
   // Click the "Performance" tab
   await userEvent.click(screen.getByTestId('performance-label-test'));
@@ -2420,7 +2479,6 @@ test('renders the "Advanced" - SECURITY tab correctly', async () => {
       name: /sqlite/i,
     }),
   );
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
   // Click the "Security" tab
   await userEvent.click(screen.getByTestId('security-label-test'));
@@ -2496,7 +2554,6 @@ test('renders the "Advanced" - SECURITY tab correctly after selecting Allow file
       name: /sqlite/i,
     }),
   );
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
   // Click the "Security" tab
   await userEvent.click(screen.getByTestId('security-label-test'));
@@ -2574,7 +2631,6 @@ test('renders the "Advanced" - OTHER tab correctly', async () => {
       name: /sqlite/i,
     }),
   );
-  // Click the "Advanced" tab
   await userEvent.click(screen.getByRole('tab', { name: /advanced/i }));
   // Click the "Other" tab
   await userEvent.click(screen.getByTestId('other-label-test'));
@@ -2688,7 +2744,6 @@ test('SQLAlchemy form: enters step 2 of 2 when proper database is selected', asy
 test('runs fetchResource when "Connect" is clicked', () => {
   /* ---------- 🐞 TODO (lyndsiWilliams): function mock is not currently working 🐞 ----------
 
-        // Mock useSingleViewResource
         const mockUseSingleViewResource = jest.fn();
         mockUseSingleViewResource.mockImplementation(useSingleViewResource);
 
@@ -2728,7 +2783,6 @@ test('properly interacts with textboxes', async () => {
 test('runs testDatabaseConnection when "TEST CONNECTION" is clicked', () => {
   /* ---------- 🐞 TODO (lyndsiWilliams): function mock is not currently working 🐞 ----------
 
-          // Mock testDatabaseConnection
           const mockTestDatabaseConnection = jest.fn();
           mockTestDatabaseConnection.mockImplementation(testDatabaseConnection);
 
@@ -3477,7 +3531,6 @@ test('GSheet engine: enters step 2 of 2 when proper database is selected', async
 test('renders the "Advanced" - SECURITY tab without Allow File Upload Checkbox', async () => {
   setup({ dbEngine: 'Google Sheets' });
 
-  // Click the "Advanced" tab
   await userEvent.click(await screen.findByRole('tab', { name: /advanced/i }));
   // Click the "Security" tab
   await userEvent.click(screen.getByTestId('security-label-test'));
@@ -3600,23 +3653,70 @@ test('editing a field clears the connection error', async () => {
   }
 });
 
-function registerSshTunnelExtension() {
-  const extensionsRegistry = getExtensionsRegistry();
-
-  extensionsRegistry.set('ssh_tunnel.form.switch', () => (
+/** Register a custom SSH tunnel switch; the returned function removes it again. */
+function registerSshTunnelExtension(
+  component: ComponentType<any> = () => (
     <>ssh_tunnel.form.switch extension component</>
-  ));
+  ),
+) {
+  const extensionsRegistry = getExtensionsRegistry();
+  const previous = extensionsRegistry.get('ssh_tunnel.form.switch');
+
+  extensionsRegistry.set('ssh_tunnel.form.switch', component);
 
   setupCodeOverrides();
+
+  return () => extensionsRegistry.set('ssh_tunnel.form.switch', previous);
 }
 
 test('should render an extension component if one is supplied', async () => {
-  registerSshTunnelExtension();
-  setup({ dbEngine: 'SQLite' });
-  expect(
-    await screen.findByText('ssh_tunnel.form.switch extension component'),
-  ).toBeInTheDocument();
+  const unregister = registerSshTunnelExtension();
+  try {
+    setup({ dbEngine: 'SQLite' });
+    expect(
+      await screen.findByText('ssh_tunnel.form.switch extension component'),
+    ).toBeInTheDocument();
+  } finally {
+    unregister();
+  }
 });
+
+test('should render the extension component in the dynamic form too', async () => {
+  // The override is registered after the form's modules have loaded, as it
+  // is in the app, where setupCodeOverrides() runs after the imports.
+  const unregister = registerSshTunnelExtension();
+  try {
+    setup({ dbEngine: 'PostgreSQL' });
+    expect(
+      await screen.findByText('ssh_tunnel.form.switch extension component'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('ssh-tunnel-switch')).not.toBeInTheDocument();
+  } finally {
+    unregister();
+  }
+});
+
+// SQLite opens the SQLAlchemy URI form, PostgreSQL the dynamic form.
+test.each(['SQLite', 'PostgreSQL'])(
+  'should pass dbModel to the extension component for %s',
+  async dbEngine => {
+    const unregister = registerSshTunnelExtension(
+      ({ dbModel }: SwitchProps) => (
+        <>
+          {`${dbModel.name} disables SSH tunnels: ${dbModel.engine_information.disable_ssh_tunneling}`}
+        </>
+      ),
+    );
+    try {
+      setup({ dbEngine });
+      expect(
+        await screen.findByText(`${dbEngine} disables SSH tunnels: false`),
+      ).toBeInTheDocument();
+    } finally {
+      unregister();
+    }
+  },
+);
 
 // Tests migrated from the deprecated Cypress suite
 // (cypress-base/cypress/e2e/database/modal.test.ts). The two "error alert"
@@ -4408,7 +4508,7 @@ test('InputChange stores cache_timeout, allowing -1 (bypass cache)', () => {
   });
 });
 
-test('InputChange clears cache_timeout back to unset on empty input', () => {
+test('InputChange clears cache_timeout with null on empty input', () => {
   const action: DBReducerActionType = {
     type: ActionType.InputChange,
     payload: { name: 'cache_timeout', value: '' },
@@ -4418,10 +4518,7 @@ test('InputChange clears cache_timeout back to unset on empty input', () => {
     action,
   );
 
-  // Number('') is 0, not NaN, so the empty string is mapped to NaN first;
-  // that falls through to undefined and clears back to the global default.
-  expect(currentState?.cache_timeout).toBeUndefined();
-  expect(currentState).toEqual({ ...databaseFixture });
+  expect(currentState).toEqual({ ...databaseFixture, cache_timeout: null });
 });
 
 test.each([

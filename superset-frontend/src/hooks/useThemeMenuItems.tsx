@@ -36,6 +36,12 @@ export interface ThemeSubMenuProps {
   hasLocalOverride?: boolean;
   onClearLocalSettings?: () => void;
   allowOSPreference?: boolean;
+  /**
+   * False where the deployment has no dark theme to switch to. The menu then
+   * carries nothing but "Clear local theme", so a user holding a local theme
+   * still has a way back out of it.
+   */
+  allowModeSelection?: boolean;
 }
 
 export const useThemeMenuItems = ({
@@ -44,6 +50,7 @@ export const useThemeMenuItems = ({
   hasLocalOverride = false,
   onClearLocalSettings,
   allowOSPreference = true,
+  allowModeSelection = true,
 }: ThemeSubMenuProps): MenuItem => {
   const handleSelect = (mode: ThemeMode) => {
     setThemeMode(mode);
@@ -72,7 +79,7 @@ export const useThemeMenuItems = ({
     [hasLocalOverride, themeIconMap, themeMode],
   );
 
-  const themeOptions: MenuItem[] = [
+  const modeOptions: MenuItem[] = [
     {
       key: ThemeMode.DEFAULT,
       label: (
@@ -106,13 +113,16 @@ export const useThemeMenuItems = ({
       : []),
   ];
 
+  const themeOptions: MenuItem[] = allowModeSelection ? modeOptions : [];
+
   // Add clear settings option to theme options if there's a local theme active
   const themeGroupOptions = [...themeOptions];
   if (onClearLocalSettings && hasLocalOverride) {
-    themeGroupOptions.push({
-      type: 'divider' as const,
-      key: 'theme-divider',
-    });
+    if (themeGroupOptions.length)
+      themeGroupOptions.push({
+        type: 'divider' as const,
+        key: 'theme-divider',
+      });
     themeGroupOptions.push({
       key: 'clear-local',
       label: (

@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from typing import Any
+
 import pandas as pd
 from flask_babel import gettext as __
 
@@ -22,6 +24,7 @@ from superset.reports.models import ReportRecipients
 from superset.reports.notifications.base import NotificationContent
 from superset.reports.notifications.exceptions import NotificationParamException
 from superset.utils import json
+from superset.utils.number_format import raw_string
 from superset.utils.slack import (
     NO_SLACK_RECIPIENTS_MESSAGE,
     parse_slack_recipient_targets,
@@ -29,6 +32,17 @@ from superset.utils.slack import (
 
 # Slack only allows Markdown messages up to 4k chars
 MAXIMUM_MESSAGE_SIZE = 4000
+
+
+def _column_alignment(cells: tuple[Any, ...]) -> str:
+    """Right-align a column when all its non-empty cells are numbers."""
+    try:
+        for cell in cells:
+            if cell != "":
+                float(str(cell).replace(",", ""))
+    except ValueError:
+        return "left"
+    return "right"
 
 
 # pylint: disable=too-few-public-methods
@@ -166,19 +180,26 @@ Error: %(text)s
             for index in df.index
         ]
 
+        # Blank out nulls and drop the ".0" that Python adds to whole floats
+        df = (
+            df.astype(object)
+            .fillna("")
+            .map(lambda cell: raw_string(cell) if isinstance(cell, float) else cell)
+        )
+
         # Slack Markdown only works on messages shorter than 4k chars, so we might
         # need to truncate the data
         truncated_row = pd.DataFrame(
             [["..."] * len(df.columns)], columns=df.columns, index=["..."]
         )
         for i in range(len(df) - 1):
-            truncated_df = pd.concat([df[: i + 1].fillna(""), truncated_row])
+            truncated_df = pd.concat([df[: i + 1], truncated_row])
             tabulated = truncated_df.to_markdown()
             table = f"```\n{tabulated}\n```\n\n(table was truncated)"
             message = self._message_template(table=table, content=content)
             if len(message) > MAXIMUM_MESSAGE_SIZE:
                 # Decrement i and build a message that is under the limit
-                truncated_df = pd.concat([df[:i].fillna(""), truncated_row])
+                truncated_df = pd.concat([df[:i], truncated_row])
                 tabulated = truncated_df.to_markdown()
                 table = (
                     f"```\n{tabulated}\n```\n\n(table was truncated)"
@@ -189,7 +210,13 @@ Error: %(text)s
 
         # Send full data
         else:
-            tabulated = df.to_markdown()
+            # tabulate would parse the cells as numbers and rewrite them, e.g.
+            # "1,234,567.80" as "1.23457e+06"
+            columns = zip(*df.itertuples(name=None), strict=True)
+            tabulated = df.to_markdown(
+                disable_numparse=True,
+                colalign=[_column_alignment(cells) for cells in columns],
+            )
             table = f"```\n{tabulated}\n```"
 
         return self._message_template(table=table, content=content)

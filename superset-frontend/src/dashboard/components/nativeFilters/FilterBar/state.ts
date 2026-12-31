@@ -40,21 +40,31 @@ export const useFilters = () => {
   const preselectedNativeFilters = useSelector<any, Filters>(
     state => state.dashboardState?.preselectNativeFilters,
   );
+  // Display-only localized filter names (SIP-161), keyed by filter id, from the
+  // dashboard API. Overlaid onto each filter's `localizedName` here -- the seam
+  // the filter bar and filter cards actually render from -- so labels can
+  // prefer it. The canonical `name` in json_metadata is untouched and stays
+  // what edits, saves and cross-filter identity keys operate on.
+  const localizedNativeFilterNames = useSelector<
+    RootState,
+    Record<string, string> | null | undefined
+  >(state => state.dashboardInfo?.localized_native_filter_names);
   const filterConfiguration = useFilterConfiguration();
 
   return useMemo(
     () =>
-      filterConfiguration.reduce(
-        (acc, filter: Filter) => ({
+      filterConfiguration.reduce((acc, filter: Filter) => {
+        const localizedName = localizedNativeFilterNames?.[filter.id];
+        return {
           ...acc,
           [filter.id]: {
             ...filter,
             preselect: preselectedNativeFilters?.[filter.id],
+            ...(localizedName ? { localizedName } : {}),
           },
-        }),
-        {} as Filters,
-      ),
-    [filterConfiguration, preselectedNativeFilters],
+        };
+      }, {} as Filters),
+    [filterConfiguration, preselectedNativeFilters, localizedNativeFilterNames],
   );
 };
 

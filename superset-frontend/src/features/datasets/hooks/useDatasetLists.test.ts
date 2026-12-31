@@ -489,3 +489,30 @@ test('useDatasetsList fetches datasets for an empty-string schema (e.g. Spanner 
     value: '',
   });
 });
+
+test('useDatasetsList only filters on catalog when one is selected', async () => {
+  const getSpy = jest.spyOn(SupersetClient, 'get').mockResolvedValue({
+    json: { count: 0, result: [] },
+  } as unknown as JsonResponse);
+  const catalogFilters = (call: number) => {
+    const endpoint = getSpy.mock.calls[call]?.[0]?.endpoint;
+    const { filters } = rison.decode(
+      new URL(endpoint!, 'http://localhost').searchParams.get('q')!,
+    ) as { filters: Array<{ col: string; value: unknown }> };
+    return filters.filter(f => f.col === 'catalog');
+  };
+
+  const { rerender } = renderHook(
+    ({ catalog }: { catalog: string | null }) =>
+      useDatasetsList(mockDb, undefined, 0, catalog, true),
+    { initialProps: { catalog: null as string | null } },
+  );
+  await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(1));
+  expect(catalogFilters(0)).toEqual([]);
+
+  rerender({ catalog: 'main' });
+  await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(2));
+  expect(catalogFilters(1)).toEqual([
+    { col: 'catalog', opr: 'eq', value: 'main' },
+  ]);
+});

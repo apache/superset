@@ -18,9 +18,11 @@
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from flask import current_app as app
+from flask import current_app as app, has_request_context, request
 
 from superset import security_manager
 from superset.tasks.exceptions import ExecutorNotFoundError
@@ -30,11 +32,15 @@ from superset.utils.core import override_user
 from superset.utils.hashing import hash_from_str
 
 if TYPE_CHECKING:
+    from flask_appbuilder.security.sqla.models import User
+
     from superset.connectors.sqla.models import BaseDatasource, SqlaTable
     from superset.models.dashboard import Dashboard
     from superset.models.slice import Slice
 
 logger = logging.getLogger(__name__)
+
+_EXECUTOR_USER_CACHE_KEY = "superset.thumbnail_executor_users"
 
 
 def _adjust_string_for_executor(
@@ -51,6 +57,62 @@ def _adjust_string_for_executor(
         unique_string = f"{unique_string}\n{executor}"
 
     return unique_string
+
+
+def _find_executor_user(executor: str) -> User | None:
+    """
+    Look up the executor's user, once per request.
+
+    List endpoints compute a digest for every row, and every row usually has
+    the same executor, so the lookup result is kept on the request's WSGI
+    environ (not ``g``, which can outlive a request when an outer app context
+    is pushed) for the rest of the request. Outside a request the lookup is
+    not cached.
+    """
+    if not has_request_context():
+        return security_manager.find_user(executor)
+
+    cache: dict[str, User | None] = request.environ.setdefault(
+        _EXECUTOR_USER_CACHE_KEY, {}
+    )
+    if executor not in cache:
+        cache[executor] = security_manager.find_user(executor)
+    return cache[executor]
+
+
+def prefetch_chart_digest_rls(charts: Iterable[Slice]) -> None:
+    """
+    Fetch the RLS filters behind several charts' digests in one statement.
+
+    A chart's digest reads the RLS filters of its dataset, so a list endpoint
+    that computes a digest per row would otherwise fetch them one dataset at a
+    time. This resolves each chart's executor exactly as ``get_chart_digest``
+    does and fills the request-scoped cache ``get_rls_filters()`` reads, one
+    statement per executor, so the digests come out the same.
+    """
+    if app.config["THUMBNAIL_CHART_DIGEST_FUNC"]:
+        return
+
+    table_ids_by_executor: dict[str, set[int]] = defaultdict(set)
+    for chart in charts:
+        if not (chosen := _get_thumbnail_executor(chart)):
+            continue
+        table = chart.table
+        if table and getattr(table, "is_rls_supported", False):
+            table_ids_by_executor[chosen[1]].add(table.id)
+
+    for executor, table_ids in table_ids_by_executor.items():
+        # A single dataset is fetched by the digest itself
+        if len(table_ids) < 2:
+            continue
+        # Same user resolution as _adjust_string_with_rls
+        user = (
+            security_manager.get_current_guest_user_if_guest()
+            or _find_executor_user(executor)
+        )
+        if user:
+            with override_user(user):
+                security_manager.prefetch_rls_filters(sorted(table_ids))
 
 
 def _adjust_string_with_rls(
@@ -71,9 +133,8 @@ def _adjust_string_with_rls(
     # user installed by override_user() below) would never enter the digest --
     # letting two guest tokens with the same username but different rls
     # collide on one cache entry.
-    user = (
-        security_manager.get_current_guest_user_if_guest()
-        or security_manager.find_user(executor)
+    user = security_manager.get_current_guest_user_if_guest() or _find_executor_user(
+        executor
     )
 
     if user:

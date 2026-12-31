@@ -49,7 +49,6 @@ class UpdateReportConfigCommand(BaseCommand):
 
     def __init__(self, data: dict[str, Any]):
         self._properties = data.copy()
-        self._impacted: list[dict[str, Any]] = []
 
     @transaction(on_error=partial(on_error, reraise=ReportConfigUpdateFailedError))
     def run(self) -> dict[str, Any]:
@@ -64,8 +63,14 @@ class UpdateReportConfigCommand(BaseCommand):
             return self._properties[key]
         return ReportConfigDAO.get_effective_value(key)
 
-    def _add_impacted(self, schedule: ReportSchedule, reason: str, detail: str) -> None:
-        self._impacted.append(
+    @staticmethod
+    def _add_impacted(
+        impacted: list[dict[str, Any]],
+        schedule: ReportSchedule,
+        reason: str,
+        detail: str,
+    ) -> None:
+        impacted.append(
             {
                 "id": schedule.id,
                 "name": schedule.name,
@@ -75,7 +80,7 @@ class UpdateReportConfigCommand(BaseCommand):
             }
         )
 
-    def _validate_recipients(self) -> None:
+    def _validate_recipients(self, impacted: list[dict[str, Any]]) -> None:
         touches_policy = (
             ReportConfigKey.ALLOWED_EMAIL_DOMAINS in self._properties
             or ReportConfigKey.LIMIT_RECIPIENTS_TO_USERS in self._properties
@@ -113,10 +118,13 @@ class UpdateReportConfigCommand(BaseCommand):
                 known_emails=known_emails,
             )
             for address in disallowed:
-                self._add_impacted(schedule, "recipient", address)
+                self._add_impacted(impacted, schedule, "recipient", address)
 
     def _validate_frequency(
-        self, key: ReportConfigKey, report_type: ReportScheduleType
+        self,
+        key: ReportConfigKey,
+        report_type: ReportScheduleType,
+        impacted: list[dict[str, Any]],
     ) -> None:
         if key not in self._properties:
             return
@@ -126,20 +134,26 @@ class UpdateReportConfigCommand(BaseCommand):
         for schedule in ReportScheduleDAO.find_by_type(report_type):
             try:
                 if not cron_meets_minimum_interval(schedule.crontab, minimum_interval):
-                    self._add_impacted(schedule, "frequency", schedule.crontab)
+                    self._add_impacted(
+                        impacted, schedule, "frequency", schedule.crontab
+                    )
             except CroniterBadDateError:
                 logger.warning(
                     "Skipping schedule %s with an invalid crontab", schedule.id
                 )
 
     def validate(self) -> None:
-        self._impacted = []
-        self._validate_recipients()
+        impacted: list[dict[str, Any]] = []
+        self._validate_recipients(impacted)
         self._validate_frequency(
-            ReportConfigKey.ALERT_MINIMUM_INTERVAL, ReportScheduleType.ALERT
+            ReportConfigKey.ALERT_MINIMUM_INTERVAL,
+            ReportScheduleType.ALERT,
+            impacted,
         )
         self._validate_frequency(
-            ReportConfigKey.REPORT_MINIMUM_INTERVAL, ReportScheduleType.REPORT
+            ReportConfigKey.REPORT_MINIMUM_INTERVAL,
+            ReportScheduleType.REPORT,
+            impacted,
         )
-        if self._impacted:
-            raise ReportConfigConflictError(self._impacted)
+        if impacted:
+            raise ReportConfigConflictError(impacted)

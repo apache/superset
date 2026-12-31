@@ -21,7 +21,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 from superset_core.canvas import StoredWidget
-from superset_core.widgets import Widget, WidgetBehavior
+from superset_core.widgets import Widget, WidgetBehavior, WidgetUi
 
 from superset.canvas.definition.schemas import Operation
 
@@ -109,6 +109,44 @@ def canvas_widget_types() -> dict[str, type[Widget]]:
         ),
     ]
     return {widget.widget_type: widget for widget in widget_types}
+
+
+class BarProps(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    orientation: str = "horizontal"
+
+
+def stacking_widget_types() -> dict[str, type[Widget]]:
+    """
+    ``canvas_widget_types`` with a filter at least two rows tall and a filter
+    bar that, set vertical, stacks its filters one to a row of its own.
+    """
+    rules = canvas_widget_types()
+    rules["filter"] = type(
+        "FilterWidget", (rules["filter"],), {"ui": WidgetUi(min_row_span=2)}
+    )
+    rules["filterbar"] = type(
+        "FilterbarWidget",
+        (rules["filterbar"],),
+        {
+            "controls_class": BarProps,
+            "stacks_children": classmethod(
+                lambda cls, props: (props or {}).get("orientation") == "vertical"
+            ),
+        },
+    )
+    return rules
+
+
+def filter_bar(orientation: str, children: list[str]) -> dict[str, Any]:
+    """A filter bar placement across the root grid, holding ``children``."""
+    return inline(
+        "filterbar",
+        {"orientation": orientation},
+        layout={"col": 1, "row": 1, "colSpan": 24, "rowSpan": 4},
+        children=children,
+    )
 
 
 class FakeResolver:

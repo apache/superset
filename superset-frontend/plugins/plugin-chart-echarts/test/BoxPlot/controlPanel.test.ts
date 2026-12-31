@@ -16,13 +16,18 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { validateNonEmpty } from '@superset-ui/core';
+import { DatasourceType, validateNonEmpty } from '@superset-ui/core';
 import {
   ControlPanelsContainerProps,
   ControlPanelState,
+  ControlSetItem,
   ControlState,
   Dataset,
   TestDataset,
+  expandControlConfig,
+  semanticSortMetricError,
+  semanticSortMetricNote,
+  sharedControls,
 } from '@superset-ui/chart-controls';
 import controlPanel, {
   MAX_DENSITY_BANDWIDTH,
@@ -38,7 +43,7 @@ type NamedControl = {
     renderTrigger?: boolean;
     validators?: ((
       value: unknown,
-      state?: { isViolin: boolean },
+      state?: { hasDensity: boolean },
     ) => string | false)[];
     visibility?: (props: ControlPanelsContainerProps) => boolean;
   };
@@ -74,7 +79,7 @@ const withStyle = (value?: string) =>
 
 const validate = (value: unknown) =>
   getControl('density_bandwidth')
-    .config.validators!.map(validator => validator(value, { isViolin: true }))
+    .config.validators!.map(validator => validator(value, { hasDensity: true }))
     .find(Boolean) ?? false;
 
 const getColumnsInitialValue = (datasource: Dataset) => {
@@ -108,10 +113,80 @@ test('columns stays empty when the datasource has no temporal column', () => {
   expect(validateNonEmpty(value)).toBeTruthy();
 });
 
+const semanticView = {
+  id: 7,
+  type: DatasourceType.SemanticView,
+  columns: [{ column_name: 'customer' }],
+  metrics: [
+    { metric_name: 'orders', expression: 'orders' },
+    { metric_name: 'revenue', expression: 'revenue' },
+  ],
+} as unknown as Dataset;
+
+type SortConfig = Record<string, any>;
+
+const findControlConfig = (name: string): SortConfig | undefined => {
+  const control = controlPanel.controlPanelSections
+    .flatMap(section => section?.controlSetRows ?? [])
+    .flat()
+    .map(item => expandControlConfig(item as ControlSetItem, sharedControls))
+    .find(
+      item =>
+        !!item &&
+        typeof item === 'object' &&
+        'name' in item &&
+        item.name === name,
+    ) as { config?: SortConfig } | undefined;
+  return control?.config;
+};
+
+// The chart queries `orders`; the series limit metric is set to `revenue`.
+const mapSemanticViewState = (config: SortConfig) => {
+  const state = {
+    datasource: semanticView,
+    form_data: { metrics: ['orders'] },
+    controls: {},
+  } as unknown as ControlPanelState;
+  const controlState = { ...config, value: 'revenue' } as ControlState;
+  return {
+    props: config.mapStateToProps(state, controlState),
+    description:
+      typeof config.description === 'function'
+        ? config.description(state, controlState)
+        : config.description,
+  };
+};
+
+const savedMetricNames = (props: { savedMetrics: { metric_name: string }[] }) =>
+  props.savedMetrics.map(metric => metric.metric_name);
+
+test('series limit metric offers every metric on a semantic view', () => {
+  // It only ranks which series to keep, so it may use a metric off the chart.
+  const config = findControlConfig('series_limit_metric')!;
+  const { props, description } = mapSemanticViewState(config);
+
+  expect(savedMetricNames(props)).toEqual(['orders', 'revenue']);
+  expect(props.externalValidationErrors).toBeUndefined();
+  expect(description).not.toContain(semanticSortMetricNote());
+  // Removing a metric from the chart must not clear it either.
+  expect(config.selectedMetricControls ?? null).toBeNull();
+});
+
+test('the shared series limit metric stays restricted for other charts', () => {
+  const { props } = mapSemanticViewState(sharedControls.series_limit_metric);
+
+  expect(savedMetricNames(props)).toEqual(['orders']);
+  expect(props.externalValidationErrors).toEqual([semanticSortMetricError()]);
+});
+
 test('distribution style offers Box and Violin and defaults to Box', () => {
   const { config } = getControl('distribution_style');
   expect(config.default).toBe('box');
-  expect(config.options?.map(([value]) => value)).toEqual(['box', 'violin']);
+  expect(config.options?.map(([value]) => value)).toEqual([
+    'box',
+    'violin',
+    'ridgeline',
+  ]);
 });
 
 test('distribution style sits directly above the whisker options', () => {
@@ -133,6 +208,16 @@ test('violin-only controls appear when violin is selected', () => {
   ['density_bandwidth', 'show_inner_box'].forEach(name => {
     expect(getControl(name).config.visibility!(withStyle('violin'))).toBe(true);
   });
+});
+
+test('ridgeline shows curve smoothness and overlap but not the inner box', () => {
+  const visible = (name: string, style?: string) =>
+    getControl(name).config.visibility!(withStyle(style));
+  expect(visible('density_bandwidth', 'ridgeline')).toBe(true);
+  expect(visible('ridgeline_overlap', 'ridgeline')).toBe(true);
+  expect(visible('show_inner_box', 'ridgeline')).toBe(false);
+  expect(visible('ridgeline_overlap', 'violin')).toBe(false);
+  expect(visible('ridgeline_overlap')).toBe(false);
 });
 
 test('curve smoothness accepts its presets and typed decimals', () => {
@@ -180,6 +265,7 @@ test('violin settings sit directly below the whisker options', () => {
     'density_bandwidth',
     'show_inner_box',
   ]);
+  expect(names[whiskers + 3]).toBe('ridgeline_overlap');
 });
 
 test('distribution style and curve smoothness trigger a new query', () => {

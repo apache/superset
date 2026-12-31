@@ -26,7 +26,7 @@ under the License.
 Providers can distinguish deliberately rejected query input from operational failures
 by raising `superset_core.semantic_layers.errors.SemanticQueryRejectedError`.
 Its `SemanticQueryErrorCode` accepts `UNSUPPORTED_QUERY`, `UNSUPPORTED_OFFSET`,
-`UNSUPPORTED_GROUP_OTHERS_METRIC`, `INVALID_FILTER`, `INVALID_QUERY`, `UNRELATED_FIELDS`, `TIME_RANGE_REQUIRED`, `TIME_DIMENSION_REQUIRED`, and `UNALIGNED_TIME_RANGE`. Unknown code strings normalize to
+`UNSUPPORTED_GROUP_OTHERS_METRIC`, `INVALID_FILTER`, `INVALID_QUERY`, `UNRELATED_FIELDS`, `TIME_RANGE_REQUIRED`, `TIME_DIMENSION_REQUIRED`, `UNALIGNED_TIME_RANGE`, and `RESULT_LIMIT_EXCEEDED`. Unknown code strings normalize to
 `INVALID_QUERY`. Do not pass provider diagnostics, SQL, or credentials as codes.
 
 Use `UNSUPPORTED_GROUP_OTHERS_METRIC` when a provider cannot combine a selected
@@ -56,6 +56,23 @@ for a range on period boundaries, such as a calendar range, or no range. The
 conformance kit accepts it as a refusal of a grained range leaf, alongside
 `UNSUPPORTED_QUERY`, and not as a refusal of equality or membership. Feature-detect the enum member and fall back to `UNSUPPORTED_QUERY` when it
 is absent; the host compares it by value.
+
+Use `RESULT_LIMIT_EXCEEDED` when the requested rows lie past the most the
+provider can retrieve for one query: the requested offset is beyond the
+provider's retrieval ceiling, or the rows the result actually has (up to the
+requested offset plus limit) extend past it. Don't refuse on the requested row
+limit alone: Superset routinely sends large row limits, such as 50,000, for
+results that are much smaller. Its guidance says the query asks for more rows
+than the provider can return and suggests fewer rows, more filters, or an
+earlier page. Raise it before returning any rows, when the window is known to
+exceed the ceiling (for example from a reported row count); when the cap is
+only discovered after rows were cut off, or the requested window cannot be
+verified as complete, raise
+`SemanticResultCompletenessError` instead. The host text does not include the provider's configured limit. Don't use
+it for upstream timeouts or other execution failures. Providers compatible with
+older SDKs should feature-detect the enum member and keep their own refusal when
+it is absent. The host compares this code by value, so a host paired with an
+older SDK never fails on it.
 
 The host selects localized messages for these codes. Chart-data execution returns
 HTTP 400 for typed rejections, including row-count and required comparison queries.

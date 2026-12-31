@@ -16,15 +16,19 @@
 # under the License.
 
 import builtins
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
+from importlib import import_module
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pandas as pd
 import pytest
-from sqlalchemy import column, types
+from sqlalchemy import column, create_engine, event, inspect, types
+from sqlalchemy.dialects import mysql
 from sqlalchemy.dialects.mysql import (
     BIT,
     DECIMAL,
@@ -37,11 +41,15 @@ from sqlalchemy.dialects.mysql import (
     TINYINT,
     TINYTEXT,
 )
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.engine.url import make_url, URL  # noqa: F401
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.pool import QueuePool
 
 from superset.constants import TimeGrain
 from superset.db_engine_specs.base import TimestampExpression
+from superset.exceptions import SupersetException
+from superset.sql.parse import Table
 from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import (
     assert_column_spec,
@@ -169,10 +177,16 @@ def test_convert_dttm(
     [
         ("mysql://user:password@host/db1?local_infile=1", True),
         ("mysql+mysqlconnector://user:password@host/db1?allow_local_infile=1", True),
+        ("mysql+pymysql://user:password@host/db1?local_infile=1", True),
         ("mysql://user:password@host/db1?local_infile=0", True),
         ("mysql+mysqlconnector://user:password@host/db1?allow_local_infile=0", True),
+        ("mysql+pymysql://user:password@host/db1?local_infile=0", True),
         ("mysql://user:password@host/db1", False),
         ("mysql+mysqlconnector://user:password@host/db1", False),
+        ("mysql+pymysql://user:password@host/db1", False),
+        ("mysql+mariadbconnector://user:password@host/db1?local_infile=1", True),
+        ("mysql+mariadbconnector://user:password@host/db1?local_infile=0", True),
+        ("mysql+mariadbconnector://user:password@host/db1", False),
     ],
 )
 def test_validate_database_uri(sqlalchemy_uri: str, error: bool) -> None:
@@ -194,6 +208,16 @@ def test_validate_database_uri(sqlalchemy_uri: str, error: bool) -> None:
             "mysql+mysqlconnector://user:password@host/db1",
             {"allow_local_infile": 1},
             {"allow_local_infile": 0},
+        ),
+        (
+            "mysql+pymysql://user:password@host/db1",
+            {"local_infile": 1},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+pymysql://user:password@host/db1",
+            {"param1": "some_value"},
+            {"local_infile": 0, "param1": "some_value"},
         ),
         ("mysql://user:password@host/db1", {"local_infile": -1}, {"local_infile": 0}),
         (
@@ -227,6 +251,31 @@ def test_validate_database_uri(sqlalchemy_uri: str, error: bool) -> None:
             {"allow_local_infile": 1, "param1": "some_value"},
             {"allow_local_infile": 0, "param1": "some_value"},
         ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": 1},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": True},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": 0},
+            {"local_infile": 0},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"param1": "some_value"},
+            {"local_infile": 0, "param1": "some_value"},
+        ),
+        (
+            "mysql+mariadbconnector://user:password@host/db1",
+            {"local_infile": 1, "param1": "some_value"},
+            {"local_infile": 0, "param1": "some_value"},
+        ),
     ],
 )
 def test_adjust_engine_params(
@@ -239,6 +288,30 @@ def test_adjust_engine_params(
         url, connect_args
     )
     assert returned_connect_args == returns
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_uri",
+    [
+        "mysql+mariadbconnector://user:password@host/db1",
+        "mariadb+mariadbconnector://user:password@host/db1",
+    ],
+)
+def test_mariadbconnector_enforced_connect_args(sqlalchemy_uri: str) -> None:
+    """
+    The MariaDB spec applies the same connect args for the mariadbconnector driver.
+    """
+    from superset.db_engine_specs.mariadb import MariaDBEngineSpec
+
+    url = make_url(sqlalchemy_uri)
+    with pytest.raises(ValueError):  # noqa: PT011
+        MariaDBEngineSpec.validate_database_uri(
+            url.update_query_dict({"local_infile": "1"})
+        )
+    MariaDBEngineSpec.validate_database_uri(url)
+
+    _, connect_args = MariaDBEngineSpec.adjust_engine_params(url, {"local_infile": 1})
+    assert connect_args == {"local_infile": 0}
 
 
 @patch("sqlalchemy.engine.Engine.connect")
@@ -867,6 +940,333 @@ def test_df_to_sql_when_server_does_not_expose_sql_require_primary_key() -> None
     assert [row[0] for row in rows] == [1, 2, 3]
 
 
+def _sqlite_rename_tables(conn: Connection, *renames: tuple[Table, Table]) -> None:
+    """SQLite has no ``RENAME TABLE``, so rename the tables one by one."""
+    for source, target in renames:
+        conn.exec_driver_sql(f'ALTER TABLE "{source.table}" RENAME TO "{target.table}"')
+
+
+def _rename_not_possible(conn: Connection, *renames: tuple[Table, Table]) -> None:
+    raise OperationalError("RENAME TABLE", None, Exception(1142, "command denied"))
+
+
+def _create_sales_engine(tmp_path: Path, **kwargs: Any) -> Engine:
+    engine = create_engine(f"sqlite:///{tmp_path}/sales.db", **kwargs)
+
+    @event.listens_for(engine, "connect")
+    def _add_information_schema(  # pylint: disable=unused-argument
+        dbapi_connection: Any, connection_record: Any
+    ) -> None:
+        dbapi_connection.execute(
+            f"ATTACH DATABASE '{tmp_path}/information_schema.db' AS information_schema"
+        )
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE information_schema.key_column_usage (table_schema, "
+            "table_name, referenced_table_schema, referenced_table_name)"
+        )
+        conn.exec_driver_sql(
+            "CREATE TABLE information_schema.tables "
+            "(table_schema, table_name, table_type)"
+        )
+    pd.DataFrame({"a": [1, 2]}).to_sql("sales", engine, index=False)
+    return engine
+
+
+@pytest.fixture
+def sales_engine(tmp_path: Path) -> Engine:
+    """An engine with a ``sales`` table that has the rows 1 and 2."""
+    return _create_sales_engine(tmp_path)
+
+
+def _upload_sales(
+    engine: Engine,
+    df: pd.DataFrame,
+    rename_tables: Callable[..., None] = _sqlite_rename_tables,
+    if_exists: str = "replace",
+) -> None:
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    with (
+        patch.object(MySQLEngineSpec, "get_engine") as mock_get_engine,
+        patch.object(MySQLEngineSpec, "_rename_tables", side_effect=rename_tables),
+    ):
+        mock_get_engine.return_value.__enter__.return_value = engine
+        mock_get_engine.return_value.__exit__.return_value = False
+
+        MySQLEngineSpec.df_to_sql(
+            database=Mock(),
+            table=Table("sales"),
+            df=df,
+            to_sql_kwargs={"if_exists": if_exists, "index": False},
+        )
+
+
+def _tables(engine: Engine) -> dict[str, list[tuple[Any, ...]]]:
+    with engine.connect() as conn:
+        return {
+            name: [tuple(row) for row in conn.exec_driver_sql(f"SELECT * FROM {name}")]  # noqa: S608
+            for name in inspect(engine).get_table_names()
+        }
+
+
+def _fail_on(engine: Engine, prefix: str, code: int) -> None:
+    """Make statements that start with ``prefix`` fail with a MySQL error code."""
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _fail(  # pylint: disable=unused-argument
+        conn: Any, cursor: Any, statement: str, *args: Any
+    ) -> None:
+        # Whether plain names are quoted depends on the dialects loaded so far
+        if statement.replace('"', "").strip().startswith(prefix):
+            raise OperationalError(statement, None, Exception(code, "failed"))
+
+
+def test_df_to_sql_replace(sales_engine: Engine) -> None:
+    """Replacing a table leaves only the new data, and no temporary tables."""
+    _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(3,)]}
+
+
+def test_df_to_sql_replace_keeps_table_when_load_fails(sales_engine: Engine) -> None:
+    """MySQL can't roll back a ``DROP TABLE``, so it must not run before the load."""
+    _fail_on(sales_engine, "INSERT INTO", 1406)
+
+    with pytest.raises(pd.errors.DatabaseError):
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+@pytest.mark.parametrize(
+    "if_exists,expected", [("append", [(3,), (4,)]), ("replace", [(4,)])]
+)
+def test_df_to_sql_replace_keeps_data_of_other_upload(
+    sales_engine: Engine,
+    caplog: pytest.LogCaptureFixture,
+    if_exists: str,
+    expected: list[tuple[int]],
+) -> None:
+    """
+    Another upload can write to the new table before the old one is dropped. If that
+    drop then fails, the data of the other upload must stay.
+    """
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    drop_table = MySQLEngineSpec._drop_table
+    old_tables: list[str] = []
+
+    def _drop(conn: Connection, table: Table) -> None:
+        if table.table.startswith("_superset_old_") and not old_tables:
+            old_tables.append(table.table)
+            _upload_sales(sales_engine, pd.DataFrame({"b": [4]}), if_exists=if_exists)
+            raise OperationalError("DROP TABLE", None, Exception(1205, "timeout"))
+        drop_table(conn, table)
+
+    with patch.object(MySQLEngineSpec, "_drop_table", side_effect=_drop):
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    [old_table] = old_tables
+    assert _tables(sales_engine) == {"sales": expected, old_table: [(1,), (2,)]}
+    assert f"Replacing table sales left {old_table} behind" in caplog.text
+
+
+def _add_foreign_key(engine: Engine, referencing_table: str) -> None:
+    """Make a foreign key point at ``sales``."""
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO information_schema.key_column_usage "
+            "VALUES ('main', ?, 'main', 'sales')",
+            (referencing_table,),
+        )
+
+
+def test_df_to_sql_replace_keeps_table_with_foreign_key(sales_engine: Engine) -> None:
+    """A table that a foreign key points at can be renamed, but not dropped."""
+    _add_foreign_key(sales_engine, "orders")
+    _fail_on(sales_engine, "DROP TABLE sales", 3730)
+    rename_tables = Mock()
+
+    with pytest.raises(OperationalError, match="3730"):
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}), rename_tables)
+
+    rename_tables.assert_not_called()
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+@pytest.mark.parametrize("code", [1217, 1451, 3730])
+def test_df_to_sql_replace_reports_hidden_foreign_key(
+    sales_engine: Engine, code: int
+) -> None:
+    """The user has to know when a foreign key still points at the old table."""
+    _fail_on(sales_engine, "DROP TABLE IF EXISTS _superset_old_", code)
+
+    with pytest.raises(SupersetException, match="The table was replaced") as ex:
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    tables = _tables(sales_engine)
+    assert tables.pop("sales") == [(3,)]
+    [old_table] = tables
+    assert tables == {old_table: [(1,), (2,)]}
+    assert old_table in ex.value.message
+
+
+def test_df_to_sql_replace_table_with_foreign_key_to_itself(
+    sales_engine: Engine,
+) -> None:
+    """That foreign key is dropped together with the table."""
+    _add_foreign_key(sales_engine, "sales")
+    rename_tables = Mock(side_effect=_sqlite_rename_tables)
+
+    _upload_sales(sales_engine, pd.DataFrame({"b": [3]}), rename_tables)
+
+    rename_tables.assert_called_once()
+    assert _tables(sales_engine) == {"sales": [(3,)]}
+
+
+def test_df_to_sql_replace_in_place_only_after_the_file_was_loaded(
+    sales_engine: Engine,
+) -> None:
+    """
+    With ``foreign_key_checks`` off, the ``DROP TABLE`` works in spite of the foreign
+    key. The file must be known to load before that.
+    """
+    _add_foreign_key(sales_engine, "orders")
+    _fail_on(sales_engine, "INSERT INTO", 1406)
+
+    with pytest.raises(pd.errors.DatabaseError):
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_keeps_view(sales_engine: Engine) -> None:
+    """A view can be renamed, but not dropped like a table."""
+    with sales_engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE sales RENAME TO facts")
+        conn.exec_driver_sql("CREATE VIEW sales AS SELECT * FROM facts")
+        conn.exec_driver_sql(
+            "INSERT INTO information_schema.tables VALUES ('main', 'sales', 'VIEW')"
+        )
+    rename_tables = Mock()
+
+    with pytest.raises(Exception, match="sales"):
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}), rename_tables)
+
+    rename_tables.assert_not_called()
+    assert inspect(sales_engine).get_view_names() == ["sales"]
+    assert _tables(sales_engine) == {"facts": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_when_tables_cannot_be_renamed(sales_engine: Engine) -> None:
+    """
+    ``RENAME TABLE`` needs the ``ALTER`` permission, which a replace did not need
+    before, and some MySQL-compatible servers don't have the statement.
+    """
+    _upload_sales(sales_engine, pd.DataFrame({"b": [3]}), _rename_not_possible)
+
+    assert _tables(sales_engine) == {"sales": [(3,)]}
+
+
+def test_df_to_sql_replace_without_permission_to_drop_new_table(
+    sales_engine: Engine,
+) -> None:
+    """A user can have permissions on the existing table only."""
+    _fail_on(sales_engine, "DROP TABLE IF EXISTS _superset_new_", 1142)
+
+    _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(3,)]}
+
+
+def test_df_to_sql_replace_keeps_table_when_rename_times_out(
+    sales_engine: Engine,
+) -> None:
+    """A lock timeout must not fall back to dropping the existing table."""
+
+    def _lock_timeout(conn: Connection, *renames: tuple[Table, Table]) -> None:
+        raise OperationalError("RENAME TABLE", None, Exception(1205, "timeout"))
+
+    with pytest.raises(OperationalError, match="1205"):
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}), _lock_timeout)
+
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_keeps_table_when_permission_check_times_out(
+    sales_engine: Engine,
+) -> None:
+    """Only a missing permission is a reason to replace the table in place."""
+    _fail_on(sales_engine, "DROP TABLE IF EXISTS _superset_new_", 1205)
+
+    with pytest.raises(OperationalError, match="1205"):
+        _upload_sales(sales_engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(sales_engine) == {"sales": [(1,), (2,)]}
+
+
+def test_df_to_sql_replace_with_a_pool_of_one_connection(tmp_path: Path) -> None:
+    """``DB_CONNECTION_MUTATOR`` can limit the pool, which must not block a replace."""
+    engine = _create_sales_engine(
+        tmp_path, poolclass=QueuePool, pool_size=1, max_overflow=0, pool_timeout=1
+    )
+
+    _upload_sales(engine, pd.DataFrame({"b": [3]}))
+
+    assert _tables(create_engine(engine.url)) == {"sales": [(3,)]}
+
+
+@pytest.mark.parametrize(
+    "orig,code",
+    [
+        (Exception(1142, "command denied"), 1142),
+        (type("ConnectorError", (Exception,), {"errno": 1142})("denied"), 1142),
+        (Exception(), None),
+    ],
+    ids=["mysqlclient and pymysql", "errno attribute", "no code"],
+)
+def test_get_error_code(orig: Exception, code: Optional[int]) -> None:
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    ex = OperationalError("RENAME TABLE", None, orig)
+    assert MySQLEngineSpec._get_error_code(ex) == code
+
+
+def test_rename_tables_quotes_names() -> None:
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    conn = MagicMock(dialect=mysql.dialect())
+    MySQLEngineSpec._rename_tables(
+        conn,
+        (Table("my `sales`", "my-shop"), Table("old", "my-shop")),
+        (Table("new"), Table("sales")),
+    )
+
+    conn.exec_driver_sql.assert_called_once_with(
+        "RENAME TABLE `my-shop`.`my ``sales``` TO `my-shop`.old, new TO sales"
+    )
+
+
+@pytest.mark.parametrize(
+    "module,class_name",
+    [
+        ("aurora", "AuroraMySQLDataAPI"),
+        ("doris", "DorisEngineSpec"),
+        ("oceanbase", "OceanBaseEngineSpec"),
+        ("starrocks", "StarRocksEngineSpec"),
+    ],
+)
+def test_table_swap_is_off_for_mysql_compatible_engines(
+    module: str, class_name: str
+) -> None:
+    """These engines have their own rename syntax, or it hasn't been tested there."""
+    spec = getattr(import_module(f"superset.db_engine_specs.{module}"), class_name)
+
+    assert spec.supports_table_swap is False
+
+
 @pytest.mark.parametrize(
     "client_info,expected_mode",
     [
@@ -1251,3 +1651,93 @@ def test_ssl_request_unsupported_driver_fails_closed(driver: str) -> None:
         MySQLEngineSpec.adjust_engine_params(
             make_url(f"{driver}://localhost/db?ssl=1"), {}
         )
+
+
+def test_epoch_ms_to_dttm_handles_values_before_the_epoch() -> None:
+    """
+    ``FROM_UNIXTIME`` returns NULL for negative values (and MariaDB for 0), so
+    millisecond epochs up to the epoch are added to ``FROM_UNIXTIME(1)`` (less
+    one second) as a microsecond interval, so both branches follow the session
+    time zone. The value is cast to DECIMAL first so a BIGINT UNSIGNED 0 can't
+    go negative and a very negative BIGINT can't overflow.
+    """
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    assert MySQLEngineSpec.epoch_ms_to_dttm() == (
+        "CASE WHEN ({col}) <= 0 "
+        "THEN TIMESTAMPADD(MICROSECOND, CAST(({col}) AS DECIMAL(65, 3)) * 1000, "
+        "FROM_UNIXTIME(1) - INTERVAL 1 SECOND) "
+        "ELSE FROM_UNIXTIME(({col}) / 1000) END"
+    )
+
+
+@pytest.mark.parametrize(
+    "pdf,expected",
+    [
+        ("epoch_s", "DATE(from_unixtime(ts))"),
+        (
+            "epoch_ms",
+            "DATE(CASE WHEN (ts) <= 0 "
+            "THEN TIMESTAMPADD(MICROSECOND, CAST((ts) AS DECIMAL(65, 3)) * 1000, "
+            "FROM_UNIXTIME(1) - INTERVAL 1 SECOND) "
+            "ELSE FROM_UNIXTIME((ts) / 1000) END)",
+        ),
+        # The default microsecond template routes through epoch_ms_to_dttm.
+        (
+            "epoch_us",
+            "DATE(CASE WHEN (((ts)/1000)) <= 0 "
+            "THEN TIMESTAMPADD(MICROSECOND, "
+            "CAST((((ts)/1000)) AS DECIMAL(65, 3)) * 1000, "
+            "FROM_UNIXTIME(1) - INTERVAL 1 SECOND) "
+            "ELSE FROM_UNIXTIME((((ts)/1000)) / 1000) END)",
+        ),
+    ],
+)
+def test_get_timestamp_expr_epoch(pdf: str, expected: str) -> None:
+    """Epoch columns go through the epoch template before the time grain."""
+    from superset.db_engine_specs.mysql import MySQLEngineSpec
+
+    expr = MySQLEngineSpec.get_timestamp_expr(column("ts"), pdf, TimeGrain.DAY)
+    assert str(expr.compile()) == expected
+
+
+@pytest.mark.parametrize(
+    "spec_path",
+    [
+        "superset.db_engine_specs.doris.DorisEngineSpec",
+        "superset.db_engine_specs.starrocks.StarRocksEngineSpec",
+        "superset.db_engine_specs.oceanbase.OceanBaseEngineSpec",
+    ],
+)
+def test_mysql_compatible_engines_keep_the_generic_epoch_ms_template(
+    spec_path: str,
+) -> None:
+    """
+    The MySQL millisecond template is checked against MySQL and MariaDB only;
+    other MySQL-compatible engines keep the generic one.
+    """
+    from importlib import import_module
+
+    module_name, class_name = spec_path.rsplit(".", 1)
+    spec = getattr(import_module(module_name), class_name)
+    assert spec.epoch_ms_to_dttm() == "from_unixtime((({col})/1000))"
+    assert spec.epoch_us_to_dttm() == "from_unixtime((((({col})/1000))/1000))"
+
+
+@pytest.mark.parametrize(
+    "module,spec_name,expected",
+    [
+        ("mysql", "MySQLEngineSpec", 0),
+        ("mariadb", "MariaDBEngineSpec", 0),
+        ("oceanbase", "OceanBaseEngineSpec", 1),
+        ("starrocks", "StarRocksEngineSpec", 1),
+        ("doris", "DorisEngineSpec", 1),
+    ],
+)
+def test_get_column_description_limit_size(
+    module: str, spec_name: str, expected: int
+) -> None:
+    """Engines that only share the MySQL protocol don't inherit the zero-row probe."""
+    spec = getattr(import_module(f"superset.db_engine_specs.{module}"), spec_name)
+
+    assert spec.get_column_description_limit_size() == expected

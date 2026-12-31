@@ -315,7 +315,7 @@ def _streak_boundary_scalar(target: sa.FromClause, now: datetime) -> sa.ScalarSe
     not a global ``GROUP BY`` aggregate: a discovery/delete already filtered to
     a bounded id set resolves it as per-entity index probes rather than a
     full-table aggregate, which is what keeps the coordination-locked re-check
-    delete's work bounded (sc-116701 lock-hold-time). It matches the previous
+    delete's work bounded (lock-hold time). It matches the previous
     global boundary's filters verbatim — same ``(entity_type, entity_uuid)``
     key, the ``entity_uuid IS NOT NULL`` guard, and the future-date
     (``created_on <= now``) exclusion so a skewed writer clock cannot push the
@@ -482,8 +482,8 @@ def _window_repeats_an_earlier_block(
     P is the immediately preceding distinct blocked timestamp. A row repeats
     only when P is in the current streak and both timestamp groups contain
     solely its reason (including all-NULL groups). LAG over timestamp groups
-    supplies P and its reason counts without a group self-join. The sc-120493
-    PostgreSQL round-1 plan materialized a groups CTE and joined on entity
+    supplies P and its reason counts without a group self-join. An earlier
+    PostgreSQL plan materialized a groups CTE and joined on entity
     alone before filtering ranks, comparing 36 million row pairs.
 
     All five ``LAG`` columns share one SQL-level named ``WINDOW w`` (a raw
@@ -506,12 +506,12 @@ def _window_repeats_an_earlier_block(
     misestimates the derived table's row count for a single-entity batch scope
     and chooses a Nested Loop over an unindexed ``Materialize`` of the second
     instance — an O(batch × history) comparison, the same failure shape as
-    the sc-120493 round-1 CTE/entity-only-merge regression, just via a
+    the earlier CTE/entity-only-merge regression, just via a
     different join path. The named-``WINDOW`` shape keeps the exact join
-    structure already measured safe on PostgreSQL (sc-120493): only the
+    structure already measured safe on PostgreSQL: only the
     ``LAG`` columns' SQL text changes.
 
-    Keep the repeat-id query uncorrelated: the sc-120493 Variant 2
+    Keep the repeat-id query uncorrelated: earlier
     measurements showed MySQL repeatedly executing
     per-row predecessor scalars. During re-check, scope blocked rows, timestamp
     groups and boundaries with literal entity-type and UUID lists from the
@@ -1002,8 +1002,8 @@ def _delete_batch(
     ids, with repeat groups scoped by literal entity-type and UUID lists read
     during unlocked discovery. Its cost
     depends on batch size, history depth and the optimizer's access plan;
-    entity scoping does not guarantee index seeks or a lock-hold time bound
-    (sc-120493). When discovery finds nothing, no lock is taken at all.
+    entity scoping does not guarantee index seeks or a lock-hold time bound.
+    When discovery finds nothing, no lock is taken at all.
 
     The backdated-write invariant is preserved: a row that a concurrent
     ``write_ahead`` turned into a survivor between the unlocked discovery and
@@ -1043,7 +1043,7 @@ def _delete_batch(
     # it, so a plain re-check SELECT would keep reading discovery's snapshot and
     # miss a row a concurrent ``write_ahead`` committed in the discovery→lock
     # window — silently deleting a row that should have become a survivor
-    # (sc-118200 / the MySQL-RR stale-read class). Rolling back drops that
+    # (the MySQL-RR stale-read class). Rolling back drops that
     # snapshot (discovery wrote nothing) so the re-check opens a FRESH snapshot
     # after the lock is held.
     # Scoping only: entity_type/entity_uuid are immutable facts about the hint
@@ -1051,8 +1051,8 @@ def _delete_batch(
     # Concurrent deletions can widen this scope, never exclude a live candidate;
     # the fresh locked SQL re-check still verifies every candidacy predicate.
     # Literal values expose column statistics to the planner; a scope subquery
-    # or JOIN caused severe cardinality underestimates and nested loops
-    # (sc-120493). Pairs are bounded by len(ids) <= MAX_BATCH_SIZE.
+    # or JOIN caused severe cardinality underestimates and nested loops.
+    # Pairs are bounded by len(ids) <= MAX_BATCH_SIZE.
     scope_entities: list[tuple[str, str | None]] | None = None
     if needs_entity_scope:
         scope_entities = remove_duplicates((row[1], row[2]) for row in hints)

@@ -68,6 +68,23 @@ export type EndpointType =
   | 'samples'
   | 'standalone';
 
+/**
+ * Ask the backend to cancel the database query registered under `clientId`
+ * (the id sent as `client_id` with the chart-data request). The backend only
+ * resolves ids within the requesting user's own in-flight queries, so this can
+ * only ever cancel our own query. A falsy `stopped` in the response just means
+ * nothing was running to cancel, or the engine can't cancel; not an error.
+ */
+export const stopChartQuery = (
+  clientId: string,
+  { keepalive = false }: { keepalive?: boolean } = {},
+) =>
+  SupersetClient.post({
+    endpoint: '/api/v1/chart/data/stop',
+    jsonPayload: { client_id: clientId },
+    keepalive,
+  });
+
 interface ExploreState {
   slice?: Slice | null;
   form_data?: Partial<QueryFormData>;
@@ -101,6 +118,7 @@ interface BuildV1ChartDataPayloadParams {
   resultType?: string;
   setDataMask?: SetDataMaskHook;
   ownState?: JsonObject;
+  cachedChanges?: JsonObject;
   // Client-generated id for this query, sent as `client_id` so the backend can
   // register the running query and cancel it if the user hits Stop.
   clientId?: string;
@@ -112,6 +130,7 @@ interface ExportChartParams {
   resultType?: string;
   force?: boolean;
   ownState?: JsonObject;
+  filename?: string;
   onStartStreamingExport?:
     | ((params: {
         url: string | null;
@@ -120,6 +139,8 @@ interface ExportChartParams {
         exportSource: 'chart';
       }) => void)
     | null;
+  /** Called when the file starts arriving. */
+  onDownloadStart?: () => void;
 }
 
 interface SubjectWithColumnName {
@@ -310,6 +331,7 @@ export const buildV1ChartDataPayload = async ({
   resultType,
   setDataMask,
   ownState,
+  cachedChanges,
   clientId,
 }: BuildV1ChartDataPayloadParams): Promise<
   ReturnType<typeof buildQueryContext>
@@ -338,6 +360,7 @@ export const buildV1ChartDataPayload = async ({
         setDataMask: setDataMask ?? (() => {}),
         setCachedChanges: () => {},
       },
+      ...(cachedChanges && { extras: { cachedChanges } }),
     },
   );
   // Stamp each query with its forced-refresh nonce (its async task's UUID, from
@@ -363,7 +386,9 @@ export const exportChart = async ({
   resultType = 'full',
   force = false,
   ownState = {},
+  filename: requestedFilename,
   onStartStreamingExport = null,
+  onDownloadStart,
 }: ExportChartParams): Promise<void> => {
   // Only tabular downloads (csv/xlsx) are gated server-side; never prompt
   // for JSON exports.
@@ -387,7 +412,7 @@ export const exportChart = async ({
     ownState,
   });
 
-  // Check if streaming export handler is provided (from dashboard Chart.jsx)
+  // Check if streaming export handler is provided (from dashboard Chart.tsx)
   if (onStartStreamingExport) {
     // Streaming uses native fetch — apply appRoot prefix here since useStreamingExport
     // does not go through SupersetClient (which would add it automatically).
@@ -404,6 +429,7 @@ export const exportChart = async ({
     try {
       const response = await SupersetClient.postBlob(url as string, {
         form_data: safeStringify(payload),
+        ...(requestedFilename ? { filename: requestedFilename } : {}),
       });
 
       const extension = resultFormat === 'xlsx' ? 'xlsx' : resultFormat;
@@ -414,6 +440,8 @@ export const exportChart = async ({
       const fallbackFilename = `chart_export_${timestamp}.${extension}`;
       const filename = getFilenameFromResponse(response, fallbackFilename);
 
+      // the server has built the file; what is left is transferring it
+      onDownloadStart?.();
       const blob = await response.blob();
       downloadBlob(blob, filename);
     } catch (error) {

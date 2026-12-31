@@ -185,10 +185,14 @@ The chart, dataset and database settings take a number of seconds:
 | `-1` | Skip the cache. Every request queries the database. |
 
 The datasource column-values and compatibility endpoints skip cache reads and writes when
-their effective timeout is `-1`. They use the datasource timeout (for SQL datasets, falling
-back to the database timeout), then the **top-level** `CACHE_DEFAULT_TIMEOUT` when that value
-is unset or zero. They do not use `DATA_CACHE_CONFIG["CACHE_DEFAULT_TIMEOUT"]` for this
-fallback, so setting only that nested default to `-1` does not disable these endpoints.
+their effective timeout is `-1`. They resolve it like chart data, without the chart level: the
+datasource timeout (for SQL datasets, falling back to the database timeout), then
+`DATA_CACHE_CONFIG["CACHE_DEFAULT_TIMEOUT"]`, then the top-level `CACHE_DEFAULT_TIMEOUT`. Setting
+the nested default to `-1` therefore also disables caching for these endpoints, unless the
+datasource or database sets its own timeout. A datasource or database timeout of `0` caches with no
+expiry, except that column values for a search term are kept for at most 60 seconds and
+compatibility results that carry their own validity period expire with it, after at most one year.
+SQL Lab queries have no timeout setting and use the configured default.
 With caching disabled, each request fetches fresh values or compatibility results from the source.
 
 This bypass does not delete existing entries. Earlier versions could write entries without
@@ -640,7 +644,9 @@ connections. Set them through `CACHE_OPTIONS`, for example `{"sentinel_ssl": Tru
 "sentinel_ssl_ca_certs": "/path/to/ca.crt"}`.
 
 The WebSocket server connects to the same Redis/Valkey and takes the equivalent settings
-(`REDIS_SSL` and `REDIS_SENTINEL_SSL`); see the WebSocket server's README.
+(`REDIS_SSL` and `REDIS_SENTINEL_SSL`); see
+[Async Chart Queries](/admin-docs/configuration/async-chart-queries#websocket-server) and the
+WebSocket server's README.
 
 By default, connections opened for `DISTRIBUTED_COORDINATION_CONFIG` have no socket
 timeout. This can be overridden with `CACHE_REDIS_SOCKET_TIMEOUT` and

@@ -93,8 +93,7 @@ def _promote_parents_and_lock(session: Session) -> None:
         )
         _emit_baseline_error_metric()
     unit: Any = versioning_manager.unit_of_work(session)
-    if unit.is_modified(session):
-        unit.lock_changed_rows(session)
+    unit.lock_changed_rows(session)
 
 
 def register_baseline_listener() -> None:

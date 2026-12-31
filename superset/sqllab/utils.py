@@ -19,15 +19,20 @@ from __future__ import annotations
 from typing import Any, TYPE_CHECKING
 
 import pyarrow as pa
+from flask import current_app as app
 from flask_babel import gettext as __
 from jinja2.exceptions import TemplateError
 
 from superset import db, is_feature_enabled
 from superset.common.db_query_status import QueryStatus
+from superset.constants import (
+    QUERY_EXECUTED_SCRIPT_KEY,
+    QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY,
+)
 from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetParseError
-from superset.models.sql_lab import TabState
+from superset.models.sql_lab import Query, TabState
 from superset.sql.parse import process_jinja_sql, SQLScript, Table
 
 if TYPE_CHECKING:
@@ -166,34 +171,69 @@ def validate_export_sql(sql: str, engine: str) -> None:
         )
 
 
-def has_partition_macros(sql: str, database: Database) -> bool:
-    """
-    Whether ``sql`` names a table in a partition macro, read without rendering.
+def get_export_sql(query: Query, *, check_mode: bool = True) -> str:
+    """Return the SQL an export reruns, preferring a stored read-only script.
 
-    A macro whose table cannot be read statically counts too, so the access
-    check decides how to treat it. With templating off nothing renders, so
-    there is nothing to check.
+    A stored script is refused when it was stored for the other
+    ``MUTATE_AFTER_SPLIT`` mode, because replaying it would apply the mutator
+    twice or not at all. Pass ``check_mode=False`` to only pick the SQL, for
+    callers that do not replay it themselves.
+    """
+    if query.select_sql:
+        return query.select_sql
+    script = query.extra.get(QUERY_EXECUTED_SCRIPT_KEY)
+    if isinstance(script, str) and is_export_sql_read_only(
+        script, query.database.db_engine_spec.engine
+    ):
+        stored_mode = query.extra.get(QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY)
+        if (
+            check_mode
+            and isinstance(stored_mode, bool)
+            and stored_mode != bool(app.config["MUTATE_AFTER_SPLIT"])
+        ):
+            raise SupersetErrorException(
+                SupersetError(
+                    message=__(
+                        "The MUTATE_AFTER_SPLIT setting changed after this query "
+                        "ran, so its export cannot be replayed faithfully. Run the "
+                        "query again, then export."
+                    ),
+                    error_type=SupersetErrorType.RESULTS_BACKEND_ERROR,
+                    level=ErrorLevel.ERROR,
+                ),
+                status=400,
+            )
+        return script
+    return query.executed_sql
+
+
+def scan_partition_macros(sql: str, database: Database) -> tuple[set[Table], bool]:
+    """
+    Scan ``sql`` for partition macros without rendering.
+
+    Returns ``(tables, unresolvable)`` from a single template parse so the
+    allowed table set and the pre-render access check stay in step:
+
+    - ``tables`` holds the tables statically named in partition macros, which
+      are the only tables partition macros may read while ``sql`` renders
+      (see ``BaseTemplateProcessor.set_allowed_partition_tables``).
+    - ``unresolvable`` is True when the template could not be parsed (a
+      syntax error, or nesting too deep for the parser) or a partition macro's
+      table could not be determined statically, so callers
+      still run the pre-render access check to decide how to treat it.
+
+    With templating off nothing renders, so this returns ``(set(), False)``.
     """
     try:
-        return bool(process_jinja_sql(sql, database, rendered_sql="").tables)
-    except (SupersetParseError, TemplateError):
-        return True
-
-
-def get_allowed_partition_tables(sql: str, database: Database) -> set[Table]:
-    """
-    The tables partition macros may read while ``sql`` renders.
-
-    These are the tables named in partition macros that are read from the
-    template without rendering, which is what the access check authorizes
-    before rendering. Rendering with this set (see
-    ``BaseTemplateProcessor.set_allowed_partition_tables``) refuses any other
-    partition macro call, such as one the static read could not see.
-    """
-    try:
-        return process_jinja_sql(sql, database, rendered_sql="").tables
-    except (SupersetParseError, TemplateError):
-        return set()
+        return (
+            process_jinja_sql(sql, database, partition_macros_only=True).tables,
+            False,
+        )
+    except (SupersetParseError, TemplateError, RecursionError):
+        # ``RecursionError``: a template nested too deeply for the parser. As
+        # with a template that does not parse, its tables are unknown, so the
+        # callers' access check still runs.
+        return set(), True
 
 
 def render_and_authorize_sql(
@@ -225,6 +265,7 @@ def render_and_authorize_sql(
     :raises SupersetSecurityException: If the user cannot access the SQL
     :raises jinja2.exceptions.TemplateError: If the template could not be rendered
     :raises SupersetParseError: If the SQL could not be parsed for the check
+    :raises SupersetTemplateException: If the template could not be rendered
     """
     # pylint: disable=import-outside-toplevel
     from superset import security_manager
@@ -238,14 +279,15 @@ def render_and_authorize_sql(
         "template_params": template_params,
         "force_dataset_match": True,
     }
-    if has_partition_macros(sql, database):
+    allowed_partition_tables, unresolvable = scan_partition_macros(sql, database)
+    if allowed_partition_tables or unresolvable:
         security_manager.raise_for_access(**access_kwargs, rendered_sql="")
 
     # Unqualified tables in partition macros resolve where the access check
     # resolved them, and partition macros only read the tables it covered.
-    processor = get_template_processor(database=database)
+    processor = get_template_processor(database)
     processor.set_default_location(catalog, schema)
-    processor.set_allowed_partition_tables(get_allowed_partition_tables(sql, database))
+    processor.set_allowed_partition_tables(allowed_partition_tables)
     rendered_sql = processor.process_template(sql, **template_params)
     security_manager.raise_for_access(**access_kwargs, rendered_sql=rendered_sql)
     return rendered_sql

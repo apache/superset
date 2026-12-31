@@ -18,26 +18,12 @@
  */
 
 /**
- * E2E coverage for dashboard native (dashboard-level) filters, migrated from
- * the deprecated Cypress `nativeFilters` specs.
- *
- * Scope: only behaviours that exercise a real backend round-trip are migrated
- * here — cascading option re-queries, default-to-first-item resolution, value
- * filters re-querying target charts, and default values persisting across a
- * reload. Filter dependencies are configured via the dashboard's
- * `native_filter_configuration` (the persisted `cascadeParentIds` field) so the
- * tests drive only the filter bar, not the deprecated native-filter edit modal.
- *
- * Two groups of Cypress cases are not migrated here (see the PR migration
- * ledger):
- *   - Config-modal mechanics (create/reorder filters, bi-directional dependency
- *     prevention, numerical range display modes, tooltips, undo/restore/cancel)
- *     assert client-side modal state with no backend round-trip and belong in
- *     the React Testing Library component suite.
- *   - Removal behaviours ("stop filtering when a filter is removed", "remove
- *     parent filters") do assert a backend round-trip, but their only trigger is
- *     deleting a filter through the deprecated config modal this migration
- *     avoids. They are a deliberate scope reduction, not relocated coverage.
+ * Configure cascadeParentIds through the dashboard's
+ * native_filter_configuration so the tests drive only the filter bar, not the
+ * native-filter config modal, then exercise the filter bar against real chart
+ * queries. Reloading checks persisted defaults.
+ * Config-modal interactions belong in component tests. Removal through that
+ * modal has no equivalent backend round-trip test here.
  */
 
 import type { Locator, Page } from '@playwright/test';

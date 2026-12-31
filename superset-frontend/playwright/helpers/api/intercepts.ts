@@ -89,9 +89,6 @@ function waitForResponse(
   );
 }
 
-/**
- * Wait for a GET response matching the URL pattern
- */
 export function waitForGet(
   page: Page,
   urlPattern: string | RegExp,
@@ -100,9 +97,6 @@ export function waitForGet(
   return waitForResponse(page, urlPattern, HTTP_METHODS.GET, options);
 }
 
-/**
- * Wait for a POST response matching the URL pattern
- */
 export function waitForPost(
   page: Page,
   urlPattern: string | RegExp,
@@ -111,9 +105,6 @@ export function waitForPost(
   return waitForResponse(page, urlPattern, HTTP_METHODS.POST, options);
 }
 
-/**
- * Wait for a PUT response matching the URL pattern
- */
 export function waitForPut(
   page: Page,
   urlPattern: string | RegExp,
@@ -122,9 +113,6 @@ export function waitForPut(
   return waitForResponse(page, urlPattern, HTTP_METHODS.PUT, options);
 }
 
-/**
- * Wait for a DELETE response matching the URL pattern
- */
 export function waitForDelete(
   page: Page,
   urlPattern: string | RegExp,
@@ -133,9 +121,6 @@ export function waitForDelete(
   return waitForResponse(page, urlPattern, HTTP_METHODS.DELETE, options);
 }
 
-/**
- * Wait for a PATCH response matching the URL pattern
- */
 export function waitForPatch(
   page: Page,
   urlPattern: string | RegExp,

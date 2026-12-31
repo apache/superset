@@ -17,6 +17,7 @@
  * under the License.
  */
 import { useMemo } from 'react';
+import { useSelector } from 'react-redux';
 import { t, tn } from '@apache-superset/core/translation';
 import {
   DataMaskState,
@@ -28,7 +29,8 @@ import {
 import { css, SupersetTheme, styled } from '@apache-superset/core/theme';
 import { Button, Tooltip, Icons, Flex } from '@superset-ui/core/components';
 import { colord } from 'colord';
-import { FilterBarOrientation } from 'src/dashboard/types';
+import { FilterBarOrientation, RootState } from 'src/dashboard/types';
+import { getRunningChartQuery } from 'src/components/Chart/useStopChartQueriesOnLeave';
 import { getFilterBarTestId } from '../utils';
 import { isChartCustomization } from '../../FiltersConfigModal/utils';
 
@@ -41,6 +43,7 @@ interface ActionButtonsProps {
   isApplyDisabled: boolean;
   filterBarOrientation?: FilterBarOrientation;
   hasOutOfScopeRequiredFilters?: boolean;
+  applyDescribedBy?: string;
   missingRequiredFilterNames?: string[];
 }
 
@@ -68,6 +71,15 @@ const ButtonsContainer = styled.div<{ isVertical: boolean }>`
             margin-left: auto;
           `
     }
+  `}
+`;
+
+const LoadingNotice = styled.output`
+  ${({ theme }) => css`
+    display: block;
+    margin: 0 ${theme.sizeUnit * 2}px ${theme.sizeUnit * 2}px;
+    color: ${theme.colorTextSecondary};
+    white-space: nowrap;
   `}
 `;
 
@@ -119,9 +131,18 @@ const ActionButtons = ({
   filterBarOrientation = FilterBarOrientation.Vertical,
   chartCustomizationItems,
   hasOutOfScopeRequiredFilters = false,
+  applyDescribedBy,
   missingRequiredFilterNames = [],
 }: ActionButtonsProps) => {
   const isVertical = filterBarOrientation === FilterBarOrientation.Vertical;
+
+  // 'loading' alone is not enough: unopened tabs report it, and so does a
+  // finished chart that is queued again but deferred until scrolled into view.
+  const isLoadingCharts = useSelector((state: RootState) =>
+    Object.values(state.charts ?? {}).some(chart =>
+      getRunningChartQuery(chart),
+    ),
+  );
 
   const isClearAllEnabled = useMemo(() => {
     const isVisibleMask = (id: string) =>
@@ -161,6 +182,7 @@ const ActionButtons = ({
       htmlType="submit"
       css={(theme: SupersetTheme) => applyButtonStyle(theme, isVertical)}
       onClick={onApply}
+      aria-describedby={applyDescribedBy}
       {...getFilterBarTestId('apply-button')}
     >
       {isVertical ? t('Apply filters') : t('Apply')}
@@ -192,6 +214,7 @@ const ActionButtons = ({
       isVertical={isVertical}
       data-test="filterbar-action-buttons"
     >
+      {isLoadingCharts && <LoadingNotice>{t('Loading charts…')}</LoadingNotice>}
       {applyButton}
       <Flex>
         <Button

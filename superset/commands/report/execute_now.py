@@ -16,7 +16,7 @@
 # under the License.
 import logging
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any
 from uuid import uuid4
 
 from flask import current_app
@@ -51,7 +51,6 @@ class ExecuteReportScheduleNowCommand(BaseCommand):
 
     def __init__(self, model_id: int) -> None:
         self._model_id = model_id
-        self._model: Optional[ReportSchedule] = None
 
     def run(self) -> str:
         """
@@ -67,16 +66,14 @@ class ExecuteReportScheduleNowCommand(BaseCommand):
             ReportScheduleExecuteNowFailedError: Execution failed to start.
         """
         try:
-            self.validate()
-            if not self._model:
-                raise ReportScheduleExecuteNowFailedError()
+            model = self._load_model()
 
             execution_id = str(uuid4())
 
             logger.info(
                 "Manually executing report schedule %s (id: %d), execution_id: %s",
-                self._model.name,
-                self._model.id,
+                model.name,
+                model.id,
                 execution_id,
             )
 
@@ -91,14 +88,14 @@ class ExecuteReportScheduleNowCommand(BaseCommand):
 
             async_options.update(
                 get_report_task_timeout_options(
-                    is_report=self._model.type == ReportScheduleType.REPORT,
-                    working_timeout=self._model.working_timeout,
+                    is_report=model.type == ReportScheduleType.REPORT,
+                    working_timeout=model.working_timeout,
                     config=current_app.config,
                 )
             )
 
             try:
-                execute.apply_async((self._model.id,), **async_options)
+                execute.apply_async((model.id,), **async_options)
             except KombuOperationalError as celery_ex:
                 logger.error("Celery backend not configured: %s", str(celery_ex))
                 raise ReportScheduleCeleryNotConfiguredError() from celery_ex
@@ -117,13 +114,17 @@ class ExecuteReportScheduleNowCommand(BaseCommand):
             raise ReportScheduleExecuteNowFailedError() from ex
 
     def validate(self) -> None:
-        """Validate the report schedule exists and the user has permission to
-        execute."""
-        self._model = ReportScheduleDAO.find_by_id(self._model_id)
-        if not self._model:
+        """Validate the report schedule exists and the user can execute it."""
+        self._load_model()
+
+    def _load_model(self) -> ReportSchedule:
+        """Load the schedule and reject a missing row or a caller who cannot edit."""
+        model = ReportScheduleDAO.find_by_id(self._model_id)
+        if not model:
             raise ReportScheduleNotFoundError()
 
         try:
-            security_manager.raise_for_editorship(self._model)
+            security_manager.raise_for_editorship(model)
         except SupersetSecurityException as ex:
             raise ReportScheduleForbiddenError() from ex
+        return model

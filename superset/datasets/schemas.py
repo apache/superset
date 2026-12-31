@@ -15,11 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 import re
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from dateutil.parser import isoparse
 from flask_babel import lazy_gettext as _
 from marshmallow import (
     fields,
@@ -27,23 +25,33 @@ from marshmallow import (
     post_load,
     pre_load,
     Schema,
+    validates,
     validates_schema,
     ValidationError,
 )
 from marshmallow.validate import Length, OneOf, Range, Regexp
 
-from superset import security_manager
+from superset import db, security_manager
 from superset.connectors.sqla.partition_mapping import (
     MAX_TRANSFORM_LENGTH,
     PREVIEWABLE_OPERATORS,
 )
-from superset.constants import EPOCH_FORMATS
 from superset.exceptions import SupersetMarshmallowValidationError
 from superset.models.sql_types import parse_currency_string
 from superset.subjects.schemas import SubjectReferenceField
+from superset.time_range_limits.policy import (
+    limits_errors,
+    limits_shape_error,
+    stored_limits,
+    stricter_errors,
+    TIME_RANGE_LIMITS_KEY,
+    TimeRangeLimitsInvalidError,
+    validate_extra_time_range_limits,
+)
 from superset.utils import json
 from superset.utils.core import FilterOperator
 from superset.utils.date_parser import get_since_until
+from superset.utils.dates import is_valid_python_date_format
 from superset.utils.number_format import is_valid_d3_format
 from superset.utils.schema import DiscardIsManagedExternallyMixin
 
@@ -79,13 +87,8 @@ openapi_spec_methods_override = {
 
 
 def validate_python_date_format(dt_format: str) -> bool:
-    if dt_format in EPOCH_FORMATS:
-        return True
-    try:
-        dt_str = datetime.now().strftime(dt_format)
-        isoparse(dt_str)
-    except ValueError as ex:
-        raise ValidationError([_("Invalid date/timestamp format")]) from ex
+    if not is_valid_python_date_format(dt_format):
+        raise ValidationError([_("Invalid date/timestamp format")])
     return True
 
 
@@ -291,6 +294,42 @@ class FolderSchema(Schema):
             raise ValidationError("If 'name' is present, 'children' must be present.")
 
 
+class DatasetBulkCreateTableSchema(Schema):
+    """Identify one physical table or view for bulk registration."""
+
+    schema = fields.String(allow_none=True, validate=Length(max=250))
+    table_name = fields.String(required=True, validate=Length(min=1, max=250))
+
+
+class DatasetBulkCreateSchema(Schema):
+    """Register a bounded selection of physical tables or views."""
+
+    database = fields.Integer(required=True, validate=Range(min=1))
+    catalog = fields.String(allow_none=True, validate=Length(max=250))
+    tables = fields.List(
+        fields.Nested(DatasetBulkCreateTableSchema),
+        required=True,
+        validate=Length(min=1, max=100),
+    )
+
+    @validates_schema
+    def validate_unique_tables(self, data: dict[str, Any], **kwargs: Any) -> None:
+        """Reject repeated (schema, table_name) pairs within a selection."""
+        keys = [(item.get("schema"), item["table_name"]) for item in data["tables"]]
+        if len(keys) != len(set(keys)):
+            raise ValidationError(_("Select each table only once."), "tables")
+
+
+class DatasetBulkCreateResultSchema(Schema):
+    """Outcome for one table in a bulk registration request."""
+
+    schema = fields.String(allow_none=True)
+    table_name = fields.String()
+    status = fields.String(validate=OneOf(["created", "skipped", "failed"]))
+    uuid = fields.UUID(allow_none=True)
+    message = fields.String()
+
+
 class DatasetPostSchema(Schema):
     database = fields.Integer(required=True)
     catalog = fields.String(allow_none=True, validate=Length(0, 250))
@@ -446,6 +485,25 @@ class DatasetPurgeImpactSchema(Schema):
     )
 
 
+def _parse_exported_extra(data: dict[str, Any]) -> None:
+    """
+    Parse ``extra`` in place if it was exported as a string.
+
+    The API stores any text in this field. Export writes a text it cannot parse
+    unchanged, and one that is JSON but not an object as that number, list or
+    other value. Anything that is not a JSON object is therefore read as no
+    value, so that a dataset can always be imported from its own export.
+    """
+    extra = data.get("extra")
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra) if extra.strip() else None
+        except ValueError:
+            extra = None
+    if "extra" in data:
+        data["extra"] = extra if isinstance(extra, dict) else None
+
+
 class ImportV1ColumnSchema(Schema):
     # pylint: disable=unused-argument
     @pre_load
@@ -453,8 +511,7 @@ class ImportV1ColumnSchema(Schema):
         """
         Fix for extra initially being exported as a string.
         """
-        if isinstance(data.get("extra"), str):
-            data["extra"] = json.loads(data["extra"])
+        _parse_exported_extra(data)
 
         return data
 
@@ -502,8 +559,7 @@ class ImportV1MetricSchema(Schema):
         """
         Fix for extra and currency initially being exported as a string.
         """
-        if isinstance(data.get("extra"), str):
-            data["extra"] = json.loads(data["extra"])
+        _parse_exported_extra(data)
 
         return data
 
@@ -541,12 +597,7 @@ class ImportV1DatasetSchema(Schema):
         Fix for extra initially being exported as a string.
         And fixed bug when exporting template_params as empty string.
         """
-        if isinstance(data.get("extra"), str):
-            try:
-                extra = data["extra"]
-                data["extra"] = json.loads(extra) if extra.strip() else None
-            except ValueError:
-                data["extra"] = None
+        _parse_exported_extra(data)
 
         if "template_params" in data and data["template_params"] == "":
             data["template_params"] = None
@@ -592,6 +643,61 @@ class ImportV1DatasetSchema(Schema):
                     field_name=key,
                 )
 
+    @validates("extra")
+    def validate_extra(self, value: Any, **kwargs: Any) -> None:
+        try:
+            validate_extra_time_range_limits(value)
+        except TimeRangeLimitsInvalidError as ex:
+            raise ValidationError(limits_shape_error(TIME_RANGE_LIMITS_KEY, ex)) from ex
+
+    overwrite_existing: bool = True
+
+    @validates_schema(skip_on_field_errors=True)
+    def validate_stricter_than_global(
+        self, data: dict[str, Any], **kwargs: Any
+    ) -> None:
+        from superset.commands.dataset.importers.v1.utils import (
+            find_existing_dataset_by_identity,
+        )
+        from superset.commands.importers.v1.utils import find_existing_for_import
+        from superset.connectors.sqla.models import SqlaTable
+        from superset.models.core import Database
+
+        policy = validate_extra_time_range_limits(data.get("extra"))
+
+        def find_existing() -> SqlaTable | None:
+            """Resolve the row using the dataset importer's identity rules."""
+            existing = find_existing_for_import(SqlaTable, data["uuid"])
+            if existing is None and (
+                database := db.session.query(Database)
+                .filter_by(uuid=data.get("database_uuid"))
+                .one_or_none()
+            ):
+                existing = find_existing_dataset_by_identity(
+                    {
+                        "database_id": database.id,
+                        "catalog": data.get("catalog"),
+                        "schema": data.get("schema"),
+                        "table_name": data.get("table_name"),
+                    },
+                )
+            return existing
+
+        if policy is not None and not self.overwrite_existing:
+            existing = find_existing()
+            if existing is not None and existing.deleted_at is None:
+                return
+
+        def find_stored() -> dict[str, Any] | None:
+            """Read the policy of the row an import would update."""
+            existing = find_existing()
+            return stored_limits(existing.extra) if existing is not None else None
+
+        if errors := stricter_errors(policy, "dataset", find_stored):
+            raise ValidationError(
+                {"extra": limits_errors(TIME_RANGE_LIMITS_KEY, errors)}
+            )
+
     table_name = fields.String(required=True)
     main_dttm_col = fields.String(allow_none=True)
     currency_code_column = fields.String(allow_none=True)
@@ -625,6 +731,8 @@ class ImportV1DatasetSchema(Schema):
     partition_column = fields.String(allow_none=True)
     partition_mapped_column = fields.String(allow_none=True)
     folders = fields.List(fields.Nested(FolderSchema), required=False, allow_none=True)
+    # Names of the row level security rules to link the dataset to
+    rls_filters = fields.List(fields.String(), required=False, allow_none=True)
     # data_file is used by the example loading system to reference Parquet files
     data_file = fields.String(allow_none=True, load_default=None)
 
@@ -771,6 +879,12 @@ class DatasetCacheWarmUpResponseSingleSchema(Schema):
     viz_status = fields.String(
         metadata={"description": "Status of the underlying query for the viz"}
     )
+    errors = fields.List(
+        fields.Dict(),
+        metadata={
+            "description": "SIP-40 errors, when the chart breaks the time range limits"
+        },
+    )
 
 
 class DatasetCacheWarmUpResponseSchema(Schema):
@@ -855,3 +969,12 @@ class DatasetDrillInfoSchema(Schema):
                 "metrics": serialized.get("metrics", []),
             }
         return serialized
+
+
+class ColumnUsageRequestSchema(Schema):
+    columns = fields.List(
+        fields.String(validate=Length(1, 255)),
+        required=True,
+        validate=Length(1, 500),
+        metadata={"description": "Names of the dataset columns to look up"},
+    )

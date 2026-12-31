@@ -103,7 +103,6 @@ test('handles missing line number gracefully', async () => {
   };
   const { getByText, container, unmount } = renderComponent(overrides);
 
-  // Check that the full SQL is displayed
   expect(getByText('SELECT * FFROM table')).toBeInTheDocument();
 
   // Validate absence of caret indicator
@@ -122,7 +121,6 @@ test('handles missing column number gracefully', async () => {
   };
   const { getByText, container, unmount } = renderComponent(overrides);
 
-  // Check that the full SQL is displayed
   expect(getByText('SELECT * FFROM table')).toBeInTheDocument();
 
   // Validate absence of caret indicator

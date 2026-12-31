@@ -903,6 +903,42 @@ def test_slack_mixin_truncated_table_keeps_row_labels(
     assert labels == [f"name_{i:03d}" for i in range(len(labels) - 1)] + ["..."]
 
 
+def test_slack_mixin_table_keeps_cell_text(mock_header_data: HeaderDataType) -> None:
+    """
+    Slack shows formatted numbers as the chart does, and raw ones in full.
+    """
+    from superset.reports.notifications.base import NotificationContent
+    from superset.reports.notifications.slack_mixin import SlackMixin
+
+    df = pd.DataFrame(
+        {
+            "revenue": ["1,234,567.80", "98.00"],
+            "raw": [1234567.891, None],
+            "whole": [1500.0, 20.0],
+            "id": [9007199254740993, 2],
+            "paid": [True, False],
+            "day": pd.to_datetime(["2024-01-01", None]),
+        },
+        index=["1.10", "1.20"],
+    )
+    content = NotificationContent(
+        name="test",
+        header_data=mock_header_data,
+        embedded_data=df,
+    )
+    body = SlackMixin()._get_body(content=content)
+
+    assert (
+        """
+|      |      revenue |         raw |   whole |               id | paid   | day                 |
+|-----:|-------------:|------------:|--------:|-----------------:|:-------|:--------------------|
+| 1.10 | 1,234,567.80 | 1234567.891 |    1500 | 9007199254740993 | True   | 2024-01-01 00:00:00 |
+| 1.20 |        98.00 |             |      20 |                2 | False  |                     |
+"""  # noqa: E501
+        in body
+    )
+
+
 @patch("superset.reports.notifications.slackv2.g")
 @patch("superset.reports.notifications.slackv2.get_slack_client")
 def test_slackv2_body_omits_cta_when_include_cta_is_false(

@@ -467,7 +467,6 @@ test('moves autocomplete popup to parent container when triggered', async () => 
 
   if (!editorInstance) return;
 
-  // Create a mock autocomplete popup in the editor container
   const mockAutocompletePopup = document.createElement('div');
   mockAutocompletePopup.className = 'ace_autocomplete';
   editorInstance.container?.appendChild(mockAutocompletePopup);
@@ -506,7 +505,6 @@ test('moves autocomplete popup on startAutocomplete command event', async () => 
 
   if (!editorInstance) return;
 
-  // Create a mock autocomplete popup
   const mockAutocompletePopup = document.createElement('div');
   mockAutocompletePopup.className = 'ace_autocomplete';
   editorInstance.container?.appendChild(mockAutocompletePopup);
@@ -544,7 +542,6 @@ test('does not move autocomplete popup on unrelated commands', async () => {
 
   if (!editorInstance) return;
 
-  // Create a mock autocomplete popup in the body
   const mockAutocompletePopup = document.createElement('div');
   mockAutocompletePopup.className = 'ace_autocomplete';
   document.body.appendChild(mockAutocompletePopup);
@@ -579,7 +576,6 @@ test('revalidates cached autocomplete popup when detached from DOM', async () =>
 
   if (!editorInstance) return;
 
-  // Create first autocomplete popup
   const firstPopup = document.createElement('div');
   firstPopup.className = 'ace_autocomplete';
   editorInstance.container?.appendChild(firstPopup);
@@ -594,7 +590,6 @@ test('revalidates cached autocomplete popup when detached from DOM', async () =>
   // Remove the first popup from DOM (simulating ACE editor replacing it)
   firstPopup.remove();
 
-  // Create a new autocomplete popup
   const secondPopup = document.createElement('div');
   secondPopup.className = 'ace_autocomplete';
   editorInstance.container?.appendChild(secondPopup);
@@ -705,7 +700,6 @@ test('does not move autocomplete popup if target container is document.body', as
 
   if (!editorInstance) return;
 
-  // Create a mock autocomplete popup
   const mockAutocompletePopup = document.createElement('div');
   mockAutocompletePopup.className = 'ace_autocomplete';
   document.body.appendChild(mockAutocompletePopup);

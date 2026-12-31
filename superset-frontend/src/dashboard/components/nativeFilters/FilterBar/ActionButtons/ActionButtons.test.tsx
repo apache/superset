@@ -79,6 +79,34 @@ test('should apply', async () => {
   expect(mockedProps.onApply).toHaveBeenCalled();
 });
 
+test('a disabled Apply filters points at the reason it is given', () => {
+  render(
+    <ActionButtons
+      {...createProps()}
+      isApplyDisabled
+      applyDescribedBy="NATIVE_FILTER-1-limit-error"
+    />,
+    { useRedux: true },
+  );
+
+  const applyButton = screen.getByRole('button', { name: 'Apply filters' });
+  expect(applyButton).toBeDisabled();
+  expect(applyButton).toHaveAttribute(
+    'aria-describedby',
+    'NATIVE_FILTER-1-limit-error',
+  );
+});
+
+test('without the prop Apply filters keeps the default markup', () => {
+  render(<ActionButtons {...createProps()} isApplyDisabled />, {
+    useRedux: true,
+  });
+
+  expect(
+    screen.getByRole('button', { name: 'Apply filters' }),
+  ).not.toHaveAttribute('aria-describedby');
+});
+
 // The Apply button only sits inside a <span> when a tooltip is attached to it;
 // otherwise it is a direct child of the buttons container.
 const applyButtonParent = () =>
@@ -125,4 +153,41 @@ test('an enabled "Apply" button carries no tooltip even when a required filter i
     { useRedux: true },
   );
   expect(applyButtonParent()?.tagName).toBe('DIV');
+});
+
+test('shows a notice while a chart request is in flight', () => {
+  render(<ActionButtons {...createProps()} />, {
+    useRedux: true,
+    initialState: {
+      charts: {
+        1: {
+          chartStatus: 'loading',
+          chartUpdateEndTime: null,
+          queryController: new AbortController(),
+        },
+      },
+    },
+  });
+  expect(screen.getByRole('status', { name: '' })).toHaveTextContent(
+    'Loading charts…',
+  );
+});
+
+test('shows no notice for finished charts or charts not yet requested', () => {
+  render(<ActionButtons {...createProps()} />, {
+    useRedux: true,
+    initialState: {
+      charts: {
+        1: { chartStatus: 'rendered', queryController: new AbortController() },
+        2: { chartStatus: 'loading', queryController: null },
+        // queued again but not sent, with the previous run's controller
+        3: {
+          chartStatus: 'loading',
+          chartUpdateEndTime: 1,
+          queryController: new AbortController(),
+        },
+      },
+    },
+  });
+  expect(screen.queryByText('Loading charts…')).not.toBeInTheDocument();
 });

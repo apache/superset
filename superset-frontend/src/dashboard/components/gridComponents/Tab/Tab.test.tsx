@@ -600,6 +600,35 @@ test('AnchorLink does not render in embedded mode', () => {
   expect(screen.queryByTestId('anchor-link')).not.toBeInTheDocument();
 });
 
+test('AnchorLink shows the copy-permalink button with the share permission', () => {
+  const props = createProps();
+  props.renderType = 'RENDER_TAB';
+
+  render(<Tab {...props} />, {
+    useRedux: true,
+    useDnd: true,
+    initialState: { dashboardInfo: { dash_share_perm: true } },
+  });
+
+  expect(screen.getByRole('button', { name: 'Copy URL' })).toBeInTheDocument();
+});
+
+test('AnchorLink hides the copy-permalink button without the share permission', () => {
+  const props = createProps();
+  props.renderType = 'RENDER_TAB';
+
+  render(<Tab {...props} />, {
+    useRedux: true,
+    useDnd: true,
+    initialState: { dashboardInfo: { dash_share_perm: false } },
+  });
+
+  expect(screen.getByTestId('anchor-link')).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Copy URL' }),
+  ).not.toBeInTheDocument();
+});
+
 test('Should refresh charts when tab becomes active after dashboard refresh', async () => {
   jest.clearAllMocks();
   const getChartIdsFromComponent = require('src/dashboard/util/getChartIdsFromComponent');

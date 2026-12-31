@@ -104,7 +104,7 @@ test('ignores allowlist entries that are not real columns', () => {
 });
 
 /**
- * Characterization tests (sc-111089 T002): pin the existing regular-dataset
+ * Characterization tests: pin the existing regular-dataset
  * behaviour BEFORE the type-aware refactor, so FR-004's "byte-identical"
  * regression guard is falsifiable. Each test uses a distinct dataset id —
  * cachedSupersetGet holds a module-level cache keyed by endpoint.
@@ -225,7 +225,7 @@ test('normalizes legacy datasetId shapes: plain number, string, and {value} obje
 });
 
 /**
- * sc-111089 T010: wiring-altitude tests for the type-aware card. The hook's
+ * Wiring-altitude tests for the type-aware card. The hook's
  * branch matrix is proven in useDisplayControlDatasource.test.ts — these
  * cover the card's wiring: collision rendering, target persistence through
  * user interactions, and the error affordance.
@@ -363,7 +363,7 @@ test('switching from a failed binding to a healthy one never toasts the healthy 
   // Regression for the toast/binding mismatch: the hook clears its error one
   // render after a binding change, so the render right after the switch pairs
   // the PREVIOUS binding's error with the NEW binding's id. Un-guarded, that
-  // fires a danger toast naming the healthy datasource (sc-111089 review).
+  // fires a danger toast naming the healthy datasource.
   fetchMock.get('glob:*/api/v1/dataset/310', 500);
   fetchMock.get('glob:*/api/v1/dataset/311', {
     result: { table_name: 'Healthy', columns: [{ column_name: 'city' }] },
@@ -410,7 +410,7 @@ test('renders the column-loading spinner small and muted', async () => {
 });
 
 /**
- * sc-119327: the builder-configured column allowlist (stored on
+ * The builder-configured column allowlist (stored on
  * controlValues.columnsAllowlist) restricts which groupable columns a viewer
  * may pick. Re-expressed in this suite's fetchMock idiom; the pure filtering
  * logic is proven by the applyColumnAllowlist unit tests above.

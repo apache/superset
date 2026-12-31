@@ -627,3 +627,287 @@ def test_dashboard_digest_prefetches_rls_filters(
         get_dashboard_digest(dashboard=dashboard)
         # Should be called with only the RLS-supporting datasource IDs
         mock_prefetch.assert_called_once_with([10, 20])
+
+
+def _rls_datasource_for_current_user() -> MagicMock:
+    """
+    A dataset whose row level filters depend on the user ``override_user()``
+    installs, like the real ``get_sqla_row_level_filters()``.
+    """
+    datasource = MagicMock(spec=SqlaTable)
+    datasource.id = 1
+    datasource.is_rls_supported = True
+    datasource.get_sqla_row_level_filters = MagicMock(
+        side_effect=lambda: [f"owner = '{g.user.username}'"]
+    )
+    return datasource
+
+
+def test_chart_digest_finds_executor_once_per_request(app_context: None) -> None:
+    """
+    Within a request, the executor user is looked up once for any number of
+    charts, and every digest matches the one computed without the cache.
+    """
+    from superset import security_manager
+    from superset.models.slice import Slice
+    from superset.thumbnails.digest import get_chart_digest
+
+    user = User(id=1, username="alice")
+    charts = [Slice(id=cx, params=f'{{"a": {cx}}}') for cx in range(3)]
+    for chart in charts:
+        chart.table = _rls_datasource_for_current_user()
+
+    with (
+        patch.dict(
+            current_app.config,
+            {
+                "THUMBNAIL_EXECUTORS": [ExecutorType.CURRENT_USER],
+                "THUMBNAIL_CHART_DIGEST_FUNC": None,
+            },
+        ),
+        patch.object(security_manager, "find_user", return_value=user) as find_user,
+        patch.object(security_manager, "prefetch_rls_filters", return_value=None),
+        override_user(user),
+    ):
+        expected = [get_chart_digest(chart) for chart in charts]
+        assert find_user.call_count == len(charts)
+
+        find_user.reset_mock()
+        with current_app.test_request_context():
+            assert [get_chart_digest(chart) for chart in charts] == expected
+            assert [get_chart_digest(chart) for chart in charts] == expected
+        find_user.assert_called_once_with("alice")
+
+    assert len(set(expected)) == len(charts)
+    assert all(digest is not None for digest in expected)
+
+
+def test_adjust_string_with_rls_caches_each_executor_separately(
+    app_context: None,
+) -> None:
+    """
+    Different executors in one request each get their own user, so each one's
+    row level filters still enter its digest.
+    """
+    from superset import security_manager
+    from superset.thumbnails.digest import _adjust_string_with_rls
+
+    users = {name: User(id=cx, username=name) for cx, name in enumerate(["a", "b"])}
+    datasource = _rls_datasource_for_current_user()
+
+    with (
+        patch.object(security_manager, "find_user", side_effect=users.get) as find_user,
+        patch.object(security_manager, "prefetch_rls_filters", return_value=None),
+    ):
+        expected = {
+            name: _adjust_string_with_rls("chart", [datasource], name)
+            for name in ("a", "b", "missing")
+        }
+        find_user.reset_mock()
+        with current_app.test_request_context():
+            for _ in range(2):
+                for name, value in expected.items():
+                    assert _adjust_string_with_rls("chart", [datasource], name) == value
+        assert sorted(c.args[0] for c in find_user.call_args_list) == [
+            "a",
+            "b",
+            "missing",
+        ]
+
+    assert expected["a"] != expected["b"]
+    assert "owner = 'a'" in expected["a"]
+    assert "owner = 'b'" in expected["b"]
+    assert expected["missing"] == "chart"
+
+
+def test_chart_digest_guest_unchanged_in_request(app_context: None) -> None:
+    """
+    A guest user's digest is the same inside a request as outside it, and
+    never comes from a looked-up user with the same name.
+    """
+    from superset import security_manager
+    from superset.models.slice import Slice
+    from superset.thumbnails.digest import get_chart_digest
+
+    class FakeGuestUser:
+        is_anonymous = False
+        id = None
+        username = "alice"
+
+    guest = FakeGuestUser()
+    chart = Slice(**_DEFAULT_CHART_KWARGS)
+    chart.table = _rls_datasource_for_current_user()
+
+    with (
+        patch.dict(
+            current_app.config,
+            {
+                "THUMBNAIL_EXECUTORS": [ExecutorType.CURRENT_USER],
+                "THUMBNAIL_CHART_DIGEST_FUNC": None,
+            },
+        ),
+        patch.object(
+            security_manager,
+            "find_user",
+            return_value=User(id=7, username="alice"),
+        ) as find_user,
+        patch.object(
+            security_manager, "get_current_guest_user_if_guest", return_value=guest
+        ),
+        patch.object(security_manager, "prefetch_rls_filters", return_value=None),
+        override_user(guest),
+    ):
+        expected = get_chart_digest(chart)
+        with current_app.test_request_context():
+            assert get_chart_digest(chart) == expected
+        find_user.assert_not_called()
+
+    assert expected is not None
+
+
+def test_executor_user_cache_does_not_outlive_the_request(app_context: None) -> None:
+    """
+    Two requests under one app context each look the executor up, so a user
+    created between them is picked up by the second.
+    """
+    from superset import security_manager
+    from superset.thumbnails.digest import _adjust_string_with_rls
+
+    user = User(id=1, username="a")
+    datasource = _rls_datasource_for_current_user()
+
+    with (
+        patch.object(
+            security_manager, "find_user", side_effect=[None, user]
+        ) as find_user,
+        patch.object(security_manager, "prefetch_rls_filters", return_value=None),
+    ):
+        with current_app.test_request_context():
+            assert _adjust_string_with_rls("chart", [datasource], "a") == "chart"
+        with current_app.test_request_context():
+            assert "owner = 'a'" in _adjust_string_with_rls("chart", [datasource], "a")
+        assert find_user.call_count == 2
+
+
+def _chart_on_dataset(chart_id: int, dataset_id: int | None, creator: User) -> Any:
+    from superset.models.slice import Slice
+
+    chart = Slice(id=chart_id, params=f'{{"a": {chart_id}}}', created_by=creator)
+    if dataset_id is None:
+        chart.table = None
+    else:
+        chart.table = MagicMock(spec=SqlaTable)
+        chart.table.id = dataset_id
+        chart.table.is_rls_supported = True
+    return chart
+
+
+def test_prefetch_chart_digest_rls_batches_per_executor(app_context: None) -> None:
+    """
+    Each executor's datasets are fetched in one call, as that executor's user.
+    A chart without a dataset and an executor with a single dataset add none.
+    """
+    from superset import security_manager
+    from superset.thumbnails.digest import prefetch_chart_digest_rls
+
+    users = {
+        name: User(id=cx, username=name, active=True)
+        for cx, name in enumerate(["a", "b", "c"])
+    }
+    charts = [
+        _chart_on_dataset(1, 30, users["a"]),
+        _chart_on_dataset(2, 10, users["a"]),
+        _chart_on_dataset(3, 30, users["a"]),
+        _chart_on_dataset(4, None, users["a"]),
+        _chart_on_dataset(5, 20, users["b"]),
+        _chart_on_dataset(6, 40, users["b"]),
+        _chart_on_dataset(7, 50, users["c"]),
+    ]
+    calls: list[tuple[str, list[int]]] = []
+
+    with (
+        patch.dict(
+            current_app.config,
+            {
+                "THUMBNAIL_EXECUTORS": [ExecutorType.CREATOR],
+                "THUMBNAIL_CHART_DIGEST_FUNC": None,
+            },
+        ),
+        patch.object(security_manager, "find_user", side_effect=users.get),
+        patch.object(
+            security_manager,
+            "prefetch_rls_filters",
+            side_effect=lambda ids: calls.append((g.user.username, ids)),
+        ),
+    ):
+        prefetch_chart_digest_rls(charts)
+
+    assert calls == [("a", [10, 30]), ("b", [20, 40])]
+
+
+def test_prefetch_chart_digest_rls_skips_custom_digest_func(
+    app_context: None,
+) -> None:
+    """
+    A custom digest function decides what a digest reads, so nothing is fetched.
+    """
+    from superset import security_manager
+    from superset.thumbnails.digest import prefetch_chart_digest_rls
+
+    user = User(id=1, username="a", active=True)
+    charts = [_chart_on_dataset(cx, cx * 10, user) for cx in (1, 2)]
+
+    with (
+        patch.dict(
+            current_app.config,
+            {
+                "THUMBNAIL_EXECUTORS": [ExecutorType.CREATOR],
+                "THUMBNAIL_CHART_DIGEST_FUNC": lambda *args: "digest",
+            },
+        ),
+        patch.object(security_manager, "find_user", return_value=user),
+        patch.object(security_manager, "prefetch_rls_filters") as prefetch,
+    ):
+        prefetch_chart_digest_rls(charts)
+
+    prefetch.assert_not_called()
+
+
+def test_prefetch_chart_digest_rls_uses_the_guest_user(app_context: None) -> None:
+    """
+    For a guest, the datasets are fetched as the guest itself, never as a user
+    that happens to share the guest's username.
+    """
+    from superset import security_manager
+    from superset.thumbnails.digest import prefetch_chart_digest_rls
+
+    guest = MagicMock()
+    guest.username = "shared_name"
+    guest.is_guest_user = True
+    namesake = User(id=1, username="shared_name", active=True)
+    charts = [_chart_on_dataset(cx, cx * 10, namesake) for cx in (1, 2)]
+    fetched_as: list[Any] = []
+
+    with (
+        patch.dict(
+            current_app.config,
+            {
+                "THUMBNAIL_EXECUTORS": [ExecutorType.CURRENT_USER],
+                "THUMBNAIL_CHART_DIGEST_FUNC": None,
+            },
+        ),
+        patch.object(
+            security_manager, "get_current_guest_user_if_guest", return_value=guest
+        ),
+        patch.object(security_manager, "find_user", return_value=namesake) as find_user,
+        patch.object(
+            security_manager,
+            "prefetch_rls_filters",
+            side_effect=lambda ids: fetched_as.append(g.user),
+        ),
+        override_user(guest),
+    ):
+        prefetch_chart_digest_rls(charts)
+
+    assert fetched_as == [guest]
+    find_user.assert_not_called()
