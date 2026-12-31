@@ -4220,6 +4220,34 @@ def test_read_only_pragmas_stay_read() -> None:
     assert not SQLStatement("PRAGMA table_info('t')", "duckdb").is_mutating()
 
 
+@pytest.mark.parametrize("engine", ["sqlite", "duckdb"])
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        ("PRAGMA table_info('t')", {Table("t")}),
+        ("PRAGMA table_info(t)", {Table("t")}),
+        ("PRAGMA table_xinfo('t')", {Table("t")}),
+        ("PRAGMA storage_info('s.t')", {Table("t", "s")}),
+        ("PRAGMA table_info(s.t)", {Table("t", "s")}),
+        ("PRAGMA main.table_info(t)", {Table("t", "main")}),
+        ("PRAGMA foreign_key_list('t')", {Table("t")}),
+        ("PRAGMA index_list('t')", {Table("t")}),
+        ("PRAGMA table_info('x.')", {Table("x.")}),
+        ("PRAGMA table_info('\"')", {Table('"')}),
+        ("PRAGMA table_info(1)", set()),
+        ("PRAGMA version", set()),
+    ],
+)
+def test_table_scoped_pragma_tables(
+    engine: str, sql: str, expected: set[Table]
+) -> None:
+    """
+    A table-scoped pragma names its target table as an argument (string literal
+    or identifier), which is reported as a referenced table.
+    """
+    assert SQLStatement(sql, engine).tables == expected
+
+
 def test_plain_select_stays_read_and_table_correct() -> None:
     """
     A plain `SELECT` keeps its read classification and single-table extraction
