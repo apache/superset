@@ -18,11 +18,17 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
+from superset.app import SupersetApp
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import SupersetSecurityException
-from superset.sqllab.utils import bootstrap_sqllab_data, render_and_authorize_sql
+from superset.exceptions import SupersetErrorException, SupersetSecurityException
+from superset.sqllab.utils import (
+    bootstrap_sqllab_data,
+    get_export_sql,
+    render_and_authorize_sql,
+)
 from tests.unit_tests.conftest import with_feature_flags
 
 
@@ -600,3 +606,79 @@ def test_bootstrap_sqllab_data_orders_tabs_by_saved_position(
         tabs[1].id,
         tabs[4].id,
     ]
+
+
+@pytest.mark.parametrize(
+    ("stored_mode", "current_mode"),
+    [(True, True), (False, False), (None, True)],
+)
+def test_get_export_sql_replays_script_when_mutation_mode_matches(
+    mocker: MockerFixture,
+    app: SupersetApp,
+    stored_mode: bool | None,
+    current_mode: bool,
+) -> None:
+    """A script stored under the current mode, or by an older row, is replayed."""
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": current_mode})
+    query = mocker.MagicMock()
+    query.select_sql = None
+    query.executed_sql = "SELECT 1"
+    query.database.db_engine_spec.engine = "postgresql"
+    query.extra = {"executed_script": "SET x = 1\n;\nSELECT 1"}
+    if stored_mode is not None:
+        query.extra["executed_script_mutate_after_split"] = stored_mode
+
+    assert get_export_sql(query) == "SET x = 1\n;\nSELECT 1"
+
+
+@pytest.mark.parametrize("current_mode", [True, False])
+def test_get_export_sql_requires_rerun_when_mutation_mode_changed(
+    mocker: MockerFixture, app: SupersetApp, current_mode: bool
+) -> None:
+    """Flipping MUTATE_AFTER_SPLIT after execution would mutate twice or never."""
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": current_mode})
+    query = mocker.MagicMock()
+    query.select_sql = None
+    query.executed_sql = "SELECT 1"
+    query.database.db_engine_spec.engine = "postgresql"
+    query.extra = {
+        "executed_script": "SET x = 1\n;\nSELECT 1",
+        "executed_script_mutate_after_split": not current_mode,
+    }
+
+    with pytest.raises(SupersetErrorException):
+        get_export_sql(query)
+
+
+def test_get_export_sql_skips_mode_check_when_not_replaying(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """Choosing the SQL without replaying it does not refuse a changed mode."""
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": True})
+    query = mocker.MagicMock()
+    query.select_sql = None
+    query.executed_sql = "SELECT 1"
+    query.database.db_engine_spec.engine = "postgresql"
+    query.extra = {
+        "executed_script": "SET x = 1\n;\nSELECT 1",
+        "executed_script_mutate_after_split": False,
+    }
+
+    assert get_export_sql(query, check_mode=False) == "SET x = 1\n;\nSELECT 1"
+
+
+def test_get_export_sql_falls_back_when_changed_mode_script_is_not_read_only(
+    mocker: MockerFixture, app: SupersetApp
+) -> None:
+    """A script that would not be replayed anyway does not trip the mode check."""
+    mocker.patch.dict(app.config, {"MUTATE_AFTER_SPLIT": True})
+    query = mocker.MagicMock()
+    query.select_sql = None
+    query.executed_sql = "SELECT 1"
+    query.database.db_engine_spec.engine = "postgresql"
+    query.extra = {
+        "executed_script": "DELETE FROM t;\nSELECT 1",
+        "executed_script_mutate_after_split": False,
+    }
+
+    assert get_export_sql(query) == "SELECT 1"

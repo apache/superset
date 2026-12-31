@@ -29,6 +29,23 @@ export const createRole = async (name: string) =>
     jsonPayload: { name },
   });
 
+export const exportRoles = async (roleIds: number[] = []) => {
+  const query = roleIds.length > 0 ? `?ids=${roleIds.join(',')}` : '';
+  return SupersetClient.get({
+    endpoint: `/api/v1/security/roles/export/${query}`,
+  });
+};
+
+export const importRoles = async (file: File) => {
+  const formData = new FormData();
+  formData.append('file', file, file.name);
+  return SupersetClient.post({
+    endpoint: '/api/v1/security/roles/import/',
+    body: formData,
+    headers: { Accept: 'application/json' },
+  });
+};
+
 export const updateRolePermissions = async (
   roleId: number,
   permissionIds: number[],

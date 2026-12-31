@@ -339,3 +339,35 @@ test('maps selectedValues to category indexes', () => {
 
   expect(transformedProps.selectedValues).toEqual({ 1: categoryKeyB });
 });
+
+test('renders a NULL category tooltip title as text', () => {
+  const transformedProps = transformProps(
+    createChartProps({}, [{ category: null, left_sum: 3, right_sum: 7 }]),
+  );
+  const { tooltip } = getEchartOptions(transformedProps);
+  const element = document.createElement('div');
+  element.innerHTML =
+    tooltip?.formatter?.([
+      {
+        name: NULL_STRING,
+        dataIndex: 0,
+        seriesName: 'left_sum',
+        value: 3,
+      } as CallbackDataParams,
+    ]) ?? '';
+
+  expect(element.querySelector('span')?.textContent).toBe(NULL_STRING);
+});
+
+test('renders angle brackets in a series name as text in the tooltip', () => {
+  const transformedProps = transformProps(createChartProps());
+  const tooltipHtml = getEchartOptions(transformedProps).tooltip?.formatter?.({
+    name: categoryKeyA,
+    dataIndex: 0,
+    seriesName: '<left> & co',
+    value: -10,
+  } as CallbackDataParams);
+
+  expect(tooltipHtml).toContain('&lt;left&gt;');
+  expect(tooltipHtml).toContain('co');
+});
