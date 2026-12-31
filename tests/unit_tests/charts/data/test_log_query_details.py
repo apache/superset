@@ -34,6 +34,7 @@ from superset import security_manager
 from superset.charts.data.api import ChartDataRestApi
 from superset.charts.schemas import ChartDataQueryContextSchema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
+from superset.commands.chart.exceptions import ChartDataCacheLoadError
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import (
     cache_age_seconds,
@@ -43,6 +44,7 @@ from superset.common.chart_data_timing import (
     QueryTiming,
 )
 from superset.common.query_context_factory import QueryContextFactory
+from superset.common.utils.query_cache_manager import QueryCacheManager
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.constants import CacheRegion
 from superset.models.core import Database
@@ -372,6 +374,72 @@ def test_null_contribution_totals_use_the_frame_sums(
     }
     _, body = _request(table, [query])
     assert body["result"][0]["data"][0]["%revenue_sum"] == pytest.approx(40 / 115)
+
+
+def _paged_contribution(offset: int) -> list[dict[str, Any]]:
+    """One page of a contribution chart plus its all-records totals query."""
+    contribution = {
+        "operation": "contribution",
+        "options": {"columns": ["revenue_sum"], "rename_columns": ["%revenue_sum"]},
+    }
+    page = {
+        **GROUPED,
+        "orderby": [("region", True)],
+        "row_limit": 1,
+        "row_offset": offset,
+        "post_processing": [contribution],
+    }
+    return [page, {"columns": [], "metrics": ["revenue_sum"]}]
+
+
+def _write(table: SqlaTable, statement: str) -> None:
+    connection = sqlite3.connect(
+        table.database.sqlalchemy_uri.removeprefix("sqlite:///")
+    )
+    try:
+        connection.execute(statement)
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def test_cache_only_read_misses_a_page_computed_against_other_totals(
+    table: SqlaTable, data_cache: Cache
+) -> None:
+    """The async path must not serve shares of totals it no longer holds."""
+    _request(table, _paged_contribution(0))
+    _write(table, "INSERT INTO sales VALUES ('E', 150)")
+    _request(table, _paged_contribution(4))
+
+    with pytest.raises(ChartDataCacheLoadError):
+        _command(table, _paged_contribution(0)).execute(force_cached=True)
+
+    _request(table, _paged_contribution(0))
+    with patch.object(SqlaTable, "get_query_result") as spy:
+        _command(table, _paged_contribution(0)).execute(force_cached=True)
+    spy.assert_not_called()
+
+
+def test_declined_totals_write_keeps_the_response_consistent(
+    table: SqlaTable, data_cache: Cache
+) -> None:
+    """The totals returned are the ones the percentages were computed against."""
+    _request(table, _paged_contribution(0))
+    _write(table, "INSERT INTO sales VALUES ('E', 150)")
+    _request(table, _paged_contribution(4))
+    _write(table, "UPDATE sales SET revenue = 200 WHERE region = 'E'")
+    store = QueryCacheManager.set
+
+    def decline_totals(**kwargs: Any) -> bool:
+        if list(kwargs["value"]["df"].columns) == ["revenue_sum"]:
+            return False
+        return store(**kwargs)
+
+    with patch.object(QueryCacheManager, "set", side_effect=decline_totals):
+        _, body = _request(table, _paged_contribution(0))
+
+    assert body["result"][0]["data"][0]["%revenue_sum"] == pytest.approx(40 / 315)
+    assert body["result"][1]["data"][0]["revenue_sum"] == 315
 
 
 def test_window_totals_query_is_logged_as_a_hit(

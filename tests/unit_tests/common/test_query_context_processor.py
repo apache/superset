@@ -2601,13 +2601,18 @@ def test_force_cached_normalizes_totals_query_row_limit():
                 cache.sql_rowcount = len(df)
                 cache.cache_dttm = "2024-01-01T00:00:00"
                 cache.bq_memory_limited = False
+                # The totals the cached page was computed against.
+                cache.contribution_totals = {"sales": 100}
                 return cache
 
             mock_cache_manager.get.side_effect = cache_get
 
             processor.get_payload(cache_query_context=False, force_cached=True)
 
-    assert captured_limits == [None], "Totals query should be normalized before caching"
+    # The totals key is built once to load them and once for the totals query.
+    assert set(captured_limits) == {None}, (
+        "Totals query should be normalized before caching"
+    )
     mock_query_context.get_query_result.assert_not_called()
 
 
