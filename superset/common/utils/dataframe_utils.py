@@ -17,14 +17,21 @@
 from __future__ import annotations
 
 import datetime
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from typing import Any, Literal, TYPE_CHECKING
 
 import pandas as pd
 from pandas.api.types import infer_dtype
 
 from superset.common.chart_data import ChartDataResultType
-from superset.utils.core import get_metric_names, JS_MAX_INTEGER
+from superset.utils.core import (
+    AdhocMetricExpressionType,
+    GenericDataType,
+    get_metric_name,
+    get_metric_names,
+    is_adhoc_metric,
+    JS_MAX_INTEGER,
+)
 
 if TYPE_CHECKING:
     from superset.common.query_object import QueryObject
@@ -63,9 +70,29 @@ def full_outer_join_df(
     return df
 
 
-def df_metrics_to_num(df: pd.DataFrame, query_object: QueryObject) -> None:
+def df_metrics_to_num(
+    df: pd.DataFrame,
+    query_object: QueryObject,
+    get_column: Callable[[str | None], Any] | None = None,
+) -> None:
     """Converting metrics to numeric when pandas.read_sql cannot"""
-    df_columns_to_num(df, query_object.metric_names)
+    text_metrics = {
+        get_metric_name(metric)
+        for metric in query_object.metrics or []
+        if get_column
+        and is_adhoc_metric(metric)
+        and metric.get("expressionType") == AdhocMetricExpressionType.SIMPLE
+        and metric.get("aggregate") in ("MIN", "MAX")
+        and getattr(
+            get_column((metric.get("column") or {}).get("column_name")),
+            "type_generic",
+            None,
+        )
+        == GenericDataType.STRING
+    }
+    df_columns_to_num(
+        df, [name for name in query_object.metric_names if name not in text_metrics]
+    )
 
 
 def df_columns_to_num(df: pd.DataFrame, columns: Collection[str]) -> None:

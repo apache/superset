@@ -5497,6 +5497,81 @@ def test_normalize_df_without_get_column_is_a_noop() -> None:
     assert result["ts"].tolist() == [1577836800, 1609459200]
 
 
+def _metric_datasource(columns: dict[str, GenericDataType]) -> MagicMock:
+    by_name = {
+        name: MagicMock(type_generic=type_generic, is_dttm=False, datetime_format=None)
+        for name, type_generic in columns.items()
+    }
+    datasource = _normalize_df_datasource(next(iter(by_name.values())))
+    datasource.enforce_numerical_metrics = True
+    datasource.columns = list(by_name.values())
+    datasource.get_column = by_name.get
+    return datasource
+
+
+def _simple_metric(aggregate: str, column_name: str) -> AdhocMetric:
+    return {
+        "expressionType": "SIMPLE",
+        "aggregate": aggregate,
+        "column": {"column_name": column_name},
+    }
+
+
+@pytest.mark.parametrize("aggregate", ["MIN", "MAX"])
+@pytest.mark.parametrize("dtype", [object, "str"])
+def test_normalize_df_keeps_min_max_of_string_column_as_text(
+    aggregate: str, dtype: Any
+) -> None:
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+
+    datasource = _metric_datasource({"zip": GenericDataType.STRING})
+    query_object = QueryObject(
+        datasource=datasource,
+        columns=["store"],
+        metrics=[_simple_metric(aggregate, "zip")],
+    )
+    label = f"{aggregate}(zip)"
+    df = pd.DataFrame(
+        {
+            "store": ["Boston", "Houston"],
+            label: pd.Series(["02108", "77001"], dtype=dtype),
+        }
+    )
+
+    result = datasource.normalize_df(df, query_object)
+
+    assert result[label].tolist() == ["02108", "77001"]
+
+
+def test_normalize_df_converts_numeric_metrics_returned_as_text() -> None:
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+
+    datasource = _metric_datasource(
+        {"zip": GenericDataType.STRING, "qty": GenericDataType.NUMERIC}
+    )
+    query_object = QueryObject(
+        datasource=datasource,
+        columns=["store"],
+        metrics=[_simple_metric("SUM", "zip"), _simple_metric("MAX", "qty")],
+    )
+    df = pd.DataFrame(
+        {
+            "store": ["Boston", "Houston"],
+            "SUM(zip)": pd.Series(["2108", "77001"], dtype=object),
+            "MAX(qty)": pd.Series(["10", "20"], dtype=object),
+        }
+    )
+
+    result = datasource.normalize_df(df, query_object)
+
+    assert result["SUM(zip)"].tolist() == [2108, 77001]
+    assert result["MAX(qty)"].tolist() == [10, 20]
+
+
 def test_normalize_df_normalizes_base_axis_temporal_columns() -> None:
     """The aggregated path: a base-axis temporal column is normalized, and the
     raw-column pass does not re-add it (it is already collected)."""

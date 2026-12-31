@@ -3513,7 +3513,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         # Convert metrics to numerical values if enforced
         if getattr(self, "enforce_numerical_metrics", True):
-            dataframe_utils.df_metrics_to_num(df, query_object)
+            dataframe_utils.df_metrics_to_num(
+                df, query_object, getattr(self, "get_column", None)
+            )
 
         # Nullable integer dimensions beyond JS_MAX_INTEGER are set aside and put
         # back below: ``infer_objects`` would round them to float64.
