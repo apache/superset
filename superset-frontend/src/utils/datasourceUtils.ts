@@ -34,24 +34,16 @@ interface DatasourceInput {
   catalog?: string | null;
   schema?: string | null;
   templateParams?: string;
-
-  // Type discriminator for QueryEditor-like objects
-  version?: number;
 }
 
 export const getDatasourceAsSaveableDataset = (
   source: DatasourceInput,
-): ISaveableDatasource => {
-  // Type guard: QueryEditor-like objects have version property
-  const isQueryEditorLike = typeof source.version === 'number';
-
-  return {
-    columns: (source.columns as ColumnMeta[]) || [],
-    name: source.datasource_name || source.name || 'Untitled',
-    dbId: source.database?.id || source.dbId || 0,
-    sql: source.sql || '',
-    catalog: source.catalog || null,
-    schema: source.schema || null,
-    templateParams: isQueryEditorLike ? source.templateParams || null : null,
-  };
-};
+): ISaveableDatasource => ({
+  columns: (source.columns as ColumnMeta[]) || [],
+  name: source.datasource_name || source.name || 'Untitled',
+  dbId: source.database?.id || source.dbId || 0,
+  sql: source.sql || '',
+  catalog: source.catalog || null,
+  schema: source.schema || null,
+  templateParams: source.templateParams || null,
+});
