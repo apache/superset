@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import re
 import time
 from collections.abc import Sequence
@@ -1699,7 +1700,10 @@ class QueryContextProcessor:
         for pp in getattr(query_obj, "post_processing", None) or ():
             if pp.get("operation") == "contribution":
                 options = pp.get("options")
-                if isinstance(options, dict) and "contribution_totals" in options:
+                if (
+                    isinstance(options, dict)
+                    and options.get("contribution_totals") is not None
+                ):
                     return dict(options["contribution_totals"])
         return None
 
@@ -1714,7 +1718,11 @@ class QueryContextProcessor:
             cached_value = cached[key]
             if pd.isna(cached_value) and pd.isna(expected_value):
                 continue
-            if cached_value != expected_value:
+            # Float sums can differ in the last digits between runs.
+            if isinstance(cached_value, float) and isinstance(expected_value, float):
+                if not math.isclose(cached_value, expected_value, rel_tol=1e-9):
+                    return False
+            elif cached_value != expected_value:
                 return False
         return True
 

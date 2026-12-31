@@ -5542,3 +5542,26 @@ def test_successful_totals_preserve_empty_and_populated_results(
     ):
         processor.ensure_totals_available([0], 0)
     assert query.post_processing[0]["options"]["contribution_totals"] == expected
+
+
+@pytest.mark.parametrize(
+    ("cached", "expected", "matches"),
+    [
+        (115.00000000000001, 115.0, True),
+        (np.float64(115.0), 115.00000000000001, True),
+        (float("inf"), float("inf"), True),
+        (np.nan, np.nan, True),
+        (115.0, 265.0, False),
+        (0.0, 1e-12, False),
+        (10**12, 10**12 + 1, False),
+    ],
+)
+def test_contribution_totals_match_tolerates_only_float_drift(
+    cached: float, expected: float, matches: bool
+) -> None:
+    assert (
+        QueryContextProcessor._contribution_totals_match(
+            {"metric": cached}, {"metric": expected}
+        )
+        is matches
+    )

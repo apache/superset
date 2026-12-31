@@ -311,6 +311,69 @@ def test_all_records_totals_refresh_on_page_miss(
     spy.assert_not_called()
 
 
+def test_cached_pages_survive_float_drift_in_the_totals(
+    table: SqlaTable, data_cache: Cache
+) -> None:
+    """A last-digit difference between totals runs doesn't expire cached pages."""
+    contribution = {
+        "operation": "contribution",
+        "options": {
+            "columns": ["revenue_sum"],
+            "rename_columns": ["%revenue_sum"],
+        },
+    }
+    totals_runs = 0
+    get_query_result = SqlaTable.get_query_result
+
+    def drifting(self: SqlaTable, query: Any) -> Any:
+        nonlocal totals_runs
+        result = get_query_result(self, query)
+        if not query.columns:
+            totals_runs += 1
+            result.df = result.df.astype(float) * (1 + totals_runs * 2.3e-16)
+        return result
+
+    def load(offset: int) -> list[bool | None]:
+        page = {
+            **GROUPED,
+            "orderby": [("region", True)],
+            "row_limit": 1,
+            "row_offset": offset,
+            "post_processing": [contribution],
+        }
+        logged, _ = _request(table, [page, {"columns": [], "metrics": ["revenue_sum"]}])
+        return logged["is_cached"]
+
+    with patch.object(
+        SqlaTable, "get_query_result", autospec=True, side_effect=drifting
+    ):
+        assert load(0) == [None, True]
+        assert load(1) == [None, True]
+        assert load(0) == [True, True]
+
+
+def test_null_contribution_totals_use_the_frame_sums(
+    table: SqlaTable, data_cache: Cache
+) -> None:
+    """An explicit null means no separate totals, so the frame's sums apply."""
+    query = {
+        **GROUPED,
+        "orderby": [("region", True)],
+        "post_processing": [
+            {
+                "operation": "contribution",
+                "options": {
+                    "columns": ["revenue_sum"],
+                    "rename_columns": ["%revenue_sum"],
+                    "contribution_totals": None,
+                },
+            }
+        ],
+    }
+    _, body = _request(table, [query])
+    assert body["result"][0]["data"][0]["%revenue_sum"] == pytest.approx(40 / 115)
+
+
 def test_window_totals_query_is_logged_as_a_hit(
     table: SqlaTable, data_cache: Cache
 ) -> None:
