@@ -3073,6 +3073,65 @@ def test_get_df_captures_description_after_fetch(mocker: MockerFixture) -> None:
     assert description == result_description
 
 
+def test_get_df_skips_fetch_for_statements_without_a_result_set(
+    mocker: MockerFixture,
+) -> None:
+    """A SET before the final SELECT is not drained on drivers that raise."""
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+
+    cursor = mocker.MagicMock()
+    cursor.description = None
+
+    def fetchall() -> list[tuple[int]]:
+        if cursor.description is None:
+            raise RuntimeError("no result set")
+        return [(1,)]
+
+    cursor.fetchall.side_effect = fetchall
+
+    def execute(cur: object, sql: str, _: object) -> None:
+        cursor.description = (
+            [("v", "BIGINT", None, None, None, None, None)]
+            if sql.startswith("SELECT")
+            else None
+        )
+
+    conn = mocker.MagicMock()
+    conn.cursor.return_value = cursor
+    get_raw_connection = mocker.patch.object(database, "get_raw_connection")
+    get_raw_connection.return_value.__enter__.return_value = conn
+    mocker.patch.object(database.db_engine_spec, "execute", side_effect=execute)
+
+    df = database.get_df("SET @v = 1; SELECT 1")
+
+    assert df["v"].tolist() == [1]
+
+
+def test_get_df_waits_for_each_statement_before_submitting_the_next(
+    mocker: MockerFixture,
+) -> None:
+    """A failed setup statement stops the script before the SELECT is submitted."""
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    cursor = mocker.MagicMock()
+    # Async engines report no description while setup is still pending.
+    cursor.description = None
+    conn = mocker.MagicMock()
+    conn.cursor.return_value = cursor
+    get_raw_connection = mocker.patch.object(database, "get_raw_connection")
+    get_raw_connection.return_value.__enter__.return_value = conn
+    execute = mocker.patch.object(database.db_engine_spec, "execute")
+    mocker.patch.object(
+        database.db_engine_spec,
+        "fetch_data",
+        side_effect=RuntimeError("setup failed"),
+    )
+
+    with pytest.raises(RuntimeError, match="setup failed"):
+        database.get_df("SET @v = 1; SELECT 1")
+
+    assert execute.call_count == 1
+
+
 def test_get_df_emits_warehouse_phase_timers(mocker: MockerFixture) -> None:
     """Connect, execute, fetch and dataframe build are timed per engine."""
     database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
@@ -3663,6 +3722,7 @@ def test_get_raw_connection_survives_a_lost_refresh_race(
     non-blocking refresh lock. The losers must pick up the committed token rather
     than failing with an opaque lock error.
     """
+    mocker.patch("superset.utils.oauth2._synchronize_oauth2_token")
     mocker.patch("time.sleep")  # avoid backoff delays in tests
     engine = mocker.MagicMock()
     connection = mocker.MagicMock()
@@ -3718,9 +3778,15 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
         refresh_token="refused-token",  # noqa: S106
     )
     metadata_db.session.query().filter_by().one_or_none.return_value = token
-    # A coordination lock must not commit the caller's pending deletion.
     mocker.patch("superset.utils.oauth2.DistributedLock")
-    isolated_session = mocker.patch("superset.utils.oauth2.Session")
+    # The refusal is persisted by an isolated session before the lock is released,
+    # so a lock waiter finds no token instead of exchanging the refused one again.
+    isolated_session = mocker.MagicMock()
+    lock_session = mocker.MagicMock()
+    mocker.patch(
+        "superset.utils.oauth2.Session", side_effect=[isolated_session, lock_session]
+    )
+    isolated_session.query().filter_by().one_or_none.return_value = token
     mocker.patch.object(
         Database,
         "_get_sqla_engine",
@@ -3738,10 +3804,14 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
 
     assert not isinstance(exc.value, OAuth2TokenRefreshError)
     exchange.assert_called_once_with({}, "refused-token")
-    metadata_db.session.delete.assert_called_once_with(token)
-    metadata_db.session.flush.assert_called_once()
+    isolated_session.delete.assert_called_once_with(token)
+    isolated_session.flush.assert_called_once()
+    isolated_session.commit.assert_called_once_with()
+    isolated_session.close.assert_called_once_with()
+    lock_session.close.assert_called_once_with()
+    # The caller's session carries no pending work from the refresh.
+    metadata_db.session.delete.assert_not_called()
     metadata_db.session.commit.assert_not_called()
-    isolated_session.assert_not_called()
     start_dance.assert_called_once_with(database)
     engine.raw_connection.assert_not_called()
 

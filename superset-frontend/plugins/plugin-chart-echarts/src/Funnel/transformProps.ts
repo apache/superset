@@ -315,6 +315,7 @@ export default function transformProps(
           params,
           numberFormatter,
           percentCalculationType,
+          sanitizeName: true,
         });
         const row = [];
         const enumName = EchartsFunnelLabelType[tooltipLabelType];
