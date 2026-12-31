@@ -2945,7 +2945,7 @@ class SqlaTable(
                 # A small number of drivers (Druid, Pinot) instead build
                 # cursor.description by inspecting the first returned row;
                 # for those we fall back to LIMIT 1.
-                tbl, _unused_cte = self.get_from_clause(template_processor)
+                tbl, cte = self.get_from_clause(template_processor)
                 if self.db_engine_spec.type_probe_needs_row:
                     qry = sa.select(sqla_column).limit(1).select_from(tbl)
                 else:
@@ -2955,6 +2955,7 @@ class SqlaTable(
                     catalog=self.catalog,
                     schema=self.schema,
                 )
+                sql = self._apply_cte(sql, cte)
                 # A real DB/connectivity failure during the probe surfaces as a
                 # SupersetGenericDBErrorException from get_columns_description and
                 # is allowed to propagate unchanged; only a genuine empty result
