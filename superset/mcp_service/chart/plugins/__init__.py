@@ -24,7 +24,8 @@ registry. This module is imported by app.py at startup.
 To add a new chart type:
 1. Create ``superset/mcp_service/chart/plugins/{chart_type}.py``
 2. Implement a class extending ``BaseChartPlugin``
-3. Import and register it here
+3. Declare its ``guidance`` (required, see ``chart/guidance.py``)
+4. Import and register it here
 """
 
 from superset.mcp_service.chart.plugins.big_number import BigNumberChartPlugin

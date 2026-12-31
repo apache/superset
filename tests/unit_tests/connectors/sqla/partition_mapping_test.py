@@ -1672,22 +1672,24 @@ def test_an_executable_comment_stops_the_probe_before_the_engine(app: Flask) -> 
 def test_a_unicode_escaped_identifier_is_refused_by_every_gate(app: Flask) -> None:
     """
     The second construct that made the gates reason about a name the engine
-    does not use. sqlglot reports `U&"\\0071uery_to_xml"` as an anonymous
-    function literally called `\\0071uery_to_xml`, so the function denylist --
-    which matches on the reported name -- never sees `query_to_xml`, while
-    PostgreSQL decodes the escape and runs it. An owner with dataset write and
+    does not use. Older sqlglot releases reported `U&"\\0071uery_to_xml"` as an
+    anonymous function literally called `\\0071uery_to_xml`, so the function
+    denylist -- which matches on the reported name -- never saw `query_to_xml`,
+    while PostgreSQL decodes the escape and runs it. An owner with dataset write and
     no SQL Lab could read rows outside their RLS scope back out of
     `emitted_predicate`.
     """
     database = Database(database_name="probe_db", sqlalchemy_uri="postgresql://u@h/d")
     transform = "CAST(U&\"\\0071uery_to_xml\"(:value, false, true, '') AS TEXT)"
 
-    # The premise: the denylist is matching the wrong name.
+    # sqlglot decodes the escape, so the denylist sees the real name. The gates
+    # below refuse the escape prefix on their own, which is what this pins: they
+    # must not depend on the parser's reading of the name.
     statement = SQLStatement(
         "SELECT CAST(U&\"\\0071uery_to_xml\"('x', false, true, '') AS TEXT) AS v0",
         "postgresql",
     )
-    assert statement.get_disallowed_functions({"query_to_xml"}) == set()
+    assert statement.get_disallowed_functions({"query_to_xml"}) == {"query_to_xml"}
 
     with app.app_context():
         assert stored_expression_error(database, None, None, transform) is not None
