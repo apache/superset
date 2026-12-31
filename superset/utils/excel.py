@@ -374,6 +374,15 @@ def _apply_writer_formats(
 ) -> None:
     """Apply column number formats and data bars on the sheet just written."""
     written, offsets = _written_frame(df, kwargs)
+    if float_format := kwargs.get("float_format"):
+        # pandas rounds floats as it writes them, so restamp the rounded values
+        written = written.map(
+            lambda value: (
+                float(float_format % value)
+                if pd.api.types.is_float(value) and math.isfinite(value)
+                else value
+            )
+        )
     first_data_column, first_data_row, last_data_row = _sheet_layout(written, kwargs)
     styled_columns = {
         offsets[offset] for offset in (column_formats or {}) if offset in offsets

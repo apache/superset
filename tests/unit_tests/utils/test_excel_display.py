@@ -571,3 +571,21 @@ def test_write_explore_xlsx_exported_columns_keep_their_values(
     rows = [[cell.value for cell in row] for row in sheet.iter_rows()]
     assert rows[0] == expected_headers
     assert rows[1:] == expected_rows
+
+
+def test_write_explore_xlsx_whole_numbers_keep_float_format_rounding() -> None:
+    """Restamping a whole number keeps the rounding ``float_format`` applied."""
+    payload = write_explore_xlsx(
+        pd.DataFrame({"sales": [1.00001, 2.346]}),
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {"sales": {"d3NumberFormat": ",0"}},
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False, "float_format": "%.2f"},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert [sheet["A2"].value, sheet["A3"].value] == [1, 2.35]
