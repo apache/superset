@@ -2921,6 +2921,58 @@ def test_sample_dispersion_zero_observations_is_zero_not_nan() -> None:
     assert _sample_dispersion(df, "var", axis=0)["b"] == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize(
+    ("aggregate_function", "sparse_values", "expected_sparse", "expected_fr"),
+    [
+        # One real value plus a NULL is a single observation, so the spread
+        # is the defined single-observation 0, not NaN.
+        ("Sample Variance", [10.0, float("nan")], 0, 200.0),
+        ("Sample Standard Deviation", [10.0, float("nan")], 0, 200.0**0.5),
+        # An all-NULL cell has zero observations and likewise renders 0,
+        # matching the row/column summary scopes above.
+        ("Sample Variance", [float("nan"), float("nan")], 0, 200.0),
+        ("Sample Standard Deviation", [float("nan"), float("nan")], 0, 200.0**0.5),
+        # NULLs alongside two real values are simply excluded.
+        ("Sample Variance", [10.0, 20.0, float("nan")], 50.0, 200.0),
+        (
+            "Sample Standard Deviation",
+            [10.0, 20.0, float("nan")],
+            50.0**0.5,
+            200.0**0.5,
+        ),
+    ],
+)
+def test_pivot_table_v2_sample_statistics_null_cells(
+    aggregate_function: str,
+    sparse_values: list[float],
+    expected_sparse: float,
+    expected_fr: float,
+) -> None:
+    """A pivot cell aggregating values that include SQL NULLs must count
+    non-null observations, not physical rows: ``[10, NULL]`` is one
+    observation and its sample variance/standard deviation is 0 (as the
+    browser aggregator, which skips NULLs, renders it), not NaN.
+    """
+    df = pd.DataFrame(
+        {
+            "nation": ["US"] * len(sparse_values) + ["FR", "FR"],
+            "gender": ["boy"] * (len(sparse_values) + 2),
+            "SUM(num)": [*sparse_values, 30.0, 50.0],
+        }
+    )
+    form_data = {
+        "groupbyRows": ["nation"],
+        "groupbyColumns": ["gender"],
+        "metrics": ["SUM(num)"],
+        "aggregateFunction": aggregate_function,
+    }
+
+    pivoted = pivot_table_v2(df, form_data, apply_number_format=False)
+
+    assert pivoted.loc[("US",), ("SUM(num)", "boy")] == pytest.approx(expected_sparse)
+    assert pivoted.loc[("FR",), ("SUM(num)", "boy")] == pytest.approx(expected_fr)
+
+
 def test_pivot_table_v2_ignores_stale_show_values_as_under_result_aggregation():
     """A result aggregation hides `showValuesAs` in Explore and always wins
     over it on the chart (`resultFactory ?? fractionType` in utilities.ts);

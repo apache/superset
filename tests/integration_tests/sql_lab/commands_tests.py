@@ -296,8 +296,11 @@ class TestSqlResultExportCommand(SupersetTestCase):
     def test_run_no_results_backend_multi_statement_sql(
         self, get_df_mock: Mock
     ) -> None:
-        full_sql = "SET @val = 'foo';\nSELECT * FROM bar WHERE col = @val"
-        last_statement_only = "SELECT * FROM bar WHERE col = @val"
+        # `SET val` parses as a plain SET on every dialect the suite runs on;
+        # MySQL's `SET @val` does not parse on PostgreSQL, where the export then
+        # falls back to the last statement.
+        full_sql = "SET val = 'foo';\nSELECT * FROM bar WHERE col = 'foo'"
+        last_statement_only = "SELECT * FROM bar WHERE col = 'foo'"
 
         query_obj = db.session.query(Query).filter_by(client_id="test").one()
         query_obj.sql = full_sql
