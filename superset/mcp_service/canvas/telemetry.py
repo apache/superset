@@ -38,32 +38,37 @@ CANVAS_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "apply_canvas_draft_ops",
         "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",
         "get_canvas",
         "get_canvas_data",
         "get_canvas_draft",
+        "list_canvas_versions",
         "list_canvases",
         "preview_widget",
+        "restore_canvas_version",
         "update_canvas",
     }
 )
 
 
-def _as_int(value: Any) -> int | None:
+def as_int(value: Any) -> int | None:
     """An id only when it already is one.
 
-    A canvas is addressable by id, uuid or slug, and the tools type it
-    ``int | str``. Resolving a uuid or slug would mean a database round trip on
-    the event loop for every call, so a non-integer reference is left to the
-    response, which always carries the integer id.
+    A canvas or a dashboard is addressable by id, uuid or slug, and the tools
+    type it ``int | str``, while the audit log's id columns are integers.
+    Resolving a uuid or slug would mean a database round trip on the event loop
+    for every call, so a non-integer reference is left out; a canvas tool's
+    response always carries the integer id. ``isdecimal``, not ``isdigit``:
+    ``int()`` refuses digits such as "²".
     """
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, str) and value.isdigit():
+    if isinstance(value, str) and value.isdecimal():
         return int(value)
     return None
 
@@ -73,11 +78,22 @@ def is_canvas_tool(tool_name: str | None) -> bool:
     return tool_name in CANVAS_TOOL_NAMES
 
 
-def canvas_id_from_params(params: Any) -> int | None:
+def canvas_id_from_params(params: Any, tool_name: str | None = None) -> int | None:
     """The canvas a tool was asked to act on, when it was named as an id."""
     if not isinstance(params, dict):
         return None
-    return _as_int(params.get("canvas_id"))
+    if (canvas_id := as_int(params.get("canvas_id"))) is not None:
+        return canvas_id
+    # The version tools take the shared request shape: {"request":
+    # {"identifier": ...}}. That shape is shared with the chart and
+    # dashboard version tools (and get_chart_info), whose identifier is
+    # not a canvas, so only read it for a canvas tool.
+    if not is_canvas_tool(tool_name):
+        return None
+    request = params.get("request")
+    if isinstance(request, dict):
+        return as_int(request.get("identifier"))
+    return None
 
 
 def canvas_id_from_result(data: Any) -> int | None:
@@ -96,4 +112,10 @@ def canvas_id_from_result(data: Any) -> int | None:
     """
     if not isinstance(data, dict):
         return None
-    return _as_int(data.get("canvas_id")) or _as_int(data.get("id"))
+    # The version tools name the canvas ``object_id``, as the chart and
+    # dashboard version tools name theirs.
+    return (
+        as_int(data.get("canvas_id"))
+        or as_int(data.get("id"))
+        or as_int(data.get("object_id"))
+    )

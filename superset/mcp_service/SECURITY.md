@@ -91,7 +91,7 @@ start in this configuration until such a resolver is provided.
   "exp": 1735689600,
   "iat": 1735686000,
   "email": "user@company.com",
-  "scopes": ["superset:read", "superset:chart:create"]
+  "scope": "superset:dashboard:read superset:chart:write"
 }
 ```
 
@@ -105,7 +105,7 @@ start in this configuration until such a resolver is provided.
 **Optional Claims**:
 - `email`: User's email address
 - `username`: Alternative to `sub` for user identification
-- `scopes`: Array of permission scopes
+- `scope` (or `scp`): Space-separated string or array of permission scopes. The verifier checks `scope` first and ignores the plural `scopes` claim.
 - `tenant_id`: Multi-tenant identifier (future use)
 
 **Token Validation Process**:
@@ -188,7 +188,7 @@ For automation and batch jobs, use service accounts instead of user credentials:
   "aud": "superset-mcp",
   "exp": 1735689600,
   "client_id": "superset-automation",
-  "scopes": ["superset:read", "superset:chart:create"]
+  "scope": "superset:dashboard:read superset:chart:write"
 }
 ```
 
@@ -228,8 +228,10 @@ MCP-specific guest secret or audience is introduced.
 
 ```python
 # superset_config.py
-FEATURE_FLAGS = {"EMBEDDED_SUPERSET": True}   # prerequisite — guest tokens only exist here
-MCP_EMBEDDED_GUEST_AUTH_ENABLED = True        # opt-in for the MCP transport (default False)
+FEATURE_FLAGS = {
+    "EMBEDDED_SUPERSET": True
+}  # prerequisite — guest tokens only exist here
+MCP_EMBEDDED_GUEST_AUTH_ENABLED = True  # opt-in for the MCP transport (default False)
 ```
 
 **How it works**
@@ -246,6 +248,8 @@ MCP_EMBEDDED_GUEST_AUTH_ENABLED = True        # opt-in for the MCP transport (de
   source, so a guest is never downgraded to API-key / `MCP_DEV_USERNAME` / `g.user`.
 - Data access is scoped by core's existing `raise_for_access` (dataset allowlist,
   dashboard access, RLS) — guests only reach their token's resources.
+- Guest tokens carry no scopes, so they are refused (HTTP 403) when
+  `MCP_REQUIRED_SCOPES` is set with `MCP_AUTH_ENABLED` (see Required Scopes).
 - Guests are default-deny: they may call only the tools in `MCP_GUEST_ALLOWED_TOOLS`
   (dashboard and chart read tools, scoped to the token's dashboards), enforced at
   both tool listing and call time regardless of `MCP_RBAC_ENABLED`. Every other
@@ -380,6 +384,7 @@ All listing operations automatically filter by user access:
 ```python
 from superset import security_manager
 
+
 def has_dataset_access(dataset: SqlaTable) -> bool:
     """Check if g.user can access dataset."""
     if hasattr(g, "user") and g.user:
@@ -415,40 +420,36 @@ except SupersetSecurityException as e:
     raise ValueError(f"Access denied: {e}")
 ```
 
-### JWT Scope Validation
+### Required Scopes
 
-Future implementation will support scope-based authorization:
+`MCP_REQUIRED_SCOPES` lists the scopes every token must carry on the
+HTTP transports (Streamable HTTP and SSE) when JWT authentication is enabled.
+The stdio entry point runs without an auth provider and does not enforce this setting.
+
+For example:
 
 ```python
 # superset_config.py
-MCP_REQUIRED_SCOPES = ["superset:read"]  # Minimum scopes required
+MCP_REQUIRED_SCOPES = ["superset:dashboard:read"]
 ```
 
-**Scope Hierarchy**:
-- `superset:read`: List and view resources
-- `superset:chart:create`: Create new charts
-- `superset:chart:update`: Update existing charts
-- `superset:chart:delete`: Delete charts
-- `superset:dashboard:create`: Create dashboards
-- `superset:sql:execute`: Execute SQL queries
-- `superset:admin`: Full administrative access
+The API key dialog offers resource scopes like the one above, not general
+scopes like `superset:read`. Only admins can issue general scopes via the API.
 
-**Scope Enforcement** (future):
+The default auth factory enforces this setting only with JWT auth on
+(`MCP_AUTH_ENABLED = True`):
 
-```python
-@mcp.tool
-@mcp_auth_hook
-@require_scopes(["superset:chart:create"])
-def generate_chart(...) -> ChartResponse:
-    # Only proceeds if JWT contains required scope
-    ...
-```
+- **JWT**: the JWT verifier rejects a token missing any required scope (HTTP 401).
+- **API key**: `CompositeTokenVerifier` inherits the JWT verifier's required
+  scopes, and FastMCP's transport refuses (HTTP 403) a key whose stored scopes
+  don't include all of them, including a key with no scopes.
+- **Embedded guest token**: guest tokens carry no scopes, so every guest token is
+  refused (HTTP 403) while `MCP_REQUIRED_SCOPES` is set.
 
-**Scope Validation Logic**:
-1. Extract `scopes` array from JWT payload
-2. Check if all required scopes present
-3. Deny access if any scope missing
-4. Log denied attempts for audit
+With `MCP_AUTH_ENABLED = False` the setting is not enforced on API keys or guest
+tokens. The startup log states which of these applies. Per-tool scope checks
+(`superset:read`, `superset:<resource>:<action>`, ...) are separate and are
+described in the admin docs under "Token scopes and tool access".
 
 ## Session and CSRF Handling
 
@@ -459,8 +460,8 @@ The MCP service configures sessions for authentication context:
 ```python
 # superset_config.py
 MCP_SESSION_CONFIG = {
-    "SESSION_COOKIE_HTTPONLY": True,      # Prevent JavaScript access
-    "SESSION_COOKIE_SECURE": True,        # HTTPS only (production)
+    "SESSION_COOKIE_HTTPONLY": True,  # Prevent JavaScript access
+    "SESSION_COOKIE_SECURE": True,  # HTTPS only (production)
     "SESSION_COOKIE_SAMESITE": "Strict",  # CSRF protection
     "SESSION_COOKIE_NAME": "superset_session",
     "PERMANENT_SESSION_LIFETIME": 86400,  # 24 hours
@@ -551,10 +552,10 @@ Without HTTPS:
 **Recommended Production Settings**:
 ```python
 MCP_SESSION_CONFIG = {
-    "SESSION_COOKIE_HTTPONLY": True,      # Always
-    "SESSION_COOKIE_SECURE": True,        # Always (HTTPS required)
+    "SESSION_COOKIE_HTTPONLY": True,  # Always
+    "SESSION_COOKIE_SECURE": True,  # Always (HTTPS required)
     "SESSION_COOKIE_SAMESITE": "Strict",  # Recommended
-    "PERMANENT_SESSION_LIFETIME": 3600,   # 1 hour (adjust as needed)
+    "PERMANENT_SESSION_LIFETIME": 3600,  # 1 hour (adjust as needed)
 }
 ```
 
@@ -566,11 +567,7 @@ The MCP service logs basic authentication events:
 
 ```python
 # In @mcp_auth_hook
-logger.debug(
-    "MCP tool call: user=%s, tool=%s",
-    user.username,
-    tool_func.__name__
-)
+logger.debug("MCP tool call: user=%s, tool=%s", user.username, tool_func.__name__)
 ```
 
 **What's Logged**:
@@ -594,6 +591,7 @@ For production deployments, implement structured logging:
 import logging
 import json
 
+
 class StructuredFormatter(logging.Formatter):
     def format(self, record):
         log_data = {
@@ -610,6 +608,7 @@ class StructuredFormatter(logging.Formatter):
             "error": getattr(record, "error", None),
         }
         return json.dumps(log_data)
+
 
 # Apply formatter
 handler = logging.StreamHandler()
@@ -657,9 +656,7 @@ logging.getLogger("superset.mcp_service").addHandler(handler)
 ```python
 import logging.handlers
 
-syslog_handler = logging.handlers.SysLogHandler(
-    address=("syslog.company.com", 514)
-)
+syslog_handler = logging.handlers.SysLogHandler(address=("syslog.company.com", 514))
 logging.getLogger("superset.mcp_service").addHandler(syslog_handler)
 ```
 
@@ -679,8 +676,7 @@ handler.setFormatter(StructuredFormatter())
 import watchtower
 
 handler = watchtower.CloudWatchLogHandler(
-    log_group="/superset/mcp",
-    stream_name="mcp-service"
+    log_group="/superset/mcp", stream_name="mcp-service"
 )
 logging.getLogger("superset.mcp_service").addHandler(handler)
 ```

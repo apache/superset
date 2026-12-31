@@ -1,8 +1,17 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "baseUrl": "../..",
-    "outDir": "lib"
+    "outDir": "lib",
+    "rootDir": "src",
+    "declarationDir": "lib",
+    "paths": {
+      "@superset-ui/core": ["../../packages/superset-ui-core/src"],
+      "@superset-ui/core/*": ["../../packages/superset-ui-core/src/*"],
+      "@superset-ui/chart-controls": ["../../packages/superset-ui-chart-controls/src"],
+      "@superset-ui/chart-controls/*": ["../../packages/superset-ui-chart-controls/src/*"],
+      "@apache-superset/core": ["../../packages/superset-core/src"],
+      "@apache-superset/core/*": ["../../packages/superset-core/src/*"]
+    }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "types/**/*"],
   "exclude": [

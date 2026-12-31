@@ -25,13 +25,15 @@ content, so most of a dashboard maps one to one:
 - a ``ROW`` becomes a band of the parent grid, each child ``width`` (of 12)
   scaled to the grid's columns and each ``height`` (in 8px units) to rows;
 - a ``COLUMN`` is a stack: its children go in the column's columns, one band
-  under another, on the same grid;
+  under another, on the same grid; in a row it keeps those columns even when
+  nothing is placed in them;
 - ``TABS`` and ``TAB`` become ``tabs`` and ``tab``;
 - a ``CHART`` becomes a ``chart`` widget holding the saved chart, ``MARKDOWN``,
   ``HEADER`` and ``DIVIDER`` become ``markdown``;
 - native filters become filter widgets in a ``filter.bar`` at the top, their
   scope ``auto`` when it was the whole dashboard and an explicit list otherwise;
-- cross-filter scopes and page settings map to canvas scopes and settings.
+- page settings map to canvas settings. No canvas widget emits cross-filters,
+  so a dashboard with cross-filtering on gets one report entry for it.
 
 Anything a canvas doesn't model is listed in the conversion report rather
 than blocking the conversion, so the result is reviewed, not guessed at.
@@ -305,8 +307,9 @@ class _Converter:
                 span=span,
             )
             if rows:
-                used += units
                 tallest = max(tallest, rows)
+            if keeps_width(child, rows):
+                used += units
         return row - start + tallest
 
     def place_component(  # noqa: C901
@@ -730,25 +733,18 @@ class _Converter:
                 self.set_scope("filter", node_id, targets)
 
     def cross_filter_scopes(self) -> None:
-        configured = self.metadata.get("chart_configuration")
-        configured = configured if isinstance(configured, dict) else {}
-        global_scope = (self.metadata.get("global_chart_configuration") or {}).get(
-            "scope"
-        )
-        for chart_id in self.result.chart_nodes:
-            entry = configured.get(str(chart_id)) or configured.get(chart_id) or {}
-            scope = (entry.get("crossFilters") or {}).get("scope", "global")
-            if scope == "global":
-                scope = global_scope
-            # No canvas widget emits cross-filters, so a narrowed scope has no
-            # node to hold it; a set_scope on a chart would fail validation.
-            if self.charts_in_scope(scope) is not None:
-                self.report(
-                    "unsupported_setting",
-                    f"Chart {chart_id}'s cross-filter scope has no canvas "
-                    "equivalent: canvas charts don't emit cross-filters.",
-                    "chart_configuration",
-                )
+        # No canvas widget emits cross-filters, so cross-filtering is lost
+        # whatever its scope, the dashboard-wide default included. A dashboard
+        # leaves the key out when it is on.
+        if self.metadata.get("cross_filters_enabled") is False:
+            return
+        if self.result.chart_nodes:
+            self.report(
+                "unsupported_setting",
+                "Cross-filtering has no canvas equivalent: clicking a chart "
+                "on the canvas does not filter the others.",
+                "cross_filters_enabled",
+            )
 
     # -- settings ---------------------------------------------------------
 
@@ -796,6 +792,17 @@ class _Converter:
                     f"The dashboard's {what} ({key}) have no canvas equivalent.",
                     key,
                 )
+
+
+def keeps_width(component: dict[str, Any], rows: int) -> bool:
+    """
+    Whether a row child holds its columns, so the next one starts after it.
+
+    Anything placed does. So does a column with nothing placed in it, as on the
+    dashboard, where it keeps its width and serves as a spacer. ``rows`` is
+    what placing the child took, 0 when nothing was placed.
+    """
+    return rows > 0 or component.get("type") == "COLUMN"
 
 
 def default_selection(values: list[Any]) -> list[str] | None:

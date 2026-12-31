@@ -44,7 +44,11 @@ from superset.connectors.sqla.models import (
     SqlMetric,
     TableColumn,
 )
-from superset.exceptions import QueryObjectValidationError, SupersetTemplateException
+from superset.exceptions import (
+    QueryObjectValidationError,
+    SupersetTemplateEngineException,
+    SupersetTemplateException,
+)
 from superset.jinja_context import (
     dataset_macro,
     ExtraCache,
@@ -4762,3 +4766,44 @@ def test_dataset_get_template_processor_accepts_any_template_param_name(
 
     _assert_template_param_rendered(processor, name)
     assert processor._table is table
+
+
+@pytest.mark.parametrize(
+    "template, exception_type",
+    [
+        ("{{ " + "(" * 200 + "1" + ")" * 200 + " }}", "RecursionError"),
+        ("{{ " + "abs(" * 200 + "1" + ")" * 200 + " }}", "RecursionError"),
+        ("{% if true %}" * 200 + "x" + "{% endif %}" * 200, "IndentationError"),
+        ("{% for i in [1] %}" * 60 + "x" + "{% endfor %}" * 60, "SyntaxError"),
+    ],
+    ids=["parentheses", "macro calls", "if blocks", "for blocks"],
+)
+def test_process_template_nested_too_deeply(template: str, exception_type: str) -> None:
+    """
+    A template nested too deeply to parse or compile is the template's error,
+    not a failure of the template engine, and its message names the type of
+    the exception the nesting raised.
+    """
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database)
+
+    with pytest.raises(SupersetTemplateException) as excinfo:
+        processor.process_template(template)
+
+    assert not isinstance(excinfo.value, SupersetTemplateEngineException)
+    assert excinfo.value.message == (
+        f"Jinja2 template error ({exception_type}): "
+        "The template is nested too deeply to be processed"
+    )
+
+
+def test_process_template_nesting_within_limits() -> None:
+    """Nesting the parser and the compiler can take still renders."""
+    database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
+    processor = get_template_processor(database)
+
+    assert processor.process_template("{{ " + "(" * 20 + "1" + ")" * 20 + " }}") == "1"
+    assert (
+        processor.process_template("{% if true %}" * 15 + "x" + "{% endif %}" * 15)
+        == "x"
+    )

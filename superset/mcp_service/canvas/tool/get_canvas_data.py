@@ -37,7 +37,11 @@ from superset.commands.canvas.exceptions import (
 )
 from superset.daos.canvas import CanvasDAO
 from superset.mcp_service.canvas.schemas import GetCanvasDataResponse
-from superset.mcp_service.canvas.tool.canvas_draft_common import draft_url, NOT_FOUND
+from superset.mcp_service.canvas.tool.canvas_draft_common import (
+    canvas_mismatch,
+    draft_refusal,
+    draft_url,
+)
 from superset.mcp_service.canvas.tool.canvas_ops_common import (
     absolute_url,
     keeps_own_data,
@@ -77,12 +81,14 @@ def _load(
     if draft_token:
         try:
             draft = load_draft(draft_token)
-        except (CanvasDraftNotFoundError, CanvasNotFoundError, CanvasForbiddenError):
-            return NOT_FOUND
-        # The draft's canvas and the one named have to agree, as the REST
-        # route insists: a token must not read another canvas.
-        if str(canvas_id) not in {str(draft.canvas.id), str(draft.canvas.uuid)}:
-            return NOT_FOUND
+        except (
+            CanvasDraftNotFoundError,
+            CanvasNotFoundError,
+            CanvasForbiddenError,
+        ) as ex:
+            return draft_refusal(ex)["error"]
+        if mismatch := canvas_mismatch(draft, canvas_id):
+            return mismatch
         about = {
             "canvas_id": draft.canvas.id,
             "title": draft.canvas.title,
@@ -266,8 +272,9 @@ def get_canvas_data(
     ``filters`` narrows the queries the way the canvas's filters do, one
     ``{datasetId, column, values}`` per select filter or
     ``{datasetId, column, timeRange}`` per time range filter (``semanticViewId``
-    for a semantic view); filters on other sources don't apply. For one
-    widget's rendered output, use ``preview_widget``.
+    and its ``semanticSelectionVersion`` for a semantic view); filters on other
+    sources don't apply. For one widget's rendered output, use
+    ``preview_widget``.
     """
     return GetCanvasDataResponse.model_validate(
         _get_canvas_data_impl(

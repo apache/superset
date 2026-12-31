@@ -19,14 +19,16 @@ from __future__ import annotations
 import logging
 import re
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, cast, Dict, List, TYPE_CHECKING
+from typing import Any, cast, TYPE_CHECKING
 
 from flask import g
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from marshmallow import ValidationError
 from sqlalchemy import inspect as sa_inspect, or_, select, Table
 from sqlalchemy.engine import CursorResult, Row
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import lazyload, Query, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.state import InstanceState
@@ -665,18 +667,15 @@ def _rebind_cloned_chart_identity(new_slice: Slice) -> None:
             params["slice_id"] = new_slice.id
             new_slice.params = json.dumps(params)
     if new_slice.query_context:
-        try:
-            context = json.loads(new_slice.query_context)
-        except (ValueError, TypeError):
-            context = None
-        if isinstance(context, dict):
-            # Local import: the builder module pulls in the chart command
-            # graph, which this DAO must not import at module load.
-            from superset.commands.chart.query_context_builder import (
-                bind_slice_id,
-            )
+        # Local import: the builder module pulls in the chart command
+        # graph, which this DAO must not import at module load.
+        from superset.commands.chart.query_context_builder import (
+            bind_slice_id_to_stored_context,
+        )
 
-            new_slice.query_context = json.dumps(bind_slice_id(context, new_slice.id))
+        new_slice.query_context = bind_slice_id_to_stored_context(
+            new_slice.query_context, new_slice.id
+        )
 
 
 class DashboardDAO(BaseDAO[Dashboard]):
@@ -777,7 +776,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
         return query
 
     @classmethod
-    def get_filterable_columns_and_operators(cls) -> Dict[str, List[str]]:
+    def get_filterable_columns_and_operators(cls) -> dict[str, list[str]]:
         filterable = super().get_filterable_columns_and_operators()
         # Add custom fields for dashboards
         filterable.update(DASHBOARD_CUSTOM_FIELDS)
@@ -1253,11 +1252,28 @@ class DashboardDAO(BaseDAO[Dashboard]):
                 default_filters_data = json.loads(data.get("default_filters", "{}"))
             except (json.JSONDecodeError, TypeError):
                 default_filters_data = {}
-            applicable_filters = {
-                key: v
-                for key, v in default_filters_data.items()
-                if int(key) in slice_ids
-            }
+            if not isinstance(default_filters_data, dict):
+                default_filters_data = {}
+            # ``default_filters`` is keyed by chart id. On a copy that
+            # duplicates charts the incoming keys still name the source
+            # charts while ``slice_ids`` holds the clones, so remap each
+            # key before pruning -- filtering source ids against clone
+            # ids empties the mapping (or, when a source id happens to
+            # equal a clone id, attaches a filter to the wrong chart).
+            # A key with no clone was left out of the copy and is dropped,
+            # as is a malformed key, rather than failing the save.
+            applicable_filters: dict[str, Any] = {}
+            for key, value in default_filters_data.items():
+                try:
+                    chart_id = int(key)
+                except (TypeError, ValueError):
+                    continue
+                if old_to_new_slice_ids:
+                    if chart_id not in old_to_new_slice_ids:
+                        continue
+                    chart_id = old_to_new_slice_ids[chart_id]
+                if chart_id in slice_ids:
+                    applicable_filters[str(chart_id)] = value
             md["default_filters"] = json.dumps(applicable_filters)
 
             # positions have its own column, no need to store it in metadata
@@ -1461,6 +1477,10 @@ class DashboardDAO(BaseDAO[Dashboard]):
         dash.viewers = creator_viewers
         dash.dashboard_title = data["dashboard_title"]
         dash.css = data.get("css")
+        # A version fork must not mix in the source's live values.
+        if not data.get("replace_metadata", False):
+            dash.description = data.get("description", original_dash.description)
+            dash.theme_id = data.get("theme_id", original_dash.theme_id)
 
         old_to_new_slice_ids: dict[int, int] = {}
         if data.get("duplicate_slices"):
@@ -1756,10 +1776,7 @@ class DashboardDAO(BaseDAO[Dashboard]):
     def update_time_range_limits(
         dashboard: Dashboard, policy: dict[str, Any] | None
     ) -> None:
-        try:
-            metadata = dashboard.params_dict
-        except (TypeError, ValueError):
-            metadata = {}
+        metadata = dashboard.params_dict
         if not isinstance(metadata, dict):
             metadata = {}
         if policy is None:
@@ -1770,30 +1787,47 @@ class DashboardDAO(BaseDAO[Dashboard]):
 
     @staticmethod
     def add_favorite(dashboard: Dashboard) -> None:
-        ids = DashboardDAO.favorited_ids([dashboard])
-        if dashboard.id not in ids:
-            db.session.add(
-                FavStar(
-                    class_name=FavStarClassName.DASHBOARD,
-                    obj_id=dashboard.id,
-                    user_id=get_user_id(),
-                    dttm=datetime.now(),
+        """
+        Mark the dashboard as a favorite of the current user.
+
+        The unique constraint on ``(user_id, class_name, obj_id)`` decides
+        whether the dashboard is already a favorite, so concurrent requests cannot
+        add a duplicate. The insert runs in a SAVEPOINT, so a duplicate only
+        rolls back the savepoint and leaves the session usable.
+
+        Without a user id there is nothing to attach the favorite to, and the
+        constraint cannot catch duplicates (NULLs never collide), so nothing
+        is stored.
+        """
+        if (user_id := get_user_id()) is None:
+            return
+        # Flush unrelated pending changes outside the SAVEPOINT so the
+        # ``except IntegrityError`` below only sees this favorite's own insert.
+        db.session.flush()
+        try:
+            with db.session.begin_nested():
+                db.session.add(
+                    FavStar(
+                        class_name=FavStarClassName.DASHBOARD,
+                        obj_id=dashboard.id,
+                        user_id=user_id,
+                        dttm=datetime.now(),
+                    )
                 )
-            )
+        except IntegrityError:
+            # Already a favorite.
+            pass
 
     @staticmethod
     def remove_favorite(dashboard: Dashboard) -> None:
-        fav = (
-            db.session.query(FavStar)
-            .filter(
-                FavStar.class_name == FavStarClassName.DASHBOARD,
-                FavStar.obj_id == dashboard.id,
-                FavStar.user_id == get_user_id(),
-            )
-            .one_or_none()
-        )
-        if fav:
-            db.session.delete(fav)
+        # Delete every matching row instead of expecting exactly one, so
+        # duplicate rows left from before the unique constraint cannot make
+        # this raise.
+        db.session.query(FavStar).filter(
+            FavStar.class_name == FavStarClassName.DASHBOARD,
+            FavStar.obj_id == dashboard.id,
+            FavStar.user_id == get_user_id(),
+        ).delete(synchronize_session="fetch")
 
 
 class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):
@@ -1801,10 +1835,17 @@ class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):
     id_column_name = "uuid"
 
     @staticmethod
-    def upsert(dashboard: Dashboard, allowed_domains: list[str]) -> EmbeddedDashboard:
+    def upsert_for_dashboard(
+        dashboard: Dashboard, allowed_domains: list[str]
+    ) -> EmbeddedDashboard:
         """
         Sets up a dashboard to be embeddable.
         Upsert is used to preserve the embedded_dashboard uuid across updates.
+
+        This does not use ``BaseDAO.upsert``: the config is found through
+        ``dashboard.embedded`` rather than by a row lookup, and it is saved by the
+        dashboard's cascade, so it also works for a dashboard that is not in the
+        session yet.
         """
         embedded: EmbeddedDashboard = (
             dashboard.embedded[0] if dashboard.embedded else EmbeddedDashboard()
@@ -1820,7 +1861,9 @@ class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):
         attributes: dict[str, Any] | None = None,
     ) -> Any:
         """
-        Use EmbeddedDashboardDAO.upsert() instead.
+        Use EmbeddedDashboardDAO.upsert_for_dashboard() instead.
         At least, until we are ok with more than one embedded item per dashboard.
         """
-        raise NotImplementedError("Use EmbeddedDashboardDAO.upsert() instead.")
+        raise NotImplementedError(
+            "Use EmbeddedDashboardDAO.upsert_for_dashboard() instead."
+        )

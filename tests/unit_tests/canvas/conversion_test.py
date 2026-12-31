@@ -27,6 +27,10 @@ from superset.canvas.conversion import (
     span_for_width,
 )
 
+# Reported for every dashboard with charts and cross-filtering on, which is
+# the default when its metadata leaves the key out.
+CROSS_FILTERING = ("unsupported_setting", "cross_filters_enabled")
+
 CHARTS = {
     1: ChartInfo(1, "Revenue trend"),
     2: ChartInfo(2, "Orders"),
@@ -110,7 +114,10 @@ def test_rows_become_bands_with_explicit_positions() -> None:
     # The unreadable chart is left out and its slot closes up.
     assert placed["markdown"]["layout"]["col"] == 1
     assert placed["markdown"]["props"] == {"content": "# Hello"}
-    assert [issue.code for issue in result.report] == ["unreadable_chart"]
+    assert [issue.code for issue in result.report] == [
+        "unreadable_chart",
+        "unsupported_setting",
+    ]
     assert result.report[0].source == "CHART-3"
     assert result.chart_nodes == {1: ["revenue-trend"], 2: ["orders"]}
 
@@ -170,6 +177,42 @@ def test_a_column_stacks_its_children_in_its_columns() -> None:
         "colSpan": 12,
         "rowSpan": 3,
     }
+
+
+def test_an_empty_column_keeps_its_width_as_a_spacer() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["CHART-1", "COLUMN-1", "CHART-2"]),
+        component("ROW", "ROW-2", ["COLUMN-2", "CHART-3"]),
+        **{
+            "CHART-1": component("CHART", "CHART-1", chartId=1, width=4),
+            "COLUMN-1": component("COLUMN", "COLUMN-1", width=4),
+            "CHART-2": component("CHART", "CHART-2", chartId=2, width=4),
+            "COLUMN-2": component("COLUMN", "COLUMN-2", width=6),
+            "CHART-3": component("CHART", "CHART-3", chartId=1, width=6),
+        },
+    )
+    result = convert_dashboard(position, {}, CHARTS)
+
+    assert [
+        (op["layout"]["col"], op["layout"]["row"], op["layout"]["colSpan"])
+        for op in result.ops
+        if op["op"] == "add"
+    ] == [(1, 1, 8), (17, 1, 8), (13, 8, 12)]
+
+
+def test_a_column_whose_charts_are_left_out_keeps_its_width() -> None:
+    position = dashboard(
+        component("ROW", "ROW-1", ["COLUMN-1", "CHART-1"]),
+        **{
+            "COLUMN-1": component("COLUMN", "COLUMN-1", ["CHART-3"], width=6),
+            "CHART-3": component("CHART", "CHART-3", chartId=3, width=6),
+            "CHART-1": component("CHART", "CHART-1", chartId=1, width=6),
+        },
+    )
+    result = convert_dashboard(position, {}, CHARTS)
+
+    assert adds(result.ops)["revenue-trend"]["layout"]["col"] == 13
+    assert result.report[0].code == "unreadable_chart"
 
 
 def test_tabs_become_a_tabs_container_sized_to_the_tallest_tab() -> None:
@@ -290,7 +333,7 @@ def test_native_filters_become_a_filter_bar_with_scopes() -> None:
             "scope": {"mode": "custom", "targets": ["orders"]},
         },
     ]
-    assert result.report == []
+    assert [(i.code, i.source) for i in result.report] == [CROSS_FILTERING]
 
 
 def test_a_horizontal_dashboard_bar_stays_a_band_above_the_content() -> None:
@@ -344,7 +387,10 @@ def test_filters_without_a_usable_target_leave_no_bar() -> None:
         "colSpan": 8,
         "rowSpan": 7,
     }
-    assert [issue.code for issue in result.report] == ["unsupported_filter"]
+    assert [issue.code for issue in result.report] == [
+        "unsupported_filter",
+        "unsupported_setting",
+    ]
 
 
 def test_cross_filter_scopes_and_settings_carry_over() -> None:
@@ -380,7 +426,7 @@ def test_cross_filter_scopes_and_settings_carry_over() -> None:
     result = convert_dashboard(position, metadata, CHARTS)
     others = [op for op in result.ops if op["op"] != "add"]
 
-    # No canvas widget emits cross-filters: the narrowed scope is reported.
+    # Cross-filtering is off, so its scopes are not reported.
     assert others == [
         {
             "op": "set_settings",
@@ -396,7 +442,6 @@ def test_cross_filter_scopes_and_settings_carry_over() -> None:
         {"op": "set_settings", "key": "crossFilters", "value": {"enabled": False}},
     ]
     assert [(issue.code, issue.source) for issue in result.report] == [
-        ("unsupported_setting", "chart_configuration"),
         ("unsupported_setting", "expanded_slices"),
         ("unsupported_setting", "default_filters"),
     ]
@@ -480,7 +525,8 @@ def test_a_filter_on_an_unreadable_dataset_is_reported_not_placed() -> None:
 
     assert "filters" not in adds(result.ops)
     assert [(i.code, i.source) for i in result.report] == [
-        ("unreadable_dataset", "region")
+        ("unreadable_dataset", "region"),
+        CROSS_FILTERING,
     ]
     readable = convert_dashboard(position, metadata, CHARTS, readable_datasets={7})
     assert "filter-region" in adds(readable.ops)
@@ -505,7 +551,8 @@ def test_numeric_select_defaults_become_strings() -> None:
     assert placed["filter-b"]["props"]["defaultSelection"] == ["3"]
     assert "defaultSelection" not in placed["filter-c"]["props"]
     assert [(i.code, i.source) for i in result.report] == [
-        ("unsupported_filter_default", "c")
+        ("unsupported_filter_default", "c"),
+        CROSS_FILTERING,
     ]
 
 

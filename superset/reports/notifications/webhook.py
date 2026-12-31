@@ -16,6 +16,7 @@
 # under the License.
 
 import logging
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -62,15 +63,74 @@ def _sanitize_for_log(text: str) -> str:
     )
 
 
-def _delivery_may_have_happened(ex: Exception) -> bool:
+def _redact_url(url: str) -> str:
     """
-    Give up instead of retrying when the POST may already have reached the target:
-    the request was sent but the reply was lost (read timeout, connection dropped
-    mid-request, or a response body cut off while it was being read). Retrying then
-    re-posts the same report. A reply from the target (5xx, 429) and a connection
-    that was never opened are retried as before.
+    Reduce a webhook URL to ``scheme://host[:port]`` for logging.
+
+    Chat webhook URLs (Slack, Teams, Google Chat, ...) carry their secret in the
+    path or query string, and a URL may embed credentials, so none of those may
+    reach application logs or persisted error messages.
     """
-    cause = ex.__cause__
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return "<invalid webhook url>"
+    if not parsed.scheme or not host:
+        return "<invalid webhook url>"
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{parsed.scheme}://{host}" + (f":{port}" if port else "")
+
+
+# urllib3 reports the request target as ``Max retries exceeded with url: <target>``.
+_REQUEST_TARGET_RE = re.compile(r"(url:\s*)\S+")
+
+
+def _redact_error_text(text: str, url: str) -> str:
+    """
+    Remove the webhook URL, its path and its query from ``requests`` error text.
+    That text becomes the report execution log's error message and is logged by
+    callers, so it must not carry the secret that chat webhook URLs hold.
+    """
+    text = text.replace(url, _redact_url(url))
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        parsed = None
+    if parsed is not None:
+        target = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        # Longest first, so the whole request target goes before its pieces.
+        for secret in sorted(
+            {target, parsed.path, parsed.query}, key=len, reverse=True
+        ):
+            if len(secret) > 1:
+                text = text.replace(secret, "<redacted>")
+    return _REQUEST_TARGET_RE.sub(r"\1<redacted>", text)
+
+
+class _WebhookRequestError(NotificationUnprocessableException):
+    """
+    A failed webhook request whose message no longer contains the URL. The
+    ``requests`` error is deliberately not chained (its text carries the URL, and
+    would be printed with any traceback), so the retry decision it implies is kept
+    in ``delivery_may_have_happened``.
+    """
+
+    def __init__(self, message: str, *, delivery_may_have_happened: bool) -> None:
+        super().__init__(message)
+        self.delivery_may_have_happened = delivery_may_have_happened
+
+
+def _request_may_have_been_delivered(cause: BaseException | None) -> bool:
+    """
+    Whether a failed request may already have reached the target: the request was
+    sent but the reply was lost (read timeout, connection dropped mid-request, or
+    a response body cut off while it was being read). Retrying then re-posts the
+    same report. A reply from the target (5xx, 429) and a connection that was never
+    opened are safe to retry.
+    """
     if isinstance(
         cause,
         (requests.exceptions.ReadTimeout, requests.exceptions.ChunkedEncodingError),
@@ -85,6 +145,16 @@ def _delivery_may_have_happened(ex: Exception) -> bool:
     return False
 
 
+def _delivery_may_have_happened(ex: Exception) -> bool:
+    """
+    Give up instead of retrying when the POST may already have reached the target,
+    since retrying would re-post the same report.
+    """
+    if isinstance(ex, _WebhookRequestError):
+        return ex.delivery_may_have_happened
+    return _request_may_have_been_delivered(ex.__cause__)
+
+
 def _flatten_label(label: Any) -> Any:
     """Join a multi-level (tuple) row or column label with spaces, as Slack does."""
     if isinstance(label, tuple):
@@ -94,9 +164,10 @@ def _flatten_label(label: Any) -> Any:
 
 def _serialize_embedded_data(df: pd.DataFrame | None) -> dict[str, Any] | None:
     """
-    Turn the table that email and Slack embed for TEXT-format reports into a
-    JSON-safe ``{"columns": [...], "index": [...], "data": [[...], ...]}`` object
-    (pandas' "split" layout). Multi-level labels are flattened the same way the
+    Turn the table that email embeds for TEXT-format reports (Slack messages cut a
+    long one short) into a JSON-safe
+    ``{"columns": [...], "index": [...], "data": [[...], ...]}`` object (pandas'
+    "split" layout). Multi-level labels are flattened the same way the
     Slack message does it, nulls become ``null`` and dates become ISO strings.
     Floats keep 15 decimal places, the most ``to_json`` supports (it rounds to
     10 by default), so longer ones are still rounded.
@@ -164,8 +235,9 @@ class WebhookNotification(BaseNotification):
             ),
             "description": self._content.description,
             "url": self._content.url,
-            # The table that email and Slack embed for TEXT-format reports;
-            # null when the report has none.
+            # The whole table that email embeds for TEXT-format reports, with no
+            # row cap (Slack messages cut a long one short); null when the
+            # report has none.
             "embedded_data": _serialize_embedded_data(self._content.embedded_data),
         }
         return content
@@ -297,7 +369,9 @@ class WebhookNotification(BaseNotification):
                 )
 
             logger.info(
-                "Webhook sent to %s, status code: %s", wh_url, response.status_code
+                "Webhook sent to %s, status code: %s",
+                _redact_url(wh_url),
+                response.status_code,
             )
 
             if response.status_code >= 500 or response.status_code == 429:
@@ -308,7 +382,7 @@ class WebhookNotification(BaseNotification):
                 # log, turning the webhook target into a readback oracle.
                 logger.warning(
                     "Webhook to %s failed with status code %s: %s",
-                    wh_url,
+                    _redact_url(wh_url),
                     response.status_code,
                     _sanitize_for_log(response.text[:_LOGGED_RESPONSE_BODY_LIMIT]),
                 )
@@ -318,7 +392,7 @@ class WebhookNotification(BaseNotification):
             if response.status_code >= 400:
                 logger.warning(
                     "Webhook to %s failed with status code %s: %s",
-                    wh_url,
+                    _redact_url(wh_url),
                     response.status_code,
                     _sanitize_for_log(response.text[:_LOGGED_RESPONSE_BODY_LIMIT]),
                 )
@@ -335,4 +409,10 @@ class WebhookNotification(BaseNotification):
                 )
 
         except requests.exceptions.RequestException as ex:
-            raise NotificationUnprocessableException(str(ex)) from ex
+            # ``requests`` error text names the full URL, which holds the secret
+            # of chat webhook targets, so neither the text nor the chained
+            # exception (printed with any traceback) may leave this method.
+            raise _WebhookRequestError(
+                _redact_error_text(str(ex), wh_url),
+                delivery_may_have_happened=_request_may_have_been_delivered(ex),
+            ) from None

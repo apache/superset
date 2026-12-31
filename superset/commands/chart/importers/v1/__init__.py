@@ -32,10 +32,12 @@ from superset.commands.chart.importers.v1.utils import (
     get_dependency_chart_uuids,
     import_charts,
 )
-from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.importers.v1 import ImportModelsCommand
-from superset.commands.importers.v1.errors import import_error_context
+from superset.commands.importers.v1.errors import (
+    import_databases,
+    import_error_context,
+)
 from superset.commands.importers.v1.utils import import_tag
 from superset.commands.utils import update_chart_config_dataset
 from superset.connectors.sqla.models import SqlaTable
@@ -68,12 +70,12 @@ class ImportChartsCommand(ImportModelsCommand):
     }
     import_error = ChartImportError
 
-    def _reused_dependency_uuids(self) -> set[str]:
+    def _reused_dependency_uuids(self, configs: dict[str, Any]) -> set[str]:
         return get_dependency_chart_uuids(
             self.contents,
             [
                 config
-                for file_name, config in self._configs.items()
+                for file_name, config in configs.items()
                 if file_name.startswith("charts/")
             ],
         )
@@ -100,16 +102,7 @@ class ImportChartsCommand(ImportModelsCommand):
                 database_uuids.add(config["database_uuid"])
 
         # import related databases
-        database_ids: dict[str, int] = {}
-        database_configs: dict[str, dict[str, Any]] = {}
-        for file_name, config in configs.items():
-            if file_name.startswith("databases/") and config["uuid"] in database_uuids:
-                # Keep engine metadata after import_database consumes the config.
-                database_config = config.copy()
-                with import_error_context(file_name, database_config):
-                    database = import_database(config, overwrite=False)
-                database_ids[str(database.uuid)] = database.id
-                database_configs[str(database.uuid)] = database_config
+        database_ids, database_configs = import_databases(configs, database_uuids)
 
         # import datasets with the correct parent ref
         datasets: dict[str, SqlaTable] = {}

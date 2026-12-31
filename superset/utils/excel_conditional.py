@@ -35,8 +35,9 @@ from __future__ import annotations
 import io
 import logging
 import operator
+from collections.abc import Mapping
 from datetime import date, datetime
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
 
 import pandas as pd
 from openpyxl import load_workbook
@@ -47,6 +48,7 @@ from openpyxl.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from superset.constants import SHOW_VALUES_AS_PERCENT_MODES
+from superset.utils.core import get_column_names, get_metric_names
 from superset.utils.excel_display import (
     _header_aliases,
     _sheet_headers_for_column,
@@ -63,6 +65,12 @@ logger = logging.getLogger(__name__)
 # Above this row count the download keeps xlsxwriter formats and data bars
 # and does not reload the workbook in openpyxl.
 OPENPYXL_POLISH_MAX_ROWS = 50_000
+
+# Table charts that share the same form-data keys (column_config,
+# conditional_formatting, show_cell_bars, color_pn): the legacy Table and the
+# AG Grid table.
+TABLE_VIZ_TYPES = frozenset({"table", "ag-grid-table"})
+STYLED_VIZ_TYPES = TABLE_VIZ_TYPES | {"pivot_table_v2"}
 
 # Theme tokens used by Table / Pivot Table v2 pickers, plus CSS names.
 _NAMED_COLORS = {
@@ -1113,7 +1121,7 @@ def _display_styles(
     """Number formats and alignment keyed by column header."""
     headers = [str(column) for column in df.columns]
     detected = detected_currency_from_frame(df, form_data, verbose_map)
-    if form_data.get("viz_type") == "table":
+    if form_data.get("viz_type") in TABLE_VIZ_TYPES:
         styles = styles_from_table_form_data(
             headers,
             form_data,
@@ -1121,6 +1129,21 @@ def _display_styles(
             detected_currency=detected,
         )
         return _with_chart_date_alignment(df, styles)
+    # The value format is for metrics; the chart leaves dimension values alone.
+    # A pivoted export keeps its dimensions in the index, so only raw rows have them.
+    if isinstance(df.index, pd.RangeIndex):
+        labels = verbose_map or {}
+        dimensions = {
+            labels.get(name, name)
+            for key in ("groupbyRows", "groupbyColumns")
+            for name in get_column_names(form_data.get(key))
+        }
+        # Styles are keyed by header, so a label shared with a metric keeps the format
+        dimensions -= {
+            labels.get(name, name)
+            for name in get_metric_names(form_data.get("metrics"))
+        }
+        headers = [header for header in headers if header not in dimensions]
     return styles_from_pivot_form_data(headers, form_data, detected_currency=detected)
 
 
@@ -1148,7 +1171,7 @@ def xlsxwriter_explore_decorations(
     written by xlsxwriter and openpyxl is skipped.
     """
     viz_type = form_data.get("viz_type")
-    if viz_type not in ("table", "pivot_table_v2"):
+    if viz_type not in STYLED_VIZ_TYPES:
         return {}, {}
     if _form_rules(form_data) and len(df) <= OPENPYXL_POLISH_MAX_ROWS:
         return None
@@ -1161,10 +1184,10 @@ def xlsxwriter_explore_decorations(
 
     show_cell_bars = form_data.get("show_cell_bars")
     if show_cell_bars is None:
-        show_cell_bars = viz_type == "table"
+        show_cell_bars = viz_type in TABLE_VIZ_TYPES
     color_pn = form_data.get("color_pn")
     if color_pn is None:
-        color_pn = viz_type == "table"
+        color_pn = viz_type in TABLE_VIZ_TYPES
     column_config = form_data.get("column_config")
     if not isinstance(column_config, dict):
         column_config = None
@@ -1263,7 +1286,7 @@ def _polish_explore_xlsx(
 ) -> bytes:
     """One openpyxl load/save for display styles, rules, and default bars."""
     viz_type = form_data.get("viz_type")
-    if viz_type not in ("table", "pivot_table_v2"):
+    if viz_type not in STYLED_VIZ_TYPES:
         return workbook_bytes
     if len(df) > OPENPYXL_POLISH_MAX_ROWS:
         if _form_rules(form_data):
@@ -1284,14 +1307,14 @@ def _polish_explore_xlsx(
     styles = {} if skip_display else _display_styles(df, form_data, verbose_map)
     rules = _form_rules(form_data)
     show_cell_bars = form_data.get("show_cell_bars")
-    if show_cell_bars is None and viz_type == "table":
+    if show_cell_bars is None and viz_type in TABLE_VIZ_TYPES:
         # Table control defaults to on; omitted keys still get bars.
         show_cell_bars = True
     column_config = form_data.get("column_config")
     if not isinstance(column_config, dict):
         column_config = None
     color_pn = form_data.get("color_pn")
-    if color_pn is None and viz_type == "table":
+    if color_pn is None and viz_type in TABLE_VIZ_TYPES:
         # Table Color +/- defaults to on; omitted keys keep the green bars.
         color_pn = True
     if (
