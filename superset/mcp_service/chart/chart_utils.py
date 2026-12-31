@@ -578,6 +578,25 @@ def adhoc_filters_to_query_filters(
     return _shared(adhoc_filters)
 
 
+def _add_table_sort(form_data: dict[str, Any], config: TableChartConfig) -> None:
+    """Write ``sort_by`` to the control the table's query mode reads."""
+    # The frontend reads ``order_by_cols`` in raw mode only. In aggregate mode it
+    # ranks by ``timeseries_limit_metric``, or else by the first metric.
+    if aggregate_sort := config.resolve_aggregate_sort():
+        sort_metric, ascending = aggregate_sort
+        form_data["timeseries_limit_metric"] = create_metric_object(sort_metric)
+        form_data["order_desc"] = not ascending
+    elif config.sort_by:
+        form_data["order_by_cols"] = [
+            json.dumps(
+                [entry.column, entry.ascending]
+                if isinstance(entry, SortByConfig)
+                else [entry, False]
+            )
+            for entry in config.sort_by
+        ]
+
+
 def map_table_config(config: TableChartConfig) -> dict[str, Any]:
     """Map table chart config to form_data with defensive validation."""
     # Early validation to prevent empty charts
@@ -661,15 +680,7 @@ def map_table_config(config: TableChartConfig) -> dict[str, Any]:
 
     _add_adhoc_filters(form_data, config.filters)
 
-    if config.sort_by:
-        form_data["order_by_cols"] = [
-            json.dumps(
-                [entry.column, entry.ascending]
-                if isinstance(entry, SortByConfig)
-                else [entry, False]
-            )
-            for entry in config.sort_by
-        ]
+    _add_table_sort(form_data, config)
 
     form_data["row_limit"] = config.row_limit
     add_color_scheme(form_data, config.color_scheme)
@@ -1951,7 +1962,7 @@ def map_gauge_config(config: GaugeChartConfig) -> dict[str, Any]:
     """Map gauge config to Superset form_data (viz_type ``gauge_chart``).
 
     Matches the frontend Gauge buildQuery contract: a single ``metric`` and an
-    optional ``groupby`` list (one dial per row). ``min_val``/``max_val`` fix
+    optional ``groupby`` list (one pointer per row). ``min_val``/``max_val`` fix
     the dial scale; both default to ``None`` (auto), mirroring the frontend
     defaults.
     """

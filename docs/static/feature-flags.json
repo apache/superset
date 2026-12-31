@@ -125,12 +125,6 @@
         "docs": "https://superset.apache.org/admin-docs/configuration/cache/#semantic-containment-cache"
       },
       {
-        "name": "TABLE_V2_TIME_COMPARISON_ENABLED",
-        "default": false,
-        "lifecycle": "development",
-        "description": "Enable Table V2 time comparison feature"
-      },
-      {
         "name": "TABLE_V2_TREE_MODE_ENABLED",
         "default": false,
         "lifecycle": "development",
@@ -145,6 +139,12 @@
       }
     ],
     "testing": [
+      {
+        "name": "ACCESSIBLE_CHART_RENDERING",
+        "default": false,
+        "lifecycle": "testing",
+        "description": "Accessibility option: render ECharts visualizations with the SVG renderer instead of canvas, so chart text stays real text that scales cleanly, follows theme colors and can be inspected by assistive tech. Not required for WCAG conformance (browser zoom covers resize text, and text in charts is exempt from images of text). Default is off because SVG has higher overhead than canvas on dashboards with very large series."
+      },
       {
         "name": "ALERT_REPORTS",
         "default": false,
@@ -465,6 +465,14 @@
         "default": false,
         "lifecycle": "stable",
         "description": "Exposes API endpoint to compute thumbnails",
+        "docs": "https://superset.apache.org/docs/configuration/cache",
+        "category": "runtime_config"
+      },
+      {
+        "name": "THUMBNAILS_SQLA_LISTENERS",
+        "default": false,
+        "lifecycle": "stable",
+        "description": "Recompute chart and dashboard thumbnails when they are saved (requires THUMBNAILS)",
         "docs": "https://superset.apache.org/docs/configuration/cache",
         "category": "runtime_config"
       }

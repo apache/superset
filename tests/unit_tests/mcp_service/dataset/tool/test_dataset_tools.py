@@ -28,6 +28,10 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from jsonschema import validate
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from superset.commands.exceptions import CommandException
 from superset.mcp_service.app import mcp
@@ -173,6 +177,14 @@ async def test_get_dataset_info_returns_structured_privacy_error(mcp_server) -> 
 
     data = json.loads(result.content[0].text)
     assert data["error_type"] == DATA_MODEL_METADATA_ERROR_TYPE
+
+
+@pytest.fixture
+def session_engine() -> Engine:
+    """Share the in-memory database with the MCP worker thread."""
+    return create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
 
 
 @pytest.fixture
@@ -1160,6 +1172,34 @@ async def test_invalid_filter_column_raises(mcp_server):
             ListDatasetsRequest(  # noqa: F841
                 filters=[{"col": "not_a_column", "opr": "eq", "value": "foo"}]
             )
+
+
+@pytest.mark.asyncio
+async def test_column_origin_without_exposing_sql() -> None:
+    """Default metadata identifies calculations without exposing their SQL."""
+    dataset = create_mock_dataset(
+        columns=[
+            SimpleNamespace(column_name="price", expression=None),
+            SimpleNamespace(column_name="meta.id", expression='"meta"."id"'),
+            SimpleNamespace(column_name="cost", expression="secret_fn(price)"),
+        ]
+    )
+    with patch("superset.daos.dataset.DatasetDAO.find_by_id", return_value=dataset):
+        async with Client(mcp) as client:
+            result = await client.call_tool(
+                "get_dataset_info", {"request": {"identifier": 1}}
+            )
+            tool = await mcp.get_tool("get_dataset_info")
+    data = json.loads(result.content[0].text)
+    assert [c["is_calculated"] for c in data["columns"]] == [False, False, True]
+    assert all("expression" not in c for c in data["columns"])
+    assert "secret_fn" not in str(result)
+    assert tool is not None
+    assert tool.output_schema is not None
+    validate(instance=result.structured_content, schema=tool.output_schema)
+    for column in data["columns"]:
+        del column["is_calculated"]
+    validate(instance=data, schema=tool.output_schema)
 
 
 def test_database_name_filter_accepted():
@@ -2415,6 +2455,116 @@ async def test_create_virtual_dataset_with_metrics_and_columns(
 
 
 @pytest.mark.asyncio
+async def test_create_virtual_dataset_retries_after_column_conflict(
+    mcp_server: fastmcp.FastMCP, session: Session
+) -> None:
+    from superset import security_manager
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="sales", sqlalchemy_uri="sqlite://")
+    session.add(database)
+    session.commit()
+
+    def row_counts() -> tuple[int, ...]:
+        # Query physical tables so the soft-delete filter cannot hide rows.
+        return tuple(
+            session.query(model.__table__).count()
+            for model in (SqlaTable, TableColumn, SqlMetric)
+        )
+
+    async def create(column: str, name: str = "orders") -> dict[str, Any]:
+        result = await client.call_tool(
+            "create_virtual_dataset",
+            {
+                "request": {
+                    "database_id": database.id,
+                    "dataset_name": name,
+                    "sql": "SELECT 1 AS rid, 10 AS amount, 4 AS cost",
+                    "calculated_columns": [
+                        {"column_name": column, "expression": "amount - cost"}
+                    ],
+                }
+            },
+        )
+        return json.loads(result.content[0].text)
+
+    with (
+        patch.object(security_manager, "can_access_all_datasources", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=True),
+    ):
+        async with Client(mcp_server) as client:
+            failed = await create("amount")
+            assert failed["id"] is None
+            assert "duplicated" in failed["error"]
+            assert row_counts() == (0, 0, 0)
+
+            created = await create("margin")
+            assert created["id"] is not None
+            assert set(created["columns"]) == {"rid", "amount", "cost", "margin"}
+
+            unrelated = await create("amount", "other_orders")
+            assert "duplicated" in unrelated["error"]
+            duplicate = await create("margin")
+            assert duplicate["id"] is None
+            assert "already exists" in duplicate["error"]
+
+            assert row_counts() == (1, 4, 1)
+            dataset = session.query(SqlaTable).one()
+            assert dataset.id == created["id"]
+            assert dataset.deleted_at is None
+            assert {col.column_name for col in dataset.columns} == set(
+                created["columns"]
+            )
+            assert [metric.metric_name for metric in dataset.metrics] == ["count"]
+
+
+def test_create_virtual_dataset_rolls_back_unexpected_update_error(
+    session: Session,
+) -> None:
+    from contextlib import ExitStack
+
+    from superset import security_manager
+    from superset.commands.dataset.exceptions import DatasetUpdateFailedError
+    from superset.commands.dataset.update import UpdateDatasetCommand
+    from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
+    from superset.mcp_service.dataset.tool.create_virtual_dataset import _create_dataset
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())
+    database = Database(database_name="sales", sqlalchemy_uri="sqlite://")
+    session.add(database)
+    session.commit()
+    request = CreateVirtualDatasetRequest(
+        database_id=database.id,
+        dataset_name="orders",
+        sql="SELECT 1 AS amount",
+        metrics=[{"metric_name": "total", "expression": "SUM(amount)"}],
+    )
+    properties = {
+        "database": database.id,
+        "table_name": request.dataset_name,
+        "sql": request.sql,
+    }
+    failure = RuntimeError("unexpected update failure")
+    with (
+        patch.object(security_manager, "can_access_all_datasources", return_value=True),
+        patch.object(security_manager, "is_admin", return_value=True),
+        patch.object(UpdateDatasetCommand, "run", side_effect=failure),
+        ExitStack() as events,
+        pytest.raises(DatasetUpdateFailedError) as exc,
+    ):
+        _create_dataset(properties, request, events)
+
+    assert exc.value.__cause__ is failure
+    assert tuple(
+        session.query(model.__table__).count()
+        for model in (SqlaTable, TableColumn, SqlMetric)
+    ) == (0, 0, 0)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "exception_to_raise",
     [
@@ -2425,11 +2575,9 @@ async def test_create_virtual_dataset_with_metrics_and_columns(
 async def test_create_virtual_dataset_update_failure_rollback(
     mcp_server: object,
     exception_to_raise: str,
+    session: Session,
 ) -> None:
-    """
-    If UpdateDatasetCommand fails,
-    DeleteDatasetCommand should clean up the orphan dataset.
-    """
+    """Both validation and update errors must roll back the creation."""
     from superset.commands.dataset.exceptions import (
         DatasetInvalidError,
         DatasetUpdateFailedError,
@@ -2453,9 +2601,6 @@ async def test_create_virtual_dataset_update_failure_rollback(
         mock_update_instance.run.side_effect = invalid_error
     mock_update_cls = MagicMock(return_value=mock_update_instance)
 
-    mock_delete_instance = MagicMock()
-    mock_delete_cls = MagicMock(return_value=mock_delete_instance)
-
     with (
         patch(
             "superset.commands.dataset.create.CreateDatasetCommand",
@@ -2465,10 +2610,7 @@ async def test_create_virtual_dataset_update_failure_rollback(
             "superset.commands.dataset.update.UpdateDatasetCommand",
             mock_update_cls,
         ),
-        patch(
-            "superset.commands.dataset.delete.DeleteDatasetCommand",
-            mock_delete_cls,
-        ),
+        patch.object(session, "rollback", wraps=session.rollback) as rollback,
         patch(
             "superset.mcp_service.utils.url_utils.get_superset_base_url",
             return_value="http://localhost:8088",
@@ -2488,9 +2630,7 @@ async def test_create_virtual_dataset_update_failure_rollback(
     mock_create_cls.assert_called_once()
 
     mock_update_cls.assert_called_once()
-    # Verify delete was called to rollback
-    mock_delete_cls.assert_called_once_with([mock_dataset.id])
-    mock_delete_instance.run.assert_called_once()
+    rollback.assert_called_once()
 
     data = json.loads(result.content[0].text)
     assert data["id"] is None
