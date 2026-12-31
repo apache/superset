@@ -44,10 +44,6 @@ from .superset_test_config import REDIS_HOST, REDIS_PORT
 # completion is never signalled, submissions return 202 and the client waits
 # forever. Built from the same environment variables as `CACHE_CONFIG`, with
 # its own DB index so coordination streams stay out of the query cache.
-#
-# Note the discrete host/port/db keys rather than a CACHE_REDIS_URL: the Redis
-# backends read CACHE_REDIS_HOST/PORT/DB and ignore a URL entirely, so supplying
-# one silently leaves the connection on its localhost:6379 defaults.
 COORDINATION_REDIS_DB = os.environ.get("COORDINATION_REDIS_DB", 5)
 DISTRIBUTED_COORDINATION_CONFIG = {
     "CACHE_TYPE": "RedisCache",

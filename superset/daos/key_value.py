@@ -22,6 +22,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import and_, or_
+from sqlalchemy.orm import Session
 
 from superset import db
 from superset.daos.base import BaseDAO
@@ -43,9 +44,12 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         resource: KeyValueResource,
         key: Key,
         lock: RowLock | None = None,
+        *,
+        session: Session | None = None,
     ) -> KeyValueEntry | None:
+        session = session or db.session
         filter_ = get_filter(resource, key)
-        query = db.session.query(KeyValueEntry).filter_by(**filter_)
+        query = session.query(KeyValueEntry).filter_by(**filter_)
         if lock is not None:
             # A locking read also returns the latest committed row under
             # REPEATABLE READ, where a plain SELECT would keep using the
@@ -147,7 +151,9 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         )
 
     @staticmethod
-    def delete_expired_entry(resource: KeyValueResource, key: Key) -> None:
+    def delete_expired_entry(
+        resource: KeyValueResource, key: Key, *, session: Session | None = None
+    ) -> None:
         """
         Delete the entry for ``key`` if it has expired.
 
@@ -167,10 +173,11 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         makes it wait. SQLite has one writer at a time and no index locks, so the
         deadlock above can't happen there.
         """
+        session = session or db.session
         now = datetime.now()
-        if db.session.get_bind().dialect.name == "sqlite":
+        if session.get_bind().dialect.name == "sqlite":
             (
-                db.session.query(KeyValueEntry)
+                session.query(KeyValueEntry)
                 .filter_by(**get_filter(resource, key))
                 .filter(KeyValueEntry.expires_on <= now)
                 .delete(synchronize_session=False)
@@ -178,14 +185,14 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
             return
 
         entry_id = (
-            db.session.query(KeyValueEntry.id)
+            session.query(KeyValueEntry.id)
             .filter_by(**get_filter(resource, key))
             .filter(KeyValueEntry.expires_on <= now)
             .scalar()
         )
         if entry_id is not None:
             (
-                db.session.query(KeyValueEntry)
+                session.query(KeyValueEntry)
                 .filter(KeyValueEntry.id == entry_id, KeyValueEntry.expires_on <= now)
                 .delete(synchronize_session=False)
             )
@@ -197,6 +204,8 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
         codec: KeyValueCodec,
         key: Key | None = None,
         expires_on: datetime | None = None,
+        *,
+        session: Session | None = None,
     ) -> KeyValueEntry:
         """
         Create a new entry in the key-value store.
@@ -213,6 +222,7 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
             unique constraint. (Entries created without an explicit ``key`` get an
             auto-generated id and cannot collide, so they need no prior purge.)
         """
+        session = session or db.session
         try:
             encoded_value = codec.encode(value)
         except Exception as ex:
@@ -232,7 +242,7 @@ class KeyValueDAO(BaseDAO[KeyValueEntry]):
                     entry.id = key
             except ValueError as ex:
                 raise KeyValueCreateFailedError() from ex
-        db.session.add(entry)
+        session.add(entry)
         return entry
 
     @classmethod

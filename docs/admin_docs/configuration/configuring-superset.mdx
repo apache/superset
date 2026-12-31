@@ -1001,6 +1001,62 @@ def FLASK_APP_MUTATOR(app: Flask) -> None:
     app.before_request_funcs.setdefault(None, []).append(make_session_permanent)
 ```
 
+### Adding request filtering
+
+You can use the same hook to add security rules inside the application, next to a WAF at the edge. Rules here can use what only Superset knows: its own routes, the client address after your proxy settings are applied, and the logged-in user. This example opens the SQL Lab API only to an internal network, and rejects query parameters that fail a check:
+
+```python
+# superset_config.py
+from ipaddress import ip_address, ip_network
+
+from flask import Flask, abort, request
+
+INTERNAL_NETWORK = ip_network("10.0.0.0/8")
+# These carry SQL and free text on normal pages.
+UNCHECKED_PARAMS = {"q", "form_data", "sql", "native_filters"}
+
+
+def looks_malicious(value: str) -> bool:
+    # Replace this with your own check or the filter you use.
+    return "<script" in value.lower()
+
+
+def sql_lab_only_from_inside() -> None:
+    if (
+        request.path.startswith("/api/v1/sqllab/")
+        and ip_address(request.remote_addr) not in INTERNAL_NETWORK
+    ):
+        abort(403)
+
+
+def no_malicious_query_parameters() -> None:
+    for name, values in request.args.lists():
+        if name not in UNCHECKED_PARAMS and any(map(looks_malicious, values)):
+            abort(400)
+
+
+def FLASK_APP_MUTATOR(app: Flask) -> None:
+    # Flask runs these in order and stops at the first one that rejects.
+    app.before_request(sql_lab_only_from_inside)
+    app.before_request(no_malicious_query_parameters)
+```
+
+Each check is a small function, so you can build the pipeline your deployment needs. Together with `after_request`, the same hook is also the place for:
+
+- **Rules per route**, such as a tighter budget on `/login/` or on `/api/v1/sqllab/execute/` than on the rest of the application.
+- **Rules based on behavior**, such as a temporary ban for a client that keeps failing to log in or keeps requesting pages that don't exist.
+- **Decoys**, such as a path no real user requests, where a single request marks a scanner.
+- **An emergency mode** that only lets a list of addresses in during an incident.
+
+Whichever filter you use:
+
+- **Match on `request.path`.** The hook runs before Superset registers most of its views, so `app.view_functions` is still incomplete at that point.
+- **Resolve the client address once.** With `ENABLE_PROXY_FIX = True`, `request.remote_addr` is already the address taken from `X-Forwarded-For`, so the filter shouldn't read that header again. `ProxyFix` accepts the header from any peer, so Superset should only be reachable through your proxy.
+- **Don't scan the bodies of SQL Lab and chart requests.** They contain SQL during normal use, so an SQL injection rule blocks real users.
+- **Leave out the `q`, `form_data`, `sql` and `native_filters` query parameters.** They carry search text, filters and SQL.
+- **Share counters and bans between workers.** Each worker process has its own memory, so keep them in a shared store such as Redis.
+- **Log before you block.** Run a new filter in log-only mode first and check what it would have rejected.
+
 ## Reacting to chart, dashboard and canvas creation
 
 `AFTER_ASSET_CREATE` is an optional hook that runs after a chart, dashboard or

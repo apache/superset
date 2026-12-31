@@ -121,7 +121,7 @@ test('overwrite payload sends a null theme id when the theme was removed', async
   expect(data.theme_id).toBeNull();
 });
 
-test('save-as payload does not carry over properties of the source dashboard', async () => {
+test('save-as payload sends the description and theme, but not the slug or tags', async () => {
   await openModal({
     dashboardInfo: storedProperties,
     saveType: SAVE_TYPE_NEWDASHBOARD,
@@ -130,10 +130,10 @@ test('save-as payload does not carry over properties of the source dashboard', a
   await userEvent.click(screen.getByTestId('modal-save-dashboard-button'));
 
   const [[data]] = defaultProps.onSave.mock.calls;
+  expect(data.description).toBe('Quarterly sales figures');
+  expect(data.theme_id).toBe(7);
   expect(data).not.toHaveProperty('slug');
-  expect(data).not.toHaveProperty('description');
   expect(data).not.toHaveProperty('tags');
-  expect(data).not.toHaveProperty('theme_id');
 });
 
 test('defaults the new dashboard name to "<title> [copy]"', async () => {
