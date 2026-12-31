@@ -153,6 +153,14 @@ class ChartLike(Protocol):
     editors: list[Any] | None
 
 
+class ChartDashboardInfo(BaseModel):
+    """A dashboard that contains the chart."""
+
+    id: int = Field(description="Dashboard ID")
+    dashboard_title: str | None = Field(None, description="Dashboard title")
+    url: str = Field(description="Dashboard URL")
+
+
 class ChartInfo(BaseModel):
     """Full chart model with all possible attributes."""
 
@@ -208,6 +216,16 @@ class ChartInfo(BaseModel):
     tags: list[TagInfo] = Field(default_factory=list, description="Chart tags")
     editors: list[SubjectInfo] = Field(
         default_factory=list, description="Chart editors"
+    )
+    dashboards: list[ChartDashboardInfo] | None = Field(
+        None,
+        description=(
+            "Dashboards that contain the saved chart and that the current user "
+            "can access. The chart may also be on dashboards the user cannot "
+            "access. Omitted when it was not looked up, including for a user who "
+            "cannot read dashboards. Shortened, possibly to an "
+            "empty list, when _truncation_notes names it."
+        ),
     )
 
     # Filters extracted from form_data for easy inspection
@@ -282,6 +300,9 @@ class ChartInfo(BaseModel):
         data: dict[str, Any] = filter_user_directory_fields(serializer(self))
         if data.get("unavailable_reason") is None:
             data.pop("unavailable_reason", None)
+        # None means "not looked up"; do not report it as "on no dashboard".
+        if data.get("dashboards") is None:
+            data.pop("dashboards", None)
 
         # Check if we have a context with select_columns
         if info.context and isinstance(info.context, dict):
@@ -377,6 +398,7 @@ DEFAULT_GET_CHART_INFO_COLUMNS: list[str] = [
     "certification_details",
     "uuid",
     "tags",
+    "dashboards",
     "filters",
     "form_data_key",
     "is_unsaved_state",
