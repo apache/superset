@@ -3727,6 +3727,7 @@ def test_get_raw_connection_survives_a_lost_refresh_race(
     non-blocking refresh lock. The losers must pick up the committed token rather
     than failing with an opaque lock error.
     """
+    mocker.patch("superset.utils.oauth2._synchronize_oauth2_token")
     mocker.patch("time.sleep")  # avoid backoff delays in tests
     engine = mocker.MagicMock()
     connection = mocker.MagicMock()
@@ -3782,9 +3783,15 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
         refresh_token="refused-token",  # noqa: S106
     )
     metadata_db.session.query().filter_by().one_or_none.return_value = token
-    # A coordination lock must not commit the caller's pending deletion.
     mocker.patch("superset.utils.oauth2.DistributedLock")
-    isolated_session = mocker.patch("superset.utils.oauth2.Session")
+    # The refusal is persisted by an isolated session before the lock is released,
+    # so a lock waiter finds no token instead of exchanging the refused one again.
+    isolated_session = mocker.MagicMock()
+    lock_session = mocker.MagicMock()
+    mocker.patch(
+        "superset.utils.oauth2.Session", side_effect=[isolated_session, lock_session]
+    )
+    isolated_session.query().filter_by().one_or_none.return_value = token
     mocker.patch.object(
         Database,
         "_get_sqla_engine",
@@ -3802,10 +3809,14 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
 
     assert not isinstance(exc.value, OAuth2TokenRefreshError)
     exchange.assert_called_once_with({}, "refused-token")
-    metadata_db.session.delete.assert_called_once_with(token)
-    metadata_db.session.flush.assert_called_once()
+    isolated_session.delete.assert_called_once_with(token)
+    isolated_session.flush.assert_called_once()
+    isolated_session.commit.assert_called_once_with()
+    isolated_session.close.assert_called_once_with()
+    lock_session.close.assert_called_once_with()
+    # The caller's session carries no pending work from the refresh.
+    metadata_db.session.delete.assert_not_called()
     metadata_db.session.commit.assert_not_called()
-    isolated_session.assert_not_called()
     start_dance.assert_called_once_with(database)
     engine.raw_connection.assert_not_called()
 
