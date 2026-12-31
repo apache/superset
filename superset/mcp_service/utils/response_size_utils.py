@@ -688,6 +688,7 @@ COMMITTED_WRITE_SPECS: dict[str, CommittedWriteSpec] = {
     "create_canvas": _spec("canvas", "ops"),
     "create_canvas_draft": _spec("canvas draft"),
     "delete_canvas_draft": _spec("canvas draft"),
+    "duplicate_canvas": _spec("canvas"),
     "create_dataset": _spec("dataset"),
     "create_dataset_column": _spec("dataset", "column"),
     "create_dataset_metric": _spec("dataset", "metric"),

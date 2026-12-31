@@ -201,10 +201,10 @@ MCP_RBAC_ENABLED = True
 MCP_DISABLED_TOOLS: set[str] = set()
 
 # Whether agents may publish canvases: commit_canvas_draft,
-# convert_dashboard_to_canvas, whose canvas is published as it is created,
-# and restore_canvas_version, which publishes an earlier definition. With
-# False those tools are removed and agents hand drafts to people to
-# publish from the canvas page.
+# convert_dashboard_to_canvas and duplicate_canvas, whose canvases are
+# published as they are created, and restore_canvas_version, which
+# publishes an earlier definition. With False those tools are removed and
+# agents hand drafts to people to publish from the canvas page.
 MCP_CANVAS_AGENT_PUBLISH = True
 
 # Structured MCP tool output is opt-in because some clients and transport
@@ -497,6 +497,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",
+        "duplicate_canvas",
         # Changes with every draft write; a cached read would be stale.
         "get_canvas_draft",
         "restore_canvas_version",
