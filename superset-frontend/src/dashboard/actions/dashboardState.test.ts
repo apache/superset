@@ -756,6 +756,30 @@ test('Save As sends the cross-filter config with the copy and leaves the source 
   }
 });
 
+test.each([
+  ['Quarterly sales figures', 7],
+  [null, null],
+])(
+  'Save As sends the description %j and theme id %j',
+  async (description, theme_id) => {
+    const { getState, dispatch } = setup();
+    postStub.mockRestore();
+    postStub = jest.spyOn(SupersetClient, 'post').mockResolvedValue({
+      json: { result: { id: 999, last_modified_time: 0 } },
+    } as any);
+
+    await saveDashboardRequest(
+      { ...newDashboardData, description, theme_id },
+      1,
+      SAVE_TYPE_NEWDASHBOARD,
+    )(dispatch, getState);
+
+    expect(postStub.mock.calls[0][0].jsonPayload).toEqual(
+      expect.objectContaining({ description, theme_id }),
+    );
+  },
+);
+
 test('asks before a Save As that would adjust time ranges', async () => {
   const { getState, dispatch } = setup({
     dashboardState: { hasUnsavedChanges: true },
