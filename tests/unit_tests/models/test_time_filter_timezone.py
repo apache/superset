@@ -747,8 +747,6 @@ def test_relative_range_on_a_date_column_uses_dataset_day(
     assert result.df["ct"].tolist() == [2]
 
 
-# Sub-day arithmetic runs on naive wall time, so it is off by the DST change.
-@pytest.mark.xfail(strict=True, reason="sub-day ranges across a DST change")
 @pytest.mark.parametrize(
     ("utc_now", "since", "until"),
     [
@@ -777,6 +775,47 @@ def test_last_hour_across_a_dst_change(
                 "col": "day",
                 "op": "TEMPORAL_RANGE",
                 "val": 'DATEADD(DATETIME("now"), -1, hour) : now',
+            }
+        ],
+        is_timeseries=False,
+        row_limit=100,
+    )
+
+    with freeze_time(utc_now):
+        result = table.get_query_result(query)
+
+    assert f"day >= '{since}'" in result.query, result.query
+    assert f"day < '{until}'" in result.query, result.query
+
+
+@pytest.mark.parametrize(
+    ("utc_now", "since", "until"),
+    [
+        # 01:30 CST, the second 01:30 of the day the clocks go back.
+        ("2026-11-01T07:30:00Z", "2026-11-01 06:30:00", "2026-11-01 07:30:00"),
+        # 03:30 CDT, an hour after the clocks skipped 02:00 to 03:00.
+        ("2026-03-08T08:30:00Z", "2026-03-08 07:30:00", "2026-03-08 08:30:00"),
+    ],
+)
+def test_sub_day_human_shift_across_a_dst_change(
+    mocker: MockerFixture,
+    request: pytest.FixtureRequest,
+    utc_now: str,
+    since: str,
+    until: str,
+) -> None:
+    table = _sqlite_dataset(
+        mocker, request, "TIMESTAMP", ["2026-07-01 12:00:00"], "America/Chicago"
+    )
+    query = QueryObject(
+        datasource=table,
+        metrics=[{"expressionType": "SQL", "sqlExpression": "COUNT(*)", "label": "ct"}],
+        columns=[],
+        filters=[
+            {
+                "col": "day",
+                "op": "TEMPORAL_RANGE",
+                "val": "1 hour ago : now",
             }
         ],
         is_timeseries=False,
