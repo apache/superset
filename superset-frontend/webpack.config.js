@@ -107,13 +107,14 @@ const output = {
       from: 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs',
     },
   ],
-  // Keep the production stylesheet filenames used in the manifest.
-  ...(!isDevMode
-    ? {
-        cssFilename: '[name].[chunkhash].entry.css',
-        cssChunkFilename: '[name].[chunkhash].chunk.css',
-      }
-    : {}),
+  // Set for both modes: webpack falls back to an unhashed `[id].css` when
+  // `filename` is a function.
+  cssFilename: isDevMode
+    ? '[name].[contenthash:8].entry.css'
+    : '[name].[chunkhash].entry.css',
+  cssChunkFilename: isDevMode
+    ? '[name].[contenthash:8].chunk.css'
+    : '[name].[chunkhash].chunk.css',
 };
 
 if (!isDevMode) {
