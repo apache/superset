@@ -627,6 +627,14 @@ assists people when migrating to a new version.
   `spark` and `hive`, or both `mariadb` and `mysql`); deployments that replace
   the dict wholesale should add the new engine keys themselves if they want
   these defaults.
+- `DISALLOWED_SQL_FUNCTIONS` has new `hologres`, `redshift`, `timescaledb` and
+  `yugabytedb` entries, each a copy of the `postgresql` one. These engines had no
+  entry before, so saved queries, charts and virtual datasets on them that call a
+  listed function, including common ones such as `current_user`,
+  `current_database` and `version`, are now refused in SQL Lab and Charts. To
+  allow a function again, remove it from that engine's entry in
+  `superset_config.py`; deployments that replace the dict wholesale should add
+  the new keys themselves if they want these defaults.
 - Embedded guest chart-data requests that do not resolve to a saved chart
   (native filter values, Drill By, Drill to Detail and the layer charts of a
   deck.gl Multiple Layers chart) now have `extras.where` / `extras.having`
