@@ -434,13 +434,13 @@ test('open modal on edit filter button click', async () => {
 
   expect(
     screen.queryByRole('dialog', {
-      name: /add or edit display controls/i,
+      name: /add or edit filters and controls/i,
     }),
   ).not.toBeInTheDocument();
   await userEvent.click(editButton);
   expect(
     await screen.findByRole('dialog', {
-      name: /add or edit display controls/i,
+      name: /add or edit filters and controls/i,
     }),
   ).toBeInTheDocument();
 });

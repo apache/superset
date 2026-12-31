@@ -1,0 +1,282 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+suite: bundled Redis auth + NetworkPolicy
+templates:
+  - secret-redis.yaml
+  - secret-env.yaml
+  - networkpolicy-redis.yaml
+release:
+  name: my-superset
+  namespace: default
+tests:
+  - it: managed Secret holds a generated nonempty password
+    template: secret-redis.yaml
+    asserts:
+      - isKind:
+          of: Secret
+      - equal:
+          path: metadata.name
+          value: my-superset-redis-auth
+      - matchRegex:
+          path: stringData["redis-password"]
+          pattern: ^[A-Za-z0-9]{40}$
+  - it: managed Secret is still rendered when cache is disabled
+    template: secret-redis.yaml
+    set:
+      cache.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: managed Secret uses the legacy redis_password like Superset does
+    set:
+      supersetNode.connections.redis_password: legacy-pw
+    asserts:
+      - equal:
+          path: stringData["redis-password"]
+          value: legacy-pw
+        template: secret-redis.yaml
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: legacy-pw
+        template: secret-env.yaml
+  - it: cache.password wins for both consumers
+    set:
+      cache.password: cache-pw
+      redis.auth.password: auth-pw
+    asserts:
+      - equal:
+          path: stringData["redis-password"]
+          value: cache-pw
+        template: secret-redis.yaml
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: cache-pw
+        template: secret-env.yaml
+  - it: redis.auth.password is carried into the managed Secret and Superset
+    set:
+      redis.auth.password: auth-pw
+    asserts:
+      - equal:
+          path: stringData["redis-password"]
+          value: auth-pw
+        template: secret-redis.yaml
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: auth-pw
+        template: secret-env.yaml
+  - it: redis.auth.password wins for the bundled Redis when Superset uses another host
+    set:
+      cache.host: ext.example.com
+      cache.password: ext-pw
+      redis.auth.password: auth-pw
+    asserts:
+      - equal:
+          path: stringData["redis-password"]
+          value: auth-pw
+        template: secret-redis.yaml
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: ext-pw
+        template: secret-env.yaml
+  - it: the password of another host is not stored for the bundled Redis
+    set:
+      cache.host: ext.example.com
+      cache.password: ext-pw
+    asserts:
+      - matchRegex:
+          path: stringData["redis-password"]
+          pattern: ^[A-Za-z0-9]{40}$
+        template: secret-redis.yaml
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: ext-pw
+        template: secret-env.yaml
+  - it: redis.auth.password reaches Superset when existingSecret is blank
+    template: secret-env.yaml
+    set:
+      redis.auth.existingSecret: ""
+      redis.auth.password: auth-pw
+    asserts:
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: auth-pw
+  - it: a bundled host qualified with cluster.domain gets the bundled password
+    template: secret-env.yaml
+    set:
+      cluster.domain: .svc.corp.local
+      cache.host: my-superset-redis-master.default.svc.corp.local
+      redis.auth.password: auth-pw
+    asserts:
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: auth-pw
+  - it: fails when extraSecretEnv overrides the bundled host
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_HOST: ext.example.com
+    asserts: &conflictFails
+      - failedTemplate:
+          errorPattern: extraSecretEnv sets REDIS_HOST or REDIS_PASSWORD
+  - it: fails when extraSecretEnv overrides the bundled password
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_PASSWORD: other-pw
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv overrides the bundled host and cache.password is set
+    template: secret-env.yaml
+    set:
+      cache.password: cache-pw
+      extraSecretEnv.REDIS_HOST: ext.example.com
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv.REDIS_PASSWORD differs from cache.password
+    template: secret-env.yaml
+    set:
+      cache.password: cache-pw
+      extraSecretEnv.REDIS_PASSWORD: other-pw
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv blanks the bundled password
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_PASSWORD: ""
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv overrides the bundled host with an existingSecret
+    template: secret-env.yaml
+    set:
+      redis.auth.existingSecret: my-own-secret
+      extraSecretEnv.REDIS_HOST: ext.example.com
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv.REDIS_PASSWORD differs from cache.password with an existingSecret
+    template: secret-env.yaml
+    set:
+      redis.auth.existingSecret: my-own-secret
+      cache.password: cache-pw
+      extraSecretEnv.REDIS_PASSWORD: other-pw
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv names a bundled Service other than the configured one
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_HOST: my-superset-redis-replicas.default.svc.cluster.local
+    asserts: *conflictFails
+  - it: fails when extraSecretEnv names the same Service in another namespace
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_HOST: my-superset-redis-headless.other.svc.cluster.local
+    asserts: *conflictFails
+  - it: accepts the fully qualified bundled host in extraSecretEnv
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_HOST: my-superset-redis-headless.default.svc.cluster.local
+    asserts:
+      - equal:
+          path: stringData.REDIS_HOST
+          value: my-superset-redis-headless.default.svc.cluster.local
+  - it: accepts the bundled host in extraSecretEnv
+    template: secret-env.yaml
+    set:
+      extraSecretEnv.REDIS_HOST: my-superset-redis-headless
+    asserts:
+      - equal:
+          path: stringData.REDIS_HOST
+          value: my-superset-redis-headless
+  - it: global.redis.password wins over redis.auth.password as in the subchart
+    set:
+      global.redis.password: global-pw
+      redis.auth.password: auth-pw
+    asserts:
+      - equal:
+          path: stringData["redis-password"]
+          value: global-pw
+        template: secret-redis.yaml
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: global-pw
+        template: secret-env.yaml
+  - it: accepts a matching REDIS_PASSWORD in extraSecretEnv
+    template: secret-env.yaml
+    set:
+      redis.auth.password: auth-pw
+      extraSecretEnv.REDIS_PASSWORD: auth-pw
+    asserts:
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: auth-pw
+  - it: no managed Secret when existingSecret points elsewhere
+    template: secret-redis.yaml
+    set:
+      redis.auth.existingSecret: my-own-secret
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: NetworkPolicy has a name distinct from the subchart policy
+    template: networkpolicy-redis.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: my-superset-redis-ingress
+      - equal:
+          path: spec.podSelector.matchLabels["app.kubernetes.io/name"]
+          value: redis
+      - equal:
+          path: spec.ingress[1].ports[0].port
+          value: 6379
+  - it: NetworkPolicy follows redis.nameOverride and the container port
+    template: networkpolicy-redis.yaml
+    set:
+      redis.nameOverride: cache
+      redis.master.containerPorts.redis: 6380
+      redis.master.service.ports.redis: 7000
+    asserts:
+      - equal:
+          path: spec.podSelector.matchLabels["app.kubernetes.io/name"]
+          value: cache
+      - equal:
+          path: spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/name"]
+          value: cache
+      - equal:
+          path: spec.ingress[1].ports[0].port
+          value: 6380
+  - it: NetworkPolicy is skipped when the subchart policy is enabled
+    template: networkpolicy-redis.yaml
+    set:
+      redis.networkPolicy.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: NetworkPolicy renders without a networkPolicies key (reuse-values upgrade)
+    template: networkpolicy-redis.yaml
+    set:
+      networkPolicies: null
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: NetworkPolicy allows a differing replica port in replication mode
+    template: networkpolicy-redis.yaml
+    set:
+      redis.architecture: replication
+      redis.replica.containerPorts.redis: 6390
+    asserts:
+      - equal:
+          path: spec.ingress[1].ports[1].port
+          value: 6390
+  - it: renders an empty REDIS_PASSWORD so a previous one does not stay in the live Secret
+    template: secret-env.yaml
+    set:
+      redis.auth.enabled: false
+    asserts:
+      - equal:
+          path: stringData.REDIS_PASSWORD
+          value: ""

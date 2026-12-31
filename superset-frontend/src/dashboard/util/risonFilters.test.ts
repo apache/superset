@@ -1270,23 +1270,127 @@ test('a later-target clause on a required filter keeps the default', () => {
   expect(hydrated.shared.filterState?.value).toEqual(['USA']);
 });
 
-test('a second clause on a range filter goes to URL Filters', () => {
+test.each([
+  ['one operator object', '(year:(gte:2020,lte:2024))'],
+  ['the upper bound first', '(year:(lte:2024,gte:2020))'],
+  ['an AND branch', '(year:(gte:2020),AND:!((year:(lte:2024))))'],
+  ['another spelling', '(year:(gte:2020),Year:(lte:2024))'],
+  [
+    'a repeated bound',
+    '(year:(gte:2020,lte:2024),AND:!((year:(gte:2020)),(year:(lte:2024))))',
+  ],
+  [
+    'the same range repeated as a between',
+    '(year:(gte:2020,lte:2024),AND:!((year:(between:!(2020,2024)))))',
+  ],
+])('two inclusive bounds fill a range filter: %s', (_, url) => {
   const result = injectRisonFiltersIntelligently(
-    parseRisonFilters('(year:(gte:2020),AND:!((year:(lte:2024))))'),
+    parseRisonFilters(url),
     mockNativeFilters,
     mockDataMask,
   );
 
   expect(result.updatedDataMask.filter_2.filterState?.value).toEqual([
-    2020,
-    null,
+    2020, 2024,
   ]);
   expect(result.updatedDataMask.filter_2.extraFormData).toEqual({
-    filters: [{ col: 'year', op: '>=', val: 2020 }],
+    filters: [
+      { col: 'year', op: '>=', val: 2020 },
+      { col: 'year', op: '<=', val: 2024 },
+    ],
   });
-  expect(result.unmatchedFilters).toEqual([
-    { subject: 'year', operator: '<=', comparator: 2024 },
+  expect(result.unmatchedFilters).toEqual([]);
+});
+
+test('a repeated bound is not routed when both bounds are the same value', () => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(year:(gte:2020,lte:2020),AND:!((year:(gte:2020))))'),
+    mockNativeFilters,
+    mockDataMask,
+  );
+
+  expect(result.updatedDataMask.filter_2.filterState?.value).toEqual([
+    2020, 2020,
   ]);
+  expect(result.updatedDataMask.filter_2.extraFormData).toEqual({
+    filters: [{ col: 'year', op: '==', val: 2020 }],
+  });
+  expect(result.unmatchedFilters).toEqual([]);
+});
+
+test.each([
+  ['strict upper', '(year:(gte:2020,lt:2024))', [2020, null], ['<']],
+  ['strict lower', '(year:(gt:2020,lte:2024))', [null, 2024], ['>']],
+  ['both strict', '(year:(gt:2020,lt:2024))', [null, null], ['>', '<']],
+  ['min above max', '(year:(gte:2024,lte:2020))', [2024, null], ['<=']],
+  ['text bound', "(year:(gte:2020,lte:'2024'))", [2020, null], ['<=']],
+  [
+    'two lower bounds',
+    '(year:(gte:2020),Year:(gte:2021))',
+    [2020, null],
+    ['>='],
+  ],
+  [
+    'a bound beside a between',
+    '(year:(between:!(2020,2024)),Year:(gte:2021,lte:2023))',
+    [2020, 2024],
+    ['>=', '<='],
+  ],
+  [
+    'a third bound beside a combined range',
+    '(year:(gte:2020,lte:2024),Year:(lte:2023))',
+    [2020, 2024],
+    ['<='],
+  ],
+])(
+  'range filter bounds that do not make one range go to URL Filters: %s',
+  (_, url, shown, routed) => {
+    const result = injectRisonFiltersIntelligently(
+      parseRisonFilters(url),
+      mockNativeFilters,
+      mockDataMask,
+    );
+
+    expect(result.updatedDataMask.filter_2.filterState?.value).toEqual(shown);
+    expect(result.unmatchedFilters.map(({ operator }) => operator)).toEqual(
+      routed,
+    );
+  },
+);
+
+test.each([
+  ['Minimum', 0, [2020, null], '<='],
+  ['Maximum', 2, [null, 2024], '>='],
+])(
+  'a range filter limited to one value does not combine bounds: %s',
+  (_, enableSingleValue, shown, routed) => {
+    const result = injectRisonFiltersIntelligently(
+      parseRisonFilters('(year:(gte:2020,lte:2024))'),
+      {
+        filter_2: {
+          ...mockNativeFilters.filter_2,
+          controlValues: { enableSingleValue },
+        },
+      },
+      {},
+    );
+
+    expect(result.updatedDataMask.filter_2.filterState?.value).toEqual(shown);
+    expect(result.unmatchedFilters.map(({ operator }) => operator)).toEqual([
+      routed,
+    ]);
+  },
+);
+
+test('two bounds only combine on a range filter', () => {
+  const result = injectRisonFiltersIntelligently(
+    parseRisonFilters('(year:(gte:2020,lte:2024))'),
+    { filter_2: { ...mockNativeFilters.filter_2, filterType: 'other' } },
+    {},
+  );
+
+  expect(result.updatedDataMask.filter_2.filterState?.value).toEqual([2020]);
+  expect(result.unmatchedFilters).toHaveLength(1);
 });
 
 // Known limit: the rewritten URL holds only the routed clause, and nothing
@@ -1327,11 +1431,11 @@ test.each([
 
 test.each([
   [
-    'known limit: two inclusive bounds lose the first one',
+    'two inclusive bounds survive, since nothing is left in the URL',
     '(year:(gte:2020,lte:2024))',
-    [2020, null],
-    '(year:(lte:2024))',
-    [null, 2024],
+    [2020, 2024],
+    '',
+    [2020, 2024],
   ],
   [
     'known limit: a strict second bound clears the first one',

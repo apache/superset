@@ -18,7 +18,10 @@
  */
 // eslint-disable-next-line import/no-extraneous-dependencies
 import '@testing-library/jest-dom';
+import { ChartProps } from '@superset-ui/core';
+import { render } from '@testing-library/react';
 import { getLayer, getPoints, getHighlightLayer } from './Path';
+import transformProps from './transformProps';
 
 jest.mock('../../DeckGLContainer', () => ({
   DeckGLContainerStyledWrapper: ({ children }: any) => (
@@ -640,3 +643,44 @@ test('Breakpoint mode preserves colors assigned by addColor based on metric rang
   expect(data[0].color).toEqual(data[2].color);
   expect(data[0].color).not.toEqual(data[1].color);
 });
+
+test.each([
+  ['field list', undefined, ['', 'width: 200', 'width: 100']],
+  ['template', 'width: {{width}}', ['width: ', 'width: 200', 'width: 100']],
+])(
+  '%s tooltip shows the value of a metric named "width", not the line width',
+  (_, tooltip_template, expected) => {
+    const formData = {
+      ...mockFormData,
+      line_column: 'path_json',
+      line_width: { type: 'metric', value: 'width' },
+      tooltip_contents: [{ item_type: 'metric', metric_name: 'width' }],
+      tooltip_template,
+    };
+    const path_json = '[[0, 0], [1, 1]]';
+    const { payload } = transformProps({
+      rawFormData: formData,
+      queriesData: [
+        { data: [100, 200, null].map(width => ({ path_json, width })) },
+      ],
+    } as unknown as ChartProps);
+    const setTooltip = jest.fn();
+    const layer = getLayer({
+      ...mockLayerParams,
+      formData,
+      payload,
+      setTooltip,
+    });
+    const data = layer.props.data as any[];
+
+    // transformProps reverses the rows
+    expect(data.map(d => d.width)).toEqual([1, 20, 1]);
+    expect(
+      data.map(object => {
+        (layer.props as any).onHover({ picked: true, object });
+        const [{ content }] = setTooltip.mock.lastCall;
+        return render(content).container.textContent;
+      }),
+    ).toEqual(expected);
+  },
+);

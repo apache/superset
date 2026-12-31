@@ -32,7 +32,11 @@ from superset.exceptions import SupersetErrorException, SupersetSecurityExceptio
 from superset.models.sql_lab import Query
 from superset.sql.parse import SQLScript
 from superset.sqllab.limiting_factor import get_export_row_limit, LimitingFactor
-from superset.sqllab.utils import is_export_sql_read_only, validate_export_sql
+from superset.sqllab.utils import (
+    get_export_sql,
+    is_export_sql_read_only,
+    validate_export_sql,
+)
 from superset.utils import core as utils, csv
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.views.utils import _deserialize_results_payload
@@ -109,7 +113,7 @@ class SqlResultExportCommand(BaseCommand):
         """
         if query.limiting_factor != LimitingFactor.MEMORY:
             return False
-        sql = query.select_sql or query.executed_sql
+        sql = get_export_sql(query)
         return is_export_sql_read_only(sql, query.database.db_engine_spec.engine)
 
     def run(
@@ -141,14 +145,12 @@ class SqlResultExportCommand(BaseCommand):
 
             logger.info("Using pandas to convert to CSV")
         else:
-            sql = query.select_sql or query.executed_sql
+            sql = get_export_sql(query)
             validate_export_sql(sql, query.database.db_engine_spec.engine)
             logger.info("Running a query to turn into CSV")
             if query.select_sql:
-                sql = query.select_sql
                 limit = None
             else:
-                sql = query.executed_sql
                 script = SQLScript(sql, query.database.db_engine_spec.engine)
                 # when a query has multiple statements only the last one returns data
                 limit = script.statements[-1].get_limit_value()

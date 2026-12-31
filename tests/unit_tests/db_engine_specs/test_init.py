@@ -23,7 +23,20 @@ import pytest
 from pytest_mock import MockerFixture
 from sqlalchemy.engine.default import DefaultDialect
 
-from superset.db_engine_specs import get_available_engine_specs
+from superset.db_engine_specs import (
+    _dialect_entry_point_retry_at,
+    _failed_dialect_entry_points,
+    get_available_engine_specs,
+)
+
+
+@pytest.fixture(autouse=True)
+def reset_failed_dialect_entry_points() -> Any:
+    _failed_dialect_entry_points.clear()
+    _dialect_entry_point_retry_at.clear()
+    yield
+    _failed_dialect_entry_points.clear()
+    _dialect_entry_point_retry_at.clear()
 
 
 def test_get_available_engine_specs(mocker: MockerFixture) -> None:
@@ -519,3 +532,184 @@ def test_get_available_engine_specs_only_probes_native_backends(
     find_spec.assert_not_called()
     assert available[MySQLEngineSpec] == {"mysqldb"}
     assert available[SnowflakeEngineSpec] == set()
+
+
+def test_get_available_engine_specs_skips_failed_dialect_entry_point_after_first_try(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Failed imports are skipped during the retry delay; malformed declarations
+    stay skipped even after the delay. Working entries load on every call.
+    """
+    import types
+
+    import sqlalchemy.dialects
+
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    class ValidDialect(DefaultDialect):
+        name = "sqlite"
+        driver = "valid_driver"
+
+    mocker.patch.object(sqlalchemy.dialects, "__all__", [])
+    mocker.patch(
+        "superset.db_engine_specs.load_engine_specs",
+        side_effect=lambda: iter([SqliteEngineSpec]),
+    )
+
+    clock = mocker.patch("superset.db_engine_specs.monotonic", return_value=100)
+    valid_ep = mocker.MagicMock()
+    valid_ep.name = "valid"
+    valid_ep.value = "valid_pkg:dialect"
+    valid_ep.load.return_value = ValidDialect
+
+    broken_ep = mocker.MagicMock()
+    broken_ep.name = "broken"
+    broken_ep.value = "broken_pkg:dialect"
+    broken_ep.load.side_effect = ImportError("missing dependency")
+
+    malformed_ep = mocker.MagicMock()
+    malformed_ep.name = "malformed"
+    malformed_ep.value = "malformed_pkg:dialect"
+    malformed_ep.load.return_value = types.ModuleType("malformed_pkg")
+
+    mocker.patch(
+        "superset.db_engine_specs.entry_points",
+        side_effect=lambda group: (
+            [broken_ep, malformed_ep, valid_ep]
+            if group == "sqlalchemy.dialects"
+            else []
+        ),
+    )
+    debug = mocker.patch("superset.db_engine_specs.logger.debug")
+    warning = mocker.patch("superset.db_engine_specs.logger.warning")
+
+    available = get_available_engine_specs()
+
+    assert available[SqliteEngineSpec] == {"valid_driver"}
+    assert broken_ep.load.call_count == 1
+    assert malformed_ep.load.call_count == 1
+    assert valid_ep.load.call_count == 1
+    assert any("broken" in str(call) for call in debug.call_args_list)
+    assert any("malformed" in str(call) for call in warning.call_args_list)
+
+    debug.reset_mock()
+    warning.reset_mock()
+
+    get_available_engine_specs()
+    available = get_available_engine_specs()
+
+    assert available[SqliteEngineSpec] == {"valid_driver"}
+    assert broken_ep.load.call_count == 1
+    assert malformed_ep.load.call_count == 1
+    assert valid_ep.load.call_count == 3
+    assert not any("broken" in str(call) for call in debug.call_args_list)
+    assert not warning.called
+
+    clock.return_value = 160
+    get_available_engine_specs()
+    assert broken_ep.load.call_count == 2
+    assert malformed_ep.load.call_count == 1
+    assert valid_ep.load.call_count == 4
+    assert not warning.called
+
+    clock.return_value = 219
+    get_available_engine_specs()
+    assert broken_ep.load.call_count == 2
+
+
+def test_get_available_engine_specs_retries_transient_dialect_failure(
+    mocker: MockerFixture,
+) -> None:
+    """Retry failed imports after a bounded delay without restarting the worker."""
+    import sqlalchemy.dialects
+
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    class RecoveringDialect(DefaultDialect):
+        """A usable dialect returned after a transient import failure."""
+
+        name = "sqlite"
+        driver = "recovered_driver"
+
+    mocker.patch.object(sqlalchemy.dialects, "__all__", [])
+    mocker.patch(
+        "superset.db_engine_specs.load_engine_specs", return_value=[SqliteEngineSpec]
+    )
+    clock = mocker.patch("superset.db_engine_specs.monotonic", return_value=100)
+    entry_point = mocker.MagicMock()
+    entry_point.name = "recovering"
+    entry_point.value = "recovering_pkg:dialect"
+    entry_point.load.side_effect = [
+        RuntimeError("temporary failure"),
+        RecoveringDialect,
+    ]
+    mocker.patch("superset.db_engine_specs.entry_points", return_value=[entry_point])
+
+    assert get_available_engine_specs()[SqliteEngineSpec] == set()
+    clock.return_value = 159
+    assert get_available_engine_specs()[SqliteEngineSpec] == set()
+    assert entry_point.load.call_count == 1
+
+    clock.return_value = 160
+    assert get_available_engine_specs()[SqliteEngineSpec] == {"recovered_driver"}
+    assert entry_point.load.call_count == 2
+    assert (entry_point.name, entry_point.value) not in _dialect_entry_point_retry_at
+
+
+@pytest.mark.parametrize("retry_at", [None, 160], ids=["first_load", "expired_retry"])
+def test_get_available_engine_specs_serializes_failed_dialect_loads(
+    mocker: MockerFixture, retry_at: float | None
+) -> None:
+    """Concurrent enumerations attempt a slow failing import only once."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from time import sleep
+
+    import sqlalchemy.dialects
+
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    mocker.patch.object(sqlalchemy.dialects, "__all__", [])
+    mocker.patch(
+        "superset.db_engine_specs.load_engine_specs", return_value=[SqliteEngineSpec]
+    )
+    mocker.patch("superset.db_engine_specs.app").config = {"DBS_AVAILABLE_DENYLIST": {}}
+    mocker.patch(
+        "superset.db_engine_specs.feature_flag_manager.is_feature_enabled",
+        return_value=False,
+    )
+    clock = mocker.patch("superset.db_engine_specs.monotonic", return_value=160)
+    entry_point = mocker.MagicMock()
+    entry_point.name = "slow_broken"
+    entry_point.value = "slow_broken_pkg:dialect"
+    key = (entry_point.name, entry_point.value)
+    if retry_at is not None:
+        _dialect_entry_point_retry_at[key] = retry_at
+
+    def slow_failure() -> None:
+        """Keep the import in flight while concurrent callers check the cache."""
+        sleep(0.2)
+        raise RuntimeError("temporary failure")
+
+    entry_point.load.side_effect = slow_failure
+    mocker.patch("superset.db_engine_specs.entry_points", return_value=[entry_point])
+    start = Barrier(20, timeout=10)
+
+    def enumerate_drivers() -> set[str]:
+        """Start all requests together at the retry deadline."""
+        start.wait()
+        return get_available_engine_specs()[SqliteEngineSpec]
+
+    with ThreadPoolExecutor(max_workers=20) as executor:
+        results = [executor.submit(enumerate_drivers) for _ in range(20)]
+        assert all(result.result(timeout=10) == set() for result in results)
+
+    assert entry_point.load.call_count == 1
+    assert _dialect_entry_point_retry_at[key] == 220
+    clock.return_value = 219
+    assert get_available_engine_specs()[SqliteEngineSpec] == set()
+    assert entry_point.load.call_count == 1
+    clock.return_value = 220
+    assert get_available_engine_specs()[SqliteEngineSpec] == set()
+    assert entry_point.load.call_count == 2
