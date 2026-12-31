@@ -23,6 +23,7 @@ import _thread
 import collections
 import errno
 import logging
+import lzma
 import os
 import platform
 import re
@@ -47,6 +48,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formatdate
 from enum import Enum, IntEnum
+from functools import cache
 from io import BytesIO
 from timeit import default_timer
 from types import TracebackType
@@ -60,7 +62,7 @@ from typing import (
     TypeVar,
 )
 from urllib.parse import unquote_plus, urlparse
-from zipfile import ZipFile, ZipInfo
+from zipfile import BadZipFile, ZipFile, ZipInfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import markdown as md
@@ -378,6 +380,42 @@ class FilterOperator(StrEnum):
     LENGTH_LESS_THAN = "LENGTH_LESS_THAN"
     LENGTH_GREATER_THAN_OR_EQUALS = "LENGTH_GREATER_THAN_OR_EQUALS"
     LENGTH_LESS_THAN_OR_EQUALS = "LENGTH_LESS_THAN_OR_EQUALS"
+
+
+# No-value operators other than IS NULL / IS NOT NULL, in both spellings
+# the adhoc ("IS TRUE") and native ("IS_TRUE") filter formats use.
+# The Jinja ``get_filters`` macro returns them so templates can inspect and
+# remove them, but ``filter_values`` has no value to return for them, so it
+# leaves them in place for the outer query instead of removing them.
+PRESERVED_NO_VALUE_OPERATORS = frozenset(
+    {
+        FilterOperator.IS_TRUE,
+        FilterOperator.IS_FALSE,
+        FilterOperator.IS_EMPTY,
+        FilterOperator.IS_NOT_EMPTY,
+        "IS_TRUE",
+        "IS_FALSE",
+        "LATEST PARTITION",
+        "LATEST_PARTITION",
+    }
+)
+
+# Every operator that carries no comparator value. IS NULL / IS NOT NULL
+# have always been returned by ``get_filters``, so ``filter_values``
+# removing them is established behaviour and is kept as is.
+NO_VALUE_OPERATORS = PRESERVED_NO_VALUE_OPERATORS | frozenset(
+    {
+        FilterOperator.IS_NULL,
+        FilterOperator.IS_NOT_NULL,
+        "IS_NULL",
+        "IS_NOT_NULL",
+    }
+)
+
+# The no-value operators that are ``FilterOperator`` values, i.e. the ones a
+# query filter can carry. The native spellings ("IS_NULL", "LATEST PARTITION",
+# ...) are not, so ``merge_extra_filters`` only keeps these without a value.
+QUERY_NO_VALUE_OPERATORS = NO_VALUE_OPERATORS & frozenset(FilterOperator)
 
 
 class FilterStringOperators(StrEnum):
@@ -1040,6 +1078,23 @@ def send_email_smtp(  # pylint: disable=invalid-name,too-many-arguments,too-many
     send_mime_email(smtp_mail_from, recipients, new_msg, config, dryrun=dryrun)
 
 
+def get_smtp_credentials(config: dict[str, Any]) -> tuple[str | None, str | None]:
+    """
+    Return the SMTP ``(user, password)`` to authenticate with.
+
+    ``SMTP_USER`` and ``SMTP_PASSWORD`` may each be a string or a callable
+    returning one (mirroring ``SLACK_API_TOKEN``). A callable is resolved on
+    every send so rotated credentials take effect without a restart.
+    """
+    user = config["SMTP_USER"]
+    password = config["SMTP_PASSWORD"]
+    if callable(user):
+        user = user()
+    if callable(password):
+        password = password()
+    return user, password
+
+
 def send_mime_email(
     e_from: str,
     e_to: list[str],
@@ -1049,8 +1104,6 @@ def send_mime_email(
 ) -> None:
     smtp_host = config["SMTP_HOST"]
     smtp_port = config["SMTP_PORT"]
-    smtp_user = config["SMTP_USER"]
-    smtp_password = config["SMTP_PASSWORD"]
     smtp_starttls = config["SMTP_STARTTLS"]
     smtp_ssl = config["SMTP_SSL"]
     smtp_ssl_server_auth = config["SMTP_SSL_SERVER_AUTH"]
@@ -1078,6 +1131,7 @@ def send_mime_email(
     try:
         if smtp_starttls:
             smtp.starttls(context=ssl_context)
+        smtp_user, smtp_password = get_smtp_credentials(config)
         if smtp_user and smtp_password:
             smtp.login(smtp_user, smtp_password)
         logger.debug("Sent an email to %s", str(e_to))
@@ -1342,14 +1396,22 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
 
             return f"{f['col']}__{f['op']}"
 
+        def takes_no_value(op: Any) -> bool:
+            # Operators arrive as untyped form data, so rule out unhashable ones
+            return isinstance(op, str) and op in QUERY_NO_VALUE_OPERATORS
+
         existing_filters = {}
+        # Keys of existing filters whose operator takes no value (IS NULL, ...)
+        existing_no_value_filters = set()
         for existing in adhoc_filters:
             if (
                 existing["expressionType"] == "SIMPLE"
-                and existing.get("comparator") is not None
                 and existing.get("subject") is not None
             ):
-                existing_filters[get_filter_key(existing)] = existing["comparator"]
+                if takes_no_value(existing.get("operator")):
+                    existing_no_value_filters.add(get_filter_key(existing))
+                elif existing.get("comparator") is not None:
+                    existing_filters[get_filter_key(existing)] = existing["comparator"]
 
         for filtr in form_data[  # pylint: disable=too-many-nested-blocks
             "extra_filters"
@@ -1362,7 +1424,12 @@ def merge_extra_filters(form_data: dict[str, Any]) -> None:  # noqa: C901
                 if time_extra_value and time_extra_value != NO_TIME_RANGE:
                     form_data[time_extra] = time_extra_value
                     form_data["applied_time_extras"][filter_column] = time_extra_value
-            elif (val := filtr["val"]) is not None and val != "" and val != []:
+            elif takes_no_value(filtr.get("op")):
+                # IS NULL and similar take no value, so keep them unless the
+                # same column/operator filter is already there.
+                if get_filter_key(filtr) not in existing_no_value_filters:
+                    adhoc_filters.append(simple_filter_to_adhoc(filtr))
+            elif (val := filtr.get("val")) is not None and val != "" and val != []:
                 # Merge column filters. Only empty selections are skipped:
                 # 0 and False are real values and must reach the query.
                 if (filter_key := get_filter_key(filtr)) in existing_filters:
@@ -2002,6 +2069,8 @@ def extract_dataframe_dtypes(
             else:
                 columns_by_name[column.column_name] = column
 
+    # Some datasources rebuild this mapping on every access, so read it at most once
+    get_columns_types = cache(lambda: getattr(datasource, "columns_types", None))
     generic_types: list[GenericDataType] = []
     for i, column in enumerate(df.columns):
         column_object = columns_by_name.get(str(column))
@@ -2009,9 +2078,9 @@ def extract_dataframe_dtypes(
         inferred_type: str = ""
         if series.isna().all():
             sql_type: Optional[str] = ""
-            if datasource and hasattr(datasource, "columns_types"):
-                if column in datasource.columns_types:
-                    sql_type = datasource.columns_types.get(column)
+            if datasource and (columns_types := get_columns_types()) is not None:
+                if column in columns_types:
+                    sql_type = columns_types.get(column)
                     inferred_type = map_sql_type_to_inferred_type(sql_type)
                 else:
                     inferred_type = get_metric_type_from_column(column, datasource)
@@ -2237,10 +2306,14 @@ def _process_datetime_column(
     """Process a single datetime column with format detection."""
     if col.timestamp_format in EPOCH_FORMATS:
         dttm_series = df[col.col_label]
-        # A DECIMAL or NUMERIC column arrives as ``Decimal`` objects, which pandas
-        # keeps in an object column and ``pd.Timestamp`` rejects.
-        if is_object_dtype(dttm_series) and any(
-            isinstance(value, Decimal) for value in dttm_series
+        # Nullable integer columns from Arrow (``integer_object_nulls=True``)
+        # and DECIMAL/NUMERIC columns (``Decimal``) arrive with ``object`` dtype;
+        # ``is_numeric_dtype`` is False for them, so coerce numeric or
+        # Decimal-bearing object series before epoch unit conversion.
+        if is_object_dtype(dttm_series) and (
+            infer_dtype(dttm_series, skipna=True)
+            in ("integer", "floating", "mixed-integer-float", "decimal")
+            or any(isinstance(value, Decimal) for value in dttm_series)
         ):
             dttm_series = pd.to_numeric(dttm_series)
         if is_numeric_dtype(dttm_series):
@@ -2574,6 +2647,36 @@ def send_export_zip(buf: BytesIO, filename: str) -> Response:
     if token := sanitize_cookie_token(request.args.get("token")):
         response.set_cookie(token, "done", max_age=600)
     return response
+
+
+# Errors ``zipfile`` raises when an archive that passes ``is_zipfile`` can't be
+# opened or one of its members can't be read. ``is_zipfile`` only checks the
+# end-of-central-directory record, so depending on the damage there is:
+#
+# - ``BadZipFile`` for a corrupt central directory, header, or CRC;
+# - ``zlib.error`` for a corrupt deflate stream;
+# - ``NotImplementedError`` for an unsupported compression method;
+# - ``RuntimeError`` for an encrypted member (password required);
+# - ``EOFError`` for a truncated member;
+# - ``OSError`` for a corrupt bzip2 stream, or a negative member offset in a
+#   file on disk;
+# - ``lzma.LZMAError`` for a corrupt LZMA stream;
+# - ``ValueError`` for a negative member offset in an in-memory file, or
+#   ``UnicodeDecodeError`` (a subclass) for an entry flagged as having a UTF-8
+#   name that isn't valid UTF-8.
+#
+# Several of these are broad, so keep a ``try`` that catches them around the
+# archive reads only.
+ZIP_READ_ERRORS: tuple[type[Exception], ...] = (
+    BadZipFile,
+    zlib.error,
+    NotImplementedError,
+    RuntimeError,
+    EOFError,
+    OSError,
+    lzma.LZMAError,
+    ValueError,
+)
 
 
 def check_is_safe_zip(zip_file: ZipFile) -> None:

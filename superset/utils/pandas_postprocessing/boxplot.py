@@ -108,12 +108,17 @@ def boxplot(  # noqa: C901
             or len(percentiles) != 2
             or not isinstance(percentiles[0], (int, float))
             or not isinstance(percentiles[1], (int, float))
+            or isinstance(percentiles[0], bool)
+            or isinstance(percentiles[1], bool)
+            or not 0 <= percentiles[0] <= 100
+            or not 0 <= percentiles[1] <= 100
             or percentiles[0] >= percentiles[1]
         ):
             raise InvalidPostProcessingError(
                 _(
-                    "percentiles must be a list or tuple with two numeric values, "
-                    "of which the first is lower than the second value"
+                    "percentiles must be a list or tuple with two numeric values "
+                    "between 0 and 100, of which the first is lower than the "
+                    "second value"
                 )
             )
         low, high = percentiles[0], percentiles[1]
@@ -124,9 +129,26 @@ def boxplot(  # noqa: C901
         def whisker_low(series: Series) -> float:
             return np.nanpercentile(series, low)
 
-    else:
+    elif whisker_type == PostProcessingBoxplotWhiskerType.MINMAX:
         whisker_high = np.max
         whisker_low = np.min
+
+    else:
+        # ``whisker_type`` arrives through the post-processing ``options``
+        # dict, which is not schema-validated. Falling through to min/max
+        # here would silently draw different whiskers than the ones asked
+        # for, so an unknown value is a bad request, as in the other
+        # post-processing operations.
+        raise InvalidPostProcessingError(
+            _(
+                "Invalid whisker_type: %(whisker_type)s. "
+                "Valid values are: %(valid_values)s",
+                whisker_type=whisker_type,
+                valid_values=", ".join(
+                    member.value for member in PostProcessingBoxplotWhiskerType
+                ),
+            )
+        )
 
     def count(series: Series) -> int:
         # Series.count leaves NULL values out, unlike np.ma.count on a plain
