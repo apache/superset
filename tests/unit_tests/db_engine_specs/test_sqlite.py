@@ -311,3 +311,31 @@ def test_year_pdf_time_grain(year: Optional[float], expected: Optional[str]) -> 
     with engine.connect() as connection:
         result = connection.execute(text(sql)).scalar()
     assert result == expected
+
+
+@pytest.mark.parametrize("col_type_name", ["Date", "DateTime"])
+def test_year_pdf_native_temporal_column(col_type_name: str) -> None:
+    """A column typed as DATE/DATETIME that happens to have
+    ``python_date_format`` set to ``%Y`` is already temporal, so the grain
+    runs on the value itself rather than converting it as a bare year
+    (which would read '2013-06-01' as the year 2013 only by accident of
+    CAST, and would drop the rest of the value for finer grains)."""
+    from sqlalchemy import column, types
+
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE t (d TEXT)"))
+        connection.execute(text("INSERT INTO t VALUES ('2013-06-01 12:34:56')"))
+
+    expression = SqliteEngineSpec.get_timestamp_expr(
+        col=column("d", type_=getattr(types, col_type_name)()),
+        pdf="%Y",
+        time_grain=TimeGrain.MONTH,
+    )
+    assert "printf('%04d-01-01'" not in str(expression)
+    sql = f"SELECT {expression} FROM t"  # noqa: S608
+    with engine.connect() as connection:
+        result = connection.execute(text(sql)).scalar()
+    assert result == "2013-06-01 00:00:00"

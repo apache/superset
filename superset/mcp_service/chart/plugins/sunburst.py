@@ -26,6 +26,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_sunburst_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import (
     ChartError,
@@ -47,6 +48,33 @@ class SunburstChartPlugin(BaseChartPlugin):
 
     chart_type = "sunburst"
     display_name = "Sunburst Chart"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("part_to_whole",),
+        question=("How does a total divide through successive levels of a hierarchy?"),
+        data=(
+            "An ordered `hierarchy` of 2 to about 4 columns, broadest first, where "
+            "each child belongs to one parent, and an additive, nonnegative "
+            "`metric`. Keep the outer ring to a few dozen arcs."
+        ),
+        method=(
+            "Arc angle is the share of the total, and a parent is the sum of its "
+            "children. Outer rings have a larger radius, so equal shares cover "
+            "more area there: compare angles, not areas. With `secondary_metric`, "
+            "color is sum(secondary) / sum(primary) for each node, a properly "
+            "weighted ratio rather than an average of ratios."
+        ),
+        avoid=(
+            "Negative values; non-additive metrics; a single level; many small "
+            "leaves; precise comparison between branches."
+        ),
+        alternatives={
+            "treemap_v2": (
+                "there are many leaves, or leaf size matters more than depth"
+            ),
+            "pie": ("there is a single level with few categories"),
+            "sankey_v2": ("items move between stages instead of nesting"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "sunburst_v2": "Sunburst Chart",
     }

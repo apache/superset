@@ -1361,3 +1361,24 @@ def test_export_dashboards_skips_filter_target_without_dataset(
     # only the exported copy changes
     assert dashboard.json_metadata == stored
     assert not session.is_modified(dashboard)
+
+
+def test_update_thumbnail_swallows_broker_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An unreachable broker must not turn a dashboard write into an error."""
+    from kombu.exceptions import OperationalError
+
+    dashboard = Dashboard(id=3, dashboard_title="d")
+    with (
+        patch("superset.models.dashboard.get_current_user", return_value="admin"),
+        patch(
+            "superset.models.dashboard.cache_dashboard_thumbnail.delay",
+            side_effect=OperationalError("Timeout connecting to server"),
+        ) as delay,
+        caplog.at_level(logging.WARNING),
+    ):
+        dashboard.update_thumbnail()
+
+    delay.assert_called_once()
+    assert "Could not enqueue thumbnail task for dashboard 3" in caplog.text
