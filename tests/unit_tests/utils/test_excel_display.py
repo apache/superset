@@ -288,6 +288,67 @@ def test_metric_currency_formats_skips_malformed_entries(
     assert metric_currency_formats(datasource_data) == {}
 
 
+def test_styles_from_table_form_data_percentage_metrics() -> None:
+    """Percentage metrics default to ",.3%" and take no currency, like the chart."""
+    styles = styles_from_table_form_data(
+        ["sales", "%sales", "%SUM(qty)", "%cost", "%other"],
+        {
+            "percent_metrics": [
+                "sales",
+                {
+                    "label": "SUM(qty)",
+                    "expressionType": "SQL",
+                    "sqlExpression": "SUM(qty)",
+                },
+                "cost",
+            ],
+            "column_config": {
+                "%SUM(qty)": {"d3NumberFormat": ".1%"},
+                "%cost": {
+                    "currencyFormat": {"symbol": "USD", "symbolPosition": "prefix"}
+                },
+            },
+        },
+    )
+    assert {header: style.number_format for header, style in styles.items()} == {
+        "%sales": "#,##0.000%",
+        "%SUM(qty)": "0.0%",
+        "%cost": "#,##0.000%",
+    }
+
+
+@pytest.mark.parametrize(
+    ("verbose_map", "expected"),
+    [
+        (
+            {"points": "%sales", "%sales": "Revenue share"},
+            {"%sales": '"$"#,##0.00', "Revenue share": "#,##0.000%"},
+        ),
+        (
+            {"sales_share": "%sales"},
+            {"points": '"$"#,##0.00', "%sales": "#,##0.000%"},
+        ),
+        ({"points": "%sales"}, {"%sales": '"$"#,##0.00'}),
+    ],
+)
+def test_styles_from_table_form_data_renamed_percentage_metric(
+    verbose_map: dict[str, str], expected: dict[str, str]
+) -> None:
+    """Labels that clash do not put the percentage format on a regular metric."""
+    styles = styles_from_table_form_data(
+        [verbose_map.get(column, column) for column in ("points", "%sales")],
+        {
+            "metrics": ["points"],
+            "percent_metrics": ["sales"],
+            "currencyFormats": {
+                "points": {"symbol": "USD", "symbolPosition": "prefix"}
+            },
+        },
+        verbose_map=verbose_map,
+    )
+    assert {header: style.number_format for header, style in styles.items()} == expected
+
+
 def test_styles_from_pivot_form_data_matches_flattened_metric() -> None:
     """Per-metric columnFormats win over valueFormat on flattened pivot headers."""
     styles = styles_from_pivot_form_data(
