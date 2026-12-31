@@ -4634,13 +4634,28 @@ def test_saved_metric_distinct_modifier_stays_outside_parentheses(
             "/* units */ DISTINCT (-a) AS uniq",
             [(-1,), (None,)],
         ),
+        (
+            "DISTINCT .5 * a",
+            "SELECT DISTINCT (.5 * a) AS uniq",
+            [(0.5,), (None,)],
+        ),
+        (
+            "ALL .5 * a",
+            "SELECT ALL (.5 * a) AS uniq",
+            [(0.5,), (0.5,), (None,)],
+        ),
+        (
+            "-- units\nDISTINCT -a",
+            "-- units\nDISTINCT (-a) AS uniq",
+            [(-1,), (None,)],
+        ),
     ],
 )
 def test_saved_metric_projection_modifier_with_unary_or_comment_executes(
     database: Database,
     expression: str,
     expected_sql: str,
-    expected_rows: list[tuple[int | None]],
+    expected_rows: list[tuple[float | int | None]],
 ) -> None:
     """
     A projection modifier before a unary expression or a comment is kept

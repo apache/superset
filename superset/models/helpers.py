@@ -507,21 +507,29 @@ def grouped_literal_column(
 
 # A leading DISTINCT/ALL is a select-list modifier, not an operand:
 # ``(DISTINCT b)`` is invalid SQL, while ``DISTINCT (b)`` keeps the grouping
-# benefit for the projected expression. Block comments (line comments are
-# converted to block form during metric normalization) may precede the
+# benefit for the projected expression. Block comments may precede the
 # modifier or sit between it and the projected expression, as in
-# ``DISTINCT /* units */ -a``.
-def _skip_space_and_block_comments(expression: str, index: int) -> int | None:
+# ``DISTINCT /* units */ -a``; a leading line comment may precede it too.
+def _skip_space_and_block_comments(
+    expression: str, index: int, line_comments: bool = False
+) -> int | None:
     """
     Index of the next token after whitespace and block comments.
 
-    Returns ``None`` for an unterminated block comment. The scan is linear:
-    a regular expression repeating a comment group backtracks badly on an
-    expression with many leading comments and no projection modifier.
+    With ``line_comments``, ``--`` comments are skipped up to their newline
+    as well. Returns ``None`` for an unterminated comment. The scan is
+    linear: a regular expression repeating a comment group backtracks badly
+    on an expression with many leading comments and no projection modifier.
     """
     while True:
         while index < len(expression) and expression[index].isspace():
             index += 1
+        if line_comments and expression.startswith("--", index):
+            end = expression.find("\n", index)
+            if end == -1:
+                return None
+            index = end + 1
+            continue
         if not expression.startswith("/*", index):
             return index
         end = expression.find("*/", index + 2)
@@ -575,7 +583,7 @@ def _split_projection_modifier(expression: str) -> tuple[str, str] | None:
     ``distinct`` in ``distinct * b``). A projection list (a top-level
     comma), which grouping cannot wrap, returns an empty expression.
     """
-    start = _skip_space_and_block_comments(expression, 0)
+    start = _skip_space_and_block_comments(expression, 0, line_comments=True)
     if start is None:
         return None
     modifier = next(
@@ -614,7 +622,7 @@ def _split_projection_modifier(expression: str) -> tuple[str, str] | None:
                 return None
             prefix = f"{prefix} {on_clause}{rest[:operand_start]}".rstrip()
             rest = rest[operand_start:]
-    if rest[0] in "*/%<>=!&|^.,;":
+    if rest[0] in "*/%<>=!&|^,;" or (rest.startswith(".") and not rest[1:2].isdigit()):
         return None
     if _has_top_level_comma(rest):
         return prefix, ""

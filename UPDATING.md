@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48909](https://github.com/apache/superset/pull/48909): Saved metric
+  expressions are now wrapped in parentheses in the SQL Superset generates
+  for charts, so a metric with a trailing comment or a low-precedence
+  operator can no longer change the meaning of the surrounding query. The
+  generated SQL text changes for every chart that uses a saved metric
+  (for example `SUM(x) AS total` becomes `(SUM(x)) AS total`); results are
+  unchanged, but anything comparing generated SQL text verbatim, such as
+  query-history diffs or SQL snapshot tests, will see the new form.
 - `INTERVAL` columns on engines that rely on the default column type mappings
   (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
   columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not
