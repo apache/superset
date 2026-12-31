@@ -20,6 +20,7 @@ from typing import Any, cast, Optional
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import column
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.types import (
     Boolean,
@@ -60,6 +61,45 @@ def test_convert_dttm(
     )
 
     assert_convert_dttm(spec, target_type, expected_result, dttm)
+
+
+@pytest.mark.parametrize(
+    "pdf,time_grain,expected",
+    [
+        ("epoch_s", None, "to_timestamp(CAST(FLOOR(ts) AS BIGINT))"),
+        ("epoch_ms", None, "to_timestamp(CAST(ts AS BIGINT))"),
+        ("epoch_us", None, "to_timestamp(CAST(ts AS BIGINT))"),
+        (
+            "epoch_s",
+            "PT1S",
+            "DATE_TRUNC('SECOND', to_timestamp(CAST(FLOOR(ts) AS BIGINT)))",
+        ),
+        (
+            "epoch_ms",
+            "PT1S",
+            "DATE_TRUNC('SECOND', to_timestamp(CAST(ts AS BIGINT)))",
+        ),
+        (
+            "epoch_us",
+            "P1D",
+            "to_start_of_day(TO_DATETIME(to_timestamp(CAST(ts AS BIGINT))))",
+        ),
+    ],
+)
+def test_get_timestamp_expr_epoch(
+    pdf: str, time_grain: Optional[str], expected: str
+) -> None:
+    """
+    Epoch columns must be converted to a timestamp from an integer. The time grain
+    functions reject numbers, and ``to_timestamp`` rejects the DOUBLE that
+    dividing an epoch_ms or epoch_us column returns.
+    """
+    from superset.db_engine_specs.databend import (
+        DatabendEngineSpec as spec,  # noqa: N813
+    )
+
+    expr = spec.get_timestamp_expr(column("ts"), pdf, time_grain)
+    assert str(expr.compile()) == expected
 
 
 def test_get_engine_spec_supports_parameters() -> None:
