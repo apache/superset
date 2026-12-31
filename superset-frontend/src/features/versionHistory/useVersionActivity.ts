@@ -20,7 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { getClientErrorObject } from '@superset-ui/core';
 import { useAppDispatch } from 'src/views/store';
-import { fetchActivity } from './api';
+import { fetchActivity, type FetchActivityResult } from './api';
 import {
   selectVersionActivityStaleCount,
   selectVersionActivityStaleUuid,
@@ -61,6 +61,13 @@ export interface UseVersionActivityResult {
    * visible timeline may be filtered and cannot safely stand in for it.
    */
   currentVersionStatus: 'loading' | 'known' | 'unavailable' | 'empty';
+  /**
+   * Whether the first page has loaded since the last reset. While false, any
+   * rows still shown predate the reset and may be missing a newer save, so
+   * Restore must not be offered on them. A failed "Load more" doesn't change
+   * it: the rows already loaded are still good.
+   */
+  isListCurrent: boolean;
   count: number;
   isLoading: boolean;
   error: string | null;
@@ -90,6 +97,7 @@ export function useVersionActivity(
   const [newestGroup, setNewestGroup] = useState<SaveGroup | null>(null);
   const [currentVersionStatus, setCurrentVersionStatus] =
     useState<UseVersionActivityResult['currentVersionStatus']>('loading');
+  const [isListCurrent, setIsListCurrent] = useState(false);
   const [count, setCount] = useState(0);
   const [truncated, setTruncated] = useState(false);
   const [page, setPage] = useState(0);
@@ -152,6 +160,18 @@ export function useVersionActivity(
         setIsLoading(false);
         return;
       }
+      // The probe's ETag is the live version the panel shows as current,
+      // which a restore sends as If-Match. It is stored only once this
+      // reset's list has loaded too: with the list missing, a restore from
+      // the rows (or the preview) already on screen has to keep the older
+      // ETag, which can only 412 if a save has landed since.
+      let probe: FetchActivityResult | undefined;
+      let listLoaded = false;
+      const storeEtag = () => {
+        if (probe && listLoaded) {
+          dispatch(versionEtagLoaded(uuid, probe.etag));
+        }
+      };
       if (reset) {
         const probeId = probeIdRef.current;
         // A reset can follow a save or restore, so the previous newest group
@@ -160,23 +180,23 @@ export function useVersionActivity(
         // other's result.
         setNewestGroup(null);
         setCurrentVersionStatus('loading');
-        // The probe's ETag is the live version the panel shows as current,
-        // which a restore sends as If-Match.
+        setIsListCurrent(false);
         fetchActivity(entityType, uuid, {
           include: 'self',
           page: 0,
           pageSize: 1,
         })
-          .then(probe => {
+          .then(response => {
             if (probeId !== probeIdRef.current) {
               return;
             }
-            const group = buildTimeline(probe.result).find(
+            const group = buildTimeline(response.result).find(
               entry => entry.type === 'group',
             ) as SaveGroup | undefined;
             setNewestGroup(group ?? null);
             setCurrentVersionStatus(group ? 'known' : 'empty');
-            dispatch(versionEtagLoaded(uuid, probe.etag));
+            probe = response;
+            storeEtag();
           })
           .catch(() => {
             if (probeId !== probeIdRef.current) {
@@ -205,6 +225,11 @@ export function useVersionActivity(
           ? response.result
           : mergeActivityPages(recordsRef.current, response.result);
         applyRecords(next);
+        if (reset) {
+          setIsListCurrent(true);
+          listLoaded = true;
+          storeEtag();
+        }
       } catch (response) {
         if (fetchId !== fetchIdRef.current) {
           return;
@@ -232,6 +257,12 @@ export function useVersionActivity(
 
   const loadMore = useCallback(async () => {
     if (!uuid) {
+      return;
+    }
+    if (!isListCurrent) {
+      // The rows on screen predate a reload that didn't land. Paging on from
+      // them would leave out whatever was saved since, so reload instead.
+      fetchPage(0, true);
       return;
     }
     fetchIdRef.current += 1;
@@ -281,13 +312,23 @@ export function useVersionActivity(
         setIsLoading(false);
       }
     }
-  }, [applyRecords, count, entityType, include, page, q, uuid]);
+  }, [
+    applyRecords,
+    count,
+    entityType,
+    fetchPage,
+    include,
+    isListCurrent,
+    page,
+    q,
+    uuid,
+  ]);
 
   // A refresh follows a write (save, restore, or a 412 restore). The
-  // validator held stays until the new probe replaces it: if it is outdated,
-  // a restore sent with it can only 412. Dropping it would let a restore
-  // made while the probe is in flight, or after it fails, go out without
-  // If-Match and overwrite the save a 412 just reported.
+  // validator held stays until the new probe and list replace it: if it is
+  // outdated, a restore sent with it can only 412. Dropping it would let a
+  // restore made while either is in flight, or after one fails, go out
+  // without If-Match and overwrite the save a 412 just reported.
   const refresh = useCallback(() => {
     fetchPage(0, true);
   }, [fetchPage]);
@@ -319,6 +360,7 @@ export function useVersionActivity(
     timeline,
     newestGroup,
     currentVersionStatus,
+    isListCurrent,
     count,
     isLoading,
     error,

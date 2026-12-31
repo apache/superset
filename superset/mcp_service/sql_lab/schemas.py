@@ -17,7 +17,7 @@
 
 """Schemas for SQL Lab MCP tools."""
 
-from typing import Any, Dict
+from typing import Any
 
 from pydantic import (
     AliasChoices,
@@ -46,7 +46,7 @@ class _SchemaFieldNormalizer(BaseModel):
     """
 
     @model_serializer(mode="wrap", when_used="json")
-    def _normalize_schema_field(self, serializer: Any, _info: Any) -> Dict[str, Any]:
+    def _normalize_schema_field(self, serializer: Any, _info: Any) -> dict[str, Any]:
         data = serializer(self)
         if "schema_name" in data:
             data["schema"] = data.pop("schema_name")
@@ -226,6 +226,16 @@ class ExecuteSqlResponse(BaseModel):
             "Earlier results are in statements[].data; the last data-bearing "
             "statement's data is null to avoid duplicating the top-level result."
         ),
+    )
+    rewritten_sql: str | None = Field(
+        None,
+        description=(
+            "Rendered ROUND retry SQL before RLS/limits. Saving freezes template "
+            "values; apply the cast to the original template to keep it dynamic."
+        ),
+    )
+    sql_rewrite_warning: str | None = Field(
+        None, description="Explanation when a failed query was retried with a cast"
     )
     template_warning: str | None = Field(
         None,
