@@ -805,15 +805,14 @@ def test_chart_key_is_not_marked_when_the_predicate_is_not_rewritten(
     assert _chart_extra_keys(orders, **query) == expected
 
 
-@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
 def test_chart_key_marker_reads_the_predicate_the_chart_query_renders(
-    orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
+    orders_dataset: tuple[SqlaTable, list[str]],
 ) -> None:
     """A chart query renders the predicate with the dataset's template
     parameters, and the marker follows that rendering."""
     orders, _ = orders_dataset
     orders.fetch_values_predicate = "amount = (SELECT MAX(amount) FROM {{ source }})"
-    _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
 
     orders.template_params = '{"source": "ruled_sales"}'
     assert _chart_marker(orders, apply_fetch_values_predicate=True) == MARKER
@@ -1136,7 +1135,7 @@ def test_annotation_source_without_a_usable_query_context_is_not_marked(
     assert "source_fetch_values_predicate" not in material
 
 
-@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
 def test_annotation_source_marker_reads_the_query_the_layer_runs(
     orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
 ) -> None:
@@ -1147,7 +1146,6 @@ def test_annotation_source_marker_reads_the_query_the_layer_runs(
         "amount = (SELECT MAX(amount) FROM "
         "{{ 'ruled_sales' if time_grain == 'P1D' else 'orders' }})"
     )
-    _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
     _use_charts(mocker, _source_chart(orders, {"apply_fetch_values_predicate": True}))
 
     assert _annotation_material(orders, _layer()) == BASE_ANNOTATION_CONTEXT
@@ -1262,7 +1260,7 @@ def test_host_cache_key_follows_the_rules_of_the_annotation_source_predicate(
     }
 
 
-@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True)
+@with_feature_flags(ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
 def test_host_cache_key_holds_the_rules_of_each_query_that_applies_the_predicate(
     orders_dataset: tuple[SqlaTable, list[str]], mocker: Any
 ) -> None:
@@ -1274,7 +1272,6 @@ def test_host_cache_key_holds_the_rules_of_each_query_that_applies_the_predicate
         "amount = (SELECT MAX(amount) FROM "
         "{{ 'ruled_sales' if row_limit == 5 else 'orders' }})"
     )
-    _use_flags(mocker, ALLOW_ADHOC_SUBQUERY=True, ENABLE_TEMPLATE_PROCESSING=True)
     collected = mocker.spy(SqlaTable, "_get_query_rls_cache_keys")
     applied = {"apply_fetch_values_predicate": True}
     _use_charts(
