@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The `filter_values` and `get_filters` Jinja macros render string values
+  through the database dialect's literal processor by default, like
+  `url_param`, `current_username` and `get_guest_user_attribute`. Templates that
+  wrap these values in their own quotes keep working, and `where_in` still
+  quotes each value once. A value containing a quote is now rendered with the
+  quote doubled; pass `escape_result=False` to either macro for the raw values.
+  A whole list returned by `filter_values` renders as its comma-separated
+  values instead of a Python list.
 - `INTERVAL` columns on engines that rely on the default column type mappings
   (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
   columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not

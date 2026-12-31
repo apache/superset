@@ -17,8 +17,10 @@
 # pylint: disable=invalid-name, unused-argument
 from __future__ import annotations
 
+import pickle
 from datetime import datetime
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from celery.exceptions import SoftTimeLimitExceeded
@@ -51,6 +53,7 @@ from superset.exceptions import (
 )
 from superset.jinja_context import (
     dataset_macro,
+    EscapedStr,
     ExtraCache,
     get_dataset_id_macro,
     get_template_processor,
@@ -598,8 +601,9 @@ def test_filter_values_query_context_filters() -> None:
 
 def test_get_filters_escaped_val_string_adhoc() -> None:
     """
-    ``get_filters`` exposes an ``escaped_val`` companion for string values
-    when a dialect is configured, while leaving ``val`` raw.
+    ``get_filters`` escapes string values in ``val`` when a dialect is
+    configured, keeps the ``escaped_val`` companion, and returns the raw value
+    with ``escape_result=False``.
     """
     with current_app.test_request_context(
         data={
@@ -624,10 +628,12 @@ def test_get_filters_escaped_val_string_adhoc() -> None:
             {
                 "op": "LIKE",
                 "col": "name",
-                "val": "O'Brien",
+                "val": "O''Brien",
                 "escaped_val": "O''Brien",
             }
         ]
+        raw = cache.get_filters("name", escape_result=False)
+        assert raw[0]["val"] == "O'Brien"
 
 
 def test_get_filters_escaped_val_list_adhoc() -> None:
@@ -658,7 +664,7 @@ def test_get_filters_escaped_val_list_adhoc() -> None:
             {
                 "op": "IN",
                 "col": "name",
-                "val": ["O'Brien", "Smith"],
+                "val": ["O''Brien", "Smith"],
                 "escaped_val": ["O''Brien", "Smith"],
             }
         ]
@@ -679,7 +685,7 @@ def test_get_filters_escaped_val_query_context_filters() -> None:
         {
             "op": "LIKE",
             "col": "name",
-            "val": "O'Brien",
+            "val": "O''Brien",
             "escaped_val": "O''Brien",
         }
     ]
@@ -714,13 +720,13 @@ def test_get_filters_no_escaped_val_without_dialect() -> None:
         assert "escaped_val" not in result[0]
 
 
-def test_filter_values_raw_by_default() -> None:
+def test_filter_values_escaped_by_default() -> None:
     """
-    ``filter_values`` returns the raw filter values unchanged by default, even
-    when a dialect is configured. The documented list-membership pattern pipes
-    the result through ``where_in`` (see
-    ``test_filter_values_where_in_not_double_escaped``), which does its own
-    dialect-safe quoting, so the macro must not pre-quote the values.
+    ``filter_values`` renders string values through the dialect's literal
+    processor by default, like the sibling value macros, and returns the raw
+    values as a plain list with ``escape_result=False``. ``where_in`` still
+    quotes each value once (see
+    ``test_filter_values_where_in_not_double_escaped``).
     """
     with current_app.test_request_context(
         data={
@@ -741,10 +747,13 @@ def test_filter_values_raw_by_default() -> None:
     ):
         cache = ExtraCache(dialect=dialect())
         result = cache.filter_values("name")
-        # Raw value, no dialect quoting applied, and a plain list (not the
-        # whole-container SQLSafeList).
-        assert result == ["O'Brien"]
-        assert not isinstance(result, SQLSafeList)
+        assert result == ["O''Brien"]
+        assert isinstance(result, SQLSafeList)
+        assert result[0].raw == "O'Brien"
+
+        raw = cache.filter_values("name", escape_result=False)
+        assert raw == ["O'Brien"]
+        assert not isinstance(raw, SQLSafeList)
 
 
 def test_filter_values_escape_result_opt_in_like_sibling_macros() -> None:
@@ -4492,7 +4501,7 @@ def test_render_for_discovery_runs_request_filter_readers(
         "{{ cache_key_wrapper('k') }}"
     )
     with current_app.test_request_context():
-        assert processor.render_for_discovery(template) == "['foo']INbark"
+        assert processor.render_for_discovery(template) == "fooINbark"
     assert removed == ["name"]
 
 
@@ -4766,6 +4775,91 @@ def test_dataset_get_template_processor_accepts_any_template_param_name(
 
     _assert_template_param_rendered(processor, name)
     assert processor._table is table
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        # pattern documented in the filter_values docstring before 7.0
+        "SELECT * FROM t WHERE v IN ({{ \"'\" + \"','\".join(filter_values('q')) + \"'\" }})",  # noqa: E501
+        "SELECT * FROM t WHERE v IN ('{{ filter_values('q')|join(\"','\") }}')",
+        "SELECT * FROM t WHERE v LIKE '{{ get_filters('q')[0].val }}'",
+    ],
+)
+def test_filter_values_manual_quoting_keeps_value_in_literal(template: str) -> None:
+    """
+    Templates that wrap ``filter_values`` or ``get_filters`` output in their
+    own quotes keep each value inside its string literal, because the values
+    are escaped by default.
+    """
+    value = "Joe's (team) -- notes"
+    database = MagicMock()
+    database.backend = "postgresql"
+    database.get_dialect.return_value = dialect()
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "comparator": [value],
+                            "expressionType": "SIMPLE",
+                            "operator": "in",
+                            "subject": "q",
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        rendered = get_template_processor(database).process_template(template)
+    assert "Joe''s (team) -- notes" in rendered
+    assert "Joe's" not in rendered
+
+
+def test_filter_values_and_get_filters_where_in_quote_once() -> None:
+    """
+    Piping the default (escaped) output of ``filter_values`` or
+    ``get_filters`` through ``where_in`` quotes each value exactly once.
+    """
+    database = MagicMock()
+    database.backend = "postgresql"
+    database.get_dialect.return_value = dialect()
+    with current_app.test_request_context(
+        data={
+            "form_data": json.dumps(
+                {
+                    "adhoc_filters": [
+                        {
+                            "clause": "WHERE",
+                            "comparator": ["O'Brien", "Smith"],
+                            "expressionType": "SIMPLE",
+                            "operator": "in",
+                            "subject": "name",
+                        }
+                    ],
+                }
+            )
+        }
+    ):
+        processor = get_template_processor(database)
+        assert (
+            processor.process_template("{{ filter_values('name')|where_in }}")
+            == "('O''Brien', 'Smith')"
+        )
+        assert (
+            processor.process_template("{{ get_filters('name')[0].val|where_in }}")
+            == "('O''Brien', 'Smith')"
+        )
+
+
+def test_escaped_str_round_trips_through_pickle() -> None:
+    """``EscapedStr`` keeps its escaped text and raw value when pickled."""
+    value = EscapedStr("O''Brien", "O'Brien")
+    restored = pickle.loads(pickle.dumps(value))  # noqa: S301
+    assert restored == "O''Brien"
+    assert restored.raw == "O'Brien"
 
 
 @pytest.mark.parametrize(

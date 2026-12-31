@@ -121,6 +121,8 @@ ALLOWED_TYPES = (
     # below so it bypasses the json round-trip, which would otherwise rebuild
     # it as a plain list and discard its whole-container rendering.
     "SQLSafeList",
+    # EscapedStr is the str subclass those macros return for an escaped string.
+    "EscapedStr",
 )
 COLLECTION_TYPES = ("list", "dict", "tuple", "set")
 
@@ -151,6 +153,27 @@ class TimeFilter:
     from_expr: str | None
     to_expr: str | None
     time_range: str | None
+
+
+class EscapedStr(str):
+    """
+    A string already rendered through the dialect's literal processor, which
+    keeps the original value in ``raw``.
+
+    It renders and compares as the escaped text, so interpolating it into a
+    quoted SQL literal is safe. Consumers that apply their own quoting, such
+    as the ``where_in`` filter, read ``raw`` so the value is quoted once.
+    """
+
+    raw: str
+
+    def __new__(cls, escaped: str, raw: str) -> "EscapedStr":
+        instance = super().__new__(cls, escaped)
+        instance.raw = raw
+        return instance
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (EscapedStr, (str(self), self.raw))
 
 
 class SQLSafeList(list[Any]):  # noqa: FURB189
@@ -520,7 +543,7 @@ class ExtraCache:
         column: str,
         default: str | None = None,
         remove_filter: bool = False,
-        escape_result: bool = False,
+        escape_result: bool = True,
     ) -> list[Any]:
         """Gets a values for a particular filter as a list
 
@@ -543,22 +566,20 @@ class ExtraCache:
         :param remove_filter: When set to true, mark the filter as processed,
             removing it from the outer query. Useful when a filter should
             only apply to the inner query
-        :param escape_result: Render each returned value through the database
-            dialect's literal processor so it is safe to interpolate directly
-            into the SQL text, mirroring the sibling value macros
-            (``current_username``, ``get_guest_user_attribute``, and the
-            ``escaped_val`` companion on ``get_filters``). Disabled by default:
-            the documented list-membership pattern pipes the raw values through
-            the ``where_in`` filter, which applies its own dialect-safe quoting,
-            so leaving escaping on would quote every value twice. Enable it only
-            when interpolating the values manually, where the template author is
-            otherwise responsible for quoting.
+        :param escape_result: Render each returned string value through the
+            database dialect's literal processor so it is safe to interpolate
+            directly into a quoted SQL literal, like the sibling value macros
+            (``url_param``, ``current_username``, ``get_guest_user_attribute``).
+            Enabled by default. The ``where_in`` filter reads the original value
+            of an escaped string, so piping the result through it still quotes
+            each value once. Set it to ``False`` only when the raw values are
+            needed for a non-SQL use.
         :return: returns a list of filter values
         """
         return_val: list[Any] = []
         was_removed = column in self.removed_filters
         was_applied = column in self.applied_filters
-        filters = self.get_filters(column, remove_filter)
+        filters = self.get_filters(column, remove_filter, escape_result=False)
         if filters and all(
             flt.get("op") in PRESERVED_NO_VALUE_OPERATORS
             and flt.get("val") in (None, "", [])
@@ -584,14 +605,12 @@ class ExtraCache:
             # If no values are found, return the default provided.
             return_val = [default]
 
-        if escape_result:
-            # Opt-in path for manual interpolation: render through the dialect's
-            # literal processor, consistent with the sibling value macros.
-            # _escape_value returns a SQLSafeList so the whole container also
-            # renders without re-introducing raw delimiters; without a
-            # configured dialect it returns the raw list unchanged. Off by
-            # default so the documented ``| where_in`` pattern (which quotes on
-            # its own) is not rendered twice.
+        if escape_result and return_val:
+            # Render through the dialect's literal processor, consistent with
+            # the sibling value macros. _escape_value returns a SQLSafeList of
+            # EscapedStr so the whole container renders without re-introducing
+            # raw delimiters, and ``where_in`` can still quote the raw values
+            # once; without a configured dialect it returns the list unchanged.
             return self._escape_value(return_val)
         return return_val
 
@@ -633,7 +652,7 @@ class ExtraCache:
         if isinstance(val, str):
             compiler = self.dialect.statement_compiler(self.dialect, None)
             _normalize_postgresql_backslash_escapes(compiler.dialect)
-            return compiler.render_literal_value(val, String())[1:-1]
+            return EscapedStr(compiler.render_literal_value(val, String())[1:-1], val)
         if isinstance(val, list):
             return SQLSafeList(self._escape_value(v) for v in val)
         if isinstance(val, dict):
@@ -642,17 +661,20 @@ class ExtraCache:
             )
         return val
 
-    def get_filters(self, column: str, remove_filter: bool = False) -> list[Filter]:
+    def get_filters(
+        self, column: str, remove_filter: bool = False, escape_result: bool = True
+    ) -> list[Filter]:
         """Get the filters applied to the given column. In addition
            to returning values like the filter_values function
            the get_filters function returns the operator specified in the explorer UI.
 
-        Each filter dict additionally carries an ``escaped_val`` key when a
-        SQL dialect is available. Templates that interpolate the value into
-        a SQL string (for example a ``LIKE`` clause) should reference
-        ``escaped_val`` so the value is rendered through the dialect's
-        literal processor. ``val`` continues to expose the raw value for
-        non-SQL uses such as comparison, logging, or ``where_in``.
+        When a SQL dialect is available, string values in ``val`` are rendered
+        through the dialect's literal processor (like ``filter_values``), so
+        interpolating them into a quoted SQL literal is safe. The ``where_in``
+        filter reads the original value of an escaped string, so piping
+        ``val`` through it still quotes each value once. ``escaped_val``
+        carries the same escaped form and is kept for existing templates.
+        Pass ``escape_result=False`` to get the raw values in ``val``.
 
         This is useful if:
             - you want to handle more than the IN operator in your SQL clause
@@ -722,6 +744,8 @@ class ExtraCache:
         :param remove_filter: When set to true, mark the filter as processed,
             removing it from the outer query. Useful when a filter should
             only apply to the inner query
+        :param escape_result: Escape string values in ``val`` through the
+            dialect's literal processor. Enabled by default.
         :return: returns a list of filters
         """
         # pylint: disable=import-outside-toplevel
@@ -754,10 +778,7 @@ class ExtraCache:
                 ) and not isinstance(val, list):
                     val = [val]
 
-                entry: Filter = {"op": op, "col": column, "val": val}
-                if self.dialect:
-                    entry["escaped_val"] = self._escape_value(val)
-                filters.append(entry)
+                filters.append(self._filter_entry(op, column, val, escape_result))
 
         # Drill-to-detail queries send filters in native {col, op, val} format
         # rather than adhoc_filters, so get_form_data() above finds nothing.
@@ -766,12 +787,14 @@ class ExtraCache:
         # Only consult them when adhoc_filters produced no match to avoid
         # duplicating entries for aggregated queries where both formats exist.
         if not filters:
-            filters = self._get_filters_from_query_context(column, remove_filter)
+            filters = self._get_filters_from_query_context(
+                column, remove_filter, escape_result
+            )
 
         return filters
 
     def _get_filters_from_query_context(
-        self, column: str, remove_filter: bool
+        self, column: str, remove_filter: bool, escape_result: bool = True
     ) -> list[Filter]:
         filters: list[Filter] = []
         for flt in self.query_context_filters:
@@ -789,11 +812,18 @@ class ExtraCache:
                 self.removed_filters.append(column)
             if column not in self.applied_filters:
                 self.applied_filters.append(column)
-            entry: Filter = {"op": op, "col": column, "val": val}
-            if self.dialect:
-                entry["escaped_val"] = self._escape_value(val)
-            filters.append(entry)
+            filters.append(self._filter_entry(op, column, val, escape_result))
         return filters
+
+    def _filter_entry(
+        self, op: str, column: str, val: Any, escape_result: bool
+    ) -> Filter:
+        entry: Filter = {"op": op, "col": column, "val": val}
+        if self.dialect:
+            entry["escaped_val"] = self._escape_value(val)
+            if escape_result:
+                entry["val"] = entry["escaped_val"]
+        return entry
 
     # pylint: disable=too-many-arguments
     def _normalize_time_filter_bounds(
@@ -928,6 +958,40 @@ class ExtraCache:
             raise SupersetTemplateException(str(ex)) from ex
 
 
+def _restore_escaped(original: Any, detached: Any) -> Any:
+    """
+    Re-apply the escaped-string and safe-container types that a JSON round
+    trip drops, walking ``original`` and its JSON copy ``detached`` together.
+    Values keep their JSON-detached content; only the types are restored, so
+    ``where_in`` can still read the raw value of an escaped string. Where the
+    two structures do not line up, the detached value is returned unchanged.
+    """
+    if isinstance(original, EscapedStr) and isinstance(detached, str):
+        return EscapedStr(detached, original.raw)
+    if (
+        isinstance(original, (list, tuple))
+        and isinstance(detached, list)
+        and len(original) == len(detached)
+    ):
+        items = [
+            _restore_escaped(o, d) for o, d in zip(original, detached, strict=True)
+        ]
+        return SQLSafeList(items) if isinstance(original, SQLSafeList) else items
+    if (
+        isinstance(original, dict)
+        and isinstance(detached, dict)
+        and len(original) == len(detached)
+    ):
+        mapping = {
+            key: _restore_escaped(o, d)
+            for key, o, d in zip(
+                detached, original.values(), detached.values(), strict=True
+            )
+        }
+        return SQLSafeDict(mapping) if isinstance(original, SQLSafeDict) else mapping
+    return detached
+
+
 def safe_proxy(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     return_value = func(*args, **kwargs)
     value_type = type(return_value).__name__
@@ -941,7 +1005,9 @@ def safe_proxy(func: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         )
     if value_type in COLLECTION_TYPES:
         try:
-            return_value = json.loads(json.dumps(return_value))
+            return_value = _restore_escaped(
+                return_value, json.loads(json.dumps(return_value))
+            )
         except TypeError as ex:
             raise SupersetTemplateException(
                 _(
@@ -1017,7 +1083,14 @@ class WhereInMacro:  # pylint: disable=too-few-public-methods
             - If `default_to_none` is `False` (default), the return value is ().
             - If `default_to_none` is `True`, the return value is `None`.
         """
-        binds = [bindparam(f"value_{i}", value) for i, value in enumerate(values)]
+        # An EscapedStr is already escaped for interpolation; bind its original
+        # value so the literal is quoted once.
+        binds = [
+            bindparam(
+                f"value_{i}", value.raw if isinstance(value, EscapedStr) else value
+            )
+            for i, value in enumerate(values)
+        ]
         string_representations = [
             str(
                 bind.compile(
