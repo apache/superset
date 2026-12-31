@@ -820,19 +820,18 @@ def _box_plot_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
         low, high = whisker.removesuffix(" percentiles").split("/", 1)
         whisker_type = "percentile"
         percentiles = [int(low), int(high)]
-    query["post_processing"] = [
-        {
-            "operation": "boxplot",
-            "options": {
-                "whisker_type": whisker_type,
-                "percentiles": percentiles,
-                "groupby": [_label(value) for value in groupby],
-                "metrics": [
-                    _label(value, metric=True) for value in query.get("metrics") or []
-                ],
-            },
-        }
-    ]
+    options: dict[str, Any] = {
+        "whisker_type": whisker_type,
+        "percentiles": percentiles,
+        "groupby": [_label(value) for value in groupby],
+        "metrics": [_label(value, metric=True) for value in query.get("metrics") or []],
+    }
+    # Mirrors boxplotOperator.ts: these styles draw a density curve.
+    if form_data.get("distribution_style") in {"violin", "ridgeline"}:
+        bandwidth = form_data.get("density_bandwidth")
+        options["density_points"] = 100
+        options["density_bandwidth"] = 1.0 if bandwidth is None else float(bandwidth)
+    query["post_processing"] = [{"operation": "boxplot", "options": options}]
 
 
 _PIVOT_ADDITIVE_AGGREGATES = frozenset({"SUM", "COUNT", "MIN", "MAX"})
@@ -1251,6 +1250,15 @@ def _rename_operator(
     renamed: dict[str, str | None] = {}
     comparison_type = form_data.get("comparison_type")
     if is_time_comparison:
+        # Tooltip metrics keep their own label at the top level of the pivot, so
+        # renaming a shifted column to that label would fail as a duplicate.
+        top_level_labels = {
+            *metric_labels,
+            *(
+                _label(metric, metric=True)
+                for metric in _as_list(form_data.get("tooltip_metrics"))
+            ),
+        }
         for metric_with_offset, metric_only in offset_map.items():
             offset_label = next(
                 (
@@ -1265,14 +1273,16 @@ def _rename_operator(
                 if comparison_type == "values"
                 else f"{comparison_type}__{metric_only}__{metric_with_offset}"
             )
-            renamed[source] = (
+            target = (
                 f"{metric_only}, {offset_label}" if len(metrics) > 1 else offset_label
             )
+            if target not in top_level_labels:
+                renamed[source] = target
 
     if (
         comparison_type not in {"difference", "percentage", "ratio"}
         and len(metrics) == 1
-        and not renamed
+        and not is_time_comparison
     ):
         renamed[metric_labels[0]] = None
     if not renamed:
@@ -1281,6 +1291,28 @@ def _rename_operator(
         "operation": "rename",
         "options": {"columns": renamed, "level": 0, "inplace": True},
     }
+
+
+def _contribution_columns(
+    form_data: dict[str, Any], plotted_labels: list[str]
+) -> list[str]:
+    """
+    Labels of the plotted metric columns present when the contribution runs.
+
+    Mirrors the frontend ``contributionOperator``. With a derived comparison
+    type, the compare operator drops the original columns and adds one named
+    ``<type>__<metric>__<metric>__<offset>`` per metric and offset.
+    """
+    offset_map = _metric_offset_map(form_data, plotted_labels)
+    if not offset_map:
+        return plotted_labels
+    comparison_type = form_data.get("comparison_type")
+    if comparison_type == "values":
+        return [*plotted_labels, *offset_map]
+    return [
+        f"{comparison_type}__{metric}__{metric_with_offset}"
+        for metric_with_offset, metric in offset_map.items()
+    ]
 
 
 def _timeseries_post_processing(  # noqa: C901
@@ -1442,7 +1474,51 @@ def _timeseries_post_processing(  # noqa: C901
     return post_processing, time_offsets
 
 
-def _timeseries_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
+def _add_tooltip_metrics(
+    form_data: dict[str, Any],
+    query: dict[str, Any],
+    post_processing: list[dict[str, Any]],
+    plotted_labels: list[str],
+) -> None:
+    """Query the tooltip metrics and carry them, uncomputed, through the pivot."""
+    tooltip_metrics = _as_list(form_data.get("tooltip_metrics"))
+    if not tooltip_metrics:
+        return
+    tooltip_labels = [_label(metric, metric=True) for metric in tooltip_metrics]
+    query["metrics"] = _deduplicate_fields(
+        [*(query.get("metrics") or []), *tooltip_metrics], metric=True
+    )
+    has_tooltip_only = not set(tooltip_labels).issubset(plotted_labels)
+    for operation in post_processing:
+        if operation["operation"] == "pivot":
+            # With time comparison, the shifted tooltip columns are kept too.
+            for label in [
+                *tooltip_labels,
+                *_metric_offset_map(form_data, tooltip_labels),
+            ]:
+                operation["options"]["aggregates"].setdefault(
+                    label, {"operator": "mean"}
+                )
+        elif operation["operation"] == "contribution" and has_tooltip_only:
+            # Row contribution divides by the sum of every numeric column unless
+            # told which to use, so leave tooltip-only metrics out.
+            operation["options"]["columns"] = _contribution_columns(
+                form_data, plotted_labels
+            )
+
+
+def _timeseries_query(
+    form_data: dict[str, Any],
+    query: dict[str, Any],
+    *,
+    supports_tooltip_metrics: bool,
+) -> None:
+    """
+    Apply the Timeseries/Mixed query contract to ``query`` in place.
+
+    Mixed charts ignore ``tooltip_metrics``, as in the frontend. The caller
+    decides, because the viz type isn't always part of ``form_data``.
+    """
     groupby = _as_list(form_data.get("groupby"))
     x_axis = _x_axis_column(form_data)
     x_axis_label = _x_axis_label(form_data)
@@ -1468,6 +1544,9 @@ def _timeseries_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     else:
         extra_metric = None
     _normalize_query_orderby(query)
+    plotted_labels = [
+        _label(metric, metric=True) for metric in query.get("metrics") or []
+    ]
     post_processing, time_offsets = _timeseries_post_processing(
         form_data,
         query,
@@ -1478,6 +1557,9 @@ def _timeseries_query(form_data: dict[str, Any], query: dict[str, Any]) -> None:
     )
     if extra_metric is not None:
         query.setdefault("metrics", []).append(extra_metric)
+
+    if supports_tooltip_metrics:
+        _add_tooltip_metrics(form_data, query, post_processing, plotted_labels)
     query["post_processing"] = post_processing
     query["time_offsets"] = time_offsets
     if form_data.get("viz_type") != "mixed_timeseries":
@@ -1927,7 +2009,11 @@ def build_query_objects_from_form_data(  # noqa: C901
         "echarts_area",
         "mixed_timeseries",
     }:
-        _timeseries_query(form_data, query)
+        _timeseries_query(
+            form_data,
+            query,
+            supports_tooltip_metrics=effective_viz != "mixed_timeseries",
+        )
     elif effective_viz == "big_number":
         return _finalize_query_objects(form_data, _big_number_queries(form_data, query))
     elif effective_viz == "big_number_total":
@@ -1994,7 +2080,7 @@ def build_query_objects_from_form_data(  # noqa: C901
     # The shared x-axis is deliberately sourced from the complete form data;
     # Query B's suffixed vocabulary does not include an independent x-axis.
     secondary["x_axis"] = form_data.get("x_axis")
-    _timeseries_query(secondary, query_b)
+    _timeseries_query(secondary, query_b, supports_tooltip_metrics=False)
     return _finalize_query_objects(form_data, [query, query_b])
 
 

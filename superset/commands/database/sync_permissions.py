@@ -73,12 +73,13 @@ class SyncPermissionsCommand(BaseCommand):
         self.username = username
         self._old_db_connection_name: str | None = old_db_connection_name
         self._db_connection: Database | None = db_connection
-        self._user_id: int | None = None
 
         self.async_mode: bool = app.config["SYNC_DB_PERMISSIONS_IN_ASYNC_MODE"]
 
     @property
     def db_connection(self) -> Database:
+        if self._db_connection is None:
+            self._db_connection = DatabaseDAO.find_by_id(self.db_connection_id)
         if not self._db_connection:
             raise DatabaseNotFoundError()
         return self._db_connection
@@ -92,31 +93,34 @@ class SyncPermissionsCommand(BaseCommand):
         )
 
     def validate(self) -> None:
-        self._db_connection = (
-            self._db_connection
-            if self._db_connection
-            else DatabaseDAO.find_by_id(self.db_connection_id)
+        self._validate_and_resolve_user()
+
+    def _validate_and_resolve_user(self) -> int:
+        # Resolve the connection first (raising DatabaseNotFoundError when it is
+        # missing) so its precedence over the user check is preserved. Resolve
+        # into a local rather than through the ``db_connection`` property: the
+        # property caches the loaded model on ``self``, which would make
+        # validate() mutate state on the endpoint path (built without an
+        # injected connection).
+        db_connection = self._db_connection or DatabaseDAO.find_by_id(
+            self.db_connection_id
         )
-        if not self._db_connection:
+        if not db_connection:
             raise DatabaseNotFoundError()
 
         # Need user info to impersonate for OAuth2 connections. The id is
-        # captured here, at validation/enqueue time, so that an async run of
+        # resolved here, at validation/enqueue time, so that an async run of
         # this command binds to whoever held the username right now, rather
         # than re-resolving the (mutable) username at execution time.
-        if not self.username or not (
-            user := security_manager.get_user_by_username(self.username)
-        ):
-            raise UserNotFoundInSessionError()
-        self._user_id = user.id
+        user_id = self._resolve_user_id()
 
-        with self.db_connection.get_sqla_engine() as engine:
+        with db_connection.get_sqla_engine() as engine:
             try:
                 alive = ping(engine)
             except Exception as err:
                 if (
-                    self.db_connection.is_oauth2_enabled()
-                    and self.db_connection.db_engine_spec.needs_oauth2(err)
+                    db_connection.is_oauth2_enabled()
+                    and db_connection.db_engine_spec.needs_oauth2(err)
                 ):
                     raise MissingOAuth2TokenError() from err
                 raise DatabaseConnectionFailedError() from err
@@ -124,14 +128,23 @@ class SyncPermissionsCommand(BaseCommand):
         if not alive:
             raise DatabaseConnectionFailedError()
 
+        return user_id
+
+    def _resolve_user_id(self) -> int:
+        if not self.username or not (
+            user := security_manager.get_user_by_username(self.username)
+        ):
+            raise UserNotFoundInSessionError()
+        return user.id
+
     def run(self) -> None:
         """
         Triggers the perm sync in sync or async mode.
         """
-        self.validate()
+        user_id = self._validate_and_resolve_user()
         if self.async_mode:
             sync_database_permissions_task.delay(
-                self.db_connection_id, self._user_id, self.old_db_connection_name
+                self.db_connection_id, user_id, self.old_db_connection_name
             )
             return
 
