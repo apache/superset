@@ -5545,6 +5545,33 @@ def test_normalize_df_keeps_min_max_of_string_column_as_text(
     assert result[label].tolist() == ["02108", "77001"]
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [{"post_processing": [{"operation": "pivot"}]}, {"time_offsets": ["1 week ago"]}],
+)
+def test_normalize_df_converts_min_max_of_string_column_when_post_processed(
+    extra: dict[str, Any],
+) -> None:
+    import pandas as pd
+
+    from superset.common.query_object import QueryObject
+
+    datasource = _metric_datasource({"zip": GenericDataType.STRING})
+    query_object = QueryObject(
+        datasource=datasource,
+        columns=["store"],
+        metrics=[_simple_metric("MAX", "zip")],
+        **extra,
+    )
+    df = pd.DataFrame(
+        {"store": ["Boston", "Houston"], "MAX(zip)": pd.Series(["2108", "77001"])}
+    )
+
+    result = datasource.normalize_df(df, query_object)
+
+    assert result["MAX(zip)"].tolist() == [2108, 77001]
+
+
 def test_normalize_df_converts_numeric_metrics_returned_as_text() -> None:
     import pandas as pd
 

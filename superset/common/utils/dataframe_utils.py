@@ -70,17 +70,24 @@ def full_outer_join_df(
     return df
 
 
-def df_metrics_to_num(
-    df: pd.DataFrame,
+def text_extreme_metrics(
     query_object: QueryObject,
     get_column: Callable[[str | None], Any] | None = None,
-) -> None:
-    """Converting metrics to numeric when pandas.read_sql cannot"""
-    text_metrics = {
+) -> set[str]:
+    """
+    Names of MIN/MAX metrics over a text column.
+
+    These are genuinely textual (e.g. zip codes with leading zeros), so a plain
+    chart query leaves them alone. Python-side post-processing and time
+    comparison pivot or average the metrics and need numbers, so for those
+    queries the set is empty and the metrics are soft-converted as before.
+    """
+    if not get_column or query_object.post_processing or query_object.time_offsets:
+        return set()
+    return {
         get_metric_name(metric)
         for metric in query_object.metrics or []
-        if get_column
-        and is_adhoc_metric(metric)
+        if is_adhoc_metric(metric)
         and metric.get("expressionType") == AdhocMetricExpressionType.SIMPLE
         and metric.get("aggregate") in ("MIN", "MAX")
         and getattr(
@@ -90,6 +97,15 @@ def df_metrics_to_num(
         )
         == GenericDataType.STRING
     }
+
+
+def df_metrics_to_num(
+    df: pd.DataFrame,
+    query_object: QueryObject,
+    get_column: Callable[[str | None], Any] | None = None,
+) -> None:
+    """Converting metrics to numeric when pandas.read_sql cannot"""
+    text_metrics = text_extreme_metrics(query_object, get_column)
     df_columns_to_num(
         df, [name for name in query_object.metric_names if name not in text_metrics]
     )
