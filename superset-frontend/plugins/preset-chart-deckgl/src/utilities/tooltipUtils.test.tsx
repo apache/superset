@@ -203,3 +203,84 @@ test('screengrid tooltip lists every point value when the first is 0', () => {
 
   expect(container.textContent).toContain('visitors: 0, 5');
 });
+
+test('tooltips show the value of a selected metric, including 0', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_scatter',
+    tooltip_contents: [{ item_type: 'metric', metric_name: 'sum__sales' }],
+  } as QueryFormData;
+  const hoverData = { object: { metric: 0, extraProps: { sum__sales: 0 } } };
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(content(hoverData));
+
+  expect(container.textContent).toBe('sum__sales: 0');
+  expect(createHandlebarsTooltipData(hoverData, formData)).toHaveProperty(
+    'sum__sales',
+    0,
+  );
+});
+
+test('tooltips do not show the size metric under the name of another metric', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_scatter',
+    tooltip_contents: [{ item_type: 'metric', metric_name: 'avg__price' }],
+  } as QueryFormData;
+  const hoverData = {
+    object: { metric: 300, extraProps: { sum__sales: 300 } },
+  };
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(content(hoverData));
+
+  expect(container.textContent).toBe('');
+  expect(createHandlebarsTooltipData(hoverData, formData)).not.toHaveProperty(
+    'avg__price',
+  );
+});
+
+test('the configured metric row shows the metric, not a layer prop of the same name', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_path',
+    tooltip_contents: ['name'],
+    metric: 'width',
+  } as QueryFormData;
+  const hoverData = {
+    object: { name: 'North', width: 20, extraProps: { width: 200 } },
+  };
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(content(hoverData));
+
+  expect(container.textContent).toBe('name: Northwidth: 200');
+});
+
+test('tooltips show the value of a column, not a layer prop of the same name', () => {
+  const formData = {
+    datasource: '1__table',
+    viz_type: 'deck_path',
+    tooltip_contents: [
+      'width',
+      { item_type: 'column', column_name: 'timestamp' },
+    ],
+  } as QueryFormData;
+  const hoverData = {
+    object: {
+      width: 20,
+      timestamp: 1,
+      extraProps: { width: 9, timestamp: null },
+    },
+  };
+
+  const content = createTooltipContent(formData, () => <div>default</div>);
+  const { container } = render(content(hoverData));
+
+  expect(container.textContent).toBe('width: 9');
+  expect(createHandlebarsTooltipData(hoverData, formData)).toMatchObject({
+    width: 9,
+    timestamp: '',
+  });
+});

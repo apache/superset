@@ -349,4 +349,5 @@ async def test_semantic_table_saved_metric_sort_display_name() -> None:
     ):
         content = await _call({"view_id": 1, "config": config})
     assert content["success"], content["error"]
-    assert content["form_data"]["order_by_cols"] == ['["revenue", true]']
+    assert content["form_data"]["timeseries_limit_metric"] == "revenue"
+    assert content["form_data"]["order_desc"] is False

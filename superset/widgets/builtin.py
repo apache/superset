@@ -842,10 +842,9 @@ class FilterBar(Widget):
 
     @classmethod
     def content_rows(cls, props: dict[str, Any] | None, rows: int) -> int:
-        props = props or {}
-        if props.get("orientation") != "vertical":
+        if not cls.stacks_children(props):
             return super().content_rows(props, rows)
-        return vertical_bar_rows(rows, props.get("applyMode") == "manual")
+        return vertical_bar_rows(rows, (props or {}).get("applyMode") == "manual")
 
     @classmethod
     def stacks_children(cls, props: dict[str, Any] | None) -> bool:
