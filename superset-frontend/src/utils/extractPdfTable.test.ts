@@ -130,7 +130,7 @@ test('reads the totals row from a footer table of its own', () => {
 
 test('repeats a cell merged down several rows on each of them', () => {
   const root = tableRoot(3, 3);
-  const {rows} = root.querySelector('tbody')!;
+  const { rows } = root.querySelector('tbody')!;
   rows[0].cells[0].rowSpan = 2;
   rows[1].deleteCell(0);
 
