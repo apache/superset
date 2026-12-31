@@ -37,10 +37,18 @@ interface ParcoordChart {
   shadows(): ParcoordChart;
   reorderable(): ParcoordChart;
   brushMode(mode: string): ParcoordChart;
+  brushExtents(): Record<string, number[]>;
+  brushExtents(extents: Record<string, number[]>): void;
   highlight(d: Record<string, unknown>[]): void;
   unhighlight(): void;
   on(event: string, callback: Function): void;
 }
+interface ChartInstanceState {
+  chart: ParcoordChart;
+  data: Record<string, unknown>[];
+  cols: string[];
+}
+const chartInstances = new WeakMap<HTMLElement, ChartInstanceState>();
 
 interface ParallelCoordinatesProps {
   data: Record<string, unknown>[];
@@ -110,6 +118,15 @@ function ParallelCoordinates(
     return isDarkMode ? brightenForDarkMode(baseColor) : baseColor;
   };
 
+  const previousState = chartInstances.get(element);
+  const sameDimensions =
+    previousState?.cols.length === cols.length &&
+    previousState.cols.every((col, index) => col === cols[index]);
+
+  const previousExtents =
+    previousState?.data === data && sameDimensions
+      ? previousState.chart.brushExtents()
+      : {};
   const container = d3
     .select(element)
     .classed('superset-legacy-chart-parallel-coordinates', true);
@@ -135,6 +152,7 @@ function ParallelCoordinates(
     .shadows()
     .reorderable()
     .brushMode('1D-axes');
+  chartInstances.set(element, { chart, data, cols });
 
   if (showDatatable) {
     // create data table, row hover highlighting
@@ -165,6 +183,18 @@ function ParallelCoordinates(
           mouseout: chart.unhighlight,
         });
     });
+  }
+
+  if (Object.keys(previousExtents).length > 0) {
+    const validExtents = Object.fromEntries(
+      Object.entries(previousExtents).filter(([dimension]) =>
+        cols.includes(dimension),
+      ),
+    );
+
+    if (Object.keys(validExtents).length > 0) {
+      chart.brushExtents(validExtents);
+    }
   }
 }
 
