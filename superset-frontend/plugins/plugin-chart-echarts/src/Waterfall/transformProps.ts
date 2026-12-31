@@ -41,7 +41,7 @@ import {
 import { getDefaultTooltip } from '../utils/tooltip';
 import { defaultGrid, defaultYAxis } from '../defaults';
 import { ASSIST_MARK, LEGEND, TOKEN, TOTAL_MARK } from './constants';
-import { getColtypesMapping } from '../utils/series';
+import { getColtypesMapping, sanitizeHtml } from '../utils/series';
 import { normalizeRgbaColor } from '../utils/colors';
 import { Refs } from '../types';
 import { EMPTY_STRING, NULL_STRING, OpacityEnum } from '../constants';
@@ -89,7 +89,7 @@ function formatTooltip({
 
   const title =
     !isTotal || breakdownName
-      ? xAxisFormatter(series.name, series.dataIndex)
+      ? sanitizeHtml(xAxisFormatter(series.name, series.dataIndex))
       : undefined;
   const rows: string[][] = [];
   if (!isTotal) {

@@ -33,6 +33,7 @@ export function addToast({
   noDuplicate = false,
   allowHtml = false,
   action,
+  loading,
 }: Omit<ToastMeta, 'id'>) {
   return {
     type: ADD_TOAST,
@@ -48,6 +49,7 @@ export function addToast({
       // every HTML toast quietly loses its anchor.
       allowHtml,
       action,
+      loading,
     },
   };
 }
