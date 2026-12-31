@@ -1548,13 +1548,19 @@ class QueryContextProcessor:
                 if isinstance(form_data, dict)
                 else None
             )
-            if hidden:
-                kept = [i for i, name in enumerate(df.columns) if name not in hidden]
-                df, coltypes = df.iloc[:, kept], [coltypes[i] for i in kept]
-            include_index = not isinstance(df.index, pd.RangeIndex)
             columns = list(df.columns)
             datasource_data = self._qc_datasource.data
             verbose_map = datasource_data.get("verbose_map", {})
+            # a column may be listed by its name or by the label the file shows
+            if isinstance(hidden, list):
+                kept = [
+                    i
+                    for i, name in enumerate(columns)
+                    if name not in hidden and verbose_map.get(name, name) not in hidden
+                ]
+                df, coltypes = df.iloc[:, kept], [coltypes[i] for i in kept]
+                columns = list(df.columns)
+            include_index = not isinstance(df.index, pd.RangeIndex)
             if verbose_map:
                 df.columns = [verbose_map.get(column, column) for column in columns]
 
