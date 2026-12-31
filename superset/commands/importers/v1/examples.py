@@ -128,12 +128,13 @@ class ImportExamplesCommand(ImportModelsCommand):
 
     @transaction()
     def run(self) -> None:
-        self.validate()
+        configs, warnings = self._configs_from_validate()
+        self.warnings = warnings
 
         try:
             with deferred_data_loads():
                 self._import(
-                    self._configs,
+                    configs,
                     self.overwrite,
                     force_data=self.force_data,
                 )
@@ -277,8 +278,10 @@ class ImportExamplesCommand(ImportModelsCommand):
                     clamped_dashboards.append(dashboard)
 
                 for uuid in find_chart_uuids(config["position"]):
-                    chart_id = chart_ids[uuid]
-                    dashboard_chart_ids.append((dashboard.id, chart_id))
+                    # skip charts that weren't part of this import
+                    if uuid not in chart_ids:
+                        continue
+                    dashboard_chart_ids.append((dashboard.id, chart_ids[uuid]))
 
         # set ref in the dashboard_slices table
         safe_insert_dashboard_chart_relationships(dashboard_chart_ids)

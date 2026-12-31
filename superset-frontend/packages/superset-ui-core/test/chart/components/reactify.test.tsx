@@ -24,143 +24,139 @@ import { reactify } from '@superset-ui/core';
 import { render, screen, waitFor } from '@testing-library/react';
 import { RenderFuncType } from '../../../src/chart/components/reactify';
 
-describe('reactify(renderFn)', () => {
-  const renderFn: RenderFuncType<{ content?: string }> = jest.fn(
-    (element, props) => {
-      const container = element;
-      container.innerHTML = '';
-      const child = document.createElement('b');
-      child.innerHTML = props.content ?? '';
-      container.append(child);
-    },
-  );
+const renderFn: RenderFuncType<{ content?: string }> = jest.fn(
+  (element, props) => {
+    const container = element;
+    container.innerHTML = '';
+    const child = document.createElement('b');
+    child.innerHTML = props.content ?? '';
+    container.append(child);
+  },
+);
 
-  renderFn.displayName = 'BoldText';
+renderFn.displayName = 'BoldText';
 
-  renderFn.propTypes = {
-    content: PropTypes.string,
-  };
+renderFn.propTypes = {
+  content: PropTypes.string,
+};
 
-  renderFn.defaultProps = {
-    content: 'ghi',
-  };
+renderFn.defaultProps = {
+  content: 'ghi',
+};
 
-  let latestUnmountContext:
-    | {
-        container?: HTMLDivElement;
-        props?: { content?: string; id?: string };
-      }
-    | undefined;
+let latestUnmountContext:
+  | {
+      container?: HTMLDivElement;
+      props?: { content?: string; id?: string };
+    }
+  | undefined;
 
-  const willUnmountCb = jest.fn(function captureUnmountContext() {
-    latestUnmountContext = this as typeof latestUnmountContext;
+const willUnmountCb = jest.fn(function captureUnmountContext() {
+  latestUnmountContext = this as typeof latestUnmountContext;
+});
+
+const TheChart = reactify(renderFn);
+const TheChartWithWillUnmountHook = reactify(renderFn, {
+  componentWillUnmount: willUnmountCb,
+});
+
+function TestComponent() {
+  const [content, setContent] = useState('abc');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setContent('def');
+    }, 10);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return <TheChart id="test" content={content} />;
+}
+
+function AnotherTestComponent() {
+  const [content, setContent] = useState('abc');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setContent('def');
+    }, 10);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return <TheChartWithWillUnmountHook id="another_test" content={content} />;
+}
+
+beforeEach(() => {
+  (renderFn as jest.Mock).mockClear();
+  willUnmountCb.mockClear();
+  latestUnmountContext = undefined;
+});
+
+test('reactify(renderFn) returns a React component and re-renders on prop changes', async () => {
+  render(<TestComponent />);
+
+  expect(renderFn).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('abc')).toBeInTheDocument();
+  expect(screen.getByText('abc').parentNode).toHaveAttribute('id', 'test');
+
+  await waitFor(() => {
+    expect(screen.getByText('def')).toBeInTheDocument();
+  });
+  expect(screen.getByText('def').parentNode).toHaveAttribute('id', 'test');
+  expect(renderFn).toHaveBeenCalledTimes(2);
+});
+
+test('reactify(renderFn) displayName has displayName if renderFn.displayName is defined', () => {
+  expect(TheChart.displayName).toEqual('BoldText');
+});
+test('reactify(renderFn) displayName does not have displayName if renderFn.displayName is not defined', () => {
+  const AnotherChart = reactify(() => {});
+  expect(AnotherChart.displayName).toBeUndefined();
+});
+
+test('reactify(renderFn) propTypes has propTypes if renderFn.propTypes is defined', () => {
+  /* eslint-disable-next-line react/forbid-foreign-prop-types */
+  expect(Object.keys(TheChart.propTypes ?? {})).toEqual(['content']);
+});
+test('reactify(renderFn) propTypes does not have propTypes if renderFn.propTypes is not defined', () => {
+  const AnotherChart = reactify(() => {});
+  /* eslint-disable-next-line react/forbid-foreign-prop-types */
+  expect(Object.keys(AnotherChart.propTypes ?? {})).toEqual([]);
+});
+
+test('reactify(renderFn) defaultProps has defaultProps if renderFn.defaultProps is defined', () => {
+  expect(TheChart.defaultProps).toBe(renderFn.defaultProps);
+  render(<TheChart id="test" />);
+  expect(screen.getByText('ghi')).toBeInTheDocument();
+  expect(screen.getByText('ghi').parentNode).toHaveAttribute('id', 'test');
+});
+test('reactify(renderFn) defaultProps does not have defaultProps if renderFn.defaultProps is not defined', () => {
+  const AnotherChart = reactify(() => {});
+  expect(AnotherChart.defaultProps).toBeUndefined();
+});
+
+test('reactify(renderFn) calls renderFn when container is set', () => {
+  const anotherRenderFn = jest.fn();
+  const AnotherChart = reactify(anotherRenderFn);
+  const { unmount } = render(<AnotherChart id="test" />);
+  expect(anotherRenderFn).toHaveBeenCalled();
+  unmount();
+});
+test('reactify(renderFn) calls willUnmount hook with the committed container and latest props', async () => {
+  const { unmount } = render(<AnotherTestComponent />);
+
+  await waitFor(() => {
+    expect(screen.getByText('def')).toBeInTheDocument();
   });
 
-  const TheChart = reactify(renderFn);
-  const TheChartWithWillUnmountHook = reactify(renderFn, {
-    componentWillUnmount: willUnmountCb,
+  const committedContainer = screen.getByText('def').parentElement;
+
+  unmount();
+
+  expect(willUnmountCb).toHaveBeenCalledTimes(1);
+  expect(latestUnmountContext?.props).toMatchObject({
+    id: 'another_test',
+    content: 'def',
   });
-
-  function TestComponent() {
-    const [content, setContent] = useState('abc');
-
-    useEffect(() => {
-      const timer = setTimeout(() => {
-        setContent('def');
-      }, 10);
-      return () => clearTimeout(timer);
-    }, []);
-
-    return <TheChart id="test" content={content} />;
-  }
-
-  function AnotherTestComponent() {
-    const [content, setContent] = useState('abc');
-
-    useEffect(() => {
-      const timer = setTimeout(() => {
-        setContent('def');
-      }, 10);
-      return () => clearTimeout(timer);
-    }, []);
-
-    return <TheChartWithWillUnmountHook id="another_test" content={content} />;
-  }
-
-  beforeEach(() => {
-    (renderFn as jest.Mock).mockClear();
-    willUnmountCb.mockClear();
-    latestUnmountContext = undefined;
-  });
-
-  test('returns a React component and re-renders on prop changes', async () => {
-    render(<TestComponent />);
-
-    expect(renderFn).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('abc')).toBeInTheDocument();
-    expect(screen.getByText('abc').parentNode).toHaveAttribute('id', 'test');
-
-    await waitFor(() => {
-      expect(screen.getByText('def')).toBeInTheDocument();
-    });
-    expect(screen.getByText('def').parentNode).toHaveAttribute('id', 'test');
-    expect(renderFn).toHaveBeenCalledTimes(2);
-  });
-  describe('displayName', () => {
-    test('has displayName if renderFn.displayName is defined', () => {
-      expect(TheChart.displayName).toEqual('BoldText');
-    });
-    test('does not have displayName if renderFn.displayName is not defined', () => {
-      const AnotherChart = reactify(() => {});
-      expect(AnotherChart.displayName).toBeUndefined();
-    });
-  });
-  describe('propTypes', () => {
-    test('has propTypes if renderFn.propTypes is defined', () => {
-      /* eslint-disable-next-line react/forbid-foreign-prop-types */
-      expect(Object.keys(TheChart.propTypes ?? {})).toEqual(['content']);
-    });
-    test('does not have propTypes if renderFn.propTypes is not defined', () => {
-      const AnotherChart = reactify(() => {});
-      /* eslint-disable-next-line react/forbid-foreign-prop-types */
-      expect(Object.keys(AnotherChart.propTypes ?? {})).toEqual([]);
-    });
-  });
-  describe('defaultProps', () => {
-    test('has defaultProps if renderFn.defaultProps is defined', () => {
-      expect(TheChart.defaultProps).toBe(renderFn.defaultProps);
-      render(<TheChart id="test" />);
-      expect(screen.getByText('ghi')).toBeInTheDocument();
-      expect(screen.getByText('ghi').parentNode).toHaveAttribute('id', 'test');
-    });
-    test('does not have defaultProps if renderFn.defaultProps is not defined', () => {
-      const AnotherChart = reactify(() => {});
-      expect(AnotherChart.defaultProps).toBeUndefined();
-    });
-  });
-  test('calls renderFn when container is set', () => {
-    const anotherRenderFn = jest.fn();
-    const AnotherChart = reactify(anotherRenderFn);
-    const { unmount } = render(<AnotherChart id="test" />);
-    expect(anotherRenderFn).toHaveBeenCalled();
-    unmount();
-  });
-  test('calls willUnmount hook with the committed container and latest props', async () => {
-    const { unmount } = render(<AnotherTestComponent />);
-
-    await waitFor(() => {
-      expect(screen.getByText('def')).toBeInTheDocument();
-    });
-
-    const committedContainer = screen.getByText('def').parentElement;
-
-    unmount();
-
-    expect(willUnmountCb).toHaveBeenCalledTimes(1);
-    expect(latestUnmountContext?.props).toMatchObject({
-      id: 'another_test',
-      content: 'def',
-    });
-    expect(latestUnmountContext?.container).toBe(committedContainer);
-  });
+  expect(latestUnmountContext?.container).toBe(committedContainer);
 });

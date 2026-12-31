@@ -24,7 +24,9 @@ to be used with direct imports while maintaining loose coupling.
 """
 
 import logging
-from typing import Any, Callable, TYPE_CHECKING, TypeVar
+from collections.abc import Callable
+from typing import Any, TYPE_CHECKING, TypeVar
+from uuid import UUID
 
 from sqlalchemy.orm import scoped_session
 
@@ -447,6 +449,92 @@ def inject_widget_implementations() -> None:
     import superset.widgets.builtin  # noqa: F401  pylint: disable=unused-import
 
 
+def inject_canvas_implementations() -> None:  # noqa: C901
+    """
+    Replace the abstract lookups in ``superset_core.canvas.placements`` with
+    the host's: a placement's saved widget, read with the canvas's access
+    rules (the role's ``can_read`` on Canvas and the object-level access to
+    the canvas, draft or version), and which saved widgets the current user
+    may change. The resolver
+    canvases use reads widgets without an access filter, as a canvas grants
+    read access to what it places, so it stays the host's own.
+    """
+    from collections.abc import Iterable
+
+    import superset_core.canvas.placements as core_placements_module
+    from superset_core.canvas import StoredWidget
+    from superset_core.canvas.placements import PlacementNotFoundError
+
+    def canvases_readable() -> bool:
+        """
+        The route-level gate the canvas's own read routes apply, the
+        ``can_read`` on Canvas that ``@protect()`` enforces, which an
+        extension's own route permission says nothing about. The object-level
+        gate is ``load_placement``'s.
+        """
+        from superset.extensions import feature_flag_manager, security_manager
+
+        return feature_flag_manager.is_feature_enabled(
+            "CANVAS"
+        ) and security_manager.can_access("can_read", "Canvas")
+
+    def load_placed_widget(
+        canvas_id: str,
+        placement_id: str,
+        draft_token: str | None = None,
+        *,
+        version: str | None = None,
+    ) -> tuple[str, StoredWidget]:
+        from superset.commands.canvas.placement_data import load_placement
+        from superset.commands.exceptions import ForbiddenError, ObjectNotFoundError
+        from superset.extensions import security_manager
+
+        if not canvases_readable():
+            raise PlacementNotFoundError(placement_id)
+        # Reading a draft needs what the canvas's draft routes need.
+        if draft_token and not security_manager.can_access("can_write", "Canvas"):
+            raise PlacementNotFoundError(placement_id)
+        # A draft wins over a version, so only the one that is read is parsed.
+        try:
+            version_uuid = UUID(version) if version and not draft_token else None
+        except ValueError as ex:
+            raise PlacementNotFoundError(placement_id) from ex
+        try:
+            placement = load_placement(
+                canvas_id, placement_id, draft_token, version_uuid
+            )
+        except (ObjectNotFoundError, ForbiddenError) as ex:
+            raise PlacementNotFoundError(placement_id) from ex
+        if placement.widget_id is None or placement.widget is None:
+            raise PlacementNotFoundError(placement_id)
+        return placement.widget_id, placement.widget
+
+    def editable_widgets(
+        widget_ids: Iterable[str], draft_token: str | None = None
+    ) -> set[str]:
+        from superset.canvas.definition.registry import get_widget_resolver
+        from superset.commands.canvas.draft import load_draft
+        from superset.commands.exceptions import ForbiddenError, ObjectNotFoundError
+        from superset.extensions import security_manager
+
+        # Changing a placed widget goes through the canvas write routes.
+        if not canvases_readable() or not security_manager.can_access(
+            "can_write", "Canvas"
+        ):
+            return set()
+        if not draft_token:
+            return get_widget_resolver().editable(widget_ids)
+        # The draft's resolver counts the widgets the draft created as the
+        # caller's, as it does when the draft's placements are read.
+        try:
+            return load_draft(draft_token).resolver().editable(widget_ids)
+        except (ObjectNotFoundError, ForbiddenError):
+            return set()
+
+    core_placements_module.load_placed_widget = load_placed_widget
+    core_placements_module.editable_widgets = editable_widgets
+
+
 def inject_storage_implementations() -> None:
     """
     Replace abstract storage classes in superset_core.extensions.storage with concrete
@@ -496,5 +584,6 @@ def initialize_core_api_dependencies() -> None:
     inject_rest_api_implementations()
     inject_semantic_layer_implementations()
     inject_widget_implementations()
+    inject_canvas_implementations()
     inject_storage_implementations()
     inject_extension_context()

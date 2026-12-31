@@ -81,7 +81,6 @@ type UseColDefsProps = {
   serverPageLength: number;
   showNumberedColumn: boolean;
   isRawRecords: boolean;
-  defaultAlignPN: boolean;
   showCellBars: boolean;
   colorPositiveNegative: boolean;
   columnColorFormatters: ColorFormatters;
@@ -255,7 +254,6 @@ export const useColDefs = ({
   serverPageLength,
   showNumberedColumn,
   isRawRecords,
-  defaultAlignPN,
   showCellBars,
   colorPositiveNegative,
   columnColorFormatters,
@@ -310,10 +308,12 @@ export const useColDefs = ({
         originalLabel,
       } = col;
 
-      const alignPN =
-        config.alignPositiveNegative === undefined
-          ? defaultAlignPN
-          : config.alignPositiveNegative;
+      // A column's own setting wins over the chart-level one, on or off
+      const columnShowCellBars = config.showCellBars ?? showCellBars;
+      const columnAlignPN =
+        config.alignPositiveNegative ?? alignPositiveNegative;
+      const columnColorPN =
+        config.colorPositiveNegative ?? colorPositiveNegative;
 
       const hasColumnColorFormatters =
         isNumeric &&
@@ -346,10 +346,9 @@ export const useColDefs = ({
       const valueRange =
         !hasBasicColorFormatters &&
         !hasNonCellBarFormatters &&
-        showCellBars &&
-        (config.showCellBars ?? true) &&
+        columnShowCellBars &&
         (isMetric || isRawRecords || isPercentMetric) &&
-        getValueRange(originalKey, alignPN || alignPositiveNegative, data);
+        getValueRange(originalKey, columnAlignPN, data);
 
       // A "Cell bars" conditional-formatting rule draws its own bar on the
       // cells it matches, whether or not the general "Show cell bars" toggle
@@ -367,12 +366,7 @@ export const useColDefs = ({
         : [];
       const cellBarValueRange =
         cellBarFormatters.length > 0
-          ? getValueRange(
-              originalKey,
-              alignPN || alignPositiveNegative,
-              data,
-              true,
-            )
+          ? getValueRange(originalKey, columnAlignPN, data, true)
           : null;
 
       const filter = getFilterType(col);
@@ -489,8 +483,8 @@ export const useColDefs = ({
                 valueRange,
                 cellBarFormatters,
                 cellBarValueRange,
-                alignPositiveNegative: alignPN || alignPositiveNegative,
-                colorPositiveNegative,
+                alignPositiveNegative: columnAlignPN,
+                colorPositiveNegative: columnColorPN,
               },
             }),
         context: {
@@ -528,7 +522,6 @@ export const useColDefs = ({
     [
       columns,
       data,
-      defaultAlignPN,
       stringifiedColumnColorFormatters,
       stringifiedBasicColorFormatters,
       showCellBars,
