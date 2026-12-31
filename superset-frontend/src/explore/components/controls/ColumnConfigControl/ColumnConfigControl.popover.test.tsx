@@ -221,6 +221,46 @@ test('adds a General tab for time comparison columns', async () => {
   expect(await findCheckbox('Display column in the chart')).toBeInTheDocument();
 });
 
+test('offers the export setting only for columns that are not time comparison columns', async () => {
+  renderControl(timeComparisonProps({ metric_a: true }));
+  await userEvent.click(screen.getByText('metric_a'));
+  await userEvent.click(
+    await screen.findByRole('tab', { name: 'Column Settings' }),
+  );
+
+  expect(await findCheckbox('Show cell bars')).toBeInTheDocument();
+  // "Display column in the chart" is in the General tab only.
+  expect(screen.getAllByText('Display column in the chart')).toHaveLength(1);
+  expect(screen.queryByText('Include in export')).not.toBeInTheDocument();
+});
+
+test.each([
+  ['String', GenericDataType.String],
+  ['Numeric', GenericDataType.Numeric],
+  ['Temporal', GenericDataType.Temporal],
+  ['Boolean', GenericDataType.Boolean],
+  ['MultiValue', GenericDataType.MultiValue],
+])(
+  'a %s column is displayed and exported unless its settings say otherwise',
+  async (_, type) => {
+    const { onChange } = renderControl({
+      columnsPropsObject: { colnames: ['col_1'], coltypes: [type] },
+    });
+    await userEvent.click(screen.getByText('col_1'));
+
+    expect(await findCheckbox('Display column in the chart')).toBeChecked();
+    const includeInExport = await findCheckbox('Include in export');
+    expect(includeInExport).toBeChecked();
+
+    await userEvent.click(includeInExport);
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith({
+        col_1: { includeInExport: false },
+      }),
+    );
+  },
+);
+
 test('omits the General tab for columns that are not time comparison columns', async () => {
   renderControl(timeComparisonProps({ metric_a: true }));
   await userEvent.click(screen.getByText('metric_b'));
@@ -242,16 +282,15 @@ test('saves General tab edits under the time comparison column name', async () =
   );
 });
 
-test('shows a hidden-column icon on child columns configured as not visible', () => {
+test('shows a hidden-column icon on columns configured as not visible', () => {
   renderControl({
     columnsPropsObject: {
-      ...makeColumns(2),
+      ...makeColumns(3),
       childColumnMap: { col_2: true },
     },
     value: { col_1: { visible: false }, col_2: { visible: false } },
   });
-  // col_1 is hidden too but is not a child column, so only col_2 shows the icon.
-  expect(screen.getAllByRole('img', { name: 'eye-invisible' })).toHaveLength(1);
+  expect(screen.getAllByRole('img', { name: 'eye-invisible' })).toHaveLength(2);
 });
 
 // The time column is reported as `__timestamp` by the query but displayed as

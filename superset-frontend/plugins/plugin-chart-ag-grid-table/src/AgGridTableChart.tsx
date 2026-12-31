@@ -203,7 +203,11 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   useEffect(() => {
     const options = columns
-      .filter(col => col?.dataType === GenericDataType.String)
+      .filter(
+        col =>
+          col?.dataType === GenericDataType.String &&
+          col.config?.visible !== false,
+      )
       .map(column => ({
         value: column.key,
         label: column.label,
@@ -383,30 +387,27 @@ export default function TableChart<D extends DataRecord = DataRecord>(
   );
 
   const filteredColumns = useMemo(() => {
-    if (!isUsingTimeComparison) {
-      return columns;
-    }
+    const visibleColumns = columns.filter(
+      col => col?.config?.visible !== false,
+    );
     if (
+      !isUsingTimeComparison ||
       selectedComparisonColumns.length === 0 ||
       selectedComparisonColumns.includes('all')
     ) {
-      return columns?.filter(col => col?.config?.visible !== false);
+      return visibleColumns;
     }
 
-    return columns
-      .filter(
-        col =>
-          !col.originalLabel ||
-          isMainComparisonLabel(col?.label) ||
-          selectedComparisonColumns.includes(col.label),
-      )
-      .filter(col => col?.config?.visible !== false);
-  }, [columns, selectedComparisonColumns]);
+    return visibleColumns.filter(
+      col =>
+        !col.originalLabel ||
+        isMainComparisonLabel(col?.label) ||
+        selectedComparisonColumns.includes(col.label),
+    );
+  }, [columns, isUsingTimeComparison, selectedComparisonColumns]);
 
   const colDefs = useColDefs({
-    columns: isUsingTimeComparison
-      ? (filteredColumns as InputColumn[])
-      : (columns as InputColumn[]),
+    columns: filteredColumns as InputColumn[],
     data,
     serverPagination,
     serverPaginationData,

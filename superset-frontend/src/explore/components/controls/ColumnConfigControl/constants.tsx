@@ -42,6 +42,7 @@ export type SharedColumnConfigProp =
   | 'truncateLongCells'
   | 'showCellBars'
   | 'visible'
+  | 'includeInExport'
   | 'customColumnName'
   | 'displayTypeIcon'
   | 'currencyFormat'
@@ -194,6 +195,16 @@ const visible: ControlFormItemSpec<'Checkbox'> = {
   defaultValue: true,
   debounceDelay: 200,
 };
+
+const includeInExport: ControlFormItemSpec<'Checkbox'> = {
+  controlType: 'Checkbox',
+  label: t('Include in export'),
+  description: t(
+    'Whether to include the column in exported CSV and Excel files',
+  ),
+  defaultValue: true,
+  debounceDelay: 200,
+};
 /**
  * All configurable column formatting properties.
  */
@@ -219,6 +230,7 @@ export const SHARED_COLUMN_CONFIG_PROPS = {
   colorPositiveNegative,
   currencyFormat,
   visible,
+  includeInExport,
   urlTemplate,
 };
 
@@ -230,6 +242,8 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
     ],
     ['truncateLongCells'],
     ['urlTemplate'],
+    ['visible'],
+    ['includeInExport'],
   ],
   [GenericDataType.Numeric]: [
     {
@@ -243,6 +257,8 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
         ['alignPositiveNegative'],
         ['colorPositiveNegative'],
         ['urlTemplate'],
+        ['visible'],
+        ['includeInExport'],
       ],
     },
     {
@@ -260,12 +276,16 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
       { name: 'horizontalAlign', override: { defaultValue: 'left' } },
     ],
     ['d3TimeFormat'],
+    ['visible'],
+    ['includeInExport'],
   ],
   [GenericDataType.Boolean]: [
     [
       'columnWidth',
       { name: 'horizontalAlign', override: { defaultValue: 'left' } },
     ],
+    ['visible'],
+    ['includeInExport'],
   ],
   [GenericDataType.MultiValue]: [
     [
@@ -273,5 +293,7 @@ export const DEFAULT_CONFIG_FORM_LAYOUT: ColumnConfigFormLayout = {
       { name: 'horizontalAlign', override: { defaultValue: 'left' } },
     ],
     ['truncateLongCells'],
+    ['visible'],
+    ['includeInExport'],
   ],
 };

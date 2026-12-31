@@ -30,6 +30,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from openpyxl import load_workbook
 
 from superset.dashboards.excel_export import email
 from superset.dashboards.excel_export.workbook import build_workbook
@@ -95,6 +96,38 @@ def test_provided_query_context_is_used_without_resolving_again(
     mocks["resolve_query_context"].assert_not_called()
     loaded = mocks["ChartDataQueryContextSchema"].return_value.load.call_args.args[0]
     assert loaded["queries"] == provided["queries"]
+
+
+def test_columns_not_included_in_export_are_left_out(
+    mocks: dict[str, Any], workbook_path: str
+) -> None:
+    """A sheet has the same columns as the chart's own CSV and Excel files."""
+    mocks["get_charts_in_layout_order"].return_value = [_chart(10, "Orders")]
+    mocks["ChartDataCommand"].return_value.run.return_value = {
+        "queries": [
+            {
+                "colnames": ["status", "raw_status", "sales"],
+                "data": [{"status": "<b>open</b>", "raw_status": "open", "sales": 10}],
+            },
+            {"colnames": ["sales"], "data": [{"sales": 10}]},
+        ]
+    }
+    query_context = {
+        "queries": [{}],
+        "form_data": {
+            "viz_type": "table",
+            "column_config": {"status": {"includeInExport": False}},
+        },
+    }
+
+    _build(workbook_path, query_contexts={10: query_context})
+
+    rows = [
+        [cell.value for cell in row]
+        for sheet in load_workbook(workbook_path).worksheets
+        for row in sheet.iter_rows()
+    ]
+    assert rows == [["raw_status", "sales"], ["open", 10], ["sales"], [10]]
 
 
 def test_a_chart_resolved_to_none_is_skipped_without_resolving_again(

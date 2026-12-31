@@ -466,8 +466,13 @@ export default typedMemo(function DataTable<D extends object>({
 
   if (!columns || columns.length === 0) {
     return (
-      wrapStickyTable ? wrapStickyTable(getNoResults) : getNoResults()
-    ) as JSX.Element;
+      <div
+        ref={wrapperRef}
+        style={{ width: initialWidth, height: initialHeight }}
+      >
+        {wrapStickyTable ? wrapStickyTable(getNoResults) : getNoResults()}
+      </div>
+    );
   }
 
   const shouldRenderFooter = columns.some(x => !!x.Footer);

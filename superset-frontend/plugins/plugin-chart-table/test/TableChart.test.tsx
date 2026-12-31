@@ -1761,6 +1761,47 @@ test('plugin-chart-table transformProps TableChart should align group headers co
   expectValidAriaLabels(container);
 });
 
+const chartWithHiddenColumns = (hiddenColumns: string[], sticky: boolean) => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      column_config: Object.fromEntries(
+        hiddenColumns.map(name => [name, { visible: false }]),
+      ),
+    },
+  });
+  return ProviderWrapper({
+    children: <TableChart {...props} sticky={sticky} />,
+  });
+};
+
+test('TableChart leaves out the columns set not to display', () => {
+  render(chartWithHiddenColumns(['name'], false));
+
+  const headers = screen
+    .getAllByRole('columnheader')
+    .map(header => header.textContent);
+  expect(headers).not.toContain('name');
+  expect(headers).toContain('sum__num');
+  expect(screen.queryByText('Michael')).not.toBeInTheDocument();
+});
+
+test('TableChart shows a message while no column is set to display', () => {
+  const allColumns = transformProps(testData.basic).columns.map(
+    ({ key }) => key,
+  );
+  const { rerender } = render(chartWithHiddenColumns(allColumns, true));
+  expect(screen.getByText('No records found')).toBeInTheDocument();
+
+  rerender(chartWithHiddenColumns([], true));
+  expect(screen.queryByText('No records found')).not.toBeInTheDocument();
+  expect(screen.getByText('Michael')).toBeInTheDocument();
+
+  rerender(chartWithHiddenColumns(allColumns, true));
+  expect(screen.getByText('No records found')).toBeInTheDocument();
+});
+
 test('plugin-chart-table transformProps TableChart should set meaningful header IDs for regular table columns', () => {
   // Test regular (non-time-comparison) columns have proper IDs
   // Uses fallback to column.key since originalLabel is undefined

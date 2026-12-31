@@ -263,6 +263,65 @@ test('AgGridTableChart renders basic data', async () => {
   expect(screen.getByText('Maria')).toBeInTheDocument();
 });
 
+const renderWithHiddenColumns = async (
+  hiddenColumns: string[],
+  formData = {},
+) => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      ...formData,
+      column_config: Object.fromEntries(
+        hiddenColumns.map(name => [name, { visible: false }]),
+      ),
+    },
+  });
+  render(
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          setDataMask={mockSetDataMask}
+          slice_id={1}
+        />
+      ),
+    }),
+  );
+  await waitFor(() => {
+    expect(document.querySelector('.ag-container')).toBeInTheDocument();
+  });
+  return Array.from(
+    document.querySelectorAll('.ag-header-cell-text'),
+    header => header.textContent,
+  );
+};
+
+test('AgGridTableChart leaves out the columns set not to display', async () => {
+  const headers = await renderWithHiddenColumns(['name']);
+
+  expect(headers).not.toContain('name');
+  expect(headers).toContain('sum__num');
+});
+
+test('AgGridTableChart does not offer to search a column set not to display', async () => {
+  await renderWithHiddenColumns(['name'], {
+    server_pagination: true,
+    include_search: true,
+  });
+
+  // the first of the searchable columns is selected
+  expect(document.querySelector('.search-select')).toHaveTextContent('abc.com');
+});
+
+test('AgGridTableChart renders when no column is set to display', async () => {
+  const headers = await renderWithHiddenColumns(
+    transformProps(testData.basic).columns.map(({ key }) => key),
+  );
+
+  expect(headers).toEqual([]);
+});
+
 test('AgGridTableChart renders with server pagination', async () => {
   const props = transformProps({
     ...testData.basic,

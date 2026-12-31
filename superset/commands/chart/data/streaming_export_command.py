@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any, TYPE_CHECKING
 
+from superset.charts.export_columns import get_columns_excluded_from_export
 from superset.commands.streaming_export.base import BaseStreamingCSVExportCommand
 
 if TYPE_CHECKING:
@@ -50,6 +51,7 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
         """
         super().__init__(chunk_size)
         self._query_context = query_context
+        self._labels: list[str] = []
 
     def validate(self) -> None:
         """Validate permissions and query context."""
@@ -66,12 +68,40 @@ class StreamingCSVExportCommand(BaseStreamingCSVExportCommand):
         # Note: datasource should already be attached to a session from query_context
         datasource = self._query_context.datasource
         query_obj = self._query_context.queries[0]
-        sql_query = datasource.get_query_str(query_obj.to_dict())
+        # The labels tell which result column is which, and only a datasource
+        # that builds its own SQL has them. Without them every column is written.
+        if get_query := getattr(datasource, "get_query_str_extended", None):
+            query = get_query(query_obj.to_dict())
+            sql_query = query.full_sql
+            self._labels = query.labels_expected
+        else:
+            sql_query = datasource.get_query_str(query_obj.to_dict())
+            self._labels = []
         database = getattr(datasource, "database", None)
         catalog = getattr(datasource, "catalog", None)
         schema = getattr(datasource, "schema", None)
 
         return sql_query, database, catalog, schema
+
+    def _get_exported_positions(self) -> list[int] | None:
+        """
+        Get the positions of the columns whose "Include in export" setting is on.
+
+        The setting is saved by label, and the database can return a column
+        under another name (e.g. in upper case), so the labels are matched to
+        the result by position, as they are when a chart loads its data.
+
+        Returns:
+            Positions in a result row, or None to write every column
+        """
+        excluded = get_columns_excluded_from_export(self._query_context.form_data)
+        if excluded.isdisjoint(self._labels):
+            return None
+        return [
+            position
+            for position, label in enumerate(self._labels)
+            if label not in excluded
+        ]
 
     def _get_row_limit(self) -> int | None:
         """

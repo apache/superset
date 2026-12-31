@@ -793,6 +793,26 @@ header to filter to the entire block. Selecting another cell or header replaces
 the current selection. Click the selected cell or header again, or remove the
 cross-filter from the dashboard's **Filters and controls** sidebar, to clear it.
 
+### Table charts: columns for the chart and columns for the files
+
+In the Table and Interactive Table charts, each column under **Customize columns**
+has two checkboxes:
+
+- **Display column in the chart** shows or hides the column in the chart. A hidden
+  column is still queried, so it can still be exported.
+- **Include in export** keeps the column in, or leaves it out of, the CSV and Excel
+  files: the chart's own downloads, **Export Current View**, the files attached to
+  scheduled reports and the dashboard's Excel export. JSON exports keep every column.
+
+Both are on by default. Together they let a chart show a formatted column, for example
+a calculated column with HTML or an emoji, while its files carry the plain value: turn
+**Include in export** off for the formatted column, add the plain column to the chart
+and turn **Display column in the chart** off for it.
+
+A report that shows the table in the body of the message leaves out the hidden columns,
+as the chart does. The columns of a time comparison only have
+**Display column in the chart**.
+
 ### Downloading Drill to Detail and Drill By Results
 
 The **Drill to detail** and **Drill by** modals, available from a chart's context menu, show the row-level

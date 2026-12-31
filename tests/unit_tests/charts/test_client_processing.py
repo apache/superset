@@ -4998,6 +4998,36 @@ def test_table_comparison_arithmetic(  # pylint: disable=too-many-arguments
     assert formatted["% m"].tolist()[0] == percent
 
 
+def test_table_leaves_out_the_columns_the_chart_does_not_display() -> None:
+    """
+    A report has the columns of the chart, so it leaves out the hidden ones.
+
+    A comparison column is hidden on its own, by the config saved against it.
+    """
+    df = pd.DataFrame({"badge": ["a"], "raw": ["b"], "m": [100], "m__P1D": [80]})
+    column_config = {
+        "badge": {"visible": True},
+        "raw": {"visible": False},
+        "△ m": {"visible": False},
+    }
+
+    formatted = table(df, comparison_form_data(column_config=column_config))
+
+    assert formatted.columns.tolist() == ["badge", "Main m", "# m", "% m"]
+
+
+def test_table_leaves_out_a_hidden_column_with_a_verbose_name() -> None:
+    """
+    The setting is saved by the column's name and the frame has its label.
+    """
+    datasource = MagicMock()
+    datasource.data = {"verbose_map": {"raw": "Raw status"}}
+    df = pd.DataFrame({"badge": ["a"], "Raw status": ["b"]})
+    form_data = {"viz_type": "table", "column_config": {"raw": {"visible": False}}}
+
+    assert table(df, form_data, datasource).columns.tolist() == ["badge"]
+
+
 def test_table_reads_a_comparison_column_the_query_did_not_return() -> None:
     """
     A metric with no offset column at all compares against zero.

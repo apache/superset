@@ -110,7 +110,7 @@ export default memo(function ColumnConfigItem({
         </div>
 
         <div css={iconContainerStyle}>
-          {column.isChildColumn && column.config?.visible === false && (
+          {column.config?.visible === false && (
             <Icons.EyeInvisibleOutlined
               iconSize="s"
               iconColor={theme.colorIcon}

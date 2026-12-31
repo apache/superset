@@ -9323,6 +9323,9 @@ msgstr ""
 msgid "Include description to be sent with %s"
 msgstr ""
 
+msgid "Include in export"
+msgstr ""
+
 msgid "Include matching BEGIN and END private key lines."
 msgstr ""
 
@@ -20590,6 +20593,9 @@ msgid "Whether to ignore locations that are null"
 msgstr ""
 
 msgid "Whether to include a client-side search box"
+msgstr ""
+
+msgid "Whether to include the column in exported CSV and Excel files"
 msgstr ""
 
 msgid "Whether to include the percentage in the tooltip"

@@ -46,6 +46,7 @@ def _setup_chart_mocks(
     sql: str = "SELECT * FROM test",
     catalog: str | None = None,
     schema: str | None = None,
+    labels: list[str] | None = None,
 ) -> tuple[MockerFixture, MockerFixture, MockerFixture]:
     """Set up common mocks for chart streaming export tests."""
     mock_db = mocker.patch("superset.commands.streaming_export.base.db")
@@ -54,7 +55,9 @@ def _setup_chart_mocks(
 
     query_context = mocker.MagicMock()
     datasource = mocker.MagicMock()
-    datasource.get_query_str.return_value = sql
+    datasource.get_query_str_extended.return_value = SimpleNamespace(
+        full_sql=sql, labels_expected=labels or []
+    )
     database = mocker.MagicMock()
     database.mutate_sql_based_on_config.side_effect = lambda sql_, **kwargs: sql_
     datasource.database = database
@@ -353,6 +356,65 @@ def test_literal_bind_param_token_in_sql_executes_on_real_engine(
     assert lines == ["literal,other", ":email,a:b"]
 
 
+@pytest.mark.parametrize(
+    "column_config, expected",
+    [
+        ({}, ["STATUS,RAW_STATUS,SALES", "<b>open</b>,open,10"]),
+        ({"status": {"includeInExport": False}}, ["RAW_STATUS,SALES", "open,10"]),
+        (
+            {"status": {"includeInExport": False}, "sales": {"includeInExport": False}},
+            ["RAW_STATUS", "open"],
+        ),
+        (
+            {
+                "status": {"includeInExport": False},
+                "raw_status": {"includeInExport": False},
+                "sales": {"includeInExport": False},
+            },
+            ["", ""],
+        ),
+    ],
+    ids=["every column", "one left out", "two left out", "all left out"],
+)
+def test_streaming_leaves_out_columns_not_included_in_export(
+    mocker: MockerFixture, column_config: dict[str, Any], expected: list[str]
+) -> None:
+    """The settings are saved by label; this database returns upper-case names."""
+    _, query_context, datasource = _setup_chart_mocks(
+        mocker,
+        sql="SELECT '<b>open</b>' AS STATUS, 'open' AS RAW_STATUS, 10 AS SALES",
+        labels=["status", "raw_status", "sales"],
+    )
+    query_context.form_data = {"viz_type": "table", "column_config": column_config}
+    datasource.database.get_sqla_engine.return_value.__enter__.return_value = (
+        create_engine("sqlite://")
+    )
+
+    csv_data = "".join(StreamingCSVExportCommand(query_context).run()())
+
+    assert csv_data.split("\r\n") == [*expected, ""]
+
+
+def test_streaming_writes_every_column_for_a_datasource_without_labels(
+    mocker: MockerFixture,
+) -> None:
+    """Only a datasource that builds its own SQL tells which column is which."""
+    _, query_context, datasource = _setup_chart_mocks(mocker)
+    del datasource.get_query_str_extended
+    datasource.get_query_str.return_value = "SELECT 'open' AS status, 10 AS sales"
+    query_context.form_data = {
+        "viz_type": "table",
+        "column_config": {"status": {"includeInExport": False}},
+    }
+    datasource.database.get_sqla_engine.return_value.__enter__.return_value = (
+        create_engine("sqlite://")
+    )
+
+    csv_data = "".join(StreamingCSVExportCommand(query_context).run()())
+
+    assert csv_data.split("\r\n") == ["status,sales", "open,10", ""]
+
+
 def test_empty_result_set(mocker: MockerFixture) -> None:
     """Test CSV generation with empty result set."""
     mock_db, query_context, datasource = _setup_chart_mocks(mocker)
@@ -426,10 +488,10 @@ def test_streaming_export_mutation_does_not_double_apply(
 ) -> None:
     """
     Regression test for a bug caught in review of apache/superset#40465's fix:
-    ``datasource.get_query_str()`` (used to build the SQL for chart streaming
-    exports) already runs it through
+    ``datasource.get_query_str_extended()`` (used to build the SQL for chart
+    streaming exports) already runs it through
     ``Database.mutate_sql_based_on_config(sql)`` -- with ``is_split=False`` --
-    upstream in ``get_query_str_extended``. If
+    upstream. If
     ``_execute_query_and_stream`` mutated again with the same default
     ``is_split=False``, a ``SQL_QUERY_MUTATOR`` would run twice under the
     default ``MUTATE_AFTER_SPLIT=False`` config, and never run at all under

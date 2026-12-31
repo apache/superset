@@ -1958,6 +1958,30 @@ def derive_comparison_columns(
     return pd.DataFrame(columns, columns=order, index=df.index), derived
 
 
+def drop_hidden_columns(
+    df: pd.DataFrame,
+    column_config: dict[str, Any],
+    config_by_label: dict[str, Any],
+    derived_columns: dict[Any, tuple[str, Any, Any]],
+) -> pd.DataFrame:
+    """
+    Leave out the columns with "Display column in the chart" turned off.
+
+    A comparison column is hidden by the config saved against it, and every
+    other column by the config of its label in the frame.
+    """
+    hidden = []
+    for column in df.columns:
+        if column in derived_columns:
+            label, name, _ = derived_columns[column]
+            config = comparison_column_config(label, name, column_config)
+        else:
+            config = config_by_label.get(column) or {}
+        if config.get("visible") is False:
+            hidden.append(column)
+    return df.drop(columns=hidden)
+
+
 def table(
     df: pd.DataFrame,
     form_data: dict[str, Any],
@@ -2172,7 +2196,7 @@ def table(
                 small_currency=small_currency,
             )
 
-    return df
+    return drop_hidden_columns(df, column_config, config_by_label, derived_columns)
 
 
 post_processors = {

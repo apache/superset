@@ -31,6 +31,7 @@ from superset.charts.data.dashboard_filter_context import (
     get_dashboard_filter_context,
 )
 from superset.charts.data.form_data import set_query_context_form_data
+from superset.charts.export_columns import get_columns_excluded_from_export
 from superset.charts.schemas import ChartDataQueryContextSchema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
@@ -256,8 +257,11 @@ def _write_chart_sheets(
     command.validate()
     result = command.run()
 
+    excluded = get_columns_excluded_from_export(form_data)
     for index, query in enumerate(result["queries"]):
-        colnames = query.get("colnames") or []
+        colnames = [
+            column for column in query.get("colnames") or [] if column not in excluded
+        ]
         data = query.get("data") or []
         if index == 0:
             name = f"{chart.id} - {chart.slice_name or ''}"

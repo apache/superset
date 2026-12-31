@@ -239,6 +239,15 @@ class BaseStreamingCSVExportCommand(BaseCommand):
             Row limit or None for unlimited
         """
 
+    def _get_exported_positions(self) -> list[int] | None:
+        """
+        Get the positions of the result columns to write.
+
+        Returns:
+            Positions in a result row, or None to write every column
+        """
+        return None
+
     def _write_csv_header(
         self, columns: list[str], csv_writer: Any, buffer: io.StringIO
     ) -> tuple[str, int]:
@@ -314,6 +323,7 @@ class BaseStreamingCSVExportCommand(BaseCommand):
         buffer: io.StringIO,
         limit: int | None,
         decimal_separator: str | None = None,
+        positions: list[int] | None = None,
     ) -> Generator[tuple[str, int, int], None, None]:
         """
         Process database rows and yield CSV data chunks.
@@ -324,6 +334,7 @@ class BaseStreamingCSVExportCommand(BaseCommand):
             buffer: StringIO buffer for CSV data
             limit: Maximum number of rows to process, or None for unlimited
             decimal_separator: Custom decimal separator (e.g., ",") or None
+            positions: Positions of the values to write, or None for all of them
 
         Yields tuples of (data_chunk, row_count, byte_count).
         """
@@ -335,6 +346,9 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                 # Apply limit if specified
                 if limit is not None and row_count >= limit:
                     break
+
+                if positions is not None:
+                    row = tuple(row[position] for position in positions)
 
                 # Format values with custom decimal separator if needed
                 formatted_row = self._format_row_values(row, decimal_separator)
@@ -422,6 +436,9 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                     ).exec_driver_sql(mutated_sql)
 
                     columns = list(result_proxy.keys())
+                    positions = self._get_exported_positions()
+                    if positions is not None:
+                        columns = [columns[position] for position in positions]
 
                     # Use StringIO with csv.writer for proper escaping
                     # Apply delimiter from CSV_EXPORT config
@@ -440,7 +457,12 @@ class BaseStreamingCSVExportCommand(BaseCommand):
                     # Process rows and yield chunks
                     row_count = 0
                     for data_chunk, rows_processed, chunk_bytes in self._process_rows(
-                        result_proxy, csv_writer, buffer, limit, decimal_separator
+                        result_proxy,
+                        csv_writer,
+                        buffer,
+                        limit,
+                        decimal_separator,
+                        positions,
                     ):
                         total_bytes += chunk_bytes
                         row_count = rows_processed
