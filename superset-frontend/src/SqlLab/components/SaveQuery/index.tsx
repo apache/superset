@@ -124,6 +124,9 @@ const SaveQuery = ({
   // Fields changed by the user since the modal was opened.
   const labelEdited = useRef(false);
   const descriptionEdited = useRef(false);
+  // Keeps the modal open after a save whose request lacks the newest
+  // description. Unlike `generation`, it does not hide an error about the name.
+  const descriptionEditedWhileSaving = useRef(false);
   const [showSave, setShowSave] = useState<boolean>(false);
   const [showSaveDatasetModal, setShowSaveDatasetModal] = useState(false);
   // Saving a dataset runs the SQL to introspect columns, so it needs a
@@ -198,6 +201,7 @@ const SaveQuery = ({
     const submittedGeneration = generation.current;
     submissionToken.current += 1;
     const token = submissionToken.current;
+    descriptionEditedWhileSaving.current = false;
     setLabelError('');
     setSubmitting(true);
     try {
@@ -212,7 +216,10 @@ const SaveQuery = ({
         setSubmitting(false);
       }
     }
-    if (generation.current === submittedGeneration) {
+    if (
+      generation.current === submittedGeneration &&
+      !descriptionEditedWhileSaving.current
+    ) {
       close();
     }
   };
@@ -233,6 +240,7 @@ const SaveQuery = ({
 
   const onDescriptionChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
     descriptionEdited.current = true;
+    descriptionEditedWhileSaving.current = true;
     setDescription(e.target.value);
   };
 

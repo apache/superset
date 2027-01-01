@@ -1060,3 +1060,70 @@ test('keeps text typed after reopening when a pending update finishes', async ()
   expect(nameInput).toHaveValue('First name edited');
   putSpy.mockRestore();
 });
+
+test('keeps the modal open when the description was edited while updating', async () => {
+  let finishUpdate!: () => void;
+  const putSpy = jest.spyOn(SupersetClient, 'put').mockReturnValue(
+    new Promise(resolve => {
+      finishUpdate = () => resolve({ json: {} } as never);
+    }),
+  );
+  const store = createStore(savedQueryState, reducerIndex);
+  render(
+    <SaveQuery
+      {...mockedProps}
+      onUpdate={(query, id) =>
+        store.dispatch(updateSavedQuery(query, id) as never)
+      }
+    />,
+    { store },
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const descriptionInput = screen.getByLabelText('Description');
+  await userEvent.type(descriptionInput, 'First');
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }));
+  await userEvent.type(descriptionInput, ' and more');
+  finishUpdate();
+
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Update' })).toBeEnabled(),
+  );
+  expect(screen.getByRole('dialog')).toBeVisible();
+  expect(descriptionInput).toHaveValue('First and more');
+
+  // Nothing was typed during the second update, so it closes the modal.
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }));
+  finishUpdate();
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+  );
+  expect(putSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      jsonPayload: expect.objectContaining({ description: 'First and more' }),
+    }),
+  );
+  putSpy.mockRestore();
+});
+
+test('shows an error that arrives after only the description was edited', async () => {
+  let rejectSave: (error: Error) => void = () => {};
+  const mockOnSave = jest.fn().mockImplementation(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectSave = reject;
+      }),
+  );
+  render(<SaveQuery {...mockedProps} onSave={mockOnSave} />, {
+    useRedux: true,
+    store: mockStore(mockState),
+  });
+
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+  await userEvent.click(screen.getAllByRole('button', { name: /save/i })[1]);
+  await userEvent.type(screen.getByLabelText('Description'), 'More');
+  rejectSave(new Error(DUPLICATE_ERROR));
+
+  expect(await screen.findByText(DUPLICATE_ERROR)).toBeInTheDocument();
+  expect(screen.getByLabelText('Description')).toHaveValue('More');
+});
