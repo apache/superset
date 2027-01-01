@@ -33,6 +33,8 @@ import { FilterBarScrollContext } from '../Vertical';
 import { FilterControlProps } from './types';
 import { FilterCardPlacement } from '../../FilterCard/types';
 import { isFilterWithoutScope, useIsFilterInScope } from '../../state';
+import { Tooltip } from '@superset-ui/core/components';
+import { isFilterHidden } from '../../hiddenFilters';
 import { HiddenFilterIndicator } from '../HiddenFilters/HiddenFilterIndicator';
 import {
   FilterStyledIcon,
@@ -87,19 +89,47 @@ const FilterControl = ({
     FilterControlTitle,
   } = useFilterControlDisplay(orientation, overflow, inverseSelection);
 
-  const label = useMemo(
-    () => (
+  const isHiddenFilter = isFilterHidden(filter);
+  const isCompactLabel =
+    orientation === FilterBarOrientation.Horizontal && !overflow;
+
+  const label = useMemo(() => {
+    const title = (
+      <FilterControlTitle
+        id={`filter-name-${filter.id}`}
+        data-test="filter-control-name"
+        css={
+          isHiddenFilter && {
+            // Doubled selector: the title component sets `overflow-wrap`
+            // itself, and a long name must not break inside a word.
+            '&&': {
+              overflowWrap: 'normal',
+              wordBreak: 'normal',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            },
+          }
+        }
+      >
+        {displayName}
+      </FilterControlTitle>
+    );
+    const titleBox = (
       <FilterControlTitleBox>
         <FilterControlTitleGroup data-test="filter-control-title-group">
-          <FilterControlTitle
-            id={`filter-name-${filter.id}`}
-            data-test="filter-control-name"
-          >
-            {displayName}
-          </FilterControlTitle>
+          {isHiddenFilter ? (
+            <Tooltip title={displayName} placement="top">
+              {title}
+            </Tooltip>
+          ) : (
+            title
+          )}
           {isRequired && <RequiredFieldIndicator />}
           {isOutOfScope && <OutOfScopeFilterToolTip />}
-          <HiddenFilterIndicator filter={filter} />
+          {isHiddenFilter && isCompactLabel && (
+            <HiddenFilterIndicator filter={filter} compact />
+          )}
         </FilterControlTitleGroup>
         {filter.description?.trim() && (
           <DescriptionToolTip description={filter.description} />
@@ -110,20 +140,33 @@ const FilterControl = ({
         )}
         <FilterStyledIcon data-test="filter-icon">{icon}</FilterStyledIcon>
       </FilterControlTitleBox>
-    ),
-    [
-      FilterControlTitleBox,
-      FilterControlTitle,
-      displayName,
-      filter.id,
-      isRequired,
-      filter.description,
-      filter.filterType,
-      icon,
-      isOutOfScope,
-      filter,
-    ],
-  );
+    );
+    if (!isHiddenFilter || isCompactLabel) {
+      return titleBox;
+    }
+    // The tag goes under the name so a long name keeps the whole row.
+    return (
+      <div css={{ width: '100%', minWidth: 0 }}>
+        {titleBox}
+        <div css={{ marginTop: 2 }}>
+          <HiddenFilterIndicator filter={filter} />
+        </div>
+      </div>
+    );
+  }, [
+    FilterControlTitleBox,
+    FilterControlTitle,
+    displayName,
+    filter.id,
+    isRequired,
+    filter.description,
+    filter.filterType,
+    icon,
+    isOutOfScope,
+    filter,
+    isHiddenFilter,
+    isCompactLabel,
+  ]);
 
   const isScrolling = useContext(FilterBarScrollContext);
   const filterCardPlacement = useMemo(() => {

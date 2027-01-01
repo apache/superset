@@ -76,11 +76,15 @@ const renderBar = (
     flag,
     config = Object.values(filters),
     dataMask = { 'NATIVE_FILTER-hidden': hiddenFilterMask },
+    filtersOpen = true,
+    filterName = 'Region',
   }: {
     canEdit: boolean;
     flag: boolean;
     config?: Filter[];
     dataMask?: Record<string, unknown>;
+    filtersOpen?: boolean;
+    filterName?: string;
   },
 ) => {
   window.featureFlags = { HIDDEN_NATIVE_FILTERS: flag };
@@ -94,7 +98,11 @@ const renderBar = (
         filterBarOrientation: orientation,
         metadata: {
           ...stateWithoutNativeFilters.dashboardInfo.metadata,
-          native_filter_configuration: config,
+          native_filter_configuration: config.map(filter =>
+            filter.id === 'NATIVE_FILTER-hidden'
+              ? { ...filter, name: filterName }
+              : filter,
+          ),
         },
       },
       nativeFilters: { filters, filtersState: {} },
@@ -109,7 +117,7 @@ const renderBar = (
         width: 280,
         height: 400,
         offset: 0,
-        filtersOpen: true,
+        filtersOpen,
         toggleFiltersBar: jest.fn(),
       }}
     />,
@@ -208,10 +216,14 @@ test('Clear all stays disabled when only hidden filters have values', async () =
 });
 
 test('the collapsed rail tells viewers how many fixed filters apply', async () => {
-  renderBar(FilterBarOrientation.Vertical, { canEdit: false, flag: true });
+  renderBar(FilterBarOrientation.Vertical, {
+    canEdit: false,
+    flag: true,
+    filtersOpen: false,
+  });
   await screen.findByText('Country', {}, SLOW);
   expect(
-    screen.getByTestId('collapsed-hidden-filters-indicator'),
+    await screen.findByTestId('collapsed-hidden-filters-indicator'),
   ).toHaveAttribute('aria-label', '1 filter applied by the owner');
 });
 
@@ -231,3 +243,45 @@ test('editors see a Hidden tag and the filter is not dimmed', async () => {
   const marker = await screen.findByTestId('hidden-filter-indicator', {}, SLOW);
   expect(marker).toHaveTextContent('Hidden');
 });
+
+test('the owner note info button is reachable by keyboard and described', async () => {
+  renderBar(FilterBarOrientation.Vertical, { canEdit: false, flag: true });
+  const info = await screen.findByTestId('hidden-filters-note-info', {}, SLOW);
+  expect(info).toHaveAccessibleName('Show info tooltip');
+  expect(info).toHaveAccessibleDescription(/fixed filters to the charts/);
+  info.focus();
+  expect(info).toHaveFocus();
+  expect(
+    await screen.findByRole('tooltip', { name: /fixed filters to the charts/ }),
+  ).toBeInTheDocument();
+});
+
+test('the rail indicator can be focused and is labelled', async () => {
+  renderBar(FilterBarOrientation.Vertical, {
+    canEdit: false,
+    flag: true,
+    filtersOpen: false,
+  });
+  const rail = await screen.findByTestId(
+    'collapsed-hidden-filters-indicator',
+    {},
+    SLOW,
+  );
+  expect(rail).toHaveAttribute('tabindex', '0');
+  expect(rail).toHaveAccessibleName('1 filter applied by the owner');
+});
+
+test.each([FilterBarOrientation.Vertical, FilterBarOrientation.Horizontal])(
+  'a long hidden filter name keeps one line with its full name available (%s)',
+  async orientation => {
+    const longName = 'Legacy market with a very long descriptive name';
+    renderBar(orientation, {
+      canEdit: true,
+      flag: true,
+      filterName: longName,
+    });
+    const name = await screen.findByText(longName, {}, SLOW);
+    expect(name).toBeInTheDocument();
+    expect(screen.getByTestId('hidden-filter-indicator')).toBeInTheDocument();
+  },
+);
