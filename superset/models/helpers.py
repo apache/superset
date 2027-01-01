@@ -2792,6 +2792,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """
         return parse_dataset_zone(self.get_dataset_timezone()) is not None
 
+    def _zone_name_replaces_sql_offset(self) -> bool:
+        """
+        Whether the stored zone name keeps the Hours offset out of time buckets in SQL.
+
+        With the feature flag off any name does, usable or not. ``normalize_dttm_col``
+        then adds the offset to the labels when the name does not resolve.
+        """
+        if feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+            return self._has_valid_dataset_timezone()
+        return bool(self.get_dataset_timezone())
+
     @property
     def temporal_semantics(self) -> "TemporalSemantics":
         """
@@ -2861,7 +2872,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return 0, None if date_column else semantics.zone_name
         if self._has_valid_dataset_timezone():
             return 0, None if date_column else self.get_dataset_timezone()
-        return 0 if engine_shifts_in_sql else (self.offset or 0), None
+        if engine_shifts_in_sql and not self._zone_name_replaces_sql_offset():
+            return 0, None
+        return self.offset or 0, None
 
     def _grain_bucket_range_clause(  # noqa: C901  # pylint: disable=too-many-arguments
         self,
@@ -6717,7 +6730,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
         if isinstance(values, (list, tuple)):
             handled = [handle_single_value(v) for v in values]
-            if temporal_timezone:
+            if temporal_timezone and feature_flag_manager.is_feature_enabled(
+                FEATURE_FLAG
+            ):
                 # A local time that happens twice stands for two instants.
                 known = {str(v) for v in handled}
                 handled += [
@@ -7902,6 +7917,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         ):
             # A resolved zone does not move a date kept as text either.
             is_date = dates_stay = True
+        in_sql = feature_flag_manager.is_feature_enabled(FEATURE_FLAG)
         offset_hours: float = 0
         if tz is None and (offset_hours := getattr(self, "offset", 0) or 0):
             offset_hours = get_effective_hours_offset(
@@ -7921,6 +7937,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 dataset_timezone=tz,
                 offset_hours=offset_hours,
                 is_date=is_date and (dates_stay or start_dttm.utcoffset() is not None),
+                snap_to_day=in_sql,
             )
             if start_dttm is not None
             else None,
@@ -7929,6 +7946,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 dataset_timezone=tz,
                 offset_hours=offset_hours,
                 is_date=is_date and (dates_stay or end_dttm.utcoffset() is not None),
+                snap_to_day=in_sql,
             )
             if end_dttm is not None
             else None,
