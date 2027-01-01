@@ -19,6 +19,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
+import sshtunnel
 from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
@@ -29,8 +30,12 @@ from superset.commands.database.exceptions import (
     MissingOAuth2TokenError,
     UserNotFoundInSessionError,
 )
+from superset.commands.database.ssh_tunnel.exceptions import (
+    SSHTunnelHostKeyVerificationError,
+)
 from superset.commands.database.sync_permissions import SyncPermissionsCommand
 from superset.db_engine_specs.base import GenericDBException
+from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
 from superset.exceptions import OAuth2RedirectError
 from superset.extensions import security_manager
 from tests.conftest import with_config
@@ -518,3 +523,69 @@ def test_sync_permissions_command_rename_skips_dashboard_metadata_scan(
     dashboard_scan.assert_not_called()
     assert chart.catalog_perm == f"[{database_with_catalog.name}].[catalog1]"
     assert chart.schema_perm == f"[{database_with_catalog.name}].[catalog1].[schema1]"
+
+
+@pytest.mark.parametrize(
+    "engine_error,expected_error",
+    [
+        (
+            sshtunnel.BaseSSHTunnelForwarderError("Could not establish session"),
+            DatabaseConnectionFailedError,
+        ),
+        (
+            SupersetDBAPIConnectionError(
+                "The database credentials could not be found."
+            ),
+            DatabaseConnectionFailedError,
+        ),
+        (
+            OAuth2RedirectError("url", "tab_id", "redirect_uri"),
+            OAuth2RedirectError,
+        ),
+        (
+            SSHTunnelHostKeyVerificationError(),
+            SSHTunnelHostKeyVerificationError,
+        ),
+    ],
+    ids=[
+        "ssh-tunnel-down",
+        "dbapi-connection-error",
+        "oauth2-redirect",
+        "ssh-host-key",
+    ],
+)
+def test_validate_and_resolve_user_maps_get_sqla_engine_failures(
+    mocker: MockerFixture,
+    database_without_catalog: MagicMock,
+    engine_error: Exception,
+    expected_error: type[Exception],
+) -> None:
+    """Failures while constructing the engine in ``get_sqla_engine`` map cleanly."""
+    database_without_catalog.get_sqla_engine.side_effect = engine_error
+    mocker.patch(
+        "superset.commands.database.sync_permissions.security_manager."
+        "get_user_by_username",
+        return_value=mocker.MagicMock(id=7),
+    )
+
+    with pytest.raises(expected_error):
+        SyncPermissionsCommand(1, "admin", db_connection=database_without_catalog).run()
+
+
+def test_validate_and_resolve_user_maps_get_sqla_engine_oauth2_failure(
+    mocker: MockerFixture,
+    database_needs_oauth2: MagicMock,
+) -> None:
+    """
+    An OAuth2 auth error raised while creating the engine maps to
+    ``MissingOAuth2TokenError``.
+    """
+    database_needs_oauth2.get_sqla_engine.side_effect = Exception("invalid token")
+    mocker.patch(
+        "superset.commands.database.sync_permissions.security_manager."
+        "get_user_by_username",
+        return_value=mocker.MagicMock(id=7),
+    )
+
+    with pytest.raises(MissingOAuth2TokenError):
+        SyncPermissionsCommand(1, "admin", db_connection=database_needs_oauth2).run()

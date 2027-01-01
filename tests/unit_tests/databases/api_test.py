@@ -980,6 +980,83 @@ def test_update_unreachable_database(
     ping.assert_called_once()
 
 
+@pytest.mark.parametrize("change_connection", [False, True])
+def test_put_database_catalog_and_engine_failure_preserves_asset_catalogs(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    change_connection: bool,
+) -> None:
+    """
+    PUT /api/v1/database/<id> returns 200 without wiping dataset catalogs when
+    connection settings are unchanged and ``get_default_catalog`` /
+    ``get_sqla_engine`` fails, and returns 422 with a full rollback when connection
+    settings changed.
+    """
+    import sshtunnel
+
+    from superset import security_manager
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.databases.api import DatabaseRestApi
+    from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+    from superset.models.core import Database
+
+    mocker.patch.object(DatabaseRestApi.datamodel, "_session", session)
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    database = Database(
+        database_name="UnreachableCatalogDB",
+        expose_in_sqllab=True,
+        extra="{}",
+    )
+    database.set_sqlalchemy_uri("druid://user:secret@localhost:8082/druid/v2/sql/")
+    session.add(database)
+    session.flush()
+    dataset = SqlaTable(
+        table_name="orders",
+        schema="sales",
+        catalog="prod",
+        database=database,
+    )
+    session.add(dataset)
+    session.commit()  # pylint: disable=consider-using-transaction
+    database_id = database.id
+    dataset_id = dataset.id
+
+    mocker.patch("superset.utils.log.DBEventLogger.log")
+    mocker.patch("superset.commands.database.update.get_username", return_value="admin")
+    mocker.patch.object(security_manager, "get_user_by_username")
+    mocker.patch.object(
+        Database,
+        "get_default_catalog",
+        side_effect=SupersetDBAPIConnectionError(
+            "The database credentials could not be found."
+        ),
+    )
+    mocker.patch.object(
+        Database,
+        "get_sqla_engine",
+        side_effect=sshtunnel.BaseSSHTunnelForwarderError("bastion unreachable"),
+    )
+
+    payload: dict[str, Any] = {"expose_in_sqllab": False}
+    if change_connection:
+        payload["sqlalchemy_uri"] = (
+            "druid://user:new-secret@other-host:8082/druid/v2/sql/"
+        )
+
+    response = client.put(f"/api/v1/database/{database_id}", json=payload)
+
+    assert response.status_code == (422 if change_connection else 200)
+    session.expire_all()
+    stored_db = session.get(Database, database_id)
+    stored_dataset = session.get(SqlaTable, dataset_id)
+    assert stored_db is not None
+    assert stored_dataset is not None
+    assert stored_db.expose_in_sqllab is change_connection
+    assert stored_dataset.catalog == "prod"
+
+
 @pytest.mark.skip(reason="Works locally but fails on CI")
 def test_update_with_password_mask(
     app: Any,
