@@ -179,13 +179,14 @@ test('should render the button', async () => {
   expect(
     screen.getByRole('button', { name: 'Edit chart' }),
   ).toBeInTheDocument();
-  expect(screen.getAllByRole('button', { name: 'Close' })).toHaveLength(2);
+  expect(screen.getByTestId('close-modal-btn')).toBeInTheDocument();
+  expect(screen.getByTestId('close-drill-by-modal')).toBeInTheDocument();
 });
 
 test('should close the modal', async () => {
   await renderModal();
   expect(screen.getByRole('dialog')).toBeInTheDocument();
-  await userEvent.click(screen.getAllByRole('button', { name: 'Close' })[1]);
+  await userEvent.click(screen.getByTestId('close-drill-by-modal'));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
