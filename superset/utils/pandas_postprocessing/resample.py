@@ -346,6 +346,44 @@ def _nullable_integers_to_float(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _blank_all_null_sum_bins(
+    summed: pd.DataFrame, raw_df: pd.DataFrame, rule: str
+) -> pd.DataFrame:
+    """
+    Blank sum bins whose rows are all NULL back out to null.
+
+    Pandas ``Resampler.sum`` defaults to ``min_count=0``, so a bin holding
+    rows whose metric is entirely NULL reports ``0.0`` -- indistinguishable
+    from a measured zero, and not what SQL ``SUM`` over only NULLs returns.
+    The aggregate operator already blanks all-null groups for this reason;
+    resample keeps its zero-fill only for bins with no rows at all (gaps and
+    the synthetic time-range padding anchors), which is the convention the
+    empty-frame expansion documents.
+
+    :param summed: Result of ``df.resample(rule).sum()`` on the padded frame.
+    :param raw_df: Frame before time-range padding, so padding anchors are
+        not mistaken for real all-NULL rows.
+    :param rule: Normalized pandas resample rule.
+    :return: ``summed`` with all-NULL bins blanked per column.
+    """
+    if raw_df.empty or summed.empty:
+        return summed
+    resampler = raw_df.resample(rule)
+    # ``count`` is the non-null tally per column; ``size`` is the row tally.
+    # Bins the padding added are absent here and reindex to zero rows, so
+    # they keep their zero-fill.
+    counts = resampler.count().reindex(summed.index, fill_value=0)
+    rows = resampler.size().reindex(summed.index, fill_value=0)
+    if counts.shape != summed.shape:
+        return summed
+    all_null = (rows.to_numpy() > 0)[:, None] & (counts.to_numpy() == 0)
+    if not all_null.any():
+        return summed
+    # Positional mask: column labels may repeat after a pivot, and ``where``
+    # with an ndarray keeps each column's dtype (``Int64`` blanks to ``<NA>``).
+    return summed.where(~all_null)
+
+
 def resample(  # pylint: disable=too-many-arguments
     df: pd.DataFrame,
     rule: str,
@@ -462,6 +500,8 @@ def resample(  # pylint: disable=too-many-arguments
         )
     else:
         _df = getattr(df.resample(rule), method)()
+        if method == "sum":
+            _df = _blank_all_null_sum_bins(_df, raw_df, rule)
         if method in ("ffill", "bfill"):
             _df = getattr(_df, method)()
     return _df
