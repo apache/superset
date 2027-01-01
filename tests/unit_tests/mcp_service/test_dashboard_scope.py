@@ -516,16 +516,15 @@ def test_time_range_intersection() -> None:
         )
 
 
-def test_time_range_intersection_resolves_on_the_given_clock() -> None:
-    """Relative ranges resolve on ``now``, the destination dataset's clock."""
-    from datetime import datetime
+def test_time_range_intersection_resolves_on_the_clock_of_the_dataset() -> None:
+    """At 00:30 UTC on July 2 it is still July 1 in Chicago."""
+    from freezegun import freeze_time
 
-    assert (
-        intersect_time_ranges(
-            "Last month", "Last week", now=datetime(2026, 7, 1, 19, 30)
-        )
-        == "2026-06-24T00:00:00 : 2026-07-01T00:00:00"
-    )
+    dataset = _dataset()
+    dataset.get_dataset_timezone.return_value = "America/Chicago"
+    with freeze_time("2026-07-02T00:30:00"):
+        window = intersect_time_ranges("Last month", "Last week", dataset=dataset)
+    assert window == "2026-06-24T00:00:00 : 2026-07-01T00:00:00"
 
 
 def _dataset_query(

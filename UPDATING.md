@@ -2322,10 +2322,23 @@ This change applies with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
   for "no end", is shown as it is stored.
 - The `extra` field of a dataset is ignored when it is valid JSON but not an object.
 
-With the feature flag on, timezone names must match the IANA name exactly.
-`europe/berlin` and names under `posix/` or `right/`, which work on some systems, are
-ignored, and so are `Factory`, `localtime` and `posixrules`. The Hours offset of the
-dataset then applies to time buckets as well as filters.
+With the feature flag on:
+
+- Timezone names must match the IANA name exactly. `europe/berlin` and names under
+  `posix/` or `right/`, which work on some systems, are ignored, and so are `Factory`,
+  `localtime` and `posixrules`. The Hours offset of the dataset then applies to time
+  buckets as well as filters.
+- Where clocks skip midnight, such as in `America/Santiago`, a time range on a `DATE`
+  column includes the day on which they do.
+- No database can group in a time zone yet. Charts with a time grain fail for a dataset
+  that has its own time zone, unless it is UTC. `DATASET_TIMEZONE_DEFAULT` has no
+  effect, unless it is UTC.
+- Charts cannot use a time grain of an hour or less when the time range includes a day
+  on which clocks go back in the time zone, because the repeated hour would be counted
+  as one. Only a time range on the column of the time grain counts. Clock changes
+  before 2000 or after 2037 are not checked.
+- A filter with a time grain on a time column, such as a drill or a cross-filter on a
+  time axis, is refused for a dataset grouped in its own time zone.
 
 `DATASET_TIMEZONE_DEFAULT` also replaces the Hours offset of datasets without a
 timezone of their own, which can move their days and filters, even if it is `UTC`.

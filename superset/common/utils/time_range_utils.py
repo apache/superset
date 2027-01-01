@@ -40,9 +40,25 @@ from superset.utils.date_parser import (
     get_past_or_future,
     get_since_until,
     is_parseable_human_timedelta,
+    previous_period_phrase,
     reference_now,
+    shift_range,
 )
-from superset.utils.temporal_semantics import parse_dataset_zone
+from superset.utils.temporal_semantics import parse_dataset_zone, TemporalSemantics
+
+
+def get_zone_from_datasource(datasource: object | None) -> ZoneInfo | None:
+    """
+    The zone relative dates must be evaluated in for ``datasource``, if any.
+
+    Reads ``datasource.temporal_semantics`` -- the single resolved answer -- and
+    never re-derives the zone, the deployment default or the feature flag. It is
+    ``None`` when the datasource is absent, has no ``temporal_semantics`` (a
+    semantic view, a SQL Lab query), or the feature flag is off. Its
+    ``get_dataset_now`` is the clock then.
+    """
+    semantics = getattr(datasource, "temporal_semantics", None)
+    return semantics.zone if isinstance(semantics, TemporalSemantics) else None
 
 
 def get_time_range_normalizer(
@@ -126,12 +142,24 @@ def get_since_until_from_time_range(
     time_range: str | None = None,
     time_shift: str | None = None,
     extras: dict[str, Any] | None = None,
+    datasource: object | None = None,
+    zone: ZoneInfo | None = None,
     *,
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
-    now: datetime | None = None,
 ) -> tuple[datetime | None, datetime | None]:
-    with reference_now(now):
+    """
+    Evaluate ``time_range`` to concrete bounds.
+
+    :param datasource: when given, "today" and "now" are read on its clock: in the
+        zone of its ``temporal_semantics``, else at its ``get_dataset_now``
+    :param zone: an already-resolved zone; wins over ``datasource``.
+
+    With neither a zone nor a datasource that has one, the server's clock is used.
+    """
+    if zone is None:
+        zone = get_zone_from_datasource(datasource)
+    with reference_now(get_dataset_now(datasource)):
         return get_since_until(
             relative_start=(extras or {}).get(
                 "relative_start", current_app.config["DEFAULT_RELATIVE_START_TIME"]
@@ -144,6 +172,7 @@ def get_since_until_from_time_range(
             instant_time_comparison_range=(extras or {}).get(
                 "instant_time_comparison_range"
             ),
+            zone=zone,
             time_range_normalizer=time_range_normalizer,
         )
 
@@ -170,6 +199,7 @@ def get_offset_custom_or_inherit(
     offset: str,
     outer_from_dttm: datetime,
     outer_to_dttm: datetime,
+    zone: ZoneInfo | None = None,
 ) -> str:
     """
     Get the time offset for custom or inherit.
@@ -177,8 +207,11 @@ def get_offset_custom_or_inherit(
     :param offset: The offset string.
     :param outer_from_dttm: The outer from datetime.
     :param outer_to_dttm: The outer to datetime.
+    :param zone: The zone of the dataset, to measure the range in.
     :returns: The time offset.
     """
+    if offset == "inherit" and zone is not None:
+        return previous_period_phrase(outer_from_dttm, outer_to_dttm, zone)
     if offset == "inherit":
         # Shift back by the full length of the range, so the comparison
         # covers the period immediately preceding it. The duration is
@@ -202,7 +235,7 @@ def get_offset_custom_or_inherit(
 
 
 def get_time_offset_range(
-    offset: str, since: datetime, until: datetime
+    offset: str, since: datetime, until: datetime, zone: ZoneInfo | None = None
 ) -> tuple[datetime | None, datetime | None]:
     """
     Return the range a time comparison offset compares ``since``/``until`` with.
@@ -211,6 +244,7 @@ def get_time_offset_range(
     ``"inherit"`` and, behind ``DATE_RANGE_TIMESHIFTS_ENABLED``, a date range
     (``"2025-01-01 : 2025-03-31"``).
 
+    :param zone: the zone of the dataset. Hours are elapsed time in it.
     :raises QueryObjectValidationError: if the offset is a date range and
         ``DATE_RANGE_TIMESHIFTS_ENABLED`` is off, if the date range is invalid,
         or if a relative offset cannot be parsed.
@@ -228,7 +262,7 @@ def get_time_offset_range(
             raise QueryObjectValidationError(str(ex)) from ex
 
     if is_valid_date(offset) or offset == "inherit":
-        offset = get_offset_custom_or_inherit(offset, since, until)
+        offset = get_offset_custom_or_inherit(offset, since, until, zone)
     elif not is_parseable_human_timedelta(offset):
         # get_past_or_future silently returns the source time for offsets it
         # cannot parse; querying with an unshifted window would present the
@@ -243,6 +277,8 @@ def get_time_offset_range(
                 offset=offset,
             )
         )
+    if zone is not None:
+        return shift_range(since, until, offset, zone)
     return get_past_or_future(offset, since), get_past_or_future(offset, until)
 
 
@@ -252,10 +288,11 @@ def get_since_until_from_temporal_filter(
     column: str,
     time_shift: str | None = None,
     extras: dict[str, Any] | None = None,
+    datasource: object | None = None,
+    zone: ZoneInfo | None = None,
     *,
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
-    now: datetime | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """Parse one temporal filter's range, reporting a bad range as a bad request.
 
@@ -270,8 +307,9 @@ def get_since_until_from_temporal_filter(
     :param column: The filtered column, to say which filter is at fault.
     :param time_shift: An offset to apply to the parsed range.
     :param extras: Query extras holding the relative-date anchors.
+    :param datasource: the filtered datasource, for its resolved zone.
+    :param zone: an already-resolved zone; wins over ``datasource``.
     :param time_range_normalizer: Destination column's SQL time semantics.
-    :param now: Wall-clock time to resolve relative dates against.
     :return: The parsed bounds
     :raises QueryObjectValidationError: If the range is unusable
     """
@@ -280,8 +318,9 @@ def get_since_until_from_temporal_filter(
             time_range=time_range,
             time_shift=time_shift,
             extras=extras,
+            datasource=datasource,
+            zone=zone,
             time_range_normalizer=time_range_normalizer,
-            now=now,
         )
     except (ValidationError, ValueError) as ex:
         # ``TimeRangeParseFailError`` and ``TimeRangeAmbiguousError`` are
@@ -294,6 +333,32 @@ def get_since_until_from_temporal_filter(
                 message=str(ex),
             )
         ) from ex
+
+
+def get_compared_filter_range(
+    time_range: str, column: str, offset: str, datasource: object | None
+) -> tuple[datetime | None, datetime | None]:
+    """
+    The range a relative time comparison compares one temporal filter with.
+
+    In a zone it is shifted as ``get_time_offset_range`` shifts the range of the
+    query, so that the comparison does not depend on the type of the axis.
+
+    :raises QueryObjectValidationError: If the range or the offset is unusable
+    """
+    zone = get_zone_from_datasource(datasource)
+    since, until = get_since_until_from_temporal_filter(
+        time_range=time_range,
+        column=column,
+        time_shift=None if zone else offset,
+        datasource=datasource,
+    )
+    if zone is None:
+        return since, until
+    try:
+        return shift_range(since, until, offset, zone)
+    except ValueError as ex:
+        raise QueryObjectValidationError(str(ex)) from ex
 
 
 def get_since_until_from_query_object(
@@ -313,10 +378,10 @@ def get_since_until_from_query_object(
         time_range=time_range,
         time_shift=query_object.time_shift,
         extras=query_object.extras,
+        datasource=query_object.datasource,
         time_range_normalizer=get_time_range_normalizer(
             query_object.datasource,
             query_object.granularity,
             filter_column=selected.get("col") if selected is not None else None,
         ),
-        now=get_dataset_now(query_object.datasource),
     )

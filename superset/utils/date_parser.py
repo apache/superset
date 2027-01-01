@@ -146,21 +146,31 @@ def resolve_wall_time(dttm: datetime, zone: ZoneInfo) -> datetime:
     missing time moves forward past the gap.
     """
     aware = dttm.replace(tzinfo=zone)
-    # Round trip through UTC: a missing wall time comes back shifted.
-    return aware.astimezone(timezone.utc).astimezone(zone)
+    try:
+        # Round trip through UTC: a missing wall time comes back shifted.
+        return aware.astimezone(timezone.utc).astimezone(zone)
+    except OverflowError:
+        # The first or last day of the calendar can have no time in UTC.
+        return aware
 
 
 def to_instant(bound: datetime, zone: ZoneInfo) -> datetime:
     """
     ``bound`` with a UTC offset, to compare or subtract. A naive one is a wall time
-    in ``zone``, and is returned in UTC.
+    in ``zone``, and is returned in UTC, unless it is out of range there.
     """
     if bound.utcoffset() is not None:
         return bound
-    return resolve_wall_time(bound, zone).astimezone(timezone.utc)
+    aware = resolve_wall_time(bound, zone)
+    try:
+        return aware.astimezone(timezone.utc)
+    except OverflowError:
+        # Subtracting two datetimes in one zone ignores its offset changes, so the
+        # offset is fixed.
+        return aware.replace(tzinfo=timezone(aware.utcoffset() or timedelta(0)))
 
 
-def _name_instants(
+def name_instants(
     bounds: tuple[datetime | None, datetime | None], zone: ZoneInfo
 ) -> tuple[datetime | None, datetime | None]:
     """
@@ -1002,6 +1012,54 @@ def _keep_length(
     return moved[0], move_elapsed(moved[0], length, zone)
 
 
+def shift_range(
+    since: datetime | None, until: datetime | None, phrase: str, zone: ZoneInfo
+) -> tuple[datetime | None, datetime | None]:
+    """
+    The range that a time comparison such as "24 hours ago" compares a range with.
+
+    Hours, minutes and seconds are elapsed time in ``zone``. Days and longer move
+    its clock.
+    """
+
+    def on_clock(bound: datetime | None) -> datetime | None:
+        """Drop the offset that ``name_instants`` gave to a time in ``zone``."""
+        if bound is None or bound.utcoffset() is None:
+            return bound
+        local = bound.astimezone(zone)
+        same = local.utcoffset() == bound.utcoffset()
+        return local.replace(tzinfo=None) if same else bound
+
+    forward = re.search(r"\b(later|from now)\s*$", phrase, re.IGNORECASE)
+
+    def delta(text: str, source: datetime) -> timedelta:
+        if forward:
+            return parse_human_timedelta(text, source)
+        return -parse_past_timedelta(text, source)
+
+    given = on_clock(since), on_clock(until)
+    with _anchor_context(zone):
+        start, end = (
+            bound and _move_by_phrase(bound, phrase, delta, zone) for bound in given
+        )
+        if until is not None and is_constant_human_timedelta(phrase):
+            start, end = _keep_length(given, (start, end))
+    return name_instants((start, end), zone)
+
+
+def previous_period_phrase(since: datetime, until: datetime, zone: ZoneInfo) -> str:
+    """
+    How long before a range the period of the same length starts, as a phrase.
+
+    See ``_previous_period`` for why days between two local midnights are counted.
+    """
+    if since.utcoffset() is None and until.utcoffset() is None:
+        if since.time() == until.time() == time.min:
+            return f"{(until - since).days} days ago"
+    length = to_instant(until, zone) - to_instant(since, zone)
+    return f"{int(length.total_seconds())} seconds ago"
+
+
 def _previous_period(since: datetime, until: datetime) -> tuple[datetime, datetime]:
     """
     The period of the same length that ends at ``since``.
@@ -1069,7 +1127,7 @@ def get_since_until(  # pylint: disable=too-many-arguments
             instant_time_comparison_range,
             time_range_normalizer,
         )
-    return _name_instants(bounds, zone)
+    return name_instants(bounds, zone)
 
 
 def _get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches,too-many-statements  # noqa: C901

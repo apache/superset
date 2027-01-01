@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from flask import current_app
@@ -790,7 +791,7 @@ def test_a_chart_on_the_filter_default_is_matched_on_the_dataset_clock(
     assert [item["range"] for item in result["filters"]] == ["Last year"]
 
 
-def test_chart_range_label_resolves_on_the_given_clock() -> None:
+def test_chart_range_label_resolves_on_the_clock_of_the_dataset() -> None:
     """The failing range was read on a Chicago dataset's clock, still July 1."""
     from superset.models.slice import Slice
     from superset.time_range_limits.enforcement import chart_range_label
@@ -806,7 +807,7 @@ def test_chart_range_label_resolves_on_the_given_clock() -> None:
         label = chart_range_label(
             chart,
             (datetime(2026, 6, 24), datetime(2026, 7, 1)),
-            datetime(2026, 7, 1, 19, 30),
+            MagicMock(get_dataset_timezone=lambda: "America/Chicago"),
         )
 
     assert label == "Last week"

@@ -221,11 +221,14 @@ def normalize_time_bound(
     dataset_timezone: tzinfo | None = None,
     offset_hours: float = 0,
     is_date: bool = False,
+    snap_to_day: bool = False,
 ) -> datetime:
     """Resolve timestamp instants without shifting explicit calendar dates.
 
     Explicit offsets take precedence over dataset settings. Naive bounds retain
     the legacy dataset timezone or Hour Offset interpretation.
+
+    :param snap_to_day: read the first time of a day without a midnight as its date
     """
     if value.utcoffset() is not None:
         return (
@@ -234,7 +237,22 @@ def normalize_time_bound(
             else value.astimezone(timezone.utc).replace(tzinfo=None)
         )
     if dataset_timezone is not None and is_date:
-        return value
+        if not snap_to_day:
+            return value
+        # Where clocks skip midnight, the day of a relative range starts at 01:00.
+        # A date column holds no such time, so its bound is the date.
+        midnight = value.replace(hour=0, minute=0, second=0, microsecond=0)
+        try:
+            day_start = (
+                midnight.replace(tzinfo=dataset_timezone)
+                .astimezone(timezone.utc)
+                .astimezone(dataset_timezone)
+                .replace(tzinfo=None)
+            )
+        except OverflowError:
+            # The first or last day of the calendar can have no time in UTC.
+            return value
+        return midnight if value == day_start else value
     if dataset_timezone is not None:
         return (
             value.replace(tzinfo=dataset_timezone)

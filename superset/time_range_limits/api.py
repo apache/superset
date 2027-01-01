@@ -20,6 +20,7 @@ import dataclasses
 import logging
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from flask import current_app, g, request, Response
 from flask_appbuilder.api import expose, protect, safe
@@ -34,7 +35,7 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.commands.exceptions import CommandException, CommandInvalidError
-from superset.common.utils.time_range_utils import get_dataset_now
+from superset.common.utils.time_range_utils import get_zone_from_datasource
 from superset.daos.exceptions import DatasourceNotFound
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -54,6 +55,7 @@ from superset.time_range_limits.policy import (
     bound_payload,
     check_time_ranges,
     CheckedRange,
+    datasource_now,
     date_range_failures,
     failure_payload,
     FEATURE_FLAG,
@@ -77,7 +79,7 @@ from superset.time_range_limits.schemas import (
     TimeRangeLimitsResponseSchema,
 )
 from superset.utils.core import DatasourceType, error_msg_from_exception, get_user_id
-from superset.utils.date_parser import get_since_until
+from superset.utils.date_parser import get_since_until, name_instants
 from superset.utils.error_sanitization import sanitize_superset_errors
 from superset.views.base_api import (
     BaseSupersetApi,
@@ -200,8 +202,13 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def _range(query_index: int, sourced: SourcedRange) -> dict[str, Any]:
+def _range(
+    query_index: int, sourced: SourcedRange, zone: ZoneInfo | None
+) -> dict[str, Any]:
     since, until, offset, origins = sourced
+    if zone and any(bound is not None and bound.fold for bound in (since, until)):
+        # Text has no ``fold``, so times in a repeated hour need their UTC offset.
+        since, until = name_instants((since, until), zone)
     return {
         "since": _iso(since),
         "until": _iso(until),
@@ -230,7 +237,10 @@ def _answer(
     return {
         "key": key,
         "status": "ok",
-        "ranges": [_range(index, sourced) for index, sourced in found.ranges],
+        "ranges": [
+            _range(index, sourced, get_zone_from_datasource(datasource))
+            for index, sourced in found.ranges
+        ],
         "dataset_id": datasource.id
         if datasource.type == DatasourceType.TABLE
         else None,
@@ -283,7 +293,10 @@ _OPEN_TIME_FILTER_RANGE: dict[str, Any] = {
 
 
 def _judged_limits(
-    answer: dict[str, Any], levels: dict[str, Any], now: datetime
+    answer: dict[str, Any],
+    levels: dict[str, Any],
+    now: datetime,
+    zone: ZoneInfo | None,
 ) -> ResolvedTimeRangeLimits | None:
     """
     The limits the query check holds one chart to: the global policy, the
@@ -307,7 +320,7 @@ def _judged_limits(
     ]
     if answer["dashboard_id"] is not None:
         chart_levels.append({"source": "dashboard", "policy": levels["dashboard"]})
-    return resolve_time_range_limits(parse_check_levels(chart_levels), now)
+    return resolve_time_range_limits(parse_check_levels(chart_levels), now, zone)
 
 
 def _parse(value: str | None) -> datetime | None:
@@ -318,6 +331,7 @@ def _judge(
     answer: dict[str, Any],
     levels: dict[str, Any],
     now: datetime,
+    zone: ZoneInfo | None = None,
     *,
     open_time_filter: bool,
     explore: bool,
@@ -335,7 +349,7 @@ def _judge(
         "limits": {"earliest_start": None},
     }
     try:
-        limits = _judged_limits(answer, levels, now)
+        limits = _judged_limits(answer, levels, now, zone)
     except TimeRangeLimitsInvalidError:
         return unavailable
     if limits is None:
@@ -455,9 +469,9 @@ class ChartRangesRestApi(BaseSupersetApi):
                         _judge(
                             answer,
                             levels,
-                            # The query check measures a dataset with a timezone
-                            # from that zone's clock, as its ranges are on it.
-                            get_dataset_now(datasource) or now,
+                            # Judged on the clock its ranges are on.
+                            datasource_now(datasource, now),
+                            get_zone_from_datasource(datasource),
                             open_time_filter=entry.get("open_time_filter") is True,
                             explore=entry.get("wording") == "explore",
                         )

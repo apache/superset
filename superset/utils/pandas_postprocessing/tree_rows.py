@@ -154,7 +154,8 @@ def tree_rows(
 
     :param df: DataFrame, already sorted by the query.
     :param levels: One entry per level: ``id_column``, ``columns`` (the
-        columns the level owns) and an optional ``time_column``.
+        columns the level owns), an optional ``time_column`` and optional
+        ``bounds`` that replace the common ones for that column.
     :param bounds: ``[since, until]`` pairs as ISO strings; ``None`` is open.
     :return: The folded rows, in the original order, with a ``RangeIndex``.
     :raises InvalidPostProcessingError: If the options are incorrect
@@ -183,10 +184,13 @@ def tree_rows(
         for column in path:
             member &= _present(df[column])
         time_column = levels[j].get("time_column")
-        if time_column and bounds:
+        level_bounds = levels[j].get("bounds") or bounds
+        if time_column and level_bounds:
             series = df[time_column]
             member &= _in_bounds(
-                _times(series), bounds, is_date=_is_date_level(levels[j], series)
+                _times(series),
+                level_bounds,
+                is_date=_is_date_level(levels[j], series),
             )
 
         group_keys = df.groupby(path, sort=False, dropna=False).ngroup()
