@@ -645,11 +645,11 @@ user's own saved dashboard views and follow the permissions of
 `DashboardSavedView`, not those of `Dashboard`.
 
 Leaving scopes empty adds no per-tool scope restrictions. MCP checks role
-permissions unless `MCP_RBAC_ENABLED` is off. With the default auth factory,
-`MCP_AUTH_ENABLED = True` and a nonempty
+permissions unless `MCP_RBAC_ENABLED` is off. With the default auth factory
+and a nonempty
 [`MCP_REQUIRED_SCOPES`](../configuration/mcp-server.mdx#scoped-access), the
 MCP server rejects any key missing a required scope (HTTP 403), including a
-key without scopes. For example, select `superset:dashboard:read` if the
+key without scopes, whether or not `MCP_AUTH_ENABLED` is on. For example, select `superset:dashboard:read` if the
 server requires that scope. The dialog does not offer general scopes such
 as `superset:read`. REST API routes continue to apply Superset RBAC and
 ignore MCP scopes.
