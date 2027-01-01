@@ -78,3 +78,16 @@ numbers on the dashboard are not unexplained.
 Hidden filters are still applied to cascading filters, permalinks, shared
 links, reports and alerts, CSV and Excel exports, Drill to detail, and
 embedded dashboards.
+
+## Limitations
+
+- A hidden filter appears in a chart's query. Viewers who can open **View
+  query** or **View in SQL Lab** on a chart see the condition it adds.
+- The dashboard API still returns hidden filter settings.
+- The chart data API can still be called directly with other filter values.
+- Other URL parameters are still forwarded to chart queries, so a dataset's
+  Jinja `url_param()` can read them.
+
+None of these change what hiding does: it only keeps the filter out of the
+filter bar and stops viewers from changing it. Use row-level security for
+anything that must stay out of reach.

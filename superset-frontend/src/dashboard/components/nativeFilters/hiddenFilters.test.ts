@@ -42,7 +42,7 @@ test('dividers and filters without the setting are never hidden', () => {
 
 test('the help text says hiding is not a security control', () => {
   expect(getHiddenFilterHelpText()).toBe(
-    "Viewers won't see or change this filter. It still applies to charts. This isn't a security control; use row-level security to restrict data.",
+    "Viewers won't see this filter in the filter bar or be able to change it. It still applies to charts, and it appears in a chart's query (View query, SQL Lab). This isn't a security control; use row-level security to restrict data.",
   );
 });
 

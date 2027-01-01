@@ -28,12 +28,19 @@ import { sliceId } from 'spec/fixtures/mockChartQueries';
 
 const HIDDEN_ID = 'NATIVE_FILTER-e7Q8zKixx';
 
-const setup = ({ canEdit = false, flag = true, onlyHidden = false } = {}) => {
+const setup = ({
+  canEdit = false,
+  flag = true,
+  onlyHidden = false,
+  staleMetadataScopes = false,
+} = {}) => {
   window.featureFlags = { HIDDEN_NATIVE_FILTERS: flag };
   const { filters } = stateWithNativeFilters.nativeFilters;
   const config = Object.values(filters).map(filter => ({
     ...filter,
     hidden: filter.id === HIDDEN_ID,
+    // A saved scope can be empty; the live scope in the store is what counts.
+    ...(staleMetadataScopes ? { chartsInScope: [], tabsInScope: [] } : {}),
   }));
   const store = setupStore({
     disableDebugger: true,
@@ -124,4 +131,11 @@ test('a chart narrowed only by hidden filters shows a number and the owner note'
   expect(
     await screen.findByTestId('chart-hidden-filters-note'),
   ).toBeInTheDocument();
+});
+
+test('a hidden filter whose saved scope is empty still counts through its live scope', async () => {
+  setup({ staleMetadataScopes: true });
+  expect(await screen.findByTestId('applied-filter-count')).toHaveTextContent(
+    '2',
+  );
 });
