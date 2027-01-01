@@ -694,6 +694,140 @@ def test_nested_decimal_records() -> None:
     ]
 
 
+def test_nested_big_integer_records() -> None:
+    """Big integers nested in array/JSON cells become strings like top-level ones.
+
+    A bare JSON number above ``JS_MAX_INTEGER`` is rounded by the browser's
+    ``JSON.parse``, so an ``ARRAY<BIGINT>`` or JSONB id must be quoted exactly
+    as the same value in a plain column already is.
+    """
+    big = 2**53 + 1
+    frame = pd.DataFrame(
+        {
+            "ids": pd.Series([[big, -big, 7]], dtype=object),
+            "meta": pd.Series([{"id": big, "vals": (big,)}], dtype=object),
+            "top": [big],
+        }
+    )
+
+    records = df_to_records(frame, convert_decimals=True)
+
+    assert records == [
+        {
+            "ids": [str(big), str(-big), 7],
+            "meta": {"id": str(big), "vals": (str(big),)},
+            "top": str(big),
+        }
+    ]
+    # The quoted digits survive the JSON round trip unchanged.
+    assert superset_json.loads(superset_json.dumps(records)) == [
+        {
+            "ids": [str(big), str(-big), 7],
+            "meta": {"id": str(big), "vals": [str(big)]},
+            "top": str(big),
+        }
+    ]
+    # Conversion copies containers instead of mutating the query result.
+    assert frame.iloc[0, 0] == [big, -big, 7]
+
+
+def test_ndarray_cell_big_integers_become_strings() -> None:
+    """Exact ``numpy.ndarray`` cells get the same leaf rules as list cells.
+
+    Some drivers hand array columns back as ndarrays; left as-is, the JSON
+    encoder emits their big integers as bare numbers that JavaScript rounds.
+    """
+    big = 2**53 + 1
+    frame = pd.DataFrame(
+        {
+            "ids": pd.Series([np.array([big, -big, 7], dtype=np.int64)], dtype=object),
+            "unsigned": pd.Series(
+                [np.array([2**64 - 1], dtype=np.uint64)], dtype=object
+            ),
+            "grid": pd.Series(
+                [np.array([[big, 1], [2, 3]], dtype=np.int64)], dtype=object
+            ),
+            "wrapped": pd.Series(
+                [{"ids": np.array([big], dtype=np.int64)}], dtype=object
+            ),
+            "floats": pd.Series([np.array([1.5, np.inf, np.nan])], dtype=object),
+            "empty": pd.Series([np.array([], dtype=np.int64)], dtype=object),
+        }
+    )
+
+    records = df_to_records(frame)
+
+    assert records == [
+        {
+            "ids": [str(big), str(-big), 7],
+            "unsigned": [str(2**64 - 1)],
+            "grid": [[str(big), 1], [2, 3]],
+            "wrapped": {"ids": [str(big)]},
+            "floats": [1.5, None, None],
+            "empty": [],
+        }
+    ]
+    assert superset_json.loads(superset_json.dumps(records)) == records
+    # The source array is copied, not mutated.
+    assert frame.iloc[0, 0].tolist() == [big, -big, 7]
+    # Opting out of big-integer conversion keeps ndarray values numeric.
+    assert df_to_records(frame, convert_big_integers=False)[0]["ids"] == [
+        big,
+        -big,
+        7,
+    ]
+
+
+def test_nested_big_integer_conversion_can_be_disabled() -> None:
+    """``convert_big_integers=False`` keeps nested integers numeric too."""
+    big = 2**53 + 1
+    frame = pd.DataFrame({"value": pd.Series([{"a": [big]}], dtype=object)})
+
+    assert df_to_records(frame, convert_big_integers=False) == [{"value": {"a": [big]}}]
+
+
+def test_nested_nonfinite_and_numpy_values() -> None:
+    """Nested leaves get the same missing/non-finite and NumPy handling."""
+    big = 2**53 + 1
+    frame = pd.DataFrame(
+        {
+            "value": pd.Series(
+                [[float("inf"), float("nan"), pd.NA, np.int64(big), np.bool_(True)]],
+                dtype=object,
+            )
+        }
+    )
+
+    assert df_to_records(frame) == [{"value": [None, None, None, str(big), True]}]
+
+
+def test_nested_conversion_does_not_run_container_subclass_hooks() -> None:
+    """Only exact dict/list/tuple containers are walked, never subclasses."""
+
+    class HostileList(list):  # type: ignore[type-arg]
+        def __iter__(self):
+            raise AssertionError("hostile list __iter__ hook executed")
+
+    class HostileDict(dict):  # type: ignore[type-arg]
+        def items(self):
+            raise AssertionError("hostile dict items hook executed")
+
+    big = 2**53 + 1
+    hostile_list = HostileList([big])
+    hostile_dict = HostileDict(id=big)
+    frame = pd.DataFrame(
+        {
+            "list": pd.Series([hostile_list], dtype=object),
+            "dict": pd.Series([hostile_dict], dtype=object),
+        }
+    )
+
+    records = df_to_records(frame, convert_decimals=True)
+
+    assert records[0]["list"] is hostile_list
+    assert records[0]["dict"] is hostile_dict
+
+
 def test_decimal_conversion_does_not_change_other_numbers() -> None:
     """Ints, floats and bools pass through, and chart JSON still emits numbers."""
     frame = pd.DataFrame({"i": [2], "f": [0.5], "b": [True]})
@@ -786,3 +920,14 @@ def test_df_to_records_converts_typed_columns() -> None:
 def test_df_to_records_rows_without_columns() -> None:
     """Each row becomes an empty record when the DataFrame has no columns."""
     assert df_to_records(pd.DataFrame(index=range(3))) == [{}, {}, {}]
+
+
+def test_structured_ndarray_cell_records() -> None:
+    """Structured ndarray cells become lists of tuples with converted fields."""
+    big = 2**53 + 1
+    records = np.array([(big, "a"), (7, "b")], dtype=[("id", "i8"), ("name", "U1")])
+    frame = pd.DataFrame({"items": pd.Series([records], dtype=object)})
+
+    assert superset_json.loads(superset_json.dumps(df_to_records(frame))) == [
+        {"items": [[str(big), "a"], [7, "b"]]}
+    ]
