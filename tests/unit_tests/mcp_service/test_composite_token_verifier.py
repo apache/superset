@@ -226,6 +226,36 @@ async def test_all_invalid_prefixes_accepts_no_api_keys() -> None:
     assert result is None
 
 
+def test_required_scopes_argument_applies_without_a_jwt_verifier() -> None:
+    verifier = CompositeTokenVerifier(
+        jwt_verifier=None,
+        api_key_prefixes=["sst_"],
+        required_scopes=["superset:read"],
+    )
+
+    assert verifier.required_scopes == ["superset:read"]
+
+
+def test_no_required_scopes_without_a_jwt_verifier_or_argument() -> None:
+    verifier = CompositeTokenVerifier(jwt_verifier=None, api_key_prefixes=["sst_"])
+
+    assert verifier.required_scopes == []
+
+
+def test_jwt_verifier_required_scopes_take_precedence_over_the_argument() -> None:
+    """One transport never checks two lists: the JWT verifier's own apply."""
+    jwt_verifier = MagicMock()
+    jwt_verifier.required_scopes = ["read"]
+
+    verifier = CompositeTokenVerifier(
+        jwt_verifier=jwt_verifier,
+        api_key_prefixes=["sst_"],
+        required_scopes=["superset:read"],
+    )
+
+    assert verifier.required_scopes == ["read"]
+
+
 @pytest.mark.asyncio
 async def test_api_key_passthrough_propagates_required_scopes() -> None:
     """The pass-through AccessToken must carry the verifier's required_scopes

@@ -15531,6 +15531,9 @@ msgstr "Приостановить автообновление, если вкл
 msgid "Pause auto-refresh"
 msgstr "Приостановить автообновление"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 #, fuzzy
 msgid "Pending"
 msgstr "в ожидании"

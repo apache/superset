@@ -1248,3 +1248,103 @@ def test_list_columns_carry_viewers_as_well_as_editors(app: Any) -> None:
         assert column in CanvasRestApi.list_columns
     for column in CanvasRestApi._subject_columns:  # noqa: SLF001
         assert column in CanvasRestApi.list_columns
+
+
+def test_duplicate_a_canvas(
+    client: Any, full_api_access: None, canvas: Any, mocker: MockerFixture
+) -> None:
+    """A duplicate carries the definition and presentation, nothing else."""
+    from superset import db
+    from superset.models.canvas import Canvas
+
+    mocker.patch("superset.commands.canvas.create.populate_subjects")
+    canvas.description = "Quarterly numbers"
+    canvas.slug = "exec-overview"
+    canvas.css = ".x { color: red; }"
+    canvas.certified_by = "Finance"
+    canvas.certification_details = "Checked"
+    canvas.is_managed_externally = True
+    canvas.external_url = "https://example.com/canvas"
+    db.session.commit()
+
+    response = client.post(f"{BASE}/100/duplicate", json={})
+
+    assert response.status_code == 201
+    duplicate = db.session.get(Canvas, response.json["id"])
+    assert duplicate is not None
+    assert duplicate.id != canvas.id
+    assert str(duplicate.uuid) == response.json["uuid"]
+    assert duplicate.title == "Copy of Exec overview"
+    assert duplicate.description == "Quarterly numbers"
+    assert duplicate.css == ".x { color: red; }"
+    assert duplicate.definition == canvas.definition
+    assert duplicate.revision == 1
+    # Identity, certification and external management belong to the source.
+    assert duplicate.slug is None
+    assert duplicate.certified_by is None
+    assert duplicate.certification_details is None
+    assert duplicate.is_managed_externally is False
+    assert duplicate.external_url is None
+    # The source is untouched.
+    assert canvas.title == "Exec overview"
+    assert canvas.slug == "exec-overview"
+
+
+def test_duplicate_a_canvas_with_a_title(
+    client: Any, full_api_access: None, canvas: Any, mocker: MockerFixture
+) -> None:
+    from superset import db
+    from superset.models.canvas import Canvas
+
+    mocker.patch("superset.commands.canvas.create.populate_subjects")
+
+    response = client.post(f"{BASE}/100/duplicate", json={"title": "Exec copy"})
+
+    assert response.status_code == 201
+    duplicate = db.session.get(Canvas, response.json["id"])
+    assert duplicate is not None
+    assert duplicate.title == "Exec copy"
+    assert client.post(f"{BASE}/100/duplicate", json={"title": ""}).status_code == 400
+
+
+def test_duplicate_a_canvas_by_numeric_id(
+    full_api_access: None, canvas: Any, mocker: MockerFixture
+) -> None:
+    """The MCP tool passes an integer id, so the command must accept one."""
+    from superset.commands.canvas.duplicate import DuplicateCanvasCommand
+
+    mocker.patch("superset.commands.canvas.create.populate_subjects")
+
+    duplicate = DuplicateCanvasCommand(100).run()
+
+    assert duplicate.id != canvas.id
+    assert duplicate.title == "Copy of Exec overview"
+
+
+def test_duplicate_a_canvas_the_caller_cannot_see(
+    client: Any, full_api_access: None, canvas: Any, mocker: MockerFixture
+) -> None:
+    mocker.patch(
+        "superset.canvas.filters.security_manager.is_admin", return_value=False
+    )
+
+    assert client.post(f"{BASE}/100/duplicate", json={}).status_code == 404
+    assert client.post(f"{BASE}/999/duplicate", json={}).status_code == 404
+
+
+def test_duplicate_refuses_a_widget_that_does_not_exist(
+    client: Any, full_api_access: None, canvas: Any, mocker: MockerFixture
+) -> None:
+    """A placed widget that is gone is refused, not silently dropped."""
+    from superset import db
+    from superset.models.canvas import Canvas
+    from tests.unit_tests.canvas.fixtures import canvas as definition, node
+
+    mocker.patch("superset.commands.canvas.create.populate_subjects")
+    canvas.definition = json.dumps(definition({"a": node("missing-1")}))
+    db.session.commit()
+
+    response = client.post(f"{BASE}/100/duplicate", json={})
+
+    assert response.status_code == 422
+    assert db.session.query(Canvas).count() == 1
