@@ -16759,6 +16759,9 @@ msgstr "Automatisch vernieuwen pauzeren als het tabblad inactief is"
 msgid "Pause auto-refresh"
 msgstr "Stel auto-refresh in"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 #, fuzzy
 msgid "Pending"
 msgstr "in behandeling"

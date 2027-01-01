@@ -16479,6 +16479,9 @@ msgstr "Suspendă actualizarea automată dacă fila este inactivă"
 msgid "Pause auto-refresh"
 msgstr "Suspendă actualizarea automată"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, fr, ja,
 # sr, sr_Latn]
 #, fuzzy

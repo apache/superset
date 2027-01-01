@@ -16593,6 +16593,9 @@ msgstr "Pozastaviť automatické obnovenie ak je karta neaktívna"
 msgid "Pause auto-refresh"
 msgstr "Nastaviť interval automatického obnovenie"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 #, fuzzy
 msgid "Pending"
 msgstr "čeká"
