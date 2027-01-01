@@ -62,6 +62,7 @@ import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import {
   onFiltersRefreshSuccess,
   setDirectPathToChild,
+  setHiddenFilterStaleDefault,
 } from 'src/dashboard/actions/dashboardState';
 import { fetchDatasourceMetadata } from 'src/dashboard/actions/datasources';
 import {
@@ -89,6 +90,11 @@ import {
   useTimeRangeLimitsMode,
 } from '../utils';
 import { useFilterDependencies, useTransitiveParentIds } from './state';
+import {
+  isFilterHidden,
+  isHiddenNativeFiltersEnabled,
+} from '../../hiddenFilters';
+import { getStaleDefaultValues } from '../../hiddenFilterUtils';
 import { useFilterOutlined } from '../useFilterOutlined';
 import {
   clearNativeFilterLoadError,
@@ -910,6 +916,51 @@ const FilterValue: FC<FilterValueProps> = ({
       onCascadeReinitComplete,
     ],
   );
+
+  // Editors are warned when a hidden filter's saved default is no longer among
+  // its options: viewers would see no data. Reuses the options this filter
+  // already loaded.
+  const isHiddenSelect =
+    !isCustomization &&
+    filterType === 'filter_select' &&
+    isFilterHidden(filter);
+  const staleDefaults = useMemo(
+    () =>
+      isHiddenSelect && loadedFor
+        ? getStaleDefaultValues({
+            filterType,
+            defaultValue: filter.defaultDataMask?.filterState?.value,
+            data: state[0]?.data,
+            column: groupby,
+            rowLimit: loadedFor.formData.row_limit,
+            operatorType: (loadedFor.formData as JsonObject).operatorType,
+            hasParentFilters: hasDeps,
+            defaultToFirstItem: !!filter.controlValues?.defaultToFirstItem,
+          })
+        : undefined,
+    [
+      isHiddenSelect,
+      loadedFor,
+      state,
+      filterType,
+      filter.defaultDataMask?.filterState?.value,
+      filter.controlValues?.defaultToFirstItem,
+      groupby,
+      hasDeps,
+    ],
+  );
+  const staleDefaultsKey = staleDefaults?.join('\u0000');
+  useEffect(() => {
+    if (!isHiddenSelect) {
+      if (isHiddenNativeFiltersEnabled()) {
+        dispatch(setHiddenFilterStaleDefault(id, []));
+      }
+    } else if (staleDefaults) {
+      dispatch(setHiddenFilterStaleDefault(id, staleDefaults));
+    }
+    // staleDefaultsKey stands in for the array identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dispatch, id, isHiddenSelect, staleDefaultsKey]);
 
   const filterState = useMemo(() => {
     const selected = filter.dataMask?.filterState;

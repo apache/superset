@@ -54,7 +54,8 @@ import { logging } from '@apache-superset/core/utils';
 import { t } from '@apache-superset/core/translation';
 import { useTheme } from '@apache-superset/core/theme';
 import { Logger, LOG_ACTIONS_RENDER_CHART } from 'src/logger/LogUtils';
-import { EmptyState } from '@superset-ui/core/components';
+import { EmptyState, Tooltip } from '@superset-ui/core/components';
+import { getHiddenFiltersTooltip } from 'src/dashboard/components/nativeFilters/hiddenFilterUtils';
 import { ChartSource } from 'src/types/ChartSource';
 import { releaseFilterKeyPublish } from 'src/dashboard/util/sharedFilterStateHold';
 import type { Datasource, ChartStatus } from 'src/explore/types';
@@ -182,6 +183,11 @@ export interface ChartRendererProps {
   onChartStateChange?: (chartState: AgGridChartState) => void;
   suppressLoadingSpinner?: boolean;
   asyncModeOverride?: AsyncModeOverride;
+  /**
+   * Set on a dashboard chart that a viewer cannot see some filters of; an
+   * empty result is then explained as filtered by the dashboard owner.
+   */
+  hasHiddenFilters?: boolean;
 }
 
 // Async resolution is injected for self-contained chart components in
@@ -299,6 +305,7 @@ function ChartRendererComponent({
     hasCrossFilterTargets = true,
     onChartStateChange,
     asyncModeOverride,
+    hasHiddenFilters,
   } = restProps;
 
   const theme = useTheme();
@@ -728,9 +735,12 @@ function ChartRendererComponent({
       : '';
 
   let noResultsComponent: ReactNode;
-  const noResultTitle = t('No results were returned for this query');
-  const noResultDescription =
-    source === ChartSource.Explore
+  const noResultTitle = hasHiddenFilters
+    ? t('No data matches the filters set by the dashboard owner.')
+    : t('No results were returned for this query');
+  const noResultDescription = hasHiddenFilters
+    ? getHiddenFiltersTooltip()
+    : source === ChartSource.Explore
       ? t(
           'Make sure that the controls are configured properly and the datasource contains data for the selected time range',
         )
@@ -752,6 +762,13 @@ function ChartRendererComponent({
     noResultsComponent = (
       <EmptyState title={noResultTitle} image={noResultImage} size="small" />
     );
+    if (hasHiddenFilters) {
+      noResultsComponent = (
+        <Tooltip title={getHiddenFiltersTooltip()}>
+          <div>{noResultsComponent}</div>
+        </Tooltip>
+      );
+    }
   }
 
   // Check for Behavior.DRILL_TO_DETAIL to tell if chart can receive Drill to

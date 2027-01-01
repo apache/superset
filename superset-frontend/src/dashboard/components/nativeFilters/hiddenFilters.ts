@@ -16,11 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { DataMaskStateWithId, Divider, Filter } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { RootState } from 'src/dashboard/types';
+import { COLLAPSE_DURATION_MS } from './FilterBar/HiddenFilters/AnimatedCollapse';
 import { useFilters } from './FilterBar/state';
 import { useSelectFiltersInScope } from './state';
 import {
@@ -54,15 +55,46 @@ export const useIsViewerView = (): boolean => {
 /** Removes hidden filters from a list when the user sees a viewer's view. */
 export const useVisibleFilters = <T extends Filter | Divider>(
   filters: T[],
+  /** Keep hidden filters in the list, e.g. while they animate out. */
+  keepHidden = false,
 ): T[] => {
   const isViewerView = useIsViewerView();
   return useMemo(
     () =>
-      isViewerView && isHiddenNativeFiltersEnabled()
+      isViewerView && !keepHidden && isHiddenNativeFiltersEnabled()
         ? filters.filter(filter => !isFilterHidden(filter))
         : filters,
-    [filters, isViewerView],
+    [filters, isViewerView, keepHidden],
   );
+};
+
+/**
+ * Keeps hidden filters in the rendered list while the viewer preview is
+ * switching on, so they can collapse before they leave. `hasToggled` is false
+ * until the preview has been switched at least once, so a fresh load does not
+ * animate anything.
+ */
+export const useHiddenFilterPresence = (isViewerView: boolean) => {
+  const [keepHiddenRendered, setKeepHiddenRendered] = useState(!isViewerView);
+  const [hasToggled, setHasToggled] = useState(false);
+  const isFirstRun = useRef(true);
+  useEffect(() => {
+    if (isFirstRun.current) {
+      isFirstRun.current = false;
+      return undefined;
+    }
+    setHasToggled(true);
+    if (!isViewerView) {
+      setKeepHiddenRendered(true);
+      return undefined;
+    }
+    const timer = setTimeout(
+      () => setKeepHiddenRendered(false),
+      COLLAPSE_DURATION_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [isViewerView]);
+  return { keepHiddenRendered, hasToggled };
 };
 
 export type HiddenFiltersSummary = {
@@ -125,5 +157,28 @@ export const useViewerLockedFilterIds = (): ReadonlySet<string> => {
           : [],
       ),
     [filters, isViewerView],
+  );
+};
+
+/**
+ * True when a viewer's chart is narrowed by at least one hidden filter that
+ * applies a value. Uses the same count rule as the chart's filter badge.
+ */
+export const useChartHasHiddenFilters = (chartId: number): boolean => {
+  const viewerLockedFilterIds = useViewerLockedFilterIds();
+  const nativeFilters = useSelector<RootState, RootState['nativeFilters']>(
+    state => state.nativeFilters,
+  )?.filters;
+  const dataMask = useSelector<RootState, DataMaskStateWithId>(
+    state => state.dataMask,
+  );
+  return useMemo(
+    () =>
+      [...viewerLockedFilterIds].some(
+        id =>
+          nativeFilters?.[id]?.chartsInScope?.includes(chartId) &&
+          dataMaskAppliesValue(dataMask?.[id]),
+      ),
+    [viewerLockedFilterIds, nativeFilters, dataMask, chartId],
   );
 };

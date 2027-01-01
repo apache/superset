@@ -54,6 +54,7 @@ import {
   SET_DASHBOARD_SHARED_LABELS_COLORS_SYNCED,
   TOGGLE_NATIVE_FILTERS_BAR,
   SET_PREVIEW_AS_VIEWER,
+  SET_HIDDEN_FILTER_STALE_DEFAULT,
   UPDATE_CHART_STATE,
   REMOVE_CHART_STATE,
   RESTORE_CHART_STATES,
@@ -112,6 +113,7 @@ interface DashboardStateShape {
   copyAdjustConfirmMetadata?: JsonObject;
   nativeFiltersBarOpen?: boolean;
   previewAsViewer?: boolean;
+  hiddenFilterStaleDefaults?: Record<string, string[]>;
   chartStates?: Record<string, ChartStateEntry>;
   css?: string;
   preselectNativeFilters?: JsonObject;
@@ -154,6 +156,8 @@ interface DashboardStateAction {
   copyAdjustConfirmMetadata?: JsonObject;
   isOpen?: boolean;
   previewAsViewer?: boolean;
+  filterId?: string;
+  values?: string[];
   vizType?: string;
   chartState?: JsonObject;
   lastModified?: number;
@@ -455,6 +459,19 @@ export default function dashboardStateReducer(
       return {
         ...state,
         previewAsViewer: action.previewAsViewer,
+      };
+    },
+    [SET_HIDDEN_FILTER_STALE_DEFAULT](): DashboardStateShape {
+      const { filterId, values = [] } = action;
+      const { [filterId as string]: previous, ...rest } =
+        state.hiddenFilterStaleDefaults ?? {};
+      if (values.length === 0 && previous === undefined) {
+        return state;
+      }
+      return {
+        ...state,
+        hiddenFilterStaleDefaults:
+          values.length > 0 ? { ...rest, [filterId as string]: values } : rest,
       };
     },
     [UPDATE_CHART_STATE](): DashboardStateShape {

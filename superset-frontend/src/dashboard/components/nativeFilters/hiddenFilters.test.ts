@@ -18,6 +18,7 @@
  */
 import { NativeFilterType } from '@superset-ui/core';
 import { getHiddenFilterHelpText, isFilterHidden } from './hiddenFilters';
+import { hasHiddenStatusChange } from './hiddenFilterUtils';
 
 afterEach(() => {
   window.featureFlags = {};
@@ -42,5 +43,25 @@ test('dividers and filters without the setting are never hidden', () => {
 test('the help text says hiding is not a security control', () => {
   expect(getHiddenFilterHelpText()).toBe(
     "Viewers won't see or change this filter. It still applies to charts. This isn't a security control; use row-level security to restrict data.",
+  );
+});
+
+test('a save that hides or shows a filter is a hidden status change', () => {
+  window.featureFlags = { HIDDEN_NATIVE_FILTERS: true };
+  const type = NativeFilterType.NativeFilter;
+  const stored = { a: { id: 'a', type, hidden: true }, b: { id: 'b', type } };
+  expect(hasHiddenStatusChange([{ id: 'b', type, hidden: true }], stored)).toBe(
+    true,
+  );
+  expect(hasHiddenStatusChange([{ id: 'a', type }], stored)).toBe(true);
+  expect(hasHiddenStatusChange([{ id: 'a', type, hidden: true }], stored)).toBe(
+    false,
+  );
+  expect(hasHiddenStatusChange([{ id: 'c', type, hidden: true }], stored)).toBe(
+    true,
+  );
+  window.featureFlags = { HIDDEN_NATIVE_FILTERS: false };
+  expect(hasHiddenStatusChange([{ id: 'b', type, hidden: true }], stored)).toBe(
+    false,
   );
 });

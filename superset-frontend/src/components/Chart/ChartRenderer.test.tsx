@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import type { ReactNode } from 'react';
 import { render, act, fireEvent, screen } from 'spec/helpers/testing-library';
 import {
   ChartMetadata,
@@ -1106,4 +1107,32 @@ test('a SQL chart click mask is excluded from a versioned semantic receiver', ()
       viz_type: 'table',
     }).extras?.semantic_selection_version,
   ).toBe('cube-member-id-v1');
+});
+
+const renderNoResults = (hasHiddenFilters?: boolean) => {
+  render(
+    <ChartRenderer
+      {...requiredProps}
+      hasHiddenFilters={hasHiddenFilters}
+      queriesResponse={[{ data: [] }]}
+    />,
+  );
+  render(<>{mockCapturedSuperChartProps?.noResults as ReactNode}</>);
+};
+
+test('keeps the normal empty state without hidden filters', () => {
+  renderNoResults();
+  expect(
+    screen.getByText('No results were returned for this query'),
+  ).toBeInTheDocument();
+});
+
+test('explains an empty result as filtered by the dashboard owner', () => {
+  renderNoResults(true);
+  expect(
+    screen.getByText('No data matches the filters set by the dashboard owner.'),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText('No results were returned for this query'),
+  ).not.toBeInTheDocument();
 });

@@ -83,6 +83,73 @@ export const getHiddenFiltersTooltip = (): string =>
     'The dashboard owner applies fixed filters to the charts. They affect the numbers you see but are not shown or changeable here.',
   );
 
+type StaleDefaultInput = {
+  filterType?: string;
+  /** The saved default value(s) of the filter. */
+  defaultValue: unknown;
+  /** Rows of the filter's options query. */
+  data: readonly Record<string, unknown>[] | undefined;
+  /** Column the options are read from. */
+  column: string | undefined;
+  /** Row limit of the options query; a full page cannot prove absence. */
+  rowLimit?: number | string | null;
+  operatorType?: string | null;
+  /** The options are narrowed by parent filters, so absence proves nothing. */
+  hasParentFilters?: boolean;
+  defaultToFirstItem?: boolean;
+};
+
+const formatStaleValue = (value: unknown): string =>
+  value === null ? t('NULL') : String(value);
+
+/**
+ * Saved default values of a select filter that its loaded options no longer
+ * contain, formatted for display. Empty when nothing is provably stale: other
+ * filter types, no default, options capped by the row limit, a free-text
+ * match, or options that depend on parent filters.
+ */
+export const getStaleDefaultValues = ({
+  filterType,
+  defaultValue,
+  data,
+  column,
+  rowLimit,
+  operatorType,
+  hasParentFilters,
+  defaultToFirstItem,
+}: StaleDefaultInput): string[] => {
+  if (
+    filterType !== 'filter_select' ||
+    !column ||
+    !data ||
+    hasParentFilters ||
+    defaultToFirstItem ||
+    (operatorType && operatorType !== 'exact')
+  ) {
+    return [];
+  }
+  if (defaultValue === null || defaultValue === undefined) {
+    return [];
+  }
+  const defaults = (
+    Array.isArray(defaultValue) ? defaultValue : [defaultValue]
+  ).filter(value => value !== undefined && value !== '');
+  const limit = Number(rowLimit) || 0;
+  if (defaults.length === 0 || (limit > 0 && data.length >= limit)) {
+    return [];
+  }
+  const options = new Set(data.map(row => row[column]));
+  return defaults
+    .filter(value => !options.has(value as never))
+    .map(formatStaleValue);
+};
+
+export const getStaleDefaultMessage = (values: readonly string[]): string =>
+  t(
+    'The default value ‘%s’ is no longer in the data. Viewers see no results on charts this filter applies to. Update the default value or show the filter.',
+    values.join(', '),
+  );
+
 let viewerLockedFilterIds: ReadonlySet<string> = new Set();
 
 /** Records the hidden filters viewers cannot override on the loaded dashboard. */
@@ -112,3 +179,18 @@ export const sanitizeNativeFiltersParam = (value: string): string | null => {
     return value;
   }
 };
+
+/**
+ * Whether any saved filter changed from shown to hidden or back, comparing the
+ * filters about to be saved with the stored configuration.
+ */
+export const hasHiddenStatusChange = (
+  modified: readonly HideableFilter[],
+  stored: Record<string, HideableFilter | undefined>,
+): boolean =>
+  isHiddenNativeFiltersEnabled() &&
+  modified.some(
+    filter =>
+      filter.type === NativeFilterType.NativeFilter &&
+      Boolean(filter.hidden) !== Boolean(stored[filter.id ?? '']?.hidden),
+  );

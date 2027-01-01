@@ -20,6 +20,7 @@ import configureMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import dashboardStateReducer from './dashboardState';
 import { HYDRATE_DASHBOARD } from '../actions/hydrate';
+import { SET_HIDDEN_FILTER_STALE_DEFAULT } from '../actions/dashboardState';
 import {
   ADD_SLICE,
   ON_CHANGE,
@@ -661,4 +662,26 @@ test('should clear all chart states', () => {
   });
   expect(result.chartStates).toEqual({});
   expect((result as Record<string, unknown>).otherState).toEqual('preserved');
+});
+
+test('publishes and clears the stale default values of a hidden filter', () => {
+  const published = dashboardStateReducer(
+    {},
+    { type: SET_HIDDEN_FILTER_STALE_DEFAULT, filterId: 'f1', values: ['Oslo'] },
+  );
+  expect(published.hiddenFilterStaleDefaults).toEqual({ f1: ['Oslo'] });
+  const cleared = dashboardStateReducer(published, {
+    type: SET_HIDDEN_FILTER_STALE_DEFAULT,
+    filterId: 'f1',
+    values: [],
+  });
+  expect(cleared.hiddenFilterStaleDefaults).toEqual({});
+  const state = {};
+  expect(
+    dashboardStateReducer(state, {
+      type: SET_HIDDEN_FILTER_STALE_DEFAULT,
+      filterId: 'f1',
+      values: [],
+    }),
+  ).toBe(state);
 });

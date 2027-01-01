@@ -22650,3 +22650,23 @@ msgstr ""
 #: superset-frontend/src/dashboard/components/nativeFilters/hiddenFilters.ts
 msgid "Viewers won't see or change this filter. It still applies to charts. This isn't a security control; use row-level security to restrict data."
 msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/FiltersConfigModal/hooks/useModalSaveLogic.ts
+msgid "Filter visibility for viewers was updated."
+msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/hiddenFilterUtils.ts
+msgid "NULL"
+msgstr ""
+
+#: superset-frontend/src/components/Chart/ChartRenderer.tsx
+msgid "No data matches the filters set by the dashboard owner."
+msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/FiltersConfigModal/FiltersConfigForm/HiddenFilterControl.tsx
+msgid "Takes effect for viewers as soon as you save."
+msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/hiddenFilterUtils.ts
+msgid "The default value ‘%s’ is no longer in the data. Viewers see no results on charts this filter applies to. Update the default value or show the filter."
+msgstr ""

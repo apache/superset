@@ -133,6 +133,7 @@ export type DashboardState = {
   directPathLastUpdated: number;
   nativeFiltersBarOpen?: boolean;
   previewAsViewer?: boolean;
+  hiddenFilterStaleDefaults?: Record<string, string[]>;
   css?: string;
   focusedFilterField?: {
     chartId: number;

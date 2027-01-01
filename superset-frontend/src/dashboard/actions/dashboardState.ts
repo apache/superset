@@ -142,6 +142,23 @@ export function setPreviewAsViewer(
   return { type: SET_PREVIEW_AS_VIEWER, previewAsViewer };
 }
 
+export const SET_HIDDEN_FILTER_STALE_DEFAULT =
+  'SET_HIDDEN_FILTER_STALE_DEFAULT';
+
+interface SetHiddenFilterStaleDefaultAction {
+  type: typeof SET_HIDDEN_FILTER_STALE_DEFAULT;
+  filterId: string;
+  values: string[];
+}
+
+/** Publishes the saved default values a hidden filter's options lack. */
+export function setHiddenFilterStaleDefault(
+  filterId: string,
+  values: string[],
+): SetHiddenFilterStaleDefaultAction {
+  return { type: SET_HIDDEN_FILTER_STALE_DEFAULT, filterId, values };
+}
+
 export const SET_UNSAVED_CHANGES = 'SET_UNSAVED_CHANGES';
 
 interface SetUnsavedChangesAction {
