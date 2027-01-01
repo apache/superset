@@ -23,6 +23,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Optional, TYPE_CHECKING
 
 from fastmcp.server.auth.providers.jwt import JWTVerifier
+from fastmcp.utilities.auth import parse_scopes
 from flask import Flask
 
 from superset.constants import CHANGE_ME_GUEST_TOKEN_JWT_SECRET
@@ -201,10 +202,10 @@ MCP_RBAC_ENABLED = True
 MCP_DISABLED_TOOLS: set[str] = set()
 
 # Whether agents may publish canvases: commit_canvas_draft,
-# convert_dashboard_to_canvas, whose canvas is published as it is created,
-# and restore_canvas_version, which publishes an earlier definition. With
-# False those tools are removed and agents hand drafts to people to
-# publish from the canvas page.
+# convert_dashboard_to_canvas and duplicate_canvas, whose canvases are
+# published as they are created, and restore_canvas_version, which
+# publishes an earlier definition. With False those tools are removed and
+# agents hand drafts to people to publish from the canvas page.
 MCP_CANVAS_AGENT_PUBLISH = True
 
 # Structured MCP tool output is opt-in because some clients and transport
@@ -242,9 +243,8 @@ MCP_STRUCTURED_OUTPUT_ENABLED = False
 # the MCP response.
 MCP_ERROR_HOOK: Callable[[Exception, dict[str, Any]], None] | None = None
 
-# MCP ignored scopes - a set of scopes ignored from the user token.  This allows
-# to enable RBAC-only behaviour for security providers which force to provide
-# a scope when requesting a token
+# Ignore provider-mandated scopes in per-tool checks only. This does not
+# change transport requirements or enable role checks.
 #
 # Example:
 #   MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}
@@ -492,6 +492,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",
+        "duplicate_canvas",
         # Changes with every draft write; a cached read would be stale.
         "get_canvas_draft",
         "restore_canvas_version",
@@ -897,6 +898,64 @@ def _validate_guest_config(app: Flask) -> None:
         )
 
 
+def _get_required_scopes(app: Flask) -> list[str]:
+    """Return ``MCP_REQUIRED_SCOPES`` as a list, parsed as the JWT verifier does.
+
+    ``parse_scopes`` is what FastMCP's ``JWTVerifier`` applies to the same
+    setting, so a string value (comma- or space-separated, or a JSON array)
+    means the same scopes with and without JWT auth. A value that is not a
+    string or a collection of scopes refuses startup rather than leaving the
+    transport without the scopes the operator asked for.
+    """
+    parsed = parse_scopes(app.config.get("MCP_REQUIRED_SCOPES"))
+    if parsed is None:
+        return []
+    if isinstance(parsed, (set, frozenset)):
+        parsed = sorted(parsed, key=str)
+    if not isinstance(parsed, (list, tuple)):
+        # MCPAuthConfigError specifically: the bootstrap re-raises this type
+        # to refuse startup but swallows others. See _create_auth_provider.
+        raise MCPAuthConfigError(
+            "MCP_REQUIRED_SCOPES must be a list of scope strings (or a comma- "
+            f"or space-separated string), not {type(parsed).__name__}."
+        )
+    return [scope for item in parsed if (scope := str(item).strip())]
+
+
+def _warn_required_scopes(
+    required_scopes: list[str],
+    *,
+    api_key_enabled: bool,
+    guest_enabled: bool,
+) -> None:
+    """Log how ``MCP_REQUIRED_SCOPES`` applies to API keys and guest tokens.
+
+    ``required_scopes`` is what ``CompositeTokenVerifier`` enforces: the JWT
+    verifier's required scopes, or the configured ones when there is no JWT
+    verifier. FastMCP's transport refuses (HTTP 403) every accepted token that
+    lacks one of them, whichever verifier admitted it. An API key is checked
+    against the scopes stored on it, so a key without the required scopes
+    (including a key with no scopes) is refused. A guest token carries no
+    scopes, so every guest token is refused.
+    """
+    if not required_scopes:
+        return
+    if api_key_enabled:
+        logger.warning(
+            "MCP_REQUIRED_SCOPES=%r is enforced on API keys: an API key whose "
+            "stored scopes don't include all of them, including a key with no "
+            "scopes, is refused with HTTP 403.",
+            required_scopes,
+        )
+    if guest_enabled:
+        logger.warning(
+            "MCP_REQUIRED_SCOPES=%r is set and embedded guest tokens carry no "
+            "scopes, so every guest token is refused with HTTP 403. Leave "
+            "MCP_REQUIRED_SCOPES empty to accept embedded guest tokens.",
+            required_scopes,
+        )
+
+
 def _build_composite_verifier(
     app: Flask,
     jwt_verifier: Any,
@@ -908,16 +967,25 @@ def _build_composite_verifier(
 
     ``api_key_prefixes`` is left empty when API-key auth is disabled (e.g. a
     guest-only deployment) so API-key tokens are not silently accepted.
+
+    With a JWT verifier the composite enforces that verifier's required
+    scopes. Without one (``MCP_AUTH_ENABLED`` off) it takes
+    ``MCP_REQUIRED_SCOPES`` from config, so the setting applies to API keys
+    and guest tokens in both modes.
     """
+    required_scopes = (
+        _get_required_scopes(app)
+        if jwt_verifier is None
+        else list(getattr(jwt_verifier, "required_scopes", None) or [])
+    )
+    _warn_required_scopes(
+        required_scopes,
+        api_key_enabled=api_key_enabled,
+        guest_enabled=guest_enabled,
+    )
+
     api_key_prefixes: list[str] = []
     if api_key_enabled:
-        if required_scopes := app.config.get("MCP_REQUIRED_SCOPES", []):
-            logger.warning(
-                "MCP_REQUIRED_SCOPES=%r is configured, but API key tokens use "
-                "the scopes stored on each key instead. Unscoped API keys "
-                "retain legacy RBAC-only behavior.",
-                required_scopes,
-            )
         raw_prefixes: str | Sequence[str] = app.config.get(
             "FAB_API_KEY_PREFIXES", ["sst_"]
         )
@@ -948,6 +1016,7 @@ def _build_composite_verifier(
         api_key_prefixes=api_key_prefixes,
         app=app,
         guest_verifier=guest_verifier,
+        required_scopes=required_scopes,
     )
 
 

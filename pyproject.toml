@@ -109,7 +109,7 @@ dependencies = [
     "shillelagh[gsheetsapi]>=1.4.5, <2.0",
     "sshtunnel>=0.5.1, <0.6",
     "simplejson>=4.3.0",
-    "slack_sdk>=3.46.0, <4",
+    "slack_sdk>=3.53.0, <4",
     "sqlalchemy>=2.0.59, <2.1",
     "sqlalchemy-continuum>=2.0.0, <3.0.0",
     "sqlalchemy-utils>=0.43.0, <0.44", # expanding lowerbound to work with pydoris
@@ -119,7 +119,7 @@ dependencies = [
     # superset/sql/parse.py also imports the private `_traverse_scope` and
     # `_traverse_ctes` from sqlglot.optimizer.scope, which any release may move:
     # run tests/unit_tests/sql/parse_tests.py when bumping
-    "sqlglot>=30.31.0, <31", # 30.16.0 adds Trino inline UDF IF/CASE routine statement parsing
+    "sqlglot>=30.38.0, <31", # 30.16.0 adds Trino inline UDF IF/CASE routine statement parsing
     # newer pandas needs 0.9+
     "tabulate>=0.10.0, <1.0",
     "typing-extensions>=4.16.0, <5",

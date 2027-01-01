@@ -78,9 +78,7 @@ export default class extends Generator {
     [
       ['gitignore.erb', '.gitignore'],
       ['babel.config.erb', 'babel.config.js'],
-      ['jest.config.erb', 'jest.config.js'],
       ['package.erb', 'package.json'],
-      ['package-lock.erb', 'package-lock.json'],
       ['README.erb', 'README.md'],
       ['tsconfig.json', 'tsconfig.json'],
       ['src/index.erb', 'src/index.ts'],

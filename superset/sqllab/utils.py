@@ -19,15 +19,20 @@ from __future__ import annotations
 from typing import Any, TYPE_CHECKING
 
 import pyarrow as pa
+from flask import current_app as app
 from flask_babel import gettext as __
 from jinja2.exceptions import TemplateError
 
 from superset import db, is_feature_enabled
 from superset.common.db_query_status import QueryStatus
+from superset.constants import (
+    QUERY_EXECUTED_SCRIPT_KEY,
+    QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY,
+)
 from superset.daos.database import DatabaseDAO
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetErrorException, SupersetParseError
-from superset.models.sql_lab import TabState
+from superset.models.sql_lab import Query, TabState
 from superset.sql.parse import process_jinja_sql, SQLScript, Table
 
 if TYPE_CHECKING:
@@ -164,6 +169,42 @@ def validate_export_sql(sql: str, engine: str) -> None:
             ),
             status=400,
         )
+
+
+def get_export_sql(query: Query, *, check_mode: bool = True) -> str:
+    """Return the SQL an export reruns, preferring a stored read-only script.
+
+    A stored script is refused when it was stored for the other
+    ``MUTATE_AFTER_SPLIT`` mode, because replaying it would apply the mutator
+    twice or not at all. Pass ``check_mode=False`` to only pick the SQL, for
+    callers that do not replay it themselves.
+    """
+    if query.select_sql:
+        return query.select_sql
+    script = query.extra.get(QUERY_EXECUTED_SCRIPT_KEY)
+    if isinstance(script, str) and is_export_sql_read_only(
+        script, query.database.db_engine_spec.engine
+    ):
+        stored_mode = query.extra.get(QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY)
+        if (
+            check_mode
+            and isinstance(stored_mode, bool)
+            and stored_mode != bool(app.config["MUTATE_AFTER_SPLIT"])
+        ):
+            raise SupersetErrorException(
+                SupersetError(
+                    message=__(
+                        "The MUTATE_AFTER_SPLIT setting changed after this query "
+                        "ran, so its export cannot be replayed faithfully. Run the "
+                        "query again, then export."
+                    ),
+                    error_type=SupersetErrorType.RESULTS_BACKEND_ERROR,
+                    level=ErrorLevel.ERROR,
+                ),
+                status=400,
+            )
+        return script
+    return query.executed_sql
 
 
 def scan_partition_macros(sql: str, database: Database) -> tuple[set[Table], bool]:
