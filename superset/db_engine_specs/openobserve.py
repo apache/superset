@@ -233,15 +233,17 @@ class OpenObserveEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
-        return "to_timestamp_seconds({col})"
+        # The casts are for floating-point columns, which these functions reject in
+        # the DataFusion versions that older OpenObserve releases are built on.
+        return "to_timestamp_seconds({col}::BIGINT)"
 
     @classmethod
     def epoch_ms_to_dttm(cls) -> str:
-        return "to_timestamp_millis({col})"
+        return "to_timestamp_millis({col}::BIGINT)"
 
     @classmethod
     def epoch_us_to_dttm(cls) -> str:
-        return "to_timestamp_micros({col})"
+        return "to_timestamp_micros({col}::BIGINT)"
 
     @classmethod
     def convert_dttm(
