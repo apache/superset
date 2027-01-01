@@ -119,7 +119,11 @@ const FilterControl = ({
       <FilterControlTitleBox>
         <FilterControlTitleGroup data-test="filter-control-title-group">
           {isHiddenFilter ? (
-            <Tooltip title={displayName} placement="top">
+            <Tooltip
+              title={displayName}
+              placement="top"
+              styles={{ root: { pointerEvents: 'none' } }}
+            >
               {title}
             </Tooltip>
           ) : (

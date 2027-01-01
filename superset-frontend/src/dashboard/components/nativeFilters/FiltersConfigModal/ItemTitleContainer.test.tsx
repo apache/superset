@@ -24,12 +24,12 @@ import { HiddenFilterIdsContext } from './HiddenFilterIdsContext';
 const LONG_NAME =
   'A very long filter name that would otherwise wrap onto several lines and push the icons';
 
-const setup = (hiddenIds: string[] = []) =>
+const setup = (hiddenIds: string[] = [], title = LONG_NAME) =>
   render(
     <DndContext>
       <HiddenFilterIdsContext.Provider value={new Set(hiddenIds)}>
         <ItemTitleContainer
-          getItemTitle={() => LONG_NAME}
+          getItemTitle={() => title}
           onChange={jest.fn()}
           onRemove={jest.fn()}
           restoreItem={jest.fn()}
@@ -43,14 +43,44 @@ const setup = (hiddenIds: string[] = []) =>
     </DndContext>,
   );
 
-test('a long name is shown in full in a tooltip', async () => {
+const scrollWidthSpy = jest.spyOn(HTMLElement.prototype, 'scrollWidth', 'get');
+
+beforeEach(() => {
+  window.featureFlags = { HIDDEN_NATIVE_FILTERS: true };
+  scrollWidthSpy.mockReturnValue(0);
+});
+
+afterEach(() => {
+  window.featureFlags = {};
+});
+
+test('a short name has no tooltip', async () => {
+  setup(['NATIVE_FILTER-1'], 'Region');
+  await userEvent.hover(screen.getByText('Region'));
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+});
+
+test('a truncated name shows in full in a tooltip that ignores the pointer', async () => {
+  scrollWidthSpy.mockReturnValue(500);
   setup(['NATIVE_FILTER-1']);
-  const name = screen.getByText(LONG_NAME);
-  await userEvent.hover(name);
-  expect(await screen.findByRole('tooltip')).toHaveTextContent(LONG_NAME);
+  await userEvent.hover(screen.getByText(LONG_NAME));
+  const tooltip = await screen.findByRole('tooltip');
+  expect(tooltip).toHaveTextContent(LONG_NAME);
+  expect(tooltip.closest('.ant-tooltip')).toHaveStyle({
+    'pointer-events': 'none',
+  });
 });
 
 test('a hidden filter gets the eye-off marker next to its name', () => {
   setup(['NATIVE_FILTER-1']);
   expect(screen.getByLabelText('Hidden from viewers')).toBeInTheDocument();
+});
+
+test('with the flag off names have no tooltip and no marker, as before', async () => {
+  window.featureFlags = {};
+  scrollWidthSpy.mockReturnValue(500);
+  setup(['NATIVE_FILTER-1']);
+  await userEvent.hover(screen.getByText(LONG_NAME));
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Hidden from viewers')).toBeNull();
 });

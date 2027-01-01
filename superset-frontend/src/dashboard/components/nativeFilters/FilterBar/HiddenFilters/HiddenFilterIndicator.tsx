@@ -75,7 +75,11 @@ const HiddenFilterTag = ({
   const hiddenMessage = t('Hidden from viewers. It still applies to charts.');
   return (
     <>
-      <Tooltip title={hiddenMessage} trigger={['hover', 'focus']}>
+      <Tooltip
+        title={hiddenMessage}
+        trigger={['hover', 'focus']}
+        styles={{ root: { pointerEvents: 'none' } }}
+      >
         <span css={{ display: 'inline-flex' }}>
           <Marker
             data-test="hidden-filter-indicator"

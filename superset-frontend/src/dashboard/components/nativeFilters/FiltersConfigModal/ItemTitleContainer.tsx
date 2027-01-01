@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { forwardRef, useContext, useState } from 'react';
+import { forwardRef, useContext, useEffect, useRef, useState } from 'react';
 
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
@@ -30,6 +30,7 @@ import {
 import { FilterRemoval } from './types';
 import { DraggableFilter } from './DraggableFilter';
 import { HiddenFilterIdsContext } from './HiddenFilterIdsContext';
+import { isHiddenNativeFiltersEnabled } from '../hiddenFilterUtils';
 
 export const ItemTitle = styled.div`
   ${({ theme }) => `
@@ -64,6 +65,52 @@ const StyledWarning = styled(Icons.ExclamationCircleOutlined)`
     margin-left: auto;
   }
 `;
+
+/**
+ * A filter name on one line. The full name shows in a tooltip only when the
+ * text is actually cut off, and the tooltip never takes pointer events, so it
+ * cannot swallow a click meant for a neighbouring item.
+ */
+const TruncatedTitle = ({ title }: { title: string }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const [truncated, setTruncated] = useState(false);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) {
+      return undefined;
+    }
+    const measure = () =>
+      setTruncated(element.scrollWidth > element.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [title]);
+
+  return (
+    <Tooltip
+      title={truncated ? title : undefined}
+      placement="right"
+      styles={{ root: { pointerEvents: 'none' } }}
+    >
+      <div
+        ref={ref}
+        css={{
+          minWidth: 0,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {title}
+      </div>
+    </Tooltip>
+  );
+};
 
 const Container = styled.div<{ isDragging: boolean }>`
   height: 100%;
@@ -114,6 +161,7 @@ const ItemTitleContainer = forwardRef<HTMLDivElement, Props>(
   ) => {
     const [isDragging, setIsDragging] = useState(false);
     const hiddenFilterIds = useContext(HiddenFilterIdsContext);
+    const hiddenFiltersEnabled = isHiddenNativeFiltersEnabled();
 
     useDndMonitor({
       onDragStart: () => {
@@ -148,31 +196,39 @@ const ItemTitleContainer = forwardRef<HTMLDivElement, Props>(
           aria-selected={isActive}
         >
           <div
-            css={{
-              display: 'flex',
-              flex: 1,
-              minWidth: 0,
-              alignItems: 'center',
-            }}
-          >
-            {isRemoved ? (
-              <div>{t('(Removed)')}</div>
-            ) : (
-              <Tooltip title={getItemTitle(id)} placement="top">
-                <div
-                  css={{
+            css={
+              hiddenFiltersEnabled
+                ? {
+                    display: 'flex',
+                    flex: 1,
                     minWidth: 0,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {getItemTitle(id)}
-                </div>
-              </Tooltip>
+                    alignItems: 'center',
+                  }
+                : { display: 'flex', width: '100%', alignItems: 'center' }
+            }
+          >
+            {hiddenFiltersEnabled ? (
+              isRemoved ? (
+                <div>{t('(Removed)')}</div>
+              ) : (
+                <TruncatedTitle title={getItemTitle(id)} />
+              )
+            ) : (
+              <div
+                css={{
+                  alignItems: 'center',
+                  display: 'flex',
+                  wordBreak: 'break-all',
+                }}
+              >
+                {isRemoved ? t('(Removed)') : getItemTitle(id)}
+              </div>
             )}
-            {!isRemoved && hiddenFilterIds.has(id) && (
-              <Tooltip title={t('Hidden from viewers')}>
+            {hiddenFiltersEnabled && !isRemoved && hiddenFilterIds.has(id) && (
+              <Tooltip
+                title={t('Hidden from viewers')}
+                styles={{ root: { pointerEvents: 'none' } }}
+              >
                 <Icons.EyeInvisibleOutlined
                   className="hidden-filter-marker"
                   iconSize="s"
@@ -211,7 +267,11 @@ const ItemTitleContainer = forwardRef<HTMLDivElement, Props>(
             )}
           </div>
           <div
-            css={{ alignSelf: 'flex-start', marginLeft: 'auto', flexShrink: 0 }}
+            css={{
+              alignSelf: 'flex-start',
+              marginLeft: 'auto',
+              ...(hiddenFiltersEnabled ? { flexShrink: 0 } : {}),
+            }}
           >
             {isRemoved ? null : (
               <Icons.DeleteOutlined
