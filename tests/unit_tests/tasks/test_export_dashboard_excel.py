@@ -208,7 +208,12 @@ def test_happy_path_uploads_and_emails(mocks: dict[str, Any]) -> None:
     _run()
 
     mocks["storage_backend"].upload_file.assert_called_once()
-    assert list(uploaded["sheets"].keys()) == ["10 - First", "20 - Second"]
+    # A multi-sheet workbook ends with the Export Summary table of contents.
+    assert list(uploaded["sheets"].keys()) == [
+        "10 - First",
+        "20 - Second",
+        "Export Summary",
+    ]
     mocks["email"].send_export_email.assert_called_once()
     mocks["email"].build_success_email.assert_called_once()
     # The email labels its timestamps "UTC", so expires_at is handed over as a
@@ -872,7 +877,11 @@ def test_images_mode_embeds_non_table_and_keeps_tables_tabular(
     # ...and the table chart still goes through the data path.
     mocks["ChartDataCommand"].return_value.run.assert_called_once()
 
-    assert set(uploaded["sheets"].keys()) == {"10 - Line", "20 - Tbl"}
+    assert list(uploaded["sheets"].keys()) == [
+        "10 - Line",
+        "20 - Tbl",
+        "Export Summary",
+    ]
     # Exactly one embedded image (the non-table chart).
     assert len(uploaded["media"]) == 1
 
@@ -1383,7 +1392,9 @@ def test_partial_failure_appends_summary_sheet(mocks: dict[str, Any]) -> None:
     _run()
 
     assert "Export Summary" in uploaded["sheets"]
-    lines = [str(cell) for row in uploaded["sheets"]["Export Summary"] for cell in row]
+    # The summary text is in column A; the table of contents widens the sheet,
+    # so other columns read back as padding.
+    lines = [str(row[0]) for row in uploaded["sheets"]["Export Summary"]]
     # Grouped under the email's per-reason note, not a bare list of names.
     note = next(i for i, cell in enumerate(lines) if "no saved query context" in cell)
     assert "20 - Bad" in lines[note + 1]
@@ -1423,7 +1434,29 @@ def test_multi_query_chart_gets_indexed_sheet_names(mocks: dict[str, Any]) -> No
 
     _run()
 
-    assert list(uploaded["sheets"].keys()) == ["10 - Multi", "10.1 - Multi"]
+    assert list(uploaded["sheets"].keys()) == [
+        "10 - Multi",
+        "10.1 - Multi",
+        "Export Summary",
+    ]
+
+
+def test_single_chart_workbook_has_no_summary_sheet(mocks: dict[str, Any]) -> None:
+    """A single-chart workbook with no skipped charts has no Export Summary tab."""
+    mocks["get_charts_in_layout_order"].return_value = [_chart(10, "First")]
+    mocks["ChartDataCommand"].return_value.run.return_value = {
+        "queries": [{"colnames": ["a"], "data": [{"a": 1}]}]
+    }
+    uploaded: dict[str, Any] = {}
+
+    def _capture(path: str, bucket: str, key: str) -> None:
+        uploaded["sheets"] = _read_sheets(path)
+
+    mocks["storage_backend"].upload_file.side_effect = _capture
+
+    _run()
+
+    assert list(uploaded["sheets"].keys()) == ["10 - First"]
 
 
 def test_lock_released_and_failure_recorded_when_user_resolution_fails(
