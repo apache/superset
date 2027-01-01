@@ -34,6 +34,7 @@ from superset.db_engine_specs.base import (
     BasicParametersSchema,
     BasicParametersType,
     BasicPropertiesType,
+    ColumnTypeMapping,
     DatabaseCategory,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -185,7 +186,15 @@ class MssqlEngineSpec(BasicParametersMixin, BaseEngineSpec):
         " DATEDIFF(WEEK, 0, DATEADD(DAY, -1, {col})), 0)",
     }
 
-    column_type_mappings = (
+    column_type_mappings: tuple[ColumnTypeMapping, ...] = (
+        # T-SQL `timestamp` is a synonym for `rowversion`, a binary(8) version
+        # stamp with no date or time in it. SQLAlchemy's own `TIMESTAMP` type
+        # can't render string literals, so `String` keeps text filters compiling.
+        (
+            re.compile(r"^(timestamp|rowversion)\b", re.IGNORECASE),
+            types.String(),
+            GenericDataType.STRING,
+        ),
         (
             re.compile(r"^smalldatetime.*", re.IGNORECASE),
             SMALLDATETIME(),
