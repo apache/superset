@@ -185,6 +185,12 @@ assists people when migrating to a new version.
   columns are unchanged, since that spec also serves SQL Anywhere, where
   `timestamp` is a real datetime.
 
+- Firebird columns whose date format is `epoch_ms` or `epoch_us` now keep their
+  sub-second part when converted to timestamps, and values before 1970 are no
+  longer rounded up to the next second. Existing charts on such columns may show
+  different timestamps or groupings, and cached results may show the old values
+  until they expire.
+
 - IBM Netezza columns whose date format is `epoch_ms` or `epoch_us` now keep
   their sub-second part when converted to timestamps. Previously an integer
   column was divided by 1000 in integer arithmetic (twice for `epoch_us`),
