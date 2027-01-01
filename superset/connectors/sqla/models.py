@@ -1820,7 +1820,7 @@ class TableColumn(AuditMixinNullable, ImportExportMixin, CertificationMixin, Mod
             and self.table
             and self.db_engine_spec.supports_temporal_column_shift
             and (offset_hours := self.table.offset or 0)
-            and not self.table._has_valid_dataset_timezone()
+            and not self.table._zone_name_replaces_sql_offset()
         ):
             effective_offset_hours = get_effective_hours_offset(
                 self.db_engine_spec,
@@ -2992,7 +2992,7 @@ class SqlaTable(
                 apply_dataset_offset
                 and self.db_engine_spec.supports_temporal_column_shift
                 and (offset_hours := self.offset or 0)
-                and not self._has_valid_dataset_timezone()
+                and not self._zone_name_replaces_sql_offset()
             ):
                 effective_offset_hours = get_effective_hours_offset(
                     self.db_engine_spec,

@@ -133,7 +133,11 @@ from superset.utils.core import (
 )
 from superset.utils.fetch_memory_cap import fetch_memory_cap_disabled
 from superset.utils.pandas_postprocessing.utils import unescape_separator
-from superset.utils.temporal_semantics import parse_dataset_zone, TemporalSemantics
+from superset.utils.temporal_semantics import (
+    FEATURE_FLAG as TIMEZONE_FEATURE_FLAG,
+    parse_dataset_zone,
+    TemporalSemantics,
+)
 from superset.utils.timing_metrics import (
     chart_tags,
     elapsed_ms,
@@ -413,9 +417,12 @@ def temporal_cache_parts(datasource: Any) -> list[Any] | None:
     ``None`` means no zone is in effect. Callers must then add nothing, so that
     existing cache entries and thumbnails stay valid.
 
-    A name that ``parse_dataset_zone`` rejects has a fragment too, with the feature
-    flag off as well, because the Hours offset did not move its time buckets before.
+    With the feature flag off there is never a fragment. With it on, a name that
+    ``parse_dataset_zone`` rejects has one too, because the Hours offset then moves
+    time buckets that it does not move with the flag off.
     """
+    if not feature_flag_manager.is_feature_enabled(TIMEZONE_FEATURE_FLAG):
+        return None
     semantics = getattr(datasource, "temporal_semantics", None)
     if isinstance(semantics, TemporalSemantics) and not semantics.is_unchanged:
         return list(semantics.cache_key_parts())

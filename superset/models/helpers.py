@@ -2584,6 +2584,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """
         return parse_dataset_zone(self.get_dataset_timezone()) is not None
 
+    def _zone_name_replaces_sql_offset(self) -> bool:
+        """
+        Whether the stored zone name keeps the Hours offset out of time buckets in SQL.
+
+        With the feature flag off any name does, usable or not. ``normalize_dttm_col``
+        then adds the offset to the labels when the name does not resolve.
+        """
+        if feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+            return self._has_valid_dataset_timezone()
+        return bool(self.get_dataset_timezone())
+
     @property
     def temporal_semantics(self) -> "TemporalSemantics":
         """
@@ -8714,7 +8725,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             (self.offset or 0)
                             if displayed_bucket_shifted
                             # A SQL-shifted grouping already matches the label.
-                            and not db_engine_spec.supports_temporal_column_shift
+                            and not (
+                                db_engine_spec.supports_temporal_column_shift
+                                and not self._zone_name_replaces_sql_offset()
+                            )
                             # pandas skips the offset only for a valid timezone.
                             and not self._has_valid_dataset_timezone()
                             else 0
