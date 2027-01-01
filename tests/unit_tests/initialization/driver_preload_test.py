@@ -80,7 +80,7 @@ def test_preload_driver_modules_tolerates_import_failure(
 
     def fake_import(name: str, *args: object, **kwargs: object) -> object:
         if name == "snowflake.connector":
-            return _raise()
+            _raise()
         return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
