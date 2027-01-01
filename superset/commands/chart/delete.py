@@ -17,7 +17,6 @@
 import logging
 from collections import defaultdict
 from functools import partial
-from typing import Optional
 
 from flask_babel import lazy_gettext as _
 
@@ -92,31 +91,32 @@ def build_blocked_by_reports_message(
 class DeleteChartCommand(BaseCommand):
     def __init__(self, model_ids: list[int]):
         self._model_ids = model_ids
-        self._models: Optional[list[Slice]] = None
 
     @transaction(on_error=partial(on_error, reraise=ChartDeleteFailedError))
     def run(self) -> None:
-        self.validate()
-        assert self._models
-        ChartDAO.delete(self._models)
+        ChartDAO.delete(self._load_charts())
 
     def validate(self) -> None:
-        # Validate/populate model exists
-        self._models = ChartDAO.find_by_ids(self._model_ids)
-        if not self._models or len(self._models) != len(self._model_ids):
+        self._load_charts()
+
+    def _load_charts(self) -> list[Slice]:
+        """Load the charts and check that the caller can delete them."""
+        charts = ChartDAO.find_by_ids(self._model_ids)
+        if not charts or len(charts) != len(self._model_ids):
             raise ChartNotFoundError()
         # Check there are no associated ReportSchedules
         if reports := ReportScheduleDAO.find_by_chart_ids(self._model_ids):
             raise ChartDeleteFailedReportsExistError(
                 build_blocked_by_reports_message(
-                    self._models,
+                    charts,
                     reports,
                     single_target=len(self._model_ids) == 1,
                 )
             )
         # Check editorship
-        for model in self._models:
+        for chart in charts:
             try:
-                security_manager.raise_for_editorship(model)
+                security_manager.raise_for_editorship(chart)
             except SupersetSecurityException as ex:
                 raise ChartForbiddenError() from ex
+        return charts
