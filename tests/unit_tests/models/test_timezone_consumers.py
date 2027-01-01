@@ -28,6 +28,7 @@ from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.charts.data.tree_export import _fill_bounds
+from superset.common.db_query_status import QueryStatus
 from superset.common.query_context_processor import (
     _apply_interval_overlap,
     _apply_time_range,
@@ -691,6 +692,7 @@ def test_a_compared_hour_is_joined_to_the_hour_it_was_shifted_from(
         table,
         "query",
         return_value=SimpleNamespace(
+            status=QueryStatus.SUCCESS,
             df=pd.DataFrame({"When": before, "ct": before.hour}),
             query="",
             sql_shifted_temporal_labels={"When"},
@@ -730,6 +732,7 @@ def test_raw_times_are_joined_as_the_compared_range_was_shifted(
         table,
         "query",
         return_value=SimpleNamespace(
+            status=QueryStatus.SUCCESS,
             df=pd.DataFrame({"When": [pd.Timestamp(compared)], "ct": [7]}),
             query="",
             sql_shifted_temporal_labels={"When"},
@@ -774,6 +777,7 @@ def test_raw_times_are_joined_past_the_hour_that_clocks_skip(
         table,
         "query",
         return_value=SimpleNamespace(
+            status=QueryStatus.SUCCESS,
             df=pd.DataFrame({"When": before, "ct": range(len(before))}),
             query="",
             sql_shifted_temporal_labels={"When"},
@@ -856,7 +860,10 @@ def test_an_inherited_period_is_joined_on_local_buckets(
         table,
         "query",
         return_value=SimpleNamespace(
-            df=frame(previous, 7), query="", sql_shifted_temporal_labels={"When"}
+            status=QueryStatus.SUCCESS,
+            df=frame(previous, 7),
+            query="",
+            sql_shifted_temporal_labels={"When"},
         ),
     )
     main = table.normalize_df(frame(bucket, 1), query, {"When"})
