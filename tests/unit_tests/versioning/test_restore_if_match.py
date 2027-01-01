@@ -94,6 +94,7 @@ def restore_doubles(
     query.filter.return_value.one_or_none.return_value = SimpleNamespace(
         operation_type=1,
         slug=entity.slug,
+        json_metadata=entity.json_metadata,
         database_id=entity.database_id,
         catalog=entity.catalog,
         schema=entity.schema,

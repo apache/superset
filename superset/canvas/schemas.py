@@ -114,6 +114,18 @@ class CanvasFromDashboardSchema(Schema):
     )
 
 
+class CanvasDuplicateSchema(Schema):
+    """What a duplicate may set; the rest comes from the source canvas."""
+
+    title = fields.String(
+        allow_none=True,
+        validate=Length(1, 500),
+        metadata={
+            "description": "Title of the new canvas; 'Copy of <title>' by default."
+        },
+    )
+
+
 class CanvasPutSchema(DiscardIsManagedExternallyMixin, Schema):
     title = fields.String(
         validate=Length(1, 500), metadata={"description": title_description}

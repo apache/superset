@@ -56,7 +56,34 @@ logger = logging.getLogger(__name__)
 ALERT_SQL_LIMIT = 2
 # All sql statements have an applied LIMIT,
 # to avoid heavy loads done by a user mistake
+
 OPERATOR_FUNCTIONS = {">=": ge, ">": gt, "<=": le, "<": lt, "==": eq, "!=": ne}
+
+
+def _is_null_value(value: Any) -> bool:
+    """
+    Whether an alert query result counts as NULL.
+
+    ``pd.isna`` answers element-wise for list/array values -- how drivers
+    return ARRAY columns -- so testing its result directly raises
+    ``ValueError``. A container is a present value, never NULL, so only a
+    scalar answer from ``pd.isna`` can mean NULL here.
+    """
+    if value is None:
+        return True
+    result = pd.isna(value)
+    return bool(result) if isinstance(result, (bool, np.bool_)) else False
+
+
+def _is_zero_value(value: Any) -> bool:
+    """Whether an alert query result is the scalar zero.
+
+    Comparing a container against ``0`` can likewise answer element-wise
+    (ndarray) or with ``pd.NA``; neither is the scalar zero the NOT_NULL
+    validator treats as "nothing to report".
+    """
+    result = value == 0
+    return bool(result) if isinstance(result, (bool, np.bool_)) else False
 
 
 class AlertCommand(BaseCommand):
@@ -85,8 +112,7 @@ class AlertCommand(BaseCommand):
 
         if self._is_validator_not_null:
             self._report_schedule.last_value_row_json = str(result)
-            is_null_or_nan = result is None or pd.isna(result)
-            triggered = bool(result != 0 and not is_null_or_nan)
+            triggered = not _is_null_value(result) and not _is_zero_value(result)
             if not triggered:
                 logger.debug(
                     "Alert not triggered for report_schedule_id=%s, "
@@ -123,7 +149,7 @@ class AlertCommand(BaseCommand):
         self._validate_result(rows)
         value = rows[0][1]
         # Normalize NULL/NaN to None for consistency with _validate_operator
-        if value is None or pd.isna(value):
+        if _is_null_value(value):
             return None, "Query returned NULL value"
         return value, None
 
@@ -153,13 +179,18 @@ class AlertCommand(BaseCommand):
     ) -> tuple[float | None, str | None]:
         self._validate_result(rows)
 
-        if rows[0][1] is None or pd.isna(rows[0][1]):
+        value = rows[0][1]
+        if _is_null_value(value):
             return None, "Query returned NULL value"
 
-        if rows[0][1] == 0:
+        if _is_zero_value(value):
             return 0.0, None
+        if isinstance(value, (list, tuple, set, dict, np.ndarray)):
+            # A container has no numeric reading; float() would either raise
+            # or, for a one-element array, quietly unwrap it.
+            raise AlertQueryInvalidTypeError()
         try:
-            return float(rows[0][1]), None
+            return float(value), None
         except (AssertionError, TypeError, ValueError) as ex:
             raise AlertQueryInvalidTypeError() from ex
 

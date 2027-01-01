@@ -15747,6 +15747,9 @@ msgstr "தாவல் செயலில் இல்லையெனில் 
 msgid "Pause auto-refresh"
 msgstr "தானியங்கி புதுப்பித்தலை அமைக்கவும்"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 #, fuzzy
 msgid "Pending"
 msgstr "நிலுவையில் உள்ளது"

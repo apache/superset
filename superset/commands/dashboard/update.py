@@ -243,6 +243,7 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
 
         self._validate_title(model, properties, exceptions)
         self._validate_limits(model, properties, exceptions)
+        self._validate_stored_metadata(model, properties, exceptions)
         if exceptions:
             raise DashboardInvalidError(exceptions=exceptions)
 
@@ -292,6 +293,36 @@ class UpdateDashboardCommand(UpdateMixin, BaseCommand):
             )
         if errors:
             exceptions.append(ValidationError(errors))
+
+    @staticmethod
+    def _validate_stored_metadata(
+        model: Dashboard,
+        properties: dict[str, Any],
+        exceptions: list[ValidationError],
+    ) -> None:
+        """Refuse an update whose ``json_metadata`` cannot be merged into the
+        stored metadata.
+
+        ``run`` merges a submitted ``json_metadata`` into the stored one after
+        it deactivates reports and emails their owners, and stored metadata
+        that is malformed JSON or not an object fails that merge. An update
+        that sends no ``json_metadata`` merges nothing and is not checked.
+        """
+        if not properties.get("json_metadata"):
+            return
+        stored: object
+        try:
+            stored = model.params_dict
+        except json.JSONDecodeError:
+            stored = None
+        if not isinstance(stored, dict):
+            exceptions.append(
+                ValidationError(
+                    "The dashboard's stored metadata is not a JSON object, so "
+                    "the update cannot be merged into it.",
+                    field_name="json_metadata",
+                )
+            )
 
     def _validate_layout_chart_nodes(
         self, model: Dashboard, properties: dict[str, Any]

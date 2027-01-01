@@ -285,6 +285,8 @@ def test_connect_convert_dttm(
         ("Datetime('UTC')", DateTime, None, GenericDataType.TEMPORAL, True),
         ("Datetime64(3)", DateTime, None, GenericDataType.TEMPORAL, True),
         ("Datetime64(3, 'UTC')", DateTime, None, GenericDataType.TEMPORAL, True),
+        # ClickHouse compares intervals with plain numbers
+        ("IntervalDay", Integer, None, GenericDataType.NUMERIC, False),
     ],
 )
 def test_connect_get_column_spec(
