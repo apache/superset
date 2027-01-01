@@ -51,12 +51,15 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "convert_dashboard_to_canvas": "report",
     "create_canvas_draft": "token",
     "delete_canvas_draft": "error",
+    "duplicate_canvas": "revision",
     "get_canvas_draft": "definition",
     "create_canvas": "revision",
     "get_canvas": "definition",
+    "list_canvas_versions": "versions",
     "list_canvases": "canvases",
     "preview_widget": "sample_rows",
     "get_canvas_data": "widgets",
+    "restore_canvas_version": "restored_to",
     "update_canvas": "revision",
     "get_widget_control_schema": "control_schema",
     "list_widget_types": "widget_types",
@@ -111,6 +114,7 @@ EXPECTED_TOOL_OUTPUT_FIELDS = {
     "get_widget_info": "widget_type",
     "health_check": "status",
     "list_annotation_layers": "annotation_layers",
+    "list_chart_types": "chart_types",
     "list_chart_versions": "versions",
     "list_charts": "charts",
     "list_dashboard_versions": "versions",
@@ -178,6 +182,7 @@ MUTATING_TOOLS = {
     "create_theme",
     "create_virtual_dataset",
     "delete_canvas_draft",
+    "duplicate_canvas",
     "delete_chart",
     "delete_dashboard",
     "delete_dataset",
@@ -197,6 +202,7 @@ MUTATING_TOOLS = {
     "manage_native_filters",
     "remove_chart_from_dashboard",
     "restore_chart",
+    "restore_canvas_version",
     "restore_chart_version",
     "restore_dashboard",
     "restore_dashboard_version",
@@ -238,6 +244,7 @@ DESTRUCTIVE_TOOLS = {
     "manage_dashboard_roles",
     "manage_native_filters",
     "remove_chart_from_dashboard",
+    "restore_canvas_version",
     "restore_chart_version",
     "restore_dashboard_version",
     "update_chart",
@@ -833,7 +840,11 @@ def test_commit_canvas_draft_removed_when_agents_may_not_publish(
 
     removed = {call.args[0] for call in mock_remove.call_args_list}
     # Every tool that publishes a canvas goes; the draft tools stay.
-    assert {"commit_canvas_draft", "convert_dashboard_to_canvas"} <= removed
+    assert {
+        "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
+        "duplicate_canvas",
+    } <= removed
     assert "apply_canvas_draft_ops" not in removed
     assert "create_canvas" not in removed
 
@@ -850,7 +861,11 @@ async def test_disabled_tools_match_discovery_without_mutating_registry() -> Non
     for tool in tools:
         server.add_tool(tool)
     original = {tool.name for tool in tools}
-    disabled = configured | {"convert_dashboard_to_canvas"}
+    disabled = configured | {
+        "convert_dashboard_to_canvas",
+        "restore_canvas_version",
+        "duplicate_canvas",
+    }
     assert disabled <= original
     with (
         patch("superset.mcp_service.flask_singleton.app", flask_app),
@@ -1026,8 +1041,10 @@ async def test_deleted_state_documentation_matches_list_schemas() -> None:
 
 
 VERSION_HISTORY_TOOLS: set[str] = {
+    "list_canvas_versions",
     "list_chart_versions",
     "list_dashboard_versions",
+    "restore_canvas_version",
     "restore_chart_version",
     "restore_dashboard_version",
 }

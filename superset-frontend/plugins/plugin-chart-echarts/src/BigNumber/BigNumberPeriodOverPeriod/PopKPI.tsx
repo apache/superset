@@ -115,6 +115,7 @@ export default function PopKPI(props: PopKPIProps) {
   const [comparisonRange, setComparisonRange] = useState<string>('');
 
   useEffect(() => {
+    let isCurrent = true;
     if (!currentTimeRangeFilter || (!shift && !startDateOffset)) {
       setComparisonRange('');
     } else if (!isEmpty(shift) || startDateOffset) {
@@ -126,6 +127,8 @@ export default function PopKPI(props: PopKPIProps) {
         timezone ?? undefined,
       );
       Promise.resolve(promise).then((res: any) => {
+        // The filter, the shift or the time zone changed while this was loading.
+        if (!isCurrent) return;
         const dates = res?.value?.match(DEFAULT_DATE_PATTERN);
         const [parsedStartDate, parsedEndDate] = dates ?? [];
         const newShift = getTimeOffset({
@@ -143,6 +146,7 @@ export default function PopKPI(props: PopKPIProps) {
           undefined,
           timezone ?? undefined,
         ).then(res => {
+          if (!isCurrent) return;
           const response: string[] = ensureIsArray(res.value);
           const firstRange: string = response.flat()[0];
           const rangeText = firstRange.split('vs\n');
@@ -152,6 +156,9 @@ export default function PopKPI(props: PopKPIProps) {
         });
       });
     }
+    return () => {
+      isCurrent = false;
+    };
   }, [
     currentTimeRangeFilter,
     shift,

@@ -100,7 +100,7 @@ export type DatabaseObject = {
   parameters?: DatabaseParameters;
 
   // Performance
-  cache_timeout?: string;
+  cache_timeout?: string | null;
   allow_run_async?: boolean;
 
   // SQL Lab

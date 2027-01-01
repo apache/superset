@@ -202,7 +202,9 @@ export default function transformProps(chartProps: ChartProps) {
   if (!bigNumber && !prevNumber) {
     percentDifferenceNum = 0;
   } else if (!bigNumber || !prevNumber) {
-    percentDifferenceNum = bigNumber ? 1 : -1;
+    // A whole step in the direction of the change: going from 0 to a loss
+    // is a decrease, and from a loss to 0 an increase
+    percentDifferenceNum = bigNumber - prevNumber > 0 ? 1 : -1;
   } else {
     percentDifferenceNum = (bigNumber - prevNumber) / Math.abs(prevNumber);
   }

@@ -14,8 +14,8 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""``restore_version_endpoint`` answers a time range limits refusal of a
-version restore like the entity's own writes do, never with a 500."""
+"""``restore_version_endpoint`` answers a time range limits or update-validation
+refusal of a version restore like the entity's own writes do, never with a 500."""
 
 from __future__ import annotations
 
@@ -26,6 +26,10 @@ from uuid import uuid4
 from flask import current_app
 from marshmallow import ValidationError
 
+from superset.commands.dashboard.exceptions import (
+    DashboardInvalidError,
+    DashboardLayoutInvalidError,
+)
 from superset.commands.exceptions import TimeRangeLimitsRestoreError
 from superset.time_range_limits.policy import unavailable_error
 from superset.versioning.api_helpers import restore_version_endpoint
@@ -43,11 +47,12 @@ class _FailedError(Exception):
     pass
 
 
-def _endpoint(error: Exception) -> tuple[MagicMock, Any]:
+def _endpoint(error: Exception, **class_vars: Any) -> tuple[MagicMock, Any]:
     command_cls = MagicMock(
         not_found_exc=_NotFoundError,
         forbidden_exc=_ForbiddenError,
         failed_exc=_FailedError,
+        **class_vars,
     )
     command_cls.return_value.run.side_effect = error
     api = MagicMock()
@@ -89,3 +94,24 @@ def test_unverifiable_limits_answer_503(app_context: None) -> None:
         unavailable_error(source="global").error_type
     )
     api.response_422.assert_not_called()
+
+
+def test_update_validation_refusal_answers_422_keyed_by_field(
+    app_context: None,
+) -> None:
+    """The command's ``invalid_exc`` is answered as the update endpoint answers
+    the same validation failure."""
+    message = "The native filters reference datasets that are not available: 7"
+    api, response = _endpoint(
+        DashboardLayoutInvalidError(
+            exceptions=[
+                ValidationError(message, field_name="native_filter_configuration")
+            ]
+        ),
+        invalid_exc=DashboardInvalidError,
+    )
+
+    api.response_422.assert_called_once_with(
+        message={"native_filter_configuration": [message]}
+    )
+    assert response is api.response_422.return_value
