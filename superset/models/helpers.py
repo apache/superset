@@ -516,15 +516,20 @@ def _skip_space_and_block_comments(
     """
     Index of the next token after whitespace and block comments.
 
-    With ``line_comments``, ``--`` comments are skipped up to their newline
-    as well. Returns ``None`` for an unterminated comment. The scan is
-    linear: a regular expression repeating a comment group backtracks badly
-    on an expression with many leading comments and no projection modifier.
+    With ``line_comments``, line comments are skipped up to their newline
+    as well: ``--`` everywhere, ``#`` on MySQL and ``//`` on Snowflake.
+    Returns ``None`` for an unterminated comment. The scan is linear: a
+    regular expression repeating a comment group backtracks badly on an
+    expression with many leading comments and no projection modifier.
     """
     while True:
         while index < len(expression) and expression[index].isspace():
             index += 1
-        if line_comments and expression.startswith("--", index):
+        if (
+            line_comments
+            and index < len(expression)
+            and (expression.startswith(("--", "//"), index) or expression[index] == "#")
+        ):
             end = expression.find("\n", index)
             if end == -1:
                 return None

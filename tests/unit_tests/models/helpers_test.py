@@ -4986,6 +4986,27 @@ def test_calculated_temporal_column_non_atomic_expression_is_grouped(
     assert f"({expression})" in sql, sql
 
 
+@pytest.mark.parametrize(
+    "comment,dialect", [("# units", "mysql"), ("// units", "snowflake")]
+)
+def test_grouped_metric_literal_column_leading_line_comment(
+    comment: str, dialect: str
+) -> None:
+    """
+    A MySQL ``#`` (or Snowflake ``//``) comment ahead of the modifier is
+    skipped like a ``--`` comment, so ``DISTINCT`` stays outside the
+    grouping parentheses instead of generating ``(DISTINCT -a)``.
+    """
+    import sqlglot
+
+    from superset.models.helpers import grouped_metric_literal_column
+
+    sql = str(grouped_metric_literal_column(f"{comment}\nDISTINCT -a").compile())
+    assert sql == f"{comment}\nDISTINCT (-a)"
+    # The grouped form parses in its dialect; ``(DISTINCT -a)`` does not.
+    assert sqlglot.parse_one(f"SELECT {sql} AS uniq FROM t", dialect=dialect)
+
+
 @pytest.mark.parametrize("comment", ["-- shifted", "# shifted", "// shifted"])
 def test_grouped_literal_column_keeps_closing_paren_out_of_line_comment(
     comment: str,
