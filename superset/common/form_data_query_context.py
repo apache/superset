@@ -565,12 +565,14 @@ def _base_query_object(  # noqa: C901
             if isinstance(filter_, dict) and filter_.get("col") is not None
         )
         query["filters"] = filters
-        if extras := freeform_where_having(form_data):
-            query["extras"] = extras
+        if freeform := freeform_where_having(form_data):
+            query["extras"] = freeform
 
-    extras = dict(query.get("extras") or {})
+    extras: dict[str, Any] = dict(query.get("extras") or {})
     if form_data.get("time_grain_sqla") is not None:
         extras["time_grain_sqla"] = form_data["time_grain_sqla"]
+    if form_data.get("exclude_incomplete_period"):
+        extras["exclude_incomplete_period"] = True
     if extras:
         query["extras"] = extras
 
@@ -1647,6 +1649,14 @@ def _big_number_queries(
                 "post_processing": [],
             }
         )
+        # Without its time axis, this query has to name the column whose
+        # unfinished period is left out.
+        x_axis = form_data.get("x_axis")
+        if form_data.get("exclude_incomplete_period") and isinstance(x_axis, str):
+            overall["extras"] = {
+                **(query.get("extras") or {}),
+                "incomplete_period_column": x_axis,
+            }
         queries.append(overall)
     return queries
 

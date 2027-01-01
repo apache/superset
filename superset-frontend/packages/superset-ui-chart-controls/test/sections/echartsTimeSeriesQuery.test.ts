@@ -73,3 +73,16 @@ test.each(sections)(
     });
   },
 );
+
+test.each(sections)(
+  'places exclude_incomplete_period directly under the time grain in %s',
+  (_, section) => {
+    const rowNames = getRowNames(section.controlSetRows);
+    const grainRowIndex = rowNames.findIndex(
+      row => row.length === 1 && row[0] === 'time_grain_sqla',
+    );
+
+    expect(grainRowIndex).toBeGreaterThanOrEqual(0);
+    expect(rowNames[grainRowIndex + 1]).toEqual(['exclude_incomplete_period']);
+  },
+);

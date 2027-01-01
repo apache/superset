@@ -208,6 +208,21 @@ const time_grain_sqla: SharedControlConfig<'SelectControl'> = {
   sortComparator: () => 0, // Disable frontend sorting to preserve backend order
 };
 
+const exclude_incomplete_period: SharedControlConfig<'CheckboxControl'> = {
+  type: 'CheckboxControl',
+  label: t('Exclude unfinished period'),
+  default: false,
+  description: t(
+    'Leave out the current period of the time grain, such as the current month, ' +
+      'because its value is not comparable with those of finished periods. ' +
+      'Follows the time grain of a dashboard filter.',
+  ),
+  // Semantic views build their queries without this option.
+  visibility: props =>
+    displayTimeRelatedControls(props) &&
+    !String(props.form_data?.datasource ?? '').endsWith('__semantic_view'),
+};
+
 /**
  * The mapping to hand the time control's partition-pruning indicator, or `null`
  * when this time range is not mirrored.
@@ -568,6 +583,7 @@ const controlConfigs = {
   granularity,
   granularity_sqla: dndGranularitySqlaControl,
   time_grain_sqla,
+  exclude_incomplete_period,
   time_range,
   row_limit,
   limit,

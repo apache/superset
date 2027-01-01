@@ -1782,8 +1782,18 @@
             "description": "Explicit semantic dimension grains; null selects native.",
             "type": "object"
           },
+          "exclude_incomplete_period": {
+            "description": "If true, rows of the time grain's current period and of later periods are left out, so the last point of a time series is not a partial one. Has no effect without a time grain.",
+            "nullable": true,
+            "type": "boolean"
+          },
           "having": {
             "description": "HAVING clause to be added to aggregate queries using AND operator.",
+            "type": "string"
+          },
+          "incomplete_period_column": {
+            "description": "Name of the dataset column `exclude_incomplete_period` applies to. Only needed by a query that does not select its time axis.",
+            "nullable": true,
             "type": "string"
           },
           "instant_time_comparison_range": {

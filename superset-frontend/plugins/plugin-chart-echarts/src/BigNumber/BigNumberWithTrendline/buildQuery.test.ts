@@ -97,3 +97,35 @@ test('BigNumberWithTrendline buildQuery returns two queries only for raw aggrega
   const queryContextSum = buildQuery({ ...baseFormData, aggregation: 'sum' });
   expect(queryContextSum.queries.length).toBe(1);
 });
+
+test('BigNumberWithTrendline buildQuery leaves the unfinished period out of the overall value too', () => {
+  const { queries } = buildQuery({
+    ...baseFormData,
+    aggregation: 'raw',
+    x_axis: 'order_date',
+    time_grain_sqla: 'P1M',
+    exclude_incomplete_period: true,
+  } as QueryFormData);
+
+  expect(queries[0].extras).toMatchObject({
+    time_grain_sqla: 'P1M',
+    exclude_incomplete_period: true,
+  });
+  expect(queries[0].extras).not.toHaveProperty('incomplete_period_column');
+  expect(queries[1].extras).toMatchObject({
+    time_grain_sqla: 'P1M',
+    exclude_incomplete_period: true,
+    incomplete_period_column: 'order_date',
+  });
+});
+
+test('BigNumberWithTrendline buildQuery names no column when the unfinished period is kept', () => {
+  const { queries } = buildQuery({
+    ...baseFormData,
+    aggregation: 'raw',
+    x_axis: 'order_date',
+  } as QueryFormData);
+
+  expect(queries[1].extras).not.toHaveProperty('exclude_incomplete_period');
+  expect(queries[1].extras).not.toHaveProperty('incomplete_period_column');
+});

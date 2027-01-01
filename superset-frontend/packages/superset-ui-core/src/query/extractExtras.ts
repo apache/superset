@@ -96,6 +96,9 @@ export default function extractExtras(formData: QueryFormData): ExtractedExtra {
 
   // SQL
   extras.time_grain_sqla = extract.time_grain_sqla || formData.time_grain_sqla;
+  if (formData.exclude_incomplete_period) {
+    extras.exclude_incomplete_period = true;
+  }
   extract.granularity =
     extract.granularity_sqla ||
     formData.granularity ||

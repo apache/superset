@@ -1302,6 +1302,21 @@ class ChartDataExtrasSchema(Schema):
         validate=validate_time_grain_sqla,
         allow_none=True,
     )
+    exclude_incomplete_period = fields.Boolean(
+        metadata={
+            "description": "If true, rows of the time grain's current period and of "
+            "later periods are left out, so the last point of a time series is not "
+            "a partial one. Has no effect without a time grain.",
+        },
+        allow_none=True,
+    )
+    incomplete_period_column = fields.String(
+        metadata={
+            "description": "Name of the dataset column `exclude_incomplete_period` "
+            "applies to. Only needed by a query that does not select its time axis.",
+        },
+        allow_none=True,
+    )
     instant_time_comparison_range = fields.String(
         metadata={
             "description": "This is only set using the new time comparison controls "

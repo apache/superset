@@ -60,6 +60,15 @@ export default function buildQuery(formData: QueryFormData) {
       queries.push({
         ...baseQueryObject,
         columns: [...(isRawMetric ? [] : timeColumn)],
+        // Without its time axis, this query has to name the column whose
+        // unfinished period is left out.
+        ...(formData.exclude_incomplete_period &&
+          typeof formData.x_axis === 'string' && {
+            extras: {
+              ...baseQueryObject.extras,
+              incomplete_period_column: formData.x_axis,
+            },
+          }),
         is_timeseries: !isRawMetric,
         post_processing: isRawMetric
           ? []

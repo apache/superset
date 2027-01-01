@@ -69,6 +69,10 @@ export type QueryObjectExtras = Partial<{
   relative_start?: string;
   relative_end?: string;
   time_grain_sqla?: TimeGranularity;
+  /** Leave out the time grain's current, unfinished period */
+  exclude_incomplete_period?: boolean;
+  /** The dataset column above applies to, for a query without a time axis */
+  incomplete_period_column?: string;
   /** WHERE condition */
   where?: string;
   /** Instant Time Comparison */

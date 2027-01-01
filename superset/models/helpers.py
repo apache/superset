@@ -7476,6 +7476,111 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             return None
         return and_(True, *l)
 
+    def get_incomplete_period_filter(
+        self,
+        axis: ColumnElement,
+        time_col: Optional["TableColumn"],
+    ) -> Optional[ColumnElement]:
+        """
+        Keep only the rows of periods that have ended: ``axis`` < its value now.
+
+        ``axis`` is the time axis as the query groups it, truncated to the time
+        grain. The current period comes from the same expression with the current
+        time in place of the column, so the database itself decides where the
+        period starts. Python can't: whether ``P1W`` starts on a Sunday or a
+        Monday depends on the engine, and a "week ending" grain labels a row with
+        a later date than its own.
+
+        :param axis: the time axis, as selected by the query
+        :param time_col: the dataset column behind it, or None for custom SQL
+        :return: the filter, or None when the axis has no time grain
+        """
+        if isinstance(axis, Label):
+            axis = axis.element
+        if not isinstance(axis, TimestampExpression):
+            return None
+
+        # The clock and the adjustments of a relative time range such as "Last
+        # month", so that both agree about which period is the current one.
+        now = cast(
+            datetime,
+            self.adjust_time_bounds(
+                None, get_dataset_now(self) or datetime.now(), time_col
+            )[1],
+        )
+        if time_col is not None:
+            literal = self.dttm_sql_literal(now, time_col)
+        else:
+            literal = (
+                self.db_engine_spec.convert_dttm(
+                    "TIMESTAMP", now, db_extra=self.db_extra
+                )
+                or self.db_engine_spec.convert_dttm(
+                    "DATETIME", now, db_extra=self.db_extra
+                )
+                or f"""'{now.strftime("%Y-%m-%d %H:%M:%S.%f")}'"""
+            )
+
+        def at_current_time(expression: ColumnElement) -> ColumnElement:
+            # Hour Offset, text and epoch conversions nest inside the grain.
+            if isinstance(expression, TimestampExpression):
+                return TimestampExpression(
+                    expression.name,
+                    at_current_time(expression.col),
+                    type_=expression.type,
+                )
+            return literal_column(literal)
+
+        return axis < at_current_time(axis)
+
+    def _get_incomplete_period_axis(
+        self,
+        columns: list[Column],
+        select_exprs: list[Any],
+        granularity: str | None,
+        extras: dict[str, Any],
+        template_processor: BaseTemplateProcessor | None,
+    ) -> tuple[ColumnElement | None, Optional["TableColumn"]]:
+        """
+        The time axis that `get_incomplete_period_filter` compares, and its column.
+
+        A query without a time axis of its own, such as the overall value of a
+        Big Number with Trendline, names the column of the chart's axis in
+        ``extras``. Only the name of a dataset column is accepted there, never an
+        expression: request validation doesn't look for SQL in that field.
+        """
+        columns_by_name = {col.column_name: col for col in self.columns}
+        selected = {expr.key: expr for expr in select_exprs}
+
+        for axis_column in get_base_axis_columns(columns):
+            expression = cast(AdhocColumn, axis_column).get("sqlExpression")
+            return (
+                selected.get(utils.get_column_name(axis_column)),
+                columns_by_name.get(expression.strip()) if expression else None,
+            )
+        if utils.DTTM_ALIAS in selected:
+            return (
+                selected[utils.DTTM_ALIAS],
+                columns_by_name.get(granularity) if granularity else None,
+            )
+
+        name = extras.get("incomplete_period_column") or granularity
+        time_grain = extras.get("time_grain_sqla")
+        if not time_grain or not name or name not in columns_by_name:
+            return None, None
+        axis, _unused = self.adhoc_column_to_sqla(
+            {
+                "columnType": "BASE_AXIS",
+                "isColumnReference": True,
+                "label": name,
+                "sqlExpression": name,
+                "timeGrain": time_grain,
+            },
+            template_processor=template_processor,
+            apply_dataset_offset=True,
+        )
+        return axis, columns_by_name[name]
+
     def string_time_filter_template(self, time_col: "TableColumn") -> str | None:
         """
         The engine's conversion for a time range filter on ``time_col``, when it
@@ -9210,6 +9315,26 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 pass
         where_clause_and += self.get_sqla_row_level_filters(template_processor)
         if extras:
+            if extras.get("exclude_incomplete_period"):
+                period_axis, period_column = self._get_incomplete_period_axis(
+                    columns,
+                    select_exprs,
+                    granularity,
+                    extras,
+                    template_processor,
+                )
+                if (
+                    period_axis is not None
+                    and (
+                        period_filter := self.get_incomplete_period_filter(
+                            period_axis, period_column
+                        )
+                    )
+                    is not None
+                ):
+                    # A filter on the rows, so the series-limit ranking below
+                    # gets it too and picks the top series of the shown periods.
+                    where_clause_and.append(period_filter)
             where = extras.get("where")
             if where:
                 where = self._process_select_expression(
