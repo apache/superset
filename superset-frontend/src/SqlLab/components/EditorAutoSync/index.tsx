@@ -72,13 +72,10 @@ const EditorAutoSync: FC = () => {
   );
   const queryEditorsById = useMemo(
     () =>
-      queryEditors.reduce(
-        (acc, queryEditor) => {
-          acc[queryEditor.id] = queryEditor;
-          return acc;
-        },
-        {} as Record<string, QueryEditor>,
-      ),
+      queryEditors.reduce<Record<string, QueryEditor>>((acc, queryEditor) => {
+        acc[queryEditor.id] = queryEditor;
+        return acc;
+      }, {}),
     [queryEditors],
   );
   const unsavedQueryEditor = useSelector<SqlLabRootState, UnsavedQueryEditor>(

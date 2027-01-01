@@ -877,12 +877,12 @@ export function stableSerialize(value: unknown): string {
             // Null-prototype accumulator: a plain object would treat a
             // ``__proto__`` key as a prototype assignment and silently drop
             // it from the output, hiding a genuine schema difference.
-            .reduce(
+            .reduce<Record<string, unknown>>(
               (acc: Record<string, unknown>, k) => {
                 acc[k] = (val as Record<string, unknown>)[k];
                 return acc;
               },
-              Object.create(null) as Record<string, unknown>,
+              Object.create(null),
             )
         : val,
     ) ?? ''

@@ -112,13 +112,10 @@ export function formatDuration(
   const nonZeroUnits = unitOrder
     .slice(firstIdx, firstIdx + 2)
     .filter(unit => durObject[unit] > 0)
-    .reduce(
-      (obj, unit) => {
-        obj[unit] = durObject[unit];
-        return obj;
-      },
-      {} as Record<string, number>,
-    );
+    .reduce<Record<string, number>>((obj, unit) => {
+      obj[unit] = durObject[unit];
+      return obj;
+    }, {});
   return getCachedDurationFormatter(locale).format(nonZeroUnits);
 }
 

@@ -299,13 +299,13 @@ const sectionsToExpand = (
   datasource: Dataset,
 ): string[] =>
   // avoid expanding time section if datasource doesn't include time column
-  sections.reduce(
+  sections.reduce<string[]>(
     (acc, section) =>
       (section.expanded || !section.label) &&
       (!isTimeSection(section) || hasTimeColumn(datasource))
         ? [...acc, String(section.label)]
         : acc,
-    [] as string[],
+    [],
   );
 
 function getState(

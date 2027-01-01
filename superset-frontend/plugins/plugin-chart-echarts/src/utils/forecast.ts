@@ -58,15 +58,12 @@ export const isConfidenceBandSeries = (name?: OptionName): boolean => {
 export const extractForecastSeriesContexts = (
   seriesNames: string[],
 ): { [key: string]: ForecastSeriesEnum[] } =>
-  seriesNames.reduce(
-    (agg, name) => {
-      const context = extractForecastSeriesContext(name);
-      const currentContexts = agg[context.name] || [];
-      currentContexts.push(context.type);
-      return { ...agg, [context.name]: currentContexts };
-    },
-    {} as { [key: string]: ForecastSeriesEnum[] },
-  );
+  seriesNames.reduce<{ [key: string]: ForecastSeriesEnum[] }>((agg, name) => {
+    const context = extractForecastSeriesContext(name);
+    const currentContexts = agg[context.name] || [];
+    currentContexts.push(context.type);
+    return { ...agg, [context.name]: currentContexts };
+  }, {});
 
 /**
  * Collapses raw ECharts series ids onto the names used to key tooltip rows.

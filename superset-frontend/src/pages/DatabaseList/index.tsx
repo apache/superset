@@ -883,13 +883,16 @@ function DatabaseList({
     };
   }, [databaseModalOpen, connectModalOpen, canReadDatabase]);
 
-  const filteredDropDown = uploadDropdownMenu.reduce((prev, cur) => {
-    // eslint-disable-next-line no-param-reassign
-    cur.childs = cur.childs.filter(item => item.perm);
-    if (!cur.childs.length) return prev;
-    prev.push(cur);
-    return prev;
-  }, [] as MenuObjectProps[]);
+  const filteredDropDown = uploadDropdownMenu.reduce<MenuObjectProps[]>(
+    (prev, cur) => {
+      // eslint-disable-next-line no-param-reassign
+      cur.childs = cur.childs.filter(item => item.perm);
+      if (!cur.childs.length) return prev;
+      prev.push(cur);
+      return prev;
+    },
+    [],
+  );
 
   const menuData: SubMenuProps = {
     activeChild: 'Databases',

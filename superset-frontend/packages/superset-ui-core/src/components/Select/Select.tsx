@@ -294,9 +294,9 @@ const Select = forwardRef(
       // check to see if selectOptions are grouped
       let groupedOptions: SelectOptionsType;
       if (selectOptions.some(opt => opt.options)) {
-        groupedOptions = selectOptions.reduce(
+        groupedOptions = selectOptions.reduce<SelectOptionsType>(
           (acc, group) => [...acc, ...(group.options as SelectOptionsType)],
-          [] as SelectOptionsType,
+          [],
         );
       }
       const missingValues: SelectOptionsType = ensureIsArray(selectValue)

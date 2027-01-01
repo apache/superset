@@ -291,7 +291,7 @@ export const selectIndicatorsForChart = (
   ) {
     return cachedIndicatorsForChart[chartId];
   }
-  const indicators = matchingFilters.reduce(
+  const indicators = matchingFilters.reduce<Indicator[]>(
     (acc, filter) =>
       acc.concat(
         selectIndicatorsForChartFromFilter(
@@ -302,7 +302,7 @@ export const selectIndicatorsForChart = (
           rejectedColumns,
         ),
       ),
-    [] as Indicator[],
+    [],
   );
   indicators.sort((a, b) => a.name.localeCompare(b.name));
   cachedIndicatorsForChart[chartId] = indicators;

@@ -99,7 +99,7 @@ type EmptyQueryResults = Record<
 export function emptyQueryResults(
   queries: SqlLabRootState['sqlLab']['queries'],
 ) {
-  return Object.keys(queries).reduce((accu, key) => {
+  return Object.keys(queries).reduce<EmptyQueryResults>((accu, key) => {
     const { results } = queries[key];
     const query = {
       ...queries[key],
@@ -111,7 +111,7 @@ export function emptyQueryResults(
       [key]: query,
     };
     return updatedQueries;
-  }, {} as EmptyQueryResults);
+  }, {});
 }
 
 export function clearQueryEditors(queryEditors: QueryEditor[]) {

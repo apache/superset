@@ -750,7 +750,7 @@ const seriesQueriesData: ChartDataResponseResult[] = [
   ),
 ];
 
-const totalStackedValues = seriesQueriesData[0].data.reduce(
+const totalStackedValues = seriesQueriesData[0].data.reduce<number[]>(
   (totals, currentStack) => {
     const total = Object.keys(currentStack).reduce((stackSum, key) => {
       if (key === '__timestamp') return stackSum;
@@ -760,7 +760,7 @@ const totalStackedValues = seriesQueriesData[0].data.reduce(
     totals.push(total);
     return totals;
   },
-  [] as number[],
+  [],
 );
 
 test('Does transformProps transform series correctly should show labels when showValue is true', () => {

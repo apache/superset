@@ -97,14 +97,14 @@ export function useModalValidation({
   // Initialize validation status for all sections
   const initialValidationStatus = useMemo(
     () =>
-      sections.reduce((acc, section) => {
+      sections.reduce<ValidationObject>((acc, section) => {
         acc[section.key] = {
           hasErrors: false,
           errors: [],
           name: section.name,
         };
         return acc;
-      }, {} as ValidationObject),
+      }, {}),
     [sections],
   );
 
