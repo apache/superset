@@ -647,6 +647,25 @@ class DatasetPurgeImpactSchema(Schema):
     )
 
 
+def _parse_exported_extra(data: dict[str, Any]) -> None:
+    """
+    Parse ``extra`` in place if it was exported as a string.
+
+    The API stores any text in this field. Export writes a text it cannot parse
+    unchanged, and one that is JSON but not an object as that number, list or
+    other value. Anything that is not a JSON object is therefore read as no
+    value, so that a dataset can always be imported from its own export.
+    """
+    extra = data.get("extra")
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra) if extra.strip() else None
+        except ValueError:
+            extra = None
+    if "extra" in data:
+        data["extra"] = extra if isinstance(extra, dict) else None
+
+
 class ImportV1ColumnSchema(Schema):
     # pylint: disable=unused-argument
     @pre_load
@@ -654,8 +673,7 @@ class ImportV1ColumnSchema(Schema):
         """
         Fix for extra initially being exported as a string.
         """
-        if isinstance(data.get("extra"), str):
-            data["extra"] = json.loads(data["extra"])
+        _parse_exported_extra(data)
 
         return data
 
@@ -703,8 +721,7 @@ class ImportV1MetricSchema(Schema):
         """
         Fix for extra and currency initially being exported as a string.
         """
-        if isinstance(data.get("extra"), str):
-            data["extra"] = json.loads(data["extra"])
+        _parse_exported_extra(data)
 
         return data
 
@@ -742,19 +759,15 @@ class ImportV1DatasetSchema(Schema):
         Fix for extra initially being exported as a string.
         And fixed bug when exporting template_params as empty string.
         """
-        if isinstance(data.get("extra"), str):
-            try:
-                extra = data["extra"]
-                data["extra"] = json.loads(extra) if extra.strip() else None
-            except ValueError:
-                data["extra"] = None
+        _parse_exported_extra(data)
 
         if "template_params" in data and data["template_params"] == "":
             data["template_params"] = None
 
         # Older bundles carry the time zone in ``extra``.
         extra = data.get("extra")
-        if data.get("timezone") is None and (zone := get_extra_timezone(extra)):
+        zone = get_extra_timezone(extra)
+        if extra and zone and data.get("timezone") is None:
             data["timezone"] = zone
             extra.pop("timezone")
         if isinstance(data.get("timezone"), str):

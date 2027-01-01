@@ -27,7 +27,7 @@ for both scalar columns and m2m relationships.
 """
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from flask_appbuilder import Model
@@ -292,3 +292,54 @@ def test_relationship_filters_ignore_soft_deleted_related_rows(
             "Live chart",
             "Trashed chart",
         ]
+
+
+def test_relationship_filter_extra_criteria_narrow_every_operator(
+    session: Session,
+) -> None:
+    """Related rows outside ``extra_criteria`` count as absent."""
+    from superset.models.dashboard import Dashboard
+
+    Model.metadata.create_all(session.get_bind())
+    both = Slice(slice_name="both", datasource_id=1, datasource_type="table")
+    hidden_only = Slice(slice_name="hidden", datasource_id=1, datasource_type="table")
+    shown = Dashboard(dashboard_title="Shown", slices=[both])
+    hidden = Dashboard(dashboard_title="Hidden", slices=[both, hidden_only])
+    session.add_all([shown, hidden])
+    session.flush()
+
+    def names(operator: ColumnOperatorEnum, value: Any = None) -> list[str]:
+        query = _SliceDAO._apply_relationship_filter(
+            session.query(Slice),
+            Slice.dashboards,
+            "dashboards",
+            operator,
+            value,
+            extra_criteria=(Dashboard.dashboard_title == "Shown",),
+        )
+        return sorted(chart.slice_name for chart in query)
+
+    assert names(ColumnOperatorEnum.eq, shown.id) == ["both"]
+    assert names(ColumnOperatorEnum.eq, hidden.id) == []
+    assert names(ColumnOperatorEnum.ne, hidden.id) == ["both", "hidden"]
+    assert names(ColumnOperatorEnum.in_, [shown.id, hidden.id]) == ["both"]
+    assert names(ColumnOperatorEnum.nin, [hidden.id]) == ["both", "hidden"]
+    assert names(ColumnOperatorEnum.is_null) == ["hidden"]
+    assert names(ColumnOperatorEnum.is_not_null) == ["both"]
+
+
+def test_relationship_filter_rejects_a_composite_primary_key() -> None:
+    """A related model with a multi-column primary key fails with a clear error."""
+    from sqlalchemy import Column, Integer
+
+    column = MagicMock()
+    related = MagicMock()
+    related.primary_key = (Column("a", Integer), Column("b", Integer))
+
+    with (
+        patch("superset.daos.base.inspect", return_value=related),
+        pytest.raises(ValueError, match="single-column primary key"),
+    ):
+        _SliceDAO._apply_relationship_filter(
+            MagicMock(), column, "pairs", ColumnOperatorEnum.eq, 1
+        )

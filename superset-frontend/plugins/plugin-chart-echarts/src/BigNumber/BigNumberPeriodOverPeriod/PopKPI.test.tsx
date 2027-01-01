@@ -18,7 +18,13 @@
  */
 import fetchMock from 'fetch-mock';
 import rison from 'rison';
-import { render, screen, waitFor } from 'spec/helpers/testing-library';
+import {
+  act,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+} from 'spec/helpers/testing-library';
 import { supersetTheme } from '@apache-superset/core/theme';
 import PopKPI from './PopKPI';
 import { PopKPIProps } from './types';
@@ -151,6 +157,23 @@ test('no arrow renders when there is no difference', () => {
   expect(screen.queryByText('↓')).not.toBeInTheDocument();
 });
 
+const DATED_PROPS: PopKPIProps = {
+  ...baseProps,
+  shift: '1 day ago',
+  currentTimeRangeFilter: {
+    clause: 'WHERE',
+    comparator: 'Current day',
+    expressionType: 'SIMPLE',
+    operator: 'TEMPORAL_RANGE',
+    subject: 'ts',
+  },
+};
+
+const requestedRanges = (url: string) =>
+  rison.decode(decodeURIComponent(url.split('?q=')[1].replace(/\+/g, ' '))) as {
+    timezone: string;
+  }[];
+
 test('names the compared range in the time zone of the dataset', async () => {
   fetchMock.get('glob:*/api/v1/time_range/?q=*', {
     result: [
@@ -158,28 +181,72 @@ test('names the compared range in the time zone of the dataset', async () => {
       { since: '2026-05-13T00:00:00', until: '2026-05-14T00:00:00' },
     ],
   });
-  render(
-    <PopKPI
-      {...baseProps}
-      shift="1 day ago"
-      timezone="Asia/Tokyo"
-      currentTimeRangeFilter={{
-        clause: 'WHERE',
-        comparator: 'Current day',
-        expressionType: 'SIMPLE',
-        operator: 'TEMPORAL_RANGE',
-        subject: 'ts',
-      }}
-    />,
-  );
+  render(<PopKPI {...DATED_PROPS} timezone="Asia/Tokyo" />);
   const calls = () => fetchMock.callHistory.calls(/time_range/);
   await waitFor(() => expect(calls()).toHaveLength(2));
   calls().forEach(({ url }) => {
-    const ranges = rison.decode(
-      decodeURIComponent(url.split('?q=')[1].replace(/\+/g, ' ')),
-    ) as { timezone: string }[];
+    const ranges = requestedRanges(url);
     expect(ranges.map(({ timezone }) => timezone)).toEqual(
       ranges.map(() => 'Asia/Tokyo'),
     );
   });
 });
+
+test.each([
+  ['own range', 1],
+  ['comparison range', 2],
+])(
+  'ignores a late %s of the previous time zone',
+  async (_request, lateLength) => {
+    // The compared day differs by zone, to tell the answers apart.
+    const days: Record<string, string> = {
+      'Asia/Tokyo': '2026-05-13',
+      'America/New_York': '2026-05-12',
+    };
+    let answerLate = () => {};
+    const late = new Promise<void>(resolve => {
+      answerLate = resolve;
+    });
+    fetchMock.removeRoutes().clearHistory();
+    fetchMock.get('glob:*/api/v1/time_range/?q=*', async ({ url }) => {
+      const ranges = requestedRanges(url);
+      const [{ timezone }] = ranges;
+      if (timezone === 'Asia/Tokyo' && ranges.length === lateLength) {
+        await late;
+      }
+      const own = {
+        since: '2026-05-14T00:00:00',
+        until: '2026-05-15T00:00:00',
+      };
+      const compared = {
+        since: `${days[timezone]}T00:00:00`,
+        until: '2026-05-14T00:00:00',
+      };
+      return { result: [own, compared].slice(0, ranges.length) };
+    });
+    const requests = (zone: string) =>
+      fetchMock.callHistory
+        .calls(/time_range/)
+        .filter(({ url }) => requestedRanges(url)[0].timezone === zone);
+
+    const { rerender } = render(
+      <PopKPI {...DATED_PROPS} timezone="Asia/Tokyo" />,
+    );
+    await waitFor(() =>
+      expect(requests('Asia/Tokyo')).toHaveLength(lateLength),
+    );
+    rerender(<PopKPI {...DATED_PROPS} timezone="America/New_York" />);
+    userEvent.hover(screen.getByText('#'));
+    expect(
+      await screen.findByText(/Data for 2026-05-12 to 2026-05-14/),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      answerLate();
+      await fetchMock.callHistory.flush(true);
+    });
+    // A late answer must not ask for the comparison range either.
+    expect(requests('Asia/Tokyo')).toHaveLength(lateLength);
+    expect(screen.getByText(/Data for 2026-05-12/)).toBeInTheDocument();
+  },
+);

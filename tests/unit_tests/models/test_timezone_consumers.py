@@ -28,6 +28,7 @@ from freezegun import freeze_time
 from pytest_mock import MockerFixture
 
 from superset.charts.data.tree_export import _fill_bounds
+from superset.common.db_query_status import QueryStatus
 from superset.common.query_context_processor import (
     _apply_interval_overlap,
     _apply_time_range,
@@ -691,6 +692,7 @@ def test_a_compared_hour_is_joined_to_the_hour_it_was_shifted_from(
         table,
         "query",
         return_value=SimpleNamespace(
+            status=QueryStatus.SUCCESS,
             df=pd.DataFrame({"When": before, "ct": before.hour}),
             query="",
             sql_shifted_temporal_labels={"When"},
@@ -730,6 +732,7 @@ def test_raw_times_are_joined_as_the_compared_range_was_shifted(
         table,
         "query",
         return_value=SimpleNamespace(
+            status=QueryStatus.SUCCESS,
             df=pd.DataFrame({"When": [pd.Timestamp(compared)], "ct": [7]}),
             query="",
             sql_shifted_temporal_labels={"When"},
@@ -739,6 +742,52 @@ def test_raw_times_are_joined_as_the_compared_range_was_shifted(
     frame = table.processing_time_offsets(main, query)["df"]
     assert run.call_args.args[0]["from_dttm"] == pd.Timestamp(compared)
     assert frame[f"ct__{offset}"].tolist() == [7]
+
+
+@pytest.mark.parametrize(
+    ("zone", "times", "compared", "joined"),
+    [
+        # Clocks in New York skip 02:00 on 8 March.
+        ("America/New_York", ["02:15", "02:30"], ["03:15", "03:30"], [0, 1]),
+        ("America/New_York", ["01:15", "03:15"], ["01:15", "03:15"], [0, 1]),
+        # Clocks in Havana skip midnight on 8 March. Dates have no skipped time.
+        ("America/Havana", ["00:15"], ["01:15"], [0]),
+        ("America/Havana", ["00:00"], ["00:00"], [0]),
+    ],
+)
+def test_raw_times_are_joined_past_the_hour_that_clocks_skip(
+    mocker: MockerFixture,
+    zone: str,
+    times: list[str],
+    compared: list[str],
+    joined: list[int],
+) -> None:
+    table = _table()
+    table.extra = json.dumps({"timezone": zone})
+    time_range = f"2026-03-09T{times[0]} : 2026-03-09T03:45"
+    query = QueryObject(
+        datasource=table,
+        columns=[cast(Any, TIME_AXIS)],
+        metrics=[COUNT],
+        filters=[{"col": "ts", "op": "TEMPORAL_RANGE", "val": time_range}],
+        time_offsets=["1 day ago"],
+    )
+    before = pd.to_datetime([f"2026-03-08 {time}" for time in compared])
+    mocker.patch.object(
+        table,
+        "query",
+        return_value=SimpleNamespace(
+            status=QueryStatus.SUCCESS,
+            df=pd.DataFrame({"When": before, "ct": range(len(before))}),
+            query="",
+            sql_shifted_temporal_labels={"When"},
+        ),
+    )
+    axis = pd.to_datetime([f"2026-03-09 {time}" for time in times])
+    frame = table.processing_time_offsets(pd.DataFrame({"When": axis, "ct": 1}), query)[
+        "df"
+    ]
+    assert frame["ct__1 day ago"].tolist() == joined
 
 
 @pytest.mark.parametrize(
@@ -811,7 +860,10 @@ def test_an_inherited_period_is_joined_on_local_buckets(
         table,
         "query",
         return_value=SimpleNamespace(
-            df=frame(previous, 7), query="", sql_shifted_temporal_labels={"When"}
+            status=QueryStatus.SUCCESS,
+            df=frame(previous, 7),
+            query="",
+            sql_shifted_temporal_labels={"When"},
         ),
     )
     main = table.normalize_df(frame(bucket, 1), query, {"When"})

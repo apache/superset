@@ -132,6 +132,20 @@ def test_sheet_name_utf16_dedupe_and_workbook_acceptance(tmp_path: Path) -> None
     assert Path(out_path).stat().st_size > 0
 
 
+def test_sheet_name_strips_xml_control_characters(tmp_path: Path) -> None:
+    # Control characters forbidden by XML 1.0 (e.g. \x01, \x0b) must be stripped
+    # so xl/workbook.xml remains valid XML and openpyxl can reopen the file.
+    assert sanitize_sheet_name("1 - A\x01B\x0bC", set()) == "1 - ABC"
+
+    out_path = str(tmp_path / "control_chars.xlsx")
+    writer = StreamingXlsxWriter(out_path)
+    writer.add_sheet("1 - A\x01B", ["col"], [[1]])
+    writer.close()
+
+    sheets = _read_workbook(out_path)
+    assert list(sheets.keys()) == ["1 - AB"]
+
+
 # --- _sanitize_cell ---
 
 
@@ -173,11 +187,126 @@ def test_sanitize_cell_non_finite_decimals_blanked() -> None:
     assert _sanitize_cell(Decimal("-Infinity")) == ""
 
 
-def test_sanitize_cell_out_of_range_decimal_is_blanked() -> None:
+def test_sanitize_cell_out_of_range_decimal_keeps_exact_digits() -> None:
     # A Decimal too large for a float becomes inf (or, in edge cases, raises
-    # OverflowError); either way it must be neutralized rather than crash
-    # xlsxwriter or emit a bogus value.
-    assert _sanitize_cell(Decimal("1E10000")) == ""
+    # OverflowError); it must keep its exact digits as text, as the chart
+    # Excel export does, rather than blanking the cell.
+    assert _sanitize_cell(Decimal("1E10000")) == "1" + "0" * 10000
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        # Beyond Excel's 15 significant digits: exact text, not the float64
+        # rounding (9007199254740993 must not become 9007199254740992.0).
+        (Decimal("9007199254740993"), "9007199254740993"),
+        (Decimal("-9007199254740995"), "-9007199254740995"),
+        (Decimal("12345678901234567890.123"), "12345678901234567890.123"),
+        (Decimal("0.123456789012345678"), "0.123456789012345678"),
+        # Too small for float64: must not underflow to 0.0 or a subnormal.
+        (Decimal("1E-400"), "0." + "0" * 399 + "1"),
+        (Decimal("1.23456789012345E-320"), "0." + "0" * 319 + "123456789012345"),
+        # Fixed-point text past Excel's 32,767-char cell limit would be
+        # truncated to a different number; scientific form stays exact.
+        (Decimal("1E100000"), "1E+100000"),
+        (Decimal("1E-100000"), "1E-100000"),
+        # The same value built two ways must render the same: the
+        # fixed-point construction keeps all 32,768 digits in str(), so
+        # without folding trailing zeros into the exponent the writer
+        # truncates it to a tenfold-smaller number.
+        (Decimal("1" + "0" * 32767), "1E+32767"),
+        (Decimal("1E+32767"), "1E+32767"),
+        (Decimal("-1" + "0" * 32767), "-1E+32767"),
+        (Decimal("-1E+32767"), "-1E+32767"),
+        # Trailing zeros that alone push fixed-point past the limit fold
+        # away: 32,767 ones with a ".0" suffix fit as the 32,767 digits,
+        # in compact fixed-point, instead of blanking on the scientific
+        # form's exponent. This writer adds no formula-quoting
+        # apostrophe to negative text, so a negative value at exactly
+        # 32,767 characters fits here even though the chart export,
+        # which quotes it, must blank it; one more digit still blanks.
+        (Decimal("1" * 32767 + ".0"), "1" * 32767),
+        (Decimal("-" + "1" * 32766), "-" + "1" * 32766),
+        (Decimal("-" + "1" * 32766 + ".0"), "-" + "1" * 32766),
+        (Decimal("-" + "1" * 32767), ""),
+        # Scientific form at exactly 32,767 characters fits here; the
+        # chart export blanks it because its apostrophe takes it over.
+        (
+            Decimal((1, (1,) * 32762, -32767)),
+            format(Decimal((1, (1,) * 32762, -32767)), "E"),
+        ),
+        # Below the minimum normal float (2.2250738585072014E-308) a
+        # numeric cell is subnormal: 1E-308 passes a 15-digit comparison
+        # yet the worksheet stored 9.999999999999999E-309, so these keep
+        # their exact digits as text. Just above the minimum they stay
+        # numeric cells.
+        (Decimal("1E-308"), "0." + "0" * 307 + "1"),
+        (Decimal("-1E-308"), "-0." + "0" * 307 + "1"),
+        (Decimal("2.22E-308"), "0." + "0" * 307 + "222"),
+        (Decimal("2.22507385850720E-308"), "0." + "0" * 307 + "222507385850720"),
+        (Decimal("2.22507385850721E-308"), 2.22507385850721e-308),
+        (Decimal("2.23E-308"), 2.23e-308),
+        (Decimal("-2.23E-308"), -2.23e-308),
+        # More significant digits than one cell can hold: no exact
+        # rendering fits, so the cell is blank rather than truncated
+        # to a different number.
+        (Decimal("1234567890" * 4000), ""),
+        (Decimal("-" + "1234567890" * 4000), ""),
+        # Exactly representable decimals stay numeric cells.
+        (Decimal("42.5"), 42.5),
+        (Decimal("1000000000000000"), 1000000000000000.0),
+        (Decimal("1.2300"), 1.23),
+    ],
+)
+def test_sanitize_cell_decimal_precision(value: Decimal, expected: object) -> None:
+    assert _sanitize_cell(value) == expected
+
+
+def test_writer_keeps_decimal_precision(tmp_path: Path) -> None:
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet(
+        "data",
+        ["amount"],
+        [[Decimal("9007199254740993")], [Decimal("42.5")]],
+    )
+    writer.close()
+
+    sheets = _read_workbook(path)
+    assert sheets["data"] == [["amount"], ["9007199254740993"], [42.5]]
+
+
+def test_writer_decimal_cell_limit_and_subnormal(tmp_path: Path) -> None:
+    # Both constructions of 10**32767 land in the workbook as the same
+    # exact text (not a 32,767-char truncation), and the subnormal
+    # 1E-308 keeps its exact digits instead of the float's binary value.
+    # At the limit itself, 32,767 ones with a ".0" suffix fit in compact
+    # fixed-point, and a negative value of exactly 32,767 characters
+    # fits because this writer adds no quoting apostrophe to it.
+    path = str(tmp_path / "out.xlsx")
+    writer = StreamingXlsxWriter(path)
+    writer.add_sheet(
+        "data",
+        ["amount"],
+        [
+            [Decimal("1" + "0" * 32767)],
+            [Decimal("1E+32767")],
+            [Decimal("1E-308")],
+            [Decimal("1" * 32767 + ".0")],
+            [Decimal("-" + "1" * 32766)],
+        ],
+    )
+    writer.close()
+
+    sheets = _read_workbook(path)
+    assert sheets["data"] == [
+        ["amount"],
+        ["1E+32767"],
+        ["1E+32767"],
+        ["0." + "0" * 307 + "1"],
+        ["1" * 32767],
+        ["-" + "1" * 32766],
+    ]
 
 
 @pytest.mark.parametrize(

@@ -32,8 +32,10 @@ export interface DetailsPanelProps {
   onHighlightFilterSource: (path: string[]) => void;
   children: JSX.Element;
   popoverVisible: boolean;
+  popoverPinned?: boolean;
   popoverTriggerRef: RefObject<HTMLButtonElement>;
   setPopoverVisible: (visible: boolean) => void;
+  setPopoverPinned?: (pinned: boolean) => void;
 }
 
 const DetailsPanelPopover = ({
@@ -43,16 +45,19 @@ const DetailsPanelPopover = ({
   onHighlightFilterSource,
   children,
   popoverVisible,
+  popoverPinned = false,
   popoverTriggerRef,
   setPopoverVisible,
+  setPopoverPinned,
 }: DetailsPanelProps) => {
   const activeTabs = useSelector<RootState>(
     state => state.dashboardState?.activeTabs,
   );
 
   useEffect(() => {
+    setPopoverPinned?.(false);
     setPopoverVisible(false);
-  }, [activeTabs, setPopoverVisible]);
+  }, [activeTabs, setPopoverPinned, setPopoverVisible]);
 
   const indicatorKey = (indicator: Indicator): string =>
     `${indicator.column} - ${indicator.name} - ${indicator.path?.join('>') ?? ''}`;
@@ -73,6 +78,7 @@ const DetailsPanelPopover = ({
   };
 
   const closeAndFocusTrigger = () => {
+    setPopoverPinned?.(false);
     popoverTriggerRef?.current?.focus();
     setPopoverVisible(false);
   };
@@ -135,6 +141,7 @@ const DetailsPanelPopover = ({
             // keyboard activation lands on the menu item instead.
             const indicator = indicatorsByItemKey.get(key);
             if (indicator && 'key' in domEvent) {
+              domEvent.preventDefault();
               onHighlightFilterSource([
                 ...(indicator.path ?? []),
                 `LABEL-${indicator.column}`,
@@ -155,9 +162,12 @@ const DetailsPanelPopover = ({
         minWidth: 200,
         maxWidth: 300,
       }}
-      trigger={['hover']}
+      trigger={popoverVisible && popoverPinned ? ['click'] : ['hover']}
       open={popoverVisible}
-      onOpenChange={visible => setPopoverVisible(visible)}
+      onOpenChange={visible => {
+        setPopoverPinned?.(false);
+        setPopoverVisible(visible);
+      }}
       placement="bottomRight"
     >
       <span>{children}</span>

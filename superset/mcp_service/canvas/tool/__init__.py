@@ -21,11 +21,14 @@ from .convert_dashboard_to_canvas import convert_dashboard_to_canvas
 from .create_canvas import create_canvas
 from .create_canvas_draft import create_canvas_draft
 from .delete_canvas_draft import delete_canvas_draft
+from .duplicate_canvas import duplicate_canvas
 from .get_canvas import get_canvas
 from .get_canvas_data import get_canvas_data
 from .get_canvas_draft import get_canvas_draft
+from .list_canvas_versions import list_canvas_versions
 from .list_canvases import list_canvases
 from .preview_widget import preview_widget
+from .restore_canvas_version import restore_canvas_version
 from .update_canvas import update_canvas
 
 __all__ = [
@@ -35,10 +38,13 @@ __all__ = [
     "create_canvas",
     "create_canvas_draft",
     "delete_canvas_draft",
+    "duplicate_canvas",
     "get_canvas",
     "get_canvas_data",
     "get_canvas_draft",
+    "list_canvas_versions",
     "list_canvases",
     "preview_widget",
+    "restore_canvas_version",
     "update_canvas",
 ]

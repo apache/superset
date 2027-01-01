@@ -363,6 +363,22 @@ def _drop_skipped(
     return df if all(keep) else df[keep]
 
 
+def _nullable_integers_to_float(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Return ``df`` with nullable (masked or Arrow) integer columns as ``Float64``.
+
+    These columns cannot hold the fractions that interpolation writes. NumPy integer
+    columns are left alone: they upcast on their own, and stay exact when there is
+    nothing to fill.
+    """
+    df = df.copy(deep=False)
+    # by position: column labels can be None or repeated
+    for position, dtype in enumerate(df.dtypes):
+        if pd.api.types.is_extension_array_dtype(dtype) and dtype.kind in "iu":
+            df.isetitem(position, df.iloc[:, position].astype("Float64"))
+    return df
+
+
 def resample(  # pylint: disable=too-many-arguments
     df: pd.DataFrame,
     rule: str,
@@ -383,6 +399,10 @@ def resample(  # pylint: disable=too-many-arguments
 
     Projected row count is capped by ``MAX_RESAMPLE_ROWS`` (including calendar
     frequencies such as month/quarter/year).
+
+    Linear interpolation uses dated observations only. Undated rows never anchor
+    the line. Numeric series with off-grid observations are weighted by elapsed
+    time; other series keep evenly spaced periods.
 
     :param df: DataFrame to resample.
     :param rule: The offset string representing target conversion.
@@ -436,13 +456,36 @@ def resample(  # pylint: disable=too-many-arguments
     elif method == "linear":
         # interpolate() only supports numeric dtypes; leave non-numeric columns
         # as the NaN that resample's upsampling introduced for them.
+        df = _nullable_integers_to_float(df)
         resampled = _drop_skipped(df.resample(rule).asfreq(), rule, zone)
         _df = resampled.copy()
         numeric_cols = resampled.select_dtypes(include="number").columns
         # limit_area="inside" keeps interpolation between known points only;
         # the pandas default also flat-fills after the last valid value,
         # which is the separate "ffill" method's job.
-        _df[numeric_cols] = resampled[numeric_cols].interpolate(limit_area="inside")
+        # An undated row stays in the output, but never anchors the line.
+        is_dated = resampled.index.notna()
+        _df.loc[is_dated, numeric_cols] = resampled.loc[
+            is_dated, numeric_cols
+        ].interpolate(limit_area="inside")
+        # asfreq drops off-grid observations, which must still anchor interpolation.
+        # Only the columns that have one are weighted by time: the others keep
+        # evenly spaced periods (months differ in length), and a series doesn't
+        # change when another one is added. pandas can't time-weight durations.
+        off_grid = raw_df.loc[
+            raw_df.index.notna() & ~raw_df.index.isin(resampled.index), numeric_cols
+        ].select_dtypes(exclude="timedelta")
+        anchored = off_grid.columns[off_grid.notna().any()]
+        if len(anchored):
+            # method="time" cannot handle NaT, which a NULL timestamp leaves
+            # in the index, so only the dated rows are interpolated
+            dated = df.loc[df.index.notna(), anchored]
+            grid = resampled.index[resampled.index.notna()]
+            _df.loc[_df.index.notna(), anchored] = (
+                dated.reindex(dated.index.union(grid))
+                .interpolate(method="time", limit_area="inside")
+                .reindex(grid)
+            )
     elif method == "ffill" and not raw_df.empty:
         # Forward-fill real observations onto the padded bin edges so a
         # synthetic NaN end anchor sitting on a period edge (e.g. ``2024-01-31``

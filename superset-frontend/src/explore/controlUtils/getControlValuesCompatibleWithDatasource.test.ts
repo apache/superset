@@ -144,6 +144,25 @@ test('saved metric values', () => {
   ).toEqual(['saved_metric_2']);
 });
 
+test('saved metric values in tooltip contents', () => {
+  const metricItem = (name: string) => ({
+    item_type: 'metric',
+    metric_name: name,
+    label: name,
+  });
+
+  expect(
+    getValues({
+      ...sharedControls.metrics,
+      savedMetrics: [
+        { metric_name: 'saved_metric_1' },
+        { metric_name: 'saved_metric_2' },
+      ],
+      value: [metricItem('saved_metric_1'), metricItem('saved_metric_2')],
+    }),
+  ).toEqual([metricItem('saved_metric_2')]);
+});
+
 test('simple ad-hoc metric values', () => {
   const controlState = {
     ...sharedControls.metrics,
