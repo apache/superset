@@ -23,6 +23,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Optional, TYPE_CHECKING
 
 from fastmcp.server.auth.providers.jwt import JWTVerifier
+from fastmcp.utilities.auth import parse_scopes
 from flask import Flask
 
 from superset.constants import CHANGE_ME_GUEST_TOKEN_JWT_SECRET
@@ -201,10 +202,10 @@ MCP_RBAC_ENABLED = True
 MCP_DISABLED_TOOLS: set[str] = set()
 
 # Whether agents may publish canvases: commit_canvas_draft,
-# convert_dashboard_to_canvas, whose canvas is published as it is created,
-# and restore_canvas_version, which publishes an earlier definition. With
-# False those tools are removed and agents hand drafts to people to
-# publish from the canvas page.
+# convert_dashboard_to_canvas and duplicate_canvas, whose canvases are
+# published as they are created, and restore_canvas_version, which
+# publishes an earlier definition. With False those tools are removed and
+# agents hand drafts to people to publish from the canvas page.
 MCP_CANVAS_AGENT_PUBLISH = True
 
 # Structured MCP tool output is opt-in because some clients and transport
@@ -491,6 +492,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",
+        "duplicate_canvas",
         # Changes with every draft write; a cached read would be stale.
         "get_canvas_draft",
         "restore_canvas_version",
@@ -898,47 +900,61 @@ def _validate_guest_config(app: Flask) -> None:
         )
 
 
+def _get_required_scopes(app: Flask) -> list[str]:
+    """Return ``MCP_REQUIRED_SCOPES`` as a list, parsed as the JWT verifier does.
+
+    ``parse_scopes`` is what FastMCP's ``JWTVerifier`` applies to the same
+    setting, so a string value (comma- or space-separated, or a JSON array)
+    means the same scopes with and without JWT auth. A value that is not a
+    string or a collection of scopes refuses startup rather than leaving the
+    transport without the scopes the operator asked for.
+    """
+    parsed = parse_scopes(app.config.get("MCP_REQUIRED_SCOPES"))
+    if parsed is None:
+        return []
+    if isinstance(parsed, (set, frozenset)):
+        parsed = sorted(parsed, key=str)
+    if not isinstance(parsed, (list, tuple)):
+        # MCPAuthConfigError specifically: the bootstrap re-raises this type
+        # to refuse startup but swallows others. See _create_auth_provider.
+        raise MCPAuthConfigError(
+            "MCP_REQUIRED_SCOPES must be a list of scope strings (or a comma- "
+            f"or space-separated string), not {type(parsed).__name__}."
+        )
+    return [scope for item in parsed if (scope := str(item).strip())]
+
+
 def _warn_required_scopes(
-    app: Flask,
-    jwt_verifier: Any,
+    required_scopes: list[str],
     *,
     api_key_enabled: bool,
     guest_enabled: bool,
 ) -> None:
     """Log how ``MCP_REQUIRED_SCOPES`` applies to API keys and guest tokens.
 
-    ``CompositeTokenVerifier`` takes its ``required_scopes`` from the JWT
-    verifier, and FastMCP's transport refuses (HTTP 403) every accepted token
-    that lacks one of them, whichever verifier admitted it. An API key is
-    checked against the scopes stored on it, so a key without the required
-    scopes (including a key with no scopes) is refused. A guest token carries
-    no scopes, so every guest token is refused. Without a JWT verifier there
-    are no required scopes and the setting is not enforced.
+    ``required_scopes`` is what ``CompositeTokenVerifier`` enforces: the JWT
+    verifier's required scopes, or the configured ones when there is no JWT
+    verifier. FastMCP's transport refuses (HTTP 403) every accepted token that
+    lacks one of them, whichever verifier admitted it. An API key is checked
+    against the scopes stored on it, so a key without the required scopes
+    (including a key with no scopes) is refused. A guest token carries no
+    scopes, so every guest token is refused.
     """
-    if not (api_key_enabled or guest_enabled):
-        return
-    if not (configured := app.config.get("MCP_REQUIRED_SCOPES", [])):
-        return
-    if not (enforced := getattr(jwt_verifier, "required_scopes", None) or []):
-        logger.warning(
-            "MCP_REQUIRED_SCOPES=%r is not enforced on API keys or embedded "
-            "guest tokens because MCP_AUTH_ENABLED is off.",
-            configured,
-        )
+    if not required_scopes:
         return
     if api_key_enabled:
         logger.warning(
             "MCP_REQUIRED_SCOPES=%r is enforced on API keys: an API key whose "
             "stored scopes don't include all of them, including a key with no "
             "scopes, is refused with HTTP 403.",
-            enforced,
+            required_scopes,
         )
     if guest_enabled:
         logger.warning(
             "MCP_REQUIRED_SCOPES=%r is set and embedded guest tokens carry no "
             "scopes, so every guest token is refused with HTTP 403. Leave "
             "MCP_REQUIRED_SCOPES empty to accept embedded guest tokens.",
-            enforced,
+            required_scopes,
         )
 
 
@@ -953,10 +969,19 @@ def _build_composite_verifier(
 
     ``api_key_prefixes`` is left empty when API-key auth is disabled (e.g. a
     guest-only deployment) so API-key tokens are not silently accepted.
+
+    With a JWT verifier the composite enforces that verifier's required
+    scopes. Without one (``MCP_AUTH_ENABLED`` off) it takes
+    ``MCP_REQUIRED_SCOPES`` from config, so the setting applies to API keys
+    and guest tokens in both modes.
     """
+    required_scopes = (
+        _get_required_scopes(app)
+        if jwt_verifier is None
+        else list(getattr(jwt_verifier, "required_scopes", None) or [])
+    )
     _warn_required_scopes(
-        app,
-        jwt_verifier,
+        required_scopes,
         api_key_enabled=api_key_enabled,
         guest_enabled=guest_enabled,
     )
@@ -993,6 +1018,7 @@ def _build_composite_verifier(
         api_key_prefixes=api_key_prefixes,
         app=app,
         guest_verifier=guest_verifier,
+        required_scopes=required_scopes,
     )
 
 

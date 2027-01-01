@@ -24,7 +24,7 @@ from flask_babel import gettext as __
 from sqlalchemy import and_, or_
 
 from superset import db
-from superset.models.sql_lab import Query, TableSchema, TabState
+from superset.models.sql_lab import Query, SavedQuery, TableSchema, TabState
 from superset.superset_typing import FlaskResponse
 from superset.utils import json
 from superset.utils.core import get_user_id
@@ -50,6 +50,27 @@ class SavedQueryView(BaseSupersetView):
     @has_access
     def list(self) -> FlaskResponse:
         return super().render_app_template()
+
+
+def _resolve_saved_query_id(remote_id: object) -> int | None:
+    """
+    Return ``remote_id`` if it is the id of an existing saved query, else None.
+
+    The id comes from the client's editor state and may refer to a saved query
+    deleted from another tab or session. Such a stale link is dropped (with a
+    warning) so the tab can still be persisted. Values that are not plain
+    integers are treated as no link, without querying the database.
+    """
+    if not isinstance(remote_id, int) or isinstance(remote_id, bool):
+        return None
+    if db.session.query(SavedQuery.id).filter_by(id=remote_id).first() is None:
+        logger.warning(
+            "Saved query %d referenced by a new tab state no longer exists; "
+            "creating the tab without a saved query link",
+            remote_id,
+        )
+        return None
+    return remote_id
 
 
 def _get_tab_user_id(tab_state_id: int) -> int | None:
@@ -85,6 +106,7 @@ class TabStateView(BaseSupersetView):
     def post(self) -> FlaskResponse:
         try:
             query_editor = json.loads(request.form["queryEditor"])
+            saved_query_id = _resolve_saved_query_id(query_editor.get("remoteId"))
             tab_state = TabState(
                 user_id=get_user_id(),
                 # This is for backward compatibility
@@ -97,7 +119,7 @@ class TabStateView(BaseSupersetView):
                 sql=query_editor.get("sql", "SELECT ..."),
                 query_limit=query_editor.get("queryLimit"),
                 hide_left_bar=query_editor.get("hideLeftBar"),
-                saved_query_id=query_editor.get("remoteId"),
+                saved_query_id=saved_query_id,
                 template_params=query_editor.get("templateParams"),
             )
             (

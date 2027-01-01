@@ -60,6 +60,7 @@ TOOL_BUDGETS = {
     "apply_canvas_draft_ops": 6_800,
     "commit_canvas_draft": 800,
     "convert_dashboard_to_canvas": 1_600,
+    "duplicate_canvas": 1_400,
     "create_canvas_draft": 800,
     "delete_canvas_draft": 600,
     "get_canvas_draft": 700,
