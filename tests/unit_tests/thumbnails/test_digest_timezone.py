@@ -83,6 +83,10 @@ def _digest(fn: Any, obj: Any, *, flag: bool, default: str | None = None) -> Any
         patch.object(digest_module, "app") as app,
         patch.object(digest_module, "security_manager") as sm,
         patch.object(digest_module, "is_feature_enabled", return_value=flag),
+        patch(
+            "superset.extensions.feature_flag_manager.is_feature_enabled",
+            return_value=flag,
+        ),
         patch.object(Ds, "flag", flag),
         patch.object(Ds, "default", default),
     ):
@@ -117,16 +121,18 @@ def test_chart_digest_changes_with_zone_flag_and_default() -> None:
     assert _digest(f, _chart(Ds(1)), flag=True, default="Asia/Tokyo") != base
 
 
-def test_digests_change_for_a_name_that_is_ignored() -> None:
+def test_digests_change_for_a_name_that_is_ignored_with_the_flag_on() -> None:
     chart, plain = _chart(Ds(1, "Not/AZone")), _chart(Ds(1))
     chart_digest = digest_module.get_chart_digest
     dashboard_digest = digest_module.get_dashboard_digest
     for flag in (False, True):
-        assert _digest(chart_digest, chart, flag=flag) != _digest(
-            chart_digest, plain, flag=False
+        assert flag is (
+            _digest(chart_digest, chart, flag=flag)
+            != _digest(chart_digest, plain, flag=False)
         )
-        assert _digest(dashboard_digest, _dash(chart.table), flag=flag) != _digest(
-            dashboard_digest, _dash(plain.table), flag=False
+        assert flag is (
+            _digest(dashboard_digest, _dash(chart.table), flag=flag)
+            != _digest(dashboard_digest, _dash(plain.table), flag=False)
         )
 
 

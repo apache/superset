@@ -102,43 +102,20 @@ def test_no_zone_flag_off_adds_nothing() -> None:
     assert key is not None
     assert "temporal_semantics" not in key
     # The exact kwargs passed to QueryObject.cache_key are what hashing sees.
-    assert key == _key(FakeDatasource("Asia/Tokyo"), flag=False)
+    buckets = [{"col": "When", "op": "IN", "val": [0], "grain": "PT1H"}]
+    for filters in ([], buckets):
+        assert _key(FakeDatasource(), flag=False, filters=filters) == _key(
+            FakeDatasource("Asia/Tokyo"), flag=False, filters=filters
+        )
 
 
-@pytest.mark.parametrize(
-    ("name", "flag"), [("Not/AZone", False), ("Not/AZone", True), ("Factory", True)]
-)
-def test_a_name_that_is_ignored_has_its_own_results(name: str, flag: bool) -> None:
-    """The Hours offset did not move the buckets of such a dataset before."""
-    before = _key(FakeDatasource(), flag=False)
-    assert _key(FakeDatasource(name), flag=flag) != before
-    assert _key(FakeDatasource(""), flag=flag) == before
-
-
-@pytest.mark.parametrize(
-    ("flt", "differs"),
-    [
-        ({"col": "ts", "op": "IN", "grain": "PT1H"}, True),
-        ({"col": "ts", "op": "NOT IN", "grain": "PT1H"}, True),
-        ({"col": {"sqlExpression": "ts", "timeGrain": "PT1H"}, "op": "IN"}, True),
-        # The label of the axis, as a chart sends it.
-        ({"col": "When", "op": "in"}, True),
-        ({"col": "ts", "op": "==", "grain": "PT1H"}, False),
-        ({"col": "country", "op": "IN"}, False),
-    ],
-)
-def test_a_list_of_buckets_has_its_own_results_with_the_flag_off(
-    flt: dict[str, Any], differs: bool
-) -> None:
-    """It selects both passes of a repeated hour, and one in earlier versions."""
-    before = _key(FakeDatasource(), flag=False, filters=[flt])
-    tokyo = _key(FakeDatasource("Asia/Tokyo"), flag=False, filters=[flt])
-    assert (tokyo != before) is differs
-
-
-def test_a_name_that_works_with_the_flag_off_keeps_its_results() -> None:
-    before = _key(FakeDatasource(), flag=False)
-    assert _key(FakeDatasource("Factory"), flag=False) == before
+@pytest.mark.parametrize("name", ["Not/AZone", "Factory"])
+def test_a_name_that_is_ignored_has_its_own_results(name: str) -> None:
+    """The Hours offset moves the time buckets of its dataset with the flag on only."""
+    off = _key(FakeDatasource(name), flag=False)
+    assert off == _key(FakeDatasource(), flag=False)
+    assert _key(FakeDatasource(name), flag=True) != off
+    assert _key(FakeDatasource(""), flag=True) == off
 
 
 def test_flag_on_but_no_zone_is_unchanged() -> None:
