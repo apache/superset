@@ -316,10 +316,10 @@ const FilterControls: FC<FilterControlsProps> = ({
       const outPortal = (
         // Empty text node is to ensure there's always an element preceding
         // the OutPortal, otherwise react-reverse-portal crashes
-        <Fragment>
+        <>
           {'' /* eslint-disable-line react/jsx-curly-brace-presence */}
           <OutPortal node={portalNodes[filterIndex]} inView />
-        </Fragment>
+        </>
       );
       if (!hiddenFiltersEnabled) {
         return <Fragment key={key}>{outPortal}</Fragment>;

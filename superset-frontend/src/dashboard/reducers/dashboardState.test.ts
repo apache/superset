@@ -20,8 +20,8 @@ import configureMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import dashboardStateReducer from './dashboardState';
 import { HYDRATE_DASHBOARD } from '../actions/hydrate';
-import { SET_HIDDEN_FILTER_STALE_DEFAULT } from '../actions/dashboardState';
 import {
+  SET_HIDDEN_FILTER_STALE_DEFAULT,
   ADD_SLICE,
   ON_CHANGE,
   ON_SAVE,
