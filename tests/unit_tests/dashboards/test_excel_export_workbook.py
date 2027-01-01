@@ -206,3 +206,45 @@ def test_a_chart_refused_by_time_range_limits_is_listed_with_its_reason(
     assert email.errored_groups(errored)[0][0].startswith(
         "The following charts were omitted because of the time range limits"
     )
+
+
+def test_oauth2_redirect_error_skips_chart_with_warning_only(
+    mocks: dict[str, Any], workbook_path: str
+) -> None:
+    """A missing per-user OAuth2 token skips the chart without an ERROR log."""
+    from superset.exceptions import OAuth2RedirectError
+
+    blocked = _chart(10, "Sales")
+    exported = _chart(20, "Users")
+    mocks["get_charts_in_layout_order"].return_value = [blocked, exported]
+    mocks["ChartDataCommand"].return_value.run.side_effect = [
+        OAuth2RedirectError("https://auth.example/start", "tab-id", "https://r"),
+        {"queries": [{"colnames": ["a"], "data": [{"a": 1}]}]},
+    ]
+
+    with mock.patch(f"{MODULE}.logger") as logger:
+        errored = _build(
+            workbook_path,
+            query_contexts={10: {"queries": [{}]}, 20: {"queries": [{}]}},
+        )
+
+    assert errored == {email.ERROR_GENERAL: ["10 - Sales"]}
+    logger.exception.assert_not_called()
+    logger.error.assert_not_called()
+    logger.warning.assert_called_once()
+    assert logger.warning.call_args.args[1:3] == (10, "job-1")
+    assert mocks["ChartDataCommand"].return_value.run.call_count == 2
+
+
+def test_other_exceptions_are_still_logged_with_traceback(
+    mocks: dict[str, Any], workbook_path: str
+) -> None:
+    chart = _chart(10, "Sales")
+    mocks["get_charts_in_layout_order"].return_value = [chart]
+    mocks["ChartDataCommand"].return_value.run.side_effect = RuntimeError("boom")
+
+    with mock.patch(f"{MODULE}.logger") as logger:
+        errored = _build(workbook_path, query_contexts={10: {"queries": [{}]}})
+
+    assert errored == {email.ERROR_GENERAL: ["10 - Sales"]}
+    logger.exception.assert_called_once()

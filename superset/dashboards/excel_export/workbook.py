@@ -42,6 +42,7 @@ from superset.common.unpaged_queries import unpage_queries
 from superset.dashboards.excel_export import email
 from superset.dashboards.excel_export.layout import get_charts_in_layout_order
 from superset.dashboards.excel_export.screenshot import render_chart_image
+from superset.exceptions import OAuth2RedirectError
 from superset.semantic_layers.chart_types import (
     saved_chart_form_data,
     semantic_chart_refusal,
@@ -360,11 +361,17 @@ def build_workbook(  # pylint: disable=too-many-arguments
                     ex.error.message,
                 )
                 errored.setdefault(email.ERROR_TIME_RANGE_LIMITS, []).append(label)
-            except ChartSkippedError:
+            except (ChartSkippedError, OAuth2RedirectError) as ex:
+                # ``OAuth2RedirectError`` means the requesting user has no valid
+                # OAuth2 token for the chart's database: an expected per-user
+                # condition, not a bug, so it is not logged as an error.
                 logger.warning(
-                    "Skipping chart %s in dashboard export %s (could not render)",
+                    "Skipping chart %s in dashboard export %s (%s)",
                     chart.id,
                     job_id,
+                    "OAuth2 authorization required"
+                    if isinstance(ex, OAuth2RedirectError)
+                    else "could not render",
                 )
                 errored.setdefault(email.ERROR_GENERAL, []).append(label)
             except Exception:  # pylint: disable=broad-except
