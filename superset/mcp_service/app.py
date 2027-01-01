@@ -66,6 +66,10 @@ _SNIPPET_CANVAS_DRAFTS = (
     "  token or link), edit that draft instead of starting another.\n"
     "- After changing a draft, give the user its url and say its changes stay\n"
     "  unpublished until they publish them.\n"
+    "- DraftUnavailable means the token can't be used: its draft expired, was\n"
+    "  published or discarded, or isn't the user's. Retrying it won't help.\n"
+    "  Start a new draft for the next change the user asks for. Tell them the\n"
+    "  earlier draft can't be used, not that the change can't be made.\n"
 )
 _SNIPPET_CANVAS_AGENT_PUBLISH = (
     "- Call commit_canvas_draft only when the user explicitly asks to publish\n"
@@ -84,9 +88,10 @@ _SNIPPET_CONNECT_GUIDANCE = (
 _SNIPPET_VERSION_AUTHOR_EXCEPTION: str = (
     "- Exception to the rule above: you may show the author name and time that\n"
     "  {tools} return for each version, next to that version, when the\n"
-    "  user asks about that specific chart's or dashboard's history (only\n"
-    "  editors can read it). Do NOT use version authors to answer who owns,\n"
-    "  edits, or can access X, do NOT aggregate them across charts or dashboards\n"
+    "  user asks about that specific chart's, dashboard's or canvas' history\n"
+    "  (only editors can read it). Do NOT use version authors to answer who\n"
+    "  owns, edits, or can access X, do NOT aggregate them across charts,\n"
+    "  dashboards or canvases\n"
     "  to list people, and do NOT call version tools just to identify people.\n"
 )
 
@@ -135,7 +140,11 @@ def get_default_instructions(
     # filter below never leaves a half-sentence of this privacy exception.
     _version_tools: str = "/".join(
         tool
-        for tool in ("list_chart_versions", "list_dashboard_versions")
+        for tool in (
+            "list_chart_versions",
+            "list_dashboard_versions",
+            "list_canvas_versions",
+        )
         if tool not in _disabled
     )
     _version_author_bullet: str = (
@@ -272,6 +281,7 @@ Chart Management:
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
 - get_chart_data: Get underlying chart data in text-friendly format, by chart ID or from the chart state behind an Explore permalink (permalink_key)
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
+- list_chart_types: List the chart types you can create, with the question each answers, the data it needs and when to avoid it (call it before choosing a chart_type)
 - get_chart_type_schema: Get the JSON Schema and examples for a chart_type before calling generate_chart/update_chart
 - duplicate_chart: Copy a saved chart with native settings and optional update-style overrides; preview by default, save_chart=True creates a standalone copy (requires write access)
 - generate_chart: Create a chart preview, optionally saving it permanently with save_chart=True (requires write access)
@@ -306,11 +316,14 @@ Canvases and widgets (requires CANVAS feature flag):
 - create_canvas: Create an empty canvas; initial ops go into a draft of it
 - update_canvas: Change a canvas' title, slug or description
 - convert_dashboard_to_canvas: Copy a dashboard into a new canvas, with a report of what was left out
+- duplicate_canvas: Duplicate a canvas into a new canvas you own
 - create_canvas_draft: Start a private draft of a canvas and get its token and link
 - get_canvas_draft: Read a draft
 - apply_canvas_draft_ops: Change a draft through operations
 - commit_canvas_draft: Publish a draft (only when the user asks to publish)
 - delete_canvas_draft: Discard a draft
+- list_canvas_versions: List a canvas' saved versions, newest first, with who changed what (requires editor rights; only when version history is enabled)
+- restore_canvas_version: Restore a canvas to an earlier version, recorded as a new version (requires editor rights; only when version history is enabled; needs a version_uuid from list_canvas_versions)
 - preview_widget: Run a placement's query and check what it would render
 - get_canvas_data: Get bounded data across a canvas' widgets for analytical questions
 - list_widget_types: List the widget types a canvas can place
@@ -339,7 +352,7 @@ Available Prompts:
 
 IMPORTANT - Using Saved Metrics vs Columns:
 When get_dataset_info returns a dataset, it includes both 'columns' and 'metrics'.
-- 'columns' are raw database columns (e.g., order_date, product_name, revenue)
+- 'columns' may include calculated fields. Use those with query_dataset, not as physical SQL columns.
 - 'metrics' are pre-defined saved metrics with SQL expressions
   (e.g., count, total_revenue)
 
@@ -396,6 +409,22 @@ To create a chart:
      "dataset_id": <id>,
      "config": {{...}}, "save_chart": true
    }}) -> save permanently
+
+To filter a chart or query on a text column (==, !=, IN, NOT IN):
+1. Look up the values the column really holds before writing the filter. Do NOT
+   guess casing, spelling, abbreviations or labels from the column name or the
+   user's wording ("enterprise" may be stored as "ENTERPRISE" or "Ent").
+   - query_dataset(request={{"dataset_id": <id>, "columns": ["<column>"], "metrics": ["count"], "row_limit": 50}})
+   - query_dataset groups by the column only with a metric (any saved metric)
+   - query_dataset without a metric returns raw rows, so values repeat
+   - or execute_sql with SELECT DISTINCT <column> FROM ... LIMIT 50 (quote identifiers the way this database requires)
+2. Use the returned value exactly as shown in the filter.
+3. A 50-row sample is not exhaustive. If nothing matches, search for the user's
+   term and narrow the lookup before concluding that a value is absent.
+   - with query_dataset, check truncated; narrow with an ILIKE filter and retry
+   - with execute_sql, add a dialect-appropriate text search predicate and retry
+4. Only after a targeted lookup finds no match, explain the search limits and
+   ask which value to use instead of filtering on a guess.
 
 To find your own charts/dashboards/datasets/databases:
 - list_charts(request={{"created_by_me": true}})      — items you created
@@ -488,6 +517,8 @@ generate_explore_link vs generate_chart:
 - Use generate_chart with save_chart=True only when user wants to save permanently
 
 Chart Types You Can CREATE with generate_chart/generate_explore_link:
+Unless the user names a type, call list_chart_types and match the question and the
+data to a type. Do not default to line, bar, pie and table.
 - chart_type="xy", kind="line": Line chart for time series and trends
 - chart_type="xy", kind="bar": Bar chart for category comparison
 - chart_type="xy", kind="area": Area chart for volume visualization
@@ -508,7 +539,7 @@ Chart Types You Can CREATE with generate_chart/generate_explore_link:
 - chart_type="table": Data table for detailed views
 - chart_type="table", viz_type="ag-grid-table": Interactive AG Grid table
 - chart_type="pie": Pie chart for proportional data (set donut=True for donut)
-- chart_type="gauge": Dial display for a metric (optional grouping creates multiple dials)
+- chart_type="gauge": Dial display for a metric (optional grouping adds pointers to the dial)
 - chart_type="sunburst": Hierarchical part-to-whole chart (hierarchy + metric
   required; optional secondary_metric makes its ratio to the primary drive a
   sequential color scale; omitting it uses categorical colors)
@@ -538,6 +569,21 @@ Chart Types You Can CREATE with generate_chart/generate_explore_link:
    dimension colors the bubbles by group)
 - chart_type="bullet": Bullet Chart for comparing one numeric measure per row
   against qualitative ranges, point markers, and marker lines
+- chart_type="treemap_v2": Treemap of many or nested parts of a total
+  (groupby hierarchy + metric required)
+- chart_type="funnel": Funnel of drop-off through ordered stages
+  (dimension + metric required)
+- chart_type="heatmap_v2": Heatmap of one metric across two dimensions
+  (x_axis + y_axis + metric required)
+- chart_type="radar": Radar profile of a few entities over several same-scale metrics
+  (metrics required; optional groupby)
+- chart_type="sankey_v2": Sankey diagram of flows between nodes
+  (source + target + metric required; no cycles)
+- chart_type="country_map": Region map of one country
+  (country, region_format, entity and metric required)
+- chart_type="world_map": Country map with optional bubbles
+  (country_format, entity and metric required)
+- chart_type="deck_scatter": Points on a map (latitude + longitude required)
 
 Time grain for temporal x-axis (time_grain parameter):
 - PT1H (hourly), P1D (daily), P1W (weekly), P1M (monthly), P1Y (yearly)
@@ -971,11 +1017,14 @@ from superset.mcp_service.canvas.tool import (  # noqa: F401, E402
     create_canvas,
     create_canvas_draft,
     delete_canvas_draft,
+    duplicate_canvas,
     get_canvas,
     get_canvas_data,
     get_canvas_draft,
+    list_canvas_versions,
     list_canvases,
     preview_widget,
+    restore_canvas_version,
     update_canvas,
 )
 from superset.mcp_service.catalog.tool import (  # noqa: F401, E402
@@ -995,6 +1044,7 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     get_chart_preview,
     get_chart_sql,
     get_chart_type_schema,
+    list_chart_types,
     list_chart_versions,
     list_charts,
     restore_chart,
@@ -1196,7 +1246,14 @@ def _remove_disabled_tools(disabled_tools: dict[str, str]) -> None:
                 )
 
 
-CANVAS_PUBLISH_TOOLS = ("commit_canvas_draft", "convert_dashboard_to_canvas")
+# Restoring a version publishes that definition directly, and duplicating
+# publishes the copy, so both are gated with the other canvas publishing tools.
+CANVAS_PUBLISH_TOOLS = (
+    "commit_canvas_draft",
+    "convert_dashboard_to_canvas",
+    "restore_canvas_version",
+    "duplicate_canvas",
+)
 
 # Removed while the CANVAS feature flag is off.
 CANVAS_TOOLS = (
@@ -1209,6 +1266,7 @@ CANVAS_TOOLS = (
     "apply_canvas_draft_ops",
     *CANVAS_PUBLISH_TOOLS,
     "delete_canvas_draft",
+    "list_canvas_versions",
     "preview_widget",
     "get_canvas_data",
     "list_widget_types",
@@ -1229,9 +1287,9 @@ def get_disabled_tool_reasons(flask_app: Any) -> dict[str, str]:
       IS_FEATURE_ENABLED_FUNC, etc.) are respected.
     - Canvas and widget tools: removed while the CANVAS feature flag is off,
       as the canvas and widget APIs answer 404 then.
-    - ``commit_canvas_draft`` and ``convert_dashboard_to_canvas``: removed
-      while ``MCP_CANVAS_AGENT_PUBLISH`` is off, so agents leave publishing to
-      people in the UI; a conversion publishes the canvas it creates.
+    - The canvas publish tools: removed while ``MCP_CANVAS_AGENT_PUBLISH``
+      is off, so agents leave publishing to people in the UI; a conversion
+      and a duplicate publish the canvas they create.
     """
     from superset.extensions import feature_flag_manager  # noqa: PLC0415
 
@@ -1272,7 +1330,8 @@ def init_fastmcp_server(
 
     Args:
         name: Server name (defaults to "{APP_NAME} MCP Server")
-        instructions: Custom instructions (defaults to branded with APP_NAME)
+        instructions: Custom instructions (defaults to MCP_INSTRUCTIONS, then to
+            the built-in text branded with APP_NAME)
         auth, lifespan, tools, include_tags, exclude_tags, config: FastMCP configuration
         middleware: Sequence of middleware to apply to the server
         **kwargs: Additional FastMCP configuration
@@ -1305,6 +1364,8 @@ def init_fastmcp_server(
     disabled_tools = get_disabled_tool_reasons(flask_app)
     _remove_disabled_tools(disabled_tools)
 
+    if instructions is None:
+        instructions = flask_app.config.get("MCP_INSTRUCTIONS")
     if instructions is None:
         instructions = get_default_instructions(branding, set(disabled_tools))
 

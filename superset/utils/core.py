@@ -48,6 +48,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formatdate
 from enum import Enum, IntEnum
+from functools import cache
 from io import BytesIO
 from timeit import default_timer
 from types import TracebackType
@@ -1077,6 +1078,23 @@ def send_email_smtp(  # pylint: disable=invalid-name,too-many-arguments,too-many
     send_mime_email(smtp_mail_from, recipients, new_msg, config, dryrun=dryrun)
 
 
+def get_smtp_credentials(config: dict[str, Any]) -> tuple[str | None, str | None]:
+    """
+    Return the SMTP ``(user, password)`` to authenticate with.
+
+    ``SMTP_USER`` and ``SMTP_PASSWORD`` may each be a string or a callable
+    returning one (mirroring ``SLACK_API_TOKEN``). A callable is resolved on
+    every send so rotated credentials take effect without a restart.
+    """
+    user = config["SMTP_USER"]
+    password = config["SMTP_PASSWORD"]
+    if callable(user):
+        user = user()
+    if callable(password):
+        password = password()
+    return user, password
+
+
 def send_mime_email(
     e_from: str,
     e_to: list[str],
@@ -1086,8 +1104,6 @@ def send_mime_email(
 ) -> None:
     smtp_host = config["SMTP_HOST"]
     smtp_port = config["SMTP_PORT"]
-    smtp_user = config["SMTP_USER"]
-    smtp_password = config["SMTP_PASSWORD"]
     smtp_starttls = config["SMTP_STARTTLS"]
     smtp_ssl = config["SMTP_SSL"]
     smtp_ssl_server_auth = config["SMTP_SSL_SERVER_AUTH"]
@@ -1115,6 +1131,7 @@ def send_mime_email(
     try:
         if smtp_starttls:
             smtp.starttls(context=ssl_context)
+        smtp_user, smtp_password = get_smtp_credentials(config)
         if smtp_user and smtp_password:
             smtp.login(smtp_user, smtp_password)
         logger.debug("Sent an email to %s", str(e_to))
@@ -2052,6 +2069,8 @@ def extract_dataframe_dtypes(
             else:
                 columns_by_name[column.column_name] = column
 
+    # Some datasources rebuild this mapping on every access, so read it at most once
+    get_columns_types = cache(lambda: getattr(datasource, "columns_types", None))
     generic_types: list[GenericDataType] = []
     for i, column in enumerate(df.columns):
         column_object = columns_by_name.get(str(column))
@@ -2059,9 +2078,9 @@ def extract_dataframe_dtypes(
         inferred_type: str = ""
         if series.isna().all():
             sql_type: Optional[str] = ""
-            if datasource and hasattr(datasource, "columns_types"):
-                if column in datasource.columns_types:
-                    sql_type = datasource.columns_types.get(column)
+            if datasource and (columns_types := get_columns_types()) is not None:
+                if column in columns_types:
+                    sql_type = columns_types.get(column)
                     inferred_type = map_sql_type_to_inferred_type(sql_type)
                 else:
                     inferred_type = get_metric_type_from_column(column, datasource)
@@ -2287,10 +2306,14 @@ def _process_datetime_column(
     """Process a single datetime column with format detection."""
     if col.timestamp_format in EPOCH_FORMATS:
         dttm_series = df[col.col_label]
-        # A DECIMAL or NUMERIC column arrives as ``Decimal`` objects, which pandas
-        # keeps in an object column and ``pd.Timestamp`` rejects.
-        if is_object_dtype(dttm_series) and any(
-            isinstance(value, Decimal) for value in dttm_series
+        # Nullable integer columns from Arrow (``integer_object_nulls=True``)
+        # and DECIMAL/NUMERIC columns (``Decimal``) arrive with ``object`` dtype;
+        # ``is_numeric_dtype`` is False for them, so coerce numeric or
+        # Decimal-bearing object series before epoch unit conversion.
+        if is_object_dtype(dttm_series) and (
+            infer_dtype(dttm_series, skipna=True)
+            in ("integer", "floating", "mixed-integer-float", "decimal")
+            or any(isinstance(value, Decimal) for value in dttm_series)
         ):
             dttm_series = pd.to_numeric(dttm_series)
         if is_numeric_dtype(dttm_series):

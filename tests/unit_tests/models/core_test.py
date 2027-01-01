@@ -23,7 +23,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from itertools import count
 from pathlib import Path
@@ -55,6 +55,7 @@ from sqlalchemy.sql import Select
 
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.databases.error_provenance import mark_database_engine_error
+from superset.db_engine_specs.exceptions import SupersetDBAPIOperationalError
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
     LockAlreadyHeldException,
@@ -239,23 +240,93 @@ def test_get_db_engine_spec(mocker: MockerFixture) -> None:
 @pytest.mark.parametrize(
     "dttm,col,database,result",
     [
+        # A fractional bound ceils at the column's resolution, so
+        # ``col >= bound`` and ``col < bound`` both stay exact: 45.6s
+        # against an epoch_s column is 46, not 45, while the same
+        # instant is exact at millisecond/microsecond resolution.
         (
             datetime(2023, 1, 1, 1, 23, 45, 600000),
             TableColumn(python_date_format="epoch_s"),
             Database(),
-            "1672536225",
+            "1672536226",
         ),
         (
             datetime(2023, 1, 1, 1, 23, 45, 600000),
             TableColumn(python_date_format="epoch_ms"),
             Database(),
-            "1672536225000",
+            "1672536225600",
         ),
         (
             datetime(2023, 1, 1, 1, 23, 45, 600000),
             TableColumn(python_date_format="epoch_us"),
             Database(),
-            "1672536225000000",
+            "1672536225600000",
+        ),
+        # Sub-millisecond fractions ceil the same way for epoch_ms.
+        (
+            datetime(2023, 1, 1, 1, 23, 45, 600500),
+            TableColumn(python_date_format="epoch_ms"),
+            Database(),
+            "1672536225601",
+        ),
+        (
+            datetime(2023, 1, 1, 1, 23, 45, 600500),
+            TableColumn(python_date_format="epoch_us"),
+            Database(),
+            "1672536225600500",
+        ),
+        # Bounds landing exactly on the column's resolution are
+        # unchanged by the ceiling.
+        (
+            datetime(2023, 1, 1, 1, 23, 45),
+            TableColumn(python_date_format="epoch_s"),
+            Database(),
+            "1672536225",
+        ),
+        (
+            datetime(2023, 1, 1, 1, 23, 45),
+            TableColumn(python_date_format="epoch_ms"),
+            Database(),
+            "1672536225000",
+        ),
+        # Pre-1970 bounds keep their sub-second part instead of
+        # truncating to whole seconds: 1969-12-31 23:59:59.5 is -500
+        # epoch_ms, not 0. At epoch_s resolution the ceiling gives 0,
+        # the same answer the old truncating conversion gave.
+        (
+            datetime(1969, 12, 31, 23, 59, 59, 500000),
+            TableColumn(python_date_format="epoch_s"),
+            Database(),
+            "0",
+        ),
+        (
+            datetime(1969, 12, 31, 23, 59, 59, 500000),
+            TableColumn(python_date_format="epoch_ms"),
+            Database(),
+            "-500",
+        ),
+        (
+            datetime(1969, 12, 31, 23, 59, 59, 500000),
+            TableColumn(python_date_format="epoch_us"),
+            Database(),
+            "-500000",
+        ),
+        # A pre-1970 bound between two milliseconds ceils toward the
+        # epoch: -499.5ms becomes -499, not -500.
+        (
+            datetime(1969, 12, 31, 23, 59, 59, 500500),
+            TableColumn(python_date_format="epoch_ms"),
+            Database(),
+            "-499",
+        ),
+        # A timezone-aware bound is converted, not read as wall clock.
+        (
+            datetime(
+                2023, 1, 1, 2, 23, 45, 600000, tzinfo=timezone(timedelta(hours=1))
+            ),
+            TableColumn(python_date_format="epoch_ms"),
+            Database(),
+            "1672536225600",
         ),
         (
             datetime(2023, 1, 1, 1, 23, 45, 600000),
@@ -809,6 +880,51 @@ def test_get_sqla_engine_doris_enforces_local_infile(
     database = Database(
         database_name="my_db",
         sqlalchemy_uri="doris://u:p@h/db",
+        extra=extra,
+        encrypted_extra=encrypted_extra,
+    )
+    database._get_sqla_engine(nullpool=False)
+
+    _, kwargs = create_engine_mock.call_args
+    assert kwargs["connect_args"].get("local_infile") == 0
+
+
+@pytest.mark.parametrize(
+    "extra,encrypted_extra",
+    [
+        ("{}", None),
+        (json.dumps({"engine_params": {"connect_args": {"local_infile": 1}}}), None),
+        ("{}", json.dumps({"connect_args": {"local_infile": 1}})),
+    ],
+)
+def test_get_sqla_engine_starrocks_enforces_local_infile(
+    mocker: MockerFixture,
+    extra: str,
+    encrypted_extra: str | None,
+) -> None:
+    """
+    ``StarRocksEngineSpec.adjust_engine_params`` does not call ``super()``, so
+    the enforced ``connect_args`` it inherits from ``MySQLEngineSpec`` are
+    applied only by ``_get_sqla_engine``. The StarRocks dialect subclasses
+    ``MySQLDialect_pymysql`` (driver ``pymysql``).
+    """
+    from sqlalchemy.dialects import registry
+    from sqlalchemy.dialects.mysql.pymysql import MySQLDialect_pymysql
+
+    from superset.models.core import Database
+
+    class StarRocksDialect(MySQLDialect_pymysql):
+        name = "starrocks"
+
+    mocker.patch.dict(registry.impls, {"starrocks": lambda: StarRocksDialect})
+    create_engine_mock = mocker.patch(
+        "superset.models.core.create_engine",
+        return_value=create_engine("sqlite://"),
+    )
+
+    database = Database(
+        database_name="my_db",
+        sqlalchemy_uri="starrocks://u:p@h/catalog.db",
         extra=extra,
         encrypted_extra=encrypted_extra,
     )
@@ -3027,6 +3143,65 @@ def test_get_df_captures_description_after_fetch(mocker: MockerFixture) -> None:
     assert description == result_description
 
 
+def test_get_df_skips_fetch_for_statements_without_a_result_set(
+    mocker: MockerFixture,
+) -> None:
+    """A SET before the final SELECT is not drained on drivers that raise."""
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+
+    cursor = mocker.MagicMock()
+    cursor.description = None
+
+    def fetchall() -> list[tuple[int]]:
+        if cursor.description is None:
+            raise RuntimeError("no result set")
+        return [(1,)]
+
+    cursor.fetchall.side_effect = fetchall
+
+    def execute(cur: object, sql: str, _: object) -> None:
+        cursor.description = (
+            [("v", "BIGINT", None, None, None, None, None)]
+            if sql.startswith("SELECT")
+            else None
+        )
+
+    conn = mocker.MagicMock()
+    conn.cursor.return_value = cursor
+    get_raw_connection = mocker.patch.object(database, "get_raw_connection")
+    get_raw_connection.return_value.__enter__.return_value = conn
+    mocker.patch.object(database.db_engine_spec, "execute", side_effect=execute)
+
+    df = database.get_df("SET @v = 1; SELECT 1")
+
+    assert df["v"].tolist() == [1]
+
+
+def test_get_df_waits_for_each_statement_before_submitting_the_next(
+    mocker: MockerFixture,
+) -> None:
+    """A failed setup statement stops the script before the SELECT is submitted."""
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    cursor = mocker.MagicMock()
+    # Async engines report no description while setup is still pending.
+    cursor.description = None
+    conn = mocker.MagicMock()
+    conn.cursor.return_value = cursor
+    get_raw_connection = mocker.patch.object(database, "get_raw_connection")
+    get_raw_connection.return_value.__enter__.return_value = conn
+    execute = mocker.patch.object(database.db_engine_spec, "execute")
+    mocker.patch.object(
+        database.db_engine_spec,
+        "fetch_data",
+        side_effect=RuntimeError("setup failed"),
+    )
+
+    with pytest.raises(RuntimeError, match="setup failed"):
+        database.get_df("SET @v = 1; SELECT 1")
+
+    assert execute.call_count == 1
+
+
 def test_get_df_emits_warehouse_phase_timers(mocker: MockerFixture) -> None:
     """Connect, execute, fetch and dataframe build are timed per engine."""
     database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
@@ -3307,6 +3482,22 @@ def test_function_names_warns_when_database_unreachable(
     spec = mocker.MagicMock()
     spec.get_function_names.side_effect = sqlalchemy.exc.OperationalError(
         "SELECT 1", {}, Exception("HTTP status 503")
+    )
+    database.get_db_engine_spec = mocker.MagicMock(return_value=spec)
+    logger = mocker.patch("superset.models.core.logger")
+
+    assert database.function_names == []
+    assert logger.warning.called
+    assert not logger.error.called
+
+
+def test_function_names_warns_on_superset_dbapi_operational_error(
+    mocker: MockerFixture,
+) -> None:
+    database = Database(database_name="db", sqlalchemy_uri="sqlite://")
+    spec = mocker.MagicMock()
+    spec.get_function_names.side_effect = SupersetDBAPIOperationalError(
+        "failed to execute: Read timed out"
     )
     database.get_db_engine_spec = mocker.MagicMock(return_value=spec)
     logger = mocker.patch("superset.models.core.logger")
@@ -3601,6 +3792,7 @@ def test_get_raw_connection_survives_a_lost_refresh_race(
     non-blocking refresh lock. The losers must pick up the committed token rather
     than failing with an opaque lock error.
     """
+    mocker.patch("superset.utils.oauth2._synchronize_oauth2_token")
     mocker.patch("time.sleep")  # avoid backoff delays in tests
     engine = mocker.MagicMock()
     connection = mocker.MagicMock()
@@ -3656,9 +3848,15 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
         refresh_token="refused-token",  # noqa: S106
     )
     metadata_db.session.query().filter_by().one_or_none.return_value = token
-    # A coordination lock must not commit the caller's pending deletion.
     mocker.patch("superset.utils.oauth2.DistributedLock")
-    isolated_session = mocker.patch("superset.utils.oauth2.Session")
+    # The refusal is persisted by an isolated session before the lock is released,
+    # so a lock waiter finds no token instead of exchanging the refused one again.
+    isolated_session = mocker.MagicMock()
+    lock_session = mocker.MagicMock()
+    mocker.patch(
+        "superset.utils.oauth2.Session", side_effect=[isolated_session, lock_session]
+    )
+    isolated_session.query().filter_by().one_or_none.return_value = token
     mocker.patch.object(
         Database,
         "_get_sqla_engine",
@@ -3676,10 +3874,14 @@ def test_connection_does_not_re_exchange_a_refused_refresh_token(
 
     assert not isinstance(exc.value, OAuth2TokenRefreshError)
     exchange.assert_called_once_with({}, "refused-token")
-    metadata_db.session.delete.assert_called_once_with(token)
-    metadata_db.session.flush.assert_called_once()
+    isolated_session.delete.assert_called_once_with(token)
+    isolated_session.flush.assert_called_once()
+    isolated_session.commit.assert_called_once_with()
+    isolated_session.close.assert_called_once_with()
+    lock_session.close.assert_called_once_with()
+    # The caller's session carries no pending work from the refresh.
+    metadata_db.session.delete.assert_not_called()
     metadata_db.session.commit.assert_not_called()
-    isolated_session.assert_not_called()
     start_dance.assert_called_once_with(database)
     engine.raw_connection.assert_not_called()
 

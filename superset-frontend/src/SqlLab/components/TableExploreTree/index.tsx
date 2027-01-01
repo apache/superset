@@ -57,7 +57,9 @@ import useTreeData, { EMPTY_NODE_ID_PREFIX } from './useTreeData';
 import {
   type TreeNodeData,
   type TableReference,
+  getSchemaNodeId,
   getTableKey,
+  getTableNodeId,
   tableReferenceKey,
 } from './types';
 import type { TableMetaData } from 'src/hooks/apiResources';
@@ -347,7 +349,7 @@ export const TableBrowser = ({
   const treeSelectedSchemaRef = useRef<string | undefined>(undefined);
   const handlePreviewTable = useCallback(
     (table: TableReference) => {
-      const tableId = `table:${dbId}:${table.schema}:${table.table_name}`;
+      const tableId = getTableNodeId(dbId, table.schema, table.table_name);
       const previousId = selectedTableIdRef.current;
       if (previousId && previousId !== tableId) {
         treeRef.current?.close(previousId);
@@ -358,7 +360,7 @@ export const TableBrowser = ({
       selectedTableIdRef.current = tableId;
       treeSelectedSchemaRef.current =
         dbId && table.schema != null
-          ? `schema:${dbId}:${table.schema}`
+          ? getSchemaNodeId(dbId, table.schema)
           : undefined;
       onPreviewTable?.(table);
     },
@@ -367,7 +369,7 @@ export const TableBrowser = ({
   const previewTableHandler = onPreviewTable ? handlePreviewTable : undefined;
   const selectedTableId =
     dbId && selectedTable
-      ? `table:${dbId}:${selectedTable.schema}:${selectedTable.table_name}`
+      ? getTableNodeId(dbId, selectedTable.schema, selectedTable.table_name)
       : undefined;
 
   useEffect(() => {
@@ -398,7 +400,7 @@ export const TableBrowser = ({
   const revealedSchemaRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     const schemaId =
-      dbId && schema != null ? `schema:${dbId}:${schema}` : undefined;
+      dbId && schema != null ? getSchemaNodeId(dbId, schema) : undefined;
     if (revealedSchemaRef.current === schemaId) return;
     revealedSchemaRef.current = schemaId;
     const fromTree = treeSelectedSchemaRef.current === schemaId;

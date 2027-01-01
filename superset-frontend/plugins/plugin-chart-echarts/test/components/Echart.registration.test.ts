@@ -23,6 +23,7 @@ import { SVGRenderer } from 'echarts/renderers';
 import '../../src/components/Echart';
 
 // Server-side SVG rendering needs no canvas, so the real echarts runs in jsdom.
+// eslint-disable-next-line react-hooks/rules-of-hooks -- This is ECharts' use function, not a React hook
 use([SVGRenderer]);
 
 function renderOption(option: Record<string, unknown>) {

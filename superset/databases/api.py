@@ -57,6 +57,7 @@ from superset.commands.database.exceptions import (
     DatabaseCreateFailedError,
     DatabaseDeleteDatasetsExistFailedError,
     DatabaseDeleteFailedError,
+    DatabaseDeleteFailedReportsExistError,
     DatabaseInvalidError,
     DatabaseNotFoundError,
     DatabaseUpdateFailedError,
@@ -786,6 +787,11 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         except DatabaseNotFoundError:
             return self.response_404()
         except DatabaseDeleteDatasetsExistFailedError as ex:
+            return self.response_422(message=str(ex))
+        except DatabaseDeleteFailedReportsExistError as ex:
+            # Expected when a user tries to delete a database that's still
+            # attached to an alert/report, so it isn't logged as an error.
+            logger.info("Refused to delete database %s: alerts or reports exist", pk)
             return self.response_422(message=str(ex))
         except DatabaseDeleteFailedError as ex:
             logger.error(
@@ -1679,6 +1685,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 "result": sqllab_tab_states,
             },
             datasets={"count": data["dataset_count"], "result": datasets},
+            # Only a count: saved queries are private to the users who saved them.
+            saved_queries={"count": data["saved_query_count"]},
         )
 
     @expose("/<int:pk>/validate_sql/", methods=("POST",))

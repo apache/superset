@@ -21,7 +21,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: 2025-06-27 12:56+0200\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: ca\n"
@@ -639,6 +639,10 @@ msgid "%s (copy from %s)"
 msgstr "%s (còpia de %s)"
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -806,6 +810,12 @@ msgid "%s column(s)"
 msgstr "%s columna(es)"
 
 #, python-format
+msgid ""
+"%s could not be tagged because you don’t have edit permissions to all "
+"selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -891,16 +901,6 @@ msgstr[1] ""
 #, fuzzy, python-format
 msgid "%s item(s)"
 msgstr "%s opció(ons)"
-
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ar, cs, de,
-# es, fa, fr, ja, lv, mi, nl, pl, pt_BR, ru, sk, sl, sr, sr_Latn, tr, uk]
-#, fuzzy, python-format
-msgid ""
-"%s items could not be tagged because you don’t have edit permissions to "
-"all selected objects."
-msgstr ""
-"%s elements no s'han pogut etiquetar perquè no teniu permisos d'edició "
-"per a tots els objectes seleccionats."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, fuzzy, python-format
@@ -998,6 +998,12 @@ msgstr[1] ""
 #, python-format
 msgid "%s saved metric(s)"
 msgstr "%s mètrica(es) desada(es)"
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
+msgstr[1] ""
 
 #, fuzzy, python-format
 msgid "%s second"
@@ -1613,6 +1619,17 @@ msgstr ""
 "seleccionar els camps o els valors desats. Si apunta a una altra vista "
 "semàntica, elimineu aquest gràfic del seu àmbit."
 
+msgid ""
+"A dashboard filter this report refers to no longer exists. Update the "
+"report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid ""
+"A dashboard filter this report uses no longer exists: %(filters)s. The "
+"report will not be sent until you remove or replace it."
+msgstr ""
+
 msgid "A database error occurred. Please try again shortly."
 msgstr ""
 
@@ -1738,6 +1755,11 @@ msgid ""
 msgstr ""
 "Un multiplicador aplicat al radi del punt. Utilitzeu-ho per escalar "
 "uniformement tots els punts."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Es crearà un nou gràfic i dashboard."
@@ -4153,6 +4175,12 @@ msgstr ""
 msgid "Bar orientation"
 msgstr "Orientació de la barra"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "Base"
 
@@ -4777,6 +4805,13 @@ msgstr ""
 msgid "Cannot find the table (%s) metadata."
 msgstr "No es poden trobar les metadades de la taula (%s)."
 
+#, python-format
+msgid ""
+"Cannot flatten the result: the column(s) %(names)s are present both as an"
+" index level and as a column. Rename or remove the duplicate column or "
+"dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr "No es poden tenir múltiples credencials per al túnel SSH"
 
@@ -4818,6 +4853,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -6034,11 +6072,11 @@ msgstr ""
 "Columna que conté codis ISO 3166-2 de regió/província/departament a la "
 "teva taula."
 
-msgid "Column containing latitude data"
-msgstr "Columna que conté dades de latitud"
+msgid "Column containing latitude data, in decimal degrees"
+msgstr ""
 
-msgid "Column containing longitude data"
-msgstr "Columna que conté dades de longitud"
+msgid "Column containing longitude data, in decimal degrees"
+msgstr ""
 
 msgid "Column data types"
 msgstr "Tipus de dades de columna"
@@ -6519,6 +6557,9 @@ msgstr "Continuar"
 msgid "Continuous"
 msgstr "Continu"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Contorns"
 
@@ -6939,6 +6980,12 @@ msgstr ""
 msgid "Create and explore dataset"
 msgstr "Crear un conjunt de dades"
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 msgid "Create chart"
 msgstr "Crear Gràfic"
 
@@ -7276,6 +7323,9 @@ msgstr "DATA/HORA"
 #, python-format
 msgid "DB column %(col_name)s has unknown type: %(value_type)s"
 msgstr "La columna de BD %(col_name)s té un tipus desconegut: %(value_type)s"
+
+msgid "DB engine"
+msgstr ""
 
 msgid "DD/MM format dates, international and European format"
 msgstr "Dates en format DD/MM, format internacional i europeu"
@@ -7812,6 +7862,9 @@ msgstr "S'ha canviat el nom del conjunt de dades"
 msgid "Dataset renamed to '%s'"
 msgstr "S'ha canviat el nom del conjunt de dades a «%s»"
 
+msgid "Dataset saved, columns not refreshed"
+msgstr ""
+
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "L'esquema del conjunt de dades és invàlid, causat per: %(error)s"
@@ -7879,9 +7932,6 @@ msgstr "Font de dades"
 
 msgid "Date Time Format"
 msgstr "Format de Data i Hora"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -9006,6 +9056,9 @@ msgstr ""
 "consell d'eina. L'ordre importa: els elements apareixeran en el mateix "
 "ordre als consells d'eines. Feu clic al botó per seleccionar manualment "
 "columnes i mètriques."
+
+msgid "Drag to move"
+msgstr ""
 
 #, fuzzy
 msgid "Drag to reorder"
@@ -10479,6 +10532,12 @@ msgstr ""
 "L'extensió '%(extension_id)s' ha superat la seva quota d'emmagatzematge "
 "persistent de %(quota)d bytes."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 #, fuzzy
 msgid "Extensions"
 msgstr "Dimensions"
@@ -10648,6 +10707,10 @@ msgstr ""
 #, fuzzy
 msgid "Failed to fetch API keys"
 msgstr "Ha fallat en etiquetar elements"
+
+#, python-format
+msgid "Failed to fetch user info: %s"
+msgstr ""
 
 msgid "Failed to generate chart edit URL"
 msgstr "Ha fallat en generar URL d'edició de gràfic"
@@ -11257,8 +11320,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Mida de font per al valor més petit de la llista"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -13393,6 +13456,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "Enllaç copiat!"
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -13842,6 +13908,9 @@ msgstr ""
 "Marca els gràfics creats mitjançant el contracte geogràfic d'MCP perquè "
 "l'Explore en conservi les proteccions de validació."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -14151,6 +14220,9 @@ msgstr "El nom de mètrica [%s] està duplicat"
 
 msgid "Metric percent change in value from `since` to `until`"
 msgstr "Canvi percentual de valor de la mètrica de `desde` a `fins`"
+
+msgid "Metric separator"
+msgstr ""
 
 msgid "Metric that defines the size of the bubble"
 msgstr "Mètrica que defineix la mida de la bombolla"
@@ -14733,6 +14805,9 @@ msgstr "Rendiment de xarxa en bytes/s com a bits (1000000 => 8 Mbps)"
 msgid "New"
 msgstr "Ara"
 
+msgid "New canvas"
+msgstr ""
+
 msgid "New chart"
 msgstr "Nou gràfic"
 
@@ -15004,6 +15079,9 @@ msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "Cap filtre està afegit actualment a aquest dashboard."
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -15789,6 +15867,9 @@ msgstr "Obre com a gràfic nou"
 msgid "Open as new dashboard"
 msgstr "Obre com a tauler nou"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Open chart in new tab"
@@ -15923,6 +16004,9 @@ msgstr ""
 msgid "Optional name of the data column."
 msgstr "Nom opcional de la columna de dades."
 
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
+msgstr ""
+
 msgid "Optional warning about use of this metric"
 msgstr "Advertència opcional sobre l'ús d'aquesta mètrica"
 
@@ -15955,9 +16039,6 @@ msgid "Options"
 msgstr "Opcions"
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -16274,6 +16355,9 @@ msgstr ""
 "Les particions les proporcions d'alçada a alçada del pare de les quals "
 "estan per sota d'aquest valor són podades"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "Contrasenya"
 
@@ -16328,6 +16412,9 @@ msgstr "Posa en pausa l'actualització automàtica si la pestanya està inactiva
 #, fuzzy
 msgid "Pause auto-refresh"
 msgstr "Establir interval d'actualització automàtica"
+
+msgid "Paused: unit no longer available"
+msgstr ""
 
 #, fuzzy
 msgid "Pending"
@@ -17172,6 +17259,9 @@ msgstr "Classificació"
 
 msgid "Ratio"
 msgstr "Proporció"
+
+msgid "Ratio (%)"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [no refs]
 #, fuzzy
@@ -18360,6 +18450,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Files per pàgina, 0 significa sense paginació"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -21546,6 +21639,13 @@ msgstr ""
 msgid "Table cache timeout"
 msgstr "Temps d'espera de la memòria cau de la taula"
 
+#, python-brace-format
+msgid ""
+"Table chart only. Show cells as links that open in a new tab. {value} is "
+"replaced with the cell value, for example "
+"https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 msgid "Table columns"
 msgstr "Columnes de taula"
 
@@ -21621,9 +21721,10 @@ msgstr "Els paràmetres d'etiqueta són invàlids."
 msgid "Tag updated"
 msgstr "Etiqueta actualitzada"
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
-msgstr "Etiquetat %s %ss"
+msgid "Tagged %s"
+msgstr ""
 
 msgid "Tagged Object could not be deleted."
 msgstr "L'Objecte Etiquetat no s'ha pogut eliminar."
@@ -21805,6 +21906,9 @@ msgstr "Text / Markdown"
 
 msgid "Text align"
 msgstr "Alineació de text"
+
+msgid "Text displayed between the primary and secondary metrics"
+msgstr ""
 
 msgid "Text embedded in email"
 msgstr "Text incrustat al correu electrònic"
@@ -22082,10 +22186,31 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
+msgstr ""
+
 msgid ""
 "The canvas was replaced since this draft started, so all your changes "
 "were reapplied to it without checking what they overwrite. Review them, "
 "then save."
+msgstr ""
+
+msgid ""
+"The canvas was saved after its history loaded, so the restore was "
+"cancelled to keep that save. Reload the history and choose the version to"
+" restore again."
 msgstr ""
 
 #, python-format
@@ -22299,6 +22424,11 @@ msgstr "El dashboard s'ha desat"
 msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
+msgid ""
+"The dashboard tab this report was sending no longer exists. Select a tab "
+"before saving, or the report will send the whole dashboard."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -22475,6 +22605,15 @@ msgstr ""
 "El conjunt de dades ha estat modificat per un altre usuari o una altra "
 "pestanya del navegador després que l'obrissiu. Torneu-lo a obrir per "
 "carregar la darrera versió i, a continuació, torneu a aplicar els canvis."
+
+#, python-format
+msgid ""
+"The dataset was saved, but its columns could not be refreshed from its "
+"SQL: %(error)s"
+msgstr ""
+
+msgid "The dataset was saved, but its columns could not be refreshed."
+msgstr ""
 
 msgid "The datasource couldn't be loaded"
 msgstr "La font de dades no s'ha pogut carregar"
@@ -23773,6 +23912,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr "Els valors se superposen amb altres valors de punts de trencament"
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 msgid "The version of the service"
 msgstr "La versió del servei"
 
@@ -24919,6 +25061,9 @@ msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
 #, fuzzy
@@ -25191,6 +25336,12 @@ msgstr ""
 msgid ""
 "This query asks for more rows than this semantic provider can return. "
 "Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+#, python-format
+msgid ""
+"This report refers to %(missing)s, which no longer exists on the "
+"dashboard. Update the report to refer to active filters."
 msgstr ""
 
 #, python-format
@@ -26646,6 +26797,9 @@ msgstr "Usuari desconegut"
 
 msgid "Unknown value"
 msgstr "Valor desconegut"
+
+msgid "Unnamed filter"
+msgstr ""
 
 msgid "Unpin"
 msgstr "Desancorar"
@@ -28360,8 +28514,8 @@ msgid ""
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
-msgstr "Estàs afegint etiquetes a %s %ss"
+msgid "You are adding tags to %s"
+msgstr ""
 
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
@@ -28879,6 +29033,12 @@ msgstr ""
 "Has canviat de datasets. Qualsevol control amb dades (columnes, "
 "mètriques) que coincideixi amb aquest nou dataset s'ha mantingut."
 
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
+
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
@@ -29118,6 +29278,9 @@ msgstr ""
 "[opcional] aquesta mètrica secundària s'usa per definir el color com una "
 "proporció contra la mètrica primària. Quan s'omet, el color és categòric "
 "i basat en etiquetes"
+
+msgid "[unknown error]"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: cs, de, ja,
 # lv, ru, sk, sr, sr_Latn, tr, uk]
@@ -29409,6 +29572,9 @@ msgstr "css"
 
 msgid "css_template"
 msgstr "plantilla_css"
+
+msgid "ctrl + click"
+msgstr ""
 
 msgid "cumsum"
 msgstr "suma acumulativa"
@@ -30015,6 +30181,9 @@ msgstr ""
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr "nativeFilters[%(idx)s].nativeFilterId ha de ser una cadena no buida"
 
+msgid "new label"
+msgstr ""
+
 msgid "no SQL validator is configured"
 msgstr "no hi ha cap validador SQL configurat"
 
@@ -30525,3 +30694,6 @@ msgstr[1] "…i %s gràfics més"
 #, fuzzy
 msgid "№"
 msgstr "№"
+
+msgid "⌘ + click"
+msgstr ""
