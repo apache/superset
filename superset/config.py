@@ -2993,9 +2993,13 @@ DISALLOWED_SQL_FUNCTIONS["clickhousedb"] = set(DISALLOWED_SQL_FUNCTIONS["clickho
 # These specs derive from ``PostgresBaseEngineSpec``, which has no ``engine`` name,
 # rather than from ``PostgresEngineSpec``, so they inherit no ``"postgresql"`` entry.
 DISALLOWED_SQL_FUNCTIONS["hologres"] = set(DISALLOWED_SQL_FUNCTIONS["postgresql"])
+DISALLOWED_SQL_TABLES["hologres"] = set(DISALLOWED_SQL_TABLES["postgresql"])
 DISALLOWED_SQL_FUNCTIONS["redshift"] = set(DISALLOWED_SQL_FUNCTIONS["postgresql"])
+DISALLOWED_SQL_TABLES["redshift"] = set(DISALLOWED_SQL_TABLES["postgresql"])
 DISALLOWED_SQL_FUNCTIONS["timescaledb"] = set(DISALLOWED_SQL_FUNCTIONS["postgresql"])
+DISALLOWED_SQL_TABLES["timescaledb"] = set(DISALLOWED_SQL_TABLES["postgresql"])
 DISALLOWED_SQL_FUNCTIONS["yugabytedb"] = set(DISALLOWED_SQL_FUNCTIONS["postgresql"])
+DISALLOWED_SQL_TABLES["yugabytedb"] = set(DISALLOWED_SQL_TABLES["postgresql"])
 
 
 # A function that intercepts the SQL to be executed and can alter it.

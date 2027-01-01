@@ -153,11 +153,12 @@ Entries come in two forms:
 
 The defaults in `superset/config.py` list selected system catalog tables for
 `postgresql` (a set of `pg_*` tables and the main `information_schema` views;
-check the file for the exact list), `mysql`, `mariadb`
-and `mssql`. Unlike `DISALLOWED_SQL_FUNCTIONS`, entries are looked up by the
-engine's own name only and are not inherited from parent engine specs, which is
-why the default configuration copies the `mysql` entry to `mariadb`. That copy
-is a separate set, so a change to `mysql` doesn't reach `mariadb`, and other
+check the file for the exact list), `mysql` and `mssql`. Unlike
+`DISALLOWED_SQL_FUNCTIONS`, entries are looked up by the engine's own name only
+and are not inherited from parent engine specs, which is why the default
+configuration copies the `mysql` entry to `mariadb`, and the `postgresql` entry
+to `hologres`, `redshift`, `timescaledb` and `yugabytedb`. Each copy is a
+separate set, so a change to `mysql` doesn't reach `mariadb`, for example. Other
 derived engines, such as `cockroachdb`, get no default entries.
 
 To extend or relax the list, change the set for each engine in
@@ -174,7 +175,7 @@ DISALLOWED_SQL_TABLES["postgresql"].discard("information_schema.columns")
 ```
 
 If you replace the dictionary instead, include every engine you still want
-covered, `mariadb` included.
+covered, including those that only have a copy, such as `mariadb`.
 
 ## Limiting the length of parsed SQL
 
