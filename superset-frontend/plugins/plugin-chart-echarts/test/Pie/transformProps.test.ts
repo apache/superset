@@ -1282,7 +1282,7 @@ test('treats a group named "Others" as data when the grouping is off', () => {
 
 test('needs every dimension to hold the literal to see the "Others" row', () => {
   const transformed = transformProps(
-    getGroupedOthersChartProps({}, [
+    getGroupedOthersChartProps({ row_limit: 1 }, [
       { foo: 'Others', bar: 1, sum__num: 30, sum__num__contribution: 0.6 },
       { foo: 'Arnold', bar: 2, sum__num: 20, sum__num__contribution: 0.4 },
     ]),
@@ -1292,9 +1292,32 @@ test('needs every dimension to hold the literal to see the "Others" row', () => 
   expect(transformed.labelMap['Others, 1']).toEqual(['Others', 1]);
 });
 
+test('treats a group named "Others" as data when no group is beyond the limit', () => {
+  // Two rows for a row limit of 2: the query returned no extra row, so the
+  // database grouped nothing, and this "Others" is a value of the columns.
+  const transformed = transformProps(
+    getGroupedOthersChartProps({}, [
+      {
+        foo: 'Others',
+        bar: 'Others',
+        sum__num: 30,
+        sum__num__contribution: 0.6,
+      },
+      { foo: 'Arnold', bar: 2, sum__num: 20, sum__num__contribution: 0.4 },
+    ]),
+  );
+
+  // Not renamed, not moved last, and it keeps its cross-filter and drill.
+  expect(sliceNames(transformed)).toEqual(['Others, Others', 'Arnold, 2']);
+  expect(transformed.labelMap).toEqual({
+    'Others, Others': ['Others', 'Others'],
+    'Arnold, 2': ['Arnold', 2],
+  });
+});
+
 test('folds a small "Others" row into the threshold\'s "Other" slice by name', () => {
   const transformed = transformProps(
-    getGroupedOthersChartProps({ threshold_for_other: 10 }, [
+    getGroupedOthersChartProps({ threshold_for_other: 10, row_limit: 1 }, [
       { foo: 'Sylvester', bar: 1, sum__num: 95, sum__num__contribution: 0.95 },
       {
         foo: 'Others',

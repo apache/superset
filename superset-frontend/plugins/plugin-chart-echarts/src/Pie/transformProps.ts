@@ -352,10 +352,18 @@ export default function transformProps(
   // as one row that has the same literal in every dimension. It is not a group
   // of the data, so it gets a plain name, comes last, and offers no
   // cross-filter or drill (it has no entry in labelMap).
+  // The query asks for one row more than the row limit, and only the row of
+  // the others can be that extra one. With no more rows than the limit there
+  // are no groups beyond it, so a row with the literal in every dimension is
+  // then a group of the data that happens to have that name. (On an engine
+  // without the NULL-safe series join, such as Druid, a NULL group among the
+  // largest ones is counted with the others and leaves no extra row, so there
+  // the row of the others is then shown like a group.)
   const othersName = t('Others');
   const othersRow =
     groupOthersWhenLimitReached &&
     Number(rowLimit) > 0 &&
+    rawData.length > Number(rowLimit) &&
     groupbyLabels.length > 0
       ? rawData.find(datum =>
           groupbyLabels.every(col => datum[col] === OTHERS_GROUP_VALUE),

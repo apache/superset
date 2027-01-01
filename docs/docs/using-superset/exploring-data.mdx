@@ -383,7 +383,9 @@ groups than that the slices do not add up to the whole. Turn on
 - Percentages and the total then refer to all the data.
 - The "Others" slice is drawn last. It is not a group of the data, so it
   offers no cross-filter and no drill actions.
-- A group that is itself named "Others" is shown in the same slice.
+- When there are groups beyond the limit, a group that is itself named
+  "Others" is shown in the same slice. With no more groups than the limit it
+  stays a slice of its own.
 
 On databases that are strict about types, such as PostgreSQL, the option
 currently needs dimensions of a text type.
