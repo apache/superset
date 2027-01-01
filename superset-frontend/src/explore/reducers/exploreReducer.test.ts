@@ -1019,7 +1019,7 @@ test('a Sort by error appears when a table switches back to aggregate mode', () 
 });
 
 test('compatibility updates stored grain choices without erasing an invalid saved choice', () => {
-  const initial: ExploreState = {
+  const initial = {
     datasource: {
       id: 1,
       type: DatasourceType.SemanticView,
@@ -1044,7 +1044,22 @@ test('compatibility updates stored grain choices without erasing an invalid save
     controls: {
       time_grain_sqla: { ...sharedControls.time_grain_sqla, value: 'P1D' },
     },
-  };
+  } satisfies ExploreState;
+  const columns = [{ column_name: 'event_time', grain_options: [] }];
+  const catalogOnly = getControlStateFromControlConfig(
+    sharedControls.time_grain_sqla,
+    {
+      controls: {},
+      form_data: { ...initial.form_data, viz_type: VizType.Line },
+      datasource: {
+        ...initial.datasource,
+        columns,
+      },
+    },
+    'P1D',
+  );
+  expect(catalogOnly?.value).toBe('P1D');
+  expect(catalogOnly?.choices).toEqual([]);
   const verified = exploreReducer(
     initial,
     setCompatibility({

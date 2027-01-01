@@ -26,6 +26,7 @@ from flask_appbuilder.api.schemas import get_list_schema
 from marshmallow import ValidationError
 from sqlalchemy.exc import OperationalError
 from superset_core.semantic_layers.errors import SemanticViewConfigurationError
+from superset_core.semantic_layers.types import Dimension, Grain
 from superset_core.semantic_layers.view import CompatibilityEvidence
 
 from superset import event_logger, is_feature_enabled, security_manager
@@ -66,8 +67,11 @@ from superset.semantic_layers.capabilities import supported_view_feature_names
 from superset.semantic_layers.dimension_resolution import (
     AmbiguousDimensionError,
     dimension_support,
+    dimensions_by_name,
     DimensionSupport,
     GrainSelectionError,
+    has_grain_options,
+    select_dimension,
 )
 from superset.semantic_layers.exceptions import (
     configuration_recovery_message,
@@ -107,6 +111,42 @@ from superset.utils.hashing import hash_from_dict
 from superset.views.base_api import BaseSupersetApi, protect_read, statsd_metrics
 
 logger = logging.getLogger(__name__)
+
+
+def _valid_grain_projection(
+    cached: dict[str, Any], catalog: dict[str, Dimension]
+) -> bool:
+    """An old or partial advisory answer must not restore unsupported choices."""
+    if not isinstance(cached, dict):
+        return False
+    support: Any = cached.get("dimension_support")
+    if cached.get("_grain_format") != 1 or not isinstance(support, dict):
+        return False
+    compatible: Any = cached.get("compatible_dimensions")
+    if not isinstance(compatible, list) or any(
+        not isinstance(key, str) or key not in support for key in compatible
+    ):
+        return False
+    name: str
+    record: Any
+    for name, record in support.items():
+        if name not in catalog or not isinstance(record, dict):
+            return False
+        if has_grain_options(catalog[name]):
+            options: Any = record.get("grain_options")
+            if not isinstance(options, list):
+                return False
+            ids: set[str] = set()
+            option: Any
+            for option in options:
+                if (
+                    not isinstance(option, dict)
+                    or not isinstance(option.get("id"), str)
+                    or option["id"] in ids
+                ):
+                    return False
+                ids.add(option["id"])
+    return True
 
 
 def _connection_failure_cause(ex: BaseException) -> OperationalError | None:
@@ -249,9 +289,25 @@ def get_cached_column_values(
     the entry. ``time_window`` (column, start, end) bounds the values by time,
     see ``column_values_window``; it is part of the key only when set.
     """
+    calendar: dict[str, tuple[str, str]] = {}
+    cacheable: bool = True
+    if isinstance(datasource, SemanticView):
+        member: Dimension | None = dimensions_by_name(
+            datasource._unique_dimensions
+        ).get(column_name)
+        if member and isinstance(member.ungrained_filter, Grain):
+            grain: Grain | None = select_dimension(
+                member, member.ungrained_filter
+            ).grain
+            if grain and grain.kind == "calendar":
+                if grain.definition:
+                    calendar["calendar"] = (grain.representation, grain.definition)
+                else:
+                    cacheable = False
     cache_key: str = _column_values_cache_key(
         datasource,
         {
+            **calendar,
             **(
                 {"semantic_selection_version": selection_version}
                 if selection_version is not None
@@ -275,7 +331,9 @@ def get_cached_column_values(
             ),
         },
     )
-    timeout: int = _datasource_cache_timeout(datasource)
+    timeout: int = (
+        _datasource_cache_timeout(datasource) if cacheable else CACHE_DISABLED_TIMEOUT
+    )
     cached: list[Any] | None
     if (
         timeout != CACHE_DISABLED_TIMEOUT
@@ -838,7 +896,7 @@ class DatasourceRestApi(BaseSupersetApi):
                     dimension_grains:
                       type: object
                       description: >-
-                        Selected dimension names mapped to ISO durations;
+                        Selected dimensions mapped to grain_options IDs;
                         null explicitly requests native values.
                       additionalProperties:
                         type: string
@@ -1020,7 +1078,15 @@ class DatasourceRestApi(BaseSupersetApi):
 
         # Build a stable cache key from the datasource identity and the
         # (sorted) selection so that order differences don't cause cache misses.
-        cache_key: str = "compatible:v4:" + hash_from_dict(
+        semantic: bool = isinstance(datasource, SemanticView)
+        catalog: dict[str, Dimension] = (
+            dimensions_by_name(datasource._unique_dimensions)
+            if isinstance(datasource, SemanticView)
+            else {}
+        )
+        cache_key: str = (
+            "compatible:v5:" if semantic else "compatible:v4:"
+        ) + hash_from_dict(
             {
                 "uid": datasource_uid,
                 "changed_on": str(getattr(datasource, "changed_on", "")),
@@ -1028,6 +1094,16 @@ class DatasourceRestApi(BaseSupersetApi):
                 "m": sorted(selected_metrics),
                 "d": sorted(selected_dimensions),
                 "grains": dimension_grains,
+                **(
+                    {
+                        "catalog": {
+                            name: dimension_support(catalog[name])
+                            for name in sorted(catalog)
+                        }
+                    }
+                    if semantic
+                    else {}
+                ),
             }
         )
 
@@ -1046,7 +1122,14 @@ class DatasourceRestApi(BaseSupersetApi):
         if (
             timeout != CACHE_DISABLED_TIMEOUT
             and (cached := cache_manager.data_cache.get(cache_key)) is not None
+            and (not semantic or _valid_grain_projection(cached, catalog))
         ):
+            if semantic:
+                cached = {
+                    key: value
+                    for key, value in cached.items()
+                    if key != "_grain_format"
+                }
             if evidence is None and "compatibility_evidence" not in cached:
                 return self.response(200, result=cached)
             if evidence is not None:
@@ -1104,7 +1187,9 @@ class DatasourceRestApi(BaseSupersetApi):
                         selected_metrics, advisory, dimension_grains
                     )
                 support: dict[str, DimensionSupport] = {
-                    dimension.name: dimension_support(dimension)
+                    dimension.name: dimension_support(
+                        dimension, catalog.get(dimension.name)
+                    )
                     for dimension in datasource.get_compatible_dimension_metadata(
                         selected_metrics, advisory, dimension_grains
                     )
@@ -1151,6 +1236,7 @@ class DatasourceRestApi(BaseSupersetApi):
                     cache_key,
                     {
                         **result,
+                        "_grain_format": 1,
                         "_created_at": created_at,
                         # The entry never outlives its TTL; bound before float math.
                         "_expires_at": created_at
@@ -1161,7 +1247,11 @@ class DatasourceRestApi(BaseSupersetApi):
                     timeout=min(timeout or ONE_YEAR, max(1, valid_for_ms // 1000)),
                 )
         elif timeout != CACHE_DISABLED_TIMEOUT:
-            cache_manager.data_cache.set(cache_key, result, timeout=timeout)
+            cache_manager.data_cache.set(
+                cache_key,
+                {**result, "_grain_format": 1} if semantic else result,
+                timeout=timeout,
+            )
 
         return self.response(200, result=result)
 

@@ -39,6 +39,7 @@ from superset.common.form_data_query_context import (
     is_raw_query_mode,
 )
 from superset.common.unpaged_queries import unpage_queries
+from superset.common.utils.time_grain_utils import normalize_saved_axes
 from superset.dashboards.excel_export import email
 from superset.dashboards.excel_export.layout import get_charts_in_layout_order
 from superset.dashboards.excel_export.screenshot import render_chart_image
@@ -139,6 +140,7 @@ def _unpaged_query_context(saved: dict[str, Any]) -> dict[str, Any]:
 def resolve_query_context(chart: Any) -> dict[str, Any] | None:
     """Resolve a saved, custom-built, or built-in query context for a chart."""
     if saved := _saved_query_context(chart.query_context):
+        normalize_saved_axes(saved, chart.viz_type)
         return _unpaged_query_context(saved)
 
     # Builder failures fall back to the built-in query-context rebuild.

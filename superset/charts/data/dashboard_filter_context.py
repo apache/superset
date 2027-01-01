@@ -25,7 +25,10 @@ from typing import Any
 from flask_babel import gettext as _
 
 from superset import db, security_manager
-from superset.common.utils.time_grain_utils import apply_time_grain_to_base_axis
+from superset.common.utils.time_grain_utils import (
+    apply_time_grain_to_base_axis,
+    keep_saved_axis_grain,
+)
 from superset.constants import (
     EXTRA_FORM_DATA_APPEND_KEYS,
     EXTRA_FORM_DATA_OVERRIDE_EXTRA_KEYS,
@@ -386,7 +389,9 @@ def apply_dashboard_filter_context(  # noqa: C901
         # top-level key, but query_context objects expect it as an extra key.
         if custom_time_grain := extra_form_data.get("time_grain_sqla"):
             extras["time_grain_sqla"] = custom_time_grain
-            apply_time_grain_to_base_axis(query, custom_time_grain)
+            query["extras"] = extras
+            if not _keep_semantic_axis(query_context, query):
+                apply_time_grain_to_base_axis(query, custom_time_grain)
 
         if extras:
             query["extras"] = extras
@@ -398,6 +403,19 @@ def apply_dashboard_filter_context(  # noqa: C901
                     mark_dashboard_time_range_filters(query.get("filters") or [])
 
         query["extra_form_data"] = extra_form_data
+
+
+def _keep_semantic_axis(
+    context: dict[str, Any], query: dict[str, Any], viz_type: str | None = None
+) -> bool:
+    """Only generated semantic requests must reconcile matching ISO slots."""
+    source: object = context.get("datasource")
+    if not isinstance(source, dict) or source.get("type") != "semantic_view":
+        return False
+    form: object = context.get("form_data") or {}
+    return isinstance(form, dict) and keep_saved_axis_grain(
+        query, form, viz_type or form.get("viz_type")
+    )
 
 
 # Charts whose query builder keeps the saved Time Grain control on its temporal
@@ -599,6 +617,8 @@ def apply_warm_up_time_grain(  # noqa: C901
 
         extras["time_grain_sqla"] = time_grain
         query["extras"] = extras
+        if _keep_semantic_axis(query_context, query, viz_type):
+            continue
         if viz_type not in SAVED_AXIS_GRAIN_VIZ_TYPES and not axis_has_own_grain:
             apply_time_grain_to_base_axis(query, time_grain)
         if axis_has_own_grain:

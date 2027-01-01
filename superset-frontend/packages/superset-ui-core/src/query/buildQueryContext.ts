@@ -24,10 +24,76 @@ import { QueryFieldAliases, QueryFormData } from './types/QueryFormData';
 import { QueryContext, QueryObject } from './types/Query';
 import { SetDataMaskHook } from '../chart';
 import { JsonObject } from '../connection';
+import { TimeGranularity } from '../time-format/types';
 import { normalizeTimeColumn } from './normalizeTimeColumn';
 import { isXAxisSet } from './getXAxis';
 
 const WRAP_IN_ARRAY = (baseQueryObject: QueryObject) => [baseQueryObject];
+
+// Operator-configured durations (for example P2W) can extend the built-ins.
+function isDuration(value: unknown): value is TimeGranularity {
+  return (
+    typeof value === 'string' &&
+    /^P(?=\d|T\d)(?:\d+(?:[.,]\d+)?Y)?(?:\d+(?:[.,]\d+)?M)?(?:\d+(?:[.,]\d+)?W)?(?:\d+(?:[.,]\d+)?D)?(?:T(?=\d)(?:\d+(?:[.,]\d+)?H)?(?:\d+(?:[.,]\d+)?M)?(?:\d+(?:[.,]\d+)?S)?)?$/.test(
+      value,
+    )
+  );
+}
+
+// Box Plot and explicitly grained x-axes retain the saved grain even when
+// dashboard extras specify a different default. Align only generated pairs.
+function keepSavedAxisGrain(form: QueryFormData, query: QueryObject) {
+  const grain = query.extras?.time_grain_sqla;
+  const axis = form.x_axis;
+  if (!isDuration(grain)) return query;
+  for (const column of query.columns ?? []) {
+    if (
+      typeof column !== 'string' &&
+      column.columnType === 'BASE_AXIS' &&
+      column.isColumnReference &&
+      (!query.granularity || query.granularity === column.sqlExpression) &&
+      (form.viz_type === 'box_plot' ||
+        (axis?.timeGrain === column.timeGrain &&
+          axis?.sqlExpression === column.sqlExpression))
+    ) {
+      const saved = column.timeGrain;
+      if (isDuration(saved) && saved !== grain) {
+        return {
+          ...query,
+          extras: { ...query.extras, time_grain_sqla: saved },
+        };
+      }
+    }
+  }
+  return query;
+}
+
+/** Leave stale keys on the main request for the server to reject. */
+export function projectDimensionGrains(queries: QueryObject[], mixed = false) {
+  const grains = queries[0]?.extras?.dimension_grains;
+  if (!grains || queries.length < 2) return queries;
+  const fields = queries.map(
+    query =>
+      new Set(
+        (query.columns ?? []).map(column =>
+          typeof column === 'string' ? column : column.sqlExpression,
+        ),
+      ),
+  );
+  const primary = mixed ? fields : fields.slice(0, 1);
+  if (Object.keys(grains).some(key => !primary.some(names => names.has(key)))) {
+    return queries;
+  }
+  return queries.map((query, index) => {
+    const extras = { ...query.extras };
+    const entries = Object.entries(grains).filter(([name]) =>
+      fields[index].has(name),
+    );
+    if (entries.length) extras.dimension_grains = Object.fromEntries(entries);
+    else delete extras.dimension_grains;
+    return { ...query, extras };
+  });
+}
 
 export type BuildFinalQueryObjects = (
   baseQueryObject: QueryObject,
@@ -62,7 +128,9 @@ export default function buildQueryContext(
   }
   const datasource = new DatasourceKey(formData.datasource).toObject();
   if (datasource.type === DatasourceType.SemanticView) {
-    queries = queries.map(query => {
+    queries = projectDimensionGrains(queries);
+    queries = queries.map(original => {
+      const query = keepSavedAxisGrain(formData, original);
       const hasInferredSeriesColumns =
         query.is_timeseries && query.metrics?.length && query.columns?.length;
       return (query.series_limit ?? 0) > 0 &&

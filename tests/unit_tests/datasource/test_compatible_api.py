@@ -124,6 +124,7 @@ def test_compatible_endpoint_resolves_semantic_variants(
             "dimension_support": {
                 "event_time": {
                     "grains": ["P1M"],
+                    "grain_options": month.grain_options,
                     "allows_default_grain": True,
                     "omitted_grain": "native",
                     "ungrained_filter": "native",
@@ -137,6 +138,23 @@ def test_compatible_endpoint_resolves_semantic_variants(
             {metric}, {DimensionSelection(raw)}
         )
         cache.set.assert_called_once()
+        assert cache.get.call_args.args[0].startswith("compatible:v5:")
+        entry: dict[str, Any] = cache.set.call_args.args[1]
+        cache.get.return_value = entry
+        entry["dimension_support"]["event_time"]["grain_options"] = None
+        provider.get_compatible_dimensions.return_value = {
+            Dimension("raw", "event_time", pa.timestamp("us"))
+        }
+        fresh: TestResponse = client.post(
+            "/api/v1/datasource/semantic_view/73/compatible",
+            json={"selected_metrics": ["count"], "selected_dimensions": ["event_time"]},
+        )
+        assert fresh.json is not None
+        assert (
+            fresh.json["result"]["dimension_support"]["event_time"]["grain_options"]
+            == []
+        )
+        assert provider.get_compatible_dimensions.call_count == 2
 
 
 @pytest.mark.parametrize("grain", [None, "P1D", "P1M"])
@@ -382,7 +400,7 @@ def test_evidence_quality_and_unknown_are_not_negative_proof(
         assert 0 < evidence["valid_for_ms"] <= 2000
         assert result["compatible_metrics"] == []  # verified empty is meaningful
         cache.set.assert_called_once()
-        assert cache.set.call_args.args[0].startswith("compatible:v4:")
+        assert cache.set.call_args.args[0].startswith("compatible:v5:")
 
 
 @pytest.mark.parametrize(
@@ -715,6 +733,7 @@ def test_evidence_fault_keeps_advisory_choices_and_grain_restrictions(
     assert response.json["result"]["compatible_metrics"] == ["m"]
     assert response.json["result"]["dimension_support"]["time"] == {
         "grains": ["P1M"],
+        "grain_options": setup.time.grain_options,
         "allows_default_grain": False,
         "omitted_grain": "reject",
         "ungrained_filter": "reject",

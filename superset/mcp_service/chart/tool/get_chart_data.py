@@ -41,6 +41,7 @@ from superset.commands.chart.exceptions import (
     TimeRangeParseFailError,
 )
 from superset.commands.exceptions import CommandException
+from superset.common.utils.time_grain_utils import normalize_saved_axes
 from superset.exceptions import (
     OAuth2Error,
     OAuth2RedirectError,
@@ -1156,6 +1157,7 @@ async def _get_chart_data(  # noqa: C901
             elif chart_query_context:
                 try:
                     query_context_json = utils_json.loads(chart_query_context)
+                    normalize_saved_axes(query_context_json, chart_viz_type)
                     query_datasource = query_context_json.get("datasource", {})
                     query_form_data = query_context_json.get("form_data")
                     if isinstance(query_form_data, dict):

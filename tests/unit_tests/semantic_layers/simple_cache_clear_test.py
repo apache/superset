@@ -369,6 +369,7 @@ def test_suggestion_cache_rotates_with_metadata_generation(
     view.implementation.selection_identity_version = None
     view.metrics = [Mock(metric_name="metric")]
     view.columns = [Mock(column_name="dimension")]
+    view._unique_dimensions = []
     view.get_compatible_metrics.return_value = []
     view.get_compatible_dimension_metadata.return_value = set()
     view.values_for_column.return_value = ["one"]
@@ -415,10 +416,13 @@ def test_annotation_result_key_uses_saved_source_generation(
 ) -> None:
     """Annotation versions follow the datasource in the saved query context."""
     from superset.common.query_context_processor import QueryContextProcessor
+    from superset.common.query_object import QueryObject
 
     view: SemanticView = SemanticView(name="view", semantic_layer=layer)
     chart: Mock = Mock(query_context='{"datasource":{"id":17,"type":"semantic_view"}}')
-    query: Mock = Mock(annotation_layers=[{"sourceType": "line", "value": 7}])
+    chart.get_query_context.return_value.queries = []
+    query: QueryObject = QueryObject()
+    query.annotation_layers = [{"sourceType": "line", "value": 7}]
     processor: QueryContextProcessor = QueryContextProcessor(Mock())
     get_datasource: Mock
     with (

@@ -488,6 +488,14 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
             self.validate_semantic_time_offsets()
             self._validate_semantic_view_extras()
             if self.datasource and self.datasource.type == "semantic_view":
+                # The mapper specializes QueryObject; importing it at module
+                # scope would load this class before it is defined.
+                from superset.semantic_layers.mapper import (
+                    validate_grain_slots,
+                    validate_mapped_grains,
+                )
+
+                validate_grain_slots(self)
                 implementation: SemanticViewABC = cast(
                     "SemanticView", self.datasource
                 ).implementation
@@ -499,6 +507,17 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
                         implementation.validate_selection_version(version)
                 except ValueError as ex:
                     raise selection_version_error(version) from ex
+                column_grains: set[str] = {
+                    column["timeGrain"]
+                    for column in self.columns
+                    if isinstance(column, dict)
+                    and "timeGrain" in column
+                    and column["timeGrain"]
+                }
+                if self.extras.get("time_grain_sqla"):
+                    column_grains.add(self.extras["time_grain_sqla"])
+                if "dimension_grains" in self.extras or len(column_grains) > 1:
+                    validate_mapped_grains(self)
                 if self.filter:
                     # Validate before result-cache access, including old entries
                     # computed while non-dimension predicates were discarded.

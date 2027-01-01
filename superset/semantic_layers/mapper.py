@@ -212,6 +212,45 @@ class ValidatedQueryObject(QueryObject):
     metrics: list[str] | None  # type: ignore[assignment]
 
 
+class IncompleteCalendarDefinitionError(Exception):
+    """Execution is valid but there is no stable result identity."""
+
+
+def calendar_operands(query: SemanticQuery) -> list[tuple[str, DimensionSelection]]:
+    """Keep roles distinct when a grouping and a filter use the same field."""
+    members: list[tuple[str, DimensionSelection]] = [
+        ("group", member) for member in query.dimensions
+    ]
+    members.extend(
+        ("order", member)
+        for member, _ in query.order or []
+        if isinstance(member, DimensionSelection)
+    )
+    filters: list[tuple[str, FilterExpression]] = [
+        ("filter", item) for item in query.filters or ()
+    ]
+    if query.group_limit:
+        members.extend(("limit", member) for member in query.group_limit.dimensions)
+        filters.extend(
+            ("limit_filter", item) for item in query.group_limit.filters or ()
+        )
+    role: str
+    predicate: FilterExpression
+    for role, predicate in filters:
+        members.extend(
+            (f"{role}:{leaf.operator.value}", leaf.column)
+            for leaf in (
+                predicate.filters if isinstance(predicate, OrFilter) else [predicate]
+            )
+            if isinstance(leaf.column, DimensionSelection)
+        )
+    return [
+        (role, member)
+        for role, member in members
+        if member.grain and member.grain.kind == "calendar"
+    ]
+
+
 def _dispatch_semantic_query(
     datasource: BaseDatasource,
     dispatcher: Callable[[SemanticQuery], SemanticResult],
@@ -249,6 +288,9 @@ def _dispatch_semantic_query(
         row_count
         or not cacheable
         or not semantic_cache.semantic_cache_service.state.effective
+        # Containment equality is by ID, not definition. Never reuse across
+        # calendar revisions, even when the only dependency is a predicate.
+        or calendar_operands(query)
     ):
         return semantic_cache.semantic_cache_service.execute_provider(
             query, normalized_dispatcher
@@ -705,21 +747,9 @@ def _map_query_object(
 
     metrics = [all_metrics[metric] for metric in (query_object.metrics or [])]
 
-    grain = _convert_time_grain(query_object.extras.get("time_grain_sqla"))
-    time_axis_column: str | None = _get_grain_time_axis_column(
-        query_object, all_dimensions, view_dimensions
+    grouping_grains: dict[str, Grain | None] = _grouping_grains(
+        query_object, all_dimensions, view_dimensions, normalized_columns
     )
-    grouping_grains: dict[str, Grain | None] = (
-        {time_axis_column: grain}
-        if grain is not None
-        and time_axis_column is not None
-        and time_axis_column in normalized_columns
-        else {}
-    )
-    grouping_grains.update(
-        _explicit_column_grains(query_object, all_dimensions, view_dimensions)
-    )
-    grouping_grains.update(_explicit_dimension_grains(query_object, normalized_columns))
     grouping_dimensions: dict[str, DimensionSelection] = resolve_dimensions(
         view_dimensions,
         usage=DimensionUsage.GROUP,
@@ -882,6 +912,16 @@ def _map_query_object(
             )
         )
 
+    if calendar_operands(queries[0]) and (
+        query_object.time_offsets
+        or any(
+            op and op.get("operation") == "prophet"
+            for op in query_object.post_processing or []
+        )
+    ):
+        raise GrainSelectionError(
+            "Time comparisons and forecasts require a standard time grain."
+        )
     return queries, frozenset(skipped_filter_columns)
 
 
@@ -1693,6 +1733,69 @@ def _get_group_limit_filters(
     return filters if filters else None
 
 
+def _grouping_grains(
+    query_object: ValidatedQueryObject,
+    all_dimensions: dict[str, Dimension],
+    view_dimensions: tuple[Dimension, ...],
+    normalized_columns: set[str],
+) -> dict[str, Grain | None]:
+    """Combine legacy ISO operands and the explicit per-field selection once."""
+    validate_grain_slots(query_object)
+    grain: Grain | None = _convert_time_grain(
+        query_object.extras.get("time_grain_sqla")
+    )
+    time_axis_column: str | None = _get_grain_time_axis_column(
+        query_object, all_dimensions, view_dimensions
+    )
+    grouping_grains: dict[str, Grain | None] = (
+        {time_axis_column: grain}
+        if grain is not None
+        and time_axis_column is not None
+        and time_axis_column in normalized_columns
+        else {}
+    )
+    operands: dict[str, Grain | None]
+    for operands in (
+        _explicit_column_grains(query_object, all_dimensions, view_dimensions),
+        _explicit_dimension_grains(query_object, normalized_columns),
+    ):
+        if any(
+            key in grouping_grains and grouping_grains[key] != value
+            for key, value in operands.items()
+        ):
+            raise GrainSelectionError("Conflicting time grains for one field.")
+        grouping_grains.update(operands)
+    return grouping_grains
+
+
+def validate_grain_slots(query: QueryObject) -> None:
+    """Only the per-member map accepts named IDs, even on a dormant axis."""
+    values: list[Any] = [query.extras.get("time_grain_sqla")]
+    values.extend(
+        column.get("timeGrain") for column in query.columns if isinstance(column, dict)
+    )
+    values.extend(item.get("grain") for item in query.filter)
+    value: Any
+    for value in values:
+        if value is not None and value != "":
+            grain: Grain | None = _convert_time_grain(value)
+            if grain is None or grain.kind != "standard":
+                raise GrainSelectionError(
+                    "Use an ISO time grain or select a calendar in dimension_grains."
+                )
+
+
+def validate_mapped_grains(query: QueryObject) -> list[SemanticQuery]:
+    """Validate all operands against the query's own metrics before a cache hit."""
+    bound: ValidatedQueryObject = cast(ValidatedQueryObject, query)
+    metadata: _ViewMetadata = _validation_metadata(bound)
+    try:
+        _validate_query_object(bound, metadata)
+        return _map_query_object(bound, metadata)[0]
+    except SemanticQueryInputError as ex:
+        raise QueryObjectValidationError(str(ex)) from ex
+
+
 def _explicit_dimension_grains(
     query_object: ValidatedQueryObject, selected_names: set[str]
 ) -> dict[str, Grain | None]:
@@ -1748,17 +1851,21 @@ def _explicit_column_grains(
 ) -> dict[str, Grain | None]:
     """Read applicable grains attached to physical BASE_AXIS references."""
     dimension_names: set[str] = set(all_dimensions)
-    return {
-        _normalize_column(column, dimension_names): _convert_time_grain(
-            column["timeGrain"]
-        )
-        for column in query_object.columns or []
-        if isinstance(column, dict)
-        and column.get("columnType") == "BASE_AXIS"
-        and column.get("isColumnReference") is True
-        and column.get("timeGrain")
-        and not _is_non_temporal_column(column, all_dimensions, view_dimensions)
-    }
+    grains: dict[str, Grain | None] = {}
+    column: str | AdhocColumn
+    for column in query_object.columns or []:
+        if (
+            isinstance(column, dict)
+            and column.get("columnType") == "BASE_AXIS"
+            and column.get("isColumnReference") is True
+            and column.get("timeGrain")
+            and not _is_non_temporal_column(column, all_dimensions, view_dimensions)
+        ):
+            name: str = _normalize_column(column, dimension_names)
+            grain: Grain | None = _convert_time_grain(column["timeGrain"])
+            if grains.setdefault(name, grain) != grain:
+                raise GrainSelectionError("Conflicting time grains for one field.")
+    return grains
 
 
 def _get_grain_time_axis_column(
@@ -1791,7 +1898,7 @@ def _get_grain_time_axis_column(
         )
 
     dimension_names = set(all_dimensions.keys())
-    temporal_columns: list[str] = []
+    temporal_columns: set[str] = set()
     for column in query_object.columns or []:
         try:
             name = _normalize_column(column, dimension_names)
@@ -1801,10 +1908,10 @@ def _get_grain_time_axis_column(
         if dim is None:
             continue
         if _is_temporal_dimension(dim):
-            temporal_columns.append(name)
+            temporal_columns.add(name)
 
     if len(temporal_columns) == 1:
-        return temporal_columns[0]
+        return next(iter(temporal_columns))
     return None
 
 
@@ -1818,7 +1925,7 @@ def _convert_time_grain(time_grain: str | None) -> Grain | None:
         return None
     try:
         return Grains.get(time_grain)
-    except (TypeError, ValueError, isodate.ISO8601Error):
+    except (TypeError, ValueError, OverflowError, isodate.ISO8601Error):
         return None
 
 
@@ -1857,6 +1964,7 @@ def _validation_metadata(query_object: ValidatedQueryObject) -> _ViewMetadata:
 def _validate_query_object(
     query_object: ValidatedQueryObject, metadata: _ViewMetadata
 ) -> None:
+    validate_grain_slots(query_object)
     _get_filters_from_extras(query_object.extras)
     _validate_metrics(query_object, metadata)
     _validate_dimensions(query_object, metadata)

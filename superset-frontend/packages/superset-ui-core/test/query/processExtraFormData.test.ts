@@ -18,6 +18,23 @@
  */
 import { overrideExtraFormData } from '../../src/query/processExtraFormData';
 
+test('dimension overrides preserve other fields and do not mutate sibling extras', () => {
+  const extras = { dimension_grains: { order: 'calendar:fiscal', ship: null } };
+  const query = { datasource: '1__semantic_view', viz_type: 'table', extras };
+  expect(
+    overrideExtraFormData(query, {
+      dimension_grains: { order: 'calendar:retail' },
+    }).extras,
+  ).toEqual({ dimension_grains: { order: 'calendar:retail', ship: null } });
+  expect(extras.dimension_grains.order).toBe('calendar:fiscal');
+  expect(
+    overrideExtraFormData(
+      { datasource: '1__semantic_view', viz_type: 'table' },
+      { dimension_grains: {} },
+    ),
+  ).not.toHaveProperty('extras');
+});
+
 test('overrideExtraFormData should assign allowed nonexistent value', () => {
   expect(
     overrideExtraFormData(

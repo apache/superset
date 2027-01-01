@@ -1815,6 +1815,7 @@ async def _call_saved_get_data(
     request_extra: dict[str, Any] | None = None,
     cached_form_data: dict[str, Any] | None = None,
     query_datasource: dict[str, Any] | None = None,
+    saved_axis: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from fastmcp import Client
 
@@ -1830,14 +1831,14 @@ async def _call_saved_get_data(
     chart = SimpleNamespace(
         id=9,
         slice_name="Revenue",
-        viz_type="table",
+        viz_type="box_plot" if saved_axis else "table",
         datasource_id=1,
         datasource_type="table",
         datasource=datasource,
         query_context=json.dumps(
             {
                 "datasource": query_datasource or {"id": 1, "type": "table"},
-                "queries": [],
+                "queries": [saved_axis] if saved_axis else [],
             }
         ),
         params=None,
@@ -1865,9 +1866,15 @@ async def _call_saved_get_data(
         "superset.models.dashboard.saved_chart_display_labels",
         lambda *_args, **_kwargs: labels,
     )
+
+    def load_context(self: Any, data: dict[str, Any]) -> SimpleNamespace:
+        """Observe saved replay at the point where validation begins."""
+        if saved_axis:
+            saved_axis.update(data["queries"][0])
+        return SimpleNamespace(form_data={}, queries=[])
+
     monkeypatch.setattr(
-        "superset.charts.schemas.ChartDataQueryContextSchema.load",
-        lambda self, data: SimpleNamespace(form_data={}, queries=[]),
+        "superset.charts.schemas.ChartDataQueryContextSchema.load", load_context
     )
     monkeypatch.setattr(
         "superset.charts.data.form_data.set_query_context_form_data",
@@ -1955,6 +1962,33 @@ async def test_get_chart_data_stale_query_context_ignores_saved_chart_labels(
         query_datasource={"id": 2, "type": "table"},
     )
     assert data["columns"][0]["display_name"] == "Sum Net"
+
+
+@pytest.mark.asyncio
+async def test_saved_box_plot_semantic_axis_reaches_schema(
+    mcp_server: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tool replays the same saved semantic axis as chart data."""
+    query: dict[str, Any] = {
+        "columns": [
+            {
+                "columnType": "BASE_AXIS",
+                "sqlExpression": "ds",
+                "isColumnReference": True,
+                "timeGrain": "P1D",
+            }
+        ],
+        "extras": {"time_grain_sqla": "P1M"},
+    }
+    await _call_saved_get_data(
+        monkeypatch,
+        mcp_server,
+        datasource=SimpleNamespace(),
+        labels={},
+        query_datasource={"id": 1, "type": "semantic_view"},
+        saved_axis=query,
+    )
+    assert query["extras"]["time_grain_sqla"] == "P1D"
 
 
 @pytest.mark.asyncio

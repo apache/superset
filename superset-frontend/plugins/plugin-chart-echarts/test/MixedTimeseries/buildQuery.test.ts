@@ -25,6 +25,66 @@ import {
 } from '@superset-ui/core';
 import buildQuery from '../../src/MixedTimeseries/buildQuery';
 
+test('Mixed projects a single calendar map across the union of both groupings', () => {
+  const form = {
+    datasource: '1__semantic_view',
+    viz_type: 'mixed_timeseries',
+    x_axis: 'day',
+    metrics: ['sales'],
+    metrics_b: ['cost'],
+    groupby: ['placed'],
+    groupby_b: ['shipped'],
+    dimension_grains: {
+      day: 'calendar:sunday',
+      placed: null,
+      shipped: 'calendar:fiscal',
+    },
+  };
+  expect(buildQuery(form).queries.map(q => q.extras?.dimension_grains)).toEqual(
+    [
+      { day: 'calendar:sunday', placed: null },
+      { day: 'calendar:sunday', shipped: 'calendar:fiscal' },
+    ],
+  );
+  expect(
+    buildQuery({ ...form, groupby_b: [] }).queries[0].extras?.dimension_grains,
+  ).toHaveProperty('shipped');
+});
+
+test('Mixed refuses a separate B-only calendar map before splitting controls', () => {
+  expect(() =>
+    buildQuery({
+      datasource: '1__semantic_view',
+      viz_type: 'mixed_timeseries',
+      x_axis: 'day',
+      metrics: ['sales'],
+      metrics_b: ['cost'],
+      dimension_grains_b: { day: 'calendar:sunday' },
+    }),
+  ).toThrow(/dimension_grains_b/);
+  expect(() =>
+    buildQuery({
+      datasource: '1__semantic_view',
+      viz_type: 'mixed_timeseries',
+      x_axis: 'day',
+      extra_form_data_b: { dimension_grains: { day: 'calendar:sunday' } },
+    }),
+  ).toThrow(/dimension_grains_b/);
+  expect(() =>
+    buildQuery({
+      datasource: '1__semantic_view',
+      viz_type: 'mixed_timeseries',
+      x_axis: 'day',
+      metrics: ['sales'],
+      metrics_b: ['cost'],
+      groupby_b: ['shipped'],
+      time_grain_sqla: TimeGranularity.DAY,
+      time_grain_sqla_b: TimeGranularity.YEAR,
+      dimension_grains: { shipped: 'calendar:fiscal' },
+    }),
+  ).toThrow(/shared axis/);
+});
+
 const formDataMixedChart = {
   datasource: 'dummy',
   viz_type: 'my_chart',
@@ -233,7 +293,7 @@ test('should compile Matrixify filters for both mixed timeseries queries', () =>
 test('should compile AA in query A', () => {
   const [query] = buildQuery(formDataMixedChartWithAA).queries;
   // time comparison
-  expect(query.time_offsets).toEqual(['1 years ago']);
+  expect(query).toMatchObject({ time_offsets: ['1 years ago'] });
 
   // pivot
   expect(
@@ -272,7 +332,7 @@ test('should compile AA in query A', () => {
 test('should compile AA in query B', () => {
   const [, query] = buildQuery(formDataMixedChartWithAA).queries;
   // time comparison
-  expect(query.time_offsets).toEqual(['3 years ago']);
+  expect(query).toMatchObject({ time_offsets: ['3 years ago'] });
 
   // rolling total
   expect(
@@ -381,7 +441,7 @@ test('ensure correct pivot columns', () => {
     x_axis: 'ds',
   }).queries;
 
-  expect(query.time_offsets).toEqual(['1 years ago']);
+  expect(query).toMatchObject({ time_offsets: ['1 years ago'] });
 
   // pivot
   expect(

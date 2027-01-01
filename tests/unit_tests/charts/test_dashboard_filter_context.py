@@ -1124,6 +1124,72 @@ def test_warm_up_time_grain_keeps_table_grain_outside_semantic_views() -> None:
     assert query_context["queries"][0]["extras"] == {"time_grain_sqla": "P1M"}
 
 
+@pytest.mark.parametrize("viz_type", ["box_plot", "echarts_timeseries_line"])
+@pytest.mark.parametrize("path", ["warmup", "dashboard", "saved", "slice", "excel"])
+def test_saved_semantic_axis_wins_over_dashboard_grain(
+    viz_type: str, path: str
+) -> None:
+    """A semantic reference with its own grain must agree with axis extras."""
+    from superset.dashboards.excel_export.workbook import resolve_query_context
+    from superset.models.slice import Slice
+    from superset.semantic_layers.chart_types import pin_saved_chart_type
+
+    axis: dict[str, Any] = {**_base_axis("P1D"), "isColumnReference": True}
+    form: dict[str, Any] = {"viz_type": viz_type}
+    if viz_type != "box_plot":
+        form["x_axis"] = dict(axis)
+    query: dict[str, Any] = {
+        "columns": [axis],
+        "extras": {
+            "time_grain_sqla": "P1D" if path in {"dashboard", "warmup"} else "P1M"
+        },
+    }
+    context: dict[str, Any] = {
+        "datasource": {"type": "semantic_view", "id": 1},
+        "form_data": form,
+        "queries": [query],
+    }
+    if path == "warmup":
+        apply_warm_up_time_grain(context, "P1M")
+    elif path == "dashboard":
+        apply_dashboard_filter_context(context, {"time_grain_sqla": "P1M"})
+    elif path == "saved":
+        form.pop("viz_type")
+        pin_saved_chart_type(context, "semantic_view", viz_type)
+        apply_dashboard_filter_context(context, {"time_grain_sqla": "P1M"})
+    else:
+        chart: Slice = Slice(
+            viz_type=viz_type,
+            datasource_type="semantic_view",
+            query_context=json.dumps(context),
+        )
+        if path == "slice":
+            factory: MagicMock = MagicMock()
+            chart.query_context_factory = factory
+            chart.get_query_context()
+            query = factory.create.call_args.kwargs["queries"][0]
+        else:
+            form.pop("viz_type")
+            chart.query_context = json.dumps(context)
+            exported: dict[str, Any] | None = resolve_query_context(chart)
+            assert exported
+            apply_dashboard_filter_context(exported, {"time_grain_sqla": "P1M"})
+            query = exported["queries"][0]
+    assert query["columns"][0]["timeGrain"] == "P1D"
+    assert query["extras"] == {"time_grain_sqla": "P1D"}
+
+
+def test_dashboard_preserves_configured_iso_duration() -> None:
+    """A supported duration need not be one of the built-in choices."""
+    context: dict[str, Any] = {
+        "datasource": {"type": "semantic_view", "id": 1},
+        "form_data": {"viz_type": "box_plot"},
+        "queries": [{"columns": [{**_base_axis("P2W"), "isColumnReference": True}]}],
+    }
+    apply_dashboard_filter_context(context, {"time_grain_sqla": "P1M"})
+    assert context["queries"][0]["extras"] == {"time_grain_sqla": "P2W"}
+
+
 def test_warm_up_time_grain_keeps_saved_axis_grain_for_box_plot() -> None:
     """Box Plot places the saved Time Grain control on its axis columns, so only
     extras take the dashboard's default."""

@@ -30,9 +30,156 @@ from superset.common.form_data_query_context import (
     query_fields_from_form_data,
     retain_mixed_timeseries_secondary_form_data,
 )
+from superset.exceptions import QueryObjectValidationError
 from superset.utils.core import get_column_name, QueryObjectFilterClause
 
 DATASOURCE = {"id": 7, "type": "table"}
+
+
+@pytest.mark.parametrize(
+    "viz", ["table", "echarts_timeseries_line", "mixed_timeseries"]
+)
+def test_saved_snowflake_iso_grain_slots_are_unchanged(viz: str) -> None:
+    """Legacy requests retain the standard slots, without even an empty map."""
+    form: dict[str, Any] = {
+        "datasource": "42__semantic_view",
+        "viz_type": viz,
+        "metrics": ["SALES"],
+        "groupby": ["ORDER_DATE"],
+        "time_grain_sqla": "P1M",
+        "semantic_selection_version": "snowflake-table-qualified-v1",
+    }
+    if viz != "table":
+        form.update(x_axis="ORDER_DATE", groupby=["REGION"], metrics_b=["TAX"])
+    queries: list[dict[str, Any]] = build_query_objects_from_form_data(form)
+    assert len(queries) == (2 if viz == "mixed_timeseries" else 1)
+    query: dict[str, Any]
+    for query in queries:
+        assert query["extras"] == {"time_grain_sqla": "P1M"}
+        if viz != "table":
+            assert query["columns"][0]["timeGrain"] == "P1M"
+
+
+@pytest.mark.parametrize("saved", [None, "7__semantic_view"])
+def test_table_export_ignores_semantic_overrides_for_resolved_sql_source(
+    saved: str | None,
+) -> None:
+    """Dashboard masks can outlive their original target."""
+    form: dict[str, Any] = {
+        "viz_type": "table",
+        "groupby": ["day"],
+        "metrics": ["sales"],
+        "extra_form_data": {"dimension_grains": {"day": "calendar:sunday"}},
+    }
+    if saved:
+        form["datasource"] = saved
+    context: dict[str, Any] = build_query_context_from_form_data(form, DATASOURCE)
+    assert "dimension_grains" not in context["queries"][0].get("extras", {})
+    form["datasource"] = "7__table"
+    semantic: dict[str, Any] = build_query_context_from_form_data(
+        form, {"id": 7, "type": "semantic_view"}
+    )
+    assert semantic["queries"][0]["extras"]["dimension_grains"] == {
+        "day": "calendar:sunday"
+    }
+    assert form["datasource"] == "7__table"
+
+
+def test_mixed_grains_share_one_axis_and_validate_the_union() -> None:
+    """A B-only field is selected, but it must not leak into query A."""
+    grains: dict[str, str | None] = {
+        "day": "calendar:sunday",
+        "shipped": "calendar:fiscal",
+        "placed": None,
+    }
+    form: dict[str, Any] = {
+        "datasource": "1__semantic_view",
+        "viz_type": "mixed_timeseries",
+        "metrics": ["revenue"],
+        "metrics_b": ["cost"],
+        "x_axis": "day",
+        "groupby": ["placed"],
+        "groupby_b": ["shipped"],
+        "dimension_grains": grains,
+    }
+    queries: list[dict[str, Any]] = build_query_objects_from_form_data(form)
+    assert [query["extras"]["dimension_grains"] for query in queries] == [
+        {"day": "calendar:sunday", "placed": None},
+        {"day": "calendar:sunday", "shipped": "calendar:fiscal"},
+    ]
+    with pytest.raises(QueryObjectValidationError):
+        build_query_objects_from_form_data({**form, "groupby_b": []})
+    with pytest.raises(QueryObjectValidationError):
+        build_query_objects_from_form_data({**form, "dimension_grains_b": grains})
+    with pytest.raises(QueryObjectValidationError):
+        build_query_objects_from_form_data(
+            {**form, "extra_form_data_b": {"dimension_grains": grains}}
+        )
+    with pytest.raises(QueryObjectValidationError, match="shared axis"):
+        build_query_objects_from_form_data(
+            {
+                **form,
+                "dimension_grains": {"shipped": "calendar:fiscal"},
+                "time_grain_sqla": "P1D",
+                "time_grain_sqla_b": "P1Y",
+            }
+        )
+    sql: list[dict[str, Any]] = build_query_objects_from_form_data(
+        {**form, "datasource": "1__table"}
+    )
+    assert all("dimension_grains" not in (q.get("extras") or {}) for q in sql)
+    override: dict[str, Any] = {"dimension_grains": {"day": "calendar:fiscal"}}
+    rebuilt: list[dict[str, Any]] = build_query_objects_from_form_data(
+        {**form, "extra_form_data": override}
+    )
+    assert [q["extras"]["dimension_grains"] for q in rebuilt] == [
+        {**q["extras"]["dimension_grains"], "day": "calendar:fiscal"} for q in queries
+    ]
+    form.pop("viz_type")
+    explicit: list[dict[str, Any]] = build_query_objects_from_form_data(
+        form, viz_type="mixed_timeseries"
+    )
+    assert [q["extras"]["dimension_grains"] for q in explicit] == [
+        q["extras"]["dimension_grains"] for q in queries
+    ]
+
+
+@pytest.mark.parametrize("calculation", ["row_limit", "all_records"])
+def test_table_projects_grains_only_on_grouped_queries(calculation: str) -> None:
+    """Page, count and window totals share the grouping, not mutable extras."""
+    grains: dict[str, str] = {"day": "calendar:sunday"}
+    form: dict[str, Any] = {
+        "datasource": "1__semantic_view",
+        "viz_type": "table",
+        "groupby": ["day"],
+        "dimension_grains": grains,
+        "metrics": ["sales"],
+        "semantic_selection_version": "fixture-v1",
+        "percent_metrics": ["sales"],
+        "show_totals": True,
+        "server_pagination": True,
+        "row_limit": 20,
+        "percent_metric_calculation": calculation,
+    }
+    queries: list[dict[str, Any]] = build_query_objects_from_form_data(form)
+    assert len(queries) == 4
+    assert all(
+        q["extras"]["semantic_selection_version"] == "fixture-v1" for q in queries
+    )
+    assert queries[1]["is_rowcount"]
+    assert queries[2].get("is_window_totals", False) == (calculation == "row_limit")
+    query: dict[str, Any]
+    for query in queries:
+        if query["columns"]:
+            assert query["extras"]["dimension_grains"] == grains
+        else:
+            assert "dimension_grains" not in query.get("extras", {})
+    queries[0]["extras"]["dimension_grains"].clear()
+    assert (
+        queries[1]["extras"]["dimension_grains"] == grains == {"day": "calendar:sunday"}
+    )
+    with pytest.raises(QueryObjectValidationError):
+        build_query_objects_from_form_data({**form, "groupby": ["other"]})
 
 
 @pytest.mark.parametrize(
@@ -1618,7 +1765,7 @@ def test_box_plot_marks_grained_time_column_only_on_semantic_views(
     }
 
     ctx: dict[str, Any] = build_query_context_from_form_data(
-        form_data, DATASOURCE, viz_type="box_plot"
+        form_data, {"id": 7, "type": datasource.split("__")[1]}, viz_type="box_plot"
     )
 
     assert ctx["queries"][0]["columns"] == [
@@ -1632,6 +1779,54 @@ def test_box_plot_marks_grained_time_column_only_on_semantic_views(
         },
         "region",
     ]
+
+
+@pytest.mark.parametrize("groupby", [["ds"], ["placed", "ds"]])
+def test_semantic_table_rebuild_uses_dashboard_grain_in_both_slots(
+    groupby: list[str],
+) -> None:
+    """A temporal Table already applies the dashboard grain to the column."""
+    form: dict[str, Any] = {
+        "datasource": "7__semantic_view",
+        "viz_type": "table",
+        "groupby": groupby,
+        "granularity_sqla": "ds",
+        "temporal_columns_lookup": {"ds": True, "placed": True},
+        "metrics": ["sales"],
+        "time_grain_sqla": "P1D",
+        "extra_form_data": {"time_grain_sqla": "P1M"},
+    }
+    result: dict[str, Any] = build_query_objects_from_form_data(form)[0]
+    assert all(column["timeGrain"] == "P1M" for column in result["columns"])
+    assert result["extras"]["time_grain_sqla"] == "P1M"
+    del form["datasource"]
+    saved: dict[str, Any] = build_query_context_from_form_data(
+        form, {"type": "semantic_view", "id": 7}
+    )
+    assert saved["queries"][0]["extras"]["time_grain_sqla"] == "P1M"
+    assert "datasource" not in form
+
+
+def test_semantic_rebuild_preserves_explicit_axis_over_default() -> None:
+    """Rebuilding a saved physical reference cannot manufacture a conflict."""
+    form: dict[str, Any] = {
+        "datasource": "7__semantic_view",
+        "viz_type": "echarts_timeseries_line",
+        "x_axis": {
+            "sqlExpression": "ds",
+            "label": "ds",
+            "expressionType": "SQL",
+            "isColumnReference": True,
+            "timeGrain": "P1D",
+        },
+        "metrics": ["sales"],
+        "time_grain_sqla": "P1M",
+    }
+    result: dict[str, Any] = build_query_context_from_form_data(
+        form, {"id": 7, "type": "semantic_view"}
+    )
+    assert result["queries"][0]["columns"][0]["timeGrain"] == "P1D"
+    assert result["queries"][0]["extras"]["time_grain_sqla"] == "P1D"
 
 
 WATERFALL_FORM_DATA = {

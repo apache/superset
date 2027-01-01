@@ -27,6 +27,7 @@ from typing import Any
 from fastmcp import Context
 from sqlalchemy.orm import Query
 from superset_core.mcp.decorators import tool, ToolAnnotations
+from superset_core.semantic_layers.types import Dimension
 
 from superset.daos.dataset import DatasetDAO
 from superset.daos.semantic_layer import SemanticViewDAO
@@ -177,6 +178,11 @@ def _collect_view_metrics(
         col.column_name: col
         for col in (view.columns if request.include_compatible_dimensions else [])
     }
+    catalog: dict[str, Dimension] = (
+        {d.name: d for d in view._unique_dimensions}
+        if request.include_compatible_dimensions
+        else {}
+    )
     for metric in raw_metrics:
         name: str = metric.metric_name or ""
         desc: str = metric.description or ""
@@ -192,7 +198,9 @@ def _collect_view_metrics(
             # per-metric compatibility, so dimensions must be resolved
             # per metric rather than reused across all metrics.
             compatible_support: dict[str, DimensionSupport] = {
-                dimension.name: dimension_support(dimension)
+                dimension.name: dimension_support(
+                    dimension, catalog.get(dimension.name)
+                )
                 for dimension in view.get_compatible_dimension_metadata([name], [])
             }
             compat_dims = [

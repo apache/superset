@@ -20,7 +20,7 @@ import copy
 import logging
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Hashable, Sequence
 from contextlib import nullcontext
 from datetime import timedelta
 from typing import Any, cast, ClassVar, TYPE_CHECKING
@@ -46,6 +46,7 @@ from superset.common.query_actions import (
     validate_raw_row_support,
 )
 from superset.common.utils.query_cache_manager import QueryCacheManager
+from superset.common.utils.time_grain_utils import project_grains
 from superset.common.utils.time_range_utils import (
     get_dataset_now,
     get_since_until_from_time_range,
@@ -90,6 +91,7 @@ from superset.semantic_layers.exceptions import (
     SemanticLayerExecutionError,
     SemanticLayerQueryRejectedError,
 )
+from superset.semantic_layers.mapper import IncompleteCalendarDefinitionError
 from superset.semantic_layers.models import SemanticView
 from superset.superset_typing import AdhocColumn, AdhocMetric, Column
 from superset.tasks.query_cancel import (
@@ -440,10 +442,15 @@ def _host_time_grain(host_query: QueryObject | None) -> str | None:
     """
     if host_query is None:
         return None
+    pinned: dict[str, str | None] = host_query.extras.get("dimension_grains", {})
     for column in host_query.columns:
         if is_adhoc_column(column) and column.get("columnType") == "BASE_AXIS":
+            if column["sqlExpression"] in pinned:
+                return pinned[column["sqlExpression"]]
             if grain := column.get("timeGrain"):
                 return grain
+    if pinned and host_query.granularity and host_query.granularity in pinned:
+        return pinned[host_query.granularity]
     return host_query.extras.get("time_grain_sqla")
 
 
@@ -596,6 +603,10 @@ def _apply_annotation_overrides(
         overrides, "time_grain_sqla", _host_time_grain(host_query)
     )
     if isinstance(time_grain, str) and time_grain:
+        if time_grain.startswith("calendar:"):
+            raise QueryObjectValidationError(
+                "An annotation cannot inherit a field-specific calendar."
+            )
         _apply_time_grain(query_context, time_grain)
 
 
@@ -805,7 +816,7 @@ class QueryContextProcessor:
         )
 
         data_acquisition_ns: int | None = None
-        if query_obj and cache_key and not cache.is_loaded:
+        if query_obj and not cache.is_loaded:
             data_acquisition_start_ns = time.perf_counter_ns()
             phases["data_acquisition_start_ns"] = data_acquisition_start_ns
             try:
@@ -860,7 +871,7 @@ class QueryContextProcessor:
                 # Execution can discover a different schema than a cold worker
                 # borrowed for its key. Bind the stored rows to the live RLS.
                 cache_key = (
-                    cast(str, self.query_cache_key(query_obj))
+                    self.query_cache_key(query_obj)
                     if any(
                         engine.dialect.default_schema_name is not None
                         and engine.dialect.default_schema_name != shared_schema
@@ -999,6 +1010,8 @@ class QueryContextProcessor:
         finds nothing and raises ``CacheLoadError`` (which is re-raised).
         """
         try:
+            if force_cached and not cache_key:
+                raise CacheLoadError("Error loading data from cache")
             return QueryCacheManager.get(
                 key=cache_key,
                 region=CacheRegion.DATA,
@@ -1084,27 +1097,31 @@ class QueryContextProcessor:
         datasource: Explorable = self._qc_datasource
         # Reject unenforceable restrictions before provider identity or cache reads.
         rls: list[str] = security_manager.get_rls_cache_key(datasource)
-        extra_cache_keys = datasource.get_extra_cache_keys(query_obj.to_dict())
-
-        # A result computed from a rewritten fetch values predicate is keyed
-        # apart from one computed from the stored text. Only looked up for a
-        # query that applies the predicate, and only added when it is
-        # rewritten, so every other key keeps its bytes.
-        if (
-            query_obj.apply_fetch_values_predicate
-            and isinstance(datasource, SqlaTable)
-            and (
-                predicate_key := datasource.get_fetch_values_predicate_cache_key(
-                    query_obj.to_dict()
-                )
+        try:
+            extra_cache_keys: list[Hashable] = datasource.get_extra_cache_keys(
+                query_obj.to_dict()
             )
-        ):
-            kwargs["fetch_values_predicate"] = predicate_key
 
-        # Annotation data is cached on the same entry as the dataframe, so the
-        # key must also bind the annotation sources' security context.
-        if query_obj and query_obj.annotation_layers:
-            kwargs["annotation_context"] = self._annotation_cache_context(query_obj)
+            # A result computed from a rewritten fetch values predicate is keyed
+            # apart from one computed from the stored text. Only looked up for a
+            # query that applies the predicate, and only added when it is
+            # rewritten, so every other key keeps its bytes.
+            if (
+                query_obj.apply_fetch_values_predicate
+                and isinstance(datasource, SqlaTable)
+                and (
+                    predicate_key := datasource.get_fetch_values_predicate_cache_key(
+                        query_obj.to_dict()
+                    )
+                )
+            ):
+                kwargs["fetch_values_predicate"] = predicate_key
+
+            # Annotation rows share this entry, even for a SQL parent.
+            if query_obj and query_obj.annotation_layers:
+                kwargs["annotation_context"] = self._annotation_cache_context(query_obj)
+        except IncompleteCalendarDefinitionError:
+            return None
 
         # Downloads fetch past an engine's memory cap (see
         # ``_execute_query_object``), so key them apart: a capped on-screen
@@ -1156,6 +1173,7 @@ class QueryContextProcessor:
         source_fetch_values_predicate_rls: dict[str, set[str]] = {}
         source_versions: dict[str, tuple[str, str]] = {}
         metadata_versions: dict[str, str] = {}
+        calendars: dict[str, list[tuple[str, str, str, str]]] = {}
         for layer in query_obj.annotation_layers:
             if (
                 layer.get("sourceType")
@@ -1208,6 +1226,20 @@ class QueryContextProcessor:
                 )
                 if discriminator is not None:
                     source_versions[str(layer_value)] = discriminator
+                chart: Slice = self._annotation_chart(layer)
+                if isinstance(chart.query_context, str) and chart.query_context:
+                    context_for_layer: QueryContext = self._annotation_query_context(
+                        chart, layer, force=False, host_query=query_obj
+                    )
+                    dependencies: list[tuple[str, str, str, str]] = [
+                        key
+                        for source in context_for_layer.queries
+                        for key in annotation_datasource._calendar_keys(
+                            source.to_dict()
+                        )
+                    ]
+                    if dependencies:
+                        calendars.setdefault(str(layer_value), []).extend(dependencies)
         context: dict[str, Any] = {
             "user_id": get_user_id(),
             "source_rls": source_rls,
@@ -1221,6 +1253,7 @@ class QueryContextProcessor:
         # Omit optional components when empty to preserve unaffected key bytes.
         for key, component in (
             ("semantic_result_versions", source_versions),
+            ("semantic_calendars", calendars),
             ("source_rendered_rls", source_rendered_rls),
             ("source_inner_rls", source_inner_rls),
             ("source_embedded_identity", source_embedded_identity),
@@ -1521,6 +1554,16 @@ class QueryContextProcessor:
         if sub_query.series_limit and sub_query.series_columns:
             sub_query.extras = {**sub_query.extras, "series_limit_all_levels": True}
 
+    def _prepare_rollup_extras(self, query: QueryObject) -> None:
+        """Apply only the level's grouping operands, preserving the series limit."""
+        if (
+            "dimension_grains" in query.extras
+            and query.datasource
+            and query.datasource.type == "semantic_view"
+        ):
+            query.extras = project_grains(query.extras, query.columns)
+        self._limit_level_by_series(query)
+
     def _grouping_sets_fallback(self, query_object: QueryObject) -> QueryResult:
         """
         Emulate a GROUPING SETS query on engines without native support: run one
@@ -1576,10 +1619,10 @@ class QueryContextProcessor:
             sub_query = copy.copy(query_object)
             sub_query.grouping_sets = []
             self._limit_level_by_rows(sub_query)
-            self._limit_level_by_series(sub_query)
             sub_query.columns = [
                 label_to_column[label] for label in all_labels if label in level_labels
             ]
+            self._prepare_rollup_extras(sub_query)
             # Semantic pivots bound every level and refuse a result that reaches
             # the limit. Other datasources limit the leaf groups instead (see
             # `_limit_level_by_rows`): a plain LIMIT per level would keep

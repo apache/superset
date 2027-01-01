@@ -42,6 +42,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from superset.common.utils.time_grain_utils import (
+    grouping_fields,
+    keep_saved_axis_grain,
+    project_grains,
+)
+from superset.exceptions import QueryObjectValidationError
 from superset.utils import json
 from superset.utils.core import (
     as_list,
@@ -1188,14 +1194,78 @@ def normalize_time_column(
     normalized_columns[axis_index] = normalized_axis
     normalized["columns"] = normalized_columns
     normalized.pop("is_timeseries", None)
+    if str(form_data.get("datasource")).endswith("__semantic_view"):
+        keep_saved_axis_grain(normalized, form_data, form_data.get("viz_type"))
     return normalized
 
 
 def _finalize_query_objects(
-    form_data: Mapping[str, Any], queries: list[dict[str, Any]]
+    form_data: Mapping[str, Any], queries: list[dict[str, Any]], *, mixed: bool = False
 ) -> list[dict[str, Any]]:
     """Run shared query-context mutators after every visualization adapter."""
-    return [normalize_time_column(form_data, query) for query in queries]
+    result: list[dict[str, Any]] = [
+        normalize_time_column(form_data, query) for query in queries
+    ]
+    datasource: object = form_data.get("datasource")
+    if isinstance(datasource, str) and not datasource.endswith("__semantic_view"):
+        return result
+    secondary: object = form_data.get("extra_form_data_b")
+    if "dimension_grains_b" in form_data or (
+        isinstance(secondary, Mapping) and "dimension_grains" in secondary
+    ):
+        raise QueryObjectValidationError("Mixed charts share one dimension_grains map.")
+    extra: object = form_data.get("extra_form_data")
+    overrides: Mapping[str, Any] = extra if isinstance(extra, Mapping) else {}
+    if "dimension_grains" not in form_data and "dimension_grains" not in overrides:
+        return result
+    if (
+        mixed
+        and form_data.get("x_axis")
+        and result[0].get("extras", {}).get("time_grain_sqla")
+        != result[1].get("extras", {}).get("time_grain_sqla")
+    ):
+        raise QueryObjectValidationError(
+            "Mixed charts require one grain for the shared axis."
+        )
+    return _project_dimension_grains(form_data, overrides, result, mixed)
+
+
+def _project_dimension_grains(
+    form_data: Mapping[str, Any],
+    overrides: Mapping[str, Any],
+    result: list[dict[str, Any]],
+    mixed: bool,
+) -> list[dict[str, Any]]:
+    """Validate saved and override selections before projecting either one."""
+    # Mixed has two primary queries. Totals and rollups are projections, not
+    # additional selections that can legitimize a stale saved field.
+    primary: list[dict[str, Any]] = result if mixed else result[:1]
+    selected: set[str] = set().union(
+        *(grouping_fields(q.get("columns") or []) for q in primary)
+    )
+    grains: dict[str, str | None] = {}
+    source: Mapping[str, Any]
+    for source in (form_data, overrides):
+        candidate: object = source.get("dimension_grains", {})
+        if not isinstance(candidate, dict) or not candidate.keys() <= selected:
+            raise QueryObjectValidationError(
+                "dimension_grains requires selected dimensions."
+            )
+        grains.update(candidate)
+    query: dict[str, Any]
+    for query in result:
+        extras: dict[str, Any] = dict(query.get("extras") or {})
+        version: object = form_data.get("semantic_selection_version")
+        if isinstance(version, str):
+            extras["semantic_selection_version"] = version
+        if "dimension_grains" in extras:
+            raise QueryObjectValidationError("Supply only one dimension_grains map.")
+        projected: dict[str, Any] = project_grains(
+            {**extras, "dimension_grains": grains}, query.get("columns") or []
+        )
+        if projected:
+            query["extras"] = projected
+    return result
 
 
 def _x_axis_label(
@@ -1651,6 +1721,27 @@ def _big_number_queries(
     return queries
 
 
+def _align_table_grain(form: dict[str, Any], query: dict[str, Any]) -> None:
+    """Match the dashboard grain already placed on the selected time field."""
+    override: object = form.get("extra_form_data")
+    if not isinstance(override, Mapping) or not (query.get("extras") or {}).get(
+        "time_grain_sqla"
+    ):
+        return
+    field: object = query.get("granularity")
+    axis: Any
+    for axis in query["columns"]:
+        if (
+            isinstance(axis, dict)
+            and axis.get("isColumnReference")
+            and axis.get("timeGrain")
+            and axis["timeGrain"] == override.get("time_grain_sqla")
+            and (not field or field == axis.get("sqlExpression"))
+        ):
+            query["extras"]["time_grain_sqla"] = axis["timeGrain"]
+            return
+
+
 def _table_queries(  # noqa: C901
     form_data: dict[str, Any], query: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -1670,6 +1761,8 @@ def _table_queries(  # noqa: C901
     query["columns"] = _table_temporalized_columns(
         form_data, list(query.get("columns") or [])
     )
+    if str(form_data.get("datasource")).endswith("__semantic_view"):
+        _align_table_grain(form_data, query)
     percent_metrics = _as_list(form_data.get("percent_metrics"))
     for metric in percent_metrics:
         if _label(metric, metric=True) not in {
@@ -2081,7 +2174,7 @@ def build_query_objects_from_form_data(  # noqa: C901
     # Query B's suffixed vocabulary does not include an independent x-axis.
     secondary["x_axis"] = form_data.get("x_axis")
     _timeseries_query(secondary, query_b, supports_tooltip_metrics=False)
-    return _finalize_query_objects(form_data, [query, query_b])
+    return _finalize_query_objects(form_data, [query, query_b], mixed=True)
 
 
 def build_query_context_from_form_data(
@@ -2104,7 +2197,16 @@ def build_query_context_from_form_data(
         # it into WHERE. Validate before the export-compatible where-only pass.
         adhoc_filters_to_query_filters(form_data.get("adhoc_filters", []))
 
-    queries = build_query_objects_from_form_data(form_data, viz_type=viz_type)
+    # Export resolves the source separately; saved controls can predate a switch.
+    controls: dict[str, Any] = form_data
+    if datasource.get("type") and "id" in datasource:
+        controls = {
+            **form_data,
+            "datasource": f"{datasource['id']}__{datasource['type']}",
+        }
+    queries: list[dict[str, Any]] = build_query_objects_from_form_data(
+        controls, viz_type=viz_type
+    )
     # The legacy export fallback has always sent an explicit no-filter range.
     # Keep that stable while MCP's direct QueryObject path may omit the field,
     # matching JSON.stringify's handling of frontend ``undefined``. A query whose

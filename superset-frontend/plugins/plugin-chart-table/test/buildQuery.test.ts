@@ -33,6 +33,54 @@ const basicFormData: TableChartFormData = {
   datasource: '11__table',
 };
 
+test('semantic Table uses the dashboard duration on both slots', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    datasource: '1__semantic_view',
+    groupby: ['day'],
+    temporal_columns_lookup: { day: true },
+    metrics: ['sales'],
+    time_grain_sqla: TimeGranularity.DAY,
+    extra_form_data: { time_grain_sqla: TimeGranularity.MONTH },
+  }).queries;
+  expect(query.columns?.[0]).toMatchObject({ timeGrain: 'P1M' });
+  expect(query.extras?.time_grain_sqla).toBe('P1M');
+});
+
+test('a semantic dashboard override does not add a calendar map to SQL', () => {
+  const [query] = buildQueryUncached({
+    ...basicFormData,
+    groupby: ['day'],
+    metrics: ['sales'],
+    extra_form_data: { dimension_grains: { day: 'calendar:sunday' } },
+  }).queries;
+  expect(query.extras).not.toHaveProperty('dimension_grains');
+});
+
+test('only grouped table queries carry field grain selections', () => {
+  const dimension_grains = { day: 'calendar:sunday' };
+  const { queries } = buildQueryUncached({
+    ...basicFormData,
+    datasource: '1__semantic_view',
+    groupby: ['day'],
+    metrics: ['sales'],
+    percent_metrics: ['sales'],
+    dimension_grains,
+    server_pagination: true,
+    show_totals: true,
+    percent_metric_calculation: 'all_records',
+  });
+  expect(queries.map(q => q.extras?.dimension_grains)).toEqual([
+    dimension_grains,
+    dimension_grains,
+    undefined,
+    undefined,
+  ]);
+  expect(queries[0].extras?.dimension_grains).not.toBe(
+    queries[1].extras?.dimension_grains,
+  );
+});
+
 test('omits dormant grain only for known non-temporal selected columns', () => {
   const [query] = buildQueryUncached({
     ...basicFormData,

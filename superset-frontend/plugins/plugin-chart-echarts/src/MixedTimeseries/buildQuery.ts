@@ -18,6 +18,7 @@
  */
 import {
   buildQueryContext,
+  projectDimensionGrains,
   ensureIsArray,
   normalizeOrderBy,
   PostProcessingPivot,
@@ -42,6 +43,15 @@ import {
 } from '../utils/formDataSuffix';
 
 export default function buildQuery(formData: QueryFormData) {
+  if (
+    formData.datasource?.endsWith('__semantic_view') &&
+    ('dimension_grains_b' in formData ||
+      formData.extra_form_data_b?.dimension_grains !== undefined)
+  ) {
+    throw new Error(
+      'Mixed charts share one dimension_grains map; dimension_grains_b is not supported.',
+    );
+  }
   const baseFormData = {
     ...formData,
   };
@@ -97,8 +107,19 @@ export default function buildQuery(formData: QueryFormData) {
     }),
   );
 
+  const [a, b] = queryContexts.map(context => context.queries[0]?.extras);
+  if (
+    isXAxisSet(formData) &&
+    a?.dimension_grains &&
+    a.time_grain_sqla !== b?.time_grain_sqla
+  ) {
+    throw new Error('Mixed charts require one grain for the shared axis.');
+  }
   return {
     ...queryContexts[0],
-    queries: [...queryContexts[0].queries, ...queryContexts[1].queries],
+    queries: projectDimensionGrains(
+      [...queryContexts[0].queries, ...queryContexts[1].queries],
+      true,
+    ),
   };
 }

@@ -27,7 +27,7 @@ export function overrideExtraFormData(
   overrideFormData: ExtraFormDataOverride,
 ): QueryObject {
   const overriddenFormData: QueryObject = { ...queryObject };
-  const { extras: overriddenExtras = {} } = overriddenFormData;
+  const overriddenExtras = { ...queryObject.extras };
   Object.entries(EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS).forEach(
     ([key, target]) => {
       const value = overrideFormData[key as keyof ExtraFormDataOverride];
@@ -37,7 +37,15 @@ export function overrideExtraFormData(
     },
   );
   EXTRA_FORM_DATA_OVERRIDE_EXTRA_KEYS.forEach(key => {
-    if (key in overrideFormData) {
+    if (key === 'dimension_grains') {
+      const grains = overrideFormData.dimension_grains;
+      if (grains && Object.keys(grains).length) {
+        overriddenExtras.dimension_grains = {
+          ...overriddenExtras.dimension_grains,
+          ...grains,
+        };
+      }
+    } else if (key in overrideFormData) {
       // @ts-expect-error
       overriddenExtras[key] = overrideFormData[key];
     }

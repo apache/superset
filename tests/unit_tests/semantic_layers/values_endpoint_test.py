@@ -88,6 +88,43 @@ def _get(client: Any, path: str) -> Any:
     return client.get(f"/api/v1/datasource/semantic_view/1/column/{path}")
 
 
+def test_calendar_value_cache_follows_filter_definition(
+    client: Any,
+    full_api_access: None,
+    semantic_view_datasource: SemanticView,
+    mocker: MockerFixture,
+) -> None:
+    """The same column can supply different suggestion buckets after a model edit."""
+    from superset_core.semantic_layers.types import Grain
+
+    cache: MagicMock = mocker.patch("superset.datasource.api.cache_manager").data_cache
+    cache.get.return_value = None
+    implementation: Any = semantic_view_datasource.implementation
+    implementation.get_values.return_value = SemanticResult(
+        requests=[],
+        results=pa.table({"category": pa.array([0], type=pa.date32())}),
+    )
+    keys: list[str] = []
+    definition: str | None
+    for definition in ("april", "july", None):
+        grain: Grain = Grain.calendar("retail", definition=definition)
+        implementation.get_dimensions.return_value = [
+            Dimension(
+                "orders.category",
+                "category",
+                pa.date32(),
+                grains=frozenset({grain}),
+                ungrained_filter=grain,
+            )
+        ]
+        assert _get(client, "category/values/").status_code == 200
+        if definition:
+            keys.append(cache.get.call_args.args[0])
+    assert keys[0] != keys[1]
+    assert cache.get.call_count == 2
+    assert cache.set.call_count == 2
+
+
 def test_semantic_view_values_endpoint_returns_values(
     client: Any,
     full_api_access: None,
@@ -764,7 +801,10 @@ def test_enabled_suggestion_caches_preserve_timeout_and_hits(
     cache.get.assert_called_once()
     cache.set.assert_called_once()
     assert cache.set.call_args.kwargs["timeout"] == expected_timeout
-    cache.get.return_value = response.json["result"]
+    # The compatibility cache stores an internal projection marker, not sent to clients.
+    cache.get.return_value = (
+        cache.set.call_args.args[1] if compatible else response.json["result"]
+    )
     cache.reset_mock()
     cached_response: Any = (
         client.post("/api/v1/datasource/semantic_view/1/compatible", json={})

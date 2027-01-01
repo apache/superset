@@ -78,6 +78,7 @@ def test_connection_credentials_keys_unchanged(
         == 200
     )
     keys.append(cache.get.call_args.args[0])
+    cache.get.return_value = {"_grain_format": 1, "dimension_support": {}}
     assert (
         client.post(
             "/api/v1/datasource/semantic_view/1/compatible", json={}
@@ -100,8 +101,8 @@ def test_connection_credentials_keys_unchanged(
     keys.append(chart_key)
     assert keys == [
         "col_values:eb5d43a7322c2a03556fc53bc62d54fbbe0b3d26d561d18a0e385c7457abd822",
-        # Compatibility v4 isolates evidence; identity inputs remain unchanged.
-        "compatible:v4:5e562de2a9c1d5d7f8549ddc7dfbebe4228a801d2b6b0e6c76530e9275b768b9",
+        # Only compatibility changes: v5 binds the public catalog options.
+        "compatible:v5:4b505e299dd3d5b77524174d1a7a4ca8538b7fedf461d4b5a10945a4fa53151c",
         # Includes the grain-selection marker; credentials remain excluded.
         "170b3fdb3bc39bc10fc15de3c12ce8c02a28455b4c597fd140d46e1f780d182d",
     ]

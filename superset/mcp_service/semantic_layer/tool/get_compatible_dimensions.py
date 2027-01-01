@@ -264,6 +264,7 @@ async def _resolve_compatible_dimensions(
         }
 
         # Enrich with full column metadata
+        catalog: dict[str, Dimension] = {d.name: d for d in view._unique_dimensions}
         all_cols: dict[str, ColumnMetadata] = {
             col.column_name: col for col in view.columns
         }
@@ -277,7 +278,7 @@ async def _resolve_compatible_dimensions(
                 groupby=all_cols[name].groupby if name in all_cols else True,
                 filterable=all_cols[name].filterable if name in all_cols else True,
                 source="external",
-                **dimension_support(compatible[name]),
+                **dimension_support(compatible[name], catalog.get(name)),
             )
             for name in sorted(compatible)
         ]

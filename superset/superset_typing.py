@@ -25,6 +25,8 @@ from typing_extensions import NotRequired
 from werkzeug.wrappers import Response
 
 if TYPE_CHECKING:
+    from superset_core.semantic_layers.types import GrainOption
+
     from superset.utils.core import GenericDataType, QueryObjectFilterClause
 
 SQLType: TypeAlias = TypeEngine | type[TypeEngine]
@@ -45,6 +47,7 @@ class DatasetColumnData(TypedDict, total=False):
     uuid: str | None
     is_certified: bool
     is_dttm: bool
+    grain_options: list[GrainOption]
     python_date_format: str | None
     type: str
     type_generic: NotRequired["GenericDataType" | None]

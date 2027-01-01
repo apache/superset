@@ -28,7 +28,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pyarrow as pa
 import pytest
 from fastmcp import Client, FastMCP
-from superset_core.semantic_layers.types import Dimension
+from superset_core.semantic_layers.types import Dimension, Grains
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
@@ -170,7 +170,12 @@ async def test_get_compatible_dimensions_external_happy_path(
     mcp_server: FastMCP,
 ) -> None:
     """External views delegate to view.get_compatible_dimensions()."""
-    mock_view = _make_view(5)
+    mock_view: MagicMock = _make_view(5)
+    mock_view._unique_dimensions = [
+        Dimension(
+            "country_name", "country_name", pa.string(), grains=frozenset({Grains.DAY})
+        )
+    ]
 
     with patch(
         "superset.daos.semantic_layer.SemanticViewDAO.find_by_id",
@@ -186,6 +191,7 @@ async def test_get_compatible_dimensions_external_happy_path(
     assert data["success"] is True
     assert data["source"] == "external"
     assert [d["name"] for d in data["compatible_dimensions"]] == ["country_name"]
+    assert data["compatible_dimensions"][0]["grain_options"] == []
     mock_view.get_compatible_dimension_metadata.assert_called_once_with(
         ["bookings"], []
     )

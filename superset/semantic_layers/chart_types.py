@@ -24,6 +24,7 @@ from typing import Any, TYPE_CHECKING
 from flask_babel import lazy_gettext as _
 from flask_babel.speaklater import LazyString
 
+from superset.common.utils.time_grain_utils import normalize_saved_axes
 from superset.exceptions import QueryObjectValidationError
 from superset.utils import json
 
@@ -143,6 +144,34 @@ def validate_query_context_chart_type(query_context: QueryContext) -> None:
         viz_type = query_context.slice_.viz_type
         form_data = saved_chart_form_data(query_context.slice_)
     validate_semantic_chart_type(datasource_type, viz_type, form_data=form_data)
+    if viz_type == "mixed_timeseries" and any(
+        query.extras.get("dimension_grains") for query in query_context.queries
+    ):
+        _validate_shared_axis(query_context, form_data.get("x_axis"))
+
+
+def _validate_shared_axis(query_context: QueryContext, axis: object) -> None:
+    """Compare bound grains: narrowing can change an omitted axis default."""
+    from superset.semantic_layers.mapper import validate_mapped_grains
+
+    name: object = axis
+    if isinstance(axis, Mapping):
+        # Match the legacy physical references normalized by _x_axis_column.
+        name = axis.get("column_name")
+        if not isinstance(name, str) or not name:
+            name = axis.get("sqlExpression")
+    if not isinstance(name, str) or len(query_context.queries) != 2:
+        return
+    grains: set[str | None] = {
+        member.grain.representation if member.grain else None
+        for query in query_context.queries
+        for member in validate_mapped_grains(query)[0].dimensions
+        if member.name == name
+    }
+    if len(grains) > 1:
+        raise QueryObjectValidationError(
+            "Mixed charts require one grain for the shared axis."
+        )
 
 
 def pin_saved_chart_type(
@@ -151,11 +180,13 @@ def pin_saved_chart_type(
     """Stamp a refused saved chart's type onto a replayed query context.
 
     A saved query context is replayed verbatim, so its ``form_data.viz_type``
-    can be stale after the chart's type changed. Only a refused saved type, or
-    a refused stale type in the context, is overwritten, so other supported
+    can be stale after the chart's type changed. Replace refused types and
+    retain the Box Plot type for dashboard axis replay. Other supported
     charts keep their saved export post-processing.
     """
     saved_form_data: dict[str, Any] = payload.get("form_data") or {}
+    if datasource_type == "semantic_view":
+        normalize_saved_axes(payload, viz_type)
     if (
         semantic_chart_refusal(datasource_type, viz_type) is None
         and semantic_chart_refusal(datasource_type, saved_form_data.get("viz_type"))

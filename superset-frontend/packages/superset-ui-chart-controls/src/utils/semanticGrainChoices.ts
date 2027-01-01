@@ -17,7 +17,15 @@
  * under the License.
  */
 
-export interface SemanticDimensionSupport {
+type GrainOption =
+  | { id: string; kind: 'standard'; label: string; duration: string }
+  | { id: string; kind: 'calendar'; label: string; nominal_duration?: string };
+
+interface GrainField {
+  grain_options?: GrainOption[] | null;
+}
+
+export interface SemanticDimensionSupport extends GrainField {
   grains: string[];
   allows_default_grain: boolean;
   omitted_grain: string;
@@ -25,14 +33,34 @@ export interface SemanticDimensionSupport {
 }
 
 export interface SemanticGrainState {
-  datasource?: { type?: string; time_grain_sqla?: [string, string][] } | null;
+  datasource?: {
+    type?: string;
+    time_grain_sqla?: [string, string][];
+    columns?: (GrainField & { column_name: string })[];
+  } | null;
   controls?: Record<string, { value?: unknown }>;
-  form_data?: { x_axis?: unknown; granularity_sqla?: unknown };
+  form_data?: {
+    x_axis?: unknown;
+    granularity_sqla?: unknown;
+    viz_type?: string;
+  };
   compatibility?: {
     status: string;
     dimensionSupport?: Record<string, SemanticDimensionSupport>;
   };
 }
+
+// Absence keeps legacy support; malformed data leaves choices unavailable.
+const optionIds = (options: GrainField['grain_options']) => {
+  if (options == null) return undefined;
+  const ids = new Set<string>();
+  if (!Array.isArray(options)) return null;
+  for (const option of options) {
+    if (typeof option?.id !== 'string' || ids.has(option.id)) return null;
+    ids.add(option.id);
+  }
+  return ids;
+};
 
 /** Preserve saved selections while support loads; queries still validate support. */
 export const semanticGrainProps = (
@@ -67,13 +95,32 @@ export const semanticGrainProps = (
   // Table/Pivot groupings have no single axis. The catalog remains selectable
   // until there is verified support for a specific axis. Never coerce a saved
   // bucket to null (an explicit native request) while metadata is unavailable.
-  if (!support) return { choices, clearable: true };
+  if (!name) {
+    return { choices, clearable: true };
+  }
+  const field = state.datasource.columns?.find(
+    column => column.column_name === name,
+  );
+  const singleAxis = !['table', 'pivot_table_v2', 'sunburst_v2'].includes(
+    state.form_data?.viz_type ?? '',
+  );
+  const catalog = singleAxis ? optionIds(field?.grain_options) : undefined;
+  const contextual = singleAxis ? optionIds(support?.grain_options) : undefined;
+  if (catalog === null || contextual === null) {
+    return { choices: null, clearable: false };
+  }
+  // This control writes time_grain_sqla: keep its choices strictly standard.
   return {
     choices:
-      choices?.filter(([grain]) => support.grains.includes(grain)) ?? null,
+      choices?.filter(
+        ([grain]) =>
+          (!catalog || catalog.has(grain)) &&
+          (!contextual || contextual.has(grain)) &&
+          (!support || support.grains.includes(grain)),
+      ) ?? null,
     // Clearing omits the grain, which the provider resolves by omitted_grain.
     // Only 'native' makes an empty control mean the raw value; 'reject' would
     // refuse the query and a grain would bucket under an empty control.
-    clearable: support.omitted_grain === 'native',
+    clearable: !support || support.omitted_grain === 'native',
   };
 };
