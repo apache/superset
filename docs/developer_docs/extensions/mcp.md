@@ -260,7 +260,7 @@ The replacement is exposed to the same restricted principals (such as embedded g
 
 Tools in the worker's metadata-only list (`METADATA_ONLY_TOOLS` in `superset/mcp_service/worker.py`, such as `get_instance_info` and `health_check`) are listed by name, so a replacement for one of them runs under the metadata-only bound too. Keep such a replacement to metadata.
 
-Each replacement is logged at WARNING with the extension's id when it is registered.
+Each replacement is logged at WARNING with the extension's id when it is registered. The built-in `get_instance_info` tool also lists the replaced tools that are being served, with the extension that replaced each one, in `replaced_tools`. The field is `null` for users who can't access the **Extensions** page. If an extension replaces `get_instance_info` itself, the list is still in the `instance://metadata` resource.
 
 ### Naming Your Tools
 

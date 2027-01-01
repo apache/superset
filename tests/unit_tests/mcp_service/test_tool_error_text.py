@@ -444,12 +444,6 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         1,
     ): "fixed not-found text for the requested dashboard id",
     (
-        "chart/tool/get_chart_info.py",
-        "_attach_dashboard_filters",
-        "SupersetSecurityException",
-        3,
-    ): "access-denied text from security_manager.raise_for_access",
-    (
         "chart/tool/update_chart.py",
         "_validate_update_against_dataset",
         "GanttSemanticNormalizationError",
