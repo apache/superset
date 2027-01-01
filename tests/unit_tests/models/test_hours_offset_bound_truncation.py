@@ -29,6 +29,7 @@ Defect 2 -- grained axis expressions apply the dataset offset in SQL before time
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import cast
@@ -1421,7 +1422,11 @@ def test_grained_drill_matches_every_bucket_with_hours_offset(
 @pytest.mark.parametrize("axis_kind", ["physical", "expression"])
 @pytest.mark.parametrize("zone", ["America", "Not/AZone"])
 def test_an_ignored_timezone_name_leaves_the_hours_offset_everywhere(
-    mocker: MockerFixture, zone: str, axis_kind: str, supports_sql_shift: bool
+    mocker: MockerFixture,
+    dataset_timezone_flag: Callable[[bool], None],
+    zone: str,
+    axis_kind: str,
+    supports_sql_shift: bool,
 ) -> None:
     """Buckets, labels and bucket filters are those of a dataset without a zone."""
     mocker.patch.object(
@@ -1479,6 +1484,50 @@ def test_an_ignored_timezone_name_leaves_the_hours_offset_everywhere(
     expected = answers(None)
     assert sum(ct for _bucket, ct in expected[0]) == len(rows)
     assert answers(json.dumps({"timezone": zone})) == expected
+
+
+@pytest.mark.parametrize("axis_kind", ["physical", "expression"])
+@pytest.mark.parametrize("zone", ["America", "Not/AZone", "localtime"])
+def test_with_the_flag_off_a_zone_name_keeps_the_offset_out_of_the_buckets(
+    mocker: MockerFixture,
+    dataset_timezone_flag: Callable[[bool], None],
+    zone: str,
+    axis_kind: str,
+) -> None:
+    """It always did, also when the name is unusable."""
+    dataset_timezone_flag(False)
+    mocker.patch.object(SqliteEngineSpec, "supports_temporal_column_shift", True)
+    mocker.patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        return_value=[{"is_dttm": True, "type": "TIMESTAMP"}],
+    )
+    axis: AdhocColumn = {
+        "sqlExpression": "datetime(ts)",
+        "label": "bucket",
+        "columnType": "BASE_AXIS",
+        "timeGrain": "P1D",
+    }
+
+    def sql(extra: str | None, offset: int) -> str:
+        table, _engine = _sqlite_dataset(
+            mocker, offset, "TIMESTAMP", ["2026-08-01 23:30:00"]
+        )
+        table.extra = extra
+        return table.get_query_str(
+            {
+                "columns": ["ts"] if axis_kind == "physical" else [axis],
+                "metrics": [],
+                "granularity": "ts" if axis_kind == "physical" else None,
+                "is_timeseries": axis_kind == "physical",
+                "extras": {"time_grain_sqla": "P1D"},
+                "from_dttm": None,
+                "to_dttm": None,
+                "filter": [],
+            }
+        )
+
+    stored = json.dumps({"timezone": zone})
+    assert sql(stored, 3) == sql(None, 0) != sql(None, 3)
 
 
 @pytest.mark.parametrize(
@@ -1607,7 +1656,7 @@ def test_grained_membership_filter_shifts_each_bucket_value(
 def test_grained_drill_with_invalid_dataset_timezone_uses_hours_offset(
     mocker: MockerFixture, supports_sql_shift: bool, offset: int, operator: str
 ) -> None:
-    """An unresolvable timezone falls back to Hours offset in buckets and filters."""
+    """An unresolvable timezone falls back to Hours offset in pandas and filters."""
     mocker.patch.object(
         SqliteEngineSpec, "supports_temporal_column_shift", supports_sql_shift
     )
@@ -1615,17 +1664,13 @@ def test_grained_drill_with_invalid_dataset_timezone_uses_hours_offset(
     table, _engine = _sqlite_dataset(mocker, offset, "TIMESTAMP", raw_rows)
     table.extra = '{"timezone": "Not/A_Zone"}'
     grouped = table.get_query_result(_physical_axis_query(table, time_grain="P1D"))
-    shift = pd.Timedelta(hours=offset)
-    # As for a dataset without a timezone: the offset moves the rows before they are
-    # grouped where the engine can, else pandas adds it to each label.
-    buckets = [
-        (pd.Timestamp(row) + shift).floor("D")
-        if supports_sql_shift
-        else pd.Timestamp(row).floor("D") + shift
-        for row in raw_rows
+    # The SQL shift needs no configured timezone, so grouping stays unshifted
+    # on both engine groups; pandas then adds the Hours offset to each label.
+    assert grouped.df["__timestamp"].tolist() == [
+        pd.Timestamp("2026-08-01") + pd.Timedelta(hours=offset),
+        pd.Timestamp("2026-08-02") + pd.Timedelta(hours=offset),
     ]
-    assert grouped.df["__timestamp"].tolist() == sorted(set(buckets))
-    assert grouped.df["ct"].sum() == len(raw_rows)
+    assert grouped.df["ct"].tolist() == [1, 1]
     for bucket in grouped.df["__timestamp"]:
         value = int(bucket.value // 10**6)
         detail = table.get_query_result(
@@ -1644,10 +1689,7 @@ def test_grained_drill_with_invalid_dataset_timezone_uses_hours_offset(
                 ],
             )
         )
-        matches = buckets.count(bucket)
-        assert len(detail.df) == (
-            len(raw_rows) - matches if operator == "NOT IN" else matches
-        )
+        assert len(detail.df) == 1
 
 
 @pytest.mark.parametrize("supports_sql_shift", [False, True])

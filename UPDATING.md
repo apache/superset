@@ -2330,28 +2330,22 @@ These changes apply with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off t
   and the dataset has no time zone there. Exports of datasets without a time zone do not
   change.
 - An unusable timezone name, such as `America`, no longer breaks the charts of a
-  dataset. It is ignored, like any other unknown name. The Hours offset of the dataset
-  applies instead, to time buckets as well as filters, and results that were cached
-  with such a name are not used again. With the flag off, a dataset used only by an
-  annotation does not change the host chart or dashboard thumbnail key. Invalidate
-  affected thumbnails if you need fresh images immediately.
+  dataset. It is ignored, like any other unknown name.
 - A date with no local time in the timezone of the dataset, such as `9999-12-31` used
   for "no end", is shown as it is stored.
 - The `extra` field of a dataset is ignored when it is valid JSON but not an object.
-- A filter with a list of time buckets (`IN` or `NOT IN`), such as a cross-filter, on a
-  dataset with a time zone selects both passes of an hour that clocks repeat. It selected
-  the first one only. Charts with such a filter are cached again.
-- Where clocks skip midnight, such as in `America/Santiago`, a time range on a `DATE`
-  column includes the day on which they do.
 
 With the feature flag on:
 
 - Timezone names must match the IANA name exactly. `europe/berlin` and names under
   `posix/` or `right/`, which work on some systems, are ignored, and so are `Factory`,
-  `localtime` and `posixrules`.
+  `localtime` and `posixrules`. The Hours offset of the dataset then applies to time
+  buckets as well as filters.
   Older names, such as `US/Eastern`, are used as the current one, `America/New_York`.
   They are also saved that way in the `timezone` field, with the flag off too. A name is
   kept when the time zone data of the server gives the two names different clocks.
+- Where clocks skip midnight, such as in `America/Santiago`, a time range on a `DATE`
+  column includes the day on which they do.
 - Samples and "Drill to detail" show the time columns of a dataset in its time zone.
   Metrics, such as `MAX(ts)`, and columns under a custom label keep the stored value.
 - Filters on a time column with a time grain, such as a drill or a cross-filter on a time
