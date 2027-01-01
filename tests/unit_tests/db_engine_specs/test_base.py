@@ -1953,6 +1953,28 @@ def test_get_oauth2_fresh_token_does_not_follow_redirects(
     assert mock_post.call_args.kwargs["allow_redirects"] is False
 
 
+def test_start_oauth2_dance_deferred_raises_without_committing(
+    mocker: MockerFixture,
+) -> None:
+    """
+    While the dance is deferred, it must fail without committing the caller's
+    session or storing anything.
+    """
+    from superset.exceptions import OAuth2Error
+    from superset.utils.oauth2 import defer_oauth2_dance
+
+    key_value_dao = mocker.patch("superset.daos.key_value.KeyValueDAO")
+    db = mocker.patch("superset.db_engine_specs.base.db")
+    g = mocker.patch("superset.db_engine_specs.base.g")
+    g.user.id = 1
+
+    with defer_oauth2_dance(), pytest.raises(OAuth2Error):
+        BaseEngineSpec.start_oauth2_dance(mocker.MagicMock())
+
+    db.session.commit.assert_not_called()
+    key_value_dao.create_entry.assert_not_called()
+
+
 def test_start_oauth2_dance_uses_config_redirect_uri(mocker: MockerFixture) -> None:
     """
     Test that start_oauth2_dance uses DATABASE_OAUTH2_REDIRECT_URI config if set.

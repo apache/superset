@@ -23,6 +23,7 @@ covered through the Celery task in
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 from collections.abc import Iterator
@@ -32,7 +33,11 @@ from unittest import mock
 import pytest
 
 from superset.dashboards.excel_export import email
-from superset.dashboards.excel_export.workbook import build_workbook
+from superset.dashboards.excel_export.workbook import (
+    build_workbook,
+    ChartSkippedError,
+)
+from superset.exceptions import OAuth2RedirectError, OAuth2TokenRefreshError
 from superset.utils import json
 
 MODULE = "superset.dashboards.excel_export.workbook"
@@ -206,3 +211,74 @@ def test_a_chart_refused_by_time_range_limits_is_listed_with_its_reason(
     assert email.errored_groups(errored)[0][0].startswith(
         "The following charts were omitted because of the time range limits"
     )
+
+
+def _oauth2_redirect_error() -> OAuth2RedirectError:
+    return OAuth2RedirectError("https://auth.example/start", "tab-id", "https://r")
+
+
+@pytest.mark.parametrize(
+    "error_factory",
+    [_oauth2_redirect_error, OAuth2TokenRefreshError],
+    ids=["redirect", "token-refresh"],
+)
+def test_oauth2_error_skips_chart_with_warning_only(
+    mocks: dict[str, Any],
+    workbook_path: str,
+    caplog: pytest.LogCaptureFixture,
+    error_factory: Any,
+) -> None:
+    """A missing per-user OAuth2 token skips the chart without an ERROR log."""
+    blocked = _chart(10, "Sales")
+    exported = _chart(20, "Users")
+    mocks["get_charts_in_layout_order"].return_value = [blocked, exported]
+    mocks["ChartDataCommand"].return_value.run.side_effect = [
+        error_factory(),
+        {"queries": [{"colnames": ["a"], "data": [{"a": 1}]}]},
+    ]
+
+    with caplog.at_level(logging.DEBUG, logger=MODULE):
+        errored = _build(
+            workbook_path,
+            query_contexts={10: {"queries": [{}]}, 20: {"queries": [{}]}},
+        )
+
+    assert errored == {email.ERROR_GENERAL: ["10 - Sales"]}
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert warnings[0].exc_info is None
+    assert warnings[0].getMessage() == (
+        "Skipping chart 10 in dashboard export job-1 (OAuth2 authorization required)"
+    )
+    assert mocks["ChartDataCommand"].return_value.run.call_count == 2
+
+
+def test_chart_skipped_error_still_logs_could_not_render(
+    mocks: dict[str, Any], workbook_path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    mocks["get_charts_in_layout_order"].return_value = [_chart(10, "Sales")]
+    mocks["ChartDataCommand"].return_value.run.side_effect = ChartSkippedError()
+
+    with caplog.at_level(logging.DEBUG, logger=MODULE):
+        errored = _build(workbook_path, query_contexts={10: {"queries": [{}]}})
+
+    assert errored == {email.ERROR_GENERAL: ["10 - Sales"]}
+    assert [r.getMessage() for r in caplog.records] == [
+        "Skipping chart 10 in dashboard export job-1 (could not render)"
+    ]
+    assert caplog.records[0].levelno == logging.WARNING
+
+
+def test_other_exceptions_are_still_logged_with_traceback(
+    mocks: dict[str, Any], workbook_path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    mocks["get_charts_in_layout_order"].return_value = [_chart(10, "Sales")]
+    mocks["ChartDataCommand"].return_value.run.side_effect = RuntimeError("boom")
+
+    with caplog.at_level(logging.DEBUG, logger=MODULE):
+        errored = _build(workbook_path, query_contexts={10: {"queries": [{}]}})
+
+    assert errored == {email.ERROR_GENERAL: ["10 - Sales"]}
+    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+    assert caplog.records[0].exc_info is not None
