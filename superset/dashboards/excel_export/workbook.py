@@ -309,6 +309,53 @@ def _write_chart(  # pylint: disable=too-many-arguments
     return None
 
 
+def _write_chart_guarded(  # pylint: disable=too-many-arguments
+    writer: StreamingXlsxWriter,
+    chart: Any,
+    mode: str,
+    resolved: ResolvedQueryContexts,
+    dashboard: Any,
+    active_data_mask: dict[str, Any],
+    user: Any,
+    job_id: str,
+) -> str | None:
+    """Write ``chart``, returning the ``email.ERROR_*`` reason if it was skipped."""
+    try:
+        return _write_chart(
+            writer, chart, mode, resolved, dashboard, active_data_mask, user
+        )
+    except SoftTimeLimitExceeded:
+        # Let the task handler report the timeout and clean up.
+        raise
+    except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
+        logger.info(
+            "Skipping chart %s in dashboard export %s: %s",
+            chart.id,
+            job_id,
+            ex.error.message,
+        )
+        return email.ERROR_TIME_RANGE_LIMITS
+    except ChartSkippedError:
+        logger.warning(
+            "Skipping chart %s in dashboard export %s (could not render)",
+            chart.id,
+            job_id,
+        )
+        return email.ERROR_GENERAL
+    except OAuth2RedirectError:
+        # The requesting user has no valid OAuth2 token for the chart's
+        # database: an expected per-user condition, not a bug.
+        logger.warning(
+            "Skipping chart %s in dashboard export %s (OAuth2 authorization required)",
+            chart.id,
+            job_id,
+        )
+        return email.ERROR_GENERAL
+    except Exception:  # pylint: disable=broad-except
+        logger.exception("Skipping chart %s in dashboard export %s", chart.id, job_id)
+        return email.ERROR_GENERAL
+
+
 def build_workbook(  # pylint: disable=too-many-arguments
     path: str,
     dashboard: Any,
@@ -343,42 +390,19 @@ def build_workbook(  # pylint: disable=too-many-arguments
             if (reason := _skip_reason(chart, skipped)) is not None:
                 errored.setdefault(reason, []).append(label)
                 continue
-            try:
-                if (
-                    reason := _write_chart(
-                        writer, chart, mode, resolved, dashboard, active_data_mask, user
-                    )
-                ) is not None:
-                    errored.setdefault(reason, []).append(label)
-            except SoftTimeLimitExceeded:
-                # Let the task handler report the timeout and clean up.
-                raise
-            except (TimeRangeLimitError, TimeRangeLimitsUnavailableError) as ex:
-                logger.info(
-                    "Skipping chart %s in dashboard export %s: %s",
-                    chart.id,
+            if (
+                reason := _write_chart_guarded(
+                    writer,
+                    chart,
+                    mode,
+                    resolved,
+                    dashboard,
+                    active_data_mask,
+                    user,
                     job_id,
-                    ex.error.message,
                 )
-                errored.setdefault(email.ERROR_TIME_RANGE_LIMITS, []).append(label)
-            except (ChartSkippedError, OAuth2RedirectError) as ex:
-                # ``OAuth2RedirectError`` means the requesting user has no valid
-                # OAuth2 token for the chart's database: an expected per-user
-                # condition, not a bug, so it is not logged as an error.
-                logger.warning(
-                    "Skipping chart %s in dashboard export %s (%s)",
-                    chart.id,
-                    job_id,
-                    "OAuth2 authorization required"
-                    if isinstance(ex, OAuth2RedirectError)
-                    else "could not render",
-                )
-                errored.setdefault(email.ERROR_GENERAL, []).append(label)
-            except Exception:  # pylint: disable=broad-except
-                logger.exception(
-                    "Skipping chart %s in dashboard export %s", chart.id, job_id
-                )
-                errored.setdefault(email.ERROR_GENERAL, []).append(label)
+            ) is not None:
+                errored.setdefault(reason, []).append(label)
 
         # The workbook itself carries the skipped-charts list: direct downloads
         # and sessions with no email (guests, Public role) have no other way to
