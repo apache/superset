@@ -2036,7 +2036,7 @@ test('clipped batches repair ten open paths in page order and leave closed paths
   expect(replies.slice(1).map(call => parentIdsOf(call.body))).toEqual(
     missing.slice(0, 10).map(id => [id]),
   );
-  expect(replies.slice(1).every(call => !call.body.force)).toBe(true);
+  replies.slice(1).forEach(call => expect(call.body.force).toBe(false));
   rerender({ ...props, expanded: new Set([...open, 'm12']) });
   act(() => result.current.open(['m12']));
   expect(replies).toHaveLength(12);
