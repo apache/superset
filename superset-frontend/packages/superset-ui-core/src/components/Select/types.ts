@@ -141,7 +141,7 @@ export interface BaseSelectProps extends AntdExposedProps {
   /**
    * Renders the dropdown
    */
-  popupRender?: (menu: ReactElement<any, string>) => ReactElement<any, string>;
+  popupRender?: (menu: ReactElement) => ReactElement;
   /**
    * It adds a header on top of the Select.
    * Can be any ReactNode.
