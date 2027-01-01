@@ -34,6 +34,14 @@ assists people when migrating to a new version.
   lookups (`find_all`, `find_one_or_none`, `filter_by`, `query`) and `delete`
   are unchanged.
 
+- Creating or updating a saved query through `POST /api/v1/saved_query/` or
+  `PUT /api/v1/saved_query/<id>` now requires access to the referenced
+  database (a database, catalog, schema, or datasource grant, matching the
+  databases the related-field endpoint offers). A `db_id` the caller cannot
+  access, or that does not exist, is rejected with 422 instead of being
+  stored. Updates that do not change the database are unaffected, so saved
+  queries whose database access was revoked remain editable.
+
 - Dashboard Excel exports now keep exact `Decimal` values that Excel cannot
   hold as numbers (more than 15 significant digits, magnitudes outside the
   float range, or nonzero magnitudes below the minimum normal float) as
