@@ -1389,3 +1389,32 @@ def test_polish_explore_xlsx_table_rules_and_default_bars(viz_type: str) -> None
     rules = _cf_rules(load_workbook(io.BytesIO(polished)).active)
     assert [rng for rng, rule in rules if rule.type == "dataBar"] == ["A2:A4"]
     assert any(rng == "B2:B4" for rng, rule in rules if rule.type != "dataBar")
+
+
+@pytest.mark.parametrize("dimension", ["year", "sales"])
+def test_write_explore_xlsx_formats_with_several_row_dimensions(dimension: str) -> None:
+    """Each row dimension is an index column, not another header row."""
+    frame = pd.DataFrame(
+        {"sales": [10.0, 50.0, 5.0]},
+        index=pd.MultiIndex.from_tuples(
+            [(2023, "a"), (2023, "b"), (2024, "a")], names=[dimension, "shop"]
+        ),
+    )
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "pivot_table_v2",
+            "valueFormat": ",.2f",
+            "conditional_formatting": [
+                {"column": name, "operator": "None", "colorScheme": "#ACE1C4"}
+                for name in ("sales", "shop")
+            ],
+        },
+        include_index=True,
+        number_format=None,
+        export_kwargs={"index": True},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert [cell.number_format for cell in sheet["A"][1:]] == ["General"] * 3
+    assert [cell.number_format for cell in sheet["C"][1:]] == ["#,##0.00"] * 3
+    assert sorted(rng for rng, _ in _cf_rules(sheet)) == ["B2:B4", "C2:C4"]
