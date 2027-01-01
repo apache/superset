@@ -896,6 +896,23 @@ fixed value on one axis (`xAxis` or `yAxis`):
 Series that already draw a reference line of their own, such as event annotations, keep it and
 don't get yours.
 
+To style individual series, use a `series` array. Each entry is merged into the series whose name,
+as shown in the legend, matches its `name`. For example, a dashed outline on `Plan` only:
+
+```json
+{
+  "series": [
+    {
+      "name": "Plan",
+      "itemStyle": { "borderType": "dashed", "borderWidth": 2, "borderColor": "#333" }
+    }
+  ]
+}
+```
+
+Entries without a `name`, or whose `name` matches no series, are ignored. A forecast's trend and
+confidence band share the name of their metric, so they are styled together with it.
+
 Only static values are accepted: no functions, variables or expressions. Each option is checked
 against the options Superset knows about. Options it doesn't know are ignored, and an invalid
 value for a known option is listed as an error under the editor; while there is an error, the
@@ -903,7 +920,7 @@ chart is drawn without any of your overrides.
 
 :::caution
 Overrides that conflict with Superset-generated options may produce unexpected results. For
-example, a `series` array replaces the generated series instead of being merged into them.
+example, arrays other than `series` replace the generated ones instead of being merged into them.
 :::
 
 ### Table Chart: Exporting Filtered Data
