@@ -168,6 +168,25 @@ test('DateFilter should be applied the global config time_filter from the store'
   expect(screen.getByTestId(DateFilterTestKey.CommonFrame)).toBeInTheDocument();
 });
 
+test('shows the time zone of the charts with the range', async () => {
+  const { rerender } = render(
+    setup({ ...defaultProps, value: 'Last week', timezone: 'Asia/Tokyo' }),
+  );
+  expect(screen.getByText('Last week (Asia/Tokyo)')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(fetchTimeRange).toHaveBeenLastCalledWith(
+      'Last week',
+      'col',
+      undefined,
+      undefined,
+      'Asia/Tokyo',
+    ),
+  );
+
+  rerender(setup({ ...defaultProps, timezone: 'Asia/Tokyo' }));
+  expect(screen.getByText(NO_TIME_RANGE)).toBeInTheDocument();
+});
+
 test('Open and close popover', async () => {
   render(setup());
 
@@ -633,6 +652,7 @@ test('clears the empty range warning after the end time is corrected', async () 
       expect(mockedFetchTimeRange).toHaveBeenCalledWith(
         'today : tomorrow',
         'col',
+        undefined,
         undefined,
         undefined,
       );
@@ -1716,6 +1736,7 @@ test.each([
     expect(mockedFetchTimeRange).toHaveBeenCalledWith(
       'Last week',
       'col',
+      undefined,
       undefined,
       undefined,
     ),
@@ -3928,6 +3949,7 @@ test.each<
         expect(mockedFetchTimeRange).toHaveBeenCalledWith(
           ' : ',
           'col',
+          undefined,
           undefined,
           undefined,
         ),

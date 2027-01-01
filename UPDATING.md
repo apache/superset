@@ -2346,6 +2346,14 @@ With the feature flag on:
   kept when the time zone data of the server gives the two names different clocks.
 - Where clocks skip midnight, such as in `America/Santiago`, a time range on a `DATE`
   column includes the day on which they do.
+- Samples and "Drill to detail" show the time columns of a dataset in its time zone.
+  Metrics, such as `MAX(ts)`, and columns under a custom label keep the stored value.
+- Filters on a time column with a time grain, such as a drill or a cross-filter on a time
+  axis, select the time buckets of the time zone. A value picked for a column without a
+  time grain is read on the clock of the time zone too.
+- Time filters, in Explore and on dashboards, name the time zone of the dataset and show
+  the range on its clock. A dashboard filter that covers datasets in different time
+  zones names none.
 - No database can group in a time zone yet. Charts with a time grain fail for a dataset
   that has its own time zone, unless it is UTC. `DATASET_TIMEZONE_DEFAULT` has no
   effect, unless it is UTC.
@@ -2353,8 +2361,6 @@ With the feature flag on:
   on which clocks go back in the time zone, because the repeated hour would be counted
   as one. Only a time range on the column of the time grain counts. Clock changes
   before 2000 or after 2037 are not checked.
-- A filter with a time grain on a time column, such as a drill or a cross-filter on a
-  time axis, is refused for a dataset grouped in its own time zone.
 
 `DATASET_TIMEZONE_DEFAULT` also replaces the Hours offset of datasets without a
 timezone of their own, which can move their days and filters, even if it is `UTC`.

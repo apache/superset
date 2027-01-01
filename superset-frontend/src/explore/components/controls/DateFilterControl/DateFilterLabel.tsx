@@ -164,6 +164,7 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     isOverflowingFilterBar = false,
     hovered: isControlHovered = false,
     displayFormat,
+    timezone,
     timeRangeLimits: limits,
     customTimePresets,
   } = props;
@@ -229,18 +230,23 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     }
     latestValueRequestId.current += 1;
     const requestId = latestValueRequestId.current;
-    fetchTimeRange(value, 'col', undefined, displayFormat).then(
-      ({ value: actualRange, error, isEmpty }) => {
-        if (requestId !== latestValueRequestId.current) return;
-        setEmptyTimeRange(prev =>
-          !error && isEmpty ? value : prev === value ? null : prev,
-        );
-        if (error) {
-          setEvalResponse(error || '');
-          setValidTimeRange(false);
-          setTooltipTitle(t(value) || null);
-        } else {
-          /*
+    fetchTimeRange(
+      value,
+      'col',
+      undefined,
+      displayFormat,
+      timezone ?? undefined,
+    ).then(({ value: actualRange, error, isEmpty }) => {
+      if (requestId !== latestValueRequestId.current) return;
+      setEmptyTimeRange(prev =>
+        !error && isEmpty ? value : prev === value ? null : prev,
+      );
+      if (error) {
+        setEvalResponse(error || '');
+        setValidTimeRange(false);
+        setTooltipTitle(t(value) || null);
+      } else {
+        /*
             HRT == human readable text
             ADR == actual datetime range
             +--------------+------+----------+--------+----------+-----------+
@@ -251,34 +257,34 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             | tooltip      | ADR  | ADR      | HRT    | HRT      |   ADR     |
             +--------------+------+----------+--------+----------+-----------+
           */
-          if (
-            guessedFrame === 'Common' ||
-            guessedFrame === 'Calendar' ||
-            guessedFrame === 'Current' ||
-            guessedFrame === 'No filter'
-          ) {
-            setActualTimeRange(value);
-            setTooltipTitle(
-              getTooltipTitle(labelIsTruncated, value, actualRange),
-            );
-          } else {
-            setActualTimeRange(actualRange || '');
-            setTooltipTitle(
-              getTooltipTitle(labelIsTruncated, actualRange, value),
-            );
-          }
-          setValidTimeRange(true);
+        if (
+          guessedFrame === 'Common' ||
+          guessedFrame === 'Calendar' ||
+          guessedFrame === 'Current' ||
+          guessedFrame === 'No filter'
+        ) {
+          setActualTimeRange(value);
+          setTooltipTitle(
+            getTooltipTitle(labelIsTruncated, value, actualRange),
+          );
+        } else {
+          setActualTimeRange(actualRange || '');
+          setTooltipTitle(
+            getTooltipTitle(labelIsTruncated, actualRange, value),
+          );
         }
-        setLastFetchedTimeRange(value);
-        setEvalResponse(actualRange || value);
-      },
-    );
+        setValidTimeRange(true);
+      }
+      setLastFetchedTimeRange(value);
+      setEvalResponse(actualRange || value);
+    });
   }, [
     displayFormat,
     guessedFrame,
     labelIsTruncated,
     labelRef,
     limitsOn,
+    timezone,
     value,
   ]);
 
@@ -308,30 +314,34 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
       if (lastFetchedTimeRange !== timeRangeValue) {
         latestDraftRequestId.current += 1;
         const requestId = latestDraftRequestId.current;
-        fetchTimeRange(timeRangeValue, 'col', undefined, displayFormat).then(
-          ({ value: actualRange, error, isEmpty }) => {
-            if (requestId !== latestDraftRequestId.current) return;
-            setEmptyTimeRange(prev =>
-              !error && isEmpty
-                ? timeRangeValue
-                : prev === timeRangeValue
-                  ? null
-                  : prev,
-            );
-            if (error) {
-              setEvalResponse(error || '');
-              setValidTimeRange(false);
-            } else {
-              setEvalResponse(actualRange || '');
-              setValidTimeRange(true);
-            }
-            setLastFetchedTimeRange(timeRangeValue);
-          },
-        );
+        fetchTimeRange(
+          timeRangeValue,
+          'col',
+          undefined,
+          displayFormat,
+          timezone ?? undefined,
+        ).then(({ value: actualRange, error, isEmpty }) => {
+          if (requestId !== latestDraftRequestId.current) return;
+          setEmptyTimeRange(prev =>
+            !error && isEmpty
+              ? timeRangeValue
+              : prev === timeRangeValue
+                ? null
+                : prev,
+          );
+          if (error) {
+            setEvalResponse(error || '');
+            setValidTimeRange(false);
+          } else {
+            setEvalResponse(actualRange || '');
+            setValidTimeRange(true);
+          }
+          setLastFetchedTimeRange(timeRangeValue);
+        });
       }
     },
     Constants.SLOW_DEBOUNCE,
-    [displayFormat, timeRangeValue],
+    [displayFormat, timeRangeValue, timezone],
   );
 
   function onSave() {
@@ -544,6 +554,8 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
     </ContentStyleWrapper>
   );
 
+  const rangeLabel =
+    pickerView.openEndedLabel ?? placeholder ?? actualTimeRange;
   const popoverContent = (
     <ControlPopover
       trigger="click"
@@ -584,7 +596,11 @@ export default function DateFilterLabel(props: DateFilterControlProps) {
             aria-labelledby={`filter-name-${props.name}`}
             aria-describedby={`date-label-${props.name}`}
             {...pickerView.labelProps}
-            label={pickerView.openEndedLabel ?? placeholder ?? actualTimeRange}
+            label={
+              timezone && !placeholder && value !== NO_TIME_RANGE
+                ? `${t(rangeLabel)} (${timezone})`
+                : rangeLabel
+            }
             isActive={show}
             isPlaceholder={
               !!placeholder || (!limitsOn && actualTimeRange === NO_TIME_RANGE)

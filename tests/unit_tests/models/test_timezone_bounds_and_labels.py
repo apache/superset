@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -181,6 +181,38 @@ def test_a_date_whose_midnight_is_skipped_is_not_dropped(
     assert bound(7, 1) == datetime(2026, 9, 7, 1)
     dataset_timezone_flag(False)
     assert bound(6, 1) == datetime(2026, 9, 6, 1)
+
+
+def test_a_listed_bucket_is_one_time_with_the_flag_off(
+    dataset_timezone_flag: Any,
+) -> None:
+    """Clocks in New York show 01:00 on November 1 twice. Only the first is selected."""
+    dataset_timezone_flag(False)
+    table = _table()
+    label = pd.Timestamp("2026-11-01 01:00")
+    sql = table.get_query_str(
+        cast(
+            Any,
+            {
+                "columns": ["ts"],
+                "metrics": [],
+                "granularity": None,
+                "is_timeseries": False,
+                "from_dttm": None,
+                "to_dttm": None,
+                "filter": [
+                    {
+                        "col": "ts",
+                        "op": "IN",
+                        "val": [label.value // 10**6],
+                        "grain": "PT1H",
+                    }
+                ],
+            },
+        )
+    )
+    assert "05:00:00" in sql
+    assert "06:00:00" not in sql
 
 
 @pytest.mark.parametrize(

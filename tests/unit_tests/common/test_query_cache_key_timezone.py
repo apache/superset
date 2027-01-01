@@ -34,6 +34,7 @@ from superset.utils.temporal_semantics import (
     TemporalSemantics,
 )
 
+AXIS = {"sqlExpression": "ts", "label": "When", "timeGrain": "PT1H"}
 MODULE = "superset.common.query_context_processor"
 
 
@@ -68,8 +69,11 @@ def _key(
     *,
     flag: bool,
     default: str | None = None,
+    filters: list[dict[str, Any]] | None = None,
 ) -> str | None:
     query_obj = MagicMock()
+    query_obj.filter = filters or []
+    query_obj.columns = [AXIS]
     query_obj.annotation_layers = None
     query_obj.to_dict.return_value = {}
     query_obj.cache_key.side_effect = lambda **kw: repr(sorted(kw.items(), key=str))
@@ -98,7 +102,11 @@ def test_no_zone_flag_off_adds_nothing() -> None:
     assert key is not None
     assert "temporal_semantics" not in key
     # The exact kwargs passed to QueryObject.cache_key are what hashing sees.
-    assert key == _key(FakeDatasource("Asia/Tokyo"), flag=False)
+    buckets = [{"col": "When", "op": "IN", "val": [0], "grain": "PT1H"}]
+    for filters in ([], buckets):
+        assert _key(FakeDatasource(), flag=False, filters=filters) == _key(
+            FakeDatasource("Asia/Tokyo"), flag=False, filters=filters
+        )
 
 
 @pytest.mark.parametrize("name", ["Not/AZone", "Factory"])

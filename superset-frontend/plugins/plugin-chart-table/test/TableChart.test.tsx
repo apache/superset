@@ -40,6 +40,7 @@ import {
   type DataRecordFilters,
   type DataRecordValue,
   DatasourceType,
+  FeatureFlag,
   QueryMode,
   TimeGranularity,
   SMART_DATE_ID,
@@ -4806,6 +4807,22 @@ test.each([
     );
   },
 );
+
+test('Drill-to-Detail sends local labels without a "Z" when datasets bucket in their time zone', () => {
+  const originalFlags = window.featureFlags;
+  window.featureFlags = { [FeatureFlag.DatasetTimezoneSqlBucketing]: true };
+  try {
+    const { drillToDetail } = renderChartAndOpenContextMenu(
+      TimeGranularity.HALF_HOUR,
+      '2020-05-10T08:30:00.000Z',
+    );
+    expect(drillToDetail.val).toBe(
+      '2020-05-10T08:30:00.000 : 2020-05-10T09:00:00.000',
+    );
+  } finally {
+    window.featureFlags = originalFlags;
+  }
+});
 
 test('Drill-to-Detail Temporal Range Logic uses TEMPORAL_RANGE for monthly grain', () => {
   const { drillToDetail } = renderChartAndOpenContextMenu(

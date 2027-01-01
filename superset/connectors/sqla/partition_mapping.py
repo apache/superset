@@ -180,14 +180,15 @@ from __future__ import annotations
 import logging
 import numbers
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from functools import lru_cache
 from time import monotonic
 from typing import Any, cast, NamedTuple, TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -747,6 +748,46 @@ GRAIN_BUCKET_WIDTHS: dict[str, relativedelta] = {
     TimeGrain.QUARTER_YEAR: relativedelta(months=3),
     TimeGrain.YEAR: relativedelta(years=1),
 }
+
+
+#: A bucket in the time zone of a dataset can be longer than its width by as much as
+#: the clocks go back in it: one hour in most zones, and two in Antarctica/Troll. The
+#: third covers a zone that also changes its standard time. A filter near a larger
+#: change is not mirrored, see :func:`clocks_go_back_too_far`.
+CLOCKS_GO_BACK_AT_MOST = relativedelta(hours=3)
+
+
+def clocks_go_back_too_far(
+    bounds: Iterable[datetime | None], width: relativedelta, zone: ZoneInfo | None
+) -> bool:
+    """
+    Whether clocks go back by more than ``CLOCKS_GO_BACK_AT_MOST`` near a bound.
+
+    ``Antarctica/Vostok`` went back seven hours in 1994. A bucket with such a change
+    in it ends later than the widened bound, so the mirror would drop its last rows.
+    """
+    if zone is None:
+        return False
+    limit = timedelta(hours=CLOCKS_GO_BACK_AT_MOST.hours)
+    for bound in bounds:
+        if bound is None:
+            continue
+        # A day more on both sides, because the bound is on a local clock.
+        day = timedelta(days=1)
+        at = bound.replace(tzinfo=timezone.utc)
+        try:
+            instant, end = at - width - day, at + width + day
+            highest = instant.astimezone(zone).utcoffset() or timedelta(0)
+            while instant <= end:
+                offset = instant.astimezone(zone).utcoffset() or timedelta(0)
+                if highest - offset > limit:
+                    return True
+                highest = max(highest, offset)
+                instant += day
+        except (OverflowError, ValueError):
+            # The edge of the calendar, such as the year 9999.
+            return True
+    return False
 
 
 def grain_bucket_width(grain: str | None, engine: str) -> relativedelta | None:

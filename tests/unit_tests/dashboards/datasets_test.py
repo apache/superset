@@ -434,6 +434,7 @@ def test_dashboard_table_serialization_includes_capabilities_and_parent() -> Non
         "granularity_sqla",
         "time_grain_sqla",
         "main_dttm_col",
+        "effective_timezone",
         "currency_code_column",
         "fetch_values_predicate",
         "template_params",

@@ -492,6 +492,33 @@ export const useFilterTimeRangeLimits = (
     isEqual,
   );
 
+/**
+ * The time zone of the charts a Time Range filter applies to, or `null` when they
+ * have none or use more than one. The filter then has no single "today".
+ */
+export const selectFilterTimezone = (
+  state: RootState,
+  chartsInScope: number[] | undefined,
+): string | null => {
+  const zones = new Set(
+    chartsInScope?.map(id => {
+      const uid = state.charts?.[id]?.form_data?.datasource;
+      return (uid && state.datasources?.[uid]?.effective_timezone) || null;
+    }),
+  );
+  return zones.size === 1 ? [...zones][0] : null;
+};
+
+export const useFilterTimezone = (
+  filterType: string,
+  chartsInScope: number[] | undefined,
+) =>
+  useSelector<RootState, string | null>(state =>
+    filterType === 'filter_time'
+      ? selectFilterTimezone(state, chartsInScope)
+      : null,
+  );
+
 const MARKED_HOLDS: ChartHoldStatus[] = ['invalid', 'unbounded', 'rejected'];
 
 const fromFilter = (failure: ChartRangeFailure) =>

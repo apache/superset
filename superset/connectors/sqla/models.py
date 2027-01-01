@@ -2483,6 +2483,9 @@ class SqlaTable(
             data_["health_check_message"] = self.health_check_message
             data_["extra"] = self.extra
             data_["timezone"] = self.timezone
+            # Also from the older key or the deployment default. ``None`` with the
+            # feature flag off.
+            data_["effective_timezone"] = self.temporal_semantics.zone_name
             data_["always_filter_main_dttm"] = self.always_filter_main_dttm
             data_["normalize_columns"] = self.normalize_columns
             data_["partition_column"] = self.partition_column

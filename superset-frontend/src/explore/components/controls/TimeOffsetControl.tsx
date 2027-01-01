@@ -105,6 +105,9 @@ export default function TimeOffsetControls({
     }
   }, [currentStartDate]);
 
+  const timezone = useSelector<RootState, string | undefined>(
+    state => state.explore?.datasource?.effective_timezone ?? undefined,
+  );
   const previousCustomFilter = useSelector<RootState, BinaryAdhocFilter[]>(
     state =>
       state.explore.form_data.adhoc_custom?.filter(
@@ -150,6 +153,9 @@ export default function TimeOffsetControls({
       fetchTimeRange(
         currentTimeRangeFilters[0]?.comparator,
         currentTimeRangeFilters[0]?.subject,
+        undefined,
+        undefined,
+        timezone,
       ).then(res => {
         const dates = res?.value?.match(DEFAULT_DATE_PATTERN);
         const [startDate, endDate] = dates ?? [];
@@ -160,7 +166,7 @@ export default function TimeOffsetControls({
       setCustomStartDateInFilter(undefined);
       setFormatedFilterDate(extendedDayjs(parseDttmToDate('')));
     }
-  }, [currentTimeRangeFilters, customTimeRange]);
+  }, [currentTimeRangeFilters, customTimeRange, timezone]);
 
   useEffect(() => {
     if (!savedStartDate && (previousCustomFilter || customStartDateInFilter)) {

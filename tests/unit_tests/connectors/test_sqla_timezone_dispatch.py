@@ -217,20 +217,6 @@ def test_a_legacy_time_series_is_refused_by_its_own_range() -> None:
         table.get_sqla_query(**{**query, "to_dttm": datetime(2026, 11, 2)})
 
 
-def test_a_filter_on_local_buckets_is_refused() -> None:
-    """Its bounds are in UTC, so it would keep the bucket of the next day."""
-    day = (datetime(2026, 11, 1), datetime(2026, 11, 2))
-    table = _table()
-    with pytest.raises(QueryObjectValidationError, match="time bucket"):
-        table.get_time_filter(table.columns[0], *day, "P1D")
-    clicked: Any = {"col": "ts", "op": "IN", "val": [0], "grain": "P1D"}
-    query = QueryObject(datasource=table, columns=["ts"], filters=[clicked])
-    with pytest.raises(QueryObjectValidationError, match="time bucket"):
-        table.get_query_str(query.to_dict())
-    dates = _table(column_type="DATE")
-    assert dates.get_time_filter(dates.columns[0], *day, "P1D") is not None
-
-
 @pytest.mark.parametrize(
     ("zone", "column_type", "grain"),
     [

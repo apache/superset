@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { NO_TIME_RANGE, fetchTimeRange } from '@superset-ui/core';
 import { Operators } from 'src/explore/constants';
 import { useGetTimeRangeLabel } from './useGetTimeRangeLabel';
@@ -107,4 +107,36 @@ test('should get actualTimeRange and title when gets an error', async () => {
       title: 'MOCK ERROR',
     });
   });
+});
+
+test('should load the range again in another time zone and ignore a late answer', async () => {
+  const answers: Record<string, (value: { value: string }) => void> = {};
+  mockedFetchTimeRange.mockReset();
+  mockedFetchTimeRange.mockImplementation(
+    (...args: string[]) =>
+      new Promise(resolve => {
+        answers[args[4]] = resolve;
+      }),
+  );
+  const adhocFilter = new AdhocFilter({
+    expressionType: ExpressionTypes.Simple,
+    subject: 'temporal column',
+    operator: Operators.TemporalRange,
+    comparator: 'Current day',
+    clause: Clauses.Where,
+  });
+  const { result, rerender } = renderHook(
+    ({ timezone }) => useGetTimeRangeLabel(adhocFilter, timezone),
+    { initialProps: { timezone: 'Asia/Tokyo' } },
+  );
+  rerender({ timezone: 'America/New_York' });
+  rerender({ timezone: 'America/New_York' });
+  expect(mockedFetchTimeRange).toHaveBeenCalledTimes(2);
+
+  answers['America/New_York']({ value: 'today' });
+  await waitFor(() => {
+    expect(result.current.actualTimeRange).toBe('today (America/New_York)');
+  });
+  await act(async () => answers['Asia/Tokyo']({ value: 'tomorrow' }));
+  expect(result.current.actualTimeRange).toBe('today (America/New_York)');
 });

@@ -18,6 +18,7 @@
  */
 
 import fetchMock from 'fetch-mock';
+import rison from 'rison';
 import { fetchTimeRange, formatResolvedTimeRange } from '@superset-ui/core';
 import {
   buildTimeRangeString,
@@ -353,4 +354,26 @@ test('formatResolvedTimeRange applies an optional date format', () => {
       '%d-%m-%Y',
     ),
   ).toBe('01-01-2025 ≤ col < ∞');
+});
+
+test('asks for the range in the time zone of the charts', async () => {
+  fetchMock.get('glob:*/api/v1/time_range/?q=*', {
+    result: [{ since: '2026-05-14T00:00:00', until: '2026-05-15T00:00:00' }],
+  });
+
+  await fetchTimeRange('Last day', 'col', undefined, undefined, 'Asia/Tokyo');
+  await fetchTimeRange('Last day', 'col', ['1 week ago'], undefined, 'UTC');
+
+  const queries = fetchMock.callHistory
+    .calls()
+    .map(({ url }) =>
+      rison.decode(decodeURIComponent(url.split('?q=')[1].replace(/\+/g, ' '))),
+    );
+  expect(queries).toEqual([
+    [{ timeRange: 'Last day', timezone: 'Asia/Tokyo' }],
+    [
+      { timeRange: 'Last day', timezone: 'UTC' },
+      { timeRange: 'Last day', shift: '1 week ago', timezone: 'UTC' },
+    ],
+  ]);
 });

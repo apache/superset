@@ -110,18 +110,25 @@ export default function PopKPI(props: PopKPIProps) {
     subtitleFontSize,
     dashboardTimeRange,
     showMetricName,
+    timezone,
   } = props;
   const [comparisonRange, setComparisonRange] = useState<string>('');
 
   useEffect(() => {
+    let isCurrent = true;
     if (!currentTimeRangeFilter || (!shift && !startDateOffset)) {
       setComparisonRange('');
     } else if (!isEmpty(shift) || startDateOffset) {
       const promise: any = fetchTimeRange(
         dashboardTimeRange ?? (currentTimeRangeFilter as any).comparator,
         currentTimeRangeFilter.subject,
+        undefined,
+        undefined,
+        timezone ?? undefined,
       );
       Promise.resolve(promise).then((res: any) => {
+        // The filter, the shift or the time zone changed while this was loading.
+        if (!isCurrent) return;
         const dates = res?.value?.match(DEFAULT_DATE_PATTERN);
         const [parsedStartDate, parsedEndDate] = dates ?? [];
         const newShift = getTimeOffset({
@@ -136,7 +143,10 @@ export default function PopKPI(props: PopKPIProps) {
           dashboardTimeRange ?? (currentTimeRangeFilter as any).comparator,
           currentTimeRangeFilter.subject,
           ensureIsArray(newShift),
+          undefined,
+          timezone ?? undefined,
         ).then(res => {
+          if (!isCurrent) return;
           const response: string[] = ensureIsArray(res.value);
           const firstRange: string = response.flat()[0];
           const rangeText = firstRange.split('vs\n');
@@ -146,7 +156,16 @@ export default function PopKPI(props: PopKPIProps) {
         });
       });
     }
-  }, [currentTimeRangeFilter, shift, startDateOffset, dashboardTimeRange]);
+    return () => {
+      isCurrent = false;
+    };
+  }, [
+    currentTimeRangeFilter,
+    shift,
+    startDateOffset,
+    dashboardTimeRange,
+    timezone,
+  ]);
 
   const theme = useTheme();
   const flexGap = theme.sizeUnit * 5;

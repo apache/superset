@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import time
 from collections.abc import Callable
 from typing import Any, TYPE_CHECKING
@@ -31,6 +32,7 @@ from superset.common.chart_data_timing import (
     QueryTiming,
 )
 from superset.common.db_query_status import QueryStatus
+from superset.common.utils.time_range_utils import get_zone_from_datasource
 from superset.exceptions import QueryObjectValidationError, SupersetParseError
 from superset.explorables.base import Explorable
 from superset.utils.core import (
@@ -46,6 +48,7 @@ from superset.utils.currency import (
     detect_currency_from_df,
     has_auto_currency_in_column_config,
 )
+from superset.utils.temporal_semantics import series_to_local
 from superset.utils.timing_metrics import timed
 
 if TYPE_CHECKING:
@@ -251,6 +254,81 @@ def _semantic_null_metric_warning(
     return None
 
 
+def selected_column_names(query_obj: QueryObject) -> set[str]:
+    """
+    The columns of the dataset that a query selects under their own name.
+
+    By what is selected and not by what is returned, because a metric or an
+    expression can have the name of a column.
+    """
+    names = set()
+    for column in query_obj.columns:
+        name = column.get("sqlExpression") if isinstance(column, dict) else column
+        if isinstance(name, str) and get_column_name(column) == name:
+            names.add(name)
+    return names - set(query_obj.metric_names)
+
+
+def _unconverted_temporal_labels(
+    datasource: Explorable, query_obj: QueryObject, df: pd.DataFrame
+) -> list[str]:
+    """Temporal columns of ``df`` that ``normalize_df`` left in the database's
+    own time zone: the plain datetime columns it neither parses nor offsets."""
+    collect = getattr(datasource, "_collect_dttm_labels", None)
+    get_column = getattr(datasource, "get_column", None)
+    if not callable(collect) or not callable(get_column):
+        return []
+    handled = {label for label, _fmt in collect(query_obj)}
+    is_date_only = getattr(datasource, "_is_date_only_column", None)
+    selected = selected_column_names(query_obj)
+    labels: list[str] = []
+    for label in df.columns:
+        if label in handled or label not in selected or not (col := get_column(label)):
+            continue
+        is_dttm = (
+            col.get("is_dttm") if isinstance(col, dict) else getattr(col, "is_dttm", 0)
+        )
+        if not is_dttm or (callable(is_date_only) and is_date_only(label)):
+            continue
+        series = df[label]
+        if pd.api.types.is_datetime64_any_dtype(series) or (
+            pd.api.types.is_object_dtype(series)
+            and series.notna().any()
+            and all(isinstance(v, dt.datetime) for v in series.dropna())
+        ):
+            labels.append(label)
+    return labels
+
+
+def _localize_row_level_temporal_columns(
+    datasource: Explorable, query_obj: QueryObject, df: pd.DataFrame
+) -> pd.DataFrame:
+    """Show the temporal columns of the dataset in its zone in a row-level result.
+
+    A metric such as ``MAX(ts)``, or a column under a custom label, keeps the stored
+    value, as it does in a chart.
+
+    ``normalize_df`` converts only the columns it parses, which would leave two
+    zones side by side in one result. A naive value is UTC, an aware one is
+    converted from its own zone, and dates are left alone.
+    """
+    tz = get_zone_from_datasource(datasource)
+    if tz is None or df.empty:
+        return df
+    labels = _unconverted_temporal_labels(datasource, query_obj, df)
+    if not labels:
+        return df
+    df = df.copy()
+    for label in labels:
+        series = df[label]
+        if pd.api.types.is_object_dtype(series):
+            series = pd.to_datetime(series, utc=True, errors="coerce")
+        if not series.notna().any():
+            continue
+        df[label] = series_to_local(series, tz)
+    return df
+
+
 def _materialize_full_payload(
     query_context: QueryContext,
     query_obj: QueryObject,
@@ -261,6 +339,9 @@ def _materialize_full_payload(
     df = payload["df"]
     status = payload["status"]
     if status != QueryStatus.FAILED:
+        df = payload["df"] = _localize_row_level_temporal_columns(
+            datasource, query_obj, df
+        )
         payload["colnames"] = list(df.columns)
         payload["indexnames"] = list(df.index)
         payload["coltypes"] = extract_dataframe_dtypes(df, datasource)

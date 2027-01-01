@@ -81,6 +81,8 @@ export interface Dataset {
   verbose_map: Record<string, string>;
   main_dttm_col: string;
   currency_code_column?: string;
+  // The time zone the charts use, wherever it is set. Null for none.
+  effective_timezone?: string | null;
   // eg. ['["ds", true]', 'ds [asc]']
   order_by_choices?: [string, string][] | null;
   time_grain_sqla?: [string, string][];

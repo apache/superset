@@ -42,6 +42,7 @@ import {
   isRequiredFirst,
   limitFailureMessage,
   selectFilterTimeRangeLimits,
+  selectFilterTimezone,
   selectServerMarks,
   stripLimitFlags,
 } from './utils';
@@ -1442,4 +1443,27 @@ test('a range from the chart itself marks no filter', () => {
     },
   });
   expect(selectServerMarks(state)).toEqual({});
+});
+
+test('a time filter has the time zone that all its charts share', () => {
+  const chart = (datasource: string) => ({ form_data: { datasource } });
+  const state = {
+    charts: {
+      1: chart('1__table'),
+      2: chart('2__table'),
+      3: chart('3__table'),
+      4: chart('4__table'),
+    },
+    datasources: {
+      '1__table': { effective_timezone: 'Asia/Tokyo' },
+      '2__table': { effective_timezone: 'Asia/Tokyo' },
+      '3__table': { effective_timezone: 'UTC' },
+      '4__table': { effective_timezone: null },
+    },
+  } as unknown as RootState;
+  expect(selectFilterTimezone(state, [1, 2])).toBe('Asia/Tokyo');
+  expect(selectFilterTimezone(state, [1, 3])).toBeNull();
+  expect(selectFilterTimezone(state, [1, 4])).toBeNull();
+  expect(selectFilterTimezone(state, [])).toBeNull();
+  expect(selectFilterTimezone(state, undefined)).toBeNull();
 });

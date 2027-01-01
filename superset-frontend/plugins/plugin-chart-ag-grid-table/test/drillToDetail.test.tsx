@@ -19,6 +19,7 @@
 import { render, waitFor } from '@superset-ui/core/spec';
 import {
   DateWithFormatter,
+  FeatureFlag,
   QueryMode,
   TimeGranularity,
 } from '@superset-ui/core';
@@ -419,6 +420,40 @@ test('right-clicking a temporal cell with a time grain emits a TEMPORAL_RANGE fi
   // truncated to midnight) and ends at the start of the next UTC day.
   expect(timestampFilter.val).toBe(
     '2020-01-01T12:34:56.000Z : 2020-01-02T00:00:00.000Z',
+  );
+});
+
+test('a temporal label is sent without a "Z" when datasets bucket in their time zone', async () => {
+  const originalFlags = window.featureFlags;
+  window.featureFlags = { [FeatureFlag.DatasetTimezoneSqlBucketing]: true };
+  const onContextMenu = jest.fn();
+  renderChart(onContextMenu, { timeGrain: TimeGranularity.DAY });
+  await waitFor(() => expect(captured.props?.onCellContextMenu).toBeDefined());
+
+  captured.props?.onCellContextMenu?.({
+    column: makeColumn('name'),
+    data: {
+      __timestamp: '2020-01-01T12:34:56.000Z',
+      name: 'Michael',
+      sum__num: 2467063,
+    },
+    value: 'Michael',
+    event: {
+      preventDefault: jest.fn(),
+      stopPropagation: jest.fn(),
+      clientX: 0,
+      clientY: 0,
+    },
+  });
+
+  const [[, , filters]] = onContextMenu.mock.calls;
+  const timestampFilter = filters.drillToDetail.find(
+    (f: { col: string }) => f.col === '__timestamp',
+  );
+  window.featureFlags = originalFlags;
+  expect(timestampFilter.op).toBe('TEMPORAL_RANGE');
+  expect(timestampFilter.val).toBe(
+    '2020-01-01T12:34:56.000 : 2020-01-02T00:00:00.000',
   );
 });
 
