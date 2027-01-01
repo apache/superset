@@ -737,7 +737,7 @@ def test_permalink_state_omits_hidden_filters_for_viewers(
         resolved = permalink.get_dashboard_permalink("key")
         assert resolved is not None
         key, value = resolved
-        lookup = permalink.DashboardLookupResult(
+        lookup: permalink.DashboardLookupResult[Any] = permalink.DashboardLookupResult(
             result=None,
             permalink_key=key,
             permalink_value=value,

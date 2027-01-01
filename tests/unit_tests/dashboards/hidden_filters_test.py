@@ -44,7 +44,7 @@ from superset.utils import json
 FLAG = "superset.is_feature_enabled"
 CAN_EDIT = "superset.dashboards.hidden_filters.user_can_edit_dashboard"
 
-HIDDEN = {
+HIDDEN: dict[str, Any] = {
     "id": "NATIVE_FILTER-hidden",
     "type": "NATIVE_FILTER",
     "name": "Region",
@@ -54,7 +54,7 @@ HIDDEN = {
         "extraFormData": {"filters": [{"col": "region", "op": "IN", "val": ["EMEA"]}]},
     },
 }
-VISIBLE = {
+VISIBLE: dict[str, Any] = {
     "id": "NATIVE_FILTER-visible",
     "type": "NATIVE_FILTER",
     "name": "Country",

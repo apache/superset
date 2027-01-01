@@ -30,7 +30,7 @@ const HIDDEN_ID = 'NATIVE_FILTER-e7Q8zKixx';
 
 const setup = ({ canEdit = false, flag = true, onlyHidden = false } = {}) => {
   window.featureFlags = { HIDDEN_NATIVE_FILTERS: flag };
-  const filters = stateWithNativeFilters.nativeFilters.filters;
+  const {filters} = stateWithNativeFilters.nativeFilters;
   const config = Object.values(filters).map(filter => ({
     ...filter,
     hidden: filter.id === HIDDEN_ID,

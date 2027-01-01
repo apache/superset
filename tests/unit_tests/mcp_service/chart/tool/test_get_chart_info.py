@@ -23,6 +23,7 @@ privacy behavior.
 import importlib
 from contextlib import nullcontext
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
@@ -958,7 +959,9 @@ def test_build_unsaved_chart_info_parse_error_hides_exception_text() -> None:
     assert "Failed to parse cached form_data" in result.error
 
 
-def _scoped_filter(filter_id: str, name: str, *, hidden: bool = False) -> dict:
+def _scoped_filter(
+    filter_id: str, name: str, *, hidden: bool = False
+) -> dict[str, Any]:
     return {
         "id": filter_id,
         "name": name,
