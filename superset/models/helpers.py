@@ -646,6 +646,8 @@ def grouped_metric_literal_column(expression: str) -> ColumnElement:
     if split := _split_projection_modifier(expression):
         prefix, rest = split
         if not rest or (rest.startswith("(") and rest.endswith(")")):
+            if any(marker in expression for marker in ("--", "#", "//")):
+                expression = f"{expression}\n"
             return literal_column(expression)
         if any(marker in rest for marker in ("--", "#", "//")):
             rest = f"{rest}\n"

@@ -4649,6 +4649,11 @@ def test_saved_metric_distinct_modifier_stays_outside_parentheses(
             "-- units\nDISTINCT (-a) AS uniq",
             [(-1,), (None,)],
         ),
+        (
+            "DISTINCT (a) -- note (usd)",
+            "SELECT DISTINCT (a) -- note (usd)\n AS uniq",
+            [(1,), (None,)],
+        ),
     ],
 )
 def test_saved_metric_projection_modifier_with_unary_or_comment_executes(
@@ -5004,7 +5009,7 @@ def test_grouped_metric_literal_column_leading_line_comment(
     sql = str(grouped_metric_literal_column(f"{comment}\nDISTINCT -a").compile())
     assert sql == f"{comment}\nDISTINCT (-a)"
     # The grouped form parses in its dialect; ``(DISTINCT -a)`` does not.
-    assert sqlglot.parse_one(f"SELECT {sql} AS uniq FROM t", dialect=dialect)
+    assert sqlglot.parse_one(f"SELECT {sql} AS uniq FROM t", dialect=dialect)  # noqa: S608
 
 
 @pytest.mark.parametrize("comment", ["-- shifted", "# shifted", "// shifted"])
