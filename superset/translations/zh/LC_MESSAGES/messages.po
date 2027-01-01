@@ -14299,6 +14299,9 @@ msgstr "标签页不活跃时暂停自动刷新"
 msgid "Pause auto-refresh"
 msgstr "暂停自动刷新"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "待处理"
 

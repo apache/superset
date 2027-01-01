@@ -746,11 +746,11 @@
       "compact_description_chars": 79,
       "description_chars": 88,
       "entry_bytes": {
-        "structured": 3957,
+        "structured": 4512,
         "text_only": 618
       },
       "input_schema_bytes": 291,
-      "output_schema_bytes": 3323
+      "output_schema_bytes": 3878
     },
     "get_layer_annotation_info": {
       "annotations": {
@@ -1763,11 +1763,11 @@
   },
   "totals": {
     "catalog_bytes": {
-      "structured": 762100,
+      "structured": 762655,
       "text_only": 307042
     },
     "compact_catalog_bytes": {
-      "structured": 681911,
+      "structured": 682466,
       "text_only": 226853
     },
     "largest_entry": {
