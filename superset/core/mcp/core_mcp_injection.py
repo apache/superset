@@ -315,11 +315,14 @@ class _ToolReplacement:
         original: The permission profile of the replaced host tool.
         original_function_name: The replaced host tool's function ``__name__``,
             which name-keyed allow-lists (e.g. ``MCP_GUEST_ALLOWED_TOOLS``) use.
+        extension_id: The id (``publisher.name``) of the extension that
+            registered the replacement, or ``host`` outside an extension.
     """
 
     replaced_by: Callable[..., Any]
     original: _ToolPermissionProfile
     original_function_name: str
+    extension_id: str
 
 
 # Host tool name -> the replacement registered for it. Keeps the original's
@@ -340,21 +343,47 @@ def _mark_registered(attr: str, tool_name: str, *funcs: Callable[..., Any]) -> N
         setattr(func, attr, tool_name)
 
 
+def _replaced_tool_name(func: Callable[..., Any]) -> str | None:
+    """The host tool ``func`` replaces, if any.
+
+    ``func`` may be the replacement function or the auth wrapper that
+    registering it returned.
+    """
+    return getattr(func, _REPLACES_TOOL_ATTR, None) or next(
+        (
+            tool_name
+            for tool_name, replacement in _tool_replacements.items()
+            if replacement.replaced_by is func
+        ),
+        None,
+    )
+
+
+def get_replaced_tools() -> dict[str, str]:
+    """Map each replaced host tool being served to the extension that replaced it.
+
+    A replacement removed after it was registered (e.g. by
+    ``MCP_DISABLED_TOOLS`` or a config guard) is left out.
+    """
+    if not _tool_replacements:
+        return {}
+
+    from superset.mcp_service.app import mcp
+
+    return {
+        tool_name: replacement.extension_id
+        for tool_name, replacement in sorted(_tool_replacements.items())
+        if _find_registered_tools(mcp, tool_name)
+    }
+
+
 def _check_not_a_replacement(func: Callable[..., Any], tool_name: str) -> None:
     """Refuse an ordinary registration of a function that replaces a host tool.
 
     Raises:
         ToolReplacementError: If ``func`` already replaces a host tool.
     """
-    replaced = getattr(func, _REPLACES_TOOL_ATTR, None) or next(
-        (
-            other_name
-            for other_name, other in _tool_replacements.items()
-            if other.replaced_by is func
-        ),
-        None,
-    )
-    if replaced is not None:
+    if (replaced := _replaced_tool_name(func)) is not None:
         raise ToolReplacementError(
             f"{_function_identity(func)} already replaces MCP tool {replaced!r} "
             f"and cannot also be registered as {tool_name!r}. Use a separate "
@@ -405,13 +434,13 @@ def _check_tool_replacement(
     # Call-time auth reads __name__ and the permission attributes off the live
     # function, so registering it for a second tool would rewrite the first
     # replacement's settings after they were checked.
-    for other_name, other in _tool_replacements.items():
-        if other_name != replaces and other.replaced_by is func:
-            raise ToolReplacementError(
-                f"{identity} already replaces MCP tool {other_name!r} and cannot "
-                f"also replace {replaces!r}. Use a separate function for each "
-                "replaced tool."
-            )
+    already_replaces = _replaced_tool_name(func)
+    if already_replaces not in (None, replaces):
+        raise ToolReplacementError(
+            f"{identity} already replaces MCP tool {already_replaces!r} and cannot "
+            f"also replace {replaces!r}. Use a separate function for each "
+            "replaced tool."
+        )
     if previous := _tool_replacements.get(replaces):
         if previous.replaced_by is not func:
             raise ToolReplacementError(
@@ -508,6 +537,7 @@ def _swap_in_replacement(
         replaced_by=func,
         original=original,
         original_function_name=original_function_name,
+        extension_id=_current_extension_id(),
     )
     return True
 

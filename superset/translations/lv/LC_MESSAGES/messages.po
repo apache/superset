@@ -14434,6 +14434,9 @@ msgstr "Apturēt automātisko atsvaidzināšanu, ja cilne ir neaktīva"
 msgid "Pause auto-refresh"
 msgstr "Apturēt automātisko atsvaidzināšanu"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "Gaida"
 

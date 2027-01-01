@@ -474,12 +474,17 @@ def stamp_column_display(
     sheet: Any,
     styles_by_header: Mapping[str, ExcelColumnDisplay],
     header_rows: int = 1,
+    index_columns: int = 0,
 ) -> None:
-    """Stamp number formats and alignment onto data cells of an open sheet."""
+    """Stamp number formats and alignment onto data cells of an open sheet.
+
+    The first ``index_columns`` columns hold dimensions and are left alone, even
+    when one shares its header with a metric.
+    """
     if not styles_by_header:
         return
     header_row = max(header_rows, 1)
-    for col_idx in range(1, sheet.max_column + 1):
+    for col_idx in range(index_columns + 1, sheet.max_column + 1):
         header_label = ""
         for row in range(header_row, 0, -1):
             value = sheet.cell(row=row, column=col_idx).value
