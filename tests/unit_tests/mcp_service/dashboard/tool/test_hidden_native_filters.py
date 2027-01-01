@@ -752,6 +752,7 @@ def test_permalink_state_omits_hidden_filters_for_viewers(
 
     assert state is not None
     assert set(state.state["dataMask"]) == keys
+    assert isinstance(mask, dict)
     assert set(mask) == keys
 
 
