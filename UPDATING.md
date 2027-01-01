@@ -64,6 +64,14 @@ assists people when migrating to a new version.
   timestamp is read as UTC instead of reporting no age. Chart, dataset and
   dashboard links are omitted for objects in the trash, and dashboard chart
   links for charts the caller cannot open.
+- The built-in Alpha and Gamma roles no longer receive
+  `can invalidate on CacheRestApi` when `superset init` next syncs role
+  definitions. `POST /api/v1/cachekey/invalidate` deletes cached query
+  results for arbitrary datasource uids with no per-datasource access
+  check, so it is now admin-only, like cache warm-up. Custom roles that
+  were explicitly granted the permission are unchanged, so external
+  automation should use an admin or a custom role with the grant.
+
 - **Breaking:** with the default MCP auth factory, `MCP_REQUIRED_SCOPES` now
   applies to API keys and embedded guest tokens when `MCP_AUTH_ENABLED` is off,
   as it already did when it is on. Before, the setting was read only by the JWT
