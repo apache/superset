@@ -206,7 +206,7 @@ def test_every_import_command_returns_the_warning(
     session: Session, mocker: MockerFixture, command_class: Any
 ) -> None:
     """Datasets are imported by several commands, and each has its own ``run``."""
-    mocker.patch.object(command_class, "validate")
+    mocker.patch.object(command_class, "_configs_from_validate", return_value=({}, []))
     mocker.patch.object(
         command_class, "_import", side_effect=lambda *a, **k: add_import_warning("zone")
     )

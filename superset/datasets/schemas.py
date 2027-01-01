@@ -766,7 +766,8 @@ class ImportV1DatasetSchema(Schema):
 
         # Older bundles carry the time zone in ``extra``.
         extra = data.get("extra")
-        if data.get("timezone") is None and (zone := get_extra_timezone(extra)):
+        zone = get_extra_timezone(extra)
+        if extra and zone and data.get("timezone") is None:
             data["timezone"] = zone
             extra.pop("timezone")
         if isinstance(data.get("timezone"), str):
