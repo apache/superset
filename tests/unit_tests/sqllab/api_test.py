@@ -60,6 +60,29 @@ def test_streaming_csv_sanitizes_user_filename() -> None:
         assert bad not in filename
 
 
+def test_streaming_csv_appends_csv_extension_when_missing() -> None:
+    """A client-supplied filename without .csv gets the .csv extension appended."""
+    assert _disposition_filename("my_query_results") == "my_query_results.csv"
+
+
+def test_streaming_csv_content_type_has_single_charset() -> None:
+    """Streaming CSV response sets Content-Type without doubling charset."""
+    from superset.sqllab.api import SqlLabRestApi
+
+    app = Flask(__name__)
+    app.config["CSV_EXPORT"] = {"encoding": "utf-8"}
+    with (
+        app.app_context(),
+        patch("superset.sqllab.api.StreamingSqlResultExportCommand") as command_cls,
+    ):
+        command = command_cls.return_value
+        command.run.return_value = lambda: iter([""])
+        response = SqlLabRestApi._create_streaming_csv_response(
+            MagicMock(), client_id="abc123"
+        )
+    assert response.headers["Content-Type"] == "text/csv; charset=utf-8"
+
+
 def test_streaming_csv_preserves_normal_filename() -> None:
     """A normal filename passes through unchanged."""
     assert _disposition_filename("my_results.csv") == "my_results.csv"

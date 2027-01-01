@@ -1093,7 +1093,8 @@ class ChartDataRestApi(ChartRestApi):
             # path). secure_filename may reduce a name consisting entirely of
             # unsupported characters to an empty string, in which case fall back
             # to the generated default downstream.
-            filename = secure_filename(filename) or None
+            stem = re.sub(r"\.(csv|xlsx|zip)$", "", filename, flags=re.IGNORECASE)
+            filename = secure_filename(filename) if secure_filename(stem) else None
         if filename:
             logger.info("FRONTEND PROVIDED FILENAME: %s", filename)
 
@@ -1267,7 +1268,8 @@ class ChartDataRestApi(ChartRestApi):
         else:
             # Sanitize the client-provided filename before placing it in the
             # Content-Disposition header to avoid header/path injection.
-            filename = secure_filename(filename) or "export.csv"
+            stem = secure_filename(re.sub(r"\.csv$", "", filename, flags=re.IGNORECASE))
+            filename = f"{stem or 'export'}.csv"
 
         logger.info("Creating streaming CSV response: %s", filename)
         if expected_rows:

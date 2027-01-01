@@ -139,15 +139,22 @@ def calculate_instance_summary(
         from flask_appbuilder.security.sqla.models import Role
 
         from superset.extensions import db
+        from superset.models.dashboard import Dashboard
+        from superset.models.slice import Slice
 
         # Add roles count (no DAO available)
         total_roles = db.session.query(Role).count()
 
-        # Calculate average charts per dashboard
         total_dashboards = base_counts.get("total_dashboards", 0)
         total_charts = base_counts.get("total_charts", 0)
+
+        # Average over the charts placed on the dashboards in ``total_dashboards``
+        dashboard_dao = dao_classes["dashboards"]
+        placed_charts = dashboard_dao._apply_base_filter(  # pylint: disable=protected-access
+            db.session.query(Dashboard.id, Slice.id).join(Dashboard.slices)
+        ).count()
         avg_charts_per_dashboard = (
-            (total_charts / total_dashboards) if total_dashboards > 0 else 0
+            (placed_charts / total_dashboards) if total_dashboards > 0 else 0
         )
 
         return InstanceSummary(
