@@ -414,3 +414,77 @@ def test_rolling_after_pivot_with_multiple_metrics():
             }
         )
     )
+
+
+def test_rolling_sum_window_without_observations_is_null():
+    """
+    A sum over a window holding no observations is null, not 0: the series
+    measured nothing there (SQL SUM over only NULLs is NULL, and the
+    aggregate operator already blanks such groups). ``min_periods=0`` is
+    what the frontend sends when Min Periods is left blank, so a series
+    that starts later than the others must not show invented zeros before
+    its first value. A real 0 observation still sums to 0.
+    """
+    df = pd.DataFrame(
+        {
+            "a": [1.0, 2.0, 3.0, 4.0],
+            "b": [float("nan"), float("nan"), 10.0, 20.0],
+            "c": [0.0, float("nan"), float("nan"), 5.0],
+        }
+    )
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="sum",
+        columns={"a": "a", "b": "b", "c": "c"},
+        window=2,
+        min_periods=0,
+    )
+    assert series_to_list(rolling_df["a"]) == [1.0, 3.0, 5.0, 7.0]
+    assert series_to_list(rolling_df["b"]) == [None, None, 10.0, 30.0]
+    # c's first window holds a real 0; the window over rows 1-2 holds
+    # nothing and is null, not another 0.
+    assert series_to_list(rolling_df["c"]) == [0.0, 0.0, None, 5.0]
+
+
+def test_rolling_sum_single_row_window_keeps_gaps_null():
+    df = pd.DataFrame({"x": [5.0, float("nan"), 7.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="sum",
+        columns={"x": "x_roll"},
+        window=1,
+        min_periods=0,
+    )
+    assert series_to_list(rolling_df["x_roll"]) == [5.0, None, 7.0]
+    # The source column is untouched when rolling into a new column.
+    assert series_to_list(rolling_df["x"]) == [5.0, None, 7.0]
+
+
+def test_rolling_sum_centered_window_without_observations_is_null():
+    df = pd.DataFrame({"x": [float("nan"), float("nan"), 10.0, 20.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="sum",
+        columns={"x": "x"},
+        window=3,
+        center=True,
+        min_periods=0,
+    )
+    # The first centred window covers rows 0-1 only: no observations.
+    assert series_to_list(rolling_df["x"]) == [None, 10.0, 30.0, 30.0]
+
+
+def test_rolling_count_window_without_observations_stays_zero():
+    """
+    Only sum collapses to its identity element. Count genuinely measures
+    zero observations in an empty window, so it stays 0.
+    """
+    df = pd.DataFrame({"x": [float("nan"), float("nan"), 10.0]})
+    rolling_df = pp.rolling(
+        df=df,
+        rolling_type="count",
+        columns={"x": "x"},
+        window=2,
+        min_periods=0,
+    )
+    assert series_to_list(rolling_df["x"]) == [0.0, 0.0, 1.0]

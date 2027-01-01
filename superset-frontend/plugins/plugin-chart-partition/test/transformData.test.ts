@@ -335,7 +335,7 @@ test('cumsum leaves leading empty bins empty', () => {
   expect(data[0].children.map(child => child.val)).toEqual([null, null, null]);
 });
 
-test('rolling sum over only empty bins is 0 when min_periods is 0', () => {
+test('rolling sum over only empty bins is null when min_periods is 0', () => {
   const data = transformData(sparseRecords, {
     ...base,
     groupbyLabels: ['gender'],
@@ -345,8 +345,9 @@ test('rolling sum over only empty bins is 0 when min_periods is 0', () => {
     rollingType: 'sum',
     rollingPeriods: 2,
   });
-  // pandas: Series([1, NaN, NaN, 2]).rolling(2, min_periods=0).sum()
-  expect(data[0].children.map(child => child.val)).toEqual([1, 1, 0, 2]);
+  // a window over only empty bins measured nothing: null, not an
+  // invented 0 (Series([1, NaN, NaN, 2]) with window 2, min_periods 0)
+  expect(data[0].children.map(child => child.val)).toEqual([1, 1, null, 2]);
   const mean = transformData(sparseRecords, {
     ...base,
     groupbyLabels: ['gender'],
