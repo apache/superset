@@ -129,8 +129,9 @@ async def generate_chart(  # noqa: C901
 ) -> GenerateChartResponse:
     """Preview a chart; optionally save.
 
-    Call get_chart_type_schema(chart_type) for the fields, required fields,
-    and working examples of a chart type before building config. It also
+    Call list_chart_types to choose a chart_type, then
+    get_chart_type_schema(chart_type) for its fields, required fields,
+    and working examples before building config. It also
     confirms whether host-gated types such as interactive_pivot are available.
 
     IMPORTANT BEHAVIOR:
@@ -177,6 +178,9 @@ async def generate_chart(  # noqa: C901
     - "radar" / "spider" / "multi-metric comparison" -> chart_type='radar'
     - "sankey" / "flow diagram" -> chart_type='sankey_v2'
     - "custom HTML template" -> chart_type='handlebars'
+    - "map of regions in a country" -> chart_type='country_map'
+    - "map of countries" -> chart_type='world_map'
+    - "points on a map" / "locations" -> chart_type='deck_scatter'
     - "histogram" / "distribution" -> chart_type='histogram'
     - "box plot" / "box and whisker" -> chart_type='box_plot'
     - "waterfall" / "bridge" -> chart_type='waterfall'
@@ -891,13 +895,8 @@ async def generate_chart(  # noqa: C901
             from superset.mcp_service.chart.schemas import serialize_chart_object
             from superset.models.slice import Slice
 
-            # Re-fetch with eager-loaded relationships to avoid detached
-            # instance errors when serialize_chart_object accesses .tags
-            # and .editors.  The preceding commit may invalidate the session
-            # in multi-tenant environments; on failure, build a minimal
-            # chart_data dict from scalar attributes that are already loaded
-            # — relationship fields (editors, tags) would trigger
-            # lazy-loading on the same dead session.
+            # Return scalar fields if the re-fetch fails with a database error.
+            # See docs/decisions/mcp-post-commit-responses.md.
             try:
                 chart = (
                     ChartDAO.find_by_id(

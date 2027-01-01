@@ -23,7 +23,8 @@ instance metrics, dashboard breakdowns, database breakdowns, and activity summar
 """
 
 import logging
-from typing import Any, Callable, Dict
+from collections.abc import Callable
+from typing import Any
 
 from superset.mcp_service.system.schemas import (
     DashboardBreakdown,
@@ -33,15 +34,16 @@ from superset.mcp_service.system.schemas import (
     InstanceSummary,
     PopularContent,
     RecentActivity,
+    ReplacedTool,
 )
 
 logger = logging.getLogger(__name__)
 
 
 def calculate_dashboard_breakdown(
-    base_counts: Dict[str, int],
-    time_metrics: Dict[str, Dict[str, int]],
-    dao_classes: Dict[str, Any],
+    base_counts: dict[str, int],
+    time_metrics: dict[str, dict[str, int]],
+    dao_classes: dict[str, Any],
 ) -> DashboardBreakdown:
     """Calculate detailed dashboard breakdown metrics."""
     try:
@@ -96,20 +98,25 @@ def calculate_dashboard_breakdown(
 
 
 def calculate_database_breakdown(
-    base_counts: Dict[str, int],
-    time_metrics: Dict[str, Dict[str, int]],
-    dao_classes: Dict[str, Any],
+    base_counts: dict[str, int],
+    time_metrics: dict[str, dict[str, int]],
+    dao_classes: dict[str, Any],
 ) -> DatabaseBreakdown:
-    """Calculate database type breakdown."""
+    """Calculate database type breakdown.
+
+    The query goes through the DAO's base filter, so ``by_type`` covers the same
+    databases as ``total_databases``.
+    """
     try:
         from superset.extensions import db
         from superset.models.core import Database
 
-        db_types = db.session.query(
-            Database.database_name, Database.sqlalchemy_uri
+        database_dao = dao_classes["databases"]
+        db_types = database_dao._apply_base_filter(  # pylint: disable=protected-access
+            db.session.query(Database.database_name, Database.sqlalchemy_uri)
         ).all()
 
-        type_counts: Dict[str, int] = {}
+        type_counts: dict[str, int] = {}
         for _name, uri in db_types:
             if uri:
                 # Extract database type from SQLAlchemy URI
@@ -124,24 +131,31 @@ def calculate_database_breakdown(
 
 
 def calculate_instance_summary(
-    base_counts: Dict[str, int],
-    time_metrics: Dict[str, Dict[str, int]],
-    dao_classes: Dict[str, Any],
+    base_counts: dict[str, int],
+    time_metrics: dict[str, dict[str, int]],
+    dao_classes: dict[str, Any],
 ) -> InstanceSummary:
     """Calculate instance summary with computed metrics."""
     try:
         from flask_appbuilder.security.sqla.models import Role
 
         from superset.extensions import db
+        from superset.models.dashboard import Dashboard
+        from superset.models.slice import Slice
 
         # Add roles count (no DAO available)
         total_roles = db.session.query(Role).count()
 
-        # Calculate average charts per dashboard
         total_dashboards = base_counts.get("total_dashboards", 0)
         total_charts = base_counts.get("total_charts", 0)
+
+        # Average over the charts placed on the dashboards in ``total_dashboards``
+        dashboard_dao = dao_classes["dashboards"]
+        placed_charts = dashboard_dao._apply_base_filter(  # pylint: disable=protected-access
+            db.session.query(Dashboard.id, Slice.id).join(Dashboard.slices)
+        ).count()
         avg_charts_per_dashboard = (
-            (total_charts / total_dashboards) if total_dashboards > 0 else 0
+            (placed_charts / total_dashboards) if total_dashboards > 0 else 0
         )
 
         return InstanceSummary(
@@ -168,9 +182,9 @@ def calculate_instance_summary(
 
 
 def calculate_recent_activity(
-    base_counts: Dict[str, int],
-    time_metrics: Dict[str, Dict[str, int]],
-    dao_classes: Dict[str, Any],
+    base_counts: dict[str, int],
+    time_metrics: dict[str, dict[str, int]],
+    dao_classes: dict[str, Any],
 ) -> RecentActivity:
     """Transform time metrics into RecentActivity format."""
     monthly = time_metrics.get("monthly", {})
@@ -187,9 +201,9 @@ def calculate_recent_activity(
 
 
 def calculate_popular_content(
-    base_counts: Dict[str, int],
-    time_metrics: Dict[str, Dict[str, int]],
-    dao_classes: Dict[str, Any],
+    base_counts: dict[str, int],
+    time_metrics: dict[str, dict[str, int]],
+    dao_classes: dict[str, Any],
 ) -> PopularContent:
     """Calculate popular content metrics (placeholder implementation)."""
 
@@ -200,9 +214,9 @@ def calculate_popular_content(
 
 
 def calculate_feature_availability(
-    base_counts: Dict[str, int],
-    time_metrics: Dict[str, Dict[str, int]],
-    dao_classes: Dict[str, Any],
+    base_counts: dict[str, int],
+    time_metrics: dict[str, dict[str, int]],
+    dao_classes: dict[str, Any],
 ) -> FeatureAvailability:
     """Detect available features dynamically from menus.
 
@@ -224,6 +238,27 @@ def calculate_feature_availability(
     )
 
 
+def calculate_replaced_tools(
+    base_counts: dict[str, int],
+    time_metrics: dict[str, dict[str, int]],
+    dao_classes: dict[str, Any],
+) -> list[ReplacedTool] | None:
+    """List the built-in tools that extensions have replaced.
+
+    Returns None for users without access to the Extensions page, since the
+    result names installed extensions.
+    """
+    from superset import security_manager
+    from superset.core.mcp.core_mcp_injection import get_replaced_tools
+
+    if not security_manager.can_access("can_read", "Extensions"):
+        return None
+    return [
+        ReplacedTool(name=tool_name, extension_id=extension_id)
+        for tool_name, extension_id in get_replaced_tools().items()
+    ]
+
+
 def redact_data_model_metadata(result: InstanceInfo) -> InstanceInfo:
     """Remove dataset/database counts and activity from instance overview."""
     data = result.model_copy(deep=True)
@@ -238,16 +273,17 @@ def redact_data_model_metadata(result: InstanceInfo) -> InstanceInfo:
 
 # Shared by the get_instance_info tool and the instance://metadata resource so a
 # newly required InstanceInfo field only needs a calculator registered once.
-INSTANCE_INFO_METRIC_CALCULATORS: Dict[str, Callable[..., Any]] = {
+INSTANCE_INFO_METRIC_CALCULATORS: dict[str, Callable[..., Any]] = {
     "instance_summary": calculate_instance_summary,
     "recent_activity": calculate_recent_activity,
     "dashboard_breakdown": calculate_dashboard_breakdown,
     "database_breakdown": calculate_database_breakdown,
     "popular_content": calculate_popular_content,
     "feature_availability": calculate_feature_availability,
+    "replaced_tools": calculate_replaced_tools,
 }
 
-INSTANCE_INFO_TIME_WINDOWS: Dict[str, int] = {
+INSTANCE_INFO_TIME_WINDOWS: dict[str, int] = {
     "recent": 7,
     "monthly": 30,
     "quarterly": 90,

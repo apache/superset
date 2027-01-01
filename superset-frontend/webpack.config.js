@@ -19,12 +19,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import webpack from 'webpack';
 import * as webpackBundleAnalyzer from 'webpack-bundle-analyzer';
-import HtmlWebpackPlugin from 'html-webpack-plugin';
-import MiniCssExtractPlugin from 'mini-css-extract-plugin';
 import MinimizerPlugin from 'minimizer-webpack-plugin';
 import * as LightningCSS from 'lightningcss';
 import SpeedMeasurePlugin from 'speed-measure-webpack-plugin';
@@ -55,11 +52,6 @@ const APP_DIR = path.resolve(__dirname, './');
 // output dir
 const BUILD_DIR = path.resolve(__dirname, '../superset/static/assets');
 const ROOT_DIR = path.resolve(__dirname, '..');
-// Public path for extracted css src:urls. All assets are compiled into the same
-// folder. This forces the src:url in the extracted css to only contain the filename
-// and will therefore be relative to the .css file itself and not have to worry about
-// any url prefix.
-const MINI_CSS_EXTRACT_PUBLICPATH = './';
 
 const {
   mode = 'development',
@@ -115,6 +107,14 @@ const output = {
       from: 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs',
     },
   ],
+  // Set for both modes: webpack falls back to an unhashed `[id].css` when
+  // `filename` is a function.
+  cssFilename: isDevMode
+    ? '[name].[contenthash:8].entry.css'
+    : '[name].[chunkhash].entry.css',
+  cssChunkFilename: isDevMode
+    ? '[name].[contenthash:8].chunk.css'
+    : '[name].[chunkhash].chunk.css',
 };
 
 if (!isDevMode) {
@@ -168,19 +168,6 @@ const plugins = [
     'process.env.SCARF_ANALYTICS': JSON.stringify(process.env.SCARF_ANALYTICS),
   }),
 
-  // static pages
-  new HtmlWebpackPlugin({
-    template: './src/assets/staticPages/404.html',
-    inject: true,
-    chunks: [],
-    filename: '404.html',
-  }),
-  new HtmlWebpackPlugin({
-    template: './src/assets/staticPages/500.html',
-    inject: true,
-    chunks: [],
-    filename: '500.html',
-  }),
   new ModuleFederationPlugin({
     name: 'superset',
     filename: 'remoteEntry.js',
@@ -244,16 +231,6 @@ if (isDevMode) {
       //   - service worker (runs in a worker context without DOM/window and
       //     does not need HMR).
       exclude: [/node_modules/, /service-worker/],
-    }),
-  );
-}
-
-if (!isDevMode) {
-  // CSS extraction for production builds
-  plugins.push(
-    new MiniCssExtractPlugin({
-      filename: '[name].[chunkhash].entry.css',
-      chunkFilename: '[name].[chunkhash].chunk.css',
     }),
   );
 }
@@ -328,6 +305,7 @@ function createSwcLoader(syntax = 'typescript', tsx = true) {
 }
 
 const config = {
+  experiments: { css: true, html: true },
   entry: {
     preamble: PREAMBLE,
     // In dev mode, theme is included in preamble to avoid separate chunk HMR issues
@@ -336,6 +314,9 @@ const config = {
     spa: addPreamble('src/views/index.tsx'),
     embedded: addPreamble('src/embedded/index.tsx'),
     'service-worker': path.join(APP_DIR, 'src/service-worker.ts'),
+    // static pages
+    404: './src/assets/staticPages/404.html',
+    500: './src/assets/staticPages/500.html',
   },
   cache: {
     type: 'filesystem',
@@ -374,6 +355,14 @@ const config = {
       minChunks: 2,
       cacheGroups: {
         automaticNamePrefix: 'chunk',
+        default: {
+          // Webpack renders inline CSS separately for each HTML entry's runtime.
+          test: module => !module.resource?.startsWith('data:text/css;'),
+          idHint: '',
+          reuseExistingChunk: true,
+          minChunks: 2,
+          priority: -20,
+        },
         // basic stable dependencies
         vendors: {
           priority: 50,
@@ -491,26 +480,6 @@ const config = {
         test: /ace-builds.*\/worker-.*$/,
         type: 'asset/resource',
       },
-      {
-        test: /\.css$/,
-        include: [APP_DIR, /superset-ui.+\/src/],
-        use: [
-          isDevMode
-            ? 'style-loader'
-            : {
-                loader: MiniCssExtractPlugin.loader,
-                options: {
-                  publicPath: MINI_CSS_EXTRACT_PUBLICPATH,
-                },
-              },
-          {
-            loader: 'css-loader',
-            options: {
-              sourceMap: !isDevMode,
-            },
-          },
-        ],
-      },
       /* for css linking images (and viz plugin thumbnails) */
       {
         test: /\.png$/,
@@ -564,10 +533,16 @@ const config = {
         test: /\.geojson$/,
         type: 'asset/resource',
       },
+      {
+        // Extracted stylesheets and their assets share an output directory.
+        // Relative URLs inherit the stylesheet's deployment prefix.
+        issuer: /\.css$/i,
+        dependency: 'url',
+        generator: { publicPath: './' },
+      },
     ],
   },
   externals: {
-    cheerio: 'window',
     'react/lib/ExecutionEnvironment': true,
     'react/lib/ReactContext': true,
   },

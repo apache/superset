@@ -20,8 +20,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from superset_extensions_cli.cli import app
 
+from superset_extensions_cli.cli import app
 from tests.utils import (
     assert_directory_exists,
     assert_directory_structure,
@@ -283,6 +283,31 @@ def test_frontend_webpack_shares_the_components_subpath(
 
 
 @pytest.mark.cli
+def test_frontend_webpack_public_path_follows_the_remote_entry(
+    cli_runner, isolated_filesystem, cli_input_both
+):
+    """The generated webpack config must not hardcode a root-relative path.
+
+    The host loads `remoteEntry` from under the application root, so with
+    Superset served at `/analytics/` the entry script comes from
+    `/analytics/api/v1/extensions/...`. A `publicPath` fixed at
+    `/api/v1/extensions/...` then sends every chunk request (the exposed
+    module included) to the site root, and loading fails with a
+    `ChunkLoadError`. `"auto"` derives the path from the URL the entry
+    script was loaded from, which is right at the root and under a subpath.
+    """
+    result = cli_runner.invoke(app, ["init"], input=cli_input_both)
+    assert result.exit_code == 0
+
+    webpack_config = (
+        isolated_filesystem / "test-extension" / "frontend" / "webpack.config.js"
+    ).read_text()
+
+    assert 'publicPath: "auto",' in webpack_config
+    assert "/api/v1/extensions/" not in webpack_config
+
+
+@pytest.mark.cli
 def test_backend_pyproject_toml_is_created(
     cli_runner, isolated_filesystem, cli_input_both
 ):
@@ -312,7 +337,6 @@ def test_init_command_output_messages(cli_runner, isolated_filesystem, cli_input
     assert result.exit_code == 0
     output = result.output
 
-    # Check for expected success messages
     assert "Created extension.json" in output
     assert "Created .gitignore" in output
     assert "Created frontend folder structure" in output
@@ -335,7 +359,6 @@ def test_gitignore_content_is_correct(cli_runner, isolated_filesystem, cli_input
 
     content = gitignore_path.read_text()
 
-    # Verify key patterns are present
     assert "node_modules/" in content
     assert "dist/" in content
     assert "*.supx" in content
@@ -376,7 +399,6 @@ def test_full_init_workflow_integration(cli_runner, isolated_filesystem):
     cli_input = "Awesome Charts\n\nawesome-org\n1.0.0\nApache-2.0\ny\ny\n"
     result = cli_runner.invoke(app, ["init"], input=cli_input)
 
-    # Verify success
     assert result.exit_code == 0
 
     # Verify complete directory structure

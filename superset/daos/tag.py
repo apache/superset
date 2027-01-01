@@ -100,23 +100,19 @@ class TagDAO(BaseDAO[Tag]):
         """
         deletes a tagged object by the object_id, object_type, and tag_name
         """
-        tag = TagDAO.find_by_name(tag_name.strip())
+        tag = TagDAO.find_by_name(tag_name)
         if not tag:
-            raise NoResultFound(message=f"Tag with name {tag_name} does not exist.")
+            raise NoResultFound(f"Tag with name {tag_name} does not exist.")
 
-        tagged_object = db.session.query(TaggedObject).filter(
-            TaggedObject.tag_id == tag.id,
-            TaggedObject.object_type == object_type,
-            TaggedObject.object_id == object_id,
-        )
-        if not tagged_object:
+        tagged_object = TagDAO.find_tagged_object(object_type, object_id, tag.id)
+        if tagged_object is None:
             raise NoResultFound(
-                message=f'Tagged object with object_id: {object_id} \
-                    object_type: {object_type} \
-                    and tag name: "{tag_name}" could not be found'
+                f"Tagged object with object_id: {object_id} "
+                f"object_type: {object_type} "
+                f'and tag name: "{tag_name}" could not be found'
             )
 
-        db.session.delete(tagged_object.one())
+        db.session.delete(tagged_object)
 
     @staticmethod
     def delete_tags(tag_names: list[str]) -> None:
@@ -127,7 +123,7 @@ class TagDAO(BaseDAO[Tag]):
         for name in tag_names:
             tag_name = name.strip()
             if not TagDAO.find_by_name(tag_name):
-                raise NoResultFound(message=f"Tag with name {tag_name} does not exist.")
+                raise NoResultFound(f"Tag with name {tag_name} does not exist.")
             tags_to_delete.append(tag_name)
         tag_objects = db.session.query(Tag).filter(Tag.name.in_(tags_to_delete))
 

@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useId, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { styled } from '@apache-superset/core/theme';
 import { InputNumber } from '@superset-ui/core/components/Input';
 import ControlHeader, { ControlHeaderProps } from '../../ControlHeader';
@@ -65,6 +65,12 @@ export default function NumberControl({
   const errorId = useId();
   // ControlHeader renders the error element only when it renders a label.
   const hasErrors = !!rest.label && !!rest.validationErrors?.length;
+
+  // Blur commits the pending value, so follow changes made outside the field,
+  // such as browser Back restoring the controls.
+  useEffect(() => {
+    pendingValueRef.current = value;
+  }, [value]);
 
   const handleChange = (val: string | number | null) => {
     pendingValueRef.current = parseValue(val);

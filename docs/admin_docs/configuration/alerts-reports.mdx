@@ -60,6 +60,8 @@ still exceed email delivery limits, so use an attachment for large reports.
 
 Screenshots will be taken but no messages actually sent as long as `ALERT_REPORTS_NOTIFICATION_DRY_RUN = True`, its default value in `docker/pythonpath_dev/superset_config.py`. To disable dry-run mode and start receiving email/Slack notifications, set `ALERT_REPORTS_NOTIFICATION_DRY_RUN` to `False` in [superset config](https://github.com/apache/superset/blob/master/docker/pythonpath_dev/superset_config.py).
 
+Dry-run logs identify the notification type and alert name, but omit recipient configuration to avoid exposing webhook credentials and other destination details.
+
 #### In your `Dockerfile`
 
 As of 7.0.0, Superset takes screenshots only with [Playwright](https://playwright.dev/python/) driving a headless Chromium browser. Selenium, Firefox, geckodriver and the `WEBDRIVER_TYPE` setting are not supported, and no feature flag is needed to use Playwright. Prior to 7.0.0, users were responsible for installing their own headless browser, and could use Selenium if desired.
@@ -175,6 +177,32 @@ server or transport failures. Explicit Slack HTTP 429 responses remain
 retryable. These delivery settings and semantics apply to Slack v2 reports and
 legacy text-only Slack delivery, independently of the
 `ALERT_REPORT_SLACK_V2` feature flag.
+
+### Rotating SMTP credentials
+
+If your mail account's password rotates (for example, it expires every 30
+days), set `SMTP_PASSWORD`, and optionally `SMTP_USER`, to a callable that
+returns the current value instead of a string, as `SLACK_API_TOKEN` allows.
+Superset calls it every time it sends an email, in web and Celery worker
+processes alike, so a rotated password takes effect on the next email without
+editing the config or restarting Superset.
+
+The value can come from any source, such as a file kept up to date by another
+process, a secrets manager reached over HTTP, or a database table:
+
+```python title="superset_config.py"
+SMTP_USER = "reports@example.com"
+
+
+def SMTP_PASSWORD() -> str:
+    # e.g. a mounted secret, updated when the password rotates
+    with open("/run/secrets/smtp_password") as f:
+        return f.read().strip()
+```
+
+Because the callable runs on every send, keep it fast (set a timeout on network
+calls) and never log the secret it returns. If it raises an exception, the email
+is not sent and the error is reported like any other delivery failure.
 
 ### Webhook integration
 
@@ -686,6 +714,13 @@ The same action is available through the API as
 run. It responds with `403` for users who aren't editors of the schedule and
 `503` when the Celery broker can't be reached.
 
+## Alert History Chart
+
+An alert's execution log has an **Alert History Chart** link, next to **Back to all**. It plots
+the value the alert's query returned on each past run that ended in **Success** or **Not
+triggered**, over time. **Number of runs** picks how many of the latest runs to read: 100, 300 or 500 (the default). Runs that
+returned no numeric value are left out. Reports have no such chart.
+
 ## External Link Redirection
 
 For security, Superset rewrites external links in alert/report email HTML so
@@ -729,7 +764,7 @@ like any other. This is configured per report in the
 - **Enable Retries** – turn on automatic retries for this report.
 - **Maximum Retry Attempts** – how many times to retry before giving up (1–10, default 3).
 - **Send Failed Reports** – send a final failure notification to the report's recipients once all retries fail (default off).
-- **Failure Notifications** – choose whether **Owners** and/or **Report Recipients** get a notification after a failed retry attempt (not the initial failure). Report recipients are notified on their configured channel (email, Slack, etc). Owner notifications only go to owners who are individual users — a report owned solely through a role or group won't get an owner notification even with this enabled.
+- **Failure Notifications** – choose whether **Owners** and/or **Report Recipients** get a notification after a failed retry attempt (not the initial failure). Report recipients are notified on their configured channel (email, Slack, etc). Owner notifications go to every active owner who is an individual user. A role or group that owns the report isn't notified as a whole: only the report's creator and last modifier are, if they are active and still belong to it.
 
 While a retry is pending, the report's status shows as **Retrying**
 (`RETRYING` in `ReportState`) rather than `Error`. Each retry uses
@@ -770,6 +805,10 @@ re-running the whole report.
 ## Troubleshooting
 
 There are many reasons that reports might not be working. Try these steps to check for specific issues.
+
+### Private certificate authority
+
+If the report browser reports `ERR_CERT_AUTHORITY_INVALID`, configure the browser to trust the private CA. Alternatively, set `WEBDRIVER_BASEURL` to an internal HTTP address the worker can reach and `WEBDRIVER_BASEURL_USER_FRIENDLY` to the public HTTPS URL recipients should open. The report browser sends a logged-in session cookie to `WEBDRIVER_BASEURL`, so only use plain HTTP over a network you otherwise trust.
 
 ### Blank PDF or PNG captures
 

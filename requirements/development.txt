@@ -256,7 +256,7 @@ docker==7.2.0
     #   testcontainers
 docstring-parser==0.17.0
     # via cyclopts
-docutils==0.22.2
+docutils==0.23.2
     # via rich-rst
 duckdb==2.0.1
     # via
@@ -482,6 +482,7 @@ httpx==0.28.1
     #   testcontainers
 httpx2==2.15.1
     # via
+    #   apache-superset
     #   fastmcp-slim
     #   mcp
 humanize==4.12.3
@@ -799,7 +800,7 @@ protobuf==5.29.6
     #   grpcio-status
     #   proto-plus
     #   ydb
-psutil==6.1.0
+psutil==7.2.2
     # via
     #   apache-superset
     #   pandas-gbq
@@ -907,7 +908,7 @@ pyopenssl==26.5.1
     #   google-auth
     #   shillelagh
     #   snowflake-connector-python
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -970,7 +971,7 @@ python-dotenv==1.2.2
     #   testcontainers
 python-ldap==3.4.8
     # via apache-superset
-python-multipart==0.0.33
+python-multipart==0.0.37
     # via
     #   -r requirements/development.in
     #   apache-superset
@@ -993,7 +994,7 @@ pyyaml==6.0.3
     #   apispec
     #   fastmcp-slim
     #   jsonschema-path
-redis==8.1.0
+redis==8.2.1
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -1050,7 +1051,7 @@ rpds-py==0.25.0
     #   -c requirements/base-constraint.txt
     #   jsonschema
     #   referencing
-ruff==0.9.7
+ruff==0.17.8
     # via apache-superset
 s3transfer==0.16.0
     # via boto3
@@ -1077,7 +1078,7 @@ six==1.17.0
     #   python-dateutil
     #   rfc3339-validator
     #   wtforms-json
-slack-sdk==3.46.0
+slack-sdk==3.53.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
@@ -1087,7 +1088,7 @@ snowflake-sqlalchemy==1.11.1
     # via apache-superset
 sortedcontainers==2.4.0
     # via snowflake-connector-python
-sqlalchemy==2.0.58
+sqlalchemy==2.0.59
     # via
     #   -c requirements/base-constraint.txt
     #   alembic
@@ -1139,7 +1140,7 @@ sqlalchemy-utils==0.43.0
     #   apache-superset
     #   apache-superset-core
     #   flask-appbuilder
-sqlglot==30.31.0
+sqlglot==30.38.0
     # via
     #   -c requirements/base-constraint.txt
     #   apache-superset
