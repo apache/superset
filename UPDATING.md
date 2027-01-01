@@ -24,6 +24,32 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
+  exports, and theme files bundled with dashboard exports, now include the theme
+  ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or
+  colliding sanitized names are not dropped from export bundles. Existing files
+  still import under their old names. If managing assets as code, rename existing
+  theme YAML files to match (and avoid duplicated files).
+
+- Creating or updating a saved query through `POST /api/v1/saved_query/` or
+  `PUT /api/v1/saved_query/<id>` now requires access to the referenced
+  database (a database, catalog, schema, or datasource grant, matching the
+  databases the related-field endpoint offers). A `db_id` the caller cannot
+  access, or that does not exist, is rejected with 422 instead of being
+  stored. Updates that do not change the database are unaffected, so saved
+  queries whose database access was revoked remain editable.
+
+- Dashboard Excel exports now keep exact `Decimal` values that Excel cannot
+  hold as numbers (more than 15 significant digits, magnitudes outside the
+  float range, or nonzero magnitudes below the minimum normal float) as
+  exact text, matching chart Excel exports. Previously they were rounded
+  through float64, tiny values became `0.0` or a rounded subnormal, and
+  values too large for a float were exported as blank cells. A value whose
+  exact digits cannot fit in one Excel cell (32,767 characters) is exported
+  blank rather than truncated to a different number. Chart Excel exports
+  change the same way for those values and for subnormal magnitudes, which
+  they previously truncated or wrote as rounded numbers.
+
 - The built-in Alpha and Gamma roles no longer receive
   `can invalidate on CacheRestApi` when `superset init` next syncs role
   definitions. `POST /api/v1/cachekey/invalidate` deletes cached query

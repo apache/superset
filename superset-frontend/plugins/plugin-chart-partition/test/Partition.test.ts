@@ -17,6 +17,9 @@
  * under the License.
  */
 import { hierarchy } from 'd3-hierarchy';
+import { GenericDataType } from '@apache-superset/core/common';
+import { supersetTheme } from '@apache-superset/core/theme';
+import { ChartProps } from '@superset-ui/core';
 import Partition, {
   compareSortKeys,
   formatNodeName,
@@ -26,6 +29,7 @@ import Partition, {
   PartitionNode,
 } from '../src/Partition';
 import transformData from '../src/transformData';
+import transformProps from '../src/transformProps';
 
 // Mirrors the uneven-branching repro from #43727: category "B" has no
 // sub_subcategory (terminates one level shallower than "A"), which used to
@@ -121,7 +125,6 @@ const props = {
   dateTimeFormat: '%Y-%m-%d',
   equalDateSize: true,
   levels: ['gender'],
-  metrics: ['sum__num'],
   numberFormat: ',d',
   partitionLimit: 0,
   partitionThreshold: 0,
@@ -236,7 +239,6 @@ function renderNullDimensionChart(useRichTooltip: boolean): SVGGElement[] {
     ...props,
     data: nullDimensionData,
     levels: ['category', 'sub'],
-    metrics: ['value'],
     useRichTooltip,
   });
   return Array.from(container.querySelectorAll<SVGGElement>('svg g'));
@@ -397,7 +399,6 @@ function renderNullDateChart(): SVGGElement[] {
     ...props,
     data: nullDateData,
     levels: ['gender'],
-    metrics: ['value'],
     timeSeriesOption: 'time_series',
   });
   return Array.from(container.querySelectorAll<SVGGElement>('svg g'));
@@ -423,4 +424,144 @@ test('shows a NULL date as <NULL> in the time series tooltip', () => {
 
   expect(body).toContain(NULL_STRING);
   expect(body).not.toContain('null');
+});
+
+const amountsByDay = [60, 135, 45, 112, 30, 90, 127, 82];
+const dayRecords = amountsByDay.flatMap((amount, index) => {
+  const day = Date.UTC(2024, 2, index + 1);
+  return [
+    { __timestamp: day, opened: day, team: 'Support', amount: amount - 10 },
+    { __timestamp: day, opened: day, team: 'Billing', amount: 10 },
+  ];
+});
+const adhocMetric = {
+  expressionType: 'SIMPLE',
+  aggregate: 'SUM',
+  column: { column_name: 'amount' },
+  label: 'amount',
+};
+
+function renderFromFormData(
+  formData: Record<string, unknown>,
+  data: Record<string, unknown>[] = dayRecords,
+): SVGGElement[] {
+  Partition(
+    container,
+    transformProps(
+      new ChartProps({
+        width: CHART_WIDTH,
+        height: CHART_HEIGHT,
+        theme: supersetTheme,
+        formData: {
+          colorScheme: 'supersetColors',
+          dateTimeFormat: '%Y-%m-%d',
+          equalDateSize: true,
+          groupby: ['team'],
+          metrics: [adhocMetric],
+          numberFormat: ',d',
+          partitionLimit: '5',
+          partitionThreshold: '0',
+          sliceId: 1,
+          ...formData,
+        },
+        datasource: { verboseMap: {} },
+        queriesData: [
+          {
+            data,
+            colnames: ['__timestamp', 'opened', 'team', 'amount'],
+            coltypes: [
+              GenericDataType.Temporal,
+              GenericDataType.Temporal,
+              GenericDataType.String,
+              GenericDataType.Numeric,
+            ],
+          },
+        ],
+      }) as ChartProps,
+    ),
+  );
+  return Array.from(container.querySelectorAll<SVGGElement>('svg g'));
+}
+
+const getLabels = (groups: SVGGElement[]) =>
+  groups.map(group => group.querySelector('text')?.textContent);
+const getHeight = (group: SVGGElement) =>
+  Number(group.querySelector('rect')?.getAttribute('height'));
+
+test.each(['time_series', 'adv_anal'])(
+  'shows every date of an ad-hoc metric, formatted and in date order, with %s',
+  timeSeriesOption => {
+    const labels = getLabels(renderFromFormData({ timeSeriesOption }));
+
+    // All eight dates, although the partition limit is five.
+    expect(labels.slice(1, 9)).toEqual([
+      '2024-03-08: 82',
+      '2024-03-07: 127',
+      '2024-03-06: 90',
+      '2024-03-05: 30',
+      '2024-03-04: 112',
+      '2024-03-03: 45',
+      '2024-03-02: 135',
+      '2024-03-01: 60',
+    ]);
+  },
+);
+
+test('gives the dates of an ad-hoc metric equal heights only when asked to', () => {
+  const getDateHeights = (equalDateSize: boolean) =>
+    renderFromFormData({ timeSeriesOption: 'time_series', equalDateSize })
+      .slice(1, 9)
+      .map(getHeight);
+
+  getDateHeights(true).forEach(height =>
+    expect(height).toBeCloseTo(CHART_HEIGHT / 8),
+  );
+  expect(new Set(getDateHeights(false)).size).toBe(8);
+});
+
+test('formats the dates of a date dimension, on any level', () => {
+  const first = getLabels(
+    renderFromFormData({
+      timeSeriesOption: 'not_time',
+      groupby: ['opened', 'team'],
+    }),
+  );
+  // A dimension is still sorted by value and pruned by the partition limit.
+  expect(first.slice(1, 6)).toEqual([
+    '2024-03-02: 135',
+    '2024-03-07: 127',
+    '2024-03-04: 112',
+    '2024-03-06: 90',
+    '2024-03-08: 82',
+  ]);
+
+  const second = getLabels(
+    renderFromFormData({
+      timeSeriesOption: 'time_series',
+      groupby: ['team', 'opened'],
+    }),
+  );
+  expect(second).toContain('2024-03-02: 125');
+  expect(second.filter(label => /^\d{13}/.test(label ?? ''))).toEqual([]);
+});
+
+test('labels a NULL in a date dimension as <NULL> and leaves numbers alone', () => {
+  const labels = getLabels(
+    renderFromFormData(
+      { timeSeriesOption: 'not_time', groupby: ['opened', 'amount'] },
+      [
+        { opened: null, amount: 7 },
+        { opened: Date.UTC(2024, 2, 1), amount: 9 },
+      ],
+    ),
+  );
+
+  expect(labels).toEqual(
+    expect.arrayContaining([
+      `${NULL_STRING}: 7`,
+      '2024-03-01: 9',
+      '7: 7',
+      '9: 9',
+    ]),
+  );
 });
