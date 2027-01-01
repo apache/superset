@@ -23,6 +23,7 @@ import { dashboardLayout as mockLayout } from 'spec/fixtures/mockDashboardLayout
 import { subscribeCascadeReinit } from 'src/dashboard/components/nativeFilters/utils';
 import { subscribeViewerFilterChange } from 'src/dashboard/util/sharedFilterStateHold';
 import MarkdownConnected from './Markdown';
+import * as isEmbeddedModule from 'src/dashboard/util/isEmbedded';
 
 // spec/helpers/shim.tsx stubs the markdown pipeline with a raw-text echo;
 // these tests need real rendered links.
@@ -76,6 +77,11 @@ const maskC = {
   id: 'NATIVE_FILTER-C',
   filterState: { value: ['linked'] },
   extraFormData: { filters: [{ col: 'c', op: 'IN', val: ['linked'] }] },
+};
+const maskB = {
+  id: 'NATIVE_FILTER-B',
+  filterState: { value: ['b-new'] },
+  extraFormData: { filters: [{ col: 'b', op: 'IN', val: ['b-new'] }] },
 };
 const sameDashboardHref = linkTo({ 'NATIVE_FILTER-A': maskA });
 
@@ -188,6 +194,63 @@ test('a link cannot change a hidden filter for a viewer', async () => {
     }),
   );
   expect(store.getState().dataMask['NATIVE_FILTER-A'].filterState).toEqual({});
+  window.featureFlags = {};
+});
+
+test('a link whose only targets are hidden filters is stopped in place with a toast', async () => {
+  window.featureFlags = { HIDDEN_NATIVE_FILTERS: true };
+  const { dispatchSpy, link } = await setupLink(
+    sameDashboardHref,
+    {},
+    'NATIVE_FILTER-A',
+  );
+  const notPrevented = fireEvent.click(link);
+  expect(notPrevented).toBe(false);
+  const toasts = dispatchSpy.mock.calls.filter(
+    ([action]) => (action as { type?: string }).type === 'ADD_TOAST',
+  );
+  expect(toasts).toHaveLength(1);
+  expect(
+    (toasts[0][0] as unknown as { payload: { text: string } }).payload.text,
+  ).toBe('This link changes filters set by the dashboard owner.');
+  window.featureFlags = {};
+});
+
+test('a link with hidden and other filters applies the others in place', async () => {
+  window.featureFlags = { HIDDEN_NATIVE_FILTERS: true };
+  const { store, dispatchSpy, link } = await setupLink(
+    linkTo({ 'NATIVE_FILTER-A': maskA, 'NATIVE_FILTER-B': maskB }),
+    {},
+    'NATIVE_FILTER-A',
+  );
+  const notPrevented = fireEvent.click(link);
+  expect(notPrevented).toBe(false);
+  expect(store.getState().dataMask['NATIVE_FILTER-B'].filterState).toEqual({
+    value: ['b-new'],
+  });
+  expect(dispatchSpy).not.toHaveBeenCalledWith(
+    expect.objectContaining({ filterId: 'NATIVE_FILTER-A' }),
+  );
+  window.featureFlags = {};
+});
+
+test('an embedded guest is never sent to a page load by a hidden-filter link', async () => {
+  window.featureFlags = { HIDDEN_NATIVE_FILTERS: true };
+  const embedded = jest
+    .spyOn(isEmbeddedModule, 'isEmbedded')
+    .mockReturnValue(true);
+  // The visible entry has no extraFormData, which normally falls back to a
+  // page load.
+  const { link } = await setupLink(
+    linkTo({
+      'NATIVE_FILTER-A': maskA,
+      'NATIVE_FILTER-B': { id: 'NATIVE_FILTER-B', filterState: {} },
+    }),
+    {},
+    'NATIVE_FILTER-A',
+  );
+  expect(fireEvent.click(link)).toBe(false);
+  embedded.mockRestore();
   window.featureFlags = {};
 });
 

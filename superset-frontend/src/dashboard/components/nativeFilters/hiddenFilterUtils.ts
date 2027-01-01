@@ -194,3 +194,17 @@ export const hasHiddenStatusChange = (
       filter.type === NativeFilterType.NativeFilter &&
       Boolean(filter.hidden) !== Boolean(stored[filter.id ?? '']?.hidden),
   );
+
+export const getHiddenFilterLinkMessage = (): string =>
+  t('This link changes filters set by the dashboard owner.');
+
+/**
+ * Whether a same-dashboard link has to be stopped in place: it targets hidden
+ * filters the user cannot change and nothing else could be applied from it.
+ * Letting the browser follow it would reload the page, which inside an embed
+ * takes the guest out of the dashboard.
+ */
+export const isBlockedByHiddenFilters = (
+  droppedHiddenCount: number,
+  appliedCount: number,
+): boolean => droppedHiddenCount > 0 && appliedCount === 0;

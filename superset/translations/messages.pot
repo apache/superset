@@ -22670,3 +22670,7 @@ msgstr ""
 #: superset-frontend/src/dashboard/components/nativeFilters/hiddenFilterUtils.ts
 msgid "The default value ‘%s’ is no longer in the data. Viewers see no results on charts this filter applies to. Update the default value or show the filter."
 msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/hiddenFilterUtils.ts
+msgid "This link changes filters set by the dashboard owner."
+msgstr ""
