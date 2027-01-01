@@ -16,12 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import type {
-  InnerQueryResults,
-  Query,
-  QueryResponse,
-  QueryResults,
-} from '@superset-ui/core';
+import type { QueryResponse } from '@superset-ui/core';
 import type {
   CursorPosition,
   QueryEditor,
@@ -82,17 +77,10 @@ export function emptyTablePersistData(tables: Table[]) {
     .filter(({ queryEditorId }) => Boolean(queryEditorId));
 }
 
-type InnerEmptyQueryResults = {
-  [key in string]: Query &
-    QueryResults & {
-      inLocalStorage?: boolean;
-    };
-};
-
 type EmptyQueryResults = Record<
   string,
-  InnerEmptyQueryResults & {
-    results: InnerQueryResults | {};
+  Omit<SqlLabRootState['sqlLab']['queries'][string], 'results'> & {
+    results: QueryResponse['results'] | Record<string, never>;
   }
 >;
 

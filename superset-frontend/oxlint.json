@@ -283,7 +283,7 @@
     // "typescript/require-await": "error",
     // "typescript/restrict-plus-operands": "error",
     // "typescript/restrict-template-expressions": "error",
-    // "typescript/return-await": "error",
+    "typescript/return-await": "error",
     // "typescript/switch-exhaustiveness-check": "error",
     // "typescript/unbound-method": "error",
     // "typescript/use-unknown-in-catch-callback-variable": "error",

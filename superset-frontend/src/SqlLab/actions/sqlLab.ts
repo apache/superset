@@ -764,7 +764,7 @@ export function syncQueryEditor(
       if (databaseWasRemoved && localStorageTables.length > 0) {
         dispatch({ type: REMOVE_TABLES, tables: localStorageTables });
       }
-      return Promise.all([
+      return await Promise.all([
         ...(databaseWasRemoved
           ? []
           : localStorageTables.map((table: Table) =>

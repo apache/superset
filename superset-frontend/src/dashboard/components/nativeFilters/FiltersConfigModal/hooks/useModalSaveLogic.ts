@@ -134,7 +134,7 @@ export function useModalSaveLogic({
           ...acc,
           [key]: {
             ...filter,
-            cascadeParentIds,
+            ...(cascadeParentIds && { cascadeParentIds }),
           },
         };
       }, {});

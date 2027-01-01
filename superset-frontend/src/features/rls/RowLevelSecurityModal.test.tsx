@@ -298,7 +298,7 @@ test('Creates a new rule', async () => {
 
   fetchMock.clearHistory();
 
-  await waitFor(async () => await userEvent.click(addButton), {
+  await waitFor(async () => userEvent.click(addButton), {
     timeout: 10000,
   });
 
@@ -321,7 +321,7 @@ test('Updates existing rule', async () => {
   });
 
   const addButton = screen.getByRole('button', { name: /save/i });
-  await waitFor(async () => await userEvent.click(addButton));
+  await waitFor(async () => userEvent.click(addButton));
 
   await waitFor(
     () => {

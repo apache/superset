@@ -3747,8 +3747,8 @@ const fillDynamicForm = () => {
     username: 'testusername',
     password: 'testpass',
   };
-  Object.entries(values).forEach(
-    async ([name, value]) => await userEvent.type(fieldByName(name), value),
+  Object.entries(values).forEach(async ([name, value]) =>
+    userEvent.type(fieldByName(name), value),
   );
 };
 

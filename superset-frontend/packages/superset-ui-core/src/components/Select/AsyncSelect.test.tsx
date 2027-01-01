@@ -162,8 +162,7 @@ afterEach(() => {
   }
 });
 
-const clearAll = async () =>
-  await user.click(screen.getByLabelText('close-circle'));
+const clearAll = async () => user.click(screen.getByLabelText('close-circle'));
 
 const matchOrder = async (expectedLabels: string[]) => {
   const actualLabels: string[] = [];
@@ -183,7 +182,7 @@ const type = async (text: string) => {
   // userEvent.type() rejects an empty string as a key sequence; clear()
   // above already leaves the input empty, so there's nothing left to type.
   if (text === '') return undefined;
-  return await user.type(select, text, { delay: 10 });
+  return user.type(select, text, { delay: 10 });
 };
 
 const open = async () => {
