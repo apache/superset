@@ -15123,6 +15123,9 @@ msgstr "Pausar la actualización automática si la pestaña está inactiva"
 msgid "Pause auto-refresh"
 msgstr "Pausar la actualización automática"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "Pendiente"
 
