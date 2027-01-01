@@ -56,6 +56,8 @@ updates:
       # hold comments). Remove this once the proxy code is updated to await
       # the async decompress() API.
       - dependency-name: "simple-zstd"
+      # TODO: remove below entry once https://github.com/dperini/nwsapi/pull/246 lands onto a future review, likely nwsapi v2.2.x
+      - dependency-name: "nwsapi"
       # Below entries are dependencies that are significantly difficult to upgrade to next major versions
       # so we ignore them to avoid auto-opening of PRs and consume excessive CI resources
       # If you manage to upgrade any of them, please remove the corresponding item

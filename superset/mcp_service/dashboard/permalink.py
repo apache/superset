@@ -18,8 +18,9 @@
 """Helpers for resolving dashboard permalink keys and shared URLs."""
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable, Generic, TypeVar
+from typing import Any, Generic, TypeVar
 from urllib.parse import urlparse
 
 from flask import g, has_request_context

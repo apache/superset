@@ -236,16 +236,18 @@ def test_configuration_update_checks_browser_generation_after_validation(
             **({"draft_uuid": uuid4()} if with_draft else {}),
         },
     )
-    command._model = model
     validated = False
     draft_locked = False
 
-    def validate() -> None:
+    def validate() -> tuple[Any, dict[str, Any], bool, Any]:
         """Provider validation completes before resource fencing is acquired."""
         nonlocal validated
         validated = True
+        return model, dict(command._properties), True, generation
 
-    mocker.patch.object(command, "validate", side_effect=validate)
+    mocker.patch.object(
+        command, "_validated_model_and_properties", side_effect=validate
+    )
 
     def claim(*args: Any, **kwargs: Any) -> None:
         """The draft is claimed before any target lock or cache invalidation."""

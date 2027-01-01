@@ -393,7 +393,6 @@ test('should identify matrixify property changes correctly', () => {
 
   rerender(<ChartRenderer {...updatedProps} />);
 
-  // Verify the component re-rendered with new props
   expect(getByTestId('mock-super-chart')).toHaveTextContent(
     JSON.stringify(updatedProps.formData),
   );
@@ -431,7 +430,6 @@ test('should handle matrixify-related form data changes', () => {
 
   rerender(<ChartRenderer {...updatedProps} />);
 
-  // Verify the component re-rendered with matrixify enabled
   expect(getByTestId('mock-super-chart')).toHaveTextContent(
     JSON.stringify(updatedProps.formData),
   );
@@ -471,7 +469,6 @@ test('should detect matrixify property addition', () => {
 
   rerender(<ChartRenderer {...updatedProps} />);
 
-  // Verify the component re-rendered with the new property
   expect(getByTestId('mock-super-chart')).toHaveTextContent(
     JSON.stringify(updatedProps.formData),
   );
@@ -519,7 +516,6 @@ test('should detect nested matrixify property changes', () => {
 
   rerender(<ChartRenderer {...updatedProps} />);
 
-  // Verify the component re-rendered with the nested change
   expect(getByTestId('mock-super-chart')).toHaveTextContent(
     JSON.stringify(updatedProps.formData),
   );

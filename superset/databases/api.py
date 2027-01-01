@@ -1313,7 +1313,7 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
         # internally, so any exception escaping here is an unexpected programming
         # error that should propagate rather than be silently swallowed.
         is_partitioned_table, partition_fields = DatabaseDAO.is_odps_partitioned_table(
-            database, table_name
+            database, table_name, table.schema
         )
         partition = Partition(is_partitioned_table, tuple(partition_fields))
         # Partition info is engine-agnostic at this layer: the generic dispatch
@@ -1323,6 +1323,9 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
             payload = database.db_engine_spec.get_table_metadata(
                 database, table, partition
             )
+        except NoSuchTableError as ex:
+            # a missing table gets the same 404 as the access-denied branch above
+            raise TableNotFoundException("No such table") from ex
         except _reflection_errors(database) as ex:
             # ``OperationalError`` also wraps query-level failures, so only a
             # genuine connection failure gets the curated message; anything
@@ -1676,6 +1679,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 "result": sqllab_tab_states,
             },
             datasets={"count": data["dataset_count"], "result": datasets},
+            # Only a count: saved queries are private to the users who saved them.
+            saved_queries={"count": data["saved_query_count"]},
         )
 
     @expose("/<int:pk>/validate_sql/", methods=("POST",))

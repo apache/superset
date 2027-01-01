@@ -81,7 +81,14 @@ class ParseableEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_ms_to_dttm(cls) -> str:
-        return "to_timestamp({col} / 1000)"
+        # Unlike a division, this also takes p_timestamp, which has the epoch_ms
+        # format (see alter_new_orm_column) but is a TIMESTAMP column. The cast is
+        # for Float64 columns, which older DataFusion versions don't accept here.
+        return "to_timestamp_millis({col}::BIGINT)"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return "to_timestamp_micros({col}::BIGINT)"
 
     @classmethod
     def convert_dttm(

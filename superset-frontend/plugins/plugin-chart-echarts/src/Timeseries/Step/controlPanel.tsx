@@ -33,6 +33,7 @@ import {
 import { EchartsTimeseriesSeriesType } from '../../types';
 import { DEFAULT_FORM_DATA, TIME_SERIES_DESCRIPTION_TEXT } from '../constants';
 import {
+  connectNullsControl,
   legendSection,
   minorTicks,
   axisTicks,
@@ -126,6 +127,7 @@ const config: ControlPanelConfig = {
             },
           },
         ],
+        [connectNullsControl],
         [
           {
             name: 'markerEnabled',

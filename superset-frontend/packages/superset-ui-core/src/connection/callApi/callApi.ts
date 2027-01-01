@@ -75,6 +75,7 @@ export default async function callApi({
   credentials = 'same-origin',
   fetchRetryOptions,
   headers,
+  keepalive,
   method = 'GET',
   mode = 'same-origin',
   postPayload,
@@ -93,6 +94,7 @@ export default async function callApi({
     cache,
     credentials,
     headers,
+    keepalive,
     method,
     mode,
     redirect,
@@ -141,11 +143,17 @@ export default async function callApi({
       response.status === HTTP_STATUS_OK &&
       response.headers.get('Etag')
     ) {
-      supersetCache.delete(url);
+      supersetCache.delete(url).catch(() => {
+        // Best-effort cache write; ignore failures (e.g. NetworkError).
+      });
       // A response marked `no-store` must not be kept: its ETag may not cover
       // everything in its body, so a later 304 would bring back stale data.
       if (!isNoStore(response)) {
-        supersetCache.put(url, response.clone());
+        supersetCache.put(url, response.clone()).catch(() => {
+          // put() can reject with a NetworkError even after caches.open
+          // succeeded (e.g. the response stream errors out); caching is a
+          // best-effort optimization, so ignore the failure.
+        });
       }
     }
 

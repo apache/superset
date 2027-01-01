@@ -27,8 +27,10 @@ import {
   CommonRangeType,
   FrameComponentProps,
 } from 'src/explore/components/controls/DateFilterControl/types';
+import { defaultPreset, presetGroup, presetOptions } from './limitFields';
 
 export function CommonFrame(props: FrameComponentProps) {
+  const presets = props.limits?.presets;
   const customPresets = props.customTimePresets ?? [];
 
   const existingPresets = new Set(
@@ -44,7 +46,7 @@ export function CommonFrame(props: FrameComponentProps) {
 
   const activeOptions = [...COMMON_RANGE_OPTIONS, ...customOptions];
 
-  let commonRange = 'Last week';
+  let commonRange = defaultPreset(COMMON_RANGE_OPTIONS, 'Last week', presets);
   if (
     COMMON_RANGE_SET.has(props.value as CommonRangeType) ||
     customPresets.includes(props.value)
@@ -53,10 +55,21 @@ export function CommonFrame(props: FrameComponentProps) {
   } else {
     props.onChange(commonRange);
   }
+  const options = presetOptions(
+    activeOptions,
+    commonRange,
+    presets,
+    props.limits,
+  );
+  const group = presetGroup(props.limits, options);
 
   return (
     <>
-      <div className="section-title" data-test={DateFilterTestKey.CommonFrame}>
+      <div
+        className="section-title"
+        data-test={DateFilterTestKey.CommonFrame}
+        id={group.titleId}
+      >
         {t('Configure Time Range: Last...')}
       </div>
       <Radio.GroupWrapper
@@ -69,8 +82,10 @@ export function CommonFrame(props: FrameComponentProps) {
         size="large"
         value={commonRange}
         onChange={(e: RadioChangeEvent) => props.onChange(e.target.value)}
-        options={activeOptions}
+        options={options}
+        {...group.groupProps}
       />
+      {group.note}
     </>
   );
 }

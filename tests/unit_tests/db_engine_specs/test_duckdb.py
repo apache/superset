@@ -16,7 +16,8 @@
 # under the License.
 
 from datetime import datetime
-from typing import Optional
+from pathlib import Path
+from typing import Optional, TYPE_CHECKING
 
 import pytest
 from pytest_mock import MockerFixture
@@ -26,6 +27,9 @@ from superset.utils.core import GenericDataType
 from tests.conftest import with_config
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
+
+if TYPE_CHECKING:
+    from superset.models.core import Database
 
 
 @pytest.mark.parametrize("minutes", [5, 10, 15, 30])
@@ -110,6 +114,86 @@ def test_epoch_to_dttm(method: str, value: str, expected: datetime) -> None:
     with engine.connect() as conn:
         conn.execute(text("SET TimeZone = 'Asia/Kolkata'"))
         assert conn.execute(text(f"SELECT {expression}")).scalar() == expected
+
+
+@pytest.mark.parametrize(
+    "col_type,value,expected",
+    [
+        ("BIGINT", "2013", datetime(2013, 1, 1)),
+        ("DOUBLE", "2013.0", datetime(2013, 1, 1)),
+        ("VARCHAR", "'2013'", datetime(2013, 1, 1)),
+        # A float year stored as text renders ``2013.0``; only the first
+        # four characters are read, so it reads the same as the float.
+        ("VARCHAR", "'2013.0'", datetime(2013, 1, 1)),
+        # Season-style text and an untyped calculated column that already
+        # returns a date hit the same first-four-characters read; neither
+        # casts straight to INTEGER.
+        ("VARCHAR", "'2013-14'", datetime(2013, 1, 1)),
+        ("DATE", "'2013-06-01'", datetime(2013, 1, 1)),
+        ("BIGINT", "NULL", None),
+    ],
+)
+def test_year_pdf_time_grain(
+    col_type: str, value: str, expected: Optional[datetime]
+) -> None:
+    """A bare four-digit year (e.g. the ``year`` column on the
+    ``video_game_sales`` example dataset) is converted to January 1st before
+    the grain is applied; ``DATE_TRUNC`` has no overload taking an integer,
+    float or text year, so passing the raw column through fails the query."""
+    from sqlalchemy import column, create_engine, text
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    engine = create_engine("duckdb:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(text(f"CREATE TABLE t (year {col_type})"))  # noqa: S608
+        conn.execute(text(f"INSERT INTO t VALUES ({value})"))  # noqa: S608
+
+    for grain in ("P1Y", "P1M", "PT5M"):
+        expression = DuckDBEngineSpec.get_timestamp_expr(
+            col=column("year"), pdf="%Y", time_grain=grain
+        )
+        with engine.connect() as conn:
+            result = conn.execute(
+                text(f"SELECT {expression} FROM t")  # noqa: S608
+            ).scalar()
+        assert result == expected
+
+
+@pytest.mark.parametrize(
+    "col_type,sql_type,value",
+    [
+        ("DATE", "DATE", "'2013-06-01'"),
+        ("TIMESTAMP", "TIMESTAMP", "'2013-06-01 12:34:56'"),
+    ],
+)
+def test_year_pdf_native_temporal_column(
+    col_type: str, sql_type: str, value: str
+) -> None:
+    """A native DATE/TIMESTAMP column that happens to have
+    ``python_date_format`` set to ``%Y`` is already temporal, so the grain
+    runs on the value itself; converting it as a bare year would emit
+    ``CAST(<date> AS INTEGER)``, which DuckDB rejects."""
+    from sqlalchemy import column, create_engine, text, types
+
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+
+    engine = create_engine("duckdb:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(text(f"CREATE TABLE t (d {sql_type})"))  # noqa: S608
+        conn.execute(text(f"INSERT INTO t VALUES ({value})"))  # noqa: S608
+
+    expression = DuckDBEngineSpec.get_timestamp_expr(
+        col=column("d", type_=getattr(types, col_type)()),
+        pdf="%Y",
+        time_grain="P1Y",
+    )
+    assert "MAKE_TIMESTAMP" not in str(expression)
+    with engine.connect() as conn:
+        result = conn.execute(
+            text(f"SELECT {expression} FROM t")  # noqa: S608
+        ).scalar()
+    assert result == datetime(2013, 1, 1)
 
 
 @with_config({"VERSION_STRING": "1.0.0"})
@@ -622,3 +706,142 @@ def test_motherduck_metadata() -> None:
     assert metadata["logo"] == "motherduck.png"
     assert "duckdb-engine" in metadata["pypi_packages"]
     assert metadata["homepage_url"] == "https://motherduck.com/"
+
+
+def _keyed_duckdb_database(path: Path) -> "Database":
+    """
+    A DuckDB ``Database`` backed by a file with a ``customers`` table, an
+    ``orders`` table that has a primary key and a foreign key to
+    ``customers``, and an ``events`` table that has no primary key.
+    """
+    from sqlalchemy import create_engine, text
+
+    from superset.models.core import Database
+
+    engine = create_engine(f"duckdb:///{path}")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE customers (id INTEGER PRIMARY KEY)"))
+        conn.execute(
+            text(
+                "CREATE TABLE orders ("
+                "id INTEGER PRIMARY KEY, "
+                "customer_id INTEGER REFERENCES customers(id), "
+                "status VARCHAR)"
+            )
+        )
+        # A table with no primary key.
+        conn.execute(text("CREATE TABLE events (status VARCHAR)"))
+    engine.dispose()
+
+    return Database(database_name="duck", sqlalchemy_uri=f"duckdb:///{path}")
+
+
+def test_get_table_metadata_primary_key(tmp_path: Path) -> None:
+    """
+    ``DuckDBEngineSpec.get_table_metadata`` returns the primary key of a
+    DuckDB table in ``primaryKey``.
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / "keys.duckdb")
+
+    metadata = DuckDBEngineSpec.get_table_metadata(database, Table("orders"))
+
+    assert metadata["primaryKey"]["column_names"] == ["id"]
+    assert metadata["primaryKey"]["type"] == "pk"
+
+
+def test_get_table_metadata_without_primary_key(tmp_path: Path) -> None:
+    """
+    ``DuckDBEngineSpec.get_table_metadata`` returns an empty ``primaryKey``,
+    with no name, no columns and no ``type``, for a DuckDB table without one.
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / "keys.duckdb")
+
+    metadata = DuckDBEngineSpec.get_table_metadata(database, Table("events"))
+
+    assert metadata["primaryKey"] == {"name": None, "column_names": []}
+
+
+def test_get_table_metadata_foreign_keys(tmp_path: Path) -> None:
+    """
+    ``DuckDBEngineSpec.get_table_metadata`` returns the foreign keys of a
+    DuckDB table in ``foreignKeys``.
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / "keys.duckdb")
+
+    metadata = DuckDBEngineSpec.get_table_metadata(database, Table("orders"))
+
+    assert [
+        (fk["column_names"], fk["referred_table"], fk["referred_columns"], fk["type"])
+        for fk in metadata["foreignKeys"]
+    ] == [(["customer_id"], "customers", ["id"], "fk")]
+
+
+@pytest.mark.parametrize("filename", ["keys.duckdb", "Keys.duckdb"])
+def test_pk_with_listed_schema(tmp_path: Path, filename: str) -> None:
+    """
+    ``get_pk_constraint`` returns the primary key when given a schema from
+    ``get_schema_names()``, which duckdb-engine names ``catalog.schema``,
+    quoting either part when it needs it (``"Keys".main``).
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec, get_pk_constraint
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / filename)
+    with database.get_inspector() as inspector:
+        schemas = DuckDBEngineSpec.get_schema_names(inspector)
+    schema = next(s for s in schemas if s.strip('"').lower().startswith("keys"))
+
+    primary_key = get_pk_constraint(database, Table("orders", schema))
+
+    assert primary_key["column_names"] == ["id"]
+
+
+@pytest.mark.parametrize("filename", ["keys.duckdb", "Keys.duckdb"])
+def test_fk_with_listed_schema(tmp_path: Path, filename: str) -> None:
+    """
+    ``get_fk_constraint`` returns the foreign keys when given a schema from
+    ``get_schema_names()``, which duckdb-engine names ``catalog.schema``,
+    quoting either part when it needs it (``"Keys".main``).
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec, get_fk_constraint
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / filename)
+    with database.get_inspector() as inspector:
+        schemas = DuckDBEngineSpec.get_schema_names(inspector)
+    schema = next(s for s in schemas if s.strip('"').lower().startswith("keys"))
+
+    foreign_keys = get_fk_constraint(database, Table("orders", schema))
+
+    assert [
+        (fk["column_names"], fk["referred_table"], fk["referred_columns"], fk["type"])
+        for fk in foreign_keys
+    ] == [(["customer_id"], "customers", ["id"], "fk")]
+
+
+def test_fk_referred_schema_with_quoted_listed_schema(tmp_path: Path) -> None:
+    """
+    ``get_fk_constraint`` returns just the schema, unquoted, as
+    ``referred_schema`` when given a schema that ``get_schema_names()`` lists
+    as ``catalog.schema`` with quotes (``"Keys".main``).
+    """
+    from superset.db_engine_specs.duckdb import DuckDBEngineSpec, get_fk_constraint
+    from superset.sql.parse import Table
+
+    database = _keyed_duckdb_database(tmp_path / "Keys.duckdb")
+    with database.get_inspector() as inspector:
+        schemas = DuckDBEngineSpec.get_schema_names(inspector)
+    schema = next(s for s in schemas if s.startswith('"Keys".'))
+
+    foreign_keys = get_fk_constraint(database, Table("orders", schema))
+
+    assert [fk["referred_schema"] for fk in foreign_keys] == ["main"]

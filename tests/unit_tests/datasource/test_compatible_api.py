@@ -43,6 +43,7 @@ from superset.semantic_layers.dimension_resolution import GrainSelectionError
 from superset.semantic_layers.execution import SemanticBindingMemo
 from superset.semantic_layers.models import SemanticLayer, SemanticView
 from superset.utils import json
+from superset.utils.cache import ONE_YEAR
 
 
 @pytest.mark.parametrize("ambiguous", [False, True])
@@ -341,6 +342,9 @@ def evidence_provider(
     mocker.patch.object(SemanticView, "raise_for_access")
     cache: MagicMock = mocker.patch("superset.datasource.api.cache_manager").data_cache
     cache.get.return_value = None
+    # On a real clock, a stalled worker outlives the evidence and the endpoint
+    # reports it as "unknown".
+    mocker.patch("superset.datasource.api.time.monotonic", return_value=5000.0)
     return provider, cache, view
 
 
@@ -430,22 +434,30 @@ def test_cache_hit_is_bounded_by_current_evidence(
     if served == "hit":
         assert provider.get_compatible_metrics.call_count == 1
         assert 0 < evidence["valid_for_ms"] <= current.valid_for_ms
+    elif current.quality == "unknown":
+        # Unknown evidence lists every metric without asking the provider.
+        assert provider.get_compatible_metrics.call_count == 1
     else:
         assert provider.get_compatible_metrics.call_count == 2
 
 
+@pytest.mark.parametrize(
+    "cache_timeout,expected", [(300, 300), (0, ONE_YEAR)], ids=["finite", "zero"]
+)
 def test_large_evidence_lifetime_is_bounded_by_cache_timeout(
     client: FlaskClient,
     full_api_access: None,
     mocker: MockerFixture,
     evidence_provider: tuple[MagicMock, MagicMock, SemanticView],
+    cache_timeout: int,
+    expected: int,
 ) -> None:
     """A provider's integer lifetime cannot overflow cache timestamp arithmetic."""
     provider: MagicMock
     cache: MagicMock
     view: SemanticView
     provider, cache, view = evidence_provider
-    view.cache_timeout = 300
+    view.cache_timeout = cache_timeout
     mocker.patch("superset.datasource.api.time.time", return_value=100.0)
     provider.get_compatibility_evidence.return_value = CompatibilityEvidence(
         "known", 10**400
@@ -456,8 +468,8 @@ def test_large_evidence_lifetime_is_bounded_by_cache_timeout(
     assert response.status_code == 200
     assert response.json is not None
     assert response.json["result"]["compatibility_evidence"]["quality"] == "known"
-    assert cache.set.call_args.kwargs["timeout"] == 300
-    assert cache.set.call_args.args[1]["_expires_at"] == 400.0
+    assert cache.set.call_args.kwargs["timeout"] == expected
+    assert cache.set.call_args.args[1]["_expires_at"] == 100.0 + expected
 
 
 def test_serialized_cache_does_not_renew_lifetime(
@@ -686,6 +698,7 @@ def test_evidence_fault_keeps_advisory_choices_and_grain_restrictions(
         assert cached_response.json["result"]["compatible_dimensions"] == ["time"]
         setup.cache.get.return_value = setup.cache.set.call_args.args[1]
         setup.cache.set.reset_mock()
+        setup.provider.get_compatible_metrics.reset_mock()
 
     marker: str = "provider-private-evidence-detail"
     setup.provider.get_compatibility_evidence.side_effect = fault_type(marker)
@@ -706,9 +719,8 @@ def test_evidence_fault_keeps_advisory_choices_and_grain_restrictions(
         "omitted_grain": "reject",
         "ungrained_filter": "reject",
     }
-    assert setup.provider.get_compatible_metrics.call_args.args[1] == {
-        DimensionSelection(setup.region)
-    }
+    # Unknown evidence lists every metric, so the metrics lookup is skipped.
+    setup.provider.get_compatible_metrics.assert_not_called()
     assert setup.provider.get_compatible_dimensions.call_args.args[1] == {
         DimensionSelection(setup.region)
     }
@@ -717,6 +729,60 @@ def test_evidence_fault_keeps_advisory_choices_and_grain_restrictions(
     assert marker not in caplog.text
     assert "Semantic provider compatibility evidence unavailable" in caplog.text
     assert fault_type.__name__ in caplog.text
+
+
+@pytest.mark.parametrize(
+    "evidence, metrics_lookups",
+    [
+        (CompatibilityEvidence("unknown", 60_000), 0),
+        (CompatibilityEvidence("known", 0), 0),
+        (CompatibilityEvidence("partial", 0), 0),
+        (RuntimeError("evidence fault"), 0),
+        (CompatibilityEvidence("known", 60_000), 1),
+    ],
+)
+def test_cold_path_skips_metrics_lookup_that_unknown_evidence_discards(
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    evidence: CompatibilityEvidence | Exception,
+    metrics_lookups: int,
+) -> None:
+    """Unknown evidence lists every metric, so the provider lookup is not made."""
+    setup: _RejectView = _reject_view(mocker)
+    narrowed: Metric = Metric("n", "n", pa.int64(), "SUM(x)")
+    setup.provider.get_metrics.return_value = {
+        Metric("m", "m", pa.int64(), "COUNT(*)"),
+        narrowed,
+    }
+    setup.provider.get_compatible_metrics.return_value = {narrowed}
+    setup.provider.get_compatible_dimensions.return_value = {setup.time}
+    if isinstance(evidence, Exception):
+        setup.provider.get_compatibility_evidence.side_effect = evidence
+    else:
+        setup.provider.get_compatibility_evidence.return_value = evidence
+
+    response: TestResponse = client.post(
+        "/api/v1/datasource/semantic_view/73/compatible",
+        json={"selected_dimensions": ["time", "region"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json is not None
+    result: dict[str, Any] = response.json["result"]
+    assert setup.provider.get_compatible_metrics.call_count == metrics_lookups
+    # The dimension lookup still feeds dimension_support on every path.
+    assert setup.provider.get_compatible_dimensions.call_count == 1
+    assert result["dimension_support"]["time"]["grains"] == ["P1M"]
+    if metrics_lookups:
+        assert result["compatibility_evidence"]["quality"] == "known"
+        assert result["compatible_metrics"] == ["n"]
+        assert result["compatible_dimensions"] == ["time"]
+    else:
+        assert result["compatibility_evidence"]["quality"] == "unknown"
+        assert result["compatible_metrics"] == ["m", "n"]
+        assert result["compatible_dimensions"] == ["region", "time"]
+        setup.cache.set.assert_not_called()
 
 
 def test_compatible_skips_unpinned_reject_dimension(
@@ -818,3 +884,67 @@ def test_compatible_classifies_provider_rejection(
 
     assert response.status_code == 400
     setup.cache.set.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "view_timeout, data_cache_default, expected",
+    [
+        # DATA_CACHE_CONFIG's default applies, not the metadata cache's.
+        (None, 600, 600),
+        (120, 600, 120),
+        # 0 is flask-caching's "never expire", not "unset".
+        (0, 600, 0),
+        (-1, 600, None),
+    ],
+)
+def test_compatible_cache_timeout_follows_data_cache_chain(
+    app: Flask,
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    view_timeout: int | None,
+    data_cache_default: int,
+    expected: int | None,
+) -> None:
+    setup: _RejectView = _reject_view(mocker)
+    setup.view.cache_timeout = view_timeout
+    mocker.patch.dict(
+        app.config,
+        {
+            "CACHE_DEFAULT_TIMEOUT": 86400,
+            "DATA_CACHE_CONFIG": {"CACHE_DEFAULT_TIMEOUT": data_cache_default},
+        },
+    )
+
+    response: TestResponse = client.post(
+        "/api/v1/datasource/semantic_view/73/compatible",
+        json={"selected_dimensions": ["region"]},
+    )
+
+    assert response.status_code == 200
+    if expected is None:
+        setup.cache.get.assert_not_called()
+        setup.cache.set.assert_not_called()
+    else:
+        assert setup.cache.set.call_args.kwargs["timeout"] == expected
+
+
+def test_never_expiring_timeout_still_reuses_evidence(
+    app: Flask,
+    client: FlaskClient,
+    full_api_access: None,
+    mocker: MockerFixture,
+    evidence_provider: tuple[MagicMock, MagicMock, SemanticView],
+) -> None:
+    """A timeout of 0 never expires, so only the evidence bounds the entry."""
+    provider, cache, view = evidence_provider
+    view.cache_timeout = 0
+    clock = mocker.patch("superset.datasource.api.time.time", return_value=100.0)
+    client.post("/api/v1/datasource/semantic_view/73/compatible", json={})
+    cached = cache.set.call_args.args[1]
+    assert cached["_expires_at"] > cached["_created_at"]
+    assert cache.set.call_args.kwargs["timeout"] > 0
+    cache.get.return_value = cached
+    clock.return_value = 101.0
+    client.post("/api/v1/datasource/semantic_view/73/compatible", json={})
+    assert provider.get_compatible_metrics.call_count == 1

@@ -148,6 +148,10 @@ class SupersetGenericDBErrorException(SupersetErrorFromParamsException):
         )
 
 
+class TimeOffsetQueryFailedException(SupersetGenericDBErrorException):
+    """A failed inner time comparison, eligible for a recorded-stop recheck."""
+
+
 class SupersetVirtualTableParseException(SupersetGenericDBErrorException):
     """Raised when a virtual dataset's SQL cannot be parsed/templated.
 
@@ -215,6 +219,12 @@ class NullValueException(SupersetException):
 
 class SupersetTemplateException(SupersetException):
     status = 422
+
+
+class SupersetTemplateEngineException(SupersetTemplateException):
+    """A failure inside the template engine itself rather than in the
+    template's own expressions. The subclass lets callers tell an engine
+    failure apart from a template error; it keeps the parent's status."""
 
 
 class SpatialException(SupersetException):

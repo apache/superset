@@ -980,9 +980,12 @@ def test_legacy_update_keeps_generation_from_initialization_snapshot(
             **({"base_generation": None} if browser_baseline else {}),
         },
     )
-    command.validate()
+    validated = command._validated_model_and_properties()  # noqa: SLF001
     refresh.assert_not_called()
-    mocker.patch.object(command, "validate")
+    # ``run()`` consumes what validation returned; replay that one snapshot.
+    mocker.patch.object(
+        command, "_validated_model_and_properties", return_value=validated
+    )
     if browser_baseline and concurrent_edit:
         with pytest.raises(SemanticLayerInvalidError, match="Connection changed"):
             command.run()

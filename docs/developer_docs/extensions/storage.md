@@ -142,14 +142,14 @@ ctx = get_context()
 
 # Store job progress with a 5-minute TTL
 ctx.storage.ephemeral.set(
-    'job_progress', {'pct': 42, 'status': 'running'}, EphemeralSetOptions(ttl=300)
+    "job_progress", {"pct": 42, "status": "running"}, EphemeralSetOptions(ttl=300)
 )
 
 # Retrieve
-progress = ctx.storage.ephemeral.get('job_progress')
+progress = ctx.storage.ephemeral.get("job_progress")
 
 # Remove
-ctx.storage.ephemeral.remove('job_progress')
+ctx.storage.ephemeral.remove("job_progress")
 ```
 
 ### Shared State
@@ -176,9 +176,9 @@ from superset_core.extensions.storage.ephemeral import EphemeralSetOptions
 ctx = get_context()
 
 ctx.storage.ephemeral.shared.set(
-    'shared_result', {'data': [1, 2, 3]}, EphemeralSetOptions(ttl=3600)
+    "shared_result", {"data": [1, 2, 3]}, EphemeralSetOptions(ttl=3600)
 )
-result = ctx.storage.ephemeral.shared.get('shared_result')
+result = ctx.storage.ephemeral.shared.get("shared_result")
 ```
 
 ### When to Use Tier 2
@@ -195,6 +195,9 @@ result = ctx.storage.ephemeral.shared.get('shared_result')
 - Subject to cache eviction under memory pressure
 - TTL-based expiration (data disappears after timeout)
 - TTL is required on every `set` call
+- Each value is limited to `EXTENSIONS_EPHEMERAL_STORAGE.MAX_VALUE_SIZE` bytes once encoded (default 100 KB)
+- The frontend can create at most `EXTENSIONS_EPHEMERAL_STORAGE.MAX_REST_SHARED_KEYS` shared keys per extension (default 1000). The limit is best-effort: the count is kept in the same cache, so it starts over if the cache evicts it. A frontend `shared.set()` on a key that doesn't exist yet past that limit is rejected with an HTTP 413. Updating an existing key is never refused by this limit, and user-scoped keys and backend writes don't count against it. A key counts until its TTL runs out, even if the cache evicts it earlier, unless the frontend removes it with `shared.remove()`, the backend removes it with `ctx.storage.ephemeral.shared.remove()`, or the backend overwrites it with `.set()` while it is still stored. If the cache reports that a remove or overwrite failed, the key stays counted. The same goes for a backend overwrite that finds the count locked by other requests through all its retries: the value is still written. A request that can't get the storage lock after retrying gets an HTTP 503 with a `Retry-After` header.
+- The shared key limit is per extension, not per caller. Any user with permission to write through the storage REST API can create shared keys under any loaded extension, so one caller can use up another extension's limit, and that extension's frontend then gets the 413 until keys expire or are removed.
 
 ## Tier 3: Persistent State
 
@@ -227,13 +230,13 @@ from superset_core.extensions.context import get_context
 ctx = get_context()
 
 # Store a saved SQL snippet
-ctx.storage.persistent.set('snippet:top_customers', {'sql': 'SELECT ...'})
+ctx.storage.persistent.set("snippet:top_customers", {"sql": "SELECT ..."})
 
 # Retrieve
-snippet = ctx.storage.persistent.get('snippet:top_customers')
+snippet = ctx.storage.persistent.get("snippet:top_customers")
 
 # Remove
-ctx.storage.persistent.remove('snippet:top_customers')
+ctx.storage.persistent.remove("snippet:top_customers")
 ```
 
 ### Shared State
@@ -254,8 +257,8 @@ from superset_core.extensions.context import get_context
 
 ctx = get_context()
 
-ctx.storage.persistent.shared.set('global_config', {'version': 2})
-config = ctx.storage.persistent.shared.get('global_config')
+ctx.storage.persistent.shared.set("global_config", {"version": 2})
+config = ctx.storage.persistent.shared.get("global_config")
 ```
 
 ### Listing Entries
@@ -326,7 +329,9 @@ from superset_core.extensions.storage.dao import ExtensionStorageDAO
 entries = ExtensionStorageDAO.filter_by(resource_type="my-resource-type")
 
 # Bulk-delete rows for resources that no longer exist
-orphaned = [e for e in entries if e.resource_uuid not in my_extension_live_resource_ids()]
+orphaned = [
+    e for e in entries if e.resource_uuid not in my_extension_live_resource_ids()
+]
 ExtensionStorageDAO.delete(orphaned)
 ```
 
@@ -366,12 +371,12 @@ ctx = get_context()
 
 # Frontend-readable.
 ctx.storage.persistent.shared.set(
-    'display_config', {'theme': 'dark'}, PersistentSetOptions(frontend_access='read')
+    "display_config", {"theme": "dark"}, PersistentSetOptions(frontend_access="read")
 )
 # Backend-only: the REST routes act as if the key did not exist.
-ctx.storage.persistent.shared.set('internal_state', {'cursor': 42})
+ctx.storage.persistent.shared.set("internal_state", {"cursor": 42})
 ctx.storage.ephemeral.shared.set(
-    'live_status', 'ok', EphemeralSetOptions(ttl=60, frontend_access='read')
+    "live_status", "ok", EphemeralSetOptions(ttl=60, frontend_access="read")
 )
 ```
 
@@ -402,12 +407,12 @@ from superset_core.extensions.storage.persistent import PersistentSetOptions
 
 ctx = get_context()
 
-with open('logo.png', 'rb') as f:
+with open("logo.png", "rb") as f:
     png_bytes = f.read()
 
-ctx.storage.persistent.set('logo', png_bytes, PersistentSetOptions(codec='binary'))
+ctx.storage.persistent.set("logo", png_bytes, PersistentSetOptions(codec="binary"))
 
-stored = ctx.storage.persistent.get('logo')  # raw bytes back, unchanged
+stored = ctx.storage.persistent.get("logo")  # raw bytes back, unchanged
 ```
 
 ### Frontend
@@ -470,10 +475,14 @@ EXTENSIONS_EPHEMERAL_STORAGE = {
     "CACHE_REDIS_URL": "redis://localhost:6379/2",
     "MAX_TTL": 604800,  # 7 days maximum TTL
     "MAX_VALUE_SIZE": 100 * 1024,  # 100 KB maximum per stored value
+    # Shared keys each extension may create over the REST API (None: no limit)
+    "MAX_REST_SHARED_KEYS": 1000,
 }
 ```
 
 For development, the default `SupersetMetastoreCache` stores data in the metadata database.
+
+Each extension's count of REST-created shared keys is a single cache entry, `superset-ext:<extension id>:rest-shared-index`, read and rewritten in full on each counted write. At the default limit it is about 90 KB; on memcached, whose default item size limit is 1 MB, keep `MAX_REST_SHARED_KEYS` well under about 11,000. To reset an extension's count, delete that cache entry (for example with `cache_manager.extension_ephemeral_state_cache.delete(...)` from `superset shell`), or set `MAX_REST_SHARED_KEYS` to `None`, which drops the entry the next time the frontend writes a shared key that is new or that it created (an update of a backend-created key leaves it). Keys created before a reset are counted again the next time the frontend updates them.
 
 ### Tier 3: Persistent Storage
 
@@ -495,11 +504,11 @@ from superset_core.extensions.storage.persistent import PersistentSetOptions
 ctx = get_context()
 
 ctx.storage.persistent.set(
-    'private_note',
-    'draft',
+    "private_note",
+    "draft",
     PersistentSetOptions(encrypt=True),
 )
-note = ctx.storage.persistent.get('private_note')
+note = ctx.storage.persistent.get("private_note")
 ```
 
 Encryption protects a value at rest; it does not make an ordinary persistent

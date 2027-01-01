@@ -69,6 +69,13 @@ from superset.utils import network
 # All tests run in their own pytest process; unrelated background traffic is
 # explicitly exercised by the reference cases below.
 
+# The background helpers finish in milliseconds and no test measures them. Their
+# timeouts only end a hung helper, so they are sized to outlast a CI worker that
+# stalls for seconds. The socket timeout stays under the wait so that a hung
+# socket reports its own error.
+BACKGROUND_SOCKET_SECONDS: float = 10
+BACKGROUND_WAIT_SECONDS: float = 30
+
 
 def test_transport_rejects_ambiguous_form_and_json_payload() -> None:
     """OAuth form exchanges cannot accidentally send a second JSON request body."""
@@ -197,8 +204,10 @@ def _background_connection() -> None:
     """Complete real loopback traffic while a test's network patches are live."""
     with _server() as (port, _), ThreadPoolExecutor(1) as worker:
         connection: socket.socket = worker.submit(
-            urllib3.util.connection.create_connection, ("127.0.0.1", port), timeout=1
-        ).result(timeout=2)
+            urllib3.util.connection.create_connection,
+            ("127.0.0.1", port),
+            timeout=BACKGROUND_SOCKET_SECONDS,
+        ).result(timeout=BACKGROUND_WAIT_SECONDS)
         connection.close()
 
 
@@ -207,8 +216,10 @@ def _background_request() -> None:
         with requests.Session() as session:
             session.trust_env = False
             response: requests.Response = worker.submit(
-                session.get, f"http://127.0.0.1:{port}/background", timeout=1
-            ).result(timeout=2)
+                session.get,
+                f"http://127.0.0.1:{port}/background",
+                timeout=BACKGROUND_SOCKET_SECONDS,
+            ).result(timeout=BACKGROUND_WAIT_SECONDS)
         assert response.status_code == 200
     assert seen == [f"GET /background 127.0.0.1:{port}"]
 
@@ -393,7 +404,9 @@ def test_public_tls_ignores_background_loopback_lookups(
     resolved: list[str] = public_tls[1]
     assert socket.getaddrinfo("localhost", 443)
     with ThreadPoolExecutor(1) as worker:
-        assert worker.submit(socket.getaddrinfo, "127.0.0.1", 443).result(timeout=2)
+        assert worker.submit(socket.getaddrinfo, "127.0.0.1", 443).result(
+            timeout=BACKGROUND_WAIT_SECONDS
+        )
     assert resolved == []
     assert socket.getaddrinfo("public.example.test", 443)
     assert socket.getaddrinfo("public.example.test", 443)

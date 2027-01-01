@@ -39,6 +39,8 @@ const baseURL = serverURL.endsWith('/') ? serverURL : `${serverURL}/`;
 
 export default defineConfig({
   testDir: '.',
+  // Jest owns the *.test.ts helper tests that sit next to the generators.
+  testMatch: '**/*.spec.ts',
 
   globalSetup: '../global-setup.ts',
 

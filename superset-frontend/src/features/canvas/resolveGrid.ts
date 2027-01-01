@@ -192,7 +192,7 @@ const sizeOf = (layout: GridLayout, columns: number): [number, number] => [
   layout.rowSpan || 1,
 ];
 
-const clampRows = (rowSpan: number, limits?: SpanConstraints): number =>
+export const clampRows = (rowSpan: number, limits?: SpanConstraints): number =>
   Math.max(
     Math.min(rowSpan, limits?.maxRowSpan ?? rowSpan),
     limits?.minRowSpan ?? 1,

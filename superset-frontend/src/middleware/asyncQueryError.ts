@@ -25,9 +25,45 @@ import { t } from '@apache-superset/core/translation';
 
 const ERROR_DETAIL_TIMEOUT_MS = 5000;
 type CompletenessReason = 'incomplete' | 'unverified';
+type FailureReason = CompletenessReason | 'time_range_limit';
 type TaskFailureDetail = {
-  reason: CompletenessReason | null;
+  reason: FailureReason | null;
   errors: SupersetError<Record<string, unknown>>[];
+};
+
+// Keep aligned with the reason codes of TimeRangeLimitError and
+// TimeRangeLimitsUnavailableError in superset/time_range_limits/policy.py.
+const TIME_RANGE_LIMIT_REASONS = new Set([
+  'MAX_SPAN_EXCEEDED',
+  'MAX_LOOK_BACK_EXCEEDED',
+  'MAX_LOOK_FORWARD_EXCEEDED',
+  'UNBOUNDED_RANGE',
+  'NO_VALID_RANGE',
+  'POLICY_UNAVAILABLE',
+]);
+
+/**
+ * A query task failed on the time range limits. Its details carry only a
+ * closed reason code, so the caller re-sends the request, whose synchronous
+ * check answers with the full error.
+ */
+export class TimeRangeLimitTaskError extends Error {
+  constructor() {
+    super(t('The time range is outside the allowed limits'));
+  }
+}
+
+const getFailureReason = (payload: unknown): FailureReason | null => {
+  if (!payload || typeof payload !== 'object') return null;
+  if (
+    'time_range_limit_error' in payload &&
+    typeof payload.time_range_limit_error === 'string' &&
+    TIME_RANGE_LIMIT_REASONS.has(payload.time_range_limit_error)
+  )
+    return 'time_range_limit';
+  if (!('semantic_result_error' in payload)) return null;
+  const reason = payload.semantic_result_error;
+  return reason === 'incomplete' || reason === 'unverified' ? reason : null;
 };
 
 const fetchFailureDetail = async (
@@ -50,13 +86,7 @@ const fetchFailureDetail = async (
       task.task_type !== 'superset.query_object_v1'
     )
       return null;
-    const payload = 'payload' in task ? task.payload : null;
-    const reason =
-      payload &&
-      typeof payload === 'object' &&
-      'semantic_result_error' in payload
-        ? payload.semantic_result_error
-        : null;
+    const reason = getFailureReason('payload' in task ? task.payload : null);
     const properties = 'properties' in task ? task.properties : null;
     const errors: SupersetError<Record<string, unknown>>[] =
       properties &&
@@ -70,11 +100,7 @@ const fetchFailureDetail = async (
               typeof error.extra?.tab_id === 'string',
           )
         : [];
-    return {
-      reason:
-        reason === 'incomplete' || reason === 'unverified' ? reason : null,
-      errors,
-    };
+    return { reason, errors };
   } catch {
     // Access revocation, unavailable details and malformed responses all fall back.
     return null;
@@ -109,6 +135,9 @@ export const getAsyncQueryError = async (
       return Object.assign(new Error(t('Authorization needed')), { errors });
     }
     const reasons = details?.map(detail => detail?.reason ?? null);
+    if (reasons?.some(reason => reason === 'time_range_limit')) {
+      return new TimeRangeLimitTaskError();
+    }
     // Keep this fixed guidance aligned with SemanticResultCompletenessError
     // in superset/exceptions.py; never substitute text from task details.
     // A mixed failure must not imply that this guidance fixes every failed query.

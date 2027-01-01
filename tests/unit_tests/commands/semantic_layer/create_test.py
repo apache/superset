@@ -491,8 +491,8 @@ def test_create_semantic_view_uniqueness_around_lookup(
     from superset.commands.semantic_layer.create import CreateSemanticViewCommand
 
     layer: MagicMock = MagicMock()
-    layer.implementation.prepare_view_configuration.side_effect = (
-        lambda name, config: config
+    layer.implementation.prepare_view_configuration.side_effect = lambda name, config: (
+        config
     )
     layer.implementation.get_semantic_views.return_value = set()
     mocker.patch(
@@ -543,8 +543,8 @@ def test_create_semantic_view_duplicate_added_during_lookup(
     )
 
     layer: MagicMock = MagicMock()
-    layer.implementation.prepare_view_configuration.side_effect = (
-        lambda name, config: config
+    layer.implementation.prepare_view_configuration.side_effect = lambda name, config: (
+        config
     )
     mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO.find_by_uuid",
@@ -582,8 +582,8 @@ def test_create_semantic_view_lookup_failure(
 
     caplog.set_level(logging.INFO, logger="superset.commands.semantic_layer.create")
     layer: MagicMock = MagicMock()
-    layer.implementation.prepare_view_configuration.side_effect = (
-        lambda name, config: config
+    layer.implementation.prepare_view_configuration.side_effect = lambda name, config: (
+        config
     )
     layer.implementation.get_semantic_view.return_value = None
     layer.implementation.get_semantic_view.side_effect = failure
@@ -636,8 +636,8 @@ def test_create_semantic_view_malformed_configuration(
     from superset.commands.semantic_layer.exceptions import SemanticViewInvalidError
 
     layer: MagicMock = MagicMock()
-    layer.implementation.prepare_view_configuration.side_effect = (
-        lambda name, config: config
+    layer.implementation.prepare_view_configuration.side_effect = lambda name, config: (
+        config
     )
     mocker.patch(
         "superset.commands.semantic_layer.create.SemanticLayerDAO.find_by_uuid",

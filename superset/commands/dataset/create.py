@@ -35,6 +35,7 @@ from superset.commands.dataset.exceptions import (
     TEMPLATE_RENDER_ERRORS,
     TemplateParamsInvalidValidationError,
 )
+from superset.commands.dataset.sql_location import derive_catalog_schema_from_sql
 from superset.commands.utils import populate_subjects
 from superset.connectors.sqla.partition_mapping import (
     FEATURE_FLAG as PARTITION_FILTER_MAPPING,
@@ -58,7 +59,7 @@ from superset.models.helpers import (
     parse_template_params,
     template_params_for_access_check,
 )
-from superset.sql.parse import process_jinja_sql, Table
+from superset.sql.parse import Table
 from superset.utils.decorators import on_error, transaction
 
 if TYPE_CHECKING:
@@ -73,9 +74,9 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=DatasetCreateFailedError))
     def run(self) -> Model:
-        self.validate()
+        properties = self._validated_properties()
 
-        dataset = DatasetDAO.create(attributes=self._properties)
+        dataset = DatasetDAO.create(attributes=properties)
         try:
             dataset.fetch_metadata()
         except OAuth2RedirectError:
@@ -104,21 +105,31 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
                         # ``lazy_gettext`` messages aren't ``str``, so
                         # marshmallow won't wrap them into a list on its own.
                         [str(ex.message)],
-                        field_name="sql" if self._properties.get("sql") else "table",
+                        field_name="sql" if properties.get("sql") else "table",
                     )
                 ]
             ) from ex
 
-        self._validate_partition_mapping_after_sync(dataset)
+        self._validate_partition_mapping_after_sync(dataset, properties)
         return dataset
 
-    def validate(self) -> None:  # noqa: C901
+    def validate(self) -> None:
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:  # noqa: C901
+        """
+        Return the dataset attributes to persist.
+
+        Normalization (database object, derived catalog and schema, editors)
+        is applied to a copy. ``self._properties`` stays the submitted payload.
+        """
+        properties = dict(self._properties)
         exceptions: list[ValidationError] = []
-        database_id = self._properties["database"]
-        catalog = self._properties.get("catalog")
-        schema = self._properties.get("schema")
-        table_name = self._properties["table_name"]
-        sql = self._properties.get("sql")
+        database_id = properties["database"]
+        catalog = properties.get("catalog")
+        schema = properties.get("schema")
+        table_name = properties["table_name"]
+        sql = properties.get("sql")
         # The access check below must render the SQL with the same template
         # params that will be stored and executed, so a templated table
         # reference is authorized as the table it actually resolves to rather
@@ -131,7 +142,7 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
         if sql:
             try:
                 template_params = parse_template_params(
-                    self._properties.get("template_params")
+                    properties.get("template_params")
                 )
             except ValueError:
                 template_params_valid = False
@@ -141,91 +152,24 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
         database = DatasetDAO.get_database_by_id(database_id)
         if not database:
             exceptions.append(DatabaseNotFoundValidationError())
-        self._properties["database"] = database
+        properties["database"] = database
 
         # Validate uniqueness
         if database:
             if not catalog:
-                catalog = self._properties["catalog"] = database.get_default_catalog()
+                catalog = properties["catalog"] = database.get_default_catalog()
+            elif not database.allow_multi_catalog:
+                catalog = properties["catalog"] = database.normalize_catalog(catalog)
 
-            if sql:
-                try:
-                    # Render with the params chart execution exposes, so the
-                    # derived schema comes from the SQL the access check sees.
-                    parse_result = process_jinja_sql(
-                        sql,
-                        database,
-                        template_params_for_access_check(template_params),
-                    )
-                except Exception:  # pylint: disable=broad-exception-caught
-                    logger.debug(
-                        "Keeping submitted dataset schema because optional SQL "
-                        "template processing failed",
-                        exc_info=True,
-                    )
-                else:
-                    script = parse_result.script
-                    tables = {table for table in parse_result.tables if table.table}
-                    if len(tables) != len(parse_result.tables):
-                        logger.debug(
-                            "Ignoring empty table-name parser artifacts while deriving "
-                            "the dataset schema"
-                        )
-
-                    if script.has_unparseable_statement:
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL contains "
-                            "an unparseable statement"
-                        )
-                    elif script.has_show_statement():
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL contains "
-                            "a metadata statement"
-                        )
-                    elif script.has_mutation():
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL mutates "
-                            "database state"
-                        )
-                    elif script.changes_default_schema():
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL changes "
-                            "the default schema"
-                        )
-                    elif script.has_quoted_table_location():
-                        logger.debug(
-                            "Keeping submitted dataset schema because a quoted table "
-                            "location may have case-sensitive identity"
-                        )
-                    elif not tables:
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL has no "
-                            "table references"
-                        )
-                    elif any(table.schema is None for table in tables):
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL has an "
-                            "unqualified table reference"
-                        )
-                    elif (
-                        len(
-                            qualified_table_locations := {
-                                (table.catalog, table.schema) for table in tables
-                            }
-                        )
-                        != 1
-                    ):
-                        logger.debug(
-                            "Keeping submitted dataset schema because the SQL spans "
-                            "multiple catalog/schema locations"
-                        )
-                    else:
-                        derived_catalog, derived_schema = next(
-                            iter(qualified_table_locations)
-                        )
-                        schema = self._properties["schema"] = derived_schema
-                        if derived_catalog is not None:
-                            catalog = self._properties["catalog"] = derived_catalog
+            if sql and (
+                location := derive_catalog_schema_from_sql(
+                    sql, database, template_params
+                )
+            ):
+                derived_catalog, schema = location
+                properties["schema"] = schema
+                if derived_catalog is not None:
+                    catalog = properties["catalog"] = derived_catalog
 
             table = Table(table_name, schema, catalog)
 
@@ -287,14 +231,17 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
 
         # Datasets have editors only — there is no ``sqlatable_viewers`` table,
         # so a ``viewers`` key would be dropped by the DAO's ``setattr`` loop.
-        populate_subjects(self._properties, exceptions, include_viewers=False)
+        populate_subjects(properties, exceptions, include_viewers=False)
 
-        self._validate_partition_mapping(exceptions)
+        self._validate_partition_mapping(exceptions, properties)
 
         if exceptions:
             raise DatasetInvalidError(exceptions=exceptions)
+        return properties
 
-    def _validate_partition_mapping(self, exceptions: list[ValidationError]) -> None:
+    def _validate_partition_mapping(
+        self, exceptions: list[ValidationError], properties: dict[str, Any]
+    ) -> None:
         """
         Reject a partition mapping that cannot work, at create time too.
 
@@ -318,15 +265,15 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
         if not is_feature_enabled(PARTITION_FILTER_MAPPING):
             return
 
-        partition_column = self._properties.get("partition_column")
-        database = self._properties.get("database")
+        partition_column = properties.get("partition_column")
+        database = properties.get("database")
         if not partition_column or not database:
             # No database means the caller already has a
             # `DatabaseNotFoundValidationError`; there is no engine to validate
             # a mapping against and no value in a second error about it.
             return
 
-        partition_mapped_column = self._properties.get("partition_mapped_column")
+        partition_mapped_column = properties.get("partition_mapped_column")
         for issue in validate_partition_mapping(
             column_names={
                 name
@@ -344,7 +291,9 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
                     ValidationError(str(issue.message), field_name=issue.field)
                 )
 
-    def _validate_partition_mapping_after_sync(self, dataset: "SqlaTable") -> None:
+    def _validate_partition_mapping_after_sync(
+        self, dataset: "SqlaTable", properties: dict[str, Any]
+    ) -> None:
         """
         Reject a mapping naming a column the dataset turns out not to have.
 
@@ -375,7 +324,7 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
         if not is_feature_enabled(PARTITION_FILTER_MAPPING):
             return
 
-        partition_column = self._properties.get("partition_column")
+        partition_column = properties.get("partition_column")
         if not partition_column:
             return
 
@@ -384,7 +333,7 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
             for issue in validate_partition_mapping(
                 column_names={column.column_name for column in dataset.columns},
                 partition_column=partition_column,
-                partition_mapped_column=self._properties.get("partition_mapped_column"),
+                partition_mapped_column=properties.get("partition_mapped_column"),
                 main_dttm_col=dataset.main_dttm_col,
                 transform=None,
                 engine=dataset.database.backend,

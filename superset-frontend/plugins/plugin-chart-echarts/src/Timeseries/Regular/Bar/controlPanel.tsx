@@ -27,6 +27,7 @@ import { GenericDataType } from '@apache-superset/core/common';
 import {
   checkColumnType,
   ControlPanelConfig,
+  ControlPanelSectionConfig,
   ControlPanelsContainerProps,
   ControlSetRow,
   ControlStateMapping,
@@ -34,6 +35,7 @@ import {
   D3_TIME_FORMAT_DOCS,
   formatSelectOptions,
   getStandardizedControls,
+  isCustomControlItem,
   sections,
   sharedControls,
 } from '@superset-ui/chart-controls';
@@ -54,6 +56,7 @@ import {
   yAxisMinInterval,
   forceMaxInterval,
   colorByPrimaryAxisSection,
+  createXAxisContinuousNumericControl,
 } from '../../../controls';
 
 import { OrientationType } from '../../types';
@@ -63,8 +66,33 @@ import {
 } from '../../constants';
 import { StackControlsValue } from '../../../constants';
 
-const { logAxis, minorSplitLine, truncateYAxis, yAxisBounds, orientation } =
-  DEFAULT_FORM_DATA;
+const {
+  logAxis,
+  minorSplitLine,
+  truncateYAxis,
+  yAxisBounds,
+  orientation,
+  showAverageLine,
+} = DEFAULT_FORM_DATA;
+
+// Every series of this chart is a bar, so the opt-out only depends on the
+// x-axis type.
+const xAxisContinuousNumericControl = createXAxisContinuousNumericControl(
+  () => true,
+);
+
+const barQuerySection: ControlPanelSectionConfig = {
+  ...sections.echartsTimeSeriesQueryWithXAxisSort,
+  controlSetRows:
+    sections.echartsTimeSeriesQueryWithXAxisSort.controlSetRows.flatMap(row =>
+      row.some(
+        item =>
+          isCustomControlItem(item) && item.name === 'xAxisForceCategorical',
+      )
+        ? [row, [xAxisContinuousNumericControl]]
+        : [row],
+    ),
+};
 
 function createAxisTitleControl(axis: 'x' | 'y'): ControlSetRow[] {
   const isXAxis = axis === 'x';
@@ -345,7 +373,7 @@ function createAxisControl(axis: 'x' | 'y'): ControlSetRow[] {
 
 const config: ControlPanelConfig = {
   controlPanelSections: [
-    sections.echartsTimeSeriesQueryWithXAxisSort,
+    barQuerySection,
     sections.advancedAnalyticsControls,
     sections.annotationsAndLayersControls,
     sections.forecastIntervalControls,
@@ -390,6 +418,20 @@ const config: ControlPanelConfig = {
         ['color_scheme'],
         ['time_shift_color'],
         ...showValueSectionWithoutStream,
+        [
+          {
+            name: 'show_average_line',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Show average line'),
+              renderTrigger: true,
+              default: showAverageLine,
+              description: t(
+                'Draw a dashed line at the average of all bars not hidden from the legend. Stacked bars count as their total. Not available with a forecast.',
+              ),
+            },
+          },
+        ],
         ...colorByPrimaryAxisSection,
         [
           {

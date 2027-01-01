@@ -452,6 +452,30 @@ class TestDatasetApi(SupersetTestCase):
         gamma_role.permissions.remove(main_db_pvm)
         self.items_to_delete = [dataset]
 
+    def test_get_dataset_list_gamma_editor_without_grant(self):
+        """
+        Dataset API: a gamma editor without any datasource, schema or database
+        grant sees the dataset they edit, and not one they don't edit
+        """
+        gamma = self.get_user(GAMMA_USERNAME)
+        get_or_create_user_subject(gamma.id)
+        db.session.commit()
+        main_db = get_main_database()
+        edited = self.insert_dataset(
+            "ab_user", [gamma.id], main_db, fetch_metadata=False
+        )
+        not_edited = self.insert_dataset(
+            "ab_role", [self.get_user(ADMIN_USERNAME).id], main_db, fetch_metadata=False
+        )
+        self.items_to_delete = [edited, not_edited]
+
+        self.login(GAMMA_USERNAME)
+        rv = self.get_assert_metric("api/v1/dataset/", "get_list")
+        assert rv.status_code == 200
+        ids = {row["id"] for row in json.loads(rv.data.decode("utf-8"))["result"]}
+        assert edited.id in ids
+        assert not_edited.id not in ids
+
     def test_get_dataset_related_database_gamma(self):
         """
         Dataset API: Test get dataset related databases gamma
@@ -2671,13 +2695,15 @@ class TestDatasetApi(SupersetTestCase):
 
             assert any(
                 filename.endswith(
-                    f"datasets/test_db_connection_1/test_dataset_{first_dataset.id}.yaml"
+                    f"datasets/test_db_connection_1_{first_connection.id}"
+                    f"/test_dataset_{first_dataset.id}.yaml"
                 )
                 for filename in filenames
             )
             assert any(
                 filename.endswith(
-                    f"datasets/test_db_connection_2/test_dataset_{second_dataset.id}.yaml"
+                    f"datasets/test_db_connection_2_{second_connection.id}"
+                    f"/test_dataset_{second_dataset.id}.yaml"
                 )
                 for filename in filenames
             )
@@ -3270,9 +3296,11 @@ class TestDatasetApi(SupersetTestCase):
         assert new_dataset is not None
         assert new_dataset.id != dataset.id
         assert new_dataset.table_name == "Dupe1"
-        assert len(new_dataset.columns) == 2
-        assert new_dataset.columns[0].column_name == "id"
-        assert new_dataset.columns[1].column_name == "name"
+        # the relationship has no ORDER BY, so the columns can load in any order
+        assert sorted(column.column_name for column in new_dataset.columns) == [
+            "id",
+            "name",
+        ]
         self.items_to_delete = [new_dataset]
 
     @pytest.mark.usefixtures("create_datasets")

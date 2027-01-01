@@ -75,3 +75,27 @@ test('get dataset id from path params', () => {
   setupLocation(`${EXPLORE_BASE_URL}table/42/`);
   expect(getParsedExploreURLParams().toString()).toEqual('datasource_id=42');
 });
+
+test('preserves encoded characters in Explore query parameters', () => {
+  setupLocation(
+    `${EXPLORE_BASE_URL}?slice_id=56&department=R%26D%2BOperations&label=%2520`,
+  );
+
+  expect([...getParsedExploreURLParams()]).toEqual([
+    ['slice_id', '56'],
+    ['department', 'R&D+Operations'],
+    ['label', '%20'],
+  ]);
+});
+
+test('preserves special characters and empty values from form_data', () => {
+  const formData = JSON.stringify({ group: 'A&B', filter: null });
+  setupLocation(
+    `${EXPLORE_BASE_URL}?form_data=${encodeURIComponent(formData)}`,
+  );
+
+  expect([...getParsedExploreURLParams()]).toEqual([
+    ['group', 'A&B'],
+    ['filter', ''],
+  ]);
+});

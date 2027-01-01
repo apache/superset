@@ -434,14 +434,6 @@ export function listColumnUsage(usage: ColumnUsage): ColumnUsageEntry[] {
 }
 
 /**
- * Fetches column metadata from the datasource's underlying table/view.
- * Used to sync dataset columns with the database schema.
- *
- * @param datasource - The datasource object
- * @param signal - Optional AbortSignal to cancel the request
- * @returns Promise Array of column metadata objects
- */
-/**
  * The parts of a partition filter mapping whose columns a sync just removed.
  *
  * Returns the fields to patch onto the datasource, or `null` when nothing needs
@@ -477,6 +469,14 @@ export function clearDanglingPartitionMapping(
   return null;
 }
 
+/**
+ * Fetches column metadata from the datasource's underlying table/view.
+ * Used to sync dataset columns with the database schema.
+ *
+ * @param datasource - The datasource object
+ * @param signal - Optional AbortSignal to cancel the request
+ * @returns Promise Array of column metadata objects
+ */
 export async function fetchSyncedColumns(
   datasource: DatasourceForSync,
   signal?: AbortSignal,

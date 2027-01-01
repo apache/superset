@@ -1638,6 +1638,130 @@ def test_execute_sql_task_with_mutation(
     mock_conn.commit.assert_called()
 
 
+@pytest.mark.parametrize(
+    ("executed_sql", "committed"),
+    [("INSERT INTO users VALUES (1)", True), ("SELECT 1", False)],
+    ids=["mutator-write", "read"],
+)
+def test_execute_sql_task_commits_write_from_per_statement_mutator(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+    executed_sql: str,
+    committed: bool,
+) -> None:
+    """A read the per-statement mutator turned into a write is committed."""
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    mock_query.database = mock_database
+    mock_query.select_as_cta = False
+    mock_query.sql = "SELECT 1"
+
+    mocker.patch(
+        "superset.sql.execution.celery_task._get_query", return_value=mock_query
+    )
+    mocker.patch(
+        "superset.sql.execution.celery_task.execute_sql_with_cursor",
+        return_value=[(executed_sql, mock_result_set, 5.0, 1)],
+    )
+    mocker.patch("superset.sql.execution.celery_task.results_backend", None)
+    mocker.patch("superset.sql.execution.celery_task.db.session")
+    mocker.patch("superset.dataframe.df_to_records", return_value=[])
+    mocker.patch("superset.sql.execution.celery_task.security_manager")
+    mocker.patch.dict(current_app.config, {"STATS_LOGGER": MagicMock()})
+
+    from .conftest import setup_mock_raw_connection
+
+    mock_conn = setup_mock_raw_connection(mock_database)
+
+    execute_sql_task(123, "SELECT 1")
+
+    assert mock_conn.commit.called is committed
+
+
+def _setup_worker_recheck_mocks(
+    mocker: MockerFixture,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+) -> MagicMock:
+    """Wire a DML-off worker run and return the mocked execution, un-called."""
+    from .conftest import setup_mock_raw_connection
+
+    mock_database.allow_dml = False
+    mock_database.db_engine_spec.engine = "postgresql"
+    mock_database.db_engine_spec.run_multiple_statements_as_one = False
+    mock_database.db_engine_spec.allows_sql_comments = True
+    mock_query.database = mock_database
+
+    mocker.patch(
+        "superset.sql.execution.celery_task._get_query", return_value=mock_query
+    )
+    exec_cursor = mocker.patch(
+        "superset.sql.execution.celery_task.execute_sql_with_cursor",
+        return_value=[("SELECT 1", mock_result_set, 1.0, 1)],
+    )
+    mocker.patch("superset.sql.execution.celery_task.results_backend", None)
+    mocker.patch("superset.sql.execution.celery_task.db.session")
+    mocker.patch("superset.sql.execution.celery_task.security_manager")
+    mocker.patch.dict(current_app.config, {"STATS_LOGGER": MagicMock()})
+    setup_mock_raw_connection(mock_database)
+    return exec_cursor
+
+
+def test_execute_sql_task_rejects_surfaced_mutation_before_execution(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+) -> None:
+    """The worker entry re-checks the regenerated text before it executes.
+
+    ``execute_sql_task`` carries the validated mutation count down to
+    ``_execute_sql_statements``. Given the gate's count (0, a lone ``SELECT``),
+    regenerated text that re-parses into a second, mutating statement must be
+    rejected before any execution. This drives the full task entry point, so it
+    goes red if the count stops being carried between ``execute_sql_task`` and
+    ``_execute_sql_statements`` (the companion test below is the counterpart).
+    """
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    exec_cursor = _setup_worker_recheck_mocks(
+        mocker, mock_query, mock_database, mock_result_set
+    )
+
+    execute_sql_task(123, "SELECT 1; DROP TABLE users", validated_mutation_count=0)
+
+    exec_cursor.assert_not_called()
+
+
+def test_execute_sql_task_without_carried_count_executes(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+    mock_result_set: MagicMock,
+) -> None:
+    """Counterpart: with no carried count the recomputed baseline hides the gap.
+
+    Kept alongside the test above so a regression that drops the carried count
+    is visible: without it, the baseline is taken from the already-regenerated
+    text and the surfaced mutation is treated as validated, so the worker runs.
+    """
+    from superset.sql.execution.celery_task import execute_sql_task
+
+    exec_cursor = _setup_worker_recheck_mocks(
+        mocker, mock_query, mock_database, mock_result_set
+    )
+
+    execute_sql_task(123, "SELECT 1; DROP TABLE users")  # no carried count
+
+    exec_cursor.assert_called()
+
+
 def test_execute_sql_task_with_results_backend(
     mocker: MockerFixture,
     app_context: None,
@@ -4110,3 +4234,32 @@ def test_execute_sql_task_oauth2_connection_prompt(
         for r in records
     )
     assert not any(r.levelno >= logging.WARNING or r.exc_info for r in records)
+
+
+def test_celery_retry_clears_previous_cursor_handle(
+    mocker: MockerFixture,
+    app_context: None,
+    mock_query: MagicMock,
+    mock_database: MagicMock,
+) -> None:
+    """A retry without a handle must not publish the previous cursor's ID."""
+    from superset.constants import QUERY_CANCEL_KEY
+    from superset.sql.execution import celery_task
+
+    from .conftest import setup_mock_raw_connection
+
+    mock_query.database = mock_database
+    mock_query.extra = {QUERY_CANCEL_KEY: "previous-cursor", "unrelated": True}
+    mock_database.db_engine_spec.get_cancel_query_id.return_value = None
+    setup_mock_raw_connection(mock_database)
+    mocker.patch.object(celery_task, "_get_query", return_value=mock_query)
+    mocker.patch.object(celery_task.db, "session")
+
+    def execute(**kwargs: Any) -> list[Any]:
+        """Inspect the metadata before the replacement cursor executes."""
+        assert QUERY_CANCEL_KEY not in mock_query.extra
+        assert mock_query.extra["unrelated"] is True
+        return []
+
+    mocker.patch.object(celery_task, "execute_sql_with_cursor", side_effect=execute)
+    celery_task._execute_sql_statements(123, "SELECT 1", None)

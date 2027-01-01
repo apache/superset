@@ -80,6 +80,7 @@ from superset.mcp_service.utils.oauth2_utils import (
 from superset.mcp_service.utils.tool_errors import report_tool_error, safe_error
 from superset.mcp_service.utils.url_utils import get_superset_base_url
 from superset.semantic_layers.access import SemanticLayersDisabledError
+from superset.time_range_limits.telemetry import limit_path
 from superset.utils import json
 
 if TYPE_CHECKING:
@@ -110,6 +111,7 @@ def _finalize_response(payload: object) -> GenerateChartResponse:
         openWorldHint=False,
     ),
 )
+@limit_path("mcp")
 async def generate_chart(  # noqa: C901
     request: Annotated[
         GenerateChartRequest,
@@ -127,8 +129,9 @@ async def generate_chart(  # noqa: C901
 ) -> GenerateChartResponse:
     """Preview a chart; optionally save.
 
-    Call get_chart_type_schema(chart_type) for the fields, required fields,
-    and working examples of a chart type before building config. It also
+    Call list_chart_types to choose a chart_type, then
+    get_chart_type_schema(chart_type) for its fields, required fields,
+    and working examples before building config. It also
     confirms whether host-gated types such as interactive_pivot are available.
 
     IMPORTANT BEHAVIOR:
@@ -141,8 +144,7 @@ async def generate_chart(  # noqa: C901
       ad-hoc aggregation and SQL metrics are not supported on semantic views.
     - MUST include chart_type in config (one of: 'xy', 'table', 'pie', 'bullet',
       'sunburst', 'gauge', 'treemap_v2', 'bubble_v2', 'funnel', 'heatmap_v2',
-      'radar',
-      'pivot_table',
+      'radar', 'sankey_v2', 'pivot_table',
       'mixed_timeseries',
       'handlebars', 'big_number', 'histogram', 'box_plot', 'waterfall',
       'gantt', 'country_map', 'world_map', 'deck_scatter', plus host-gated
@@ -174,7 +176,11 @@ async def generate_chart(  # noqa: C901
     - "funnel" / "conversion funnel" -> chart_type='funnel'
     - "heatmap" / "density grid" -> chart_type='heatmap_v2'
     - "radar" / "spider" / "multi-metric comparison" -> chart_type='radar'
+    - "sankey" / "flow diagram" -> chart_type='sankey_v2'
     - "custom HTML template" -> chart_type='handlebars'
+    - "map of regions in a country" -> chart_type='country_map'
+    - "map of countries" -> chart_type='world_map'
+    - "points on a map" / "locations" -> chart_type='deck_scatter'
     - "histogram" / "distribution" -> chart_type='histogram'
     - "box plot" / "box and whisker" -> chart_type='box_plot'
     - "waterfall" / "bridge" -> chart_type='waterfall'
@@ -889,13 +895,8 @@ async def generate_chart(  # noqa: C901
             from superset.mcp_service.chart.schemas import serialize_chart_object
             from superset.models.slice import Slice
 
-            # Re-fetch with eager-loaded relationships to avoid detached
-            # instance errors when serialize_chart_object accesses .tags
-            # and .editors.  The preceding commit may invalidate the session
-            # in multi-tenant environments; on failure, build a minimal
-            # chart_data dict from scalar attributes that are already loaded
-            # — relationship fields (editors, tags) would trigger
-            # lazy-loading on the same dead session.
+            # Return scalar fields if the re-fetch fails with a database error.
+            # See docs/decisions/mcp-post-commit-responses.md.
             try:
                 chart = (
                     ChartDAO.find_by_id(

@@ -28,9 +28,10 @@ save/restore for nested contexts.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Callable, Iterator
+from typing import Any
 
 from superset_core.extensions.types import BaseExtension, Manifest
 

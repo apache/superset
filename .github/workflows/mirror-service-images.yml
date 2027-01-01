@@ -36,14 +36,19 @@
 #      → Run workflow), or wait for the weekly schedule.
 #   2. In the org's Packages settings, set each mirrored package's visibility
 #      to **public** (apache/superset → ci/postgres, ci/mysql, ci/redis,
-#      ci/presto). Public visibility is what lets fork CI pull without auth.
+#      ci/presto, ci/hive, ci/hadoop-namenode, ci/hadoop-datanode,
+#      ci/hive-metastore-postgresql). Public visibility is what lets fork CI
+#      pull without auth.
 #   3. Only then merge the follow-up that repoints the `services.*.image`
 #      refs at these GHCR copies and drops the `credentials:` blocks.
 #
-# NOTE: this mirrors only the images declared as `services:` containers (the
-# ones that broke forks). The `bde2020` hive-metastore image pulled via
-# `docker compose` in the Presto/Hive job is a separate path and is left for
-# a follow-up.
+# The `bde2020` Hadoop/Hive images are not `services:` containers: the
+# Presto/Hive job starts them with `docker compose` from
+# scripts/databases/hive/docker-compose.yml. That job pulls each image from
+# this mirror first and falls back to Docker Hub per image when the mirror
+# copy is missing, private or unreachable, so it needs no follow-up step:
+# it keeps working before the bootstrap and stops hitting Docker Hub once
+# the packages are public.
 
 name: Mirror service images to GHCR
 
@@ -73,12 +78,18 @@ jobs:
       matrix:
         # Keep this list in sync with the `services.*.image` refs in
         # superset-e2e.yml, superset-python-integrationtest.yml, and
-        # superset-python-presto-hive.yml.
+        # superset-python-presto-hive.yml, and with the images in
+        # scripts/databases/hive/docker-compose.yml. The destination name is
+        # the part after the last `/`, so every entry needs a distinct one.
         image:
           - postgres:17-alpine
           - redis:7-alpine
           - mysql:8.0
           - starburstdata/presto:350-e.6
+          - bde2020/hadoop-namenode:2.0.0-hadoop2.7.4-java8
+          - bde2020/hadoop-datanode:2.0.0-hadoop2.7.4-java8
+          - bde2020/hive:2.3.2-postgresql-metastore
+          - bde2020/hive-metastore-postgresql:2.3.0
     steps:
       - name: Log in to Docker Hub (authenticated source pulls)
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

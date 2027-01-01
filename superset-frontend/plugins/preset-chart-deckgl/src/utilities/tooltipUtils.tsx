@@ -88,17 +88,25 @@ function extractValue(
   fieldName: string,
   checkPoints = true,
 ): any {
-  // Tooltip fields can come from transformed feature props, extraProps, or
-  // metric maps depending on chart path, so check all canonical containers.
-  let value =
-    o.object?.[fieldName] ||
-    o.object?.extraProps?.[fieldName] ||
-    o.object?.metrics?.[fieldName] ||
-    o.object?.properties?.[fieldName] ||
-    o.object?.data?.[fieldName] ||
-    '';
+  // A column or metric can share its name with a prop the layer computes: Path
+  // scales `width` and Scatter scales `radius`. Its own value is in extraProps,
+  // which wins even when that value is empty.
+  const extraProps = o.object?.extraProps ?? {};
+  if (Object.prototype.hasOwnProperty.call(extraProps, fieldName)) {
+    return { value: extraProps[fieldName] ?? '', allValues: [] };
+  }
 
-  if (!value && checkPoints && Array.isArray(o.object?.points)) {
+  // Tooltip fields can come from transformed feature props or metric maps
+  // depending on chart path, so check all canonical containers.
+  let value =
+    [
+      o.object?.[fieldName],
+      o.object?.metrics?.[fieldName],
+      o.object?.properties?.[fieldName],
+      o.object?.data?.[fieldName],
+    ].find(v => v !== undefined && v !== null && v !== '') ?? '';
+
+  if (value === '' && checkPoints && Array.isArray(o.object?.points)) {
     const allVals = o.object.points
       .map((pt: any) => pt[fieldName])
       .filter((v: any) => v !== undefined && v !== null);
@@ -147,24 +155,18 @@ function buildFieldBasedTooltipItems(
 
     if (!label || !fieldName) return;
 
-    let { value } = extractValue(o, fieldName);
-    // we use an empty string as sentinal for "missing value"
-    // but want to keep other falsy values like '0'
-    if (value === '' && item.item_type === 'metric') {
-      value = o.object?.metric || '';
-    }
+    const extracted = extractValue(o, fieldName);
+    let { value } = extracted;
 
     if (
       formData.viz_type === 'deck_screengrid' &&
-      !value &&
-      Array.isArray(o.object?.points)
+      extracted.allValues.length > 0
     ) {
-      const { allValues } = extractValue(o, fieldName);
-      if (allValues.length > 0) {
-        value = allValues.join(', ');
-      }
+      value = extracted.allValues.join(', ');
     }
 
+    // we use an empty string as sentinel for "missing value"
+    // but want to keep other falsy values like '0'
     if (value !== '') {
       const formattedValue =
         value === NULL_CATEGORY_KEY
@@ -263,11 +265,7 @@ function processTooltipContentItem(
   if (!fieldName) return {};
 
   const extractResult = extractValue(o, fieldName);
-  let { value } = extractResult;
-
-  if (item?.item_type === 'metric' && value === '') {
-    value = o.object?.metric || '';
-  }
+  const { value } = extractResult;
 
   if (formData.viz_type === 'deck_screengrid' && !value) {
     return createScreenGridData(o, fieldName, extractResult);
@@ -281,7 +279,9 @@ function processTooltipContentItem(
     };
   }
 
-  if (value !== '') {
+  // The template data starts as a copy of the layer's props, so an empty value
+  // has to replace a prop of the same name.
+  if (value !== '' || o.object?.[fieldName] != null) {
     return { [fieldName]: value };
   }
 
@@ -411,7 +411,7 @@ export function useTooltipContent(
 
 export function createTooltipContent(
   formData: QueryFormData,
-  defaultTooltipGenerator: (o: JsonObject) => JSX.Element,
+  defaultTooltipGenerator: (o: JsonObject) => JSX.Element | null,
 ) {
   return (o: JsonObject) => {
     if (

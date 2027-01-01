@@ -31,7 +31,6 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import object_session, Session
-from sqlalchemy.pool import SingletonThreadPool, StaticPool
 from sqlalchemy.sql import Select
 from superset_core.semantic_layers.context import (
     ExecutionMethod,
@@ -56,6 +55,7 @@ from superset.semantic_layers.exceptions import provider_code
 from superset.semantic_layers.registry import registry, semantic_layer_context
 from superset.semantic_layers.transport import build_provider_transport
 from superset.utils import json
+from superset.utils.metadata import has_sqlite_transaction, independent_metadata_engine
 
 if TYPE_CHECKING:
     from superset.semantic_layers.models import SemanticLayer
@@ -109,34 +109,15 @@ def metadata_namespace(connection: Connection) -> str:
     value: bytes | None = connection.scalar(_namespace_statement())
     if value is not None:
         return _decode_namespace(value)
-    if connection.dialect.name == "sqlite" and getattr(
-        connection.connection.driver_connection, "in_transaction", False
-    ):
+    if has_sqlite_transaction(connection):
         # A separate writer could wait on this caller's SQLite transaction.
         # Do not commit or roll back caller work to make bootstrap possible.
         raise ValueError(
             "Initialize the semantic execution namespace "
             "before starting a SQLite transaction"
         )
-    engine: Engine = connection.engine
-    if connection.dialect.name == "sqlite" and isinstance(
-        engine.pool, (SingletonThreadPool, StaticPool)
-    ):
-        # These pools share the caller's connection; recreating them loses an
-        # in-memory store. The transaction guard above protects caller writes.
+    with independent_metadata_engine(connection) as engine:
         return _install_namespace(engine)
-    # A separate pool preserves the configured connection creator/on-connect
-    # hooks without waiting for capacity held by this caller in the original pool.
-    bootstrap: Engine = Engine(
-        engine.pool.recreate(),
-        engine.dialect,
-        engine.url,
-        execution_options=engine.get_execution_options(),
-    )
-    try:
-        return _install_namespace(bootstrap)
-    finally:
-        bootstrap.dispose()
 
 
 def _namespace_statement() -> Select:
