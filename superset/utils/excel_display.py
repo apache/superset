@@ -155,7 +155,7 @@ def d3_time_to_excel(d3_time_format: str | None) -> str | None:
     """Translate a Python/d3 strftime string into an Excel date format."""
     if not d3_time_format or "%" not in d3_time_format:
         return None
-    if d3_time_format.startswith("local!"):
+    if "local!" in d3_time_format:
         # The viewer's time zone is not known here
         return None
     excel = ""

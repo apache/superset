@@ -114,7 +114,13 @@ def test_d3_time_to_excel_unsupported_directives() -> None:
 
 @pytest.mark.parametrize(
     "d3_format",
-    ["local!%Y-%m-%d %H:%M:%S", "local!%d-%m-%Y %H:%M:%S", "local!%H:%M:%S"],
+    [
+        "local!%Y-%m-%d %H:%M:%S",
+        "local!%d-%m-%Y %H:%M:%S",
+        "local!%H:%M:%S",
+        # The chart trims the format, so this one is in the viewer's time too
+        " local!%H:%M",
+    ],
 )
 def test_d3_time_to_excel_skips_viewer_local_formats(d3_format: str) -> None:
     """The viewer's time zone is unknown, so the cell keeps its default format."""
