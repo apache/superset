@@ -1333,7 +1333,7 @@ All MCP settings go in `superset_config.py`. Defaults are defined in `superset/m
 | `MCP_CANVAS_AGENT_PUBLISH` | `True` | Whether agents may publish canvases. `False` removes `commit_canvas_draft`, `convert_dashboard_to_canvas`, `duplicate_canvas` and `restore_canvas_version`, so drafts are published from the canvas page. |
 | `MCP_DISABLED_TOOLS` | `set()`       | Set of tool names to remove from the MCP server at startup. Disabled tools are never advertised to AI clients during tool discovery. Useful when a custom extension tool should replace a built-in Superset tool. See [Disabling built-in tools](#disabling-built-in-tools). |
 | `MCP_STRUCTURED_OUTPUT_ENABLED` | `False` | Advertise native tool `outputSchema` metadata and return matching `structuredContent`. The text-only default supports clients and transport bridges that cannot encode structured results. Enable only after validating every MCP client and bridge used by the deployment. |
-| `MCP_RESULT_CONTRACT_ENABLED` | `False` | Add a `result_status` envelope (status, stable error code, completeness, filter enforcement) to classified JSON tool results, flag failures with `isError`, and advertise the contract at initialize. See [Result status contract](#result-status-contract). |
+| `MCP_RESULT_CONTRACT_ENABLED` | `False` | Add a `result_status` envelope (status, stable error code, completeness, filter enforcement) to classified JSON tool results, flag failures with `isError`, and advertise the contract at initialize. Even when disabled, all-empty results can be cached, while failed-plus-empty chart, dashboard, and Canvas results bypass caching. See [Result status contract](#result-status-contract). |
 | `MCP_DISABLED_CHART_PLUGINS` | `frozenset()` | Set of chart type plugin names (e.g. `"handlebars"`) to hide from `list_chart_types`, `generate_chart` and `get_chart_type_schema`, which returns a `DISABLED_CHART_TYPE` error for them. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_CHART_PLUGIN_ENABLED_FUNC` | `None`        | Callable `(chart_type: str) -> bool` evaluated per registry lookup for dynamic enable/disable decisions. Takes precedence over `MCP_DISABLED_CHART_PLUGINS` when set. See [Disabling chart type plugins](#disabling-chart-type-plugins). |
 | `MCP_HELLO_PAGE` | `None` | Dict of overrides for the page the MCP endpoint shows to browsers that open it directly. Keys are merged over the defaults (`title`, `server_key`, `app_name` and, when `APP_ICON` resolves to a URL, `logo_url`, all derived from `APP_NAME`/`APP_ICON`); other keys such as `show_transport` and `clients` are passed through to the page. A non-dict value is ignored with a warning. Example: `MCP_HELLO_PAGE = {"title": "Acme MCP Server"}`. |
@@ -1720,7 +1720,7 @@ Every MCP request passes through a middleware stack before reaching the tool fun
 
 | Middleware                          | Purpose                                                                                | Default                                               |
 | ----------------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| `ResultContractMiddleware`          | Adds `result_status` to classified results and flags failures (outermost)                    | Disabled (enable via `MCP_RESULT_CONTRACT_ENABLED`)   |
+| `ResultContractMiddleware`          | Adds `result_status` to classified results and flags failures (outermost)              | Disabled (enable via `MCP_RESULT_CONTRACT_ENABLED`)   |
 | `ToolResultCompatibilityMiddleware` | Gates structured results and sanitizes errors that escape the inner error handler      | Enabled                                               |
 | `LoggingMiddleware`                 | Logs each tool call with user, parameters, and duration                                | Enabled                                               |
 | `GlobalErrorHandlerMiddleware`      | Catches unhandled exceptions and sanitizes sensitive data before it reaches the client | Enabled                                               |
@@ -1778,6 +1778,15 @@ because they may be intentional content.
 
 This opt-in contract is experimental and is not a stable client API. Its
 version, fields, and client rules may change before stabilization.
+
+Merge prerequisite: https://github.com/apache/superset/pull/48351 must land first
+so data tools can supply filter-enforcement and completeness evidence. Without
+that evidence, many results report `filters: unverified` or
+`completeness: unknown`, and strict reporting mode blocks use of their numbers.
+Keep `MCP_RESULT_CONTRACT_ENABLED = False` (the default) until that prerequisite
+is available; do not treat missing evidence as verified or complete. The default
+disables contract envelopes and capability advertisement, not the shared cache
+classification described in the configuration table.
 
 A reporting client cannot tell from a tool result alone whether it may use the
 numbers: tools return expected failures as error schemas with `isError: false`,

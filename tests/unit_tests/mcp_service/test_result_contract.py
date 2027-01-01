@@ -1012,6 +1012,39 @@ def test_documented_truncated_info_shape_matches_contract(tool: str) -> None:
     assert "`completeness` and `filters` are present for data tools only" not in section
 
 
+@pytest.mark.parametrize("requirement", ["dependency", "cache", "middleware-table"])
+def test_result_contract_rollout_documentation(requirement: str) -> None:
+    """Keep rollout prerequisites and default-off cache semantics visible."""
+    from pathlib import Path
+
+    docs = (
+        Path(__file__).parents[3] / "docs/admin_docs/configuration/mcp-server.mdx"
+    ).read_text()
+    if requirement == "dependency":
+        section = docs.split("### Result status contract", 1)[1].split(
+            "### Error Sanitization", 1
+        )[0]
+        assert "https://github.com/apache/superset/pull/48351" in section
+        assert "must land first" in section
+        assert "strict reporting mode blocks" in section
+    elif requirement == "cache":
+        row = next(
+            line
+            for line in docs.splitlines()
+            if line.startswith("| `MCP_RESULT_CONTRACT_ENABLED`")
+        )
+        assert "Even when disabled" in row
+        assert "all-empty" in row
+        assert "failed-plus-empty chart, dashboard, and Canvas" in row
+        assert "bypass caching" in row
+    else:
+        section = docs.split("### Middleware Pipeline", 1)[1]
+        rows = section.split("\n\n", 3)[2].splitlines()
+        assert len(rows) > 2
+        widths = {tuple(map(len, row.split("|"))) for row in rows}
+        assert len(widths) == 1
+
+
 def test_result_contract_is_documented_as_experimental() -> None:
     """Warn adopters that the opt-in contract is not a stable client API."""
     from pathlib import Path
