@@ -51,7 +51,7 @@ const MutedLine = styled.div`
     display: flex;
     align-items: center;
     gap: ${theme.sizeUnit}px;
-    color: ${theme.colorTextTertiary};
+    color: ${theme.colorTextSecondary};
     font-size: ${theme.fontSizeSM}px;
     cursor: default;
   `}

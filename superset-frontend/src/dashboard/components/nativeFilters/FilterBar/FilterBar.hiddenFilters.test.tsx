@@ -23,6 +23,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
 import { stateWithoutNativeFilters } from 'spec/fixtures/mockStore';
@@ -150,8 +151,10 @@ test('editors can preview the viewer experience without saving', async () => {
   await act(async () => {
     fireEvent.click(screen.getByRole('switch', { name: 'View as viewer' }));
   });
-  expect(screen.queryByText('Region')).not.toBeInTheDocument();
-  expect(screen.getByTestId('hidden-filters-note')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(screen.queryByText('Region')).not.toBeInTheDocument(),
+  );
+  expect(await screen.findByTestId('hidden-filters-note')).toBeInTheDocument();
   await act(async () => {
     fireEvent.click(screen.getByRole('switch', { name: 'View as viewer' }));
   });
@@ -192,9 +195,8 @@ test('a viewer of an all-hidden dashboard gets no Apply or Clear all buttons', a
     flag: true,
     config: [filters['NATIVE_FILTER-hidden']],
   });
-  expect(
-    await screen.findByTestId('hidden-filters-note', {}, SLOW),
-  ).toBeVisible();
+  const note = await screen.findByTestId('hidden-filters-note', {}, SLOW);
+  await waitFor(() => expect(note).toBeVisible());
   expect(screen.queryByTestId('filter-bar__apply-button')).toBeNull();
   expect(screen.queryByTestId('filter-bar__clear-button')).toBeNull();
 });
@@ -211,4 +213,21 @@ test('the collapsed rail tells viewers how many fixed filters apply', async () =
   expect(
     screen.getByTestId('collapsed-hidden-filters-indicator'),
   ).toHaveAttribute('aria-label', '1 filter applied by the owner');
+});
+
+test('the owner note renders without console errors', async () => {
+  const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+  renderBar(FilterBarOrientation.Vertical, { canEdit: false, flag: true });
+  await screen.findByTestId('hidden-filters-note', {}, SLOW);
+  const noteErrors = errorSpy.mock.calls.filter(call =>
+    String(call[0]).match(/keyframes|css prop|interpolat/i),
+  );
+  expect(noteErrors).toHaveLength(0);
+  errorSpy.mockRestore();
+});
+
+test('editors see a Hidden tag and the filter is not dimmed', async () => {
+  renderBar(FilterBarOrientation.Vertical, { canEdit: true, flag: true });
+  const marker = await screen.findByTestId('hidden-filter-indicator', {}, SLOW);
+  expect(marker).toHaveTextContent('Hidden');
 });

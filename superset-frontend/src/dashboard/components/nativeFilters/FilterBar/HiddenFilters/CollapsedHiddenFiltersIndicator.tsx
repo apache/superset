@@ -17,9 +17,10 @@
  * under the License.
  */
 import { memo } from 'react';
-import { keyframes, styled } from '@apache-superset/core/theme';
+import { styled } from '@apache-superset/core/theme';
 import { Badge, Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
+import AnimatedCollapse from './AnimatedCollapse';
 import {
   isHiddenNativeFiltersEnabled,
   useHiddenFiltersSummary,
@@ -29,20 +30,11 @@ import {
   getHiddenFiltersTooltip,
 } from '../../hiddenFilterUtils';
 
-const popIn = keyframes`
-  from { opacity: 0; transform: scale(0.8); }
-  to { opacity: 1; transform: scale(1); }
-`;
-
 const Indicator = styled.span`
   ${({ theme }) => `
     display: inline-flex;
     margin-top: ${theme.sizeUnit * 3}px;
-    color: ${theme.colorTextTertiary};
-    animation: ${popIn} ${theme.motionDurationMid} ease-out;
-    @media (prefers-reduced-motion: reduce) {
-      animation: none;
-    }
+    color: ${theme.colorTextSecondary};
   `}
 `;
 
@@ -52,25 +44,25 @@ const Indicator = styled.span`
  */
 const CollapsedHiddenFiltersIndicator = () => {
   const { hiddenInScopeCount, isViewerView } = useHiddenFiltersSummary();
-  if (
-    !isHiddenNativeFiltersEnabled() ||
-    !isViewerView ||
-    hiddenInScopeCount === 0
-  ) {
-    return null;
-  }
+  const show =
+    isHiddenNativeFiltersEnabled() && isViewerView && hiddenInScopeCount > 0;
   const label = getHiddenFiltersNoteText(hiddenInScopeCount);
   return (
-    <Tooltip title={`${label}. ${getHiddenFiltersTooltip()}`} placement="right">
-      <Indicator
-        data-test="collapsed-hidden-filters-indicator"
-        aria-label={label}
+    <AnimatedCollapse show={show} animateOnMount>
+      <Tooltip
+        title={`${label}. ${getHiddenFiltersTooltip()}`}
+        placement="right"
       >
-        <Badge count={hiddenInScopeCount} size="small" color="grey">
-          <Icons.EyeInvisibleOutlined iconSize="l" />
-        </Badge>
-      </Indicator>
-    </Tooltip>
+        <Indicator
+          data-test="collapsed-hidden-filters-indicator"
+          aria-label={label}
+        >
+          <Badge count={hiddenInScopeCount} size="small" color="grey">
+            <Icons.EyeInvisibleOutlined iconSize="l" />
+          </Badge>
+        </Indicator>
+      </Tooltip>
+    </AnimatedCollapse>
   );
 };
 

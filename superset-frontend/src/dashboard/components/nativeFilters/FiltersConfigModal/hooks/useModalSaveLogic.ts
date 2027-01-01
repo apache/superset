@@ -28,6 +28,9 @@ import {
 import type { FormInstance } from '@superset-ui/core/components';
 import { useDispatch } from 'react-redux';
 import { updateCascadeParentIds } from 'src/dashboard/actions/nativeFilters';
+import { setPreviewAsViewer } from 'src/dashboard/actions/dashboardState';
+import { addSuccessToast } from 'src/components/MessageToasts/actions';
+import { hasHiddenStatusChange } from '../../hiddenFilterUtils';
 import type { FiltersConfigFormHandle } from '../FiltersConfigForm/FiltersConfigForm';
 import {
   NativeFiltersForm,
@@ -362,6 +365,11 @@ export function useModalSaveLogic({
         };
       }
 
+      const hiddenStatusChanged = hasHiddenStatusChange(
+        saveChanges.filterChanges?.modified ?? [],
+        filterConfigMap,
+      );
+
       if (saveChanges.filterChanges || saveChanges.customizationChanges) {
         try {
           await onSave(saveChanges);
@@ -369,6 +377,17 @@ export function useModalSaveLogic({
           // The save reported its own error. Leave the pending changes and the
           // unsaved items in place so the modal still holds the user's work.
           return;
+        }
+        if (hiddenStatusChanged) {
+          dispatch(
+            addSuccessToast(t('Filter visibility for viewers was updated.'), {
+              duration: 8000,
+              action: {
+                label: t('View as viewer'),
+                onClick: () => dispatch(setPreviewAsViewer(true)),
+              },
+            }),
+          );
         }
         resetForm(true);
       }

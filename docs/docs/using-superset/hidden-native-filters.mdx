@@ -54,11 +54,11 @@ ignored.
 
 1. Edit the dashboard and open **Add or edit filters and controls**.
 2. Select the filter and open its **Settings** section.
-3. Turn on **Hide from viewers**, then save.
+3. Turn on **Hide from viewers**, then save. The change applies to viewers as soon as you save. The confirmation message has a **View as viewer** button to preview it.
 
 Give a hidden filter a default value. A hidden filter with no default value
 narrows nothing, and a hidden filter that requires a value cannot be filled in
-by viewers. The configuration dialog warns you about both cases.
+by viewers. The configuration dialog warns you about both cases. If a hidden select filter's default value is no longer in the data, the dialog and the filter bar warn you too, and viewers see "No data matches the filters set by the dashboard owner." on the affected charts.
 
 Hiding and showing a filter again keeps its configuration and default value.
 The hidden setting is part of the dashboard definition, so it survives export,
@@ -66,8 +66,7 @@ import and **Save as**.
 
 ## What editors see
 
-Editors still see hidden filters in the filter bar, marked with an eye-off icon
-and shown muted. Turn on **View as viewer** in the filter bar to preview the
+Editors still see hidden filters in the filter bar, marked with a **Hidden** tag. Turn on **View as viewer** in the filter bar to preview the
 dashboard the way viewers see it. Nothing is saved.
 
 ## What viewers see

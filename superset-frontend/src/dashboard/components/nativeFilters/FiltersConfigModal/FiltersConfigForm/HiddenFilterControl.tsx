@@ -20,7 +20,7 @@ import { memo } from 'react';
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
 import { Alert } from '@apache-superset/core/components';
-import { FormItem, InfoTooltip, Switch } from '@superset-ui/core/components';
+import { Checkbox, FormItem, InfoTooltip } from '@superset-ui/core/components';
 import {
   getHiddenFilterHelpText,
   isHiddenNativeFiltersEnabled,
@@ -28,10 +28,15 @@ import {
 
 const Row = styled.div`
   ${({ theme }) => `
-    display: flex;
-    align-items: center;
-    gap: ${theme.sizeUnit * 2}px;
-    margin: ${theme.sizeUnit * 2}px 0;
+    margin-bottom: ${theme.sizeUnit * 2}px;
+  `}
+`;
+
+const HelperText = styled.div`
+  ${({ theme }) => `
+    margin: ${theme.sizeUnit}px 0 0 ${theme.sizeUnit * 6}px;
+    font-size: ${theme.fontSizeSM}px;
+    color: ${theme.colorTextSecondary};
   `}
 `;
 
@@ -40,6 +45,8 @@ const WarningWrapper = styled.div`
     margin-bottom: ${theme.sizeUnit * 4}px;
   `}
 `;
+
+type FormValues = { filters?: Record<string, { hidden?: boolean }> };
 
 type HiddenFilterControlProps = {
   filterId: string;
@@ -78,14 +85,26 @@ const HiddenFilterControl = ({
           valuePropName="checked"
           noStyle
         >
-          <Switch
-            size="small"
-            aria-label={t('Hide from viewers')}
-            onChange={onChange}
-          />
+          <Checkbox onChange={onChange}>
+            {t('Hide from viewers')}&nbsp;
+            <InfoTooltip placement="top" tooltip={getHiddenFilterHelpText()} />
+          </Checkbox>
         </FormItem>
-        <span>{t('Hide from viewers')}</span>
-        <InfoTooltip placement="top" tooltip={getHiddenFilterHelpText()} />
+        <FormItem
+          noStyle
+          shouldUpdate={(prev: FormValues, next: FormValues) =>
+            prev.filters?.[filterId]?.hidden !==
+            next.filters?.[filterId]?.hidden
+          }
+        >
+          {({ getFieldValue }) =>
+            getFieldValue(['filters', filterId, 'hidden']) && (
+              <HelperText data-test="hidden-filter-helper">
+                {t('Takes effect for viewers as soon as you save.')}
+              </HelperText>
+            )
+          }
+        </FormItem>
       </Row>
       {warning && (
         <WarningWrapper>

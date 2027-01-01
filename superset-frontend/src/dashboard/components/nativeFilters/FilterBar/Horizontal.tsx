@@ -50,6 +50,7 @@ import {
   UrlFilterIndicator,
 } from './UrlFilters/urlFilterUtils';
 import UrlFilterTag from './UrlFilters/UrlFilterTag';
+import { isHiddenNativeFiltersEnabled } from '../hiddenFilters';
 import ViewerPreviewToggle from './HiddenFilters/ViewerPreviewToggle';
 import ViewerHiddenFiltersNote from './HiddenFilters/ViewerHiddenFiltersNote';
 
@@ -63,13 +64,18 @@ const HorizontalBar = styled.div`
   `}
 `;
 
-const HorizontalBarContent = styled.div`
-  ${({ theme }) => `
+const HorizontalBarContent = styled.div<{ fixedHeight: boolean }>`
+  ${({ theme, fixedHeight }) => `
     display: flex;
     flex-direction: row;
     flex-wrap: nowrap;
     align-items: center;
     justify-content: flex-start;
+    ${
+      /* A fixed row height keeps the dashboard from moving while hidden
+         filters collapse, expand or re-measure. */
+      fixedHeight ? `height: ${theme.sizeUnit * 11}px;` : ''
+    }
     .loading {
       margin: ${theme.sizeUnit * 2}px auto ${theme.sizeUnit * 2}px;
       padding: 0;
@@ -212,7 +218,7 @@ const HorizontalFilterBar: FC<HorizontalBarProps> = ({
 
   return (
     <HorizontalBar {...getFilterBarTestId()}>
-      <HorizontalBarContent>
+      <HorizontalBarContent fixedHeight={isHiddenNativeFiltersEnabled()}>
         {!isInitialized ? (
           <Loading position="inline-centered" size="s" muted />
         ) : (

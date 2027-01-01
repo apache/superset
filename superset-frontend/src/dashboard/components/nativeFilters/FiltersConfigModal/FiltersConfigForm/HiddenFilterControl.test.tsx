@@ -31,20 +31,24 @@ afterEach(() => {
   window.featureFlags = {};
 });
 
-test('shows the hide switch with the help text when the flag is on', async () => {
+test('shows the hide checkbox with the help text when the flag is on', async () => {
   window.featureFlags = { HIDDEN_NATIVE_FILTERS: true };
   renderControl({});
-  const toggle = screen.getByRole('switch', { name: 'Hide from viewers' });
+  const toggle = screen.getByRole('checkbox', { name: /Hide from viewers/ });
   expect(toggle).not.toBeChecked();
+  expect(screen.queryByTestId('hidden-filter-helper')).toBeNull();
   await userEvent.click(toggle);
   expect(toggle).toBeChecked();
+  expect(screen.getByTestId('hidden-filter-helper')).toHaveTextContent(
+    'Takes effect for viewers as soon as you save.',
+  );
 });
 
 test('reflects a stored hidden value', () => {
   window.featureFlags = { HIDDEN_NATIVE_FILTERS: true };
   renderControl({ initialValue: true });
   expect(
-    screen.getByRole('switch', { name: 'Hide from viewers' }),
+    screen.getByRole('checkbox', { name: /Hide from viewers/ }),
   ).toBeChecked();
 });
 
@@ -56,5 +60,5 @@ test('warns editors when a hidden filter has no value', () => {
 
 test('renders no control when the flag is off', () => {
   renderControl({ initialValue: true });
-  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
 });

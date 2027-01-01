@@ -99,7 +99,7 @@ export const DraggableFilter: FC<FilterTabTitleProps> = ({
           alt={t('Move icon')}
           viewBox="4 4 16 16"
         />
-        <div css={{ flex: 1 }}>{children}</div>
+        <div css={{ flex: 1, minWidth: 0 }}>{children}</div>
       </Container>
     </div>
   );

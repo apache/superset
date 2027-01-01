@@ -17,9 +17,10 @@
  * under the License.
  */
 import { memo } from 'react';
-import { keyframes, styled } from '@apache-superset/core/theme';
+import { styled } from '@apache-superset/core/theme';
 import { Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
+import AnimatedCollapse from './AnimatedCollapse';
 import { FilterBarOrientation } from 'src/dashboard/types';
 import {
   isHiddenNativeFiltersEnabled,
@@ -30,11 +31,6 @@ import {
   getHiddenFiltersTooltip,
 } from '../../hiddenFilterUtils';
 
-const fadeIn = keyframes`
-  from { opacity: 0; transform: translateY(-2px); }
-  to { opacity: 1; transform: translateY(0); }
-`;
-
 const NoteContainer = styled.div<{ horizontal: boolean }>`
   ${({ theme, horizontal }) => `
     display: flex;
@@ -42,12 +38,8 @@ const NoteContainer = styled.div<{ horizontal: boolean }>`
     gap: ${theme.sizeUnit}px;
     padding: ${theme.sizeUnit}px ${horizontal ? theme.sizeUnit * 2 : theme.sizeUnit * 4}px;
     font-size: ${theme.fontSizeSM}px;
-    color: ${theme.colorTextTertiary};
+    color: ${theme.colorTextSecondary};
     white-space: nowrap;
-    animation: ${fadeIn} ${theme.motionDurationMid} ease-out;
-    @media (prefers-reduced-motion: reduce) {
-      animation: none;
-    }
   `}
 `;
 
@@ -61,24 +53,19 @@ const ViewerHiddenFiltersNote = ({
   orientation: FilterBarOrientation;
 }) => {
   const { hiddenInScopeCount, isViewerView } = useHiddenFiltersSummary();
-  if (
-    !isHiddenNativeFiltersEnabled() ||
-    !isViewerView ||
-    hiddenInScopeCount === 0
-  ) {
-    return null;
-  }
+  const show =
+    isHiddenNativeFiltersEnabled() && isViewerView && hiddenInScopeCount > 0;
+  const horizontal = orientation === FilterBarOrientation.Horizontal;
   return (
-    <Tooltip title={getHiddenFiltersTooltip()} placement="bottom">
-      <NoteContainer
-        horizontal={orientation === FilterBarOrientation.Horizontal}
-        data-test="hidden-filters-note"
-      >
-        <Icons.EyeInvisibleOutlined iconSize="s" />
-        <span>{getHiddenFiltersNoteText(hiddenInScopeCount)}</span>
-        <Icons.InfoCircleOutlined iconSize="s" />
-      </NoteContainer>
-    </Tooltip>
+    <AnimatedCollapse show={show} horizontal={horizontal} animateOnMount>
+      <Tooltip title={getHiddenFiltersTooltip()} placement="bottom">
+        <NoteContainer horizontal={horizontal} data-test="hidden-filters-note">
+          <Icons.EyeInvisibleOutlined iconSize="s" />
+          <span>{getHiddenFiltersNoteText(hiddenInScopeCount)}</span>
+          <Icons.InfoCircleOutlined iconSize="s" />
+        </NoteContainer>
+      </Tooltip>
+    </AnimatedCollapse>
   );
 };
 

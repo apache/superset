@@ -147,22 +147,37 @@ const ItemTitleContainer = forwardRef<HTMLDivElement, Props>(
           className={classNames.join(' ')}
           aria-selected={isActive}
         >
-          <div css={{ display: 'flex', width: '100%', alignItems: 'center' }}>
-            <div
-              css={{
-                alignItems: 'center',
-                display: 'flex',
-                wordBreak: 'break-all',
-              }}
-            >
-              {isRemoved ? t('(Removed)') : getItemTitle(id)}
-            </div>
+          <div
+            css={{
+              display: 'flex',
+              flex: 1,
+              minWidth: 0,
+              alignItems: 'center',
+            }}
+          >
+            {isRemoved ? (
+              <div>{t('(Removed)')}</div>
+            ) : (
+              <Tooltip title={getItemTitle(id)} placement="top">
+                <div
+                  css={{
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {getItemTitle(id)}
+                </div>
+              </Tooltip>
+            )}
             {!isRemoved && hiddenFilterIds.has(id) && (
               <Tooltip title={t('Hidden from viewers')}>
                 <Icons.EyeInvisibleOutlined
                   className="hidden-filter-marker"
                   iconSize="s"
                   css={css`
+                    flex-shrink: 0;
                     margin-left: 8px;
                     opacity: 0.6;
                   `}
@@ -195,7 +210,9 @@ const ItemTitleContainer = forwardRef<HTMLDivElement, Props>(
               </button>
             )}
           </div>
-          <div css={{ alignSelf: 'flex-start', marginLeft: 'auto' }}>
+          <div
+            css={{ alignSelf: 'flex-start', marginLeft: 'auto', flexShrink: 0 }}
+          >
             {isRemoved ? null : (
               <Icons.DeleteOutlined
                 iconSize="l"
