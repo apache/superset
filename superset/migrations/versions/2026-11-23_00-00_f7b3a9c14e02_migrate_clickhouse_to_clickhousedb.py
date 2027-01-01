@@ -70,8 +70,11 @@ Rows left on the legacy driver
 * a plaintext HTTP row on port 443 or 8443: ``clickhouse-connect`` turns TLS on
   for those ports whatever ``secure`` says, so the row would silently become a
   TLS connection;
-* a non-empty ``encrypted_extra``, which can replace the driver's
-  ``connect_args`` wholesale and is not inspected here;
+* an ``encrypted_extra`` that decrypts to a non-empty JSON object (which can
+  replace the driver's ``connect_args`` wholesale and is not inspected here),
+  or that cannot be decrypted or parsed. Connections saved through the UI or
+  API without secrets store an encrypted ``{}``, which does not block the
+  migration;
 * a non-default native port, or native TLS (``secure=true``), neither of which
   maps to a known HTTP port without the server's configuration;
 * a rewritten URI that would overflow the ``dbs.sqlalchemy_uri`` column;
@@ -90,7 +93,8 @@ would keep opening the URI editor instead of the new form.
 
 Credentials live in the separately encrypted ``password`` column (the URI only
 carries the masked placeholder), which this migration never reads or writes;
-``extra`` is only read, and ``encrypted_extra`` is only checked for presence.
+``extra`` is only read, and ``encrypted_extra`` is only decrypted to check
+whether it is empty; it is never rewritten.
 
 Rollback
 --------
@@ -119,6 +123,7 @@ from hashlib import sha256
 import sqlalchemy as sa
 from alembic import op
 
+from superset.extensions import encrypted_field_factory
 from superset.migrations.shared.utils import create_table, drop_table
 from superset.utils import json
 
@@ -291,12 +296,35 @@ def _migrate_uri(uri: str) -> str | None:
         return None
 
 
-def _check_extra(extra: str | None, encrypted_extra: str | None) -> None:
-    """Raise when ``extra`` passes driver arguments that may not carry over."""
-    if encrypted_extra:
+def _check_encrypted_extra(encrypted_extra: str | None) -> None:
+    """Raise unless ``encrypted_extra`` is absent or decrypts to an empty object.
+
+    The UI and API store an encrypted ``{}`` when no secrets are supplied, so
+    presence alone says nothing. Only a non-empty payload (which can replace
+    ``connect_args`` wholesale), or one that cannot be read, blocks the row.
+    Error messages never include the decrypted content.
+    """
+    if not encrypted_extra:
+        return
+    try:
+        field = encrypted_field_factory.create(sa.Text)
+        decrypted = field.process_result_value(encrypted_extra, op.get_bind().dialect)
+        parsed = json.loads(decrypted) if decrypted else {}
+    except Exception as ex:  # pylint: disable=broad-except
+        raise UnconvertibleError("encrypted_extra could not be decrypted") from ex
+    if parsed is None:
+        return
+    if not isinstance(parsed, dict):
+        raise UnconvertibleError("encrypted_extra is not a JSON object")
+    if parsed:
         raise UnconvertibleError(
             "encrypted_extra can override the driver arguments and is not inspected"
         )
+
+
+def _check_extra(extra: str | None, encrypted_extra: str | None) -> None:
+    """Raise when ``extra`` passes driver arguments that may not carry over."""
+    _check_encrypted_extra(encrypted_extra)
     if not extra:
         return
     try:

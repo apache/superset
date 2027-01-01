@@ -29,6 +29,8 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy.engine import Engine
 
+from superset.extensions import encrypted_field_factory
+
 migration = import_module(
     "superset.migrations.versions."
     "2026-11-23_00-00_f7b3a9c14e02_migrate_clickhouse_to_clickhousedb"
@@ -489,16 +491,59 @@ def test_upgrade_logs_plaintext_tls_port_rows(engine: Engine, caplog) -> None:
     assert "id=1" in caplog.text
 
 
-def test_upgrade_skips_rows_with_encrypted_extra(engine: Engine, caplog) -> None:
-    """encrypted_extra can replace connect_args wholesale, so it is not guessed at."""
+def _encrypt(payload: str) -> str:
+    """Encrypt the way the ``dbs.encrypted_extra`` column does."""
+    field = encrypted_field_factory.create(sa.Text)
+    return field.process_bind_param(payload, sa.engine.default.DefaultDialect())
+
+
+@pytest.mark.parametrize(
+    "encrypted_extra",
+    [
+        lambda: None,
+        lambda: "",
+        lambda: _encrypt("{}"),
+        lambda: _encrypt("null"),
+    ],
+)
+def test_upgrade_migrates_rows_with_empty_encrypted_extra(
+    engine: Engine, encrypted_extra
+) -> None:
+    """The UI/API store an encrypted ``{}`` when no secrets are supplied."""
+    _seed(
+        engine,
+        {1: f"clickhouse://user:{MASK}@host:8123/db"},
+        encrypted_extras={1: encrypted_extra()},
+    )
+
+    _run(engine, upgrading=True)
+
+    assert _uris(engine) == {1: f"clickhousedb+connect://user:{MASK}@host:8123/db"}
+    assert _methods(engine) == {1: "dynamic_form"}
+
+
+@pytest.mark.parametrize(
+    "encrypted_extra",
+    [
+        lambda: _encrypt('{"connect_args": {"verify": "/ca.pem"}}'),
+        lambda: _encrypt("[]"),
+        lambda: _encrypt("not json"),
+        lambda: "ciphertext",
+    ],
+)
+def test_upgrade_skips_rows_with_unsafe_encrypted_extra(
+    engine: Engine, caplog, encrypted_extra
+) -> None:
+    """Non-empty, non-object, or unreadable encrypted_extra is not guessed at."""
     uri = f"clickhouse://user:{MASK}@host:8123/db"
-    _seed(engine, {1: uri}, encrypted_extras={1: "ciphertext"})
+    _seed(engine, {1: uri}, encrypted_extras={1: encrypted_extra()})
 
     _run(engine, upgrading=True)
 
     assert _uris(engine) == {1: uri}
     assert _methods(engine) == {1: "sqlalchemy_form"}
     assert "id=1" in caplog.text
+    assert "/ca.pem" not in caplog.text
 
 
 @pytest.mark.parametrize(
