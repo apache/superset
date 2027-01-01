@@ -38,7 +38,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Iterable
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, getcontext, localcontext, ROUND_HALF_UP
 from functools import lru_cache
 from typing import Any
 
@@ -308,6 +308,13 @@ def format_d3(d3_format: str, value: float) -> str:
         # d3 formats an unknown type, uppercase letters included, as no type
         type_ = ""
 
+    # d3 limits significant digits separately from fractional places.
+    if precision is not None:
+        if type_ in ("", "g", "p", "r", "s"):
+            precision = max(1, min(21, precision))
+        else:
+            precision = min(20, precision)
+
     formatted = format_d3_magnitude(
         type_, abs(value), precision, trim, comma, d3_format
     )
@@ -549,7 +556,15 @@ def quantize_half_up(value: float, decimals: int) -> Decimal:
 
     :return: a ``Decimal`` rounded at the requested decimal place
     """
-    return Decimal(value).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
+    number = Decimal(value)
+    quantum = Decimal(1).scaleb(-decimals)
+    # Allow room for both the integer part and a carry when rounding up.
+    required = number.adjusted() + decimals + 2
+    if required > getcontext().prec:
+        with localcontext() as ctx:
+            ctx.prec = required
+            return number.quantize(quantum, rounding=ROUND_HALF_UP)
+    return number.quantize(quantum, rounding=ROUND_HALF_UP)
 
 
 def decimals_for_significant(value: float, precision: int) -> int:
