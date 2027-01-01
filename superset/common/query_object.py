@@ -1165,11 +1165,11 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         if grain in (TimeGrain.WEEK_ENDING_SATURDAY, TimeGrain.WEEK_ENDING_SUNDAY):
             # These label a week with its last day.
             width = relativedelta(days=1)
-        now = (
-            datetime.now(bound.tzinfo)
-            if bound.tzinfo
-            else get_dataset_now(self.datasource) or datetime.now()
-        )
+        # The same clock as the filter of the query, which reads it as the time
+        # shown: a dataset offset is already part of it.
+        now = get_dataset_now(self.datasource) or datetime.now()
+        if bound.tzinfo:
+            now = now.replace(tzinfo=timezone.utc).astimezone(bound.tzinfo)
         last_start = now - width
         if grain in WEEK_GRAINS and not df.index.empty:
             # A weekly rule labels its bins with one day of the week. Anywhere

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 
 import pandas as pd
@@ -34,6 +34,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
+from superset.common import query_object as query_object_module
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, TableColumn
 from superset.models.core import Database
@@ -318,10 +319,10 @@ def test_agrees_with_the_axis_about_the_hour_offset(
         assert _periods(table, "P1M") == ["2026-09-01 00:00", "2026-10-01 00:00"]
 
 
-@pytest.mark.parametrize("timezone", [None, "Asia/Tokyo", "America/New_York"])
+@pytest.mark.parametrize("dataset_timezone", [None, "Asia/Tokyo", "America/New_York"])
 @freeze_time("2026-11-18 23:30:00")
 def test_agrees_with_the_axis_about_the_dataset_timezone(
-    make_table: MakeTable, timezone: str | None
+    make_table: MakeTable, dataset_timezone: str | None
 ) -> None:
     """
     A dataset timezone changes the clock and the bounds, not the axis.
@@ -331,7 +332,7 @@ def test_agrees_with_the_axis_about_the_dataset_timezone(
     """
     table = make_table(
         ["2026-11-17 03:00:00", "2026-11-18 03:00:00", "2026-11-18 23:10:00"],
-        extra={"timezone": timezone} if timezone else None,
+        extra={"timezone": dataset_timezone} if dataset_timezone else None,
     )
 
     everything = _periods(table, "P1D", exclude=False)
@@ -464,6 +465,62 @@ def test_filling_the_time_range_does_not_add_the_period_again(
 
     assert last_date(exclude=False) > last
     assert last_date(exclude=True) == last
+
+
+@pytest.mark.parametrize("server_utc_offset", [0, 5.5, -8])
+@pytest.mark.parametrize("dataset_offset", [0, 2])
+@pytest.mark.parametrize("index_timezone", ["UTC", "Asia/Tokyo"])
+def test_filling_an_aware_axis_stops_where_the_filter_does(
+    make_table: MakeTable,
+    monkeypatch: pytest.MonkeyPatch,
+    server_utc_offset: float,
+    dataset_offset: int,
+    index_timezone: str,
+) -> None:
+    """
+    Explicit UTC offsets in the time range give a time zone aware axis.
+
+    The filter and the padding have to agree about the current hour there too,
+    whatever the clock of the server and the offset of the dataset are.
+    """
+    rows = [str(hour) for hour in pd.date_range("2026-11-17", "2026-11-20", freq="h")]
+    table = make_table(rows, offset=dataset_offset)
+
+    with freeze_time(NOW, tz_offset=server_utc_offset):
+
+        class ServerClock(query_object_module.datetime):
+            """freezegun shifts aware times by ``tz_offset`` too; a clock doesn't."""
+
+            @classmethod
+            def now(cls, tz: tzinfo | None = None) -> Any:
+                now = super().now(tz)
+                return now - timedelta(hours=server_utc_offset) if tz else now
+
+        monkeypatch.setattr(query_object_module, "datetime", ServerClock)
+        last_queried = pd.Timestamp(_periods(table, "PT1H")[-1], tz="UTC")
+        query_object = QueryObject(
+            datasource=table,
+            columns=[_axis("PT1H")],
+            extras={"time_grain_sqla": "PT1H", "exclude_incomplete_period": True},
+            to_dttm=datetime(2026, 11, 25, tzinfo=timezone.utc),
+            post_processing=[
+                {
+                    "operation": "resample",
+                    "options": {
+                        "method": "asfreq",
+                        "rule": "1h",
+                        "fill_value": 0,
+                        "fill_time_range": True,
+                    },
+                }
+            ],
+        )
+        # the series has no rows for the last few hours
+        index = pd.DatetimeIndex([last_queried - pd.Timedelta(hours=6)])
+        df = pd.DataFrame(index=index.tz_convert(index_timezone), data={"y": [1.0]})
+        filled = query_object.exec_post_processing(df)
+
+    assert filled.index[-1] == last_queried
 
 
 @freeze_time(NOW)
