@@ -684,8 +684,9 @@ def test_email_notification_error_preserves_header_data() -> None:
     from superset.reports.models import ReportRecipients, ReportRecipientType
     from superset.reports.notifications.base import NotificationContent
     from superset.reports.notifications.email import EmailNotification
+    from superset.utils.core import HeaderDataType
 
-    header_data = {
+    header_data: HeaderDataType = {
         "notification_format": "PNG",
         "notification_type": "Alert",
         "editors": [1],
@@ -709,4 +710,4 @@ def test_email_notification_error_preserves_header_data() -> None:
     )._get_content()
 
     assert email_content.header_data == header_data
-    assert "Query timed out" in email_content.body
+    assert "Contact the report owner for error details." in email_content.body
