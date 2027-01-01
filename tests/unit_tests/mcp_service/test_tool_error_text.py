@@ -332,6 +332,18 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         2,
     ): "UpdateCanvasCommand validation messages about the caller's changes",
     (
+        "canvas/tool/duplicate_canvas.py",
+        "_duplicate_canvas_impl",
+        "ValidationError",
+        1,
+    ): "CanvasDuplicateSchema validation messages about the caller's title",
+    (
+        "canvas/tool/duplicate_canvas.py",
+        "_duplicate_canvas_impl",
+        "CanvasInvalidError",
+        4,
+    ): "CreateCanvasCommand validation messages about the caller's canvas",
+    (
         "chart/chart_utils.py",
         "validate_gantt_form_data",
         "ValidationError",
@@ -421,12 +433,6 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "DashboardNotFoundError",
         1,
     ): "fixed not-found text for the requested dashboard id",
-    (
-        "chart/tool/get_chart_info.py",
-        "_attach_dashboard_filters",
-        "SupersetSecurityException",
-        3,
-    ): "access-denied text from security_manager.raise_for_access",
     (
         "chart/tool/update_chart.py",
         "_validate_update_against_dataset",

@@ -1146,3 +1146,75 @@ def test_resample_invalid_rule_with_time_range_end_raises() -> None:
             time_range_start="2024-01-01",
             time_range_end="2024-02-01",
         )
+
+
+@pytest.mark.parametrize(
+    "dtype", ["Int64", "UInt64", "int64[pyarrow]", "uint64[pyarrow]"]
+)
+@pytest.mark.parametrize(
+    "dates",
+    [
+        ["2024-01-01", "2024-01-03", "2024-01-05", "2024-01-07"],
+        ["2024-01-01", "2024-01-02 12:00", "2024-01-05", "2024-01-07"],
+    ],
+    ids=["on_grid", "off_grid"],
+)
+@pytest.mark.parametrize(
+    "columns",
+    [["y"], ["y", "z"], pd.MultiIndex.from_tuples([("m", "y"), ("m", "z")])],
+    ids=["one_column", "two_columns", "pivoted"],
+)
+def test_resample_linear_nullable_integers_match_float(
+    dtype: str, dates: list[str], columns: list[str] | pd.MultiIndex
+) -> None:
+    values: list[list[int | None]] = [[5, 1], [4, 2], [None, 4], [2, 8]]
+    df = pd.DataFrame(
+        [row[: len(columns)] for row in values],
+        index=to_datetime(dates, format="ISO8601"),
+        columns=columns,
+    ).astype(dtype)
+    original = df.copy()
+
+    result = pp.resample(df=df, rule="1D", method="linear")
+
+    expected = pp.resample(df=df.astype("float64"), rule="1D", method="linear")
+    assert (result.dtypes == "Float64").all()
+    pd.testing.assert_frame_equal(result.astype("float64"), expected)
+    pd.testing.assert_frame_equal(df, original)
+
+
+def test_resample_linear_keeps_gapless_numpy_integers_exact() -> None:
+    df = pd.DataFrame(
+        {"y": [2**53 + 1, 2**53 + 3]},
+        index=to_datetime(["2024-01-01", "2024-01-02"]),
+    )
+
+    result = pp.resample(df=df, rule="1D", method="linear")
+
+    assert result["y"].tolist() == [2**53 + 1, 2**53 + 3]
+
+
+@pytest.mark.parametrize("labels", [[None, "b"], [pd.NA, "b"]])
+def test_resample_linear_nullable_integers_with_unusual_labels(
+    labels: list[object],
+) -> None:
+    df = pd.DataFrame(
+        {0: pd.array([1, 4], dtype="Int64"), 1: pd.array([2, 8], dtype="Int64")},
+        index=to_datetime(["2024-01-01", "2024-01-03"]),
+    )
+    df.columns = pd.Index(labels, dtype=object)
+
+    result = pp.resample(df=df, rule="1D", method="linear")
+
+    assert result.iloc[1].tolist() == [2.5, 5.0]
+
+
+def test_resample_linear_repeated_label_keeps_datetime_column() -> None:
+    dates = to_datetime(["2024-01-01", "2024-01-03"])
+    df = pd.DataFrame({0: pd.array([1, 4], dtype="Int64"), 1: dates}, index=dates)
+    df.columns = ["y", "y"]
+
+    result = pp.resample(df=df, rule="1D", method="linear")
+
+    assert result.iloc[1, 0] == 2.5
+    assert result.dtypes.iloc[1].kind == "M"
