@@ -339,7 +339,7 @@ def _add_marginal_totals(
                     *[""] * (len(columns) - 1),
                 )
                 ordered_columns.append(margin_column[metric])
-        for _, metric, _ in aggregates:
+        for _values_column, metric, _aggfunc in aggregates:
             if metric not in margin_column:
                 margin_column[metric] = (
                     metric,
@@ -355,7 +355,7 @@ def _add_marginal_totals(
 
     margin_values: dict[Any, Any] = {}
     if columns and column_totals is not None:
-        for _, metric, _ in aggregates:
+        for _values_column, metric, _aggfunc in aggregates:
             detail_columns = [
                 column
                 for column in df.columns
