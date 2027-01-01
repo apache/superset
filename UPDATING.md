@@ -24,6 +24,14 @@ assists people when migrating to a new version.
 
 ## Next
 
+- A new permission, `can force refresh on Superset`, decides who may skip cached
+  query results. The migration grants it to every role with `can read on Chart`,
+  so nothing changes until you take it away from a role. Without it, the
+  refresh actions of charts and dashboards are hidden, and the API ignores
+  `force`, `use_cache: false` and a cache timeout sent with the request instead of
+  refusing it. `superset init` restores it for the built-in roles, so use a custom
+  role to withhold it.
+
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or

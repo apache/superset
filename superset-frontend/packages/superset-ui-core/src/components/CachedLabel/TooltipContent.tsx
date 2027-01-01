@@ -25,10 +25,13 @@ import type { CacheSource } from './types';
 interface Props {
   cachedTimestamp?: string;
   cacheSource?: CacheSource;
+  /** Whether clicking the label refreshes the data. */
+  canRefresh?: boolean;
 }
 export const TooltipContent: FC<Props> = ({
   cachedTimestamp,
   cacheSource = 'result',
+  canRefresh = true,
 }) => {
   const loadedText =
     cacheSource === 'semantic'
@@ -51,7 +54,7 @@ export const TooltipContent: FC<Props> = ({
 
   return (
     <span data-test="tooltip-content">
-      {cachedText}. {t('Click to force-refresh')}
+      {cachedText}.{canRefresh && <> {t('Click to force-refresh')}</>}
     </span>
   );
 };

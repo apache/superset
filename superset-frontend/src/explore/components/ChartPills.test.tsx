@@ -132,3 +132,15 @@ test('aggregates all semantic hits', () => {
   );
   expect(screen.getByText('Semantic cache')).toBeInTheDocument();
 });
+
+test('the mixed cache button is disabled when the user may not refresh', () => {
+  render(
+    <ChartPills
+      queriesResponse={[response('HIT'), response('MISS')]}
+      chartUpdateStartTime={0}
+      hideRowCount
+    />,
+  );
+
+  expect(screen.getByRole('button', { name: 'Mixed cache' })).toBeDisabled();
+});

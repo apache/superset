@@ -40,6 +40,7 @@ export const CachedLabel: FC<CacheLabelProps> = ({
         <TooltipContent
           cachedTimestamp={cachedTimestamp}
           cacheSource={cacheSource}
+          canRefresh={Boolean(onClick)}
         />
       }
       id="cache-desc-tooltip"

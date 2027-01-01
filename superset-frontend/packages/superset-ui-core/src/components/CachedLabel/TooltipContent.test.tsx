@@ -61,3 +61,10 @@ test('Rendering TooltipContent for ordinary cache', () => {
     'Loaded from cache. Click to force-refresh',
   );
 });
+
+test('Leaves out the refresh hint when the label cannot refresh', () => {
+  render(<TooltipContent canRefresh={false} />);
+  expect(screen.getByTestId('tooltip-content')?.textContent).toBe(
+    'Loaded from cache.',
+  );
+});

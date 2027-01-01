@@ -121,6 +121,7 @@ const defaultState = {
     past: [],
     future: [],
   },
+  user: { roles: { Gamma: [['can_force_refresh', 'Superset']] } },
 };
 
 function setup(

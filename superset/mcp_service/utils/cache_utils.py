@@ -39,7 +39,7 @@ def get_cache_status_from_result(
 
     Args:
         result: Query result dictionary from Superset
-        force_refresh: Whether cache was force refreshed
+        force_refresh: Whether the caller asked to skip the cache
 
     Returns:
         CacheStatus object with cache usage information
@@ -81,7 +81,7 @@ def get_cache_status_from_result(
         cache_hit=cache_hit,
         cache_type="query" if cache_hit else "none",
         cache_age_seconds=cache_age_seconds,
-        refreshed=force_refresh,
+        refreshed=force_refresh and not cache_hit,
     )
 
 

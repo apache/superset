@@ -1642,6 +1642,32 @@ def test_force_cache_timeout(test_client, login_as_admin, physical_query_context
     assert rv.json["result"][0]["is_cached"] is None
 
 
+@pytest.mark.parametrize(
+    "bypass", [{"force": True}, {"custom_cache_timeout": CACHE_DISABLED_TIMEOUT}]
+)
+def test_cache_bypass_needs_force_refresh_permission(
+    test_client, login_as_admin, physical_query_context, bypass
+):
+    """A request can only skip the cache with the ``can_force_refresh`` permission."""
+    test_client.post(CHART_DATA_URI, json=physical_query_context)
+    physical_query_context["force"] = False
+    physical_query_context.update(bypass)
+    real_can_access = security_manager.can_access
+
+    with mock.patch.object(
+        security_manager,
+        "can_access",
+        side_effect=lambda permission, view: (
+            permission != "can_force_refresh" and real_can_access(permission, view)
+        ),
+    ):
+        rv = test_client.post(CHART_DATA_URI, json=physical_query_context)
+    assert rv.json["result"][0]["is_cached"] is True
+
+    rv = test_client.post(CHART_DATA_URI, json=physical_query_context)
+    assert rv.json["result"][0]["is_cached"] is None
+
+
 @mock.patch(
     "flask.current_app.config",
     {

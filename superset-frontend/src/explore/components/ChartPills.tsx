@@ -42,7 +42,8 @@ export type ChartPillsProps = {
   chartStatus?: keyof typeof CHART_STATUS_MAP;
   chartUpdateStartTime: number;
   chartUpdateEndTime?: number;
-  refreshCachedQuery: () => void;
+  /** Left out when the user may not force a refresh. */
+  refreshCachedQuery?: (() => void) | undefined;
   rowLimit?: string | number;
   hideRowCount?: boolean;
   formData?: {
@@ -129,6 +130,7 @@ export const ChartPills = forwardRef(
             <Button
               buttonStyle="link"
               buttonSize="small"
+              disabled={!refreshCachedQuery}
               onClick={refreshCachedQuery}
             >
               {t('Mixed cache')}

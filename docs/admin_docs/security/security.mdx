@@ -531,6 +531,20 @@ Both **Drill to detail** and **Drill by** require `can get drill info` on Datase
 
 For embedded dashboards, grant these permissions to the role named by `GUEST_ROLE_NAME` (default `Public`). Superset assigns this role to the guest independently of the account that requested the token. `Public` is also the default `AUTH_ROLE_PUBLIC`, the role of visitors who aren't logged in, so with both defaults they get these permissions too. To avoid that, point `GUEST_ROLE_NAME` at a role used only for guests.
 
+### Force refresh permission
+
+`can force refresh` on Superset lets a user skip cached query results and run a chart's queries on the database again. Every built-in role that can view charts has it. To keep a group of users from causing that load and cost, give them a custom role without it.
+
+Without the permission:
+
+- **Force refresh** on a chart and **Refresh dashboard** are hidden, and the **Cached** label in Explore is no longer a button.
+- The API ignores `force`, `use_cache: false` and the cache timeout of a request, and answers from the cache as usual. Auto-refresh and the MCP tools follow the same rule, so a dashboard with auto-refresh shows new data once its cache expires.
+- Reports with **Ignore cache when generating report** use the cache if the user they run as lacks the permission.
+
+The permission is not a limit on queries. Results that are not in the cache still come from the database, so a user who can change a filter or edit a chart can still cause new queries.
+
+For embedded dashboards, the role named by `GUEST_ROLE_NAME` decides. `superset init` gives the permission back to the built-in roles, so point `GUEST_ROLE_NAME` at a custom role to keep it from guests.
+
 ### SQL Execution Security Considerations
 
 Apache Superset includes features designed to provide safeguards when interacting with connected databases, such as the `DISALLOWED_SQL_FUNCTIONS` and `DISALLOWED_SQL_TABLES` configuration settings. These aim to prevent the execution of potentially harmful database functions or system variables, and queries against selected system catalog tables (including several PostgreSQL `information_schema` views by default), directly from Superset interfaces like SQL Lab. `SQL_MAX_PARSE_LENGTH` caps the size of SQL handed to the parser (1 MB by default). See [Configuring Superset](/admin-docs/configuration/configuring-superset#configuring-disallowed-sql-tables) for how to change them.

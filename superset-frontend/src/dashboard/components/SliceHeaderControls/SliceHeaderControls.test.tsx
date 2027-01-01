@@ -141,7 +141,10 @@ const renderWrapper = (
       user: {
         ...mockState.user,
         roles: roles ?? {
-          Admin: [['can_samples', 'Datasource']],
+          Admin: [
+            ['can_samples', 'Datasource'],
+            ['can_force_refresh', 'Superset'],
+          ],
         },
       },
     },
@@ -526,6 +529,13 @@ test('Should "Force refresh"', async () => {
   expect(props.forceRefresh).toHaveBeenCalledTimes(1);
   expect(props.forceRefresh).toHaveBeenCalledWith(371, 26);
   expect(props.addSuccessToast).toHaveBeenCalledTimes(1);
+});
+
+test('Should not show "Force refresh" without the permission', async () => {
+  renderWrapper(undefined, { Viewer: [['can_samples', 'Datasource']] });
+  await openMenu();
+  expect(screen.getByText('Enter fullscreen')).toBeInTheDocument();
+  expect(screen.queryByText('Force refresh')).not.toBeInTheDocument();
 });
 
 test('"Force refresh" is disabled while the chart is loading', async () => {
@@ -1527,6 +1537,7 @@ const renderWithExportPermissions = (
   const props = { ...createProps(viz_type), supersetCanDownload: data };
   renderWrapper(props, {
     Gamma: [
+      ['can_force_refresh', 'Superset'],
       ...(data ? [EXPORT_DATA_PERM] : []),
       ...(image ? [EXPORT_IMAGE_PERM] : []),
     ],
@@ -1716,7 +1727,13 @@ test('Without granular export controls, can_export_image does not add a Download
   setGranularExportControls(false);
   renderWrapper(
     { ...createProps(), supersetCanDownload: false },
-    { Gamma: [EXPORT_IMAGE_PERM, ['can_csv', 'Superset']] },
+    {
+      Gamma: [
+        EXPORT_IMAGE_PERM,
+        ['can_csv', 'Superset'],
+        ['can_force_refresh', 'Superset'],
+      ],
+    },
   );
   await openMenu();
 

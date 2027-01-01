@@ -86,7 +86,8 @@ export const useHeaderActionsMenu = ({
 ] => {
   const [isDropdownVisible, setIsDropdownVisible] = useState(false);
   const dispatch = useDispatch();
-  const { canExportImage, canExportAsExample } = usePermissions();
+  const { canExportImage, canExportAsExample, canForceRefresh } =
+    usePermissions();
   const history = useHistory();
   const location = useLocation();
   const directPathToChild = useSelector(
@@ -290,11 +291,13 @@ export const useHeaderActionsMenu = ({
 
     // Refresh dashboard
     if (!editMode) {
-      menuItems.push({
-        key: MenuKeys.RefreshDashboard,
-        label: t('Refresh dashboard'),
-        disabled: isLoading,
-      });
+      if (canForceRefresh) {
+        menuItems.push({
+          key: MenuKeys.RefreshDashboard,
+          label: t('Refresh dashboard'),
+          disabled: isLoading,
+        });
+      }
 
       // Auto-refresh settings (session-only in view mode)
       menuItems.push({
@@ -457,6 +460,7 @@ export const useHeaderActionsMenu = ({
     expandedSlices,
     handleMenuClick,
     isLoading,
+    canForceRefresh,
     isMobile,
     isPublished,
     isStarred,

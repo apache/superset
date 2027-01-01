@@ -3850,6 +3850,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         ("can_time_range", "Api"),
         ("can_query_form_data", "Api"),
         ("can_query", "Api"),
+        ("can_force_refresh", "Superset"),
         # CSS and themes for dashboard styling
         ("can_read", "CssTemplate"),
         ("can_read", "Theme"),
@@ -4170,6 +4171,19 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         if cached is not None and cached[0] is user:
             cached[1][key] = allowed
         return allowed
+
+    def can_force_refresh(self) -> bool:
+        """
+        Return True if the user may skip cached query results, False otherwise.
+
+        Requests always have a user, who is anonymous when not logged in. A query
+        without one is run by Superset itself, which no role restricts.
+
+        :returns: Whether the user can make a query run on its source again
+        """
+        return getattr(g, "user", None) is None or self.can_access(
+            "can_force_refresh", "Superset"
+        )
 
     def _remembered_view_access(
         self, user: Any, permission_name: str, view_name: str
@@ -5420,6 +5434,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         self.add_permission_view_menu("can_export_data", "Superset")
         self.add_permission_view_menu("can_export_image", "Superset")
         self.add_permission_view_menu("can_copy_clipboard", "Superset")
+        self.add_permission_view_menu("can_force_refresh", "Superset")
         self.add_permission_view_menu("can_share_dashboard", "Superset")
         self.add_permission_view_menu("can_share_chart", "Superset")
         self.add_permission_view_menu("can_sqllab", "Superset")

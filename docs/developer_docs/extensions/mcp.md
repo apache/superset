@@ -1073,7 +1073,8 @@ envelope that cannot fit returns a compact size-limit error. Choice calls bypass
 the outer tool-response cache;
 authorized query caching remains available after authorization validation.
 Set `force_refresh: true` or `use_cache: false` to bypass cached query results for
-every requested dropdown and parent-proposal validation query. With the default
+every requested dropdown and parent-proposal validation query. Both are ignored for
+users without the `can force refresh on Superset` permission. With the default
 cache settings, these queries can reuse authorized cached results.
 Warehouse admission failures (busy errors) fail the whole call, so callers must
 retry rather than treat them as an invalid choice or a partial result.

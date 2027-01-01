@@ -22,6 +22,8 @@ Unit tests for MCP service cache utilities.
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import pytest
+
 from superset.mcp_service.common.cache_schemas import CacheStatus
 from superset.mcp_service.utils.cache_utils import (
     apply_cache_control_to_query_context,
@@ -74,13 +76,19 @@ def test_get_cache_status_from_result_defaults_cache_hit_to_false() -> None:
     assert status.cache_type == "none"
 
 
-def test_get_cache_status_from_result_reflects_force_refresh_flag() -> None:
-    """Should surface the caller-provided force_refresh value on the status."""
-    result: dict[str, Any] = {"is_cached": True}
+@pytest.mark.parametrize("is_cached", [True, False])
+def test_get_cache_status_from_result_reflects_force_refresh_flag(
+    is_cached: bool,
+) -> None:
+    """A forced call only counts as refreshed when the cache was really skipped.
+
+    Without ``can_force_refresh`` the force is ignored and the result is cached.
+    """
+    result: dict[str, Any] = {"is_cached": is_cached}
 
     status = get_cache_status_from_result(result, force_refresh=True)
 
-    assert status.refreshed is True
+    assert status.refreshed is not is_cached
 
 
 def test_get_cache_status_from_result_parses_iso_string_cache_age() -> None:
