@@ -236,7 +236,7 @@ test.each([
       expect(requests('Asia/Tokyo')).toHaveLength(lateLength),
     );
     rerender(<PopKPI {...DATED_PROPS} timezone="America/New_York" />);
-    userEvent.hover(screen.getByText('#'));
+    await userEvent.hover(screen.getByText('#'));
     expect(
       await screen.findByText(/Data for 2026-05-12 to 2026-05-14/),
     ).toBeInTheDocument();
