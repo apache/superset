@@ -24,6 +24,25 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Dashboard Excel exports now keep exact `Decimal` values that Excel cannot
+  hold as numbers (more than 15 significant digits, magnitudes outside the
+  float range, or nonzero magnitudes below the minimum normal float) as
+  exact text, matching chart Excel exports. Previously they were rounded
+  through float64, tiny values became `0.0` or a rounded subnormal, and
+  values too large for a float were exported as blank cells. A value whose
+  exact digits cannot fit in one Excel cell (32,767 characters) is exported
+  blank rather than truncated to a different number. Chart Excel exports
+  change the same way for those values and for subnormal magnitudes, which
+  they previously truncated or wrote as rounded numbers.
+
+- The built-in Alpha and Gamma roles no longer receive
+  `can invalidate on CacheRestApi` when `superset init` next syncs role
+  definitions. `POST /api/v1/cachekey/invalidate` deletes cached query
+  results for arbitrary datasource uids with no per-datasource access
+  check, so it is now admin-only, like cache warm-up. Custom roles that
+  were explicitly granted the permission are unchanged, so external
+  automation should use an admin or a custom role with the grant.
+
 - **Breaking:** with the default MCP auth factory, `MCP_REQUIRED_SCOPES` now
   applies to API keys and embedded guest tokens when `MCP_AUTH_ENABLED` is off,
   as it already did when it is on. Before, the setting was read only by the JWT
@@ -43,6 +62,18 @@ assists people when migrating to a new version.
   the MCP server from starting. Deployments with `MCP_REQUIRED_SCOPES` empty
   (the default), with `MCP_AUTH_ENABLED = True`, or with a custom
   `MCP_AUTH_FACTORY` are unaffected. The REST API does not use this setting.
+
+- **Breaking:** the MCP `list_charts` filter on `dashboards` and the
+  `dashboard_id` option of `get_chart_info` now follow dashboard read access, as
+  the `dashboards` field of both tools already does. Both take `can_read` on
+  `Dashboard` and, for a scoped token, a dashboard read scope; without them the
+  tools return a `DashboardNotAccessible` error instead of a result. The filter
+  only matches dashboards the caller can access, so a chart whose dashboards are
+  all out of the caller's reach now matches `is_null` and no longer matches
+  `eq`, `in` or `is_not_null`. `dashboard_id` reports a dashboard the caller
+  cannot access as `DashboardNotFound`; before, it returned
+  `DashboardNotAccessible` for it. Embedded guests keep using both with the
+  dashboards named in their token. The REST API is unchanged.
 
 - [48801](https://github.com/apache/superset/pull/48801): **Breaking:** Integers
   beyond JavaScript's safe range (`9007199254740991`) nested inside array or JSON

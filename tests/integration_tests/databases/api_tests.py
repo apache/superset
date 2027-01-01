@@ -38,7 +38,10 @@ from sqlalchemy.exc import DBAPIError, NoSuchTableError, SQLAlchemyError
 from sqlalchemy.sql import func, text
 
 from superset import db, security_manager
-from superset.commands.database.exceptions import MissingOAuth2TokenError
+from superset.commands.database.exceptions import (
+    DatabaseDeleteFailedError,
+    MissingOAuth2TokenError,
+)
 from superset.commands.database.utils import add_permissions
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.database import DatabaseUserOAuth2TokensDAO
@@ -2025,13 +2028,36 @@ class TestDatabaseApi(SupersetTestCase):
             .one_or_none()
         )
         uri = f"api/v1/database/{database.id}"
-        rv = self.client.delete(uri)
+        with patch("superset.databases.api.logger") as mock_logger:
+            rv = self.client.delete(uri)
         response = json.loads(rv.data.decode("utf-8"))
         assert rv.status_code == 422
         expected_response = {
             "message": "There are associated alerts or reports: report_with_database"
         }
         assert response == expected_response
+        # An expected, user-caused refusal: logged at INFO, not as an ERROR
+        # with a traceback.
+        mock_logger.error.assert_not_called()
+        mock_logger.info.assert_called_once()
+
+    @patch("superset.databases.api.DeleteDatabaseCommand.run")
+    def test_delete_database_failed(self, mock_run):
+        """
+        Database API: Test delete failing for a reason other than reports
+        """
+        mock_run.side_effect = DatabaseDeleteFailedError()
+        database = self.insert_database("test-database-delete-failed", "test_uri")
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/database/{database.id}"
+        with patch("superset.databases.api.logger") as mock_logger:
+            rv = self.client.delete(uri)
+        response = json.loads(rv.data.decode("utf-8"))
+        assert rv.status_code == 422
+        assert response == {"message": "Database could not be deleted."}
+        mock_logger.error.assert_called_once()
+        db.session.delete(database)
+        db.session.commit()
 
     @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_get_table_metadata(self):
