@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { GenericDataType } from '@apache-superset/core/common';
 import {
   ChartProps,
   ensureIsArray,
@@ -51,10 +52,11 @@ export default function transformProps(chartProps: ChartProps) {
 
   // v1 responses arrive as flat records; the legacy explore_json endpoint
   // delivered the nested hierarchy directly.
-  const rawData = queriesData[0].data;
+  const [{ data: rawData, colnames = [], coltypes = [] }] = queriesData;
+  const groupbyLabels = ensureIsArray(groupby).map(getColumnLabel);
   const data = Array.isArray(rawData)
     ? transformData(rawData, {
-        groupbyLabels: ensureIsArray(groupby).map(getColumnLabel),
+        groupbyLabels,
         metricLabels: ensureIsArray(metrics as QueryFormMetric[]).map(
           getMetricLabel,
         ),
@@ -76,7 +78,9 @@ export default function transformProps(chartProps: ChartProps) {
     dateTimeFormat,
     equalDateSize,
     levels: groupby.map((g: string) => verboseMap[g] || g),
-    metrics,
+    temporalLevels: groupbyLabels.map(
+      label => coltypes[colnames.indexOf(label)] === GenericDataType.Temporal,
+    ),
     numberFormat,
     partitionLimit: partitionLimit && parseInt(partitionLimit, 10),
     partitionThreshold: partitionThreshold && parseInt(partitionThreshold, 10),
