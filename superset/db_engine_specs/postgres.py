@@ -29,7 +29,13 @@ from flask_babel import gettext as __
 from marshmallow import fields, pre_load
 from marshmallow.validate import Range
 from sqlalchemy import text, types
-from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION, ENUM, INTERVAL, JSON
+from sqlalchemy.dialects.postgresql import (
+    DOMAIN,
+    DOUBLE_PRECISION,
+    ENUM,
+    INTERVAL,
+    JSON,
+)
 from sqlalchemy.dialects.postgresql.base import PGInspector
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
@@ -51,7 +57,8 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.models.sql_lab import Query
 from superset.sql.dialects.postgres import normalize_date_trunc_units
-from superset.sql.parse import SQLScript
+from superset.sql.parse import SQLScript, Table
+from superset.superset_typing import ResultSetColumnType
 from superset.utils import core as utils, json
 from superset.utils.core import GenericDataType, QuerySource
 
@@ -537,6 +544,25 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
             dttm_formatted = dttm.isoformat(sep=" ", timespec="microseconds")
             return f"""TO_TIMESTAMP('{dttm_formatted}', 'YYYY-MM-DD HH24:MI:SS.US')"""
         return None
+
+    @classmethod
+    def get_columns(
+        cls,
+        inspector: Inspector,
+        table: Table,
+        options: dict[str, Any] | None = None,
+    ) -> list[ResultSetColumnType]:
+        """
+        Get all columns, with the underlying type for columns that use a domain.
+
+        SQLAlchemy 2.0 reflects these as ``DOMAIN``, which compiles to the name of the
+        domain and hides whether the column is numeric or temporal.
+        """
+        columns = super().get_columns(inspector, table, options)
+        for column in columns:
+            while isinstance(column["type"], DOMAIN):
+                column["type"] = column["type"].data_type
+        return columns
 
 
 class PostgresParametersSchema(BasicParametersSchema):

@@ -205,7 +205,8 @@ def test_time_filter_compares_timestamp_with_integer(
     DB Eng Specs (openobserve): Test time filters on _timestamp
 
     OpenObserve rejects a comparison between the integer column and a
-    timestamp literal, so the filter value has to be epoch microseconds.
+    timestamp literal, so the filter value has to be epoch microseconds,
+    sub-second part included.
     """
     from superset.connectors.sqla.models import SqlaTable, TableColumn
     from superset.db_engine_specs.openobserve import OpenObserveEngineSpec
@@ -219,7 +220,7 @@ def test_time_filter_compares_timestamp_with_integer(
     OpenObserveEngineSpec.alter_new_orm_column(timestamp)
 
     assert tbl.db_engine_spec is OpenObserveEngineSpec
-    assert tbl.dttm_sql_literal(dttm, timestamp) == "1546398245000000"
+    assert tbl.dttm_sql_literal(dttm, timestamp) == "1546398245678900"
 
 
 @pytest.mark.parametrize(
