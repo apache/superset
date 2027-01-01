@@ -21,9 +21,10 @@ import logging
 import re
 import sys
 import urllib
+from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
-from typing import Any, Callable, TYPE_CHECKING, TypedDict
+from typing import Any, TYPE_CHECKING, TypedDict
 
 import pandas as pd
 from apispec import APISpec
@@ -400,25 +401,33 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         "TIMESTAMP": "TIMESTAMP_TRUNC",
     }
 
+    # Sub-hour grains subtract the non-negative remainder instead of
+    # using DIV, which truncates toward zero in GoogleSQL and would
+    # bucket pre-1970 timestamps to the end of their interval.
     _time_grain_expressions = {
         None: "{col}",
         TimeGrain.SECOND: "CAST(TIMESTAMP_SECONDS("
         "UNIX_SECONDS(CAST({col} AS TIMESTAMP))"
         ") AS {type})",
         TimeGrain.MINUTE: "CAST(TIMESTAMP_SECONDS("
-        "60 * DIV(UNIX_SECONDS(CAST({col} AS TIMESTAMP)), 60)"
+        "UNIX_SECONDS(CAST({col} AS TIMESTAMP)) - "
+        "MOD(MOD(UNIX_SECONDS(CAST({col} AS TIMESTAMP)), 60) + 60, 60)"
         ") AS {type})",
         TimeGrain.FIVE_MINUTES: "CAST(TIMESTAMP_SECONDS("
-        "5*60 * DIV(UNIX_SECONDS(CAST({col} AS TIMESTAMP)), 5*60)"
+        "UNIX_SECONDS(CAST({col} AS TIMESTAMP)) - "
+        "MOD(MOD(UNIX_SECONDS(CAST({col} AS TIMESTAMP)), 5*60) + 5*60, 5*60)"
         ") AS {type})",
         TimeGrain.TEN_MINUTES: "CAST(TIMESTAMP_SECONDS("
-        "10*60 * DIV(UNIX_SECONDS(CAST({col} AS TIMESTAMP)), 10*60)"
+        "UNIX_SECONDS(CAST({col} AS TIMESTAMP)) - "
+        "MOD(MOD(UNIX_SECONDS(CAST({col} AS TIMESTAMP)), 10*60) + 10*60, 10*60)"
         ") AS {type})",
         TimeGrain.FIFTEEN_MINUTES: "CAST(TIMESTAMP_SECONDS("
-        "15*60 * DIV(UNIX_SECONDS(CAST({col} AS TIMESTAMP)), 15*60)"
+        "UNIX_SECONDS(CAST({col} AS TIMESTAMP)) - "
+        "MOD(MOD(UNIX_SECONDS(CAST({col} AS TIMESTAMP)), 15*60) + 15*60, 15*60)"
         ") AS {type})",
         TimeGrain.THIRTY_MINUTES: "CAST(TIMESTAMP_SECONDS("
-        "30*60 * DIV(UNIX_SECONDS(CAST({col} AS TIMESTAMP)), 30*60)"
+        "UNIX_SECONDS(CAST({col} AS TIMESTAMP)) - "
+        "MOD(MOD(UNIX_SECONDS(CAST({col} AS TIMESTAMP)), 30*60) + 30*60, 30*60)"
         ") AS {type})",
         TimeGrain.HOUR: "{func}({col}, HOUR)",
         TimeGrain.DAY: "{func}({col}, DAY)",

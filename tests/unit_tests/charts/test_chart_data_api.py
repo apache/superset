@@ -32,7 +32,7 @@ from superset.charts.data.api import ChartDataRestApi
 from superset.charts.data.dashboard_filter_context import (
     apply_dashboard_filter_context,
 )
-from superset.charts.schemas import ChartDataTimingSchema
+from superset.charts.schemas import ChartDataQueryContextSchema, ChartDataTimingSchema
 from superset.commands.chart.data.get_data_command import ChartDataCommand
 from superset.commands.chart.exceptions import (
     ChartDataCacheLoadError,
@@ -44,13 +44,21 @@ from superset.common.chart_data_timing import (
     QueryDataResult,
     QueryTiming,
 )
+from superset.common.query_context import QueryContext
 from superset.common.query_context_factory import QueryContextFactory
+from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import SqlaTable, SqlMetric, TableColumn
 from superset.constants import CACHE_DISABLED_TIMEOUT
-from superset.exceptions import QueryObjectValidationError, SupersetException
+from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.exceptions import (
+    QueryObjectValidationError,
+    SupersetException,
+    SupersetSecurityException,
+)
 from superset.jinja_context import ExtraCache
 from superset.models.core import Database
 from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
+from superset.semantic_layers.models import SemanticView
 from superset.superset_typing import AdhocColumn
 from superset.utils import json
 from superset.utils.core import DatasourceType
@@ -1092,6 +1100,111 @@ def test_get_data_response_returns_400_for_query_object_validation_error(
     )
 
 
+@pytest.mark.parametrize("forced_async", [False, True])
+@pytest.mark.parametrize(
+    ("result_type", "message"),
+    [
+        (
+            ChartDataResultType.SAMPLES,
+            "Samples are not available for this datasource type.",
+        ),
+        (
+            ChartDataResultType.DRILL_DETAIL,
+            "Drill to detail is not available for this datasource type.",
+        ),
+    ],
+)
+def test_raw_rows_refused_before_totals_or_async_submission(
+    app: SupersetApp, forced_async: bool, result_type: ChartDataResultType, message: str
+) -> None:
+    """Validate raw-row capabilities before either execution path starts."""
+    queries: list[QueryObject] = [
+        QueryObject(
+            columns=["region"],
+            metrics=["count"],
+            result_type=result_type,
+            post_processing=[{"operation": "contribution"}],
+        ),
+        QueryObject(columns=[], metrics=["count"]),
+    ]
+    context: QueryContext = QueryContext(
+        datasource=SemanticView(),
+        queries=queries,
+        slice_=None,
+        form_data=None,
+        result_type=(ChartDataResultType.FULL if forced_async else result_type),
+        result_format=ChartDataResultFormat.JSON,
+        cache_values={"queries": [{}, {}]},
+    )
+    api: ChartDataRestApi = ChartDataRestApi()
+    access: MagicMock
+    totals: MagicMock
+    submit: MagicMock
+    with (
+        app.test_request_context(
+            "/api/v1/chart/data",
+            method="POST",
+            json={"force": forced_async, "async_mode": forced_async},
+        ),
+        patch.object(api, "_create_query_context_from_form", return_value=context),
+        patch(
+            "superset.common.query_context_processor.security_manager.raise_for_access"
+        ) as access,
+        patch.object(api, "_should_run_async", return_value=forced_async),
+        patch(
+            "superset.common.query_context_processor.QueryContextProcessor"
+            ".ensure_totals_available"
+        ) as totals,
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks", return_value={}
+        ) as submit,
+    ):
+        response: Response = inspect.unwrap(ChartDataRestApi.data)(api)
+
+    assert response.status_code == 400
+    assert response.json == {"message": message}
+    access.assert_called_once_with(query_context=context)
+    totals.assert_not_called()
+    submit.assert_not_called()
+
+
+@pytest.mark.parametrize("async_request", [False, True])
+def test_semantic_samples_refusal_reaches_http_response(
+    app: SupersetApp, async_request: bool
+) -> None:
+    """The real command/processor refusal is a plain 400, not provider guidance."""
+    context: QueryContext = QueryContext(
+        datasource=SemanticView(),
+        queries=[QueryObject(columns=["region"], metrics=["count"])],
+        slice_=None,
+        form_data=None,
+        result_type=ChartDataResultType.SAMPLES,
+        result_format=ChartDataResultFormat.JSON,
+        cache_values={"queries": [{}]},
+    )
+    command: ChartDataCommand = ChartDataCommand(context)
+    api: ChartDataRestApi = ChartDataRestApi()
+    submit: MagicMock
+    acquire: MagicMock
+    with (
+        app.test_request_context("/api/v1/chart/data", method="POST"),
+        patch("superset.charts.data.api.submit_chart_data_query_tasks") as submit,
+        patch("superset.common.query_actions._get_full_with_timing") as acquire,
+    ):
+        response: Response = (
+            api._run_async({"force": False}, command)
+            if async_request
+            else api._get_data_response(command)
+        )
+
+    assert response.status_code == 400
+    assert json.loads(response.get_data(as_text=True)) == {
+        "message": "Samples are not available for this datasource type."
+    }
+    submit.assert_not_called()
+    acquire.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "exception",
     [
@@ -1252,6 +1365,11 @@ def test_extract_export_filename_sanitizes_special_characters() -> None:
 def test_extract_export_filename_preserves_normal_name() -> None:
     """A normal filename passes through unchanged."""
     assert _extract_filename("my_export.csv") == "my_export.csv"
+
+
+def test_extract_export_filename_non_ascii_stem_falls_back_to_none() -> None:
+    """A name whose stem has no usable characters becomes None."""
+    assert _extract_filename("売上.csv") is None
 
 
 def test_extract_export_filename_all_special_falls_back_to_none() -> None:
@@ -1660,6 +1778,36 @@ def test_data_marks_form_submitted_exports_as_downloads(
     assert create_query_context.return_value.is_download is submitted_as_form
 
 
+@pytest.mark.parametrize(
+    ("query_string", "dashboard_render"),
+    [("?dashboard_id=3", True), ("", False)],
+)
+def test_create_query_context_from_form_marks_dashboard_renders(
+    query_string: str, dashboard_render: bool
+) -> None:
+    """Only dashboard chart requests (``dashboard_id`` in the query string) are
+    built as dashboard renders; Explore's, even for a chart opened from a
+    dashboard, are not."""
+    api = ChartDataRestApi()
+    seen: list[bool] = []
+
+    def load(schema: ChartDataQueryContextSchema, data: dict[str, Any]) -> None:
+        factory = schema.query_context_factory
+        assert factory is not None
+        seen.append(factory._dashboard_render)
+
+    app = Flask(__name__)
+    with app.test_request_context(
+        f"/api/v1/chart/data{query_string}",
+        method="POST",
+        json={"form_data": {"dashboardId": 3}},
+    ):
+        with patch.object(ChartDataQueryContextSchema, "load", load):
+            api._create_query_context_from_form({"form_data": {"dashboardId": 3}})
+
+    assert seen == [dashboard_render]
+
+
 def test_create_query_context_from_form_converts_value_error_to_400() -> None:
     """
     A ValueError raised while loading the query context (e.g. a reversed date
@@ -1952,6 +2100,126 @@ def test_task_creation_failure_without_a_metadata_db_error_is_not_a_503(
         mock_db.session.rollback.assert_not_called()
 
 
+def _submit_task_taking_the_lock(*, coordination_backend: bool) -> Any:
+    """
+    Build a stand-in for ``submit_chart_data_query_tasks`` that takes the real
+    GTF ``task_lock``, as ``SubmitTaskCommand.run_with_info`` does before
+    ``_create_or_join``. The lock command runs unmocked; only the
+    ``CoordinationService`` backend check is pinned, so it takes the key-value
+    path (metadata DB) or the Redis path as asked.
+    """
+    from superset.tasks.locks import task_lock
+
+    def submit(*args: Any, **kwargs: Any) -> None:
+        with patch(
+            "superset.coordination.base.CoordinationService.is_backend_defined",
+            return_value=coordination_backend,
+        ):
+            with task_lock("chart_query:key"):
+                pass
+
+    return submit
+
+
+@pytest.mark.parametrize("endpoint", ["data", "get_data"])
+def test_returns_503_on_metadata_db_timeout_taking_the_task_lock(
+    app: SupersetApp, endpoint: str
+) -> None:
+    """
+    Without ``DISTRIBUTED_COORDINATION_CONFIG`` the task lock lives in the
+    metadata DB's key-value table, and ``AcquireDistributedLock`` re-raises a
+    SQLAlchemy error there as ``AcquireDistributedLockFailedException``. A
+    statement timeout while taking the lock must surface as the 503, not as
+    that exception's 500.
+    """
+    from superset.exceptions import AcquireDistributedLockFailedException
+
+    submit = _submit_task_taking_the_lock(coordination_backend=False)
+    with patch(
+        "superset.commands.distributed_lock.acquire.KeyValueDAO.create_entry",
+        side_effect=_metadata_db_timeout(),
+    ):
+        with pytest.raises(AcquireDistributedLockFailedException):
+            submit()
+
+        with (
+            _chart_data_request(app, endpoint, run_async=True) as (route, command),
+            patch(
+                "superset.charts.data.api.submit_chart_data_query_tasks",
+                side_effect=submit,
+            ) as mock_submit,
+            patch("superset.charts.data.api.get_user_id", return_value=1),
+            patch("superset.charts.data.api.db") as mock_db,
+        ):
+            command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+            response = route()
+
+    assert response.status_code == 503
+    assert "database error" in response.json["message"].lower()
+    mock_db.session.rollback.assert_called_once()
+    mock_submit.assert_called_once()
+
+
+def test_redis_task_lock_failure_is_not_a_metadata_503(app: SupersetApp) -> None:
+    """
+    With a coordination backend, a Redis error while taking the task lock
+    raises the same ``AcquireDistributedLockFailedException``. Redis is not
+    the metadata DB, so the error propagates unchanged.
+    """
+    import redis
+
+    from superset.exceptions import AcquireDistributedLockFailedException
+
+    with (
+        _chart_data_request(app, "data", run_async=True) as (route, command),
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks",
+            side_effect=_submit_task_taking_the_lock(coordination_backend=True),
+        ),
+        patch(
+            "superset.coordination.base.CoordinationService.set_value",
+            side_effect=redis.ConnectionError("connection refused"),
+        ),
+        patch("superset.charts.data.api.get_user_id", return_value=1),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+        with pytest.raises(AcquireDistributedLockFailedException) as excinfo:
+            route()
+
+    assert isinstance(excinfo.value.__cause__, redis.RedisError)
+    mock_db.session.rollback.assert_not_called()
+
+
+def test_task_lock_held_elsewhere_is_not_a_metadata_503(app: SupersetApp) -> None:
+    """
+    ``LockAlreadyHeldException`` subclasses ``AcquireDistributedLockFailedException``
+    but means another submit holds the lock: contention, not a metadata-DB
+    outage. It propagates unchanged whatever its cause.
+    """
+    from superset.exceptions import LockAlreadyHeldException
+
+    def submit(*args: Any, **kwargs: Any) -> None:
+        raise LockAlreadyHeldException("KV lock already held") from (
+            _metadata_db_timeout()
+        )
+
+    with (
+        _chart_data_request(app, "data", run_async=True) as (route, command),
+        patch(
+            "superset.charts.data.api.submit_chart_data_query_tasks",
+            side_effect=submit,
+        ),
+        patch("superset.charts.data.api.get_user_id", return_value=1),
+        patch("superset.charts.data.api.db") as mock_db,
+    ):
+        command.execute.side_effect = ChartDataCacheLoadError("cache miss")
+        with pytest.raises(LockAlreadyHeldException):
+            route()
+
+    mock_db.session.rollback.assert_not_called()
+
+
 # ``security_manager`` is a proxy, so a plain ``patch`` turns ``can_access`` into
 # an async mock whose (truthy) coroutine would grant every permission; the tests
 # below patch it with ``new_callable=MagicMock`` so a denied permission is honored.
@@ -1966,7 +2234,10 @@ def _csv_export_command(
     command.query_context.result_format = result_format
     command.query_context.result_type = result_type
     command.query_context.slice_ = None
-    command.query_context.queries = [MagicMock() for _ in range(num_queries)]
+    # Queries that leave their own result type unset take the context's.
+    command.query_context.queries = [
+        MagicMock(result_type=None) for _ in range(num_queries)
+    ]
     command.query_context.form_data = form_data or {}
     return command
 
@@ -2091,6 +2362,91 @@ def test_get_data_response_executes_when_not_streaming_up_front(
     assert response is sent
     command.execute.assert_called_once()
     mock_stream.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "query_result_type",
+    [
+        ChartDataResultType.COLUMNS,
+        ChartDataResultType.TIMEGRAINS,
+        ChartDataResultType.SAMPLES,
+        ChartDataResultType.DRILL_DETAIL,
+        ChartDataResultType.QUERY,
+        ChartDataResultType.RESULTS,
+        ChartDataResultType.POST_PROCESSED,
+    ],
+)
+@pytest.mark.parametrize("via", ["expected_rows", "row_limit"])
+def test_get_data_response_never_streams_a_query_with_its_own_result_type(
+    app: SupersetApp,
+    query_result_type: ChartDataResultType,
+    via: str,
+) -> None:
+    """
+    A CSV request whose context asks for ``full`` but whose query carries a
+    result type of its own (e.g. ``columns``, as a guest's dashboard display
+    control sends) is never handed to the streaming command, which would
+    compile the query as a row query whatever its type. It takes the regular
+    path, which dispatches on the query's result type.
+    """
+    form_data: dict[str, Any] = {"row_limit": 380273} if via == "row_limit" else {}
+    command = _csv_export_command(form_data=form_data)
+    command.query_context.queries = [
+        QueryObject(result_type=query_result_type, columns=["name"])
+    ]
+    api = ChartDataRestApi()
+    sent = MagicMock()
+
+    with (
+        app.test_request_context("/api/v1/chart/data"),
+        patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
+        patch(
+            "superset.charts.data.api.security_manager", new_callable=MagicMock
+        ) as mock_security_manager,
+        patch("superset.charts.data.api.is_feature_enabled", return_value=False),
+        patch(
+            "superset.charts.data.api.StreamingCSVExportCommand"
+        ) as mock_streaming_command,
+        patch.object(api, "_send_chart_response", return_value=sent),
+    ):
+        mock_security_manager.is_guest_user.return_value = True
+        mock_security_manager.can_access.return_value = True
+        response = api._get_data_response(
+            command,
+            form_data=form_data,
+            expected_rows=380273 if via == "expected_rows" else None,
+        )
+
+    assert response is sent
+    command.execute.assert_called_once()
+    mock_streaming_command.assert_not_called()
+
+
+def test_should_stream_before_execution_reads_each_query_result_type(
+    app: SupersetApp,
+) -> None:
+    """A query typed ``full`` streams; the same query typed otherwise does not."""
+    query_context = MagicMock()
+    query_context.result_format = ChartDataResultFormat.CSV
+    query_context.result_type = ChartDataResultType.FULL
+    query_context.datasource.type = DatasourceType.TABLE
+    query_context.form_data = {}
+
+    with (
+        app.app_context(),
+        patch.dict(app.config, {"CSV_STREAMING_ROW_THRESHOLD": 100000}),
+    ):
+        for result_type, expected in [
+            (ChartDataResultType.FULL, True),
+            (None, True),
+            (ChartDataResultType.COLUMNS, False),
+            (ChartDataResultType.SAMPLES, False),
+        ]:
+            query_context.queries = [QueryObject(result_type=result_type)]
+            assert (
+                ChartDataRestApi._should_stream_before_execution(query_context, 150000)
+                is expected
+            )
 
 
 @pytest.mark.parametrize(
@@ -2233,7 +2589,7 @@ def test_should_stream_before_execution_excludes_semantic_view(
     expected: bool,
 ) -> None:
     query_context = MagicMock()
-    query_context.queries = [MagicMock()]
+    query_context.queries = [MagicMock(result_type=None)]
     query_context.result_format = ChartDataResultFormat.CSV
     query_context.result_type = ChartDataResultType.FULL
     query_context.datasource.type = datasource_type
@@ -2593,3 +2949,124 @@ def test_data_logs_async_read_back_marker(
     else:
         assert "async_read_back" not in log_kwargs["records"][0]
         assert "async_read_back" not in log_kwargs["curated_payload"]
+
+
+RAW_ROW_REFUSALS: list[tuple[ChartDataResultType, str]] = [
+    (
+        ChartDataResultType.SAMPLES,
+        "Samples are not available for this datasource type.",
+    ),
+    (
+        ChartDataResultType.DRILL_DETAIL,
+        "Drill to detail is not available for this datasource type.",
+    ),
+]
+
+
+def _semantic_raw_row_context(
+    result_type: ChartDataResultType,
+    per_query: bool = False,
+    **query_kwargs: Any,
+) -> QueryContext:
+    """A semantic view request for raw rows, with extra query arguments."""
+    view: SemanticView = SemanticView()
+    return QueryContext(
+        datasource=view,
+        queries=[
+            QueryObject(
+                datasource=view,
+                columns=["region"],
+                metrics=["count"],
+                result_type=result_type if per_query else None,
+                **query_kwargs,
+            )
+        ],
+        slice_=None,
+        form_data=None,
+        result_type=ChartDataResultType.FULL if per_query else result_type,
+        result_format=ChartDataResultFormat.JSON,
+        cache_values={"queries": [{}]},
+    )
+
+
+@pytest.mark.parametrize("per_query", [False, True])
+@pytest.mark.parametrize(
+    "query_kwargs",
+    [
+        {"extras": {"where": "1 = 1"}},
+        {"extras": {"having": "COUNT(*) > 1"}},
+        {"time_offsets": ["1 year ago"]},
+    ],
+    ids=["where", "having", "time_shift"],
+)
+@pytest.mark.parametrize(("result_type", "message"), RAW_ROW_REFUSALS)
+def test_semantic_raw_rows_refused_before_query_validation(
+    app: SupersetApp,
+    result_type: ChartDataResultType,
+    message: str,
+    query_kwargs: dict[str, Any],
+    per_query: bool,
+) -> None:
+    """The raw-row refusal wins over semantic query validation."""
+    context: QueryContext = _semantic_raw_row_context(
+        result_type, per_query, **query_kwargs
+    )
+    access: MagicMock
+    with (
+        patch(
+            "superset.common.query_context_processor.security_manager.raise_for_access"
+        ) as access,
+        pytest.raises(QueryObjectValidationError) as excinfo,
+    ):
+        ChartDataCommand(context).validate()
+
+    assert excinfo.value.message == message
+    access.assert_called_once_with(query_context=context)
+
+
+@pytest.mark.parametrize(("result_type", "message"), RAW_ROW_REFUSALS)
+def test_semantic_raw_rows_access_refusal_comes_first(
+    app: SupersetApp, result_type: ChartDataResultType, message: str
+) -> None:
+    """A caller without access gets the access refusal, not the raw-row one."""
+    context: QueryContext = _semantic_raw_row_context(
+        result_type, extras={"where": "1 = 1"}
+    )
+    denied: SupersetSecurityException = SupersetSecurityException(
+        SupersetError(
+            message="denied",
+            error_type=SupersetErrorType.DATASOURCE_SECURITY_ACCESS_ERROR,
+            level=ErrorLevel.WARNING,
+        )
+    )
+    with (
+        patch(
+            "superset.common.query_context_processor.security_manager.raise_for_access",
+            side_effect=denied,
+        ),
+        patch(
+            "superset.common.query_context_processor.validate_raw_row_support"
+        ) as capability,
+        pytest.raises(SupersetSecurityException) as excinfo,
+    ):
+        ChartDataCommand(context).validate()
+
+    assert excinfo.value is denied
+    capability.assert_not_called()
+
+
+def test_semantic_aggregate_query_keeps_query_validation(app: SupersetApp) -> None:
+    """A request for aggregates still gets the query validation refusal."""
+    context: QueryContext = _semantic_raw_row_context(
+        ChartDataResultType.FULL, extras={"where": "1 = 1"}
+    )
+    with (
+        patch(
+            "superset.common.query_context_processor.security_manager.raise_for_access"
+        ),
+        pytest.raises(QueryObjectValidationError) as excinfo,
+    ):
+        ChartDataCommand(context).validate()
+
+    assert "Samples" not in excinfo.value.message
+    assert "Drill to detail" not in excinfo.value.message

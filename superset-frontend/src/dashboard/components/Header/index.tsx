@@ -53,6 +53,7 @@ import { UserWithPermissionsAndRoles } from 'src/types/bootstrapTypes';
 import { AlertObject } from 'src/features/alerts/types';
 import PublishedStatus from 'src/dashboard/components/PublishedStatus';
 import UndoRedoKeyListeners from 'src/dashboard/components/UndoRedoKeyListeners';
+import ConvertToCanvasModal from 'src/dashboard/components/ConvertToCanvasModal';
 import PropertiesModal from 'src/dashboard/components/PropertiesModal';
 import RefreshIntervalModal from 'src/dashboard/components/RefreshIntervalModal';
 import {
@@ -578,6 +579,14 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
   const showReportModal = useCallback(() => {
     setShowingReportModal(true);
   }, []);
+  const [showingConvertToCanvasModal, setShowingConvertToCanvasModal] =
+    useState(false);
+  const showConvertToCanvasModal = useCallback(() => {
+    setShowingConvertToCanvasModal(true);
+  }, []);
+  const hideConvertToCanvasModal = useCallback(() => {
+    setShowingConvertToCanvasModal(false);
+  }, []);
 
   const hideReportModal = useCallback(() => {
     setShowingReportModal(false);
@@ -604,6 +613,10 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     isFeatureEnabled(FeatureFlag.EmbeddedSuperset) &&
     findPermission('can_set_embedded', 'Dashboard', user.roles);
   const userCanExport = !!dashboardInfo.dash_export_perm;
+  const userCanConvertToCanvas =
+    isFeatureEnabled(FeatureFlag.Canvas) &&
+    findPermission('can_write', 'Canvas', user.roles) &&
+    !isVersionPreviewActive;
   const isEmbedded = !dashboardInfo?.userId;
 
   const handleOnPropertiesChange = useCallback(
@@ -930,6 +943,8 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
     showRefreshModal,
     setCurrentReportDeleting,
     manageEmbedded: showEmbedModal,
+    userCanConvertToCanvas,
+    showConvertToCanvasModal,
     lastModifiedTime: actualLastModifiedTime,
     logEvent: boundActionCreators.logEvent,
   });
@@ -1000,6 +1015,14 @@ const Header = ({ onOpenMobileFilters }: HeaderComponentProps): JSX.Element => {
         />
       )}
 
+      {showingConvertToCanvasModal && (
+        <ConvertToCanvasModal
+          dashboardId={dashboardInfo.id}
+          dashboardTitle={dashboardTitle}
+          show={showingConvertToCanvasModal}
+          onHide={hideConvertToCanvasModal}
+        />
+      )}
       <ReportModal
         show={showingReportModal}
         onHide={hideReportModal}

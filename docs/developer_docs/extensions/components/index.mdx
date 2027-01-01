@@ -25,11 +25,27 @@ sidebar_position: 1
 
 # Extension Components
 
-These UI components are available to Superset extension developers through the `@apache-superset/core/components` package. They provide a consistent look and feel with the rest of Superset and are designed to be used in extension panels, views, and other UI elements.
+These UI components are available to Superset extension developers through the `@apache-superset/core/components` package. They are the components Superset's own screens are built from, so an extension's panels, pages and dialogs look and behave like the rest of Superset.
 
 ## Available Components
 
-- [Alert](./alert.mdx)
+| Component | Use it for |
+| --- | --- |
+| [Alert](./alert.mdx) | A message about what the user is looking at |
+| [Button](/developer-docs/components/ui/button) | An action, in one of Superset's button styles |
+| [Tooltip](/developer-docs/components/ui/tooltip) | A hint shown on hover or focus |
+| [Modal](/developer-docs/components/ui/modal) | A dialog, which can be draggable and resizable |
+| [Tabs](/developer-docs/components/ui/tabs) | Panes the user switches between |
+| [Table](/developer-docs/components/design-system/table) | Rows under columns, with sorting and pagination |
+| `CodeSyntaxHighlighter` | Read-only code (`sql`, `json`, `markdown` or `htmlbars`) with a copy button |
+| `Dropdown`, `MenuDotsDropdown` | A popup, and the "⋯" trigger of Superset's own actions menus; `IconOrientation` sets the direction of its dots |
+| [Menu](/developer-docs/components/ui/menu) | A list of actions |
+
+`Menu` and `Tabs` take their entries as `items`. Ant Design's `Menu.Item` and `Tabs.TabPane` children are deprecated and are not part of them.
+
+`Table` renders every row. Superset's own long tables pass a virtualized body through its `virtualTable` prop.
+
+The package also exports `StyledModal`, the styled antd modal under `Modal`, which Superset restyles for a few of its own dialogs (an extension's dialog uses `Modal`), the `TableSize` and `SelectionType` values `Table` takes, and `preloadLanguages`, which loads a `CodeSyntaxHighlighter` language before its first use.
 
 ## Usage
 
@@ -43,13 +59,55 @@ export function MyExtensionPanel() {
 }
 ```
 
+An actions menu that opens a dialog, as Superset's own "⋯" menus do:
+
+```tsx
+import { useState } from 'react';
+import {
+  Menu,
+  MenuDotsDropdown,
+  Modal,
+} from '@apache-superset/core/components';
+
+export function DetailsMenu() {
+  const [showDetails, setShowDetails] = useState(false);
+  return (
+    <>
+      <MenuDotsDropdown
+        trigger={['click']}
+        overlay={
+          <Menu
+            selectable={false}
+            items={[{ key: 'details', label: 'View details' }]}
+            onClick={() => setShowDetails(true)}
+          />
+        }
+      />
+      <Modal
+        show={showDetails}
+        onHide={() => setShowDetails(false)}
+        title="Details"
+        hideFooter
+      >
+        The details.
+      </Modal>
+    </>
+  );
+}
+```
+
 ## Adding New Components
 
-Components in `@apache-superset/core/components` are automatically documented here. To add a new extension component:
+A component is available to extensions when `superset-frontend/packages/superset-core/src/components/index.ts` exports it, and everything that file exports is extension API. Export components by name rather than with `export *`, and leave out anything only Superset itself needs.
 
-1. Add the component to `superset-frontend/packages/superset-core/src/components/`
-2. Export it from `superset-frontend/packages/superset-core/src/components/index.ts`
-3. Create a Storybook story with an `Interactive` export:
+To publish a component that already lives in `@superset-ui/core`:
+
+1. Move its implementation and its tests to `superset-frontend/packages/superset-core/src/components/`. `@apache-superset/core` cannot import from `@superset-ui/core`, so the moved component can only use what `@apache-superset/core` has.
+2. Export it by name from `superset-frontend/packages/superset-core/src/components/index.ts`.
+3. Re-export it from its old place in `@superset-ui/core`, so Superset and its plugins keep their imports.
+4. Leave its story in `@superset-ui/core`, where Storybook loads stories from. Because the package exports the component, the generated page is tagged **Extension Compatible** and shows the `@apache-superset/core/components` import.
+
+A new component that Superset does not already have keeps its story beside it, titled under `Extension Components/` like `Alert`. Storybook does not load stories from `@apache-superset/core`, so such a story feeds the docs only. Write it with an `Interactive` export:
 
 ```tsx
 export default {
@@ -82,7 +140,7 @@ InteractiveMyComponent.argTypes = {
 };
 ```
 
-4. Run `yarn start` in `docs/` - the page generates automatically!
+Run `yarn start` in `docs/` to generate the pages.
 
 ## Interactive Documentation
 

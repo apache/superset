@@ -21,10 +21,8 @@ from flask_babel import gettext as _
 from pandas._typing import Level
 
 from superset.exceptions import InvalidPostProcessingError
-from superset.utils.pandas_postprocessing.utils import validate_column_args
 
 
-@validate_column_args("columns")
 def rename(
     df: pd.DataFrame,
     columns: dict[str, Union[str, None]],
@@ -44,6 +42,29 @@ def rename(
     if not columns:
         return df
 
+    if isinstance(df.columns, pd.MultiIndex):
+        try:
+            target_labels = df.columns.get_level_values(
+                level if level is not None else 0
+            )
+        except (IndexError, KeyError) as err:
+            raise InvalidPostProcessingError(
+                _(
+                    "The `%(operation)s` post-processing operation "
+                    "references a column or level that is not in the query "
+                    "result: %(name)s",
+                    operation="rename",
+                    name=level,
+                )
+            ) from err
+    else:
+        target_labels = df.columns
+
+    if not set(columns.keys()).issubset(set(target_labels)):
+        raise InvalidPostProcessingError(
+            _("Referenced columns not available in DataFrame.")
+        )
+
     # Apply the mapping to an empty slice to learn the resulting labels without
     # touching the data. What makes a mapping invalid is introducing a duplicate
     # label, which is not the same as a target label merely being present: in
@@ -54,7 +75,15 @@ def rename(
     try:
         renamed_columns = df.iloc[:0].rename(columns=columns, level=level).columns
     except (IndexError, KeyError) as err:
-        raise InvalidPostProcessingError from err
+        raise InvalidPostProcessingError(
+            _(
+                "The `%(operation)s` post-processing operation "
+                "references a column or level that is not in the query "
+                "result: %(name)s",
+                operation="rename",
+                name=level,
+            )
+        ) from err
 
     if renamed_columns.duplicated().sum() > df.columns.duplicated().sum():
         raise InvalidPostProcessingError(_("Label already exists"))

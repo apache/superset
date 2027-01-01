@@ -777,7 +777,10 @@ export const describeDeep = () => {
     element.getAttribute('aria-label') ??
     (element.matches('.ag-full-width-row') ? 'area' : element.textContent) ??
     ''
-  ).trim();
+  )
+    // ag-grid pads header text with layout whitespace, so compare it collapsed.
+    .replace(/\s+/g, ' ')
+    .trim();
   return `${depthOf(element)} ${role} ${name}`;
 };
 

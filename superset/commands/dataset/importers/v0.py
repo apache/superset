@@ -15,8 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
+from collections.abc import Callable
 from functools import partial
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 import yaml
 from flask_appbuilder import Model
@@ -382,10 +383,10 @@ class ImportDatasetsCommand(BaseCommand):
 
     @transaction()
     def run(self) -> None:
-        self.validate()
+        configs = self._load_configs()
 
         imported: list[SqlaTable] = []
-        for file_name, config in self._configs.items():
+        for file_name, config in configs.items():
             logger.info("Importing dataset from file %s", file_name)
             self._default_omitted_monotonic_declarations(config)
             if isinstance(config, dict):
@@ -563,7 +564,11 @@ class ImportDatasetsCommand(BaseCommand):
             DatasetDAO.clear_unmapped_partition_transforms(dataset)
 
     def validate(self) -> None:
+        self._load_configs()
+
+    def _load_configs(self) -> dict[str, Any]:
         # ensure all files are YAML
+        configs: dict[str, Any] = dict(self._configs)
         for file_name, content in self.contents.items():
             try:
                 config = yaml.safe_load(content)
@@ -587,11 +592,11 @@ class ImportDatasetsCommand(BaseCommand):
             else:
                 raise IncorrectVersionError(f"{file_name} is not a valid file")
 
-            self._configs[file_name] = config
+            configs[file_name] = config
 
         exceptions = [
             ValidationError({file_name: errors})
-            for file_name, config in self._configs.items()
+            for file_name, config in configs.items()
             if (
                 errors := _cli_limits_errors(config)
                 if isinstance(config, dict)
@@ -600,3 +605,4 @@ class ImportDatasetsCommand(BaseCommand):
         ]
         if exceptions:
             raise CommandInvalidError(_("Error importing dataset"), exceptions)
+        return configs
