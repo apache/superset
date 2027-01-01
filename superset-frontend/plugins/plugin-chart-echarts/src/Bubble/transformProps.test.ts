@@ -17,6 +17,7 @@
  * under the License.
  */
 import { SqlaFormData } from '@superset-ui/core';
+import { LegendType } from '../types';
 import transformProps from './transformProps';
 import { EchartsBubbleChartProps } from './types';
 
@@ -67,4 +68,18 @@ test('honors an explicit xAxisLabelInterval override', () => {
   } as unknown as EchartsBubbleChartProps);
 
   expect((echartOptions.xAxis as any).axisLabel.interval).toBe('0');
+});
+
+test('keeps the plain legend selectors when the saved setting is null', () => {
+  const { customLegend } = transformProps({
+    ...baseChartProps,
+    formData: {
+      ...baseFormData,
+      legendType: LegendType.Plain,
+      showLegend: true,
+      showSelectorLegend: null,
+    },
+  } as unknown as EchartsBubbleChartProps);
+
+  expect(customLegend?.showSelectors).toBe(true);
 });

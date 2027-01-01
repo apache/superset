@@ -46,7 +46,7 @@ export type EchartsCandlestickFormData = QueryFormData &
     candlestickSeriesName?: string;
     colorScheme?: string;
     sliceId?: number;
-    colorByDirection: boolean;
+    colorByDirection: boolean | null;
     increaseColor: RgbaColor;
     decreaseColor: RgbaColor;
     increaseLabel?: string;

@@ -474,7 +474,7 @@ export default function transformProps(
     seriesNames.push(defaultSeriesLabel);
   }
 
-  const useSeriesColors = seriesNames.length > 1 || !colorByDirection;
+  const useSeriesColors = seriesNames.length > 1 || !(colorByDirection ?? true);
 
   const recordsBySeriesAndX = new Map<LookupKey, Map<LookupKey, DataRecord>>();
   data.forEach(datum => {
@@ -608,7 +608,7 @@ export default function transformProps(
     legendMargin,
     orientation: legendOrientation,
     show: showLegend,
-    showSelectors: showSelectorLegend,
+    showSelectors: showSelectorLegend ?? true,
     theme,
     type: legendType,
   });

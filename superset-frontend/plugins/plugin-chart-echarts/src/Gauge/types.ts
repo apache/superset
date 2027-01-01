@@ -51,7 +51,7 @@ export type EchartsGaugeFormData = QueryFormData & {
   showProgress: boolean;
   overlap: boolean;
   roundCap: boolean;
-  showAxisLabel: boolean;
+  showAxisLabel: boolean | null;
   showAxisTick: boolean;
   showSplitLine: boolean;
   splitNumber: number;

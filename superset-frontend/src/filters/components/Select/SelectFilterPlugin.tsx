@@ -196,13 +196,14 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   } = props;
   const {
     enableEmptyFilter,
-    creatable,
+    creatable: configuredCreatable,
     multiSelect,
     showSearch,
     inverseSelection,
     defaultToFirstItem,
     searchAllOptions,
   } = formData;
+  const creatable = configuredCreatable ?? true;
   const operatorType = formData.operatorType ?? SelectFilterOperatorType.Exact;
   const isAutoSelectEnabled =
     appSection !== AppSection.FilterConfigModal &&

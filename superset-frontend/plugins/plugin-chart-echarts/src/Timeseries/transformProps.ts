@@ -2280,7 +2280,7 @@ export default function transformProps(
       legendMargin: candidateLegendMargin,
       orientation: legendOrientation,
       show: nativeLegendVisible,
-      showSelectors: !usesPrimaryAxisLegend && showSelectorLegend,
+      showSelectors: !usesPrimaryAxisLegend && (showSelectorLegend ?? true),
       theme,
       type: legendType,
     });
@@ -2909,7 +2909,7 @@ export default function transformProps(
               : padding.top,
         },
         interactive: !usesPrimaryAxisLegend,
-        showSelectors: !usesPrimaryAxisLegend && showSelectorLegend,
+        showSelectors: !usesPrimaryAxisLegend && (showSelectorLegend ?? true),
         legendNames: resolvedLegendNames,
         legendState,
         orientation: legendOrientation,

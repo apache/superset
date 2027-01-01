@@ -60,14 +60,12 @@ class ChatProvider {
   private modeEmitter: ReturnType<typeof createValueEventEmitter<DisplayMode>>;
 
   private constructor() {
-    const persisted = getItem(LocalStorageKeys.ChatState, {
-      open: false,
-      mode: 'floating',
-    });
-    const mode = (
-      persisted.mode === 'panel' ? 'panel' : 'floating'
-    ) as DisplayMode;
-    this.opened = persisted.open;
+    const persisted: { open?: unknown; mode?: unknown } | null = getItem(
+      LocalStorageKeys.ChatState,
+      { open: false, mode: 'floating' },
+    );
+    const mode = persisted?.mode === 'panel' ? 'panel' : 'floating';
+    this.opened = persisted?.open === true;
     this.modeEmitter = createValueEventEmitter<DisplayMode>(mode);
   }
 

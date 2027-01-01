@@ -1191,7 +1191,7 @@ export function getLegendProps(
   orientation: LegendOrientation,
   show: boolean,
   theme: SupersetTheme,
-  showSelectorLegend = true,
+  showSelectorLegend: boolean | null = true,
   zoomable = false,
   legendState?: LegendState,
   padding?: LegendPaddingType,

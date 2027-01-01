@@ -1483,6 +1483,22 @@ test('moves a visible horizontal Plain legend into a custom HTML legend and rest
   expect('contentHeight' in transformed).toBe(false);
 });
 
+test('keeps the plain legend selectors when the saved setting is null', () => {
+  const transformed = transformProps(
+    createTestChartProps({
+      formData: {
+        ...formData,
+        legendOrientation: LegendOrientation.Top,
+        legendType: LegendType.Plain,
+        showLegend: true,
+        showSelectorLegend: null,
+      },
+    }),
+  );
+
+  expect(getCustomLegend(transformed)?.showSelectors).toBe(true);
+});
+
 test('hides legend selector buttons when showSelectorLegend is false', () => {
   const plain = transformProps(
     createTestChartProps({

@@ -578,7 +578,7 @@ export default function transformProps(
     : getLegendTextWidthBudget({
         chartWidth: width,
         maxWidth: MAX_LEGEND_TEXT_WIDTH,
-        showSelectors: showSelectorLegend,
+        showSelectors: showSelectorLegend ?? true,
         type: legendType,
       });
   const { effectiveLegendMargin, effectiveLegendType } = resolveLegendLayout({
@@ -589,7 +589,7 @@ export default function transformProps(
     maxLabelWidth: legendTextWidth,
     orientation: legendOrientation,
     show: showLegend,
-    showSelectors: showSelectorLegend,
+    showSelectors: showSelectorLegend ?? true,
     theme,
     type: legendType,
   });
