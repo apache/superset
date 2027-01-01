@@ -57,20 +57,41 @@ def _canonical(uuid: Any) -> str:
         return str(uuid)
 
 
-def walk_mappings(value: Any) -> Iterator[dict[str, Any]]:
-    """Every mapping inside ``value``, itself included.
+def _props_mappings(props: Any) -> Iterator[dict[str, Any]]:
+    """The mappings in widget ``props`` that can name a source.
 
-    Lists (and tuples) of mappings are walked too, however deeply
-    nested: a reference inside ``{"filters": [{"datasetId": ...}]}``
-    travels by UUID like a top-level one.
+    A chart or filter names its chart/dataset/semantic view at the
+    props root, and a data-backed widget names its dataset or
+    semantic view in ``dataBinding`` -- the same places
+    ``bound_sources`` looks. Nothing else in props is a reference:
+    an ECharts series ``datasetId``, for one, indexes the chart's
+    own ``dataset`` list, and rewriting it as a Superset dataset
+    (or to a placeholder on import) would break the chart.
     """
-    if isinstance(value, dict):
-        yield value
-        for item in value.values():
-            yield from walk_mappings(item)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
-            yield from walk_mappings(item)
+    if isinstance(props, dict):
+        yield props
+        binding = props.get("dataBinding")
+        if isinstance(binding, dict):
+            yield binding
+
+
+def reference_mappings(
+    value: Any, *, definition: bool = False
+) -> Iterator[dict[str, Any]]:
+    """Every mapping in ``value`` that can hold a reference.
+
+    ``value`` is widget props by default; with ``definition=True``
+    it is a whole canvas definition, and the props of each inline
+    placement are walked instead.
+    """
+    if not definition:
+        yield from _props_mappings(value)
+        return
+    nodes = value.get("nodes") if isinstance(value, dict) else None
+    if isinstance(nodes, dict):
+        for node in nodes.values():
+            if isinstance(node, dict):
+                yield from _props_mappings(node.get("props"))
 
 
 def _as_id(value: Any) -> int | None:
@@ -92,17 +113,19 @@ def _as_id(value: Any) -> int | None:
     return None
 
 
-def referenced_ids(value: Any) -> dict[str, set[int]]:
+def referenced_ids(value: Any, *, definition: bool = False) -> dict[str, set[int]]:
     """The chart/dataset/semantic-view ids ``value`` references, by kind."""
     refs: dict[str, set[int]] = {kind: set() for _, kind in REFERENCE_KEYS.values()}
-    for mapping in walk_mappings(value):
+    for mapping in reference_mappings(value, definition=definition):
         for id_key, (_, kind) in REFERENCE_KEYS.items():
             if (ref_id := _as_id(mapping.get(id_key))) is not None:
                 refs[kind].add(ref_id)
     return refs
 
 
-def rewrite_ids_to_uuids(value: Any, uuids_by_kind: dict[str, dict[int, str]]) -> None:
+def rewrite_ids_to_uuids(
+    value: Any, uuids_by_kind: dict[str, dict[int, str]], *, definition: bool = False
+) -> None:
     """Rewrite numeric references in ``value`` to UUID references, in place.
 
     A reference whose asset was not found (deleted, or not readable by the
@@ -111,7 +134,7 @@ def rewrite_ids_to_uuids(value: Any, uuids_by_kind: dict[str, dict[int, str]]) -
     asset there) and warns, so a broken canvas cannot silently become a
     different canvas elsewhere.
     """
-    for mapping in walk_mappings(value):
+    for mapping in reference_mappings(value, definition=definition):
         for id_key, (uuid_key, kind) in REFERENCE_KEYS.items():
             if (ref_id := _as_id(mapping.get(id_key))) is None:
                 continue
@@ -163,7 +186,7 @@ def _resolve_uuid_references(
 
 
 def rewrite_uuids_to_ids(
-    value: Any, ids_by_kind: dict[str, dict[str, int]]
+    value: Any, ids_by_kind: dict[str, dict[str, int]], *, definition: bool = False
 ) -> list[str]:
     """Rewrite UUID references in ``value`` back to numeric ids, in place.
 
@@ -181,7 +204,7 @@ def rewrite_uuids_to_ids(
     asset that exists.
     """
     warnings: list[str] = []
-    for mapping in walk_mappings(value):
+    for mapping in reference_mappings(value, definition=definition):
         dropped: set[str] = set()
         for id_key, (uuid_key, kind) in REFERENCE_KEYS.items():
             # A non-integral number names no asset here either; it

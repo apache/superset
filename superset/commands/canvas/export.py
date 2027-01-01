@@ -112,7 +112,7 @@ def canvas_to_dict(
     by UUID; references inside inline widget props travel by UUID too.
     """
     definition = copy.deepcopy(json.loads(canvas.definition))
-    rewrite_ids_to_uuids(definition, uuids_by_kind)
+    rewrite_ids_to_uuids(definition, uuids_by_kind, definition=True)
     return {
         "uuid": str(canvas.uuid),
         "title": canvas.title,
@@ -145,7 +145,7 @@ class ExportCanvasesCommand(ExportModelsCommand):
     def _file_content(model: Canvas) -> str:
         definition = json.loads(model.definition)
         widgets = _placed_widgets(definition)
-        refs = referenced_ids(definition)
+        refs = referenced_ids(definition, definition=True)
         for kind, ids in ExportWidgetsCommand.referenced_ids(widgets).items():
             refs.setdefault(kind, set()).update(ids)
         return yaml.safe_dump(
@@ -167,7 +167,7 @@ class ExportCanvasesCommand(ExportModelsCommand):
 
         definition = json.loads(model.definition)
         widgets = _placed_widgets(definition)
-        refs = referenced_ids(definition)
+        refs = referenced_ids(definition, definition=True)
         for kind, ids in ExportWidgetsCommand.referenced_ids(widgets).items():
             refs.setdefault(kind, set()).update(ids)
         uuids_by_kind = _uuids_by_kind(refs)

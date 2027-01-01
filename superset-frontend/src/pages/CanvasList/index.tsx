@@ -46,7 +46,10 @@ import {
   type ListViewFilters,
   type ListViewProps,
 } from 'src/components';
-import { QueryObjectColumns } from 'src/views/CRUD/types';
+import {
+  FileEncryptedExtraFields,
+  QueryObjectColumns,
+} from 'src/views/CRUD/types';
 import { CanvasObject } from 'src/features/canvas/types';
 import CanvasShareModal from 'src/features/canvas/CanvasShareModal';
 import handleResourceExport from 'src/utils/export';
@@ -230,6 +233,26 @@ function CanvasList({
   const canWrite = hasPerm('can_write');
   const canExport = hasPerm('can_export');
   const [importingCanvas, showImportModal] = useState<boolean>(false);
+  // The import modal reports the database passwords (and SSH tunnel
+  // secrets) a bundle needs through these setters, then reads the
+  // fields back to render the inputs; without state here it falls
+  // back to empty fields and a no-op setter, and a bundle whose
+  // database needs a password can never be given one. DashboardList
+  // wires the same modal the same way.
+  const [passwordFields, setPasswordFields] = useState<string[]>([]);
+  const [sshTunnelPasswordFields, setSSHTunnelPasswordFields] = useState<
+    string[]
+  >([]);
+  const [sshTunnelPrivateKeyFields, setSSHTunnelPrivateKeyFields] = useState<
+    string[]
+  >([]);
+  const [
+    sshTunnelPrivateKeyPasswordFields,
+    setSSHTunnelPrivateKeyPasswordFields,
+  ] = useState<string[]>([]);
+  const [encryptedExtraFields, setEncryptedExtraFields] = useState<
+    FileEncryptedExtraFields[]
+  >([]);
 
   // `undefined` while the name modal is closed.
   const [newTitle, setNewTitle] = useState<string>();
@@ -536,6 +559,18 @@ function CanvasList({
         onModelImport={handleCanvasImport}
         show={importingCanvas}
         onHide={() => showImportModal(false)}
+        passwordFields={passwordFields}
+        setPasswordFields={setPasswordFields}
+        sshTunnelPasswordFields={sshTunnelPasswordFields}
+        setSSHTunnelPasswordFields={setSSHTunnelPasswordFields}
+        sshTunnelPrivateKeyFields={sshTunnelPrivateKeyFields}
+        setSSHTunnelPrivateKeyFields={setSSHTunnelPrivateKeyFields}
+        sshTunnelPrivateKeyPasswordFields={sshTunnelPrivateKeyPasswordFields}
+        setSSHTunnelPrivateKeyPasswordFields={
+          setSSHTunnelPrivateKeyPasswordFields
+        }
+        encryptedExtraFields={encryptedExtraFields}
+        setEncryptedExtraFields={setEncryptedExtraFields}
       />
       <ConfirmStatusChange
         title={t('Please confirm')}

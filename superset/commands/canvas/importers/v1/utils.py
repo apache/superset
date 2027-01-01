@@ -51,9 +51,9 @@ from superset.commands.canvas.exceptions import CanvasImportError
 from superset.commands.canvas.export import placed_widget_uuids
 from superset.commands.canvas.references import (
     REFERENCE_KEYS,
+    reference_mappings,
     rewrite_uuids_to_ids,
     UUID_KEYS,
-    walk_mappings,
 )
 from superset.commands.utils import populate_subjects
 from superset.commands.widget.utils import validate_props
@@ -76,10 +76,10 @@ _MODELS_BY_KIND: dict[str, Any] = {
 }
 
 
-def _ids_by_kind(value: Any) -> dict[str, dict[str, int]]:
+def _ids_by_kind(value: Any, *, definition: bool = False) -> dict[str, dict[str, int]]:
     """Local id of every asset ``value`` references by UUID, by kind."""
     wanted: dict[str, set[str]] = {kind: set() for kind in _MODELS_BY_KIND}
-    for mapping in walk_mappings(value):
+    for mapping in reference_mappings(value, definition=definition):
         for uuid_key, (_, kind) in UUID_KEYS.items():
             if mapping.get(uuid_key) is not None:
                 # A malformed UUID names nothing here; it stays a
@@ -123,7 +123,11 @@ def _existing_widget_ids(widget_ids: list[str]) -> set[str]:
 
 
 def _resolve_references(
-    value: Any, owner: str, warnings: list[str] | None = None
+    value: Any,
+    owner: str,
+    warnings: list[str] | None = None,
+    *,
+    definition: bool = False,
 ) -> list[str]:
     """Rewrite UUID references in ``value`` to local ids.
 
@@ -132,14 +136,16 @@ def _resolve_references(
     ``warnings`` when given; the unresolved warnings are also returned,
     so the caller can leave placeholder props exactly as stored.
     """
-    unresolved = rewrite_uuids_to_ids(value, _ids_by_kind(value))
+    unresolved = rewrite_uuids_to_ids(
+        value, _ids_by_kind(value, definition=definition), definition=definition
+    )
     if warnings is not None:
         warnings.extend(f"{owner}: {warning}" for warning in sorted(set(unresolved)))
     return unresolved
 
 
 def _has_reference_key(props: Any, keys: Any) -> bool:
-    return any(key in mapping for mapping in walk_mappings(props) for key in keys)
+    return any(key in mapping for mapping in reference_mappings(props) for key in keys)
 
 
 # Props keys naming a chart/dataset/semantic view, by local id or by UUID,
@@ -170,7 +176,7 @@ def _unresolved_kinds(props: Any) -> set[str]:
     """
     return {
         kind
-        for mapping in walk_mappings(props)
+        for mapping in reference_mappings(props)
         for key, kind in _REFERENCE_PROP_KINDS.items()
         if key in UUID_KEYS and key in mapping
     }
@@ -189,9 +195,14 @@ def _source_absent(props: Any, loc: list[Any]) -> bool:
         if not isinstance(node, dict):
             return False
         node = node.get(part)
-    return isinstance(node, dict) and not (
-        node.get("datasetId") or node.get("semanticViewId")
-    )
+    if not isinstance(node, dict):
+        return False
+    if node.get("datasetId") or node.get("semanticViewId"):
+        return False
+    # Both UUIDs present is a dual-source binding, not a placeholder:
+    # each reference is unresolved on its own, but together they name
+    # two sources, which must refuse like naming both ids does.
+    return not ("datasetUuid" in node and "semanticViewUuid" in node)
 
 
 def _excused_error(
@@ -280,6 +291,11 @@ def _placed_placeholder_nodes(definition: dict[str, Any]) -> set[str]:
         widget = widget_types.get(entity.widget_type) if entity else None
         if entity is None or widget is None:
             continue
+        if _names_both_sources(entity.props):
+            # A dual-source binding is invalid, not a placeholder:
+            # leaving it out of the placeholders lets the definition
+            # check refuse the placement.
+            continue
         errors = control_value_errors(widget, entity.props, None)
         unresolved = _unresolved_kinds(entity.props)
         if all(
@@ -362,7 +378,7 @@ def _check_resolved_charts(props: Any, owner: str) -> None:
     # pylint: disable=import-outside-toplevel
     from superset.widgets.builtin import readable_chart
 
-    for mapping in walk_mappings(props):
+    for mapping in reference_mappings(props):
         chart_id = mapping.get("chartId")
         if (
             isinstance(chart_id, int)
@@ -374,6 +390,20 @@ def _check_resolved_charts(props: Any, owner: str) -> None:
             )
 
 
+def _names_both_sources(props: Any) -> bool:
+    """Whether a binding in ``props`` names a dataset and a semantic view.
+
+    Either form counts, resolved or not: a dataset UUID that resolved
+    beside a semantic-view UUID that did not is still two sources,
+    and so is a numeric id beside the other source's UUID.
+    """
+    return any(
+        {"datasetId", "datasetUuid"} & mapping.keys()
+        and {"semanticViewId", "semanticViewUuid"} & mapping.keys()
+        for mapping in reference_mappings(props)
+    )
+
+
 def _check_bindings(props: dict[str, Any], owner: str) -> dict[str, Any]:
     """Refuse props binding a source the importer cannot read.
 
@@ -381,6 +411,11 @@ def _check_bindings(props: dict[str, Any], owner: str) -> dict[str, Any]:
     widget cannot bind a dataset or semantic view its importer has no
     access to.
     """
+    if _names_both_sources(props):
+        raise CanvasImportError(
+            f"Cannot import {owner}: a binding cannot name both a "
+            "dataset and a semantic view; set exactly one source"
+        )
     try:
         unreadable = newly_unreadable(props, None)
     except ValueError as ex:
@@ -609,7 +644,9 @@ def import_canvas(
         if isinstance(node, dict)
         and _has_reference_key(node.get("props"), REFERENCE_KEYS)
     }
-    _resolve_references(definition, f"canvas '{config['title']}'", warnings)
+    _resolve_references(
+        definition, f"canvas '{config['title']}'", warnings, definition=True
+    )
     placeholder_nodes.update(
         node_id
         for node_id, node in (definition.get("nodes") or {}).items()

@@ -44,7 +44,10 @@ def test_reference_rewrite_round_trip() -> None:
     props: dict[str, Any] = {
         "chartId": 7,
         "dataBinding": {"datasetId": 9, "semanticViewId": 11},
-        "nested": [{"chartId": 7}],
+        # An ECharts series ``datasetId`` indexes the chart's own
+        # ``dataset`` list; it is not a Superset dataset reference and
+        # must travel exactly as authored, numeric or quoted.
+        "echartsOptions": {"series": [{"datasetId": 1}, {"datasetId": "1"}]},
     }
     assert referenced_ids(props) == {
         "chart": {7},
@@ -62,7 +65,7 @@ def test_reference_rewrite_round_trip() -> None:
     assert props == {
         "chartUuid": "chart-uuid",
         "dataBinding": {"datasetUuid": "dataset-uuid", "semanticViewUuid": "view-uuid"},
-        "nested": [{"chartUuid": "chart-uuid"}],
+        "echartsOptions": {"series": [{"datasetId": 1}, {"datasetId": "1"}]},
     }
     warnings = rewrite_uuids_to_ids(
         props,
@@ -76,6 +79,9 @@ def test_reference_rewrite_round_trip() -> None:
     assert props["dataBinding"]["datasetId"] == 90
     # The unresolved semantic view stays as a placeholder, UUID kept.
     assert props["dataBinding"]["semanticViewUuid"] == "view-uuid"
+    # Import leaves the ECharts series indexes alone too: rewriting
+    # one to a placeholder would break the chart it belongs to.
+    assert props["echartsOptions"] == {"series": [{"datasetId": 1}, {"datasetId": "1"}]}
     assert len(warnings) == 1
     assert "semantic_view view-uuid" in warnings[0]
     assert "placeholder" in warnings[0]
@@ -660,17 +666,164 @@ def test_import_canvas_inline_invalid_props_refused_despite_missing_dataset(
     from superset.canvas.definition.schemas import empty_definition
     from superset.commands.canvas.importers.v1.utils import import_canvas
 
+    # A markdown placement, which can sit inline on a canvas: an
+    # echarts placement cannot, so it would refuse for that reason
+    # alone and never exercise the placeholder props check.
     definition = empty_definition()
     definition["nodes"] = {
-        "chart": {
-            "widgetType": "echarts",
-            "schemaVersion": get_widget_types()["echarts"].schema_version,
+        "note": {
+            "widgetType": "markdown",
+            "schemaVersion": get_widget_types()["markdown"].schema_version,
             "props": {
-                "chartType": "not-a-chart",
-                "dataBinding": {"datasetUuid": str(uuid.uuid4()), "metrics": []},
+                "content": 123,
+                "dataBinding": {
+                    "datasetUuid": str(uuid.uuid4()),
+                    "metrics": ["count"],
+                },
             },
         }
     }
+    definition["root"]["children"] = ["note"]
+    with pytest.raises(CanvasImportError, match="Cannot import canvas"):
+        import_canvas(_canvas_config(definition), warnings=[])
+
+
+def test_import_widget_binding_both_sources_unresolved_is_refused(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """A binding naming a dataset and a semantic view is refused.
+
+    Neither UUID resolving here makes each reference a placeholder on
+    its own, but together they are a dual-source binding, which the
+    controls schema forbids: the missing-source excuse must not let
+    both be stored.
+    """
+    from superset.canvas.definition.registry import get_widget_types
+    from superset.commands.canvas.importers.v1.utils import import_widget
+
+    with pytest.raises(CanvasImportError, match="Cannot import widget"):
+        import_widget(
+            {
+                "uuid": str(uuid.uuid4()),
+                "widget_type": "echarts",
+                "schema_version": get_widget_types()["echarts"].schema_version,
+                "name": "Dual source",
+                "description": None,
+                "props": {
+                    "dataBinding": {
+                        "datasetUuid": str(uuid.uuid4()),
+                        "semanticViewUuid": str(uuid.uuid4()),
+                        "metrics": ["count"],
+                    }
+                },
+                "version": "1.0.0",
+            },
+            warnings=[],
+        )
+
+
+def test_import_widget_binding_resolved_dataset_and_missing_view_is_refused(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """One source resolving does not excuse the other naming a second.
+
+    The dataset UUID resolves to a local dataset while the semantic
+    view UUID resolves to nothing: storing ``{datasetId,
+    semanticViewUuid}`` would still be a dual-source binding.
+    """
+    from superset.canvas.definition.registry import get_widget_types
+    from superset.commands.canvas.importers.v1.utils import import_widget
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    SqlaTable.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    dataset = SqlaTable(
+        table_name="dual_source",
+        database=Database(database_name="dual_source_db", sqlalchemy_uri="sqlite://"),
+    )
+    session.add(dataset)
+    session.commit()
+
+    with pytest.raises(CanvasImportError, match="Cannot import widget"):
+        import_widget(
+            {
+                "uuid": str(uuid.uuid4()),
+                "widget_type": "echarts",
+                "schema_version": get_widget_types()["echarts"].schema_version,
+                "name": "Dual source",
+                "description": None,
+                "props": {
+                    "dataBinding": {
+                        "datasetUuid": str(dataset.uuid),
+                        "semanticViewUuid": str(uuid.uuid4()),
+                        "metrics": ["count"],
+                    }
+                },
+                "version": "1.0.0",
+            },
+            warnings=[],
+        )
+
+
+def test_import_canvas_inline_binding_both_sources_is_refused(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """The same dual-source refusal for an inline canvas placement."""
+    from superset.canvas.definition.registry import get_widget_types
+    from superset.canvas.definition.schemas import empty_definition
+    from superset.commands.canvas.importers.v1.utils import import_canvas
+
+    definition = empty_definition()
+    definition["nodes"] = {
+        "note": {
+            "widgetType": "markdown",
+            "schemaVersion": get_widget_types()["markdown"].schema_version,
+            "props": {
+                "content": "hi",
+                "dataBinding": {
+                    "datasetUuid": str(uuid.uuid4()),
+                    "semanticViewUuid": str(uuid.uuid4()),
+                    "metrics": ["count"],
+                },
+            },
+        }
+    }
+    definition["root"]["children"] = ["note"]
+    with pytest.raises(CanvasImportError, match="Cannot import canvas"):
+        import_canvas(_canvas_config(definition), warnings=[])
+
+
+def test_import_canvas_placing_dual_source_widget_is_refused(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """A saved widget binding both sources is not a placeholder either.
+
+    One source resolved to a local id and the other kept as an
+    unresolved UUID: placing that widget must refuse, not excuse
+    the second source as a missing reference.
+    """
+    from superset.canvas.definition.schemas import empty_definition
+    from superset.commands.canvas.importers.v1.utils import import_canvas
+    from superset.widgets.models import Widget
+
+    widget = Widget(
+        widget_type="echarts",
+        schema_version=1,
+        name="Dual source",
+        props={
+            "dataBinding": {
+                "datasetId": 424242,
+                "semanticViewUuid": str(uuid.uuid4()),
+                "metrics": ["count"],
+            }
+        },
+        revision=1,
+    )
+    session.add(widget)
+    session.commit()
+
+    definition = empty_definition()
+    definition["nodes"] = {"chart": {"widgetId": str(widget.uuid)}}
     definition["root"]["children"] = ["chart"]
     with pytest.raises(CanvasImportError, match="Cannot import canvas"):
         import_canvas(_canvas_config(definition), warnings=[])
@@ -1250,7 +1403,7 @@ def test_reference_rewrite_normalises_float_ids() -> None:
     props: dict[str, Any] = {
         "chartId": 42.0,
         "dataBinding": {"datasetId": 12.0},
-        "nested": [{"chartId": 42.0}],
+        "echartsOptions": {"series": [{"datasetId": 42.0}]},
     }
     assert referenced_ids(props) == {
         "chart": {42},
@@ -1263,7 +1416,7 @@ def test_reference_rewrite_normalises_float_ids() -> None:
     assert props == {
         "chartUuid": "chart-uuid",
         "dataBinding": {"datasetUuid": "dataset-uuid"},
-        "nested": [{"chartUuid": "chart-uuid"}],
+        "echartsOptions": {"series": [{"datasetId": 42.0}]},
     }
     # On import a float local id is dropped as a placeholder, like an
     # int one, and warned about -- never kept naming a local asset.
