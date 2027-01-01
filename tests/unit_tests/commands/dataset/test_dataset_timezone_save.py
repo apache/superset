@@ -16,12 +16,15 @@
 # under the License.
 """What saving a dataset does to its time zone."""
 
+from contextlib import nullcontext
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 from marshmallow import ValidationError
 
+from superset.commands.dataset.create import CreateDatasetCommand
+from superset.commands.dataset.exceptions import DatasetInvalidError
 from superset.commands.dataset.update import UpdateDatasetCommand
 from superset.connectors.sqla.models import SqlaTable
 from superset.datasets.schemas import store_updated_timezone
@@ -159,3 +162,41 @@ def test_other_saves_are_accepted(
 ) -> None:
     monkeypatch.setattr(PostgresEngineSpec, "supports_timezone_bucketing", True)
     assert _errors(command) == []
+
+
+@pytest.mark.parametrize(
+    ("payload", "database", "zone", "refused"),
+    [
+        ({"timezone": "US/Eastern"}, POSTGRES, "America/New_York", False),
+        ({"timezone": " Asia/Tokyo "}, POSTGRES, "Asia/Tokyo", False),
+        # An empty zone is a choice, and ``null`` leaves the default in effect.
+        ({"timezone": ""}, SQLITE, "", False),
+        ({"timezone": None}, SQLITE, None, False),
+        ({"timezone": "Asia/Tokyo"}, SQLITE, "Asia/Tokyo", True),
+    ],
+)
+def test_the_zone_of_a_new_dataset(
+    monkeypatch: pytest.MonkeyPatch,
+    payload: dict[str, Any],
+    database: Database,
+    zone: str | None,
+    refused: bool,
+) -> None:
+    monkeypatch.setattr(PostgresEngineSpec, "supports_timezone_bucketing", True)
+    command = CreateDatasetCommand({"database": 1, "table_name": "t", **payload})
+    module = "superset.commands.dataset.create"
+    with (
+        patch(f"{module}.DatasetDAO.get_database_by_id", return_value=database),
+        patch(f"{module}.DatasetDAO.validate_uniqueness", return_value=True),
+        patch(f"{module}.DatasetDAO.validate_table_exists", return_value=True),
+        patch(f"{module}.security_manager.raise_for_access"),
+        patch(f"{module}.populate_subjects"),
+        patch.object(Database, "get_default_catalog", return_value=None),
+        patch("superset.datasets.schemas.is_feature_enabled", return_value=True),
+        pytest.raises(DatasetInvalidError) if refused else nullcontext() as error,
+    ):
+        command.validate()
+    assert command._properties["timezone"] == zone
+    if refused:
+        (reason,) = error.value._exceptions
+        assert reason.field_name == "timezone"
