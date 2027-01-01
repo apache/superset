@@ -34,6 +34,13 @@ const NewColorBreakpointFormatPlaceholder = styled('div')`
   left: 0;
 `;
 
+const getNextBreakpointId = (breakpoints: ColorBreakpointType[]): number =>
+  breakpoints.reduce(
+    (maxId, bp) =>
+      typeof bp.id === 'number' && bp.id > maxId ? bp.id : maxId,
+    -1,
+  ) + 1;
+
 const ColorBreakpointsControl = ({
   onChange,
   ...props
@@ -60,7 +67,7 @@ const ColorBreakpointsControl = ({
       ...colorBreakpoints,
       {
         ...breakpoint,
-        id: colorBreakpoints.length,
+        id: getNextBreakpointId(colorBreakpoints),
       },
     ]);
     togglePopover(false);
@@ -79,7 +86,7 @@ const ColorBreakpointsControl = ({
     const newBreakpoints = [...colorBreakpoints];
     newBreakpoints[index] = {
       ...breakpoint,
-      id: index,
+      id: colorBreakpoints[index]?.id ?? getNextBreakpointId(colorBreakpoints),
     };
     setColorBreakpoints(newBreakpoints);
   };
