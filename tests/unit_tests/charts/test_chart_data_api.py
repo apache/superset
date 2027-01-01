@@ -1367,6 +1367,11 @@ def test_extract_export_filename_preserves_normal_name() -> None:
     assert _extract_filename("my_export.csv") == "my_export.csv"
 
 
+def test_extract_export_filename_non_ascii_stem_falls_back_to_none() -> None:
+    """A name whose stem has no usable characters becomes None."""
+    assert _extract_filename("売上.csv") is None
+
+
 def test_extract_export_filename_all_special_falls_back_to_none() -> None:
     """A name with no usable characters becomes None (generated downstream)."""
     assert _extract_filename("***") is None
