@@ -943,12 +943,32 @@ def validate_adhoc_subquery(
     return parsed_statement.format()
 
 
+def _unwrap_rewritten_expression(sql: str, engine: str, *, predicate: bool) -> str:
+    """Take a rewritten expression back out of the synthetic statement around it.
+
+    A select-list expression comes from the projection, a predicate from the
+    ``WHERE``. A predicate that parsed as more than one condition cannot be put
+    back as one, and is refused.
+    """
+    statement = SQLStatement(sql, engine)
+    if not predicate:
+        return statement.format_select_clause()
+    try:
+        return statement.format_where_clause()
+    except SupersetParseError as ex:
+        raise QueryObjectValidationError(
+            _("Custom SQL fields cannot be safely rewritten with RLS filters.")
+        ) from ex
+
+
 def validate_stored_expression_at_query_time(
     expression: str,
     database: Database,
     catalog: str | None,
     schema: str | None,
     engine: str,
+    *,
+    predicate: bool = False,
 ) -> str:
     """
     Validate a stored column/metric expression at the point of use, applying the
@@ -972,20 +992,27 @@ def validate_stored_expression_at_query_time(
 
     A disallowed sub-query is surfaced as ``QueryObjectValidationError`` (a
     chart-level 400) to match the adhoc sinks, rather than a raw 403.
+
+    :param predicate: the expression is a boolean condition embedded in a
+        ``WHERE`` or ``HAVING``. It is parsed in that position, as
+        ``SELECT 1 WHERE <expr>``, because a select list reads differently in
+        some dialects: T-SQL takes ``name = <expr>`` there as an alias, which
+        would turn a comparison into ``<expr> AS name`` once regenerated.
     """
     default_schema = schema or ""
-    try:
-        return validate_adhoc_subquery(
-            expression, database, catalog, default_schema, engine
-        )
-    except SupersetSecurityException as ex:
-        raise QueryObjectValidationError(ex.message) from ex
-    except SupersetParseError:
-        pass
+    if not predicate:
+        try:
+            return validate_adhoc_subquery(
+                expression, database, catalog, default_schema, engine
+            )
+        except SupersetSecurityException as ex:
+            raise QueryObjectValidationError(ex.message) from ex
+        except SupersetParseError:
+            pass
 
     # Select-list fragments may only parse with a SELECT wrapper. Preserve any RLS
     # rewrite in the engine dialect, but do not embed SQL rendered in another dialect.
-    wrapped = f"SELECT {expression}"
+    wrapped = f"SELECT 1 WHERE {expression}" if predicate else f"SELECT {expression}"
     for dialect in (engine, "base"):
         try:
             if len(SQLScript(wrapped, dialect).statements) > 1:
@@ -1004,7 +1031,7 @@ def validate_stored_expression_at_query_time(
                 raise QueryObjectValidationError(
                     _("Custom SQL fields cannot be safely rewritten with RLS filters.")
                 )
-            return SQLStatement(validated, engine).format_select_clause()
+            return _unwrap_rewritten_expression(validated, engine, predicate=predicate)
         return expression
 
     logger.warning("Skipping query-time validation of unparseable stored expression")
@@ -5529,6 +5556,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         default_schema: str | None = None,
         resolve_catalog: Callable[[], str | None] | None = None,
         resolve_schema: Callable[[], RLSSchema] | None = None,
+        template_processor: BaseTemplateProcessor | None = None,
     ) -> list[str]:
         """Collect expression-only RLS rules without building or executing SQL.
 
@@ -5536,6 +5564,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         datasource SQL's resolved schema, or resolve it once for physical datasets.
         Do not exclude the dataset's own id: an independent expression subquery is
         not constrained by the outer query's RLS.
+
+        Expressions render with the chart query's template context, unless the
+        caller passes the ``template_processor`` its own query renders them with.
         """
         from superset.utils.rls import (
             _get_cache_identity,
@@ -5550,9 +5581,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if granularity is not None and granularity not in self.dttm_cols:
             granularity = self.main_dttm_col
         removed_filters: list[str] = []
-        template_processor = self._get_cache_key_template_processor(
-            query_obj, removed_filters
-        )
+        if template_processor is None:
+            template_processor = self._get_cache_key_template_processor(
+                query_obj, removed_filters
+            )
         predicates: set[str] = set()
         opaque_templates: list[str] = []
         prequery_objs: list[QueryObjectDict] = []
@@ -7644,6 +7676,15 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             validate_stored_expression(
                 self.database, self.catalog, self.schema or "", processed_expression
             )
+            # Validate the query-time form of the expression, the one a chart
+            # query would embed. A WHERE or HAVING expression is a condition,
+            # and is parsed as one.
+            if processed_expression:
+                processed_expression = self._validate_stored_expression(
+                    processed_expression,
+                    predicate=expression_type
+                    in (SqlExpressionType.WHERE, SqlExpressionType.HAVING),
+                )
 
             # Build validation query
             tbl, cte = self.get_from_clause(tp)
@@ -7732,13 +7773,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
             return ValidationResultDict(valid=True, errors=[])
 
-    def _validate_stored_expression(self, expression: str) -> str:
+    def _validate_stored_expression(
+        self, expression: str, *, predicate: bool = False
+    ) -> str:
         return validate_stored_expression_at_query_time(
             expression,
             self.database,
             self.catalog,
             self.schema,
             self.db_engine_spec.engine,
+            predicate=predicate,
         )
 
     def get_timestamp_expression(

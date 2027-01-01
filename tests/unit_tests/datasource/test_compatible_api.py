@@ -342,6 +342,9 @@ def evidence_provider(
     mocker.patch.object(SemanticView, "raise_for_access")
     cache: MagicMock = mocker.patch("superset.datasource.api.cache_manager").data_cache
     cache.get.return_value = None
+    # On a real clock, a stalled worker outlives the evidence and the endpoint
+    # reports it as "unknown".
+    mocker.patch("superset.datasource.api.time.monotonic", return_value=5000.0)
     return provider, cache, view
 
 
