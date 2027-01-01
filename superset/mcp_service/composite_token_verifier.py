@@ -98,6 +98,11 @@ class CompositeTokenVerifier(TokenVerifier):
             When provided, non-API-key tokens are offered to it BEFORE the JWT
             verifier (guest tokens are signed with a different key and would
             otherwise be rejected by the JWT verifier).
+        required_scopes: Scopes every accepted token must carry, used only
+            when ``jwt_verifier`` is ``None`` (the default auth factory passes
+            ``MCP_REQUIRED_SCOPES``). With a JWT verifier, that verifier's own
+            ``required_scopes`` apply and this argument is ignored, so one
+            transport never checks two different lists.
     """
 
     def __init__(
@@ -106,10 +111,13 @@ class CompositeTokenVerifier(TokenVerifier):
         api_key_prefixes: list[str],
         app: Any = None,
         guest_verifier: TokenVerifier | None = None,
+        required_scopes: list[str] | None = None,
     ) -> None:
+        if jwt_verifier is not None:
+            required_scopes = getattr(jwt_verifier, "required_scopes", None)
         super().__init__(
             base_url=getattr(jwt_verifier, "base_url", None),
-            required_scopes=getattr(jwt_verifier, "required_scopes", None) or [],
+            required_scopes=list(required_scopes or []),
         )
         self._jwt_verifier = jwt_verifier
         self._guest_verifier = guest_verifier

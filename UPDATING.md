@@ -24,6 +24,46 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The built-in Alpha and Gamma roles no longer receive
+  `can invalidate on CacheRestApi` when `superset init` next syncs role
+  definitions. `POST /api/v1/cachekey/invalidate` deletes cached query
+  results for arbitrary datasource uids with no per-datasource access
+  check, so it is now admin-only, like cache warm-up. Custom roles that
+  were explicitly granted the permission are unchanged, so external
+  automation should use an admin or a custom role with the grant.
+
+- **Breaking:** with the default MCP auth factory, `MCP_REQUIRED_SCOPES` now
+  applies to API keys and embedded guest tokens when `MCP_AUTH_ENABLED` is off,
+  as it already did when it is on. Before, the setting was read only by the JWT
+  verifier, so a deployment with `MCP_AUTH_ENABLED = False` and a nonempty
+  `MCP_REQUIRED_SCOPES` accepted any valid API key and guest token, with a
+  startup warning that the setting was not enforced. Now the MCP HTTP
+  transports refuse (HTTP 403) an API key whose stored scopes don't include
+  every required scope, including a key with no scopes, and refuse every
+  embedded guest token, since guest tokens carry no scopes. The startup log
+  lists the required scopes and the credential types they affect. If you run
+  with `MCP_AUTH_ENABLED = False` and have `MCP_REQUIRED_SCOPES` set, either
+  switch to API keys that carry every required scope, which is possible only
+  when every required scope starts with `superset:` (the only scopes an API key
+  can store), or set `MCP_REQUIRED_SCOPES = []` to keep accepting unscoped keys
+  and guest tokens. In this mode a `MCP_REQUIRED_SCOPES` value that is not a
+  list (or set or tuple) of scopes or a comma- or space-separated string stops
+  the MCP server from starting. Deployments with `MCP_REQUIRED_SCOPES` empty
+  (the default), with `MCP_AUTH_ENABLED = True`, or with a custom
+  `MCP_AUTH_FACTORY` are unaffected. The REST API does not use this setting.
+
+- **Breaking:** the MCP `list_charts` filter on `dashboards` and the
+  `dashboard_id` option of `get_chart_info` now follow dashboard read access, as
+  the `dashboards` field of both tools already does. Both take `can_read` on
+  `Dashboard` and, for a scoped token, a dashboard read scope; without them the
+  tools return a `DashboardNotAccessible` error instead of a result. The filter
+  only matches dashboards the caller can access, so a chart whose dashboards are
+  all out of the caller's reach now matches `is_null` and no longer matches
+  `eq`, `in` or `is_not_null`. `dashboard_id` reports a dashboard the caller
+  cannot access as `DashboardNotFound`; before, it returned
+  `DashboardNotAccessible` for it. Embedded guests keep using both with the
+  dashboards named in their token. The REST API is unchanged.
+
 - [48801](https://github.com/apache/superset/pull/48801): **Breaking:** Integers
   beyond JavaScript's safe range (`9007199254740991`) nested inside array or JSON
   column values are sent as strings in chart data and SQL Lab responses, like

@@ -4563,6 +4563,30 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             result = f"{generator.generate(distinct.copy())} {result}"
         return result
 
+    def format_where_clause(self) -> str:
+        """Unwrap a synthetic ``SELECT 1 WHERE <condition>`` using its parsed WHERE.
+
+        The condition is parsed in predicate position, so a dialect that reads
+        ``name = <expr>`` in a select list as an alias keeps it a comparison.
+        Any clause besides the WHERE means the text was more than one
+        condition, and is refused rather than dropped.
+        """
+        select = self._parsed
+        if not isinstance(select, exp.Select):
+            raise SupersetParseError("Expected a SELECT statement")
+        where = select.args.get("where")
+        if where is None or any(
+            value
+            for key, value in select.args.items()
+            if key not in ("expressions", "where")
+        ):
+            raise SupersetParseError("Expected a single WHERE condition")
+        condition = where.this.copy()
+        condition.add_comments(where.comments)
+        return _normalized_generator(
+            self._dialect, pretty=False, comments=True
+        ).generate(condition)
+
     def get_settings(self) -> dict[str, str | bool]:
         """
         Return the settings for the SQL statement.
