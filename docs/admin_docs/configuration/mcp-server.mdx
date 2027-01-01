@@ -232,6 +232,13 @@ report unknown totals and unverified coverage conservatively.
 the user can access. It is omitted for a caller without `can_read` on `Dashboard` or
 the matching token scope.
 
+The `dashboards` filter of `list_charts` and the `dashboard_id` option of
+`get_chart_info` follow the same rule. Both take `can_read` on `Dashboard` and the
+matching token scope, and return a `DashboardNotAccessible` error without them. They
+only see dashboards the user can access: the filter treats any other dashboard as
+absent, and `dashboard_id` reports it as `DashboardNotFound`, the same as an id that
+does not exist. An embedded guest can use both with the dashboards named in its token.
+
 `get_chart_data` reports `row_limit` and `limit_reached`; when `limit_reached` is
 true the result may be cut. `total_rows` is the first query's total when it is known and null when it
 is unknown, for example when the query reached its row limit. `ignored_extra_form_data_keys`

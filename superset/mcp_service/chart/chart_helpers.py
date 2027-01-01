@@ -1576,18 +1576,20 @@ def build_applied_dashboard_filters(
 ) -> list[AppliedDashboardFilter] | None:
     """Resolve dashboard-level native filters in scope for a chart.
 
-    Validates that the dashboard exists, the caller has access, and the chart
-    is on the dashboard. Returns one AppliedDashboardFilter per non-DIVIDER
+    Validates that the dashboard exists, the caller can access it, and the
+    chart is on the dashboard. Returns one AppliedDashboardFilter per non-DIVIDER
     native filter whose scope includes the chart, populated with the filter's
     default operator and value. Returns None when the dashboard's native filter
     configuration or layout cannot be read, so callers can distinguish that
     from a dashboard with no filters in scope.
 
-    Raises DashboardNotFoundError if the dashboard is missing,
-    ChartNotOnDashboardError if the chart is not on it, and
-    SupersetSecurityException if the caller cannot access the dashboard.
+    Raises DashboardNotFoundError if the dashboard is missing or the caller
+    cannot access it, so the two cases cannot be told apart, and
+    ChartNotOnDashboardError if the chart is not on it.
     """
     # Local imports avoid circular deps at module load
+    from flask_appbuilder.models.sqla.interface import SQLAInterface
+
     from superset import db, security_manager
     from superset.charts.data.dashboard_filter_context import (
         _extract_filter_extra_form_data,
@@ -1595,14 +1597,24 @@ def build_applied_dashboard_filters(
         _is_filter_in_scope_for_chart,
     )
     from superset.commands.dashboard.exceptions import DashboardNotFoundError
+    from superset.dashboards.filters import DashboardAccessFilter
+    from superset.exceptions import SupersetSecurityException
     from superset.mcp_service.chart.schemas import AppliedDashboardFilter
     from superset.models.dashboard import Dashboard
 
-    dashboard = db.session.query(Dashboard).filter_by(id=dashboard_id).one_or_none()
+    dashboard = (
+        DashboardAccessFilter("id", SQLAInterface(Dashboard, db.session))
+        .apply(db.session.query(Dashboard).filter_by(id=dashboard_id), None)
+        .one_or_none()
+    )
     if not dashboard:
         raise DashboardNotFoundError(dashboard_id=str(dashboard_id))
 
-    security_manager.raise_for_access(dashboard=dashboard)
+    try:
+        security_manager.raise_for_access(dashboard=dashboard)
+    except SupersetSecurityException:
+        # Same answer as for a dashboard that does not exist.
+        raise DashboardNotFoundError(dashboard_id=str(dashboard_id)) from None
 
     slice_ids = {slc.id for slc in dashboard.slices}
     if chart_id not in slice_ids:
@@ -1712,6 +1724,20 @@ def _metric_label(metric: Any) -> str | None:
         if name and metric.get("aggregate"):
             return f"{metric['aggregate']}({name})"
     return metric.get("sqlExpression")
+
+
+def user_can_use_dashboard_context() -> bool:
+    """Whether the caller may name a dashboard in a chart tool request.
+
+    It takes what ``list_dashboards`` takes: ``can_read`` on ``Dashboard`` and
+    the matching token scope. An embedded guest reads through the dashboards
+    named in its token instead, and the dashboard access filter keeps it to
+    those.
+    """
+    from superset.mcp_service import guest_scope
+    from superset.mcp_service.auth import user_can_read
+
+    return guest_scope.is_guest_read() or user_can_read("Dashboard")
 
 
 def attach_accessible_dashboards(charts: list[ChartInfo]) -> bool:
