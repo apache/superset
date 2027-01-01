@@ -763,3 +763,51 @@ test.each([
     ).toEqual(expected);
   },
 );
+
+test.each([
+  ['a metric', { type: 'metric', value: 'size' }, [100, undefined]],
+  ['a fixed value', { type: 'fix', value: 5 }, [5, 5]],
+])(
+  'Scatter transformProps should not let source columns replace what it draws when the radius is %s',
+  (_, point_radius_fixed, radii) => {
+    const own = { radius: 9, metric: 8 };
+    const result = transformProps({
+      ...mockChartProps,
+      rawFormData: { ...mockChartProps.rawFormData, point_radius_fixed },
+      queriesData: [
+        {
+          data: [100, null].map(size => ({
+            LATITUDE: 37.8,
+            LONGITUDE: -122.4,
+            size,
+            ...own,
+          })),
+        },
+      ],
+    } as ChartProps);
+    const features = result.payload.data.features as ScatterFeature[];
+
+    expect(features.map(feature => feature.radius)).toEqual(radii);
+    features.forEach(feature => {
+      expect(feature.metric).not.toBe(own.metric);
+      // Tooltips read the columns from here
+      expect(feature.extraProps).toMatchObject(own);
+    });
+  },
+);
+
+test('Scatter transformProps should keep the tooltip value of a color dimension named radius', () => {
+  const result = transformProps({
+    ...mockChartProps,
+    rawFormData: {
+      ...mockChartProps.rawFormData,
+      dimension: 'radius',
+      point_radius_fixed: { type: 'fix', value: 5 },
+    },
+    queriesData: [{ data: [{ LATITUDE: 37.8, LONGITUDE: -122.4, radius: 9 }] }],
+  } as ChartProps);
+  const [feature] = result.payload.data.features as ScatterFeature[];
+
+  expect(feature.radius).toBe(5);
+  expect(feature.extraProps).toMatchObject({ radius: 9 });
+});

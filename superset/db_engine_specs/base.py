@@ -537,8 +537,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             types.SmallInteger(),
             GenericDataType.NUMERIC,
         ),
+        # The negative lookahead keeps INTERVAL (which starts with "int")
+        # from being claimed here; it has its own mapping below.
+        # Digits are still allowed so INT64/INT4 keep matching.
         (
-            re.compile(r"^int(eger)?", re.IGNORECASE),
+            re.compile(r"^int(eger)?(?![a-z])", re.IGNORECASE),
             types.Integer(),
             GenericDataType.NUMERIC,
         ),
@@ -624,7 +627,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         (
             re.compile(r"^interval", re.IGNORECASE),
             types.Interval(),
-            GenericDataType.TEMPORAL,
+            GenericDataType.STRING,
         ),
         (
             re.compile(r"^bool(ean)?", re.IGNORECASE),
@@ -2519,6 +2522,20 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             except (Exception, KeyboardInterrupt):  # pylint: disable=broad-except
                 logger.warning("Abandoning an interrupted cursor failed")
             raise
+
+    @classmethod
+    def execute_sync_with_cursor(
+        cls,
+        cursor: Any,
+        sql: str,
+        query: Query,
+    ) -> None:
+        """Dispatch with query metadata without enabling async cursor polling.
+
+        Synchronous callers retain their deadline and cursor cleanup scope.
+        Engines needing per-query execution settings can override this hook.
+        """
+        cls.execute(cursor, sql, query.database)
 
     @classmethod
     # pylint: disable=consider-using-transaction

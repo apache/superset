@@ -18,6 +18,7 @@
  */
 import { t } from '@apache-superset/core/translation';
 import { styled } from '@apache-superset/core/theme';
+import { getNumberFormatter } from '@superset-ui/core';
 import { SafeMarkdown } from '@superset-ui/core/components';
 import { extendedDayjs as dayjs } from '@superset-ui/core/utils/dates';
 import Handlebars from 'handlebars';
@@ -131,13 +132,21 @@ Handlebars.registerHelper('stringify', (obj: any, obj2: any) => {
   return isPlainObject(obj) ? JSON.stringify(obj) : String(obj);
 });
 
+// usage: {{formatNumber my_number}} or {{formatNumber my_number 'de-DE'}}
 Handlebars.registerHelper(
   'formatNumber',
-  function (number: any, locale = 'en-US') {
+  (number: unknown, locale: unknown) => {
     if (typeof number !== 'number') {
       return number;
     }
-    return number.toLocaleString(locale);
+    // Handlebars always passes its options object as the final argument, so
+    // `locale` is only a locale when it is a string. Without one, follow the
+    // deployment's `D3_FORMAT` config like other charts do, not the browser.
+    if (typeof locale !== 'string' || !locale) {
+      return getNumberFormatter(',.3~f')(number);
+    }
+    // `toLocaleString` throws on underscores (`de_DE`).
+    return number.toLocaleString(locale.replace(/_/g, '-'));
   },
 );
 

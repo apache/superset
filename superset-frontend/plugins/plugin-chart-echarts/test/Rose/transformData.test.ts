@@ -44,6 +44,31 @@ test('re-keys flattened pivot records by timestamp with NaN as 0', () => {
   });
 });
 
+test('keeps a "__proto__" timestamp as an ordinary own row key', () => {
+  // A non-numeric timestamp is stringified as-is, so a record can produce the
+  // key "__proto__". It must be stored as a plain own key on the result map,
+  // not interpreted as one of the map's inherited members.
+  const data = transformData(
+    [
+      { __timestamp: '__proto__', sum__num: 1 },
+      { __timestamp: t1, sum__num: 2 },
+    ],
+    { metricLabels: ['sum__num'], timeCompare: [] },
+  );
+
+  // The odd row is retained as an own, enumerable key.
+  expect(Object.keys(data)).toContain('__proto__');
+  expect(Object.prototype.hasOwnProperty.call(data, '__proto__')).toBe(true);
+  expect(Object.getOwnPropertyDescriptor(data, '__proto__')?.value).toEqual([
+    { key: 'sum__num', value: 1, name: 'sum__num', time: '__proto__' },
+  ]);
+
+  // Normal rows still re-key by timestamp exactly as before.
+  expect(data[String(t1)]).toEqual([
+    { key: 'sum__num', value: 2, name: 'sum__num', time: t1 },
+  ]);
+});
+
 test('keys ungrouped series by the metric name', () => {
   const data = transformData([{ __timestamp: t1, sum__num: 5 }], {
     metricLabels: ['sum__num'],

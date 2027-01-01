@@ -275,7 +275,7 @@ class TestTimeRangeLimitsRequestPaths(SupersetTestCase):
 
     def guest_headers(self) -> dict[str, str]:
         dashboard = db.session.get(Dashboard, self.ids["dashboard"])
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, [])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, [])
         db.session.commit()
         token = security_manager.create_guest_access_token(
             {"username": "time_range_limits_guest"},

@@ -28,6 +28,7 @@ from flask import has_app_context
 # Superset framework imports
 from superset import create_app
 from superset.extensions import celery_app, db
+from superset.utils.session_store import SessionStoreSQLAlchemy
 
 # Init the Flask app / configure everything
 flask_app = create_app()
@@ -46,6 +47,11 @@ def reset_db_connection_pool(**kwargs: Any) -> None:  # pylint: disable=unused-a
     with flask_app.app_context():
         # https://docs.sqlalchemy.org/en/14/core/connections.html#engine-disposal
         db.engine.dispose()
+
+        # Server-side sessions in the metadata database have their own pool.
+        session_store = flask_app.config.get("SESSION_SQLALCHEMY")
+        if isinstance(session_store, SessionStoreSQLAlchemy):
+            session_store.engine.dispose()
 
 
 @task_postrun.connect

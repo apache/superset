@@ -151,6 +151,7 @@ class DorisEngineSpec(MySQLEngineSpec):
     encryption_parameters = {"ssl_mode": MYSQL_SSL_MODE_VERIFY_CA}
     supports_dynamic_schema = True
     supports_catalog = supports_dynamic_catalog = True
+    supports_table_swap = False
     # while technically supported by Doris, this generates invalid table identifiers
     supports_cross_catalog_queries = False
 

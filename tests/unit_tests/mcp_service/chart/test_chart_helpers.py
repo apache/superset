@@ -2362,6 +2362,19 @@ def test_deck_path_metric_keeps_canonical_path_grouping(
     assert "COUNT(*)" in sql, sql
 
 
+@pytest.fixture(autouse=True)
+def dashboard_access_filter_passthrough():
+    """These tests mock the session, so the access filter has nothing to query.
+
+    ``test_chart_dashboards.py`` runs the real filter against a database.
+    """
+    with patch(
+        "superset.dashboards.filters.DashboardAccessFilter.apply",
+        side_effect=lambda query, _value: query,
+    ):
+        yield
+
+
 def _setup_dashboard_mock(mock_db, json_metadata, position_json="{}", chart_id=1):
     """Wire a mock db to return a Dashboard with the given fields."""
     dashboard = MagicMock()
@@ -2411,6 +2424,19 @@ def test_build_applied_dashboard_filters_null_native_filter_configuration(
 ):
     _setup_dashboard_mock(
         mock_db, json_metadata='{"native_filter_configuration": null}'
+    )
+    result = build_applied_dashboard_filters(dashboard_id=1, chart_id=1)
+    assert result == []
+
+
+@patch("superset.security_manager", MagicMock())
+@patch("superset.db")
+def test_build_applied_dashboard_filters_skips_entries_that_are_not_objects(
+    mock_db,
+):
+    _setup_dashboard_mock(
+        mock_db,
+        json_metadata='{"native_filter_configuration": ["stray", {"type": "DIVIDER"}]}',
     )
     result = build_applied_dashboard_filters(dashboard_id=1, chart_id=1)
     assert result == []

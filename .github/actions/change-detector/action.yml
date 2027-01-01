@@ -59,6 +59,18 @@ outputs:
   db-engines:
     description: Whether files the Presto/Hive legs exercise were changed
     value: ${{ steps.change-detector.outputs.db-engines }}
+  db-backends:
+    description: Whether files the MySQL/SQLite integration legs guard were changed
+    value: ${{ steps.change-detector.outputs.db-backends }}
+  last-evaluated-sha:
+    description: >-
+      With since-last-run on a push event, the commit the run is diffed from:
+      the head of this workflow's last run on the branch that was not
+      cancelled, or the push's `before` when that run already covered it or
+      no earlier run is listed. Empty when every group runs instead (no
+      earlier run in reach covered anything, or a forced push), and for other
+      events.
+    value: ${{ steps.change-detector.outputs.last-evaluated-sha }}
   languages:
     description: >-
       JSON array of CodeQL languages touched, classified by file extension

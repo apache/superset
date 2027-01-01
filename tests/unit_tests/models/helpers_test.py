@@ -6911,7 +6911,7 @@ def test_like_filter_on_uuid_column_casts_to_string(
 
 @pytest.mark.parametrize(
     "native_type",
-    ["TIME", "time", "TIME WITH TIME ZONE", "time(3)"],
+    ["TIME", "time", "TIME WITH TIME ZONE", "time(3)", "INTERVAL", "interval"],
 )
 @pytest.mark.parametrize(
     "op",
@@ -6954,7 +6954,7 @@ def test_like_filter_on_time_column_casts_to_string(
 
 @pytest.mark.parametrize(
     ("native_type", "expects_cast"),
-    [("TIME", True), ("time(3)", True), ("TEXT", False)],
+    [("TIME", True), ("time(3)", True), ("INTERVAL", True), ("TEXT", False)],
 )
 @pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
 def test_like_filter_on_adhoc_column_follows_dataset_column_type(
@@ -7000,7 +7000,12 @@ def test_like_filter_on_adhoc_column_follows_dataset_column_type(
 
 @pytest.mark.parametrize(
     ("probed_type", "expects_cast"),
-    [("TIME", True), ("TIME WITH TIME ZONE", True), ("VARCHAR", False)],
+    [
+        ("TIME", True),
+        ("TIME WITH TIME ZONE", True),
+        ("INTERVAL", True),
+        ("VARCHAR", False),
+    ],
 )
 @pytest.mark.parametrize("op", ["LIKE", "ILIKE", "NOT LIKE", "NOT ILIKE"])
 def test_like_filter_on_adhoc_expression_follows_probed_type(

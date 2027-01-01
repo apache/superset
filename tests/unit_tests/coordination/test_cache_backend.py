@@ -129,6 +129,63 @@ def test_redis_cache_backend_from_config_reads_timeout_keys(
     assert kwargs["socket_connect_timeout"] == 5
 
 
+def test_redis_cache_backend_from_config_reads_redis_url() -> None:
+    from superset.coordination.cache_backend import RedisCacheBackend
+
+    backend = RedisCacheBackend.from_config(
+        {
+            "CACHE_TYPE": "RedisCache",
+            "CACHE_REDIS_URL": "redis://:secret@cache.example.com:6390/5",
+        }
+    )
+
+    pool = backend._cache.connection_pool
+    assert pool.connection_class is not SSLConnection
+    assert pool.connection_kwargs["host"] == "cache.example.com"
+    assert pool.connection_kwargs["port"] == 6390
+    assert pool.connection_kwargs["db"] == 5
+    assert pool.connection_kwargs["password"] == "secret"  # noqa: S105
+    assert pool.connection_kwargs["protocol"] == 2
+
+
+def test_redis_cache_backend_from_config_reads_tls_redis_url() -> None:
+    from superset.coordination.cache_backend import RedisCacheBackend
+
+    backend = RedisCacheBackend.from_config(
+        {"CACHE_REDIS_URL": "rediss://user:pw@cache.example.com:6380"}
+    )
+
+    pool = backend._cache.connection_pool
+    assert pool.connection_class is SSLConnection
+    assert pool.connection_kwargs["host"] == "cache.example.com"
+    assert pool.connection_kwargs["port"] == 6380
+    assert pool.connection_kwargs["username"] == "user"
+    assert pool.connection_kwargs["password"] == "pw"  # noqa: S105
+
+
+def test_redis_cache_backend_redis_url_without_db_uses_cache_redis_db() -> None:
+    from superset.coordination.cache_backend import RedisCacheBackend
+
+    backend = RedisCacheBackend.from_config(
+        {"CACHE_REDIS_URL": "redis://cache.example.com", "CACHE_REDIS_DB": 3}
+    )
+
+    pool = backend._cache.connection_pool
+    assert pool.connection_kwargs["host"] == "cache.example.com"
+    assert pool.connection_kwargs["db"] == 3
+
+
+def test_redis_cache_backend_redis_url_cannot_override_protocol() -> None:
+    from superset.coordination.cache_backend import RedisCacheBackend
+
+    backend = RedisCacheBackend.from_config(
+        {"CACHE_REDIS_URL": "redis://cache.example.com/0?protocol=3"}
+    )
+
+    pool = backend._cache.connection_pool
+    assert pool.connection_kwargs["protocol"] == 2
+
+
 def test_redis_sentinel_cache_backend_pins_protocol_and_timeout_defaults(
     mocker: MockerFixture,
 ) -> None:

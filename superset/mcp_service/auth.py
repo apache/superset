@@ -69,6 +69,7 @@ from superset.mcp_service.composite_token_verifier import (
 from superset.mcp_service.guest_token_verifier import GUEST_TOKEN_CLAIM
 from superset.mcp_service.mcp_config import (
     default_user_resolver,
+    get_mcp_analytics_timeout,
     get_mcp_api_key_enabled,
     MCP_GUEST_ALLOWED_TOOLS,
     validate_multi_issuer_user_resolver,
@@ -165,12 +166,10 @@ def _required_resource_scope(
 
 
 def _get_token_scopes() -> set[str] | None:
-    """Return the set of scopes on the current JWT access token, or None.
+    """Return the effective scopes on the current access token, or None.
 
-    Returns None when there is no JWT context or the token carries no scopes,
-    so callers can fall back to RBAC-only behavior (back-compat for API-key and
-    scope-less JWT deployments). Returns a (possibly populated) set only when
-    the token explicitly advertises scopes.
+    None skips per-tool scope checks when there is no token or no non-ignored
+    scope. Role checks are independent and controlled by MCP_RBAC_ENABLED.
     """
     try:
         from fastmcp.server.dependencies import get_access_token
@@ -181,10 +180,8 @@ def _get_token_scopes() -> set[str] | None:
         access_token = get_access_token()
     except Exception:  # noqa: BLE001 - fail closed on token-context errors
         logger.exception("Unable to resolve MCP access-token scopes")
-        # ``None`` means that no scoped credential was presented and enables
-        # legacy RBAC-only behavior. An empty set instead makes every scope
-        # check fail, so an unexpected context error cannot erase restrictions
-        # carried by a credential.
+        # An empty set fails every scope check. Returning None here would
+        # discard credential restrictions on an unexpected context error.
         return set()
 
     if access_token is None:
@@ -207,9 +204,7 @@ def _token_scope_allows(
 ) -> bool:
     """Return whether the current token's scopes permit the given method.
 
-    Back-compat: returns True (allow) when the token carries no scopes or there
-    is no JWT context, so deployments not using scopes keep RBAC-only behavior.
-    Only when the token advertises scopes is the mapped required scope enforced.
+    Without effective token scopes, this check adds no restrictions.
 
     The per-resource scope (``superset:<resource>:<action>``, derived via
     ``_required_resource_scope``) is an ALTERNATIVE grant path alongside the
@@ -393,6 +388,14 @@ def manual_class_permissions(*class_names: str) -> Callable[[F], F]:
     return decorate
 
 
+def user_can_read(class_permission_name: str) -> bool:
+    """Whether RBAC and the token scopes let the caller read an asset class."""
+    rbac_allows = not current_app.config.get(
+        "MCP_RBAC_ENABLED", True
+    ) or security_manager.can_access("can_read", class_permission_name)
+    return rbac_allows and _token_scope_allows("read", class_permission_name)
+
+
 def _tool_scope_allows(
     func: Callable[..., Any], method_name: str, class_name: str | None = None
 ) -> bool:
@@ -496,10 +499,7 @@ def check_tool_permission(  # noqa: C901
         # and DB RBAC. A tool is allowed only if the user has the RBAC
         # permission AND the token carries the required scope.
         #
-        # Back-compat: scope enforcement applies ONLY when the token actually
-        # advertises scopes. Tokens/deployments that don't use scopes (API keys,
-        # scope-less JWTs, dev-mode) fall through to RBAC-only behavior — see
-        # ``_token_scope_allows``.
+        # Keys and JWTs without effective scopes add no further restrictions.
         if has_permission and not _token_scope_allows(
             method_permission_name, class_permission_name
         ):
@@ -1497,9 +1497,11 @@ def mcp_auth_hook(  # noqa: C901
         result = inner_wrapper(*args, **kwargs)
         return await result if is_async else result
 
-    from superset.mcp_service.worker import METADATA_ONLY_TOOLS
+    from superset.mcp_service.worker import ANALYTICS_READ_TOOLS, METADATA_ONLY_TOOLS
 
     metadata_only = tool_name in METADATA_ONLY_TOOLS
+    # Match the full registered name so extension tools keep their own timeouts.
+    analytics_read = tool_name in ANALYTICS_READ_TOOLS
 
     @functools.wraps(tool_func)
     async def worker_wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -1507,14 +1509,18 @@ def mcp_auth_hook(  # noqa: C901
 
         bound = _tool_sig.bind_partial(*args, **kwargs)
         request = bound.arguments.get("request")
-        seconds = getattr(request, "timeout", None)
+        seconds = None if analytics_read else getattr(request, "timeout", None)
         if seconds is None:
             if has_app_context():
-                seconds = current_app.config.get("SQLLAB_TIMEOUT", 30)
+                config = current_app.config
             else:
                 from superset.mcp_service.flask_singleton import get_flask_app
 
-                seconds = get_flask_app().config.get("SQLLAB_TIMEOUT", 30)
+                config = get_flask_app().config
+            if analytics_read:
+                seconds = get_mcp_analytics_timeout(config)
+            if seconds is None:
+                seconds = config.get("SQLLAB_TIMEOUT", 30)
         # Bind ctx once on the transport loop, including positional callers.
         bound.arguments.update(_inject_ctx(dict(bound.arguments)))
         return await run_in_worker(

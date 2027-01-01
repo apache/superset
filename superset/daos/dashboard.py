@@ -1477,6 +1477,10 @@ class DashboardDAO(BaseDAO[Dashboard]):
         dash.viewers = creator_viewers
         dash.dashboard_title = data["dashboard_title"]
         dash.css = data.get("css")
+        # A version fork must not mix in the source's live values.
+        if not data.get("replace_metadata", False):
+            dash.description = data.get("description", original_dash.description)
+            dash.theme_id = data.get("theme_id", original_dash.theme_id)
 
         old_to_new_slice_ids: dict[int, int] = {}
         if data.get("duplicate_slices"):
@@ -1831,10 +1835,17 @@ class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):
     id_column_name = "uuid"
 
     @staticmethod
-    def upsert(dashboard: Dashboard, allowed_domains: list[str]) -> EmbeddedDashboard:
+    def upsert_for_dashboard(
+        dashboard: Dashboard, allowed_domains: list[str]
+    ) -> EmbeddedDashboard:
         """
         Sets up a dashboard to be embeddable.
         Upsert is used to preserve the embedded_dashboard uuid across updates.
+
+        This does not use ``BaseDAO.upsert``: the config is found through
+        ``dashboard.embedded`` rather than by a row lookup, and it is saved by the
+        dashboard's cascade, so it also works for a dashboard that is not in the
+        session yet.
         """
         embedded: EmbeddedDashboard = (
             dashboard.embedded[0] if dashboard.embedded else EmbeddedDashboard()
@@ -1850,7 +1861,9 @@ class EmbeddedDashboardDAO(BaseDAO[EmbeddedDashboard]):
         attributes: dict[str, Any] | None = None,
     ) -> Any:
         """
-        Use EmbeddedDashboardDAO.upsert() instead.
+        Use EmbeddedDashboardDAO.upsert_for_dashboard() instead.
         At least, until we are ok with more than one embedded item per dashboard.
         """
-        raise NotImplementedError("Use EmbeddedDashboardDAO.upsert() instead.")
+        raise NotImplementedError(
+            "Use EmbeddedDashboardDAO.upsert_for_dashboard() instead."
+        )

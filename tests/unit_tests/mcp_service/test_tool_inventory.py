@@ -60,6 +60,7 @@ TOOL_BUDGETS = {
     "apply_canvas_draft_ops": 6_800,
     "commit_canvas_draft": 800,
     "convert_dashboard_to_canvas": 1_600,
+    "duplicate_canvas": 1_400,
     "create_canvas_draft": 800,
     "delete_canvas_draft": 600,
     "get_canvas_draft": 700,
@@ -108,6 +109,7 @@ TOOL_BUDGETS = {
     "get_chart_preview": 3_400,
     "get_chart_sql": 2_100,
     "get_chart_type_schema": 900,
+    "list_chart_types": 900,
     "get_compatible_dimensions": 1_500,
     # Includes dimension_grains: 1,591 bytes, rounded up plus the standard
     # 100-byte headroom.
