@@ -22608,3 +22608,45 @@ msgstr ""
 
 msgid "⌘ + click"
 msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/FilterBar/HiddenFilters/ViewerHiddenFiltersNote.tsx
+msgid "%s filter applied by the owner"
+msgid_plural "%s filters applied by the owner"
+msgstr[0] ""
+msgstr[1] ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/FilterBar/HiddenFilters/HiddenFilterIndicator.tsx
+msgid "Hidden from viewers"
+msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/FilterBar/HiddenFilters/HiddenFilterIndicator.tsx
+msgid "Hidden from viewers. It still applies to charts."
+msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/FiltersConfigModal/FiltersConfigForm/HiddenFilterControl.tsx
+msgid "Hide from viewers"
+msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/FilterBar/HiddenFilters/ViewerPreviewToggle.tsx
+msgid "Preview the filter bar as viewers see it, with hidden filters removed. Nothing is saved."
+msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/FilterBar/HiddenFilters/ViewerHiddenFiltersNote.tsx
+msgid "The dashboard owner applies fixed filters to the charts. They affect the numbers you see but are not shown or changeable here."
+msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/FiltersConfigModal/FiltersConfigForm/FiltersConfigForm.tsx
+msgid "This filter is hidden and requires a value, but has no default value. Viewers cannot pick one, so charts in its scope may show errors. Set a default value."
+msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/FiltersConfigModal/FiltersConfigForm/FiltersConfigForm.tsx
+msgid "This filter is hidden but has no default value, so it is not narrowing any chart. Set a default value or show the filter."
+msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/FilterBar/HiddenFilters/ViewerPreviewToggle.tsx
+msgid "View as viewer"
+msgstr ""
+
+#: superset-frontend/src/dashboard/components/nativeFilters/hiddenFilters.ts
+msgid "Viewers won't see or change this filter. It still applies to charts. This isn't a security control; use row-level security to restrict data."
+msgstr ""
