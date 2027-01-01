@@ -79,8 +79,10 @@ def _import(
 ) -> SqlaTable:
     """Import ``payload``, over a dataset with the ``stored`` fields if any."""
     mocker.patch.object(security_manager, "can_access", return_value=True)
-    config = ImportV1DatasetSchema().load(payload)
-    config |= {
+    # The schema only checks a file. What is imported is the file as it was read,
+    # without the defaults of the schema.
+    ImportV1DatasetSchema().load(payload)
+    config = payload | {
         "database_id": _database(session, uri).id,
         "uuid": uuid.uuid4(),
         "table_name": "imported",

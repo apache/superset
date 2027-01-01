@@ -984,6 +984,20 @@ class DashboardCopySchema(TimeRangeLimitsMixin, Schema):
     css = fields.String(
         metadata={"description": css_description}, validate=validate_css
     )
+    description = fields.String(
+        metadata={
+            "description": "A description for the copy. Defaults to the source "
+            "dashboard's. Ignored when replace_metadata is true."
+        },
+        allow_none=True,
+    )
+    theme_id = fields.Integer(
+        metadata={
+            "description": "Theme ID for the copy. Defaults to the source "
+            "dashboard's. Ignored when replace_metadata is true."
+        },
+        allow_none=True,
+    )
     json_metadata = fields.String(
         metadata={"description": json_metadata_description},
         validate=validate_json_metadata,
@@ -1256,7 +1270,7 @@ class GetFavStarIdsSchema(Schema):
 
 
 class ImportV1DashboardSchema(Schema):
-    dashboard_title = fields.String(required=True)
+    dashboard_title = fields.String(required=True, allow_none=True)
     description = fields.String(allow_none=True)
     # Unlike DashboardPutSchema, this is validated unconditionally, even for
     # a value that matches what's already stored under the same uuid. A ZIP

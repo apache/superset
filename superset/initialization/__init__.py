@@ -85,6 +85,7 @@ from superset.utils.core import is_test, pessimistic_connection_handling
 from superset.utils.decorators import transaction
 from superset.utils.log import DBEventLogger, get_event_logger_from_cfg_value
 from superset.utils.report_execution import validate_report_execution_config
+from superset.utils.session_store import SessionStoreSQLAlchemy
 
 if TYPE_CHECKING:
     from superset.app import SupersetApp
@@ -1406,6 +1407,15 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
 
     def configure_session(self) -> None:
         if self.config["SESSION_SERVER_SIDE"]:
+            if (
+                str(self.config.get("SESSION_TYPE")).lower() == "sqlalchemy"
+                and self.config.get("SESSION_SQLALCHEMY") is None
+            ):
+                # Flask-Session would create its own SQLAlchemy extension, but
+                # Flask-SQLAlchemy 3 allows only one per app
+                self.config["SESSION_SQLALCHEMY"] = SessionStoreSQLAlchemy(
+                    self.superset_app
+                )
             Session(self.superset_app)
 
     def register_request_handlers(self) -> None:
@@ -1527,7 +1537,6 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         """
         self.pre_init()
         self.check_secret_key()
-        self.configure_session()
         # Configuration of logging must be done first to apply the formatter properly
         self.configure_logging()
         # Configuration of feature_flags must be done first to allow init features
@@ -1539,6 +1548,8 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         self.check_encryption_engine()
         self.configure_db_encrypt()
         self.setup_db()
+        # The SQLAlchemy session backend needs the database to be set up
+        self.configure_session()
         self.setup_cancellation_listeners()
 
         # Check database connection and warn if unavailable

@@ -733,6 +733,17 @@ test('Heatmap transformProps should enable hideOverlap on both axis labels to pr
   expect((result.echartOptions.yAxis as any).axisLabel.hideOverlap).toBe(true);
 });
 
+test('Heatmap transformProps should draw both axis labels in the theme font so the grid reserves room for their real width', () => {
+  const chartProps = createChartProps({});
+  const result = transformProps(chartProps as HeatmapChartProps);
+
+  expect(supersetTheme.fontFamily).toBeTruthy();
+  expect(result.echartOptions).toMatchObject({
+    xAxis: { axisLabel: { fontFamily: supersetTheme.fontFamily } },
+    yAxis: { axisLabel: { fontFamily: supersetTheme.fontFamily } },
+  });
+});
+
 test('Heatmap transformProps should shrink value label font to fit the cell without exceeding the max', () => {
   const chartProps = createChartProps({ showValues: true });
   const result = transformProps(chartProps as HeatmapChartProps);

@@ -48,6 +48,7 @@ from openpyxl.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from superset.constants import SHOW_VALUES_AS_PERCENT_MODES
+from superset.utils.core import get_column_names, get_metric_names
 from superset.utils.excel_display import (
     _header_aliases,
     _sheet_headers_for_column,
@@ -275,6 +276,7 @@ def _column_index(
     header_row: int,
     column: str,
     verbose_map: Optional[Mapping[str, Any]] = None,
+    index_columns: int = 0,
 ) -> Optional[int]:
     """1-based sheet column index for a rule column name, or None if missing."""
     aliases = _rule_column_aliases(column, verbose_map)
@@ -282,6 +284,8 @@ def _column_index(
         (col_idx, _header_at(sheet, header_row, col_idx))
         for col_idx in range(1, sheet.max_column + 1)
     ]
+    # A metric keeps its rule when a row dimension has the same header
+    headers = headers[index_columns:] + headers[:index_columns]
     for col_idx, header_label in headers:
         if header_label and any(
             header_label.strip() == name.strip() for name in aliases
@@ -523,6 +527,7 @@ def _resolve_paint_target(
     header_row: int,
     rule: dict[str, Any],
     verbose_map: Optional[Mapping[str, Any]] = None,
+    index_columns: int = 0,
 ) -> Optional[tuple[str, Optional[int]]]:
     """Return (Excel range, painted column index) for a rule, if both exist."""
     if _paints_entire_row(rule):
@@ -531,7 +536,7 @@ def _resolve_paint_target(
     paint_name = _paint_column_name(rule)
     if not isinstance(paint_name, str) or not paint_name:
         return None
-    paint_idx = _column_index(sheet, header_row, paint_name, verbose_map)
+    paint_idx = _column_index(sheet, header_row, paint_name, verbose_map, index_columns)
     if paint_idx is None:
         return None
     cell_range = _data_range(sheet, paint_idx, header_row)
@@ -821,15 +826,16 @@ def _apply_rule(
     header_row: int,
     rule: dict[str, Any],
     verbose_map: Optional[Mapping[str, Any]] = None,
+    index_columns: int = 0,
 ) -> None:
     """Resolve paint target and stamp one Explore conditional-formatting rule."""
     column = rule.get("column")
     if not isinstance(column, str) or not column:
         return
-    source_idx = _column_index(sheet, header_row, column, verbose_map)
+    source_idx = _column_index(sheet, header_row, column, verbose_map, index_columns)
     if source_idx is None:
         return
-    target = _resolve_paint_target(sheet, header_row, rule, verbose_map)
+    target = _resolve_paint_target(sheet, header_row, rule, verbose_map, index_columns)
     if target is None:
         return
     cell_range, paint_idx = target
@@ -880,6 +886,7 @@ def _columns_skipping_default_bars(
     header_row: int,
     rules: list[dict[str, Any]],
     verbose_map: Optional[Mapping[str, Any]] = None,
+    index_columns: int = 0,
 ) -> set[int]:
     """Columns with background/CELL_BAR CF that must not get default bars."""
     skipped: set[int] = set()
@@ -892,7 +899,9 @@ def _columns_skipping_default_bars(
         paint_name = _paint_column_name(rule)
         if not isinstance(paint_name, str) or not paint_name:
             continue
-        col_idx = _column_index(sheet, header_row, paint_name, verbose_map)
+        col_idx = _column_index(
+            sheet, header_row, paint_name, verbose_map, index_columns
+        )
         if col_idx is not None:
             skipped.add(col_idx)
     return skipped
@@ -949,6 +958,7 @@ def _stamp_conditional_formatting(
     color_pn: bool = True,
     verbose_map: Optional[Mapping[str, Any]] = None,
     column_config: Optional[Mapping[str, Any]] = None,
+    index_columns: int = 0,
 ) -> None:
     """Stamp rules and default data bars onto an already-open worksheet."""
     header_row = max(header_rows, 1)
@@ -961,7 +971,7 @@ def _stamp_conditional_formatting(
         and (show_cell_bars or rule.get("objectFormatting") != _OBJECT_CELL_BAR)
     ]
     for rule in reversed(rules):
-        _apply_rule(sheet, header_row, rule, verbose_map)
+        _apply_rule(sheet, header_row, rule, verbose_map, index_columns)
     # Table Explore still paints default bars on numeric columns that do not
     # themselves have a background/CELL_BAR rule (valueRangeFlag is per-cell).
     # Per-column ``showCellBars`` overrides the global checkbox.
@@ -969,7 +979,7 @@ def _stamp_conditional_formatting(
         sheet,
         header_row,
         skip_columns=_columns_skipping_default_bars(
-            sheet, header_row, rules, verbose_map
+            sheet, header_row, rules, verbose_map, index_columns
         ),
         show_cell_bars=show_cell_bars,
         color_pn=color_pn,
@@ -1128,6 +1138,21 @@ def _display_styles(
             detected_currency=detected,
         )
         return _with_chart_date_alignment(df, styles)
+    # The value format is for metrics; the chart leaves dimension values alone.
+    # A pivoted export keeps its dimensions in the index, so only raw rows have them.
+    if isinstance(df.index, pd.RangeIndex):
+        labels = verbose_map or {}
+        dimensions = {
+            labels.get(name, name)
+            for key in ("groupbyRows", "groupbyColumns")
+            for name in get_column_names(form_data.get(key))
+        }
+        # Styles are keyed by header, so a label shared with a metric keeps the format
+        dimensions -= {
+            labels.get(name, name)
+            for name in get_metric_names(form_data.get("metrics"))
+        }
+        headers = [header for header in headers if header not in dimensions]
     return styles_from_pivot_form_data(headers, form_data, detected_currency=detected)
 
 
@@ -1282,8 +1307,7 @@ def _polish_explore_xlsx(
         return workbook_bytes
 
     header_rows = getattr(df.columns, "nlevels", 1)
-    if include_index:
-        header_rows = max(header_rows, getattr(df.index, "nlevels", 1))
+    index_columns = df.index.nlevels if include_index else 0
 
     skip_display = viz_type == "pivot_table_v2" and form_data.get("showValuesAs") in (
         SHOW_VALUES_AS_PERCENT_MODES
@@ -1311,7 +1335,7 @@ def _polish_explore_xlsx(
 
     workbook, sheet = _load_first_sheet(workbook_bytes)
     if styles:
-        stamp_column_display(sheet, styles, header_rows)
+        stamp_column_display(sheet, styles, header_rows, index_columns)
     _stamp_conditional_formatting(
         sheet,
         rules,
@@ -1320,5 +1344,6 @@ def _polish_explore_xlsx(
         color_pn=bool(color_pn),
         verbose_map=verbose_map,
         column_config=column_config,
+        index_columns=index_columns,
     )
     return _workbook_bytes(workbook)

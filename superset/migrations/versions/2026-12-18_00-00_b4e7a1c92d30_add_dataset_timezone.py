@@ -20,7 +20,7 @@ A dataset time zone set before this column existed stays in ``extra["timezone"]`
 which is still read.
 
 Revision ID: b4e7a1c92d30
-Revises: 2b6281b2a760
+Revises: 5cbb7533c185
 Create Date: 2026-12-18 00:00:00.000000
 """
 
@@ -35,7 +35,7 @@ from superset.utils import json
 logger = logging.getLogger("alembic.env")
 
 revision = "b4e7a1c92d30"
-down_revision = "2b6281b2a760"
+down_revision = "5cbb7533c185"
 
 # ``tables_version`` mirrors every column of ``tables`` for version history.
 TABLES = ("tables", "tables_version")

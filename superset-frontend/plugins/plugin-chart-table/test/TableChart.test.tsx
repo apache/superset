@@ -37,6 +37,7 @@ import {
 import { cloneDeep } from 'lodash-es';
 import {
   type DataMask,
+  type DataRecordFilters,
   type DataRecordValue,
   DatasourceType,
   FeatureFlag,
@@ -5327,6 +5328,76 @@ test('ignores a saved sort on a column the table no longer has', () => {
       cell => cell.textContent,
     ),
   ).toEqual(['John', 'Michael', 'Anna']);
+});
+
+test('a column header keeps the keyboard focus when it sorts the table', () => {
+  const onChartStateChange = jest.fn();
+  const renderChart = (chartState?: unknown) =>
+    ProviderWrapper({
+      children: (
+        <TableChart
+          {...sortableProps(false, {
+            ownState: { chartState },
+            hooks: { onChartStateChange },
+          })}
+          sticky={false}
+        />
+      ),
+    });
+  const { rerender } = render(renderChart());
+  const header = screen.getByText('name').closest('th')!;
+  header.focus();
+  fireEvent.keyDown(header, { key: 'Enter' });
+  // the app saves the sort and redraws the chart with it
+  rerender(renderChart(onChartStateChange.mock.lastCall[0]));
+
+  expect(header).toHaveClass('is-sorted');
+  expect(header).toHaveFocus();
+
+  // holding the key down doesn't keep sorting
+  const calls = onChartStateChange.mock.calls.length;
+  fireEvent.keyDown(header, { key: 'Enter', repeat: true });
+  expect(onChartStateChange).toHaveBeenCalledTimes(calls);
+});
+
+test('a cell keeps the keyboard focus when it becomes the active filter', () => {
+  const renderChart = (filters?: DataRecordFilters) =>
+    ProviderWrapper({
+      children: (
+        <TableChart
+          {...sortableProps(false, { filterState: { filters } })}
+          emitCrossFilters
+          sticky={false}
+        />
+      ),
+    });
+  const { rerender } = render(renderChart());
+  const cell = screen.getByText('Michael').closest('td')!;
+  cell.focus();
+  rerender(renderChart({ name: ['Michael'] }));
+
+  expect(cell).toHaveClass('dt-is-active-filter');
+  expect(cell).toHaveFocus();
+});
+
+test('a cell shows only its new value when it changes between HTML and text', () => {
+  const renderChart = (name: string) =>
+    ProviderWrapper({
+      children: (
+        <TableChart
+          {...sortableProps(false)}
+          data={[{ city: 'Paris', name }]}
+          sticky={false}
+        />
+      ),
+    });
+  const { rerender } = render(renderChart('<b>Ada</b>'));
+  const cell = screen.getByText('Ada').closest('td')!;
+  rerender(renderChart('Grace'));
+  expect(cell.innerHTML).toBe('Grace');
+
+  rerender(renderChart('<b>Joan</b>'));
+  expect(cell.innerHTML).toBe('<b>Joan</b>');
 });
 
 test('an explicit cell-bar rule keeps its scale on a time-comparison column', () => {

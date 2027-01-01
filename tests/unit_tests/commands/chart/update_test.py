@@ -139,8 +139,8 @@ def test_type_only_update_checks_retained_datasource(
         with pytest.raises(ChartForbiddenError):
             command.validate()
     else:
-        command.validate()
-        assert command._properties["datasource_name"] == "semantic name"
+        _, properties, _ = command._validated_model_and_properties()
+        assert properties["datasource_name"] == "semantic name"
     if outcome in {"no_id", "null_id"}:
         lookup.assert_not_called()
     else:
@@ -192,10 +192,11 @@ def test_update_chart_editorship_enforced_for_regular_update(
 def test_update_chart_query_context_skips_editorship_check(
     mocker: MockerFixture,
 ) -> None:
-    """Query-context-only updates skip editorship but still require chart access."""
+    """A query-context-only update that backfills a missing context skips
+    editorship but still requires chart access."""
     find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
     find_by_id.return_value = mocker.MagicMock(
-        is_managed_externally=False, id=1, tags=[], dashboards=[]
+        is_managed_externally=False, id=1, tags=[], dashboards=[], query_context=None
     )
     raise_for_editorship = mocker.patch(
         "superset.commands.chart.update.security_manager.raise_for_editorship",
@@ -234,15 +235,20 @@ def test_update_chart_query_context_requires_chart_access(
         ).validate()
 
 
+@pytest.mark.parametrize("stored_query_context", [None, ""])
 def test_update_chart_query_context_non_editor_with_access_allowed(
-    mocker: MockerFixture,
+    mocker: MockerFixture, stored_query_context: str | None
 ) -> None:
     """A non-editor who has access to the chart (e.g. an alpha user with
-    datasource access, or a report worker) can perform a query-context-only
-    backfill: editorship is relaxed and ``raise_for_access`` does not deny."""
+    datasource access, or a report worker) can backfill a chart's missing query
+    context: editorship is relaxed and ``raise_for_access`` does not deny."""
     find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
     find_by_id.return_value = mocker.MagicMock(
-        is_managed_externally=False, id=1, tags=[], dashboards=[]
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        query_context=stored_query_context,
     )
     raise_for_editorship = mocker.patch(
         "superset.commands.chart.update.security_manager.raise_for_editorship",
@@ -259,6 +265,96 @@ def test_update_chart_query_context_non_editor_with_access_allowed(
 
     raise_for_editorship.assert_not_called()
     raise_for_access.assert_called_once_with(chart=find_by_id.return_value)
+
+
+_STORED_QUERY_CONTEXT = json.dumps(
+    {"datasource": {"id": 42, "type": "table"}, "queries": [{"columns": ["a"]}]}
+)
+
+
+def test_update_chart_query_context_non_editor_cannot_replace_stored_context(
+    mocker: MockerFixture,
+) -> None:
+    """A query-context-only update only backfills a missing context: replacing
+    one the chart already has needs editorship, like any other edit."""
+    find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
+    find_by_id.return_value = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        datasource_id=42,
+        datasource_type="table",
+        query_context=_STORED_QUERY_CONTEXT,
+    )
+    raise_for_editorship = mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_editorship",
+        side_effect=_editorship_exc(),
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_access")
+
+    with pytest.raises(ChartForbiddenError):
+        UpdateChartCommand(
+            1, _query_context_payload({"id": 42, "type": "table"})
+        ).validate()
+
+    raise_for_editorship.assert_called_once_with(find_by_id.return_value)
+
+
+def test_update_chart_query_context_editor_can_replace_stored_context(
+    mocker: MockerFixture,
+) -> None:
+    """An editor may replace a chart's stored query context; chart access is
+    still checked on this path."""
+    find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
+    find_by_id.return_value = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        datasource_id=42,
+        datasource_type="table",
+        query_context=_STORED_QUERY_CONTEXT,
+    )
+    raise_for_editorship = mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_editorship"
+    )
+    raise_for_access = mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_access"
+    )
+
+    UpdateChartCommand(
+        1, _query_context_payload({"id": 42, "type": "table"})
+    ).validate()
+
+    raise_for_editorship.assert_called_once_with(find_by_id.return_value)
+    raise_for_access.assert_called_once_with(chart=find_by_id.return_value)
+
+
+def test_update_chart_query_context_backfill_mismatched_datasource_is_rejected(
+    mocker: MockerFixture,
+) -> None:
+    """A non-editor's backfill must still target the chart's own datasource."""
+    find_by_id = mocker.patch("superset.commands.chart.update.ChartDAO.find_by_id")
+    find_by_id.return_value = mocker.MagicMock(
+        is_managed_externally=False,
+        id=1,
+        tags=[],
+        dashboards=[],
+        datasource_id=42,
+        datasource_type="table",
+        query_context=None,
+    )
+    mocker.patch(
+        "superset.commands.chart.update.security_manager.raise_for_editorship",
+        side_effect=_editorship_exc(),
+    )
+    mocker.patch("superset.commands.chart.update.security_manager.raise_for_access")
+
+    with pytest.raises(ChartInvalidError):
+        UpdateChartCommand(
+            1, _query_context_payload({"id": 99, "type": "table"})
+        ).validate()
 
 
 def test_update_chart_query_context_denied_for_guest_user(
@@ -688,11 +784,11 @@ def test_update_chart_accepts_semantic_view_datasource(
     cmd = UpdateChartCommand(
         1, {"datasource_id": 11, "datasource_type": "semantic_view"}
     )
-    cmd.validate()
+    _, properties, _ = cmd._validated_model_and_properties()
 
     get_datasource_by_id.assert_called_once_with(11, "semantic_view")
     raise_for_access.assert_called_once_with(datasource=datasource)
-    assert cmd._properties["datasource_name"] == "my_semantic_view"
+    assert properties["datasource_name"] == "my_semantic_view"
 
 
 def test_update_chart_repoints_to_saved_query_datasource(
@@ -737,14 +833,14 @@ def test_update_chart_repoints_to_saved_query_datasource(
     )
 
     cmd = UpdateChartCommand(1, {"datasource_id": 11, "datasource_type": "saved_query"})
-    cmd.validate()
+    _, properties, _ = cmd._validated_model_and_properties()
 
     # The effective id is the newly-supplied 11, not the chart's stored 42.
     get_datasource_by_id.assert_called_once_with(11, "saved_query")
     raise_for_access.assert_called_once_with(
         datasource=saved_query, allow_editorship=False
     )
-    assert cmd._properties["datasource_name"] == "My saved query"
+    assert properties["datasource_name"] == "My saved query"
 
 
 def test_update_chart_rejects_access_denied_saved_query_datasource(

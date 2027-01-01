@@ -17,26 +17,21 @@
  * under the License.
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import cloudLayout from 'd3-cloud';
 import { scaleLinear } from 'd3-scale';
 import { seed, CategoricalColorNamespace } from '@superset-ui/core';
 import { SupersetTheme, withTheme } from '@apache-superset/core/theme';
 import { isEqual } from 'lodash-es';
+import {
+  createSprites,
+  createWordCloudLayout,
+  placeWords,
+  PlainObject,
+  Word,
+} from './layout';
+
+export type { PlainObject, Word } from './layout';
 
 const seedRandom = seed('superset-ui');
-
-export type PlainObject = Record<string, unknown>;
-
-// Polyfill Word type since it's not exported from 'd3-cloud'
-export type Word = {
-  text: string;
-  size: number;
-  x?: number;
-  y?: number;
-  rotate?: number;
-  font?: string;
-  weight?: string | number;
-};
 
 export const ROTATION = {
   flat: () => 0,
@@ -83,6 +78,7 @@ export interface WordCloudProps extends WordCloudVisualProps {
 
 type FullWordCloudProps = WordCloudProps & { theme: SupersetTheme };
 
+const WORD_PADDING = 5;
 const SCALE_FACTOR_STEP = 0.5;
 const MAX_SCALE_FACTOR = 3;
 const TOP_RESULTS_PERCENTAGE = 0.1;
@@ -233,32 +229,35 @@ function WordCloud({
   );
 
   const generateCloud = useCallback(
-    (
-      encoder: SimpleEncoder,
-      currentScaleFactor: number,
-      isValid: (word: Word[]) => boolean,
-    ) => {
-      cloudLayout()
-        .size([width * currentScaleFactor, height * currentScaleFactor])
-        .words(data.map((d: Word) => ({ ...d })))
-        .padding(5)
-        .rotate(ROTATION[rotation] || ROTATION.flat)
-        .text((d: PlainObject) => encoder.getText(d))
-        .font((d: PlainObject) => encoder.getFontFamily(d))
-        .fontWeight((d: PlainObject) => encoder.getFontWeight(d))
-        .fontSize((d: PlainObject) => encoder.getFontSize(d))
-        .on('end', (cloudWords: Word[]) => {
-          if (isValid(cloudWords) || currentScaleFactor > MAX_SCALE_FACTOR) {
-            commitLayoutIfMounted(cloudWords, currentScaleFactor);
-          } else {
-            generateCloud(
-              encoder,
-              currentScaleFactor + SCALE_FACTOR_STEP,
-              isValid,
-            );
-          }
-        })
-        .start();
+    (encoder: SimpleEncoder, isValid: (word: Word[]) => boolean) => {
+      // Sprites don't depend on the layout size, so they are rasterized once
+      // and reused for every scale factor tried below.
+      const layout = createWordCloudLayout();
+      const sprites = createSprites(
+        layout,
+        data,
+        {
+          text: d => encoder.getText(d),
+          font: d => encoder.getFontFamily(d),
+          fontWeight: d => encoder.getFontWeight(d),
+          fontSize: d => encoder.getFontSize(d),
+          rotate: ROTATION[rotation] || ROTATION.flat,
+        },
+        WORD_PADDING,
+      );
+
+      let currentScaleFactor = 1;
+      for (;;) {
+        const cloudWords = placeWords(layout, sprites, [
+          width * currentScaleFactor,
+          height * currentScaleFactor,
+        ]);
+        if (isValid(cloudWords) || currentScaleFactor > MAX_SCALE_FACTOR) {
+          commitLayoutIfMounted(cloudWords, currentScaleFactor);
+          return;
+        }
+        currentScaleFactor += SCALE_FACTOR_STEP;
+      }
     },
     [data, width, height, rotation, commitLayoutIfMounted],
   );
@@ -276,7 +275,7 @@ function WordCloud({
     );
     const topResults = sortedData.slice(0, topResultsCount);
 
-    generateCloud(encoder, 1, (cloudWords: Word[]) =>
+    generateCloud(encoder, (cloudWords: Word[]) =>
       topResults.every((d: PlainObject) =>
         cloudWords.find(({ text }) => encoder.getText(d) === text),
       ),
