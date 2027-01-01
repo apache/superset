@@ -173,18 +173,24 @@ Read-only dashboard tools and certification's inspect-only call remain available
 
 With the `HIDDEN_NATIVE_FILTERS` feature flag enabled, `manage_native_filters`
 accepts `hidden` when adding or updating a filter (not a divider). A hidden
-filter keeps applying its value to every chart in its scope, but only users who
-can edit the dashboard see it in the filter bar. `manage_native_filters`
-responses list `hidden` for every filter. `get_dashboard_info` shows editors the
-`hidden` flag on each native filter; other users see hidden filters only as
-read-only `fixed_filters` entries (name, type, column when data-model metadata is
-allowed, and a default value summary), never as adjustable filters, and filter
-value discovery refuses them. `apply_dashboard_filters` rejects a request that
-sets a hidden filter's value unless the caller can edit the dashboard. Hiding is
-a presentation feature, not an access control: use row-level security to
-restrict data. With the flag disabled, `hidden` is ignored (the
-`manage_native_filters` response carries a warning) and every filter behaves as
-usual.
+filter keeps applying its saved value to every chart in its scope, but only
+users who can edit the dashboard see it in the filter bar. "Can edit" is the
+same rule the dashboard page uses: the user is an owner (or Admin) and has the
+`can_write` permission on `Dashboard`. Embedded guests and anonymous users are
+never editors.
+
+`get_dashboard_info` shows editors the `hidden` flag on each native filter it
+lists as hidden. Other users never receive a hidden filter's ID, name, column,
+operator or value, in any tool. They receive only `fixed_filter_count`, the
+number of hidden filters that apply a saved value (present only when positive),
+and they cannot see hidden filter IDs in `cascade_parent_ids`. Filter value
+discovery and `apply_dashboard_filters` treat hidden filters as nonexistent for
+these users, and a hidden filter's value in a permalink or filter state is
+ignored for them: the dashboard's saved value always applies. Hiding is a
+presentation feature, not an access control: the chart data API can still be
+queried directly, so use row-level security to restrict data. With the flag
+disabled, `hidden` is silently ignored and no MCP response carries any
+hidden-filter field.
 
 ## Native filter defaults
 

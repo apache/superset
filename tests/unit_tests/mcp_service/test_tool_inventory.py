@@ -173,9 +173,9 @@ TOOL_BUDGETS = {
     "manage_dashboard_owners": 2_200,
     "manage_dashboard_roles": 1_900,
     # Includes filter-bar dividers, select-filter default values and sort metric,
-    # time-column filters, filter dependencies, and the hidden flag: 13,651
+    # time-column filters, filter dependencies, and the hidden flag: 13,552
     # bytes, rounded up plus the standard 100-byte headroom.
-    "manage_native_filters": 13_800,
+    "manage_native_filters": 13_700,
     "open_sql_lab_with_context": 1_800,
     "query_dataset": 4_100,
     "remove_chart_from_dashboard": 1_300,

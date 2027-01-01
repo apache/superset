@@ -47,10 +47,8 @@ from superset.mcp_service.dashboard.schemas import (
 from superset.utils import json
 
 FLAG = "superset.is_feature_enabled"
-CAN_EDIT_IN_HELPERS = (
-    "superset.mcp_service.dashboard.hidden_filters.user_can_edit_dashboard"
-)
-CAN_EDIT_IN_SCHEMAS = "superset.mcp_service.dashboard.schemas.user_can_edit_dashboard"
+CAN_EDIT_IN_HELPERS = "superset.dashboards.hidden_filters.user_can_edit_dashboard"
+CAN_EDIT_IN_SCHEMAS = CAN_EDIT_IN_HELPERS
 CAN_VIEW_DATA_MODEL = (
     "superset.mcp_service.dashboard.schemas.user_can_view_data_model_metadata"
 )
@@ -214,15 +212,15 @@ async def test_add_hidden_filter_persists_flag_and_reports_it(
         )
 
     assert data["error"] is None
-    assert data["warnings"] == []
+    assert "warnings" not in data
     select_conf, time_conf = captured["payload"]["modified"]
     assert select_conf["hidden"] is True
     assert "hidden" not in time_conf
-    assert [f["hidden"] for f in data["filters"]] == [True, False]
+    assert [f.get("hidden", False) for f in data["filters"]] == [True, False]
 
 
 @pytest.mark.asyncio
-async def test_add_hidden_filter_is_ignored_with_warning_when_flag_off(
+async def test_add_hidden_filter_is_silently_ignored_when_flag_off(
     mcp_server: object,
 ) -> None:
     captured: dict[str, Any] = {}
@@ -241,9 +239,8 @@ async def test_add_hidden_filter_is_ignored_with_warning_when_flag_off(
 
     assert data["error"] is None
     assert "hidden" not in captured["payload"]["modified"][0]
-    assert data["filters"][0]["hidden"] is False
-    assert len(data["warnings"]) == 1
-    assert "HIDDEN_NATIVE_FILTERS" in data["warnings"][0]
+    assert "hidden" not in data["filters"][0]
+    assert "warnings" not in data
 
 
 @pytest.mark.asyncio
@@ -270,7 +267,7 @@ async def test_update_sets_and_clears_hidden(mcp_server: object) -> None:
         assert data["error"] is None
         config = captured["payload"]["modified"][0]
         assert ("hidden" in config) is expect_key
-        assert data["filters"][0]["hidden"] is requested
+        assert data["filters"][0].get("hidden", False) is requested
         assert config["name"] == stored_before["name"]
 
 
@@ -299,7 +296,7 @@ async def test_update_without_hidden_keeps_stored_value(mcp_server: object) -> N
 
 
 @pytest.mark.asyncio
-async def test_update_hidden_flag_off_leaves_stored_value_and_warns(
+async def test_update_hidden_flag_off_leaves_stored_value(
     mcp_server: object,
 ) -> None:
     captured: dict[str, Any] = {}
@@ -321,8 +318,8 @@ async def test_update_hidden_flag_off_leaves_stored_value_and_warns(
 
     assert data["error"] is None
     assert captured["payload"]["modified"][0]["hidden"] is True
-    assert data["filters"][0]["hidden"] is False
-    assert data["warnings"]
+    assert "hidden" not in data["filters"][0]
+    assert "warnings" not in data
 
 
 @pytest.mark.asyncio
@@ -388,65 +385,109 @@ def test_extract_native_filters_reports_hidden_only_when_flag_on() -> None:
     assert [f.hidden for f in disabled] == [False, False, False]
 
 
+def _serialize(*, flag: bool, editor: bool, data_model: bool = True) -> dict[str, Any]:
+    with (
+        patch(FLAG, return_value=flag),
+        patch(CAN_EDIT_IN_SCHEMAS, return_value=editor),
+        patch(CAN_VIEW_DATA_MODEL, return_value=data_model),
+        patch(BASE_URL, return_value="http://localhost:8088"),
+    ):
+        return dashboard_serializer(_describe_dashboard()).model_dump(mode="json")
+
+
 def test_editor_sees_hidden_filters_flagged() -> None:
+    data = _serialize(flag=True, editor=True)
+
+    assert [(f["name"], f.get("hidden", False)) for f in data["native_filters"]] == [
+        ("Country", False),
+        ("Region", True),
+    ]
+    assert "fixed_filter_count" not in data
+
+
+@pytest.mark.parametrize("data_model", [True, False])
+def test_non_editor_learns_only_a_count_of_hidden_filters(data_model: bool) -> None:
+    data = _serialize(flag=True, editor=False, data_model=data_model)
+
+    assert [f["name"] for f in data["native_filters"]] == ["Country"]
+    assert data["fixed_filter_count"] == 1
+    serialized = json.dumps(data)
+    for leaked in (HIDDEN_FILTER["id"], "Region", "region", "EMEA", "fixed_filters"):
+        assert leaked not in serialized
+
+
+def test_count_skips_hidden_filters_without_a_saved_value() -> None:
+    empty_hidden = {
+        **HIDDEN_FILTER,
+        "id": "NATIVE_FILTER-empty",
+        "defaultDataMask": {"filterState": {"value": None}, "extraFormData": {}},
+    }
+    dashboard = _describe_dashboard()
+    dashboard.json_metadata = json.dumps(
+        {"native_filter_configuration": [VISIBLE_FILTER, HIDDEN_FILTER, empty_hidden]}
+    )
+    with (
+        patch(FLAG, return_value=True),
+        patch(CAN_EDIT_IN_SCHEMAS, return_value=False),
+        patch(CAN_VIEW_DATA_MODEL, return_value=True),
+        patch(BASE_URL, return_value="http://localhost:8088"),
+    ):
+        data = dashboard_serializer(dashboard).model_dump(mode="json")
+
+    assert data["fixed_filter_count"] == 1
+    assert [f["name"] for f in data["native_filters"]] == ["Country"]
+
+
+def test_non_editor_cascade_parents_drop_hidden_filter_ids() -> None:
+    child = {
+        **VISIBLE_FILTER,
+        "id": "NATIVE_FILTER-child",
+        "name": "City",
+        "cascadeParentIds": [HIDDEN_FILTER["id"], VISIBLE_FILTER["id"]],
+    }
+    dashboard = _describe_dashboard()
+    dashboard.json_metadata = json.dumps(
+        {"native_filter_configuration": [VISIBLE_FILTER, HIDDEN_FILTER, child]}
+    )
+    with (
+        patch(FLAG, return_value=True),
+        patch(CAN_EDIT_IN_SCHEMAS, return_value=False),
+        patch(CAN_VIEW_DATA_MODEL, return_value=True),
+        patch(BASE_URL, return_value="http://localhost:8088"),
+    ):
+        viewer = dashboard_serializer(dashboard)
     with (
         patch(FLAG, return_value=True),
         patch(CAN_EDIT_IN_SCHEMAS, return_value=True),
         patch(CAN_VIEW_DATA_MODEL, return_value=True),
         patch(BASE_URL, return_value="http://localhost:8088"),
     ):
-        info = dashboard_serializer(_describe_dashboard())
+        editor = dashboard_serializer(dashboard)
 
-    assert [(f.name, f.hidden) for f in info.native_filters] == [
-        ("Country", False),
-        ("Region", True),
-    ]
-    assert info.fixed_filters == []
-
-
-def test_non_editor_gets_hidden_filters_only_as_read_only_context() -> None:
-    with (
-        patch(FLAG, return_value=True),
-        patch(CAN_EDIT_IN_SCHEMAS, return_value=False),
-        patch(CAN_VIEW_DATA_MODEL, return_value=True),
-        patch(BASE_URL, return_value="http://localhost:8088"),
-    ):
-        info = dashboard_serializer(_describe_dashboard())
-
-    assert [f.name for f in info.native_filters] == ["Country"]
-    assert len(info.fixed_filters) == 1
-    fixed = info.fixed_filters[0]
-    assert fixed.name == "Region"
-    assert fixed.column == "region"
-    assert fixed.value_summary == "EMEA"
-    assert fixed.read_only is True
-    assert "id" not in fixed.model_dump()
-
-
-def test_non_editor_without_data_model_access_gets_no_column() -> None:
-    with (
-        patch(FLAG, return_value=True),
-        patch(CAN_EDIT_IN_SCHEMAS, return_value=False),
-        patch(CAN_VIEW_DATA_MODEL, return_value=False),
-        patch(BASE_URL, return_value="http://localhost:8088"),
-    ):
-        info = dashboard_serializer(_describe_dashboard())
-
-    assert info.fixed_filters[0].column is None
+    assert viewer.native_filters[-1].cascade_parent_ids == [VISIBLE_FILTER["id"]]
+    assert HIDDEN_FILTER["id"] in editor.native_filters[-1].cascade_parent_ids
 
 
 def test_flag_off_lists_every_filter_as_adjustable() -> None:
-    with (
-        patch(FLAG, return_value=False),
-        patch(CAN_EDIT_IN_SCHEMAS, return_value=False),
-        patch(CAN_VIEW_DATA_MODEL, return_value=True),
-        patch(BASE_URL, return_value="http://localhost:8088"),
-    ):
-        info = dashboard_serializer(_describe_dashboard())
+    data = _serialize(flag=False, editor=False)
 
-    assert [f.name for f in info.native_filters] == ["Country", "Region"]
-    assert not any(f.hidden for f in info.native_filters)
-    assert info.fixed_filters == []
+    assert [f["name"] for f in data["native_filters"]] == ["Country", "Region"]
+    assert all("hidden" not in f for f in data["native_filters"])
+    assert "fixed_filter_count" not in data
+    assert "fixed_filters" not in data
+
+
+def test_flag_off_dashboard_payload_has_no_new_keys() -> None:
+    """With the flag off the payload keeps the pre-feature key set."""
+    data = _serialize(flag=False, editor=True)
+    assert set(data["native_filters"][0]) == {
+        "id",
+        "name",
+        "filter_type",
+        "targets",
+        "cascade_parent_ids",
+    }
+    assert "fixed_filter_count" not in data
 
 
 def test_summary_model_defaults_to_visible() -> None:
@@ -485,7 +526,10 @@ async def test_non_editor_cannot_override_hidden_filter(mcp_server: object) -> N
 
     for data in (by_name, by_id):
         assert data["permalink_key"] is None
-        assert "hidden from you" in data["error"]
+        assert "No filter" in data["error"]
+        assert "Region" not in data["error"]
+        assert "hidden from you" not in data["error"]
+        assert "(id=" + HIDDEN_FILTER["id"] not in data["error"]
     create.assert_not_called()
 
 
@@ -636,3 +680,156 @@ def test_discovery_allows_hidden_filter_for_editor_and_when_flag_off() -> None:
         validate_discovery_configuration(
             dashboard, _discovery_request(HIDDEN_FILTER["id"])
         )
+
+
+# ---------------------------------------------------------------------------
+# Permalink state
+# ---------------------------------------------------------------------------
+
+
+def _permalink_value() -> dict[str, Any]:
+    return {
+        "dashboardId": "8f2ab3c4-0000-4000-8000-000000000001",
+        "state": {
+            "dataMask": {
+                HIDDEN_FILTER["id"]: {"filterState": {"value": ["APAC"]}},
+                VISIBLE_FILTER["id"]: {"filterState": {"value": ["FR"]}},
+            }
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("flag", "editor", "keys"),
+    [
+        (True, False, {VISIBLE_FILTER["id"]}),
+        (True, True, {VISIBLE_FILTER["id"], HIDDEN_FILTER["id"]}),
+        (False, False, {VISIBLE_FILTER["id"], HIDDEN_FILTER["id"]}),
+    ],
+)
+def test_permalink_state_omits_hidden_filters_for_viewers(
+    app_context: None, flag: bool, editor: bool, keys: set[str]
+) -> None:
+    from superset.mcp_service.dashboard import permalink
+
+    dashboard = _dashboard([VISIBLE_FILTER, HIDDEN_FILTER])
+    with (
+        patch(FLAG, return_value=flag),
+        patch(CAN_EDIT_IN_HELPERS, return_value=editor),
+        patch.object(permalink, "refresh_request_user_for_permalink_access"),
+        patch(
+            "superset.commands.dashboard.permalink.get.decode_permalink_id",
+            return_value=1,
+        ),
+        patch(
+            "superset.commands.dashboard.permalink.get.KeyValueDAO.get_value",
+            return_value=_permalink_value(),
+        ),
+        patch(
+            "superset.commands.dashboard.permalink.get.DashboardDAO.get_by_id_or_slug",
+            return_value=dashboard,
+        ),
+        patch(
+            "superset.mcp_service.dashboard.permalink.user_can_view_data_model_metadata",
+            return_value=True,
+        ),
+    ):
+        resolved = permalink.get_dashboard_permalink("key")
+        assert resolved is not None
+        key, value = resolved
+        lookup = permalink.DashboardLookupResult(
+            result=None,
+            permalink_key=key,
+            permalink_value=value,
+            resolved_from_permalink=True,
+        )
+        state = permalink.get_matching_dashboard_permalink_state(
+            lookup, dashboard.id, dashboard.uuid
+        )
+        mask = permalink.get_dashboard_permalink_data_mask(
+            "key", dashboard.id, dashboard.uuid
+        )
+
+    assert state is not None
+    assert set(state.state["dataMask"]) == keys
+    assert set(mask) == keys
+
+
+# ---------------------------------------------------------------------------
+# Flag-off parity: no new keys in any payload
+# ---------------------------------------------------------------------------
+
+NEW_KEYS = {"hidden", "fixed_filters", "fixed_filter_count"}
+
+
+def _all_keys(payload: Any) -> set[str]:
+    if isinstance(payload, dict):
+        return set(payload) | {k for v in payload.values() for k in _all_keys(v)}
+    if isinstance(payload, list):
+        return {k for v in payload for k in _all_keys(v)}
+    return set()
+
+
+@pytest.mark.asyncio
+async def test_manage_native_filters_flag_off_payload_has_no_new_keys(
+    mcp_server: object,
+) -> None:
+    captured: dict[str, Any] = {}
+    with (
+        patch(FLAG, return_value=False),
+        patch(DAO_FIND_BY_ID, return_value=_dashboard([HIDDEN_FILTER])),
+        patch(
+            UPDATE_COMMAND,
+            side_effect=_mock_update_command(captured, [HIDDEN_FILTER]),
+        ),
+    ):
+        data = await _manage(
+            mcp_server,
+            {
+                "dashboard_id": 1,
+                "update": [{"id": HIDDEN_FILTER["id"], "hidden": True}],
+                "add": [{"filter_type": "filter_time", "name": "T", "hidden": True}],
+            },
+        )
+
+    assert data["error"] is None
+    assert not (_all_keys(data) & (NEW_KEYS | {"warnings"}))
+
+
+@pytest.mark.asyncio
+async def test_apply_dashboard_filters_flag_off_payload_has_no_new_keys(
+    mcp_server: object,
+) -> None:
+    captured: dict[str, Any] = {}
+    with (
+        patch(FLAG, return_value=False),
+        patch(DAO_GET, return_value=_dashboard([HIDDEN_FILTER])),
+        patch(CREATE_PERMALINK, side_effect=_permalink_factory(captured)),
+        patch(
+            "superset.mcp_service.dashboard.tool.apply_dashboard_filters."
+            "_verified_select_data_mask",
+            return_value=({"filterState": {"value": ["APAC"]}}, ["APAC"]),
+        ),
+    ):
+        data = await _apply(
+            mcp_server,
+            {
+                "dashboard_id": 1,
+                "filters": [{"filter_name_or_id": "Region", "values": ["APAC"]}],
+            },
+        )
+
+    assert data["error"] is None
+    assert not (_all_keys(data) & (NEW_KEYS | {"warnings"}))
+
+
+def test_native_filter_value_summary_flag_off_shape() -> None:
+    summary = NativeFilterSummary(id="a", name="n", filter_type="filter_select")
+    assert set(summary.model_dump()) == {
+        "id",
+        "name",
+        "filter_type",
+        "targets",
+        "cascade_parent_ids",
+    }
+    assert NativeFilterSummary(id="a", hidden=True).model_dump()["hidden"] is True

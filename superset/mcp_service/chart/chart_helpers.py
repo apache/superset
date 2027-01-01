@@ -34,6 +34,11 @@ from urllib.parse import parse_qs, urlparse
 
 from superset.common.utils.time_grain_utils import apply_time_grain_to_base_axis
 from superset.constants import EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS
+from superset.dashboards.hidden_filters import (
+    fixed_filter_count,
+    hidden_native_filters_enabled,
+    viewer_hidden_filter_ids,
+)
 from superset.mcp_service.dashboard_scope import (
     merge_semantic_selection_sources,
     SEMANTIC_SELECTION_MEMBER_KEYS,
@@ -1508,35 +1513,19 @@ def _load_native_filters_and_layout(
     return native_filter_config, position_json
 
 
-def build_applied_dashboard_filters(
-    dashboard_id: int, chart_id: int
-) -> list[AppliedDashboardFilter] | None:
-    """Resolve dashboard-level native filters in scope for a chart.
-
-    Validates that the dashboard exists, the caller can access it, and the
-    chart is on the dashboard. Returns one AppliedDashboardFilter per non-DIVIDER
-    native filter whose scope includes the chart, populated with the filter's
-    default operator and value. Returns None when the dashboard's native filter
-    configuration or layout cannot be read, so callers can distinguish that
-    from a dashboard with no filters in scope.
+def _load_accessible_dashboard(dashboard_id: int, chart_id: int) -> Dashboard:
+    """Load a dashboard the caller can access and check the chart is on it.
 
     Raises DashboardNotFoundError if the dashboard is missing or the caller
     cannot access it, so the two cases cannot be told apart, and
     ChartNotOnDashboardError if the chart is not on it.
     """
-    # Local imports avoid circular deps at module load
     from flask_appbuilder.models.sqla.interface import SQLAInterface
 
     from superset import db, security_manager
-    from superset.charts.data.dashboard_filter_context import (
-        _extract_filter_extra_form_data,
-        _get_filter_target_column,
-        _is_filter_in_scope_for_chart,
-    )
     from superset.commands.dashboard.exceptions import DashboardNotFoundError
     from superset.dashboards.filters import DashboardAccessFilter
     from superset.exceptions import SupersetSecurityException
-    from superset.mcp_service.chart.schemas import AppliedDashboardFilter
     from superset.models.dashboard import Dashboard
 
     dashboard = (
@@ -1553,22 +1542,91 @@ def build_applied_dashboard_filters(
         # Same answer as for a dashboard that does not exist.
         raise DashboardNotFoundError(dashboard_id=str(dashboard_id)) from None
 
-    slice_ids = {slc.id for slc in dashboard.slices}
-    if chart_id not in slice_ids:
+    if chart_id not in {slc.id for slc in dashboard.slices}:
         raise ChartNotOnDashboardError(
             f"Chart {chart_id} is not on dashboard {dashboard_id}"
         )
+    return dashboard
+
+
+def count_fixed_dashboard_filters(dashboard_id: int, chart_id: int) -> int:
+    """How many hidden filters fixed for the caller apply to a chart.
+
+    A user who cannot edit the dashboard never sees a hidden filter's ID,
+    name, column, operator or value, only this count. It is 0 with the
+    ``HIDDEN_NATIVE_FILTERS`` feature flag off (without touching the
+    database), for dashboard editors, and when the configuration cannot be
+    read. Counts in-scope hidden filters whose saved default carries a value
+    (see ``fixed_filter_count``).
+    """
+    from superset.charts.data.dashboard_filter_context import (
+        _is_filter_in_scope_for_chart,
+    )
+
+    if not hidden_native_filters_enabled():
+        return 0
+    dashboard = _load_accessible_dashboard(dashboard_id, chart_id)
+    parsed = _load_native_filters_and_layout(dashboard, dashboard_id)
+    if parsed is None:
+        return 0
+    native_filter_config, position_json = parsed
+    if not viewer_hidden_filter_ids(dashboard, native_filter_config):
+        return 0
+    try:
+        in_scope = [
+            flt
+            for flt in native_filter_config
+            if isinstance(flt, dict)
+            and _is_filter_in_scope_for_chart(flt, chart_id, position_json)
+        ]
+    except (AttributeError, TypeError):
+        return 0
+    return fixed_filter_count(dashboard, in_scope)
+
+
+def build_applied_dashboard_filters(
+    dashboard_id: int, chart_id: int
+) -> list[AppliedDashboardFilter] | None:
+    """Resolve dashboard-level native filters in scope for a chart.
+
+    Validates that the dashboard exists, the caller can access it, and the
+    chart is on the dashboard. Returns one AppliedDashboardFilter per non-DIVIDER
+    native filter whose scope includes the chart, populated with the filter's
+    default operator and value. Returns None when the dashboard's native filter
+    configuration or layout cannot be read, so callers can distinguish that
+    from a dashboard with no filters in scope.
+
+    Hidden filters are left out for a caller who cannot edit the dashboard;
+    ``count_fixed_dashboard_filters`` reports how many that is.
+
+    Raises DashboardNotFoundError if the dashboard is missing or the caller
+    cannot access it, so the two cases cannot be told apart, and
+    ChartNotOnDashboardError if the chart is not on it.
+    """
+    # Local imports avoid circular deps at module load
+    from superset.charts.data.dashboard_filter_context import (
+        _extract_filter_extra_form_data,
+        _get_filter_target_column,
+        _is_filter_in_scope_for_chart,
+    )
+    from superset.mcp_service.chart.schemas import AppliedDashboardFilter
+
+    dashboard = _load_accessible_dashboard(dashboard_id, chart_id)
 
     parsed = _load_native_filters_and_layout(dashboard, dashboard_id)
     if parsed is None:
         return None
     native_filter_config, position_json = parsed
+    viewer_hidden = viewer_hidden_filter_ids(dashboard, native_filter_config)
 
     applied: list[AppliedDashboardFilter] = []
     for flt in native_filter_config:
         if not isinstance(flt, dict):
             continue
         if flt.get("type", "") == "DIVIDER":
+            continue
+        # A viewer learns nothing about a hidden filter beyond its count.
+        if flt.get("id") in viewer_hidden:
             continue
         try:
             if not _is_filter_in_scope_for_chart(flt, chart_id, position_json):

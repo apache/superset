@@ -1464,6 +1464,11 @@ def discover_filter_values(
             include_data_model_metadata=user_can_view_data_model_metadata(),
         )
     }
+    # A viewer never learns a hidden parent's ID; the child still resolves it.
+    for summary in summaries.values():
+        summary.cascade_parent_ids = [
+            parent for parent in summary.cascade_parent_ids if parent not in hidden_ids
+        ]
     offset = (
         request.filter_values_offset if request.filter_value_requests is None else None
     )

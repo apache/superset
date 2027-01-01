@@ -158,14 +158,6 @@ def _describe_filters(
     return f"Filters on this dashboard: {described}."
 
 
-def _fixed_filter_error(reference: str) -> _FilterApplyError:
-    return _FilterApplyError(
-        f"Filter '{reference}' is hidden from you and fixed by the dashboard's "
-        "editors: it still applies to the charts in its scope, but only "
-        "dashboard editors can change its value. Remove it from the request."
-    )
-
-
 def _resolve_filter(
     reference: str,
     configs: list[dict[str, Any]],
@@ -174,14 +166,14 @@ def _resolve_filter(
     """Resolve a filter name or ID to its configuration.
 
     An exact ID match wins over a name match, so a filter whose display name
-    happens to equal another filter's ID cannot shadow that filter. A filter
-    in ``hidden_ids`` (hidden from a caller who cannot edit the dashboard) is
-    refused rather than resolved.
+    happens to equal another filter's ID cannot shadow that filter. Filters in
+    ``hidden_ids`` (hidden from a caller who cannot edit the dashboard) do not
+    resolve and never appear in an error message: to that caller they do not
+    exist.
     """
+    configs = [conf for conf in configs if conf.get("id") not in hidden_ids]
     for conf in configs:
         if conf.get("id") == reference:
-            if conf.get("id") in hidden_ids:
-                raise _fixed_filter_error(reference)
             return conf
 
     wanted = reference.strip().casefold()
@@ -192,8 +184,6 @@ def _resolve_filter(
         and conf["name"].strip().casefold() == wanted
     ]
     if len(matches) == 1:
-        if matches[0].get("id") in hidden_ids:
-            raise _fixed_filter_error(reference)
         return matches[0]
     if matches:
         raise _FilterApplyError(
@@ -1172,7 +1162,7 @@ async def apply_dashboard_filters(
     base key to start over. An unresolved base key fails without creating a link.
 
     Hidden filters (not security controls) can only be set by dashboard
-    editors; others are refused and see them in fixed_filters.
+    editors; for other users they do not exist here and keep their saved value.
 
     Select values are dataset-specific labels; a rejected request applies
     nothing. Name the listed value that most plausibly means what the user

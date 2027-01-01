@@ -8018,6 +8018,22 @@ class ChartFiltersInfo(BaseModel):
             "chart, forwarded via extra_form_data.time_range."
         ),
     )
+    fixed_filter_count: int = Field(
+        default=0,
+        description=(
+            "Only present when positive: how many dashboard filters fixed by "
+            "its editors also apply to this chart. Viewers cannot see or "
+            "change them."
+        ),
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_fixed_filter_count_when_zero(self, serializer: Any) -> dict[str, Any]:
+        """Keep the payload identical to the pre-``fixed_filter_count`` shape."""
+        data = serializer(self)
+        if not self.fixed_filter_count:
+            data.pop("fixed_filter_count", None)
+        return data
 
 
 class RestoreChartRequest(BaseModel):

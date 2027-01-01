@@ -145,9 +145,11 @@ from superset.mcp_service.dashboard.constants import (
     GRID_MIN_ROW_UNITS,
 )
 from superset.mcp_service.dashboard.hidden_filters import (
+    fixed_filter_count,
+    HIDDEN_FIELD_DESCRIPTION,
     hidden_native_filters_enabled,
     is_filter_hidden,
-    user_can_edit_dashboard,
+    viewer_hidden_filter_ids,
 )
 from superset.mcp_service.dashboard.layout_placement import grid_units
 from superset.mcp_service.privacy import (
@@ -798,22 +800,17 @@ class NativeFilterSummary(BaseModel):
         ),
     )
     hidden: bool = Field(
-        default=False, description="Hidden from viewers; still applies"
+        default=False,
+        description="Only present when true: hidden from viewers; still applies",
     )
 
-
-class FixedFilterSummary(BaseModel):
-    """Read-only context for a hidden native filter shown to non-editors."""
-
-    name: str | None = None
-    filter_type: str | None = None
-    column: str | None = Field(
-        None, description="Target column, when data-model metadata is allowed"
-    )
-    value_summary: str | None = Field(None, description="Default value")
-    read_only: bool = Field(
-        default=True, description="Fixed for this user; cannot be overridden"
-    )
+    @model_serializer(mode="wrap")
+    def _omit_hidden_when_visible(self, serializer: Any) -> dict[str, Any]:
+        """Keep summaries of visible filters identical to the pre-``hidden`` shape."""
+        data = serializer(self)
+        if not self.hidden:
+            data.pop("hidden", None)
+        return data
 
 
 class NativeFilterValueSummary(NativeFilterSummary):
@@ -822,9 +819,9 @@ class NativeFilterValueSummary(NativeFilterSummary):
     available_values: NativeFilterAvailableValues | None = None
 
     @model_serializer(mode="wrap")
-    def _omit_unrequested_choices(self, serializer: Any) -> dict[str, Any]:
+    def _omit_hidden_when_visible(self, serializer: Any) -> dict[str, Any]:
         """Keep metadata-only native filter summaries backward compatible."""
-        data = serializer(self)
+        data = super()._omit_hidden_when_visible(serializer)
         if self.available_values is None:
             data.pop("available_values", None)
         return data
@@ -931,11 +928,11 @@ class DashboardInfo(BaseModel):
             "for tenants that do."
         ),
     )
-    fixed_filters: list[FixedFilterSummary] = Field(
-        default_factory=list,
+    fixed_filter_count: int = Field(
+        default=0,
         description=(
-            "Hidden filters fixed for this user: read-only, still applied, "
-            "not adjustable. Editors see them in native_filters instead."
+            "Only present when positive: how many filters fixed by the "
+            "dashboard's editors apply to it. Viewers cannot see or change them."
         ),
     )
     cross_filters_enabled: bool | None = Field(
@@ -1028,6 +1025,8 @@ class DashboardInfo(BaseModel):
         """
         # Get full serialization
         data = filter_user_directory_fields(serializer(self))
+        if not self.fixed_filter_count:
+            data.pop("fixed_filter_count", None)
 
         # Check if we have a context with select_columns
         if info.context and isinstance(info.context, dict):
@@ -2331,85 +2330,48 @@ def _extract_native_filters(
     return summaries
 
 
-def _fixed_value_summary(conf: dict[str, Any]) -> str | None:
-    """Describe a filter's stored default value in a short string."""
-    mask = conf.get("defaultDataMask")
-    state = mask.get("filterState") if isinstance(mask, dict) else None
-    if not isinstance(state, dict):
-        return None
-    label = state.get("label")
-    value = state.get("value")
-    if isinstance(label, str) and label:
-        text = label
-    elif value is None:
-        return "no default value"
-    elif isinstance(value, list):
-        text = ", ".join(str(item) for item in value) or "no default value"
-    else:
-        text = str(value)
-    return text if len(text) <= 200 else f"{text[:197]}..."
-
-
-def _extract_fixed_filters(
-    json_metadata_str: str | None,
-    hidden_ids: set[str],
-    *,
-    include_data_model_metadata: bool = False,
-) -> list[FixedFilterSummary]:
-    """Summarize the hidden filters a non-editor sees as read-only context."""
-    metadata = _parse_json_metadata(json_metadata_str)
-    native_filters = metadata.get("native_filter_configuration") if metadata else None
-    if not isinstance(native_filters, list):
-        return []
-    fixed: list[FixedFilterSummary] = []
-    for f in native_filters:
-        if not isinstance(f, dict) or f.get("id") not in hidden_ids:
-            continue
-        column: str | None = None
-        if include_data_model_metadata:
-            targets = f.get("targets")
-            first = targets[0] if isinstance(targets, list) and targets else None
-            col = first.get("column") if isinstance(first, dict) else None
-            name = col.get("name") if isinstance(col, dict) else col
-            column = name if isinstance(name, str) else None
-        fixed.append(
-            FixedFilterSummary(
-                name=f.get("name"),
-                filter_type=f.get("filterType"),
-                column=column,
-                value_summary=_fixed_value_summary(f),
-            )
-        )
-    return fixed
-
-
 def partition_native_filters_for_viewer(
     dashboard: Any,
     json_metadata_str: str | None,
     *,
     include_data_model_metadata: bool = False,
-) -> tuple[list[NativeFilterSummary], list[FixedFilterSummary]]:
-    """Split native filters into adjustable ones and read-only fixed ones.
+) -> tuple[list[NativeFilterSummary], int]:
+    """Summarize native filters for the current user, and count the fixed ones.
 
-    Dashboard editors get every filter, with ``hidden`` flags, in the first
-    list. Other users get hidden filters only as ``FixedFilterSummary``
-    context in the second list. With the feature flag off, every filter is
-    adjustable and nothing is fixed.
+    Dashboard editors get every filter, with ``hidden`` flags, and a count of
+    0. Other users get only the visible filters, with hidden filters removed
+    from their ``cascade_parent_ids``, and learn about hidden filters solely
+    through the returned count (see ``fixed_filter_count``). With the feature
+    flag off, every filter is listed and the count is 0.
     """
     summaries = _extract_native_filters(
         json_metadata_str, include_data_model_metadata=include_data_model_metadata
     )
     if not any(item.hidden for item in summaries):
-        return summaries, []
-    if user_can_edit_dashboard(dashboard):
-        return summaries, []
-    hidden_ids = {item.id for item in summaries if item.hidden and item.id}
-    visible = [item for item in summaries if not item.hidden]
-    return visible, _extract_fixed_filters(
-        json_metadata_str,
-        hidden_ids,
-        include_data_model_metadata=include_data_model_metadata,
-    )
+        return summaries, 0
+    metadata = _parse_json_metadata(json_metadata_str)
+    configs = [
+        conf
+        for conf in (metadata or {}).get("native_filter_configuration") or []
+        if isinstance(conf, dict)
+    ]
+    hidden_ids = viewer_hidden_filter_ids(dashboard, configs)
+    if not hidden_ids:
+        return summaries, 0
+    visible = [
+        item.model_copy(
+            update={
+                "cascade_parent_ids": [
+                    parent
+                    for parent in item.cascade_parent_ids
+                    if parent not in hidden_ids
+                ]
+            }
+        )
+        for item in summaries
+        if not item.hidden
+    ]
+    return visible, fixed_filter_count(dashboard, configs)
 
 
 def _extract_cross_filters_enabled(json_metadata_str: str | None) -> bool | None:
@@ -2803,7 +2765,7 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
     absolute_url = f"{base_url}{relative_url}" if relative_url else None
     json_metadata_str = getattr(dashboard, "json_metadata", None)
     position_json_str = getattr(dashboard, "position_json", None)
-    native_filters, fixed_filters = partition_native_filters_for_viewer(
+    native_filters, fixed_count = partition_native_filters_for_viewer(
         dashboard,
         json_metadata_str,
         include_data_model_metadata=include_data_model_metadata,
@@ -2829,7 +2791,7 @@ def dashboard_serializer(dashboard: "Dashboard") -> DashboardInfo:
         changed_on_humanized=dashboard.changed_on_humanized,
         chart_count=len(dashboard.slices) if dashboard.slices else 0,
         native_filters=native_filters,
-        fixed_filters=fixed_filters,
+        fixed_filter_count=fixed_count,
         cross_filters_enabled=_extract_cross_filters_enabled(json_metadata_str),
         omitted_fields=_build_omitted_fields(
             json_metadata_str,
@@ -2880,7 +2842,7 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
     json_metadata_str = getattr(dashboard, "json_metadata", None)
     position_json_str = getattr(dashboard, "position_json", None)
     include_data_model_metadata = user_can_view_data_model_metadata()
-    native_filters, fixed_filters = partition_native_filters_for_viewer(
+    native_filters, fixed_count = partition_native_filters_for_viewer(
         dashboard,
         json_metadata_str,
         include_data_model_metadata=include_data_model_metadata,
@@ -2902,7 +2864,7 @@ def serialize_dashboard_object(dashboard: Any) -> DashboardInfo:
         certification_details=getattr(dashboard, "certification_details", None),
         deleted_at=getattr(dashboard, "deleted_at", None),
         native_filters=native_filters,
-        fixed_filters=fixed_filters,
+        fixed_filter_count=fixed_count,
         cross_filters_enabled=_extract_cross_filters_enabled(json_metadata_str),
         omitted_fields=_build_omitted_fields(json_metadata_str, position_json_str),
         is_managed_externally=getattr(dashboard, "is_managed_externally", None),
@@ -3141,10 +3103,7 @@ class BaseNewFilterSpec(_NativeFilterTypeFieldsSpec):
         None,
         description="Direct parent filter IDs that narrow this filter's choices.",
     )
-    hidden: bool | None = Field(
-        None,
-        description="Hide from viewers; still applies. Not a security control",
-    )
+    hidden: bool | None = Field(None, description=HIDDEN_FIELD_DESCRIPTION)
 
     @field_validator("dataset_id", mode="before", check_fields=False)
     @classmethod
@@ -3372,10 +3331,7 @@ class NativeFilterUpdateSpec(BaseModel):
             "replaces current parents, [] clears."
         ),
     )
-    hidden: bool | None = Field(
-        None,
-        description="True hides from viewers, false unhides",
-    )
+    hidden: bool | None = Field(None, description=HIDDEN_FIELD_DESCRIPTION)
 
     @field_validator("default_time_range")
     @classmethod
@@ -3472,10 +3428,6 @@ class ManageNativeFiltersResponse(DashboardMutationErrorFields):
     filters: list[NativeFilterSummary] = Field(
         default_factory=list,
         description="Final native filter configuration after the operation, in order",
-    )
-    warnings: list[str] = Field(
-        default_factory=list,
-        description="Non-fatal notes",
     )
     permission_denied: bool = Field(
         default=False,

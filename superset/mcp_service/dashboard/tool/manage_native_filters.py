@@ -678,8 +678,8 @@ def _merge_hidden(
     """Apply a requested ``hidden`` value to a filter config in place.
 
     ``None`` leaves the stored value untouched and ``False`` removes the key.
-    A request is ignored while the feature flag is off, so the stored value is
-    never written or cleared then; ``_hidden_warnings`` reports that.
+    A request is silently ignored while the feature flag is off, so the stored
+    value is never written or cleared then.
     """
     if hidden is None or not hidden_native_filters_enabled():
         return
@@ -691,23 +691,6 @@ def _merge_hidden(
         config["hidden"] = True
     else:
         config.pop("hidden", None)
-
-
-def _hidden_warnings(request: ManageNativeFiltersRequest) -> list[str]:
-    """Warn that ``hidden`` was ignored when the feature flag is off."""
-    if hidden_native_filters_enabled():
-        return []
-    requested = any(
-        spec.hidden is not None
-        for spec in [*request.update, *request.add]
-        if not isinstance(spec, DividerSpec)
-    )
-    if not requested:
-        return []
-    return [
-        "The hidden setting was ignored because the HIDDEN_NATIVE_FILTERS "
-        "feature flag is disabled on this Superset instance."
-    ]
 
 
 def _filter_summary(
@@ -1070,9 +1053,8 @@ def manage_native_filters(
     parents are set; unknown parents and cycles are rejected. Removing a filter
     also removes it from the parents of the filters that depended on it.
 
-    ``hidden`` hides a filter from viewers (not editors); it still applies to
-    every chart in scope. Not a security control. Ignored with a warning unless
-    HIDDEN_NATIVE_FILTERS is on. Dividers cannot be hidden.
+    ``hidden`` hides a filter from viewers but it still applies; not a security
+    control. Needs HIDDEN_NATIVE_FILTERS, else ignored.
 
     A concurrent metadata edit rejects the write instead of applying a payload
     validated against a stale snapshot. Re-read the dashboard and retry.
@@ -1135,7 +1117,6 @@ def manage_native_filters(
             updated_filter_ids=updated_ids,
             removed_filter_ids=list(request.remove),
             filters=[_filter_summary(conf, existing_ids) for conf in configuration],
-            warnings=_hidden_warnings(request),
         )
 
     except DashboardNotFoundError:
