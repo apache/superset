@@ -293,7 +293,7 @@ test('should compile Matrixify filters for both mixed timeseries queries', () =>
 test('should compile AA in query A', () => {
   const [query] = buildQuery(formDataMixedChartWithAA).queries;
   // time comparison
-  expect(query.time_offsets).toEqual(['1 years ago']);
+  expect(query).toMatchObject({ time_offsets: ['1 years ago'] });
 
   // pivot
   expect(
@@ -332,7 +332,7 @@ test('should compile AA in query A', () => {
 test('should compile AA in query B', () => {
   const [, query] = buildQuery(formDataMixedChartWithAA).queries;
   // time comparison
-  expect(query.time_offsets).toEqual(['3 years ago']);
+  expect(query).toMatchObject({ time_offsets: ['3 years ago'] });
 
   // rolling total
   expect(
@@ -441,7 +441,7 @@ test('ensure correct pivot columns', () => {
     x_axis: 'ds',
   }).queries;
 
-  expect(query.time_offsets).toEqual(['1 years ago']);
+  expect(query).toMatchObject({ time_offsets: ['1 years ago'] });
 
   // pivot
   expect(
