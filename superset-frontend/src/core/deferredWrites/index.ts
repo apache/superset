@@ -123,8 +123,13 @@ export async function mayProceed(
     return true;
   }
   try {
-    // Only an explicit `false` stops the host.
-    return (await oracle.mayProceed(intent, assetType, assetId)) !== false;
+    // An extension may resolve without a value. Only an explicit false stops the host.
+    const decision: unknown = await oracle.mayProceed(
+      intent,
+      assetType,
+      assetId,
+    );
+    return decision !== false;
   } catch (error) {
     logging.warn('A deferral oracle failed; letting the action proceed', error);
     return true;

@@ -136,7 +136,7 @@ export default class InteractiveTableUtils {
   };
 
   handleMouseMove = (event: MouseEvent) => {
-    if (this.resizable === true && !this.isDragging) {
+    if (this.resizable && !this.isDragging) {
       const target = event.currentTarget as IInteractiveColumn;
       if (
         event &&
@@ -189,7 +189,7 @@ export default class InteractiveTableUtils {
       const len = cells.length;
       for (let i = 0; i < len; i += 1) {
         const cell = cells[i];
-        if (resizable === true) {
+        if (resizable) {
           this.resizable = true;
           cell.addEventListener('mousedown', this.handleMouseDown);
           cell.addEventListener('mousemove', this.handleMouseMove, true);
@@ -213,7 +213,7 @@ export default class InteractiveTableUtils {
       const len = cells.length;
       for (let i = 0; i < len; i += 1) {
         const cell = cells[i];
-        if (reorderable === true) {
+        if (reorderable) {
           this.reorderable = true;
           cell.addEventListener('mousedown', this.handleMouseDown);
           cell.addEventListener('dragover', this.allowDrop);

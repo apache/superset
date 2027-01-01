@@ -130,12 +130,12 @@ export function Table<RecordType extends object>({
 
   // Log use of experimental features
   useEffect(() => {
-    if (reorderable === true) {
+    if (reorderable) {
       logging.warn(
         'EXPERIMENTAL FEATURE ENABLED: The "reorderable" prop of Table is experimental and NOT recommended for use in production deployments.',
       );
     }
-    if (resizable === true) {
+    if (resizable) {
       logging.warn(
         'EXPERIMENTAL FEATURE ENABLED: The "resizable" prop of Table is experimental and NOT recommended for use in production deployments.',
       );

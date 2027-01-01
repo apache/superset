@@ -271,7 +271,7 @@ export default function transformProps(
     legendMargin: resolvedLegendMargin,
     orientation: legendOrientation,
     show: showLegend,
-    showSelectors: showSelectorLegend !== false,
+    showSelectors: showSelectorLegend,
     theme,
     type: legendType,
   });

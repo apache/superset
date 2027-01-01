@@ -449,12 +449,11 @@ const Tabs = (props: TabsProps): ReactElement => {
 
   const { children: tabIds } = tabsComponent;
 
-  const tabBarPaddingLeft =
-    renderTabContent === false
-      ? nativeFiltersBarOpen
-        ? 0
-        : theme.sizeUnit * 4
-      : 0;
+  const tabBarPaddingLeft = !renderTabContent
+    ? nativeFiltersBarOpen
+      ? 0
+      : theme.sizeUnit * 4
+    : 0;
 
   const showDropIndicators = useCallback(
     (currentDropTabIndex: number): ShowDropIndicatorsResult =>

@@ -379,7 +379,7 @@ export default function transformProps(
       color: gaugeSeriesOptions.axisLine?.lineStyle?.color,
     },
   };
-  const isAxisLabelVisible = showAxisLabel !== false;
+  const isAxisLabelVisible = showAxisLabel;
   const axisLabel = {
     show: isAxisLabelVisible,
     distance: -axisLabelDistance,

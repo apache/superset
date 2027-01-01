@@ -155,9 +155,9 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
     typeof formData.highlightOpacity === 'number'
       ? formData.highlightOpacity
       : (DEFAULT_HIGHLIGHT_FORM_DATA.highlightOpacity ?? 1);
+  const showSelectorControls = formData.showSelectorLegend ?? true;
   const showHighlight =
-    formData.showSelectorLegend !== false &&
-    (formData.showHighlightLegend ?? false);
+    showSelectorControls && (formData.showHighlightLegend ?? false);
   const [highlightMode, setHighlightMode] = useState(false);
   const toggleHighlightMode = useCallback(
     () => setHighlightMode(enabled => !enabled),
@@ -175,7 +175,7 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
   const shouldRenderScrollLegendControls =
     !customLegend &&
     height > 80 &&
-    formData.showLegend !== false &&
+    (formData.showLegend ?? true) &&
     (formData.legendType ?? LegendType.Scroll) === LegendType.Scroll &&
     [
       LegendOrientation.Top,
@@ -183,7 +183,6 @@ export default function EchartsBubble(props: BubbleChartTransformedProps) {
       LegendOrientation.Left,
       LegendOrientation.Right,
     ].includes(formData.legendOrientation ?? LegendOrientation.Top);
-  const showSelectorControls = formData.showSelectorLegend !== false;
   const hasLegendControls = showSelectorControls || showHighlight;
   const nativeLegendOption = Array.isArray(echartOptions.legend)
     ? echartOptions.legend[0]

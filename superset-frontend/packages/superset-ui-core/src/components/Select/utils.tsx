@@ -38,11 +38,7 @@ import {
 } from './types';
 
 export function isObject(value: unknown): value is Record<string, unknown> {
-  return (
-    value !== null &&
-    typeof value === 'object' &&
-    Array.isArray(value) === false
-  );
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 export function isLabeledValue(value: unknown): value is AntdLabeledValue {
@@ -399,7 +395,7 @@ export const handleFilterOptionHelper = (
     return filterOption(search, option);
   }
 
-  if (filterOption === false) {
+  if (!filterOption) {
     return true;
   }
 

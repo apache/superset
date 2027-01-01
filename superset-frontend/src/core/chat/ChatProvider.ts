@@ -67,7 +67,7 @@ class ChatProvider {
     const mode = (
       persisted.mode === 'panel' ? 'panel' : 'floating'
     ) as DisplayMode;
-    this.opened = persisted.open === true;
+    this.opened = persisted.open;
     this.modeEmitter = createValueEventEmitter<DisplayMode>(mode);
   }
 

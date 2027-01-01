@@ -256,10 +256,11 @@ export default function EchartsTimeseries({
     typeof formData.highlightOpacity === 'number'
       ? formData.highlightOpacity
       : (DEFAULT_HIGHLIGHT_FORM_DATA.highlightOpacity ?? 1);
+  const showSelectorControls = formData.showSelectorLegend ?? true;
   const showHighlight =
     (formData.vizType === VizType.Line ||
       formData.vizType === VizType.Scatter) &&
-    formData.showSelectorLegend !== false &&
+    showSelectorControls &&
     showHighlightLegend;
   const [highlightMode, setHighlightMode] = useState(false);
   const toggleHighlightMode = useCallback(
@@ -922,7 +923,6 @@ export default function EchartsTimeseries({
     (formData.showLegend ?? true) &&
     (formData.legendType ?? LegendType.Scroll) === LegendType.Scroll &&
     !(formData.colorByPrimaryAxis && ensureIsArray(groupby).length === 0);
-  const showSelectorControls = formData.showSelectorLegend !== false;
   const hasLegendControls = showSelectorControls || showHighlight;
   const legendOrientation = formData.legendOrientation ?? LegendOrientation.Top;
   // On a constrained grid wide ticks can move the Y axis (and its
@@ -1127,7 +1127,7 @@ export default function EchartsTimeseries({
     scrollLegendWidth,
     width,
     shouldRenderScrollLegendControls,
-    formData.showSelectorLegend,
+    hasLegendControls,
   ]);
   const renderEchart = ({
     chartHeight,

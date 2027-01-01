@@ -192,6 +192,13 @@ test('bottom scroll legend uses the shared controls instead of native selectors'
   );
 });
 
+test('shows scroll legend selectors when saved form data omits the selector setting', () => {
+  setup({ showLegend: true });
+
+  expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Inverse' })).toBeInTheDocument();
+});
+
 test('left scroll legend is bottom-anchored beneath the controls', () => {
   setup({
     highlight: true,
