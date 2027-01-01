@@ -1014,3 +1014,49 @@ test('shows the saved values when a pending update finishes after reopening', as
   expect(screen.getByLabelText('Description')).toHaveValue('New description');
   putSpy.mockRestore();
 });
+
+test('keeps text typed after reopening when a pending update finishes', async () => {
+  let finishUpdate!: () => void;
+  const putSpy = jest.spyOn(SupersetClient, 'put').mockReturnValue(
+    new Promise(resolve => {
+      finishUpdate = () => resolve({ json: {} } as never);
+    }),
+  );
+  const store = createStore(savedQueryState, reducerIndex);
+  render(
+    <SaveQuery
+      {...mockedProps}
+      onUpdate={(query, id) =>
+        store.dispatch(updateSavedQuery(query, id) as never)
+      }
+    />,
+    { store },
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const nameInput = screen.getByRole('textbox', { name: 'Name' });
+  const descriptionInput = screen.getByLabelText('Description');
+  await userEvent.clear(nameInput);
+  await userEvent.type(nameInput, 'First name');
+  await userEvent.type(descriptionInput, 'First description');
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }));
+  await userEvent.click(screen.getByTestId('cancel-query'));
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await userEvent.type(descriptionInput, 'Typed later');
+  finishUpdate();
+
+  // The untouched name follows the finished save, the edited text stays.
+  await waitFor(() => expect(nameInput).toHaveValue('First name'));
+  expect(descriptionInput).toHaveValue('Typed later');
+
+  await userEvent.type(nameInput, ' edited');
+  act(() => {
+    store.dispatch({
+      type: 'QUERY_EDITOR_SET_TITLE',
+      queryEditor: { id: mockedProps.queryEditorId },
+      name: 'Later name',
+    });
+  });
+  expect(nameInput).toHaveValue('First name edited');
+  putSpy.mockRestore();
+});

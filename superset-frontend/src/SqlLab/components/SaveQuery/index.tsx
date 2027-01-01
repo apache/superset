@@ -121,6 +121,9 @@ const SaveQuery = ({
   // revokes it, so an obsolete request settling later cannot re-enable the
   // buttons while a newer request is still pending.
   const submissionToken = useRef(0);
+  // Fields changed by the user since the modal was opened.
+  const labelEdited = useRef(false);
+  const descriptionEdited = useRef(false);
   const [showSave, setShowSave] = useState<boolean>(false);
   const [showSaveDatasetModal, setShowSaveDatasetModal] = useState(false);
   // Saving a dataset runs the SQL to introspect columns, so it needs a
@@ -156,10 +159,15 @@ const SaveQuery = ({
     remoteId: query?.remoteId || undefined,
   });
 
-  // Also covers a save that finishes after the modal was opened again.
+  // Also covers a save that finishes after the modal was opened again. A field
+  // the user has edited since then keeps its text.
   useEffect(() => {
-    setLabel(defaultLabel);
-    setDescription(query.description || '');
+    if (!labelEdited.current) {
+      setLabel(defaultLabel);
+    }
+    if (!descriptionEdited.current) {
+      setDescription(query.description || '');
+    }
   }, [defaultLabel, query.description]);
 
   const close = () => {
@@ -174,6 +182,8 @@ const SaveQuery = ({
   // close() also runs right after a save before Redux reflects the new values.
   const setModalOpen = (open: boolean) => {
     if (open) {
+      labelEdited.current = false;
+      descriptionEdited.current = false;
       setLabel(defaultLabel);
       setDescription(query.description || '');
       setShowSave(true);
@@ -216,11 +226,13 @@ const SaveQuery = ({
 
   const onLabelChange = (e: ChangeEvent<HTMLInputElement>) => {
     generation.current += 1;
+    labelEdited.current = true;
     setLabel(e.target.value);
     setLabelError('');
   };
 
   const onDescriptionChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
+    descriptionEdited.current = true;
     setDescription(e.target.value);
   };
 
