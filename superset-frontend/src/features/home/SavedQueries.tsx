@@ -139,8 +139,8 @@ export const SavedQueries = ({
   const [queryDeleteModal, setQueryDeleteModal] = useState(false);
   const [currentlyEdited, setCurrentlyEdited] = useState<Query>({});
   const [ifMine, setMine] = useState(true);
-  const canEdit = hasPerm('can_edit');
-  const canDelete = hasPerm('can_delete');
+  const canEdit = hasPerm('can_write');
+  const canDelete = hasPerm('can_write');
 
   const history = useHistory();
   const openQuery = useCallback(
