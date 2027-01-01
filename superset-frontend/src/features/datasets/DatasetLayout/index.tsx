@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { ReactElement, JSXElementConstructor } from 'react';
+import { ReactElement } from 'react';
 import { useTheme } from '@apache-superset/core/theme';
 import ResizableSidebar from 'src/components/ResizableSidebar';
 
@@ -35,11 +35,11 @@ import {
 } from '../styles';
 
 interface DatasetLayoutProps {
-  header?: ReactElement<any, string | JSXElementConstructor<any>> | null;
-  leftPanel?: ReactElement<any, string | JSXElementConstructor<any>> | null;
-  datasetPanel?: ReactElement<any, string | JSXElementConstructor<any>> | null;
-  rightPanel?: ReactElement<any, string | JSXElementConstructor<any>> | null;
-  footer?: ReactElement<any, string | JSXElementConstructor<any>> | null;
+  header?: ReactElement | null;
+  leftPanel?: ReactElement | null;
+  datasetPanel?: ReactElement | null;
+  rightPanel?: ReactElement | null;
+  footer?: ReactElement | null;
 }
 
 export default function DatasetLayout({

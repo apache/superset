@@ -262,7 +262,7 @@
     // "typescript/no-redundant-type-constituents": "error",
     // "typescript/no-unnecessary-boolean-literal-compare": "error",
     "typescript/no-unnecessary-template-expression": "error",
-    // "typescript/no-unnecessary-type-arguments": "error",
+    "typescript/no-unnecessary-type-arguments": "error",
     // "typescript/no-unnecessary-type-assertion": "error",
     // "typescript/no-unsafe-argument": "error",
     // "typescript/no-unsafe-assignment": "error",

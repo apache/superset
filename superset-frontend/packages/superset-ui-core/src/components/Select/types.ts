@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { JSXElementConstructor, ReactElement, ReactNode, Ref } from 'react';
+import { ReactElement, ReactNode, Ref } from 'react';
 import {
   SelectProps as AntdSelectProps,
   SelectValue as AntdSelectValue,
@@ -141,9 +141,7 @@ export interface BaseSelectProps extends AntdExposedProps {
   /**
    * Renders the dropdown
    */
-  popupRender?: (
-    menu: ReactElement<any, string | JSXElementConstructor<any>>,
-  ) => ReactElement<any, string | JSXElementConstructor<any>>;
+  popupRender?: (menu: ReactElement<any, string>) => ReactElement<any, string>;
   /**
    * It adds a header on top of the Select.
    * Can be any ReactNode.

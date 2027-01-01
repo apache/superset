@@ -174,7 +174,7 @@ const extensionsToLabel: Record<UploadType, string> = {
 };
 
 export const validateUploadFileExtension = (
-  file: UploadFile<any>,
+  file: UploadFile,
   allowedExtensions: string[],
 ) => {
   const extensionMatch = file.name.match(/.+\.([^.]+)$/);

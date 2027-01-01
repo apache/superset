@@ -18,9 +18,7 @@
  */
 import { memo, useCallback, useMemo, useRef } from 'react';
 import { GeoJsonLayer, GeoJsonLayerProps } from '@deck.gl/layers';
-// ignoring the eslint error below since typescript prefers 'geojson' to '@types/geojson'
-// eslint-disable-next-line import/no-unresolved
-import { Feature, Geometry, GeoJsonProperties } from 'geojson';
+import { Feature } from 'geojson';
 import geojsonExtent from '@mapbox/geojson-extent';
 import {
   FilterState,
@@ -48,7 +46,7 @@ import { HIGHLIGHT_COLOR_ARRAY } from '../../utils';
 import { BLACK_COLOR, PRIMARY_COLOR } from '../../utilities/controls';
 import { getMapboxApiKey } from '../../utils/mapbox';
 
-type ProcessedFeature = Feature<Geometry, GeoJsonProperties> & {
+type ProcessedFeature = Feature & {
   properties: JsonObject;
   extraProps?: JsonObject;
 };

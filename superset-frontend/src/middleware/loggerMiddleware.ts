@@ -149,11 +149,7 @@ const EMBEDDED_ROUTE_REGEX =
 
 let lastEventId: string | number = 0;
 
-const loggerMiddleware: Middleware<
-  Record<string, never>,
-  LoggerRootState,
-  Dispatch
-> =
+const loggerMiddleware: Middleware<Record<string, never>, LoggerRootState> =
   (store: LoggerStore) =>
   (next: Dispatch) =>
   (action: Action): LogEventData | ReturnType<Dispatch> => {
