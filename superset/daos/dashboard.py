@@ -1057,9 +1057,20 @@ class DashboardDAO(BaseDAO[Dashboard]):
 
         ``set_dash_metadata`` runs the same check; this lets a command refuse
         the filters before any of its own side effects.
+
+        Stored metadata that is malformed JSON or not an object holds no
+        previous targets, so every target in *configuration* is validated.
         """
+        metadata: object
+        try:
+            metadata = dashboard.params_dict
+        except json.JSONDecodeError:
+            metadata = None
         _raise_for_unreadable_new_filter_targets(
-            configuration, dashboard.params_dict.get("native_filter_configuration")
+            configuration,
+            metadata.get("native_filter_configuration")
+            if isinstance(metadata, dict)
+            else None,
         )
 
     @staticmethod

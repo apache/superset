@@ -383,17 +383,15 @@ def test_non_legacy_chart_returns_first_error(mock_chart_data_command):
 
 
 @patch("superset.commands.chart.warm_up_cache.db")
-def test_validate_with_integer_chart_id(mock_db):
-    """Test validation when passing integer chart ID instead of Slice object"""
+def test_load_chart_with_integer_chart_id(mock_db):
+    """Test loading when passing integer chart ID instead of Slice object"""
     chart = Slice(id=133, slice_name="Test Chart")
     mock_db.session.query.return_value.filter_by.return_value.scalar.return_value = (
         chart
     )
 
     command = ChartWarmUpCacheCommand(133, None, None)
-    command.validate()
-
-    assert command._chart_or_id == chart
+    assert command._load_chart() is chart
     mock_db.session.query.assert_called_once()
 
 
