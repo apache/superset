@@ -39,6 +39,13 @@ interface ParcoordChart {
   brushMode(mode: string): ParcoordChart;
   brushExtents(): Record<string, number[]>;
   brushExtents(extents: Record<string, number[]>): void;
+  yscale: Record<
+    string,
+    {
+      invert?: (y: number) => number | Date;
+      rangeExtent?: () => [number, number];
+    }
+  >;
   highlight(d: Record<string, unknown>[]): void;
   unhighlight(): void;
   on(event: string, callback: Function): void;
@@ -152,7 +159,7 @@ function ParallelCoordinates(
     .shadows()
     .reorderable()
     .brushMode('1D-axes');
-  chartInstances.set(element, { chart, data, cols });
+  chartInstances.set(element, { chart, data, cols: [...cols] });
 
   if (showDatatable) {
     // create data table, row hover highlighting
@@ -172,7 +179,8 @@ function ParallelCoordinates(
       });
     // update data table on brush event
     chart.on('brush', (d: Record<string, unknown>[]) => {
-      d3.select('.grid')
+      container
+        .select('.grid')
         .datum(d)
         .call(grid)
         .selectAll('.row')
@@ -187,9 +195,29 @@ function ParallelCoordinates(
 
   if (Object.keys(previousExtents).length > 0) {
     const validExtents = Object.fromEntries(
-      Object.entries(previousExtents).filter(([dimension]) =>
-        cols.includes(dimension),
-      ),
+      Object.entries(previousExtents)
+        .filter(([dimension]) => cols.includes(dimension))
+        .map(([dimension, extent]): [string, number[]] => {
+          const newAxis = chart.yscale?.[dimension];
+          if (!newAxis || newAxis.invert) {
+            return [dimension, extent];
+          }
+          const oldAxis = previousState?.chart.yscale?.[dimension];
+          if (
+            typeof oldAxis?.rangeExtent !== 'function' ||
+            typeof newAxis.rangeExtent !== 'function'
+          ) {
+            return [dimension, extent];
+          }
+          const [oldTop, oldBottom] = oldAxis.rangeExtent();
+          const [top, bottom] = newAxis.rangeExtent();
+          const oldSpan = oldBottom - oldTop;
+          if (oldSpan === 0) {
+            return [dimension, extent];
+          }
+          const ratio = (bottom - top) / oldSpan;
+          return [dimension, extent.map(y => top + (y - oldTop) * ratio)];
+        }),
     );
 
     if (Object.keys(validExtents).length > 0) {
