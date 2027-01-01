@@ -1719,3 +1719,46 @@ def test_pivot_margins_drop_missing_still_drops_all_nan_category() -> None:
     )
     assert result.columns.tolist() == [("m", "Y"), ("m", "All")]
     assert result.loc["All", ("m", "All")] == 3.0
+
+
+@pytest.mark.parametrize("drop_missing_columns", [True, False])
+@pytest.mark.parametrize("metric_fill_value", [None, 0])
+def test_pivot_margins_sparse_multi_level_groupings(
+    drop_missing_columns: bool,
+    metric_fill_value: int | None,
+) -> None:
+    """Margins must not expand sparse multi-level groupings.
+
+    Only (North, A) / (2025, Q1) and (South, B) / (2026, Q2) occur in
+    the input, so the result holds exactly those detail rows and
+    columns plus the margin row and column — no invented (North, B) or
+    (2025, Q2) combinations, with or without zero filling.
+    """
+    df = DataFrame(
+        {
+            "region": ["North", "South"],
+            "shop": ["A", "B"],
+            "year": ["2025", "2026"],
+            "quarter": ["Q1", "Q2"],
+            "sales": [100.0, 200.0],
+        }
+    )
+    result = pivot(
+        df=df,
+        index=["region", "shop"],
+        columns=["year", "quarter"],
+        aggregates={"sales": {"operator": "sum"}},
+        marginal_distributions=True,
+        marginal_distribution_name="All",
+        metric_fill_value=metric_fill_value,
+        drop_missing_columns=drop_missing_columns,
+    )
+    assert result.index.tolist() == [("North", "A"), ("South", "B"), ("All", "")]
+    assert result.columns.tolist() == [
+        ("sales", "2025", "Q1"),
+        ("sales", "2026", "Q2"),
+        ("sales", "All", ""),
+    ]
+    assert result.loc[("North", "A"), ("sales", "All", "")] == 100.0
+    assert result.loc[("All", ""), ("sales", "2026", "Q2")] == 200.0
+    assert result.loc[("All", ""), ("sales", "All", "")] == 300.0
