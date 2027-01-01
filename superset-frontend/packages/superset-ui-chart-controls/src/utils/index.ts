@@ -36,5 +36,6 @@ export * from './buildSortMetricOrderby';
 export * from './isServerPaginationUnsupported';
 export * from './semanticViewSortMetrics';
 export * from './headerGroups';
+export * from './addHiddenColumns';
 export * from './omitDormantTimeGrain';
 export * from './semanticGrainChoices';

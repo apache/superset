@@ -1802,6 +1802,65 @@ test('TableChart shows a message while no column is set to display', () => {
   expect(screen.getByText('No records found')).toBeInTheDocument();
 });
 
+test('TableChart keeps a hidden column in the Export Current View snapshot', async () => {
+  const setDataMask = jest.fn();
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      column_config: { name: { visible: false } },
+    },
+  });
+  render(
+    ProviderWrapper({
+      children: (
+        <TableChart {...props} setDataMask={setDataMask} sticky={false} />
+      ),
+    }),
+  );
+
+  await waitFor(() =>
+    expect(
+      setDataMask.mock.lastCall?.[0].ownState?.clientView?.rows,
+    ).not.toHaveLength(0),
+  );
+  const { columns, rows } = setDataMask.mock.lastCall![0].ownState.clientView;
+  // All the columns of the query, in its order, and the rows have the values.
+  expect(columns.map(({ key }: { key: string }) => key)).toEqual(
+    props.columns.map(({ key }) => key),
+  );
+  expect(rows[0].name).toBe('Michael');
+});
+
+test('TableChart leaves a hidden time comparison column out of the Export Current View snapshot', async () => {
+  const setDataMask = jest.fn();
+  const props = transformProps({
+    ...testData.comparison,
+    rawFormData: {
+      ...testData.comparison.rawFormData,
+      column_config: { '# metric_1': { visible: false } },
+    },
+  });
+  render(
+    ProviderWrapper({
+      children: (
+        <TableChart {...props} setDataMask={setDataMask} sticky={false} />
+      ),
+    }),
+  );
+
+  await waitFor(() =>
+    expect(
+      setDataMask.mock.lastCall?.[0].ownState?.clientView?.rows,
+    ).not.toHaveLength(0),
+  );
+  const keys = setDataMask.mock.lastCall![0].ownState.clientView.columns.map(
+    ({ key }: { key: string }) => key,
+  );
+  expect(keys).toContain('△ metric_1');
+  expect(keys).not.toContain('# metric_1');
+});
+
 test('plugin-chart-table transformProps TableChart should set meaningful header IDs for regular table columns', () => {
   // Test regular (non-time-comparison) columns have proper IDs
   // Uses fallback to column.key since originalLabel is undefined
