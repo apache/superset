@@ -24,6 +24,11 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [47829](https://github.com/apache/superset/pull/47829): On Databend, `%%` in
+  SQL executed without DB-API parameters is no longer collapsed to `%` by the
+  driver. Saved queries, datasets or charts that deliberately used `%%`
+  expecting the driver to collapse it to `%` should update it to a single `%`.
+
 - Creating or updating a saved query through `POST /api/v1/saved_query/` or
   `PUT /api/v1/saved_query/<id>` now requires access to the referenced
   database (a database, catalog, schema, or datasource grant, matching the
