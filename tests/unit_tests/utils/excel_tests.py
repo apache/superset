@@ -600,6 +600,96 @@ def test_apply_column_types_decimal_underflow_stays_exact() -> None:
     assert sheet["A5"].data_type == "n"
 
 
+def test_apply_column_types_decimal_cell_limit_and_subnormal() -> None:
+    """Chart exports share the dashboard helper's Decimal edge cases.
+
+    Both constructions of 10**32767 render as the same compact exact
+    text instead of the fixed-point one being truncated by the writer
+    to a tenfold-smaller number, and 1E-308 -- below the minimum normal
+    float, so subnormal as a numeric cell -- keeps its exact digits
+    instead of reaching the worksheet as 9.999999999999999E-309.
+    """
+    df = pd.DataFrame(
+        {
+            "value": pd.Series(
+                [
+                    Decimal("1" + "0" * 32767),
+                    Decimal("1E+32767"),
+                    Decimal("1E-308"),
+                    Decimal("-1E-308"),
+                    Decimal("2.23E-308"),
+                ],
+                dtype=object,
+            )
+        }
+    )
+
+    apply_column_types(df, [GenericDataType.NUMERIC])
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == [
+        "1E+32767",
+        "1E+32767",
+        "0." + "0" * 307 + "1",
+        # Negative text is quoted like other formula-like strings.
+        "'-0." + "0" * 307 + "1",
+        2.23e-308,
+    ]
+    assert sheet["A6"].data_type == "n"
+
+
+def test_apply_column_types_decimal_overflow_and_cell_limit_edges() -> None:
+    """Exponents past the default context and the exact cell limit.
+
+    ``Decimal("1E+1000000")`` must not raise ``decimal.Overflow`` from
+    context-sensitive ``abs``/``normalize`` in the shared helper. A
+    negative value at exactly 32,767 fixed-point characters gains the
+    chart export's formula-quoting apostrophe, so it exports blank
+    rather than losing its last digit to the writer; one digit shorter
+    fits. A value with adjusted exponent -6 whose fixed-point form is
+    too long still fits in scientific form and must not be blanked.
+    Trailing zeros that alone push fixed-point past the limit fold away
+    instead: 32,767 ones with a ``.0`` suffix export as the 32,767
+    digits, while the negative form at the same digit count still
+    leaves no room for the apostrophe and exports blank.
+    """
+    small_exponent = Decimal((0, (1,) * 32762, -32767))
+    df = pd.DataFrame(
+        {
+            "value": pd.Series(
+                [
+                    Decimal("1E+1000000"),
+                    Decimal("-" + "1" * 32766),
+                    Decimal("-" + "1" * 32765),
+                    small_exponent,
+                    Decimal("1" * 32767 + ".0"),
+                    Decimal("-" + "1" * 32766 + ".0"),
+                    # Scientific form at exactly 32,767 characters: the
+                    # apostrophe takes it over, so this blanks here while
+                    # the dashboard writer keeps it.
+                    Decimal((1, (1,) * 32762, -32767)),
+                    Decimal("-" + "1" * 32765 + ".0"),
+                ],
+                dtype=object,
+            )
+        }
+    )
+
+    apply_column_types(df, [GenericDataType.NUMERIC])
+    sheet = load_workbook(io.BytesIO(df_to_excel(df, index=False))).active
+
+    assert [row[0].value for row in sheet.iter_rows(min_row=2)] == [
+        "1E+1000000",
+        None,
+        "'-" + "1" * 32765,
+        format(small_exponent, "E"),
+        "1" * 32767,
+        None,
+        None,
+        "'-" + "1" * 32765,
+    ]
+
+
 def test_apply_column_types_decimal_scale_padding_stays_numeric() -> None:
     """Scale-padded Decimals within 15 significant digits stay numeric.
 

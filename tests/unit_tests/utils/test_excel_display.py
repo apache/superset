@@ -87,6 +87,31 @@ def test_d3_time_to_excel_common_patterns() -> None:
     assert d3_time_to_excel("%Q") is None
 
 
+@pytest.mark.parametrize(
+    ("d3_format", "excel_format"),
+    [
+        ("%d de %B de %Y", 'dd "de" mmmm "de" yyyy'),
+        ("%B %d at %H:%M", 'mmmm dd "at" hh:mm'),
+        ("%Y-%m-%dT%H:%M:%S", 'yyyy-mm-dd"T"hh:mm:ss'),
+        ("%Hh%M", 'hh"h"mm'),
+        ("%Y年%m月%d日", 'yyyy"年"mm"月"dd"日"'),
+        ("%Y [%m]", 'yyyy "["mm"]"'),
+        ('%d "%b"', 'dd \\"mmm\\"'),
+        ("%d.%m.%Y, %I:%M %p", "dd.mm.yyyy, hh:mm AM/PM"),
+    ],
+)
+def test_d3_time_to_excel_quotes_text(d3_format: str, excel_format: str) -> None:
+    """Text in a date format is quoted, or Excel reads its letters as codes."""
+    assert d3_time_to_excel(d3_format) == excel_format
+
+
+def test_d3_time_to_excel_unsupported_directives() -> None:
+    """A directive without an Excel code leaves the cell format alone."""
+    assert d3_time_to_excel("%d %%") is None
+    assert d3_time_to_excel("%Y%") is None
+    assert d3_time_to_excel("week %W") is None
+
+
 def test_styles_from_table_form_data_generated_config() -> None:
     """Table column_config yields formats and alignment only for listed headers."""
     styles = styles_from_table_form_data(
@@ -239,6 +264,67 @@ def test_metric_currency_formats_skips_malformed_entries(
 ) -> None:
     """A malformed metric or currency is left out instead of raising."""
     assert metric_currency_formats(datasource_data) == {}
+
+
+def test_styles_from_table_form_data_percentage_metrics() -> None:
+    """Percentage metrics default to ",.3%" and take no currency, like the chart."""
+    styles = styles_from_table_form_data(
+        ["sales", "%sales", "%SUM(qty)", "%cost", "%other"],
+        {
+            "percent_metrics": [
+                "sales",
+                {
+                    "label": "SUM(qty)",
+                    "expressionType": "SQL",
+                    "sqlExpression": "SUM(qty)",
+                },
+                "cost",
+            ],
+            "column_config": {
+                "%SUM(qty)": {"d3NumberFormat": ".1%"},
+                "%cost": {
+                    "currencyFormat": {"symbol": "USD", "symbolPosition": "prefix"}
+                },
+            },
+        },
+    )
+    assert {header: style.number_format for header, style in styles.items()} == {
+        "%sales": "#,##0.000%",
+        "%SUM(qty)": "0.0%",
+        "%cost": "#,##0.000%",
+    }
+
+
+@pytest.mark.parametrize(
+    ("verbose_map", "expected"),
+    [
+        (
+            {"points": "%sales", "%sales": "Revenue share"},
+            {"%sales": '"$"#,##0.00', "Revenue share": "#,##0.000%"},
+        ),
+        (
+            {"sales_share": "%sales"},
+            {"points": '"$"#,##0.00', "%sales": "#,##0.000%"},
+        ),
+        ({"points": "%sales"}, {"%sales": '"$"#,##0.00'}),
+    ],
+)
+def test_styles_from_table_form_data_renamed_percentage_metric(
+    verbose_map: dict[str, str], expected: dict[str, str]
+) -> None:
+    """Labels that clash do not put the percentage format on a regular metric."""
+    styles = styles_from_table_form_data(
+        [verbose_map.get(column, column) for column in ("points", "%sales")],
+        {
+            "metrics": ["points"],
+            "percent_metrics": ["sales"],
+            "currencyFormats": {
+                "points": {"symbol": "USD", "symbolPosition": "prefix"}
+            },
+        },
+        verbose_map=verbose_map,
+    )
+    assert {header: style.number_format for header, style in styles.items()} == expected
 
 
 def test_styles_from_pivot_form_data_matches_flattened_metric() -> None:

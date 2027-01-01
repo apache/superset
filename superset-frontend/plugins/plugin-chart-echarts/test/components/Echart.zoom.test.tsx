@@ -49,6 +49,7 @@ jest.mock('echarts/core', () => {
   };
 });
 
+// eslint-disable-next-line react-hooks/rules-of-hooks -- This is ECharts' use function, not a React hook
 use([SVGRenderer]);
 
 // Use zrender's built-in fallback font metrics when jsdom has no canvas.

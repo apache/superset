@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: 2026-11-14 13:23+0100\n"
 "Last-Translator: David Muñoz "
 "<39565245+dmunozv04@users.noreply.github.com>\n"
@@ -632,6 +632,10 @@ msgid "%s (copy from %s)"
 msgstr "%s (copia de %s)"
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -785,6 +789,12 @@ msgid "%s column(s)"
 msgstr "%s columna(s)"
 
 #, python-format
+msgid ""
+"%s could not be tagged because you don’t have edit permissions to all "
+"selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -867,14 +877,6 @@ msgstr[1] "%s elementos"
 #, python-format
 msgid "%s item(s)"
 msgstr "%s elemento(s)"
-
-#, python-format
-msgid ""
-"%s items could not be tagged because you don’t have edit permissions to "
-"all selected objects."
-msgstr ""
-"%s elementos no se han podido etiquetar porque no tienes permisos de "
-"edición para todos los objetos seleccionados."
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
 #, python-format
@@ -966,6 +968,12 @@ msgstr[1] "hace %s s"
 #, python-format
 msgid "%s saved metric(s)"
 msgstr "%s métrica(s) guardada(s)"
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
+msgstr[1] ""
 
 #, python-format
 msgid "%s second"
@@ -1552,6 +1560,17 @@ msgstr ""
 "seleccionar los campos o los valores guardados. Si apunta a otra vista "
 "semántica, elimina este gráfico de su ámbito."
 
+msgid ""
+"A dashboard filter this report refers to no longer exists. Update the "
+"report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid ""
+"A dashboard filter this report uses no longer exists: %(filters)s. The "
+"report will not be sent until you remove or replace it."
+msgstr ""
+
 msgid "A database error occurred. Please try again shortly."
 msgstr ""
 
@@ -1670,6 +1689,11 @@ msgid ""
 msgstr ""
 "Un multiplicador aplicado al radio del punto. Úsalo para escalar todos "
 "los puntos por igual."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "Se crearán un nuevo gráfico y un nuevo panel de control."
@@ -3395,8 +3419,6 @@ msgstr ""
 msgid "Another tab at this level already uses this URL name."
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Ant Design Theme Editor"
 msgstr "Editor de temas Ant Design"
 
@@ -3415,15 +3437,11 @@ msgstr ""
 "Cualquier paleta de colores seleccionada aquí anulará los colores "
 "aplicados a los gráficos individuales de este panel"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Any dashboards using these themes will be automatically dissociated from "
 "them."
 msgstr "Cualquier panel que use estos temas se disociará automáticamente de ellos."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Any dashboards using this theme will be automatically dissociated from it."
 msgstr "Cualquier panel que use este tema se disociará automáticamente de él."
 
@@ -3654,8 +3672,6 @@ msgstr "¿Seguro que quieres eliminar los usuarios seleccionados?"
 msgid "Are you sure you want to overwrite this dataset?"
 msgstr "¿Seguro que quieres sobrescribir este conjunto de datos?"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Are you sure you want to remove the system dark theme? The application "
 "will fall back to the configuration file dark theme."
@@ -3663,8 +3679,6 @@ msgstr ""
 "¿Seguro que quieres eliminar el tema oscuro del sistema? La aplicación "
 "volverá al tema oscuro del archivo de configuración."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid ""
 "Are you sure you want to remove the system default theme? The application"
 " will fall back to the configuration file default."
@@ -3682,8 +3696,7 @@ msgstr ""
 msgid "Are you sure you want to save and apply changes?"
 msgstr "¿Seguro que quieres guardar y aplicar los cambios?"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Are you sure you want to set \"%s\" as the system dark theme? This will "
 "apply to all users who haven't set a personal preference."
@@ -3692,8 +3705,7 @@ msgstr ""
 "Esto se aplicará a todos los usuarios que no hayan configurado una "
 "preferencia personal."
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid ""
 "Are you sure you want to set \"%s\" as the system default theme? This "
 "will apply to all users who haven't set a personal preference."
@@ -3917,6 +3929,12 @@ msgstr ""
 
 msgid "Bar orientation"
 msgstr "Orientación de la barra"
+
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
 
 msgid "Base"
 msgstr "Base"
@@ -4495,23 +4513,26 @@ msgstr ""
 msgid "Cannot delete system themes"
 msgstr "No se pueden eliminar los temas del sistema"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Cannot delete theme that is set as system default or dark theme"
 msgstr ""
-"No se puede eliminar el tema establecido como predeterminado del sistema "
-"o tema oscuro"
+"No se puede eliminar un tema establecido como predeterminado u oscuro del "
+"sistema"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Cannot delete theme that is set as system default or dark theme."
 msgstr ""
-"No se puede eliminar el tema establecido como predeterminado del sistema "
-"o tema oscuro."
+"No se puede eliminar un tema establecido como predeterminado u oscuro del "
+"sistema."
 
 #, python-format
 msgid "Cannot find the table (%s) metadata."
 msgstr "No se pueden encontrar los metadatos de la tabla (%s)."
+
+#, python-format
+msgid ""
+"Cannot flatten the result: the column(s) %(names)s are present both as an"
+" index level and as a column. Rename or remove the duplicate column or "
+"dimension."
+msgstr ""
 
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr "No puede haber varias credenciales para el túnel SSH"
@@ -4519,8 +4540,6 @@ msgstr "No puede haber varias credenciales para el túnel SSH"
 msgid "Cannot load filter"
 msgstr "No se puede cargar el filtro"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Cannot modify system themes."
 msgstr "No se pueden modificar los temas del sistema."
 
@@ -4550,6 +4569,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -5304,8 +5326,6 @@ msgstr ""
 msgid "Clear default dark theme"
 msgstr "Borrar tema oscuro predeterminado"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Clear default light theme"
 msgstr "Borrar tema claro predeterminado"
 
@@ -5660,11 +5680,11 @@ msgstr ""
 "Columna que contiene los códigos ISO 3166-2 de "
 "región/provincia/departamento en tu tabla."
 
-msgid "Column containing latitude data"
-msgstr "Columna que contiene datos de latitud"
+msgid "Column containing latitude data, in decimal degrees"
+msgstr ""
 
-msgid "Column containing longitude data"
-msgstr "Columna que contiene datos de longitud"
+msgid "Column containing longitude data, in decimal degrees"
+msgstr ""
 
 msgid "Column data types"
 msgstr "Tipos de datos de columna"
@@ -6093,6 +6113,9 @@ msgstr "Continuar"
 msgid "Continuous"
 msgstr "Continuo"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "Contornos"
 
@@ -6476,6 +6499,12 @@ msgstr ""
 msgid "Create and explore dataset"
 msgstr "Crear y explorar conjunto de datos"
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 msgid "Create chart"
 msgstr "Crear gráfico"
 
@@ -6784,6 +6813,9 @@ msgid "DB column %(col_name)s has unknown type: %(value_type)s"
 msgstr ""
 "La columna %(col_name)s de la base de datos tiene un tipo desconocido: "
 "%(value_type)s"
+
+msgid "DB engine"
+msgstr ""
 
 msgid "DD/MM format dates, international and European format"
 msgstr "Fechas en formato DD/MM, formato internacional y europeo"
@@ -7287,6 +7319,9 @@ msgstr "Conjunto de datos renombrado"
 msgid "Dataset renamed to '%s'"
 msgstr "Conjunto de datos renombrado a '%s'"
 
+msgid "Dataset saved, columns not refreshed"
+msgstr ""
+
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "El esquema del conjunto de datos no es válido, debido a: %(error)s"
@@ -7354,9 +7389,6 @@ msgstr "Fuentes de datos"
 
 msgid "Date Time Format"
 msgstr "Formato de fecha y hora"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -8371,6 +8403,9 @@ msgstr ""
 "información sobre herramientas. El orden importa: los elementos "
 "aparecerán en ese mismo orden. Haz clic en el botón para seleccionar "
 "manualmente columnas y métricas."
+
+msgid "Drag to move"
+msgstr ""
 
 msgid "Drag to reorder"
 msgstr "Arrastrar para reordenar"
@@ -9712,6 +9747,12 @@ msgstr ""
 "La extensión '%(extension_id)s' ha superado su cuota de almacenamiento "
 "persistente de %(quota)d bytes."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "Extensiones"
 
@@ -9804,8 +9845,6 @@ msgstr "No se han podido recuperar los resultados"
 msgid "Failed to add %s: %s"
 msgstr "Error al añadir %s: %s"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Failed to apply theme: Invalid JSON"
 msgstr "Error al aplicar el tema: JSON no válido"
 
@@ -9863,6 +9902,10 @@ msgstr ""
 
 msgid "Failed to fetch API keys"
 msgstr "No se han podido recuperar las claves API"
+
+#, python-format
+msgid "Failed to fetch user info: %s"
+msgstr ""
 
 msgid "Failed to generate chart edit URL"
 msgstr "No se ha podido generar la URL de edición del gráfico"
@@ -9924,8 +9967,7 @@ msgstr "Error al abrir el archivo. Inténtalo de nuevo."
 msgid "Failed to reload the restored version"
 msgstr "Error al recargar la versión restaurada"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr]
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to remove system dark theme: %s"
 msgstr "Error al eliminar el tema oscuro del sistema: %s"
 
@@ -9965,13 +10007,10 @@ msgstr "No se ha podido guardar el alcance del filtro cruzado"
 msgid "Failed to save cross-filters setting"
 msgstr "No se ha podido guardar el ajuste de los filtros cruzados"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Failed to set local theme: Invalid JSON configuration"
 msgstr "Error al establecer el tema local: configuración JSON no válida"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid "Failed to set system dark theme: %s"
 msgstr "Error al establecer el tema oscuro del sistema: %s"
 
@@ -10411,8 +10450,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "Tamaño de fuente para el valor más pequeño de la lista"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -12363,6 +12402,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "¡Enlace copiado!"
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -12484,8 +12526,6 @@ msgstr "Cargando..."
 msgid "Local"
 msgstr "Local"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Local theme set for preview"
 msgstr "Tema local establecido para vista previa"
 
@@ -12767,6 +12807,9 @@ msgstr ""
 "Marca los gráficos creados mediante el contrato geográfico de MCP para "
 "que Explore conserve sus controles de validación."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -12781,10 +12824,8 @@ msgstr ""
 msgid "Markup type"
 msgstr "Tipo de marcado"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Match system"
-msgstr "Seguir el sistema"
+msgstr "Igual que el sistema"
 
 msgid "Match time shift color with original series"
 msgstr "Hacer coincidir el color del cambio de tiempo con la serie original"
@@ -13053,6 +13094,9 @@ msgstr "El nombre de la métrica [%s] está duplicado"
 
 msgid "Metric percent change in value from `since` to `until`"
 msgstr "Cambio porcentual de la métrica en el valor de «desde» a «hasta»"
+
+msgid "Metric separator"
+msgstr ""
 
 msgid "Metric that defines the size of the bubble"
 msgstr "Métrica que define el tamaño de la burbuja"
@@ -13585,6 +13629,9 @@ msgstr "Rendimiento de red en bytes/s como bits (1000000 => 8 Mbps)"
 msgid "New"
 msgstr "Nuevo"
 
+msgid "New canvas"
+msgstr ""
+
 msgid "New chart"
 msgstr "Nuevo gráfico"
 
@@ -13835,6 +13882,9 @@ msgstr ""
 "panel de control."
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-5-5) [refs: de]
@@ -14557,6 +14607,9 @@ msgstr "Abrir como nuevo gráfico"
 msgid "Open as new dashboard"
 msgstr "Abrir como nuevo panel"
 
+msgid "Open canvas"
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid "Open chart in new tab"
@@ -14687,6 +14740,9 @@ msgstr ""
 msgid "Optional name of the data column."
 msgstr "Nombre opcional de la columna de datos."
 
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
+msgstr ""
+
 msgid "Optional warning about use of this metric"
 msgstr "Advertencia opcional sobre el uso de esta métrica"
 
@@ -14720,9 +14776,6 @@ msgid "Options"
 msgstr "Opciones"
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -15020,6 +15073,9 @@ msgstr ""
 "Las particiones cuya altura hasta las proporciones de altura primaria "
 "están por debajo de este valor se depuran"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "Contraseña"
 
@@ -15066,6 +15122,9 @@ msgstr "Pausar la actualización automática si la pestaña está inactiva"
 
 msgid "Pause auto-refresh"
 msgstr "Pausar la actualización automática"
+
+msgid "Paused: unit no longer available"
+msgstr ""
 
 msgid "Pending"
 msgstr "Pendiente"
@@ -15854,6 +15913,9 @@ msgstr "Clasificación"
 msgid "Ratio"
 msgstr "Proporción"
 
+msgid "Ratio (%)"
+msgstr ""
+
 msgid ""
 "Raw epoch conversion does not specify the partition bucket. Use the "
 "expression that populates the partition key, including its hour or day "
@@ -16100,8 +16162,6 @@ msgstr "Recarga la página e inténtalo de nuevo para continuar."
 msgid "Remove"
 msgstr "Eliminar"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Remove System Dark Theme"
 msgstr "Eliminar tema oscuro del sistema"
 
@@ -16942,6 +17002,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "Filas por página: 0 significa sin paginación"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -18377,8 +18440,6 @@ msgstr "Versión del servicio"
 msgid "Set '%s'"
 msgstr "Se estableció '%s'"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Set System Dark Theme"
 msgstr "Establecer tema oscuro del sistema"
 
@@ -18417,8 +18478,6 @@ msgstr ""
 msgid "Set local theme for testing"
 msgstr "Establecer tema local para pruebas"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "Set local theme for testing (preview only)"
 msgstr "Establecer tema local para pruebas (solo vista previa)"
 
@@ -18948,8 +19007,7 @@ msgstr ""
 msgid "Skipped"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy, python-format
+#, python-format
 msgid "Skipped %d system themes that cannot be deleted"
 msgstr "Se omitieron %d temas del sistema que no se pueden eliminar"
 
@@ -19742,18 +19800,12 @@ msgstr ""
 msgid "System"
 msgstr "Sistema"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "System Theme - Read Only"
-msgstr "Tema del sistema - Solo lectura"
+msgstr "Tema del sistema: solo lectura"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "System dark theme removed"
 msgstr "Tema oscuro del sistema eliminado"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "System default theme removed"
 msgstr "Tema predeterminado del sistema eliminado"
 
@@ -19829,6 +19881,13 @@ msgstr ""
 msgid "Table cache timeout"
 msgstr "Tiempo de espera del caché de la tabla"
 
+#, python-brace-format
+msgid ""
+"Table chart only. Show cells as links that open in a new tab. {value} is "
+"replaced with the cell value, for example "
+"https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 msgid "Table columns"
 msgstr "Columnas de la tabla"
 
@@ -19902,9 +19961,10 @@ msgstr "Los parámetros de la etiqueta no son válidos."
 msgid "Tag updated"
 msgstr "La etiqueta se ha actualizado"
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
-msgstr "Etiquetado %s %ss"
+msgid "Tagged %s"
+msgstr ""
 
 msgid "Tagged Object could not be deleted."
 msgstr "No se ha podido eliminar el objeto etiquetado."
@@ -20069,6 +20129,9 @@ msgstr "Texto / Nota"
 
 msgid "Text align"
 msgstr "Alineación del texto"
+
+msgid "Text displayed between the primary and secondary metrics"
+msgstr ""
 
 msgid "Text embedded in email"
 msgstr "Texto incrustado en el correo electrónico"
@@ -20334,10 +20397,31 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
+msgstr ""
+
 msgid ""
 "The canvas was replaced since this draft started, so all your changes "
 "were reapplied to it without checking what they overwrite. Review them, "
 "then save."
+msgstr ""
+
+msgid ""
+"The canvas was saved after its history loaded, so the restore was "
+"cancelled to keep that save. Reload the history and choose the version to"
+" restore again."
 msgstr ""
 
 #, python-format
@@ -20543,6 +20627,11 @@ msgstr "El panel de control se ha guardado"
 msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
+msgid ""
+"The dashboard tab this report was sending no longer exists. Select a tab "
+"before saving, or the report will send the whole dashboard."
+msgstr ""
+
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ja]
 #, fuzzy
 msgid ""
@@ -20714,6 +20803,15 @@ msgstr ""
 "Otro usuario o pestaña del navegador modificó el conjunto de datos "
 "después de que lo abrieras. Ábrelo de nuevo para obtener la última "
 "versión y vuelve a aplicar tus cambios."
+
+#, python-format
+msgid ""
+"The dataset was saved, but its columns could not be refreshed from its "
+"SQL: %(error)s"
+msgstr ""
+
+msgid "The dataset was saved, but its columns could not be refreshed."
+msgstr ""
 
 msgid "The datasource couldn't be loaded"
 msgstr "No se ha podido cargar la fuente de datos"
@@ -21981,6 +22079,9 @@ msgstr ""
 msgid "The values overlap other breakpoint values"
 msgstr "Los valores se superponen con los de otros puntos de ruptura"
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 msgid "The version of the service"
 msgstr "La versión del servicio"
 
@@ -23043,6 +23144,9 @@ msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
+
 msgid "This folder is currently empty"
 msgstr "Esta carpeta está actualmente vacía"
 
@@ -23098,8 +23202,6 @@ msgstr ""
 msgid "This is the default folder"
 msgstr "Esta es la carpeta predeterminada"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "This is the default light theme"
 msgstr "Este es el tema claro predeterminado"
 
@@ -23275,6 +23377,12 @@ msgstr ""
 
 #, python-format
 msgid ""
+"This report refers to %(missing)s, which no longer exists on the "
+"dashboard. Update the report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid ""
 "This report runs as %(username)s, who cannot access this %(kind)s. Choose"
 " a %(kind)s that user can access, or ask an administrator to update the "
 "execution account's access."
@@ -23436,13 +23544,9 @@ msgstr ""
 "Esta tabla ya tiene un conjunto de datos asociado. Solo puedes asociar un"
 " conjunto de datos a una tabla.\n"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "This theme is set locally"
 msgstr "Este tema está configurado localmente"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "This theme is set locally for your session"
 msgstr "Este tema está configurado localmente para tu sesión"
 
@@ -24258,8 +24362,6 @@ msgstr "Escribe para buscar entre todos los valores."
 msgid "UI Configuration"
 msgstr "Configuración de la IU"
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: fr, ru]
-#, fuzzy
 msgid "UI theme administration is not enabled."
 msgstr "La administración de temas de la interfaz de usuario no está habilitada."
 
@@ -24593,9 +24695,7 @@ msgstr "Formato de entrada desconocido"
 msgid "Unknown time range limits key(s): %(keys)s"
 msgstr ""
 
-# Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: de, sr,
 # sr_Latn]
-#, fuzzy
 msgid "Unknown tokens will be highlighted as warnings."
 msgstr "Los tokens desconocidos se resaltarán como advertencias."
 
@@ -24608,6 +24708,9 @@ msgstr "Usuario desconocido"
 
 msgid "Unknown value"
 msgstr "Valor desconocido"
+
+msgid "Unnamed filter"
+msgstr ""
 
 msgid "Unpin"
 msgstr "Desanclar"
@@ -26221,8 +26324,8 @@ msgid ""
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
-msgstr "Estás añadiendo etiquetas a %s %ss"
+msgid "You are adding tags to %s"
+msgstr ""
 
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
@@ -26682,6 +26785,12 @@ msgstr ""
 "controles con datos (columnas, métricas) que coinciden con este nuevo "
 "conjunto de datos."
 
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
+
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
@@ -26897,6 +27006,9 @@ msgstr ""
 "[optional] esta métrica secundaria se utiliza para definir el color como "
 "una relación con la métrica principal. Cuando se omite, el color es "
 "categórico y se basa en etiquetas."
+
+msgid "[unknown error]"
+msgstr ""
 
 # Machine-translated via backfill_po.py (claude-sonnet-4-6) [refs: ru]
 #, fuzzy
@@ -27176,6 +27288,9 @@ msgstr "css"
 
 msgid "css_template"
 msgstr "css_template"
+
+msgid "ctrl + click"
+msgstr ""
 
 msgid "cumsum"
 msgstr "cumsum"
@@ -27751,6 +27866,9 @@ msgstr ""
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr "nativeFilters[%(idx)s].nativeFilterId debe ser una cadena no vacía"
 
+msgid "new label"
+msgstr ""
+
 msgid "no SQL validator is configured"
 msgstr "no se ha configurado ningún validador SQL"
 
@@ -28229,3 +28347,6 @@ msgstr[1] "…y %s gráficos más"
 
 msgid "№"
 msgstr "№"
+
+msgid "⌘ + click"
+msgstr ""
