@@ -119,27 +119,45 @@ function CanvasModifiedCell({
 function CanvasActionsCell({
   canvas: original,
   canExport,
+  duplicating,
+  onDuplicate,
   onShare,
   onDelete,
   onExport,
 }: {
   canvas: CanvasObject;
   canExport: boolean;
+  duplicating: boolean;
+  onDuplicate: (canvas: CanvasObject) => void;
   onShare: (canvas: CanvasObject) => void;
   onDelete: (canvas: CanvasObject) => void;
   onExport: (canvases: CanvasObject[]) => void;
 }) {
+  // Duplicate, Share and Delete are all editors-only: a copy would make
+  // a viewer the editor of widgets shared with them only through this
+  // canvas, so they could reshare them. The row says whether this user
+  // may change the canvas, on the terms its page offers Share. Export
+  // is offered on its own permission, to viewers too.
   const actions: ListViewActionProps[] = [];
-  // Share and Delete change the canvas, so they're offered on the terms its
-  // page offers Share: the row says whether this user may change it.
   if (original.can_edit) {
-    actions.push({
-      label: 'share-action',
-      tooltip: t('Share canvas'),
-      placement: 'bottom',
-      icon: 'UserOutlined',
-      onClick: () => onShare(original),
-    });
+    actions.push(
+      {
+        label: 'duplicate-action',
+        tooltip: t('Duplicate canvas'),
+        placement: 'bottom',
+        icon: 'CopyOutlined',
+        // One copy per click: disabled while its request is in flight.
+        disabled: duplicating,
+        onClick: () => onDuplicate(original),
+      },
+      {
+        label: 'share-action',
+        tooltip: t('Share canvas'),
+        placement: 'bottom',
+        icon: 'UserOutlined',
+        onClick: () => onShare(original),
+      },
+    );
   }
   if (canExport) {
     actions.push({
@@ -255,6 +273,42 @@ function CanvasList({
     );
   };
 
+  // Canvases with a duplicate request in flight, by id: the row action
+  // is disabled for them, and the ref drops a second click that lands
+  // before the disabled state renders.
+  const [duplicatingIds, setDuplicatingIds] = useState<ReadonlySet<number>>(
+    new Set(),
+  );
+  const duplicatingRef = useRef<Set<number>>(new Set());
+
+  const duplicateCanvas = useCallback(
+    ({ id, title }: CanvasObject) => {
+      if (duplicatingRef.current.has(id)) return;
+      duplicatingRef.current.add(id);
+      setDuplicatingIds(new Set(duplicatingRef.current));
+      const settle = () => {
+        duplicatingRef.current.delete(id);
+        setDuplicatingIds(new Set(duplicatingRef.current));
+      };
+      SupersetClient.post({
+        endpoint: `/api/v1/canvas/${id}/duplicate`,
+        jsonPayload: {},
+      }).then(
+        ({ json }) => {
+          settle();
+          history.push(`/canvas/${json.id}/`);
+        },
+        createErrorHandler(errMsg => {
+          settle();
+          addDangerToast(
+            t('There was an issue duplicating %s: %s', title, errMsg),
+          );
+        }),
+      );
+    },
+    [history, addDangerToast],
+  );
+
   const deleteCanvas = ({ id, title }: CanvasObject) => {
     SupersetClient.delete({ endpoint: `/api/v1/canvas/${id}` }).then(
       () => {
@@ -310,12 +364,14 @@ function CanvasList({
       <CanvasActionsCell
         canvas={original}
         canExport={canExport}
+        duplicating={duplicatingIds.has(original.id)}
+        onDuplicate={duplicateCanvas}
         onShare={setCanvasSharing}
         onDelete={setCanvasDeleting}
         onExport={handleBulkCanvasExport}
       />
     ),
-    [canExport, handleBulkCanvasExport],
+    [canExport, duplicateCanvas, duplicatingIds, handleBulkCanvasExport],
   );
 
   const initialSort = [{ id: 'changed_on', desc: true }];

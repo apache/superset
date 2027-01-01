@@ -59,6 +59,7 @@ from superset.commands.utils import populate_subjects
 from superset.commands.widget.utils import validate_props
 from superset.connectors.sqla.models import SqlaTable
 from superset.daos.canvas import CanvasDAO
+from superset.daos.widget import WidgetDAO
 from superset.models.canvas import Canvas
 from superset.models.core import Theme
 from superset.models.slice import Slice
@@ -311,7 +312,23 @@ def _check_placeholder_props(
         if not isinstance(node, dict) or not isinstance(node.get("props"), dict):
             continue
         widget = widget_types.get(node.get("widgetType") or "")
-        if widget is None or node.get("schemaVersion") != widget.schema_version:
+        if widget is None:
+            continue
+        # The placeholder excuses the unresolved reference, not an
+        # unsupported schema version: a placement written at a version
+        # this environment cannot upgrade must refuse, as it would
+        # without the placeholder. An older supported version keeps
+        # its props as stored, like the placeholder itself.
+        version = _normalised_schema_version(node.get("schemaVersion"), owner)
+        if version < 1 or version > widget.schema_version:
+            raise CanvasImportError(
+                f"Cannot import {owner}: /nodes/{node_id}/schemaVersion: "
+                f"{version} is not supported for widget "
+                f"{node.get('widgetType')!r} (current version "
+                f"{widget.schema_version})"
+            )
+        node["schemaVersion"] = version
+        if version != widget.schema_version:
             continue
         unresolved = _unresolved_kinds(node["props"])
         errors = [
@@ -391,6 +408,41 @@ def _may_overwrite(existing: Any, resource: str) -> bool:
     return security_manager.is_admin() or security_manager.is_editor(existing)
 
 
+def _populate_subjects_checked(properties: dict[str, Any], owner: str) -> None:
+    """Populate editors/viewers, refusing when they cannot be set.
+
+    Sharing itself is not imported: ``properties`` carries no editors
+    or viewers from the bundle, so this only defaults the editors to
+    the importer and applies the importer's own default viewers, as
+    creating the asset would. ``populate_subjects`` reports a failure
+    (viewers disabled, say) through its exceptions list instead of
+    raising; importing anyway would land sharing that silently
+    differs from what was asked for, so refuse instead.
+    """
+    exceptions: list[ValidationError] = []
+    populate_subjects(properties, exceptions)
+    if exceptions:
+        raise CanvasImportError(
+            f"Cannot import {owner}: "
+            + "; ".join(str(ex.messages) for ex in exceptions)
+        )
+
+
+def _normalised_schema_version(value: Any, owner: str) -> int:
+    """``value`` as a schema version int, refusing a non-integral one.
+
+    YAML ``1.0`` is version 1; ``1.5`` names no version and must not
+    be truncated into one.
+    """
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise CanvasImportError(
+            f"Cannot import {owner}: schema version {value!r} is not an integer"
+        )
+    return value
+
+
 def import_widget(
     config: dict[str, Any],
     overwrite: bool = False,
@@ -400,6 +452,13 @@ def import_widget(
     existing = db.session.query(Widget).filter_by(uuid=config["uuid"]).one_or_none()
     if existing and not overwrite:
         return existing
+    if existing:
+        # Hold the widget row for the import transaction before
+        # deciding whether it may be overwritten, as a canvas
+        # overwrite does: checking first and locking later would let
+        # a concurrent save (or a sharing change) land between the
+        # check and the write, and both writes claim one revision.
+        existing = WidgetDAO.lock(existing.id)
     if existing and not _may_overwrite(existing, "Widget"):
         # A saved widget travels as a canvas's dependency, like the
         # charts and datasets a bundle carries: a canvas editor may
@@ -420,7 +479,9 @@ def import_widget(
 
     properties: dict[str, Any] = {
         "widget_type": config["widget_type"],
-        "schema_version": config["schema_version"],
+        "schema_version": _normalised_schema_version(
+            config["schema_version"], f"widget '{config['name']}'"
+        ),
         "name": config["name"],
         "description": config.get("description"),
         "props": copy.deepcopy(config.get("props") or {}),
@@ -471,7 +532,7 @@ def import_widget(
         return existing
 
     widget = Widget(uuid=config["uuid"], revision=1, **properties)
-    populate_subjects(properties, exceptions)
+    _populate_subjects_checked(properties, f"widget '{config['name']}'")
     widget.editors = properties.get("editors") or []
     widget.viewers = properties.get("viewers") or []
     db.session.add(widget)
@@ -497,17 +558,18 @@ def import_canvas(
     existing = db.session.query(Canvas).filter_by(uuid=config["uuid"]).one_or_none()
     if existing and not overwrite:
         return existing
+    if existing:
+        # Hold the canvas row for the import transaction, as a draft
+        # commit or a version restore does, and only then decide
+        # whether it may be overwritten: without the lock a concurrent
+        # save can land between the check (and the revision read) and
+        # the overwrite below, and both writes claim the same
+        # revision.
+        existing = CanvasDAO.lock(existing.id)
     if existing and not _may_overwrite(existing, "Canvas"):
         raise CanvasImportError(
             "A canvas already exists and user doesn't have permissions to overwrite it"
         )
-    if existing:
-        # Hold the canvas row for the import transaction, as a draft
-        # commit or a version restore does: without the lock a
-        # concurrent save can land between the revision read here and
-        # the overwrite below, and both writes claim the same
-        # revision.
-        existing = CanvasDAO.lock(existing.id)
     if not existing and not security_manager.can_access("can_write", "Canvas"):
         raise CanvasImportError(
             "Canvas import requires can_write permission on Canvas."
@@ -521,6 +583,12 @@ def import_canvas(
         )
 
     definition = copy.deepcopy(config["definition"])
+    # YAML ``1.0`` is schema version 1, on every placement.
+    for node in (definition.get("nodes") or {}).values():
+        if isinstance(node, dict) and isinstance(node.get("schemaVersion"), float):
+            node["schemaVersion"] = _normalised_schema_version(
+                node["schemaVersion"], f"canvas '{config['title']}'"
+            )
     if config.get("definition_version") != definition.get("version"):
         raise CanvasImportError(
             f"Cannot import canvas '{config['title']}': definition_version "
@@ -622,12 +690,20 @@ def import_canvas(
     if theme_uuid := config.get("theme_uuid"):
         theme = db.session.query(Theme).filter_by(uuid=theme_uuid).one_or_none()
         if theme is None:
-            raise CanvasImportError(
-                f"Cannot import canvas '{config['title']}': theme "
-                f"{theme_uuid} does not exist in this environment and is "
-                "not in the bundle"
-            )
-        theme_id = theme.id
+            # A sparse bundle may omit the theme file, and the theme
+            # may not exist here either. Land the canvas without it
+            # and warn, as dashboard import does, rather than refusing
+            # the whole bundle over its styling. A bundle that carries
+            # the theme file has it imported before its canvases, so
+            # this only fires when the file was left out.
+            if warnings is not None:
+                warnings.append(
+                    f"canvas '{config['title']}': theme {theme_uuid} "
+                    "does not exist in this environment and is not in "
+                    "the bundle; imported without a theme"
+                )
+        else:
+            theme_id = theme.id
 
     properties: dict[str, Any] = {
         "title": config["title"],
@@ -659,8 +735,7 @@ def import_canvas(
         return existing
 
     canvas = Canvas(uuid=config["uuid"], revision=1, **properties)
-    exceptions: list[ValidationError] = []
-    populate_subjects(properties, exceptions)
+    _populate_subjects_checked(properties, f"canvas '{config['title']}'")
     canvas.editors = properties.get("editors") or []
     canvas.viewers = properties.get("viewers") or []
     db.session.add(canvas)

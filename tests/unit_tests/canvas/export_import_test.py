@@ -1238,3 +1238,154 @@ def test_assets_import_with_missing_dataset_canvas_still_imports_dashboard(
     assert session.query(Canvas).one()
     assert dataset_uuid in json.dumps(session.query(Widget).one().props)
     assert any(dataset_uuid in warning for warning in warnings)
+
+
+def test_reference_rewrite_normalises_float_ids() -> None:
+    """YAML ``42.0`` is chart 42: export and import treat it as the id.
+
+    A float id left as written would slip past every access check on
+    import (they look for ints) and name a local chart the importer
+    may not read, instead of becoming a placeholder like ``42`` does.
+    """
+    props: dict[str, Any] = {
+        "chartId": 42.0,
+        "dataBinding": {"datasetId": 12.0},
+        "nested": [{"chartId": 42.0}],
+    }
+    assert referenced_ids(props) == {
+        "chart": {42},
+        "dataset": {12},
+        "semantic_view": set(),
+    }
+    rewrite_ids_to_uuids(
+        props, {"chart": {42: "chart-uuid"}, "dataset": {12: "dataset-uuid"}}
+    )
+    assert props == {
+        "chartUuid": "chart-uuid",
+        "dataBinding": {"datasetUuid": "dataset-uuid"},
+        "nested": [{"chartUuid": "chart-uuid"}],
+    }
+    # On import a float local id is dropped as a placeholder, like an
+    # int one, and warned about -- never kept naming a local asset.
+    imported: dict[str, Any] = {"chartId": 42.0, "dataBinding": {"datasetId": 12.5}}
+    warnings = rewrite_uuids_to_ids(imported, {"chart": {}, "dataset": {}})
+    assert imported == {
+        "chartUuid": None,
+        "dataBinding": {"datasetUuid": None},
+    }
+    assert len(warnings) == 2
+    assert all("placeholder" in warning for warning in warnings)
+
+
+def test_import_canvas_missing_theme_warns_and_imports_without_it(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+) -> None:
+    """A theme neither in the bundle nor here does not refuse the canvas.
+
+    Dashboard import falls back to no theme in this case; a sparse
+    canvas bundle (theme file omitted) lands the same way, warned.
+    """
+    from superset.canvas.definition.schemas import empty_definition
+    from superset.commands.canvas.importers.v1.utils import import_canvas
+
+    theme_uuid = str(uuid.uuid4())
+    warnings: list[str] = []
+    canvas = import_canvas(
+        _canvas_config(empty_definition(), theme_uuid=theme_uuid),
+        warnings=warnings,
+    )
+    session.commit()
+    assert canvas.theme_id is None
+    assert any(theme_uuid in warning for warning in warnings)
+
+
+def test_import_canvas_placeholder_unsupported_schema_version_refused(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+) -> None:
+    """A placeholder placement still has its schemaVersion checked.
+
+    The unresolved chart excuses the missing-reference error, not a
+    widget schema version this environment does not support.
+    """
+    from superset.canvas.definition.schemas import empty_definition
+    from superset.commands.canvas.importers.v1.utils import import_canvas
+
+    definition = empty_definition()
+    definition["nodes"] = {
+        "chart": {
+            "widgetType": "chart",
+            "schemaVersion": 999,
+            "props": {"chartUuid": str(uuid.uuid4())},
+        }
+    }
+    definition["root"]["children"] = ["chart"]
+    with pytest.raises(CanvasImportError, match="schemaVersion"):
+        import_canvas(_canvas_config(definition), warnings=[])
+
+
+def test_overwrite_import_locks_widget_row(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """An overwrite holds the widget row lock, like the canvas row's."""
+    from superset.commands.canvas.importers.v1.utils import import_widget
+    from superset.daos.widget import WidgetDAO
+
+    lock = mocker.patch.object(WidgetDAO, "lock", wraps=WidgetDAO.lock)
+    import_widget(
+        {
+            "uuid": str(bundle["widget"].uuid),
+            "widget_type": "markdown",
+            "schema_version": 1,
+            "name": "Intro",
+            "description": None,
+            "props": {"content": "Hello"},
+            "version": "1.0.0",
+        },
+        overwrite=True,
+        warnings=[],
+    )
+    lock.assert_called_once_with(bundle["widget"].id)
+
+
+def test_import_refuses_when_subjects_cannot_be_populated(
+    bundle: dict[str, Any],
+    session: Session,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """Editors/viewers that cannot be populated refuse the import.
+
+    populate_subjects reports through its exceptions list (viewers
+    disabled, say); importing anyway would land a widget whose
+    sharing silently differs from what the importer asked for.
+    """
+    from marshmallow import ValidationError
+
+    from superset.commands.canvas.importers.v1.utils import import_widget
+
+    mocker.patch(
+        "superset.commands.canvas.importers.v1.utils.populate_subjects",
+        side_effect=lambda properties, exceptions: exceptions.append(
+            ValidationError("viewers are disabled")
+        ),
+    )
+    with pytest.raises(CanvasImportError, match="viewers are disabled"):
+        import_widget(
+            {
+                "uuid": str(uuid.uuid4()),
+                "widget_type": "markdown",
+                "schema_version": 1,
+                "name": "Intro",
+                "description": None,
+                "props": {"content": "Hello"},
+                "version": "1.0.0",
+            },
+            warnings=[],
+        )

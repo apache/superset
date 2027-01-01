@@ -280,3 +280,56 @@ test('offers import and per-row export with write and export permissions', async
   fireEvent.click(screen.getByTestId('import-button'));
   expect(await screen.findByRole('dialog')).toBeInTheDocument();
 });
+
+test('offers duplicate only to editors, then opens the copy', async () => {
+  fetchMock.removeRoutes();
+  fetchMock.get('glob:*/api/v1/canvas/_info*', {
+    permissions: ['can_write'],
+  });
+  fetchMock.get('glob:*/api/v1/canvas/related/*', { count: 0, result: [] });
+  fetchMock.get('glob:*/api/v1/canvas/?*', {
+    result: [canvases[0], { ...canvases[1], can_edit: false }],
+    count: 2,
+  });
+  fetchMock.post('glob:*/api/v1/canvas/0/duplicate', { id: 42 });
+  renderList();
+
+  await screen.findByRole('link', { name: 'canvas 1' });
+  const viewed = screen.getByRole('row', { name: /canvas 1/ });
+  expect(
+    within(viewed).queryByTestId('duplicate-action'),
+  ).not.toBeInTheDocument();
+  expect(within(viewed).queryByTestId('share-action')).not.toBeInTheDocument();
+  expect(within(viewed).queryByTestId('delete-action')).not.toBeInTheDocument();
+
+  const edited = screen.getByRole('row', { name: /canvas 0/ });
+  fireEvent.click(within(edited).getByTestId('duplicate-action'));
+
+  await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/canvas/42/'));
+});
+
+test('a second duplicate click while one is in flight makes no second copy', async () => {
+  let resolveDuplicate: (value: unknown) => void = () => {};
+  const reply = new Promise(resolve => {
+    resolveDuplicate = resolve;
+  });
+  fetchMock.post('glob:*/api/v1/canvas/0/duplicate', () => reply);
+  renderList();
+
+  await screen.findByRole('link', { name: 'canvas 0' });
+  const row = screen.getByRole('row', { name: /canvas 0/ });
+  const action = within(row).getByTestId('duplicate-action');
+  fireEvent.click(action);
+  fireEvent.click(action);
+
+  await waitFor(() =>
+    expect(
+      fetchMock.callHistory.calls('glob:*/api/v1/canvas/0/duplicate'),
+    ).toHaveLength(1),
+  );
+  resolveDuplicate({ id: 42 });
+  await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/canvas/42/'));
+  expect(
+    fetchMock.callHistory.calls('glob:*/api/v1/canvas/0/duplicate'),
+  ).toHaveLength(1);
+});

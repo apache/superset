@@ -58,14 +58,38 @@ def _canonical(uuid: Any) -> str:
 
 
 def walk_mappings(value: Any) -> Iterator[dict[str, Any]]:
-    """Every mapping inside ``value``, itself included."""
+    """Every mapping inside ``value``, itself included.
+
+    Lists (and tuples) of mappings are walked too, however deeply
+    nested: a reference inside ``{"filters": [{"datasetId": ...}]}``
+    travels by UUID like a top-level one.
+    """
     if isinstance(value, dict):
         yield value
         for item in value.values():
             yield from walk_mappings(item)
-    elif isinstance(value, list):
+    elif isinstance(value, (list, tuple)):
         for item in value:
             yield from walk_mappings(item)
+
+
+def _as_id(value: Any) -> int | None:
+    """``value`` as an asset id, or ``None`` when it does not name one.
+
+    YAML writes ``42.0`` where JSON had ``42``, and a hand-edited
+    bundle may quote the id; both still name asset 42, so they are
+    normalised here rather than slipping past the int-only access
+    checks on import. A non-integral number names nothing.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and value.isdigit():
+        return int(value)
+    return None
 
 
 def referenced_ids(value: Any) -> dict[str, set[int]]:
@@ -73,8 +97,7 @@ def referenced_ids(value: Any) -> dict[str, set[int]]:
     refs: dict[str, set[int]] = {kind: set() for _, kind in REFERENCE_KEYS.values()}
     for mapping in walk_mappings(value):
         for id_key, (_, kind) in REFERENCE_KEYS.items():
-            ref_id = mapping.get(id_key)
-            if isinstance(ref_id, int) and not isinstance(ref_id, bool):
+            if (ref_id := _as_id(mapping.get(id_key))) is not None:
                 refs[kind].add(ref_id)
     return refs
 
@@ -90,13 +113,16 @@ def rewrite_ids_to_uuids(value: Any, uuids_by_kind: dict[str, dict[int, str]]) -
     """
     for mapping in walk_mappings(value):
         for id_key, (uuid_key, kind) in REFERENCE_KEYS.items():
-            ref_id = mapping.get(id_key)
-            if not isinstance(ref_id, int) or isinstance(ref_id, bool):
+            if (ref_id := _as_id(mapping.get(id_key))) is None:
                 continue
             if uuid := uuids_by_kind.get(kind, {}).get(ref_id):
                 del mapping[id_key]
                 mapping[uuid_key] = uuid
             else:
+                # Keep the id in its normalised form, so the bundle
+                # carries ``42`` rather than the ``42.0`` it was stored
+                # as and import recognises it as a local id.
+                mapping[id_key] = ref_id
                 logger.warning(
                     "Canvas export: %s %s referenced by props was not found; "
                     "exporting the local id, which import will keep as a "
@@ -104,6 +130,36 @@ def rewrite_ids_to_uuids(value: Any, uuids_by_kind: dict[str, dict[int, str]]) -
                     kind,
                     ref_id,
                 )
+
+
+def _resolve_uuid_references(
+    mapping: dict[str, Any],
+    ids_by_kind: dict[str, dict[str, int]],
+    dropped: set[str],
+    warnings: list[str],
+) -> None:
+    """Resolve one mapping's UUID references to local ids, in place."""
+    for uuid_key, (id_key, kind) in UUID_KEYS.items():
+        if uuid_key not in mapping:
+            continue
+        uuid = mapping[uuid_key]
+        if uuid is None and uuid_key in dropped:
+            continue  # already warned about above
+        if uuid is None:
+            warnings.append(
+                f"{kind} reference could not be resolved (the asset "
+                "was deleted, or was not readable by the exporter); "
+                "kept as a placeholder"
+            )
+        elif ref_id := ids_by_kind.get(kind, {}).get(_canonical(uuid)):
+            del mapping[uuid_key]
+            mapping[id_key] = ref_id
+        else:
+            warnings.append(
+                f"{kind} {uuid} referenced by the canvas does not exist "
+                "in this environment and is not in the bundle; kept "
+                "as a placeholder"
+            )
 
 
 def rewrite_uuids_to_ids(
@@ -128,8 +184,14 @@ def rewrite_uuids_to_ids(
     for mapping in walk_mappings(value):
         dropped: set[str] = set()
         for id_key, (uuid_key, kind) in REFERENCE_KEYS.items():
-            ref_id = mapping.get(id_key)
-            if isinstance(ref_id, int) and not isinstance(ref_id, bool):
+            # A non-integral number names no asset here either; it
+            # is dropped as a placeholder like a local id, rather
+            # than kept as a value no check recognises.
+            raw_id = mapping.get(id_key)
+            ref_id: int | float | None = _as_id(raw_id)
+            if ref_id is None and isinstance(raw_id, float):
+                ref_id = raw_id
+            if ref_id is not None:
                 del mapping[id_key]
                 if uuid_key not in mapping:
                     mapping[uuid_key] = None
@@ -139,25 +201,5 @@ def rewrite_uuids_to_ids(
                     "resolved (the asset was deleted, or was not readable "
                     "by the exporter); kept as a placeholder"
                 )
-        for uuid_key, (id_key, kind) in UUID_KEYS.items():
-            if uuid_key not in mapping:
-                continue
-            uuid = mapping[uuid_key]
-            if uuid is None and uuid_key in dropped:
-                continue  # already warned about above
-            if uuid is None:
-                warnings.append(
-                    f"{kind} reference could not be resolved (the asset "
-                    "was deleted, or was not readable by the exporter); "
-                    "kept as a placeholder"
-                )
-            elif ref_id := ids_by_kind.get(kind, {}).get(_canonical(uuid)):
-                del mapping[uuid_key]
-                mapping[id_key] = ref_id
-            else:
-                warnings.append(
-                    f"{kind} {uuid} referenced by the canvas does not exist "
-                    "in this environment and is not in the bundle; kept "
-                    "as a placeholder"
-                )
+        _resolve_uuid_references(mapping, ids_by_kind, dropped, warnings)
     return warnings

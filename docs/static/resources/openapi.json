@@ -952,6 +952,18 @@
         },
         "type": "object"
       },
+      "CanvasDuplicateSchema": {
+        "properties": {
+          "title": {
+            "description": "Title of the new canvas; 'Copy of <title>' by default.",
+            "maxLength": 500,
+            "minLength": 1,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "CanvasFromDashboardSchema": {
         "properties": {
           "slug": {
@@ -20669,6 +20681,79 @@
           }
         ],
         "summary": "Start a private draft of a canvas",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
+    "/api/v1/canvas/{id_or_uuid}/duplicate": {
+      "post": {
+        "description": "Creates a copy of the canvas owned by the caller, carrying its definition, description, CSS and theme. Only an editor of the canvas may duplicate it, as with dashboard copy: a viewer is refused, since a copy would make them the editor of widgets shared with them only through this canvas. The copy does not carry the source's slug, certification, external management, editors or viewers. A canvas the caller cannot read is reported as not found.",
+        "parameters": [
+          {
+            "description": "The canvas id or uuid",
+            "in": "path",
+            "name": "id_or_uuid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasDuplicateSchema"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "uuid": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The new canvas"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Duplicate a canvas",
         "tags": [
           "Canvases"
         ]
