@@ -123,17 +123,30 @@ export function parseMetricValue(value: unknown): number | undefined {
   return Number.isNaN(parsed) ? undefined : parsed;
 }
 
+/**
+ * Copies a record's columns onto its map feature. A column that shares its name
+ * with one of `layerProps`, the props the layer computes, goes to `extraProps`
+ * instead: tooltips can still show it, and the map is drawn the same. This also
+ * holds for a column in `excludeKeys`, such as a color dimension named `radius`.
+ */
 export function addPropertiesToFeature<T extends Record<string, unknown>>(
   feature: T,
   record: DataRecord,
   excludeKeys: Set<string>,
+  layerProps: string[] = [],
 ): T {
   const result = { ...feature } as Record<string, unknown>;
+  const extraProps: Record<string, unknown> = {};
   Object.keys(record).forEach(key => {
-    if (!excludeKeys.has(key)) {
+    if (layerProps.includes(key)) {
+      extraProps[key] = record[key];
+    } else if (!excludeKeys.has(key)) {
       result[key] = record[key];
     }
   });
+  if (Object.keys(extraProps).length > 0) {
+    result.extraProps = { ...(feature.extraProps as object), ...extraProps };
+  }
   return result as T;
 }
 

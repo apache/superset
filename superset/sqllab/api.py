@@ -474,6 +474,8 @@ class SqlLabRestApi(BaseSupersetApi):
         if not filename:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             filename = secure_filename(f"sqllab_{client_id}_{timestamp}.csv")
+        elif not filename.lower().endswith(".csv"):
+            filename = f"{filename}.csv"
 
         # Get encoding from config
         encoding = app.config.get("CSV_EXPORT", {}).get("encoding", "utf-8")
@@ -482,7 +484,10 @@ class SqlLabRestApi(BaseSupersetApi):
         response = Response(
             # Call the callable to get generator
             encode_csv_stream(csv_generator_callable(), encoding),
-            mimetype=f"text/csv; charset={encoding}",
+            # Use content_type (not mimetype) so the charset is set verbatim;
+            # passing a charset via mimetype makes Werkzeug append a second
+            # charset, producing a malformed doubled Content-Type header.
+            content_type=f"text/csv; charset={encoding}",
             headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',
                 "Cache-Control": "no-cache",

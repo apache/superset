@@ -24,6 +24,7 @@ from typing import Any
 
 import redis
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from superset import db
 from superset.commands.distributed_lock.base import (
@@ -77,8 +78,11 @@ class AcquireDistributedLock(BaseDistributedLockCommand):
         namespace: str,
         params: dict[str, Any] | None = None,
         ttl_seconds: int | None = None,
+        *,
+        session: Session | None = None,
     ) -> None:
         super().__init__(namespace, params)
+        self.session = session
         self.ttl_seconds = ttl_seconds or get_default_lock_ttl()
         # A per-acquisition token stored as the lock's value, so release can
         # verify ownership (compare-and-delete) and never delete a lock a
@@ -89,6 +93,12 @@ class AcquireDistributedLock(BaseDistributedLockCommand):
     def run(self) -> None:
         if CoordinationService.is_backend_defined():
             self._acquire_redis()
+        elif self.session is not None:
+            try:
+                with self.session.begin():
+                    self._acquire_kv_in_session(self.session)
+            except Exception as ex:  # pylint: disable=broad-except
+                _kv_lock_on_error(ex)
         else:
             self._acquire_kv()
 
@@ -123,27 +133,34 @@ class AcquireDistributedLock(BaseDistributedLockCommand):
 
     @transaction(on_error=_kv_lock_on_error)
     def _acquire_kv(self) -> None:
-        """Acquire lock using KeyValue table (database)."""
+        """Acquire the KV lock in the caller's transaction."""
+        self._acquire_kv_in_session(db.session)
+
+    def _acquire_kv_in_session(self, session: Session) -> None:
+        """Write the lock using only the selected session."""
         # Flush the caller's pending state first, outside the savepoint, so an
         # error that belongs to the caller is not mistaken for a lock failure.
-        db.session.flush()
+        session.flush()
         try:
             # The savepoint scopes a failure to the lock write alone: only the
             # lock's own changes are rolled back, so when this runs inside a
             # larger transaction the caller's earlier writes survive, and the
             # lock error is raised here rather than at some later autoflush.
-            with db.session.begin_nested():
+            with session.begin_nested():
                 # Delete this lock's own row if it has expired, so a stale lock
                 # doesn't block. Only this key: deleting every expired lock row
                 # can deadlock on MySQL against another session holding lock
                 # rows. Other expired rows are removed when their own lock is
                 # taken again, or by the prune_key_value task.
-                KeyValueDAO.delete_expired_entry(self.resource, self.key)
+                KeyValueDAO.delete_expired_entry(
+                    self.resource, self.key, session=session
+                )
 
                 # Create entry - unique constraint will raise if lock already
                 # exists. The value carries this acquisition's ownership token
                 # (see release).
                 KeyValueDAO.create_entry(
+                    session=session,
                     resource=KeyValueResource.LOCK,
                     value={"token": self.token},
                     codec=self.codec,
@@ -155,7 +172,7 @@ class AcquireDistributedLock(BaseDistributedLockCommand):
                     # killed worker holds it for hours past the TTL).
                     expires_on=datetime.now() + timedelta(seconds=self.ttl_seconds),
                 )
-                db.session.flush()
+                session.flush()
         except Exception as ex:  # pylint: disable=broad-except
             _kv_lock_on_error(ex)
 

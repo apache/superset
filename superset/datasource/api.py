@@ -229,6 +229,22 @@ def _column_values_cache_key(
         inner_rls := datasource.get_inner_rls_cache_key()
     ):
         material["inner_rls"] = inner_rls
+    # The value query embeds the fetch values predicate, and a sub-query in it
+    # carries the row filters of the tables it reads. Collected the way the
+    # chart cache key collects them for a query that applies the predicate,
+    # rendering the predicate with the template processor the value query uses.
+    # Only added when non-empty, so other keys keep their bytes.
+    if (
+        isinstance(datasource, SqlaTable)
+        and datasource.fetch_values_predicate
+        and (
+            predicate_rls := datasource._get_query_rls_cache_keys(  # pylint: disable=protected-access
+                {"apply_fetch_values_predicate": True},
+                template_processor=datasource.get_template_processor(),
+            )
+        )
+    ):
+        material["predicate_rls"] = predicate_rls
     return "col_values:" + hash_from_dict(material)
 
 

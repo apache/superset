@@ -67,6 +67,7 @@ class ChartTypeSchemaResponse(TypedDict, total=False):
     chart_type: str
     schema: dict[str, Any]
     examples: list[dict[str, Any]]
+    guidance: dict[str, Any]
     error: dict[str, Any]
     valid_chart_types: list[str]
 
@@ -428,7 +429,8 @@ def _get_chart_type_schema_impl(
             "valid_chart_types": enabled_types,
         }
 
-    if get_registry().get(chart_type) is None:
+    plugin = get_registry().get(chart_type)
+    if plugin is None:
         valid_types_str = ", ".join(enabled_types)
         return {
             "error": {
@@ -452,6 +454,9 @@ def _get_chart_type_schema_impl(
         "chart_type": chart_type,
         "schema": schema,
     }
+
+    if plugin.guidance is not None:
+        result["guidance"] = plugin.guidance.details()
 
     if include_examples:
         result["examples"] = _CHART_EXAMPLES.get(chart_type, [])
@@ -486,8 +491,9 @@ def get_chart_type_schema(
     that enable an AG Grid pivot
     extension also expose interactive_pivot.
 
-    Returns the JSON Schema for the requested chart type, optionally
-    with working examples.
+    Returns the JSON Schema for the requested chart type and guidance on when
+    to use it and how to read it, optionally with working examples. Call
+    list_chart_types first when the type is not decided yet.
     """
     with event_logger.log_context(action="mcp.get_chart_type_schema.lookup"):
         return _get_chart_type_schema_impl(chart_type, include_examples)
