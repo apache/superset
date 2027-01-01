@@ -82,12 +82,19 @@ const sameDashboardHref = linkTo({ 'NATIVE_FILTER-A': maskA });
 const setupLink = async (
   href: string,
   overrideProps: { editMode?: boolean } = {},
+  hiddenFilterId?: string,
 ) => {
   const store = getMockStore({
     dashboardInfo: { id: 7, slug: 'sales' },
     nativeFilters: {
       filters: {
-        'NATIVE_FILTER-A': configuredFilter('NATIVE_FILTER-A'),
+        'NATIVE_FILTER-A': configuredFilter(
+          'NATIVE_FILTER-A',
+          [],
+          hiddenFilterId === 'NATIVE_FILTER-A'
+            ? { type: 'NATIVE_FILTER', hidden: true }
+            : {},
+        ),
         'NATIVE_FILTER-B': configuredFilter('NATIVE_FILTER-B'),
         'NATIVE_FILTER-C': configuredFilter('NATIVE_FILTER-C', [
           'NATIVE_FILTER-A',
@@ -164,6 +171,24 @@ test('updates only the linked filters in place', async () => {
   expect(dataMask['NATIVE_FILTER-B'].filterState).toEqual({
     value: ['keep'],
   });
+});
+
+test('a link cannot change a hidden filter for a viewer', async () => {
+  window.featureFlags = { HIDDEN_NATIVE_FILTERS: true };
+  const { store, dispatchSpy, link } = await setupLink(
+    sameDashboardHref,
+    {},
+    'NATIVE_FILTER-A',
+  );
+  fireEvent.click(link);
+  expect(dispatchSpy).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'UPDATE_DATA_MASK',
+      filterId: 'NATIVE_FILTER-A',
+    }),
+  );
+  expect(store.getState().dataMask['NATIVE_FILTER-A'].filterState).toEqual({});
+  window.featureFlags = {};
 });
 
 test('clears the dependents of a changed parent filter', async () => {

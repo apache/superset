@@ -48,6 +48,7 @@ import HoverMenu from 'src/dashboard/components/menu/HoverMenu';
 import ResizableContainer from 'src/dashboard/components/resizable/ResizableContainer';
 import MarkdownModeDropdown from 'src/dashboard/components/menu/MarkdownModeDropdown';
 import WithPopoverMenu from 'src/dashboard/components/menu/WithPopoverMenu';
+import { getHiddenFilterIds } from 'src/dashboard/components/nativeFilters/hiddenFilterUtils';
 import { resolveTransitiveChildIds } from 'src/dashboard/components/nativeFilters/dependencyGraph';
 import {
   getCascadeStagedState,
@@ -496,7 +497,17 @@ function Markdown({
       ) {
         return;
       }
-      const { nativeFilters, dataMask: appliedDataMask } = store.getState();
+      const {
+        nativeFilters,
+        dataMask: appliedDataMask,
+        dashboardInfo,
+        dashboardState,
+      } = store.getState();
+      // Viewers keep a hidden filter's saved value, as on page load.
+      const viewerLockedIds =
+        !dashboardInfo?.dash_edit_perm || dashboardState?.previewAsViewer
+          ? getHiddenFilterIds(Object.values(nativeFilters.filters))
+          : new Set<string>();
       // Like page-load hydration, ignore ids this dashboard does not
       // configure, such as an old link to a deleted filter, and entries that
       // are not masks.
@@ -506,7 +517,8 @@ function Markdown({
             nativeFilters.filters,
             filterId,
           ) ||
-          !isPlainObject(mask)
+          !isPlainObject(mask) ||
+          viewerLockedIds.has(filterId)
         ) {
           return [];
         }
