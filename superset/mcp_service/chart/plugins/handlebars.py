@@ -27,6 +27,7 @@ from superset.mcp_service.chart.chart_utils import (
     _summarize_filters,
     map_handlebars_config,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import ColumnRef, HandlebarsChartConfig
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
@@ -38,6 +39,30 @@ class HandlebarsChartPlugin(BaseChartPlugin):
 
     chart_type = "handlebars"
     display_name = "Handlebars (Custom Template)"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("custom_layout",),
+        question=(
+            "How can the result be shown in a layout that no other chart type offers?"
+        ),
+        data=(
+            "A `handlebars_template` and either `metrics` with `groupby`, or "
+            "`columns` when `query_mode` is 'raw'. Suits cards, short lists and "
+            "formatted text."
+        ),
+        method=(
+            "The template receives the query rows and adds no aggregation, scales "
+            "or axes. Compute ratios and totals in the query, where they cover all "
+            "rows and not only the returned ones."
+        ),
+        avoid=(
+            "Any case an existing type covers: a template has no cross-filtering "
+            "or axes and must be maintained by hand."
+        ),
+        alternatives={
+            "big_number": ("one KPI is shown"),
+            "table": ("rows and columns are enough"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "handlebars": "Custom Template Chart",
     }

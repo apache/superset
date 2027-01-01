@@ -15,7 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from pandas import DataFrame
+from pandas import concat, DataFrame, to_numeric
+from pandas.api.types import is_unsigned_integer_dtype
 
 from superset.constants import PandasAxis
 from superset.utils.pandas_postprocessing.utils import (
@@ -34,6 +35,10 @@ def diff(
     """
     Calculate row-by-row or column-by-column difference for select columns.
 
+    Unsigned values are subtracted as Python integers to prevent wrapping, then
+    converted back to numeric columns for subsequent post-processing. Large
+    differences can round to float64, as on the signed path.
+
     :param df: DataFrame on which the diff will be based.
     :param columns: columns on which to perform diff, mapping source column to
            target column. For instance, `{'y': 'y'}` will replace the column `y` with
@@ -46,5 +51,31 @@ def diff(
     :raises InvalidPostProcessingError: If the request in incorrect
     """
     df_diff = df[columns.keys()]
+    # Object integers subtract exactly without unsigned wrap or uint64 rounding.
+    unsigned_mask = [is_unsigned_integer_dtype(dtype) for dtype in df_diff.dtypes]
+    if any(unsigned_mask):
+        df_diff = concat(
+            [
+                df_diff.iloc[:, idx].astype(object)
+                if is_unsigned
+                else df_diff.iloc[:, idx]
+                for idx, is_unsigned in enumerate(unsigned_mask)
+            ],
+            axis=1,
+        )
     df_diff = df_diff.diff(periods=periods, axis=axis)
+    if any(unsigned_mask):
+        # Later steps such as contribution and resample skip object columns.
+        df_diff = df_diff.infer_objects()
+        changed = False
+        coerced_cols = []
+        for idx, is_unsigned in enumerate(unsigned_mask):
+            series = df_diff.iloc[:, idx]
+            if is_unsigned and series.dtype == object:
+                coerced_cols.append(to_numeric(series).astype("float64"))
+                changed = True
+            else:
+                coerced_cols.append(series)
+        if changed:
+            df_diff = concat(coerced_cols, axis=1)
     return _append_columns(df, df_diff, columns)

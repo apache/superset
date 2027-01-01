@@ -46,6 +46,9 @@ from superset.constants import (
     QUERY_CANCEL_KEY,
     QUERY_DISPATCHED_KEY,
     QUERY_EARLY_CANCEL_KEY,
+    QUERY_EXECUTED_SCRIPT_KEY,
+    QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY,
+    QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY,
 )
 from superset.dataframe import df_to_records
 from superset.db_engine_specs import BaseEngineSpec
@@ -71,6 +74,7 @@ from superset.sql.execution.utils import (
     _extract_errors,
     commit_query_unless_stopped,
     commit_target_transaction,
+    executed_sql_has_mutation,
 )
 from superset.sql.parse import BaseSQLStatement, CTASMethod, SQLScript, Table
 from superset.sqllab.limiting_factor import LimitingFactor
@@ -698,9 +702,30 @@ def execute_sql_statements(  # noqa: C901
     # `MUTATE_AFTER_SPLIT` (shared with the async path in `celery_task` so the
     # `run_multiple_statements_as_one` × `MUTATE_AFTER_SPLIT` matrix behaves
     # identically in both).
+    # Store the script only when the submitted query has several statements, so a
+    # statement the mutator adds does not turn a single query into a script. With
+    # `MUTATE_AFTER_SPLIT` the export replay applies the mutator to each statement
+    # again, so the statements are stored as submitted; otherwise the replay does
+    # not mutate, so the effective (already mutated) blocks are stored. Joined on
+    # its own line so a trailing `--` comment on a statement cannot swallow the
+    # separator.
+    statements = [
+        statement.format(comments=db_engine_spec.allows_sql_comments)
+        for statement in parsed_script.statements
+    ]
     parsed_script, blocks = build_statement_blocks(
         parsed_script, db_engine_spec, database
     )
+    if len(blocks) > 1 and len(statements) > 1:
+        mutate_after_split = bool(app.config["MUTATE_AFTER_SPLIT"])
+        replay = statements if mutate_after_split else blocks
+        query.set_extra_json_key(QUERY_EXECUTED_SCRIPT_KEY, "\n;\n".join(replay))
+        query.set_extra_json_key(
+            QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY, "\n;\n".join(statements)
+        )
+        query.set_extra_json_key(
+            QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY, mutate_after_split
+        )
 
     with database.get_raw_connection(
         catalog=query.catalog,
@@ -720,6 +745,7 @@ def execute_sql_statements(  # noqa: C901
         db.session.commit()
 
         block_count = len(blocks)
+        executed_blocks: list[str] = []
         for i, block in enumerate(blocks):
             # Check if stopped
             refresh_query_recovering_session(query)
@@ -746,6 +772,7 @@ def execute_sql_statements(  # noqa: C901
                 block,
                 is_split=not db_engine_spec.run_multiple_statements_as_one,
             )
+            executed_blocks.append(query.executed_sql)
 
             try:
                 result_set = execute_query(query, cursor, log_params)
@@ -768,7 +795,13 @@ def execute_sql_statements(  # noqa: C901
 
         # A recorded Stop discards results even when an autocommit statement
         # has already changed the target database. It cannot undo those effects.
-        if parsed_script.has_mutation() or query.select_as_cta:
+        # The executed text counts too: a per-statement `SQL_QUERY_MUTATOR`
+        # can turn a read into a write after the script was classified.
+        if (
+            parsed_script.has_mutation()
+            or query.select_as_cta
+            or executed_sql_has_mutation(executed_blocks, db_engine_spec.engine)
+        ):
             if not commit_target_transaction(query, conn.commit):
                 payload.update({"status": QueryStatus.STOPPED})
                 return payload

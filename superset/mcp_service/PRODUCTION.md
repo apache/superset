@@ -75,8 +75,8 @@ MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...
 MCP_JWT_ALGORITHM = "HS256"
 MCP_JWT_SECRET = "your-256-bit-secret-key"
 
-# Optional: Require specific scopes
-MCP_REQUIRED_SCOPES = ["superset:read"]
+# Optional: Require a resource scope available in the API key dialog
+MCP_REQUIRED_SCOPES = ["superset:dashboard:read"]
 
 # Disable development authentication
 MCP_DEV_USERNAME = None

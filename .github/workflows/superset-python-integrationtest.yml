@@ -39,6 +39,8 @@ jobs:
     outputs:
       python-app: ${{ steps.check.outputs.python-app }}
       semantic-layers: ${{ steps.check.outputs.semantic-layers }}
+      db-backends: ${{ steps.check.outputs.db-backends }}
+      last-evaluated-sha: ${{ steps.check.outputs.last-evaluated-sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,13 +112,23 @@ jobs:
   # gate runs the tests on `true`, and also when `changes` itself failed: a
   # broken detector runs the suites rather than letting the required checks
   # pass unseen.
+  #
+  # On pull requests, test-mysql and test-sqlite also need `db-backends`:
+  # Postgres runs the full suite on every app-level Python change
+  # (`python-app`), and the other two backends run when the PR touches
+  # backend-sensitive code (the group's comment in scripts/change_detector.py).
+  # Pushes to master and release branches run all three on any app-level Python
+  # change, so a MySQL- or SQLite-only break outside those paths shows up on the
+  # next master run.
   test-mysql:
     needs: changes
     if: >-
       ${{
         !cancelled() &&
         (needs.changes.result == 'failure' ||
-         needs.changes.outputs.python-app == 'true')
+         (needs.changes.outputs.python-app == 'true' &&
+          (github.event_name != 'pull_request' ||
+           needs.changes.outputs.db-backends == 'true')))
       }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -180,7 +192,7 @@ jobs:
         run: |
           ./scripts/python_tests.sh
       - name: Upload code coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           flags: python,mysql
           verbose: true
@@ -290,7 +302,7 @@ jobs:
         run: |
           ./scripts/python_tests.sh
       - name: Upload code coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           flags: python,postgres
           verbose: true
@@ -299,11 +311,14 @@ jobs:
 
   test-sqlite:
     needs: changes
+    # See test-mysql.
     if: >-
       ${{
         !cancelled() &&
         (needs.changes.result == 'failure' ||
-         needs.changes.outputs.python-app == 'true')
+         (needs.changes.outputs.python-app == 'true' &&
+          (github.event_name != 'pull_request' ||
+           needs.changes.outputs.db-backends == 'true')))
       }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
@@ -359,9 +374,106 @@ jobs:
         run: |
           ./scripts/python_tests.sh
       - name: Upload code coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           flags: python,sqlite
           verbose: true
           use_oidc: true
           slug: apache/superset
+
+  # test-mysql and test-sqlite skip on pull requests outside the "db-backends"
+  # group, so a break on one of those backends can first show up on the push
+  # to master, where no pull request shows the result. Each backend gets one
+  # tracking issue, found by its exact title: the first failure opens it and
+  # later failures comment on it. Only a leg whose result is `failure` reports; a
+  # cancelled or skipped leg files nothing. `always()` keeps this job from
+  # being skipped along with a failed, cancelled or skipped need, so one leg's
+  # failure is reported whatever happened to the other.
+  #
+  # Master only: release branches run this workflow too, and their failures
+  # are not reported here.
+  #
+  # One master run can cover several pushes (see `concurrency`), so the commit
+  # range in the issue starts at the commit the `changes` job diffed from, the
+  # head of the last run that was not cancelled. `changes` is in `needs` only
+  # for that output. Without it (the detector failed, found no earlier run that
+  # covered anything, or the push was forced) the issue links the newest push
+  # and says earlier pushes may be included.
+  #
+  # Not a required context, and it runs only when a leg has already failed,
+  # so it never changes the run's conclusion.
+  report-master-db-leg-failures:
+    needs: [changes, test-mysql, test-sqlite]
+    if: >-
+      ${{
+        always() &&
+        github.event_name == 'push' &&
+        github.ref == 'refs/heads/master' &&
+        github.repository == 'apache/superset' &&
+        (needs.test-mysql.result == 'failure' ||
+         needs.test-sqlite.result == 'failure')
+      }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Find or open the tracking issues
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMPARE_URL: ${{ github.server_url }}/${{ github.repository }}/compare
+          BEFORE: ${{ github.event.before }}
+          LAST_COVERED: ${{ needs.changes.outputs.last-evaluated-sha }}
+          SHA: ${{ github.sha }}
+          MYSQL_RESULT: ${{ needs.test-mysql.result }}
+          SQLITE_RESULT: ${{ needs.test-sqlite.result }}
+        run: |
+          set -euo pipefail
+
+          # LAST_COVERED is used only when it is a full commit id. A push
+          # that creates the branch has no "before" commit.
+          if [[ "$LAST_COVERED" =~ ^[0-9a-f]{40}$ ]]; then
+            commits="Commits since the last run that was not cancelled: ${COMPARE_URL}/${LAST_COVERED}...${SHA} (\`${LAST_COVERED}..${SHA}\`)"
+          elif [[ "$BEFORE" =~ ^0*$ ]]; then
+            commits="Commit: ${SHA}"
+          else
+            commits="Newest push: ${COMPARE_URL}/${BEFORE}...${SHA} (\`${BEFORE}..${SHA}\`). The last commit an earlier run covered is not known, so this run may include earlier pushes."
+          fi
+
+          # Returns non-zero when the lookup or the write fails. `set -e` is
+          # off inside a function called on the left of `||`, so each `gh`
+          # call checks its own status: a failed lookup must not fall through
+          # to opening a second issue.
+          report() {
+            local job="$1" result="$2" title issue_number
+            [ "$result" = "failure" ] || return 0
+            title="Python-Integration ${job} is failing on master"
+            issue_number=$(TITLE="$title" gh issue list \
+              --repo "$REPOSITORY" \
+              --search "\"$title\" in:title" \
+              --state open \
+              --json number,title \
+              --jq '[.[] | select(.title == env.TITLE) | .number][0] // empty') || return 1
+
+            if [ -n "$issue_number" ]; then
+              gh issue comment "$issue_number" --repo "$REPOSITORY" \
+                --body "Still failing: ${RUN_URL}
+          ${commits}" || return 1
+            else
+              gh issue create \
+                --repo "$REPOSITORY" \
+                --title "$title" \
+                --label "python" \
+                --body "\`${job}\` in Python-Integration failed on a push to \`master\`. Pull requests run this leg only when they touch the \`db-backends\` paths in \`scripts/change_detector.py\`, so the change that broke it may have merged without running it. Further failures get commented here rather than filing new issues.
+
+          Failed run: ${RUN_URL}
+          ${commits}" || return 1
+            fi
+          }
+
+          status=0
+          report test-mysql "$MYSQL_RESULT" || status=1
+          report test-sqlite "$SQLITE_RESULT" || status=1
+          exit "$status"

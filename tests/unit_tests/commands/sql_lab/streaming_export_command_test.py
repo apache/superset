@@ -1260,3 +1260,32 @@ def test_streaming_export_preserves_rows_with_zero_query_limit(
     command.validate()
 
     assert command._get_row_limit() == 4
+
+
+def test_streaming_export_buffers_stored_multi_statement_script(
+    mocker: MockerFixture, mock_query: MagicMock
+) -> None:
+    """A stored script runs its statements on one connection, not a stream."""
+    import pandas as pd
+
+    script = "SET @v = 'x';\nSELECT c FROM t WHERE c = @v"
+    mock_query.database.db_engine_spec.engine = "mysql"
+    mock_query.executed_sql = "SELECT c FROM t WHERE c = @v"
+    mock_query.extra = {"executed_script": script}
+    mock_query.limit = None
+    mock_query.database.get_df.return_value = pd.DataFrame({"c": ["x"]})
+    _setup_sqllab_mocks(mocker, mock_query)
+    mock_db = mocker.patch("superset.commands.sql_lab.export.db")
+    query_result = mock_db.session.query.return_value.filter_by.return_value
+    query_result.one_or_none.return_value = mock_query
+    mocker.patch("superset.commands.sql_lab.export.results_backend", None)
+    mocker.patch.dict("superset.commands.sql_lab.export.app.config", {"CSV_EXPORT": {}})
+    command = StreamingSqlResultExportCommand("client_id")
+    command.validate()
+    execute = mocker.patch.object(command, "_execute_query_and_stream")
+
+    assert "".join(command.run()()) == "c\nx\n"
+    mock_query.database.get_df.assert_called_once_with(
+        script, mock_query.catalog, mock_query.schema
+    )
+    execute.assert_not_called()
