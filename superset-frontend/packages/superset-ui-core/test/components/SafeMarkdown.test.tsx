@@ -189,7 +189,6 @@ test('getOverrideHtmlSchema the default task-list class restriction on li/ul/ol 
 });
 
 // Build script-executing protocols via concatenation so the literal URLs
-// don't trip the no-script-url lint rule.
 const js = `javascript`;
 const vbs = `vbscript`;
 
