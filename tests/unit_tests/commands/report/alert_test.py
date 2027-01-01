@@ -26,6 +26,7 @@ from pytest_mock import MockerFixture
 from superset.commands.report.alert import AlertCommand
 from superset.commands.report.exceptions import (
     AlertQueryError,
+    AlertQueryInvalidTypeError,
     AlertValidatorConfigError,
     ReportScheduleExecutorNotFoundError,
 )
@@ -625,3 +626,75 @@ def test_validate_rendered_sql_client_file_transfer_gate(
 
     with pytest.raises(AlertQueryError, match=rejected_head):
         command._validate_rendered_sql(sql)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [[1, 2], np.array([1, 2]), {"a": 1}, []],
+    ids=["list", "ndarray", "dict", "empty-list"],
+)
+def test_not_null_validator_with_container_value_triggers_alert(
+    mocker: MockerFixture,
+    value: object,
+) -> None:
+    """Array/JSON columns (e.g. Postgres ARRAY, JSONB) come back as Python
+    containers. They are present values, so NOT_NULL must trigger instead of
+    crashing on the element-wise result of ``pd.isna``."""
+    mocker.patch(
+        "superset.commands.report.alert.retry_call",
+        side_effect=lambda func, *args, **kwargs: func(*args, **kwargs),
+    )
+    mocker.patch(
+        "superset.commands.report.alert.AlertCommand._execute_query",
+        return_value=pd.DataFrame({"value": [value]}),
+    )
+
+    report_schedule_mock = mocker.Mock()
+    report_schedule_mock.validator_type = ReportScheduleValidatorType.NOT_NULL
+    report_schedule_mock.id = 1
+
+    command = AlertCommand(
+        report_schedule=report_schedule_mock,
+        execution_id=uuid4(),
+    )
+
+    triggered, message = command.run()
+
+    assert triggered is True
+    assert message is None
+    assert report_schedule_mock.last_value_row_json == str(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [[1, 2], np.array([1, 2]), {"a": 1}],
+    ids=["list", "ndarray", "dict"],
+)
+def test_operator_validator_with_container_value_raises_invalid_type(
+    mocker: MockerFixture,
+    value: object,
+) -> None:
+    """A container cannot be compared against a numeric threshold, so the
+    operator validator must report it as an invalid type rather than crash
+    on the element-wise result of ``pd.isna``."""
+    mocker.patch(
+        "superset.commands.report.alert.retry_call",
+        side_effect=lambda func, *args, **kwargs: func(*args, **kwargs),
+    )
+    mocker.patch(
+        "superset.commands.report.alert.AlertCommand._execute_query",
+        return_value=pd.DataFrame({"value": [value]}),
+    )
+
+    report_schedule_mock = mocker.Mock()
+    report_schedule_mock.validator_type = ReportScheduleValidatorType.OPERATOR
+    report_schedule_mock.validator_config_json = '{"op": ">", "threshold": 0}'
+    report_schedule_mock.id = 1
+
+    command = AlertCommand(
+        report_schedule=report_schedule_mock,
+        execution_id=uuid4(),
+    )
+
+    with pytest.raises(AlertQueryInvalidTypeError):
+        command.run()
