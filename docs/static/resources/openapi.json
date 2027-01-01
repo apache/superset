@@ -952,6 +952,18 @@
         },
         "type": "object"
       },
+      "CanvasDuplicateSchema": {
+        "properties": {
+          "title": {
+            "description": "Title of the new canvas; 'Copy of <title>' by default.",
+            "maxLength": 500,
+            "minLength": 1,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "CanvasFromDashboardSchema": {
         "properties": {
           "slug": {
@@ -2540,7 +2552,8 @@
             "type": "integer"
           },
           "is_cached": {
-            "description": "Is the result cached",
+            "description": "True for a result cache hit. A miss or forced refresh can return null.",
+            "nullable": true,
             "type": "boolean"
           },
           "queried_dttm": {
@@ -2607,7 +2620,7 @@
             "type": "integer"
           },
           "warning": {
-            "description": "Warning message when results were truncated",
+            "description": "Advisory warning about the query result, including truncation or NULL metrics",
             "nullable": true,
             "type": "string"
           }
@@ -3951,7 +3964,7 @@
             "type": "array"
           },
           "now": {
-            "description": "The server clock, naive ISO.",
+            "description": "The server clock, naive ISO. A chart on a dataset with a timezone is judged on that zone's clock instead.",
             "type": "string"
           },
           "timezone": {
@@ -4967,6 +4980,11 @@
             "nullable": true,
             "type": "string"
           },
+          "description": {
+            "description": "A description for the copy. Defaults to the source dashboard's. Ignored when replace_metadata is true.",
+            "nullable": true,
+            "type": "string"
+          },
           "duplicate_slices": {
             "description": "Whether or not to also copy all charts on the dashboard",
             "type": "boolean"
@@ -4979,6 +4997,11 @@
             "default": false,
             "description": "Use json_metadata as the complete copy settings instead of merging with the source dashboard's settings. Defaults to false. Chart-specific settings are pruned and remapped in both modes.",
             "type": "boolean"
+          },
+          "theme_id": {
+            "description": "Theme ID for the copy. Defaults to the source dashboard's. Ignored when replace_metadata is true.",
+            "nullable": true,
+            "type": "integer"
           },
           "time_range_adjustments_fingerprint": {
             "default": null,
@@ -6332,6 +6355,18 @@
           },
           "datasets": {
             "$ref": "#/components/schemas/DatabaseRelatedDatasets"
+          },
+          "saved_queries": {
+            "$ref": "#/components/schemas/DatabaseRelatedSavedQueries"
+          }
+        },
+        "type": "object"
+      },
+      "DatabaseRelatedSavedQueries": {
+        "properties": {
+          "count": {
+            "description": "Saved queries deleted along with the database",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -9777,6 +9812,19 @@
         ],
         "type": "object"
       },
+      "PermissionName": {
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "QueryExecutionResponseSchema": {
         "properties": {
           "columns": {
@@ -9948,6 +9996,10 @@
           },
           "end_time": {
             "type": "number"
+          },
+          "error_message": {
+            "nullable": true,
+            "type": "string"
           },
           "executed_sql": {
             "type": "string"
@@ -12855,6 +12907,26 @@
         ],
         "type": "object"
       },
+      "RoleExportSchema": {
+        "properties": {
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/RolePermissionExport"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "permissions"
+        ],
+        "type": "object"
+      },
       "RoleGroupPutSchema": {
         "properties": {
           "group_ids": {
@@ -12867,6 +12939,21 @@
         },
         "required": [
           "group_ids"
+        ],
+        "type": "object"
+      },
+      "RolePermissionExport": {
+        "properties": {
+          "permission": {
+            "$ref": "#/components/schemas/PermissionName"
+          },
+          "view_menu": {
+            "$ref": "#/components/schemas/ViewMenuName"
+          }
+        },
+        "required": [
+          "permission",
+          "view_menu"
         ],
         "type": "object"
       },
@@ -12935,6 +13022,17 @@
         "required": [
           "user_ids"
         ],
+        "type": "object"
+      },
+      "RolesExportResponseSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "$ref": "#/components/schemas/RoleExportSchema"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "RolesResponseSchema": {
@@ -17189,6 +17287,19 @@
         ],
         "type": "object"
       },
+      "ViewMenuName": {
+        "properties": {
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "WidgetRestApi.get": {
         "properties": {
           "changed_by": {
@@ -20470,6 +20581,79 @@
           }
         ],
         "summary": "Start a private draft of a canvas",
+        "tags": [
+          "Canvases"
+        ]
+      }
+    },
+    "/api/v1/canvas/{id_or_uuid}/duplicate": {
+      "post": {
+        "description": "Creates a copy of the canvas owned by the caller, carrying its definition, description, CSS and theme. Only an editor of the canvas may duplicate it, as with dashboard copy: a viewer is refused, since a copy would make them the editor of widgets shared with them only through this canvas. The copy does not carry the source's slug, certification, external management, editors or viewers. A canvas the caller cannot read is reported as not found.",
+        "parameters": [
+          {
+            "description": "The canvas id or uuid",
+            "in": "path",
+            "name": "id_or_uuid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasDuplicateSchema"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "uuid": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The new canvas"
+          },
+          "400": {
+            "$ref": "#/components/responses/400"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "$ref": "#/components/responses/404"
+          },
+          "422": {
+            "$ref": "#/components/responses/422"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Duplicate a canvas",
         "tags": [
           "Canvases"
         ]
@@ -39045,6 +39229,201 @@
             "api_key": []
           }
         ],
+        "tags": [
+          "Security Roles"
+        ]
+      }
+    },
+    "/api/v1/security/roles/export/": {
+      "get": {
+        "description": "Return roles with their permission/view-menu pairs. The array under `result` uses the same JSON format written by `superset fab export-roles`; saved on its own, it can be imported through the CLI or the import endpoint.",
+        "parameters": [
+          {
+            "description": "Comma-separated role IDs to export. When omitted, every role is exported.",
+            "in": "query",
+            "name": "ids",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolesExportResponseSchema"
+                }
+              }
+            },
+            "description": "Successfully exported roles"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid role IDs or export exceeds the import limits"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One or more roles were not found"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Export roles",
+        "tags": [
+          "Security Roles"
+        ]
+      }
+    },
+    "/api/v1/security/roles/import/": {
+      "post": {
+        "description": "Create roles and add their permission/view-menu pairs from a JSON file in the `superset fab export-roles` format. Importing is additive: existing roles keep their permissions and missing permissions and view menus are created. Superset-managed roles (Admin, Alpha, Gamma, Public, sql_lab and any `FAB_ROLES` role) are skipped. User and group memberships are not imported.",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "description": "JSON file in the `superset fab export-roles` format",
+                    "format": "binary",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "properties": {
+                        "created_role_names": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "permissions_added": {
+                          "type": "integer"
+                        },
+                        "roles_created": {
+                          "type": "integer"
+                        },
+                        "roles_skipped": {
+                          "type": "integer"
+                        },
+                        "roles_updated": {
+                          "type": "integer"
+                        },
+                        "skipped_role_names": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "updated_role_names": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Roles imported"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "oneOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid file or payload"
+          },
+          "401": {
+            "$ref": "#/components/responses/401"
+          },
+          "403": {
+            "$ref": "#/components/responses/403"
+          }
+        },
+        "security": [
+          {
+            "jwt": []
+          },
+          {
+            "api_key": []
+          }
+        ],
+        "summary": "Import roles",
         "tags": [
           "Security Roles"
         ]

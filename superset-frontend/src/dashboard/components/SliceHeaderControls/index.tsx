@@ -45,7 +45,11 @@ import {
 } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
 import { css, useTheme, styled } from '@apache-superset/core/theme';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
+import {
+  addInfoToast,
+  removeToast,
+} from 'src/components/MessageToasts/actions';
 import { Menu, MenuItem } from '@superset-ui/core/components/Menu';
 import {
   NoAnimationDropdown,
@@ -61,7 +65,6 @@ import isImageOnlyExportViz from 'src/utils/isImageOnlyExportViz';
 import { getSliceHeaderTooltip } from 'src/dashboard/util/getSliceHeaderTooltip';
 import { Icons } from '@superset-ui/core/components/Icons';
 import ViewQueryModal from 'src/explore/components/controls/ViewQueryModal';
-import { ResultsPaneOnDashboard } from 'src/explore/components/DataTablesPane';
 import { useDrillDetailMenuItems } from 'src/components/Chart/useDrillDetailMenuItems';
 import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_IMAGE,
@@ -72,9 +75,11 @@ import { MenuKeys, RootState } from 'src/dashboard/types';
 import DrillDetailModal from 'src/components/Chart/DrillDetail/DrillDetailModal';
 import { openInNewTab } from 'src/utils/navigationUtils';
 import { usePermissions } from 'src/hooks/usePermissions';
+import { MenuItemTooltip } from 'src/components/Chart/DisabledMenuItemTooltip';
 import { useDatasetDrillInfo } from 'src/hooks/apiResources/datasets';
 import { ResourceStatus } from 'src/hooks/apiResources/apiResources';
 import { useCrossFiltersScopingModal } from '../nativeFilters/FilterBar/CrossFilters/ScopingModal/useCrossFiltersScopingModal';
+import { ChartResultsPane } from './ChartResultsPane';
 import { ViewResultsModalTrigger } from './ViewResultsModalTrigger';
 import { Global } from '@emotion/react';
 import { fullscreenStyles } from './Styles';
@@ -246,6 +251,15 @@ const SliceHeaderControls = (
     [],
   );
   const theme = useTheme();
+  const dispatch = useDispatch();
+  // the same waiting notice as the CSV, Excel and table PDF downloads
+  const withProgress = (message: string, work: () => unknown) => {
+    const toast = addInfoToast(message, { duration: 0, loading: true });
+    dispatch(toast);
+    return Promise.resolve(work()).finally(() =>
+      dispatch(removeToast(toast.payload.id)),
+    );
+  };
 
   const canEditCrossFilters =
     useSelector<RootState, boolean>(
@@ -255,8 +269,21 @@ const SliceHeaderControls = (
       .get(props.slice.viz_type)
       ?.behaviors?.includes(Behavior.InteractiveChart);
   const canExplore = props.supersetCanExplore;
-  const { canDrillToDetail, canGetDrillInfo, canViewQuery, canViewTable } =
-    usePermissions();
+  const {
+    canDrillToDetail,
+    canGetDrillInfo,
+    canViewQuery,
+    canViewTable,
+    canExportImage: canExportImageGranular,
+  } = usePermissions();
+  // Data exports (CSV, Excel) follow `supersetCanDownload`. With
+  // GRANULAR_EXPORT_CONTROLS on, screenshot and PDF exports follow
+  // `can_export_image` instead. Without the flag one permission covers both,
+  // so they keep following `supersetCanDownload`.
+  const canExportData = !!props.supersetCanDownload;
+  const canExportImage = isFeatureEnabled(FeatureFlag.GranularExportControls)
+    ? canExportImageGranular
+    : canExportData;
 
   const canViewResultsTable = canExplore || canViewTable;
 
@@ -290,12 +317,9 @@ const SliceHeaderControls = (
     }
 
     chartHolder.requestFullscreen().catch(error => {
-      props.addDangerToast(
-        t(
-          'Error enabling fullscreen: %s',
-          error instanceof Error ? error.message : t('Unknown error'),
-        ),
-      );
+      const reason =
+        error instanceof Error ? error.message : t('Unknown error');
+      props.addDangerToast(t('Error enabling fullscreen: %s', reason));
     });
   };
 
@@ -307,12 +331,9 @@ const SliceHeaderControls = (
     }
 
     document.exitFullscreen().catch(error => {
-      props.addDangerToast(
-        t(
-          'Error disabling fullscreen: %s',
-          error instanceof Error ? error.message : t('Unknown error'),
-        ),
-      );
+      const reason =
+        error instanceof Error ? error.message : t('Unknown error');
+      props.addDangerToast(t('Error disabling fullscreen: %s', reason));
     });
   };
 
@@ -386,7 +407,7 @@ const SliceHeaderControls = (
         if (menu) {
           menu.style.visibility = 'hidden';
         }
-        Promise.resolve(
+        withProgress(t('Creating the screenshot…'), () =>
           downloadAsImage(
             getScreenshotNodeSelector(props.slice.slice_id),
             props.slice.slice_name,
@@ -418,7 +439,7 @@ const SliceHeaderControls = (
         const backgroundType =
           key === MenuKeys.DownloadAsPngTransparent ? 'transparent' : 'solid';
 
-        Promise.resolve(
+        withProgress(t('Creating the screenshot…'), () =>
           downloadAsImage(
             getScreenshotNodeSelector(props.slice.slice_id),
             props.slice.slice_name,
@@ -448,7 +469,7 @@ const SliceHeaderControls = (
           menu.style.visibility = 'hidden';
         }
 
-        Promise.resolve(
+        withProgress(t('Creating the PDF…'), () =>
           downloadAsPdf(
             getScreenshotNodeSelector(props.slice.slice_id),
             props.slice.slice_name,
@@ -726,13 +747,13 @@ const SliceHeaderControls = (
             slice.display_name ?? slice.slice_name,
           )}
           modalBody={
-            <ResultsPaneOnDashboard
+            <ChartResultsPane
+              chartId={slice.slice_id}
               queryFormData={props.formData}
-              queryForce={false}
+              ownState={props.ownState}
               dataSize={20}
-              isRequest
               isVisible
-              canDownload={!!props.supersetCanDownload}
+              canDownload={canExportData}
             />
           }
         />
@@ -774,26 +795,43 @@ const SliceHeaderControls = (
     newMenuItems.push(shareMenuItems);
   }
 
-  if (props.supersetCanDownload) {
+  const showDataExports = canExportData && !isImageOnlyExport;
+  const imageExportLabel = (text: string) =>
+    canExportImage ? (
+      text
+    ) : (
+      <span>
+        {text}
+        <MenuItemTooltip
+          title={t("You don't have permission to export images")}
+        />
+      </span>
+    );
+
+  if (canExportData || canExportImage) {
     newMenuItems.push({
       type: 'submenu',
       key: MenuKeys.Download,
       label: t('Download'),
       children: [
-        {
-          key: 'download_filename',
-          label: (
-            <DownloadFilenameInput
-              onChange={filename => {
-                downloadFilenameRef.current = filename;
-              }}
-            />
-          ),
-          style: { height: 'auto', lineHeight: 'initial' },
-        },
-        ...(isImageOnlyExport
-          ? []
-          : [
+        // The filename only applies to exports the viewer can run.
+        ...(showDataExports || canExportImage
+          ? [
+              {
+                key: 'download_filename',
+                label: (
+                  <DownloadFilenameInput
+                    onChange={filename => {
+                      downloadFilenameRef.current = filename;
+                    }}
+                  />
+                ),
+                style: { height: 'auto', lineHeight: 'initial' },
+              },
+            ]
+          : []),
+        ...(showDataExports
+          ? [
               {
                 key: MenuKeys.ExportCsv,
                 label: t('Export to .CSV'),
@@ -801,8 +839,9 @@ const SliceHeaderControls = (
                   <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
                 ),
               },
-            ]),
-        ...(isPivotTable
+            ]
+          : []),
+        ...(canExportData && isPivotTable
           ? [
               {
                 key: MenuKeys.ExportPivotCsv,
@@ -820,9 +859,8 @@ const SliceHeaderControls = (
               },
             ]
           : []),
-        ...(isImageOnlyExport
-          ? []
-          : [
+        ...(showDataExports
+          ? [
               {
                 key: MenuKeys.ExportXlsx,
                 label: t('Export to Excel'),
@@ -830,9 +868,10 @@ const SliceHeaderControls = (
                   <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
                 ),
               },
-            ]),
+            ]
+          : []),
         ...(isFeatureEnabled(FeatureFlag.AllowFullCsvExport) &&
-        props.supersetCanDownload &&
+        canExportData &&
         isTable
           ? [
               {
@@ -853,7 +892,8 @@ const SliceHeaderControls = (
           : []),
         {
           key: MenuKeys.DownloadAsImage,
-          label: t('Export screenshot (jpeg)'),
+          label: imageExportLabel(t('Export screenshot (jpeg)')),
+          disabled: !canExportImage,
           icon: (
             <Icons.FileImageOutlined css={dropdownIconsStyles} aria-hidden />
           ),
@@ -861,7 +901,8 @@ const SliceHeaderControls = (
         {
           type: 'submenu',
           key: 'download_as_png_submenu',
-          label: t('Export screenshot (png)'),
+          label: imageExportLabel(t('Export screenshot (png)')),
+          disabled: !canExportImage,
           icon: (
             <Icons.FileImageOutlined css={dropdownIconsStyles} aria-hidden />
           ),
@@ -881,7 +922,8 @@ const SliceHeaderControls = (
           : [
               {
                 key: MenuKeys.DownloadAsPdf,
-                label: t('Export as PDF'),
+                label: imageExportLabel(t('Export as PDF')),
+                disabled: !canExportImage,
                 icon: (
                   <Icons.FileOutlined css={dropdownIconsStyles} aria-hidden />
                 ),

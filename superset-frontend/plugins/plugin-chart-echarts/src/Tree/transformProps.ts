@@ -37,6 +37,7 @@ import {
 import { DEFAULT_FORM_DATA, DEFAULT_TREE_SERIES_OPTION } from './constants';
 import { Refs } from '../types';
 import { getDefaultTooltip } from '../utils/tooltip';
+import { sanitizeHtml } from '../utils/series';
 
 export function formatTooltip({
   params,
@@ -50,7 +51,7 @@ export function formatTooltip({
     .map(pathInfo => pathInfo?.name || '')
     .filter(path => path !== '');
   const row = value ? [metricLabel, String(value)] : [];
-  return tooltipHtml([row], treePath.join(' ▸ '));
+  return tooltipHtml([row], sanitizeHtml(treePath.join(' ▸ ')));
 }
 
 export default function transformProps(

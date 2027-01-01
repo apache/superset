@@ -108,6 +108,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     onChartStateChange,
     chartState,
     metricSqlExpressions,
+    columnLabelToNameMap,
     rawSummaryColumns,
     showNumberedColumn,
     headerGroups = [],
@@ -412,7 +413,6 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     serverPageLength,
     showNumberedColumn: showNumberedColumn && !emitCrossFilters,
     isRawRecords,
-    defaultAlignPN: alignPositiveNegative,
     showCellBars,
     colorPositiveNegative,
     columnColorFormatters,
@@ -457,6 +457,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   const activeColumnRef = useRef<string | null>(null);
 
+  const isColumnFilterable = useCallback(
+    (key: string) =>
+      (columns as InputColumn[]).find(col => col.key === key)?.isFilterable !==
+      false,
+    [columns],
+  );
+
   const isTemporalColumn = useCallback(
     (key: string) =>
       (columns as InputColumn[]).find(col => col.key === key)?.dataType ===
@@ -473,6 +480,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       if (colDef.context?.isMetric || colDef.context?.isPercentMetric) return;
 
       const key = event.column.getColId();
+      // Dataset columns marked not filterable don't emit cross-filters.
+      // Clear the active column too, so the row selection this click makes
+      // doesn't send a filter for a previously clicked column.
+      if (!isColumnFilterable(key)) {
+        activeColumnRef.current = null;
+        return;
+      }
       activeColumnRef.current = key;
 
       // Re-click on already-filtered single selection → untoggle
@@ -492,6 +506,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
             timeGrain,
             grainColumns,
             timestampFormatter,
+            columnLabelToNameMap,
             isTemporalColumn,
           }).dataMask,
         );
@@ -500,11 +515,13 @@ export default function TableChart<D extends DataRecord = DataRecord>(
     [
       emitCrossFilters,
       isActiveFilterValue,
+      isColumnFilterable,
       setDataMask,
       columns,
       timeGrain,
       grainColumns,
       timestampFormatter,
+      columnLabelToNameMap,
       isTemporalColumn,
     ],
   );
@@ -536,6 +553,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           timeGrain,
           grainColumns,
           timestampFormatter,
+          columnLabelToNameMap,
           isTemporalColumn,
         }).dataMask,
       );
@@ -546,6 +564,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       timeGrain,
       timestampFormatter,
       grainColumns,
+      columnLabelToNameMap,
       isTemporalColumn,
     ],
   );
@@ -637,18 +656,20 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
       onContextMenu(nativeEvent.clientX, nativeEvent.clientY, {
         drillToDetail: drillToDetailFilters,
-        crossFilter: isMetric
-          ? undefined
-          : getCrossFilterDataMask({
-              key,
-              value: cellValue,
-              filters,
-              timeGrain,
-              grainColumns,
-              isActiveFilterValue,
-              timestampFormatter,
-              isTemporalColumn,
-            }),
+        crossFilter:
+          isMetric || !isColumnFilterable(key)
+            ? undefined
+            : getCrossFilterDataMask({
+                key,
+                value: cellValue,
+                filters,
+                timeGrain,
+                grainColumns,
+                isActiveFilterValue,
+                timestampFormatter,
+                columnLabelToNameMap,
+                isTemporalColumn,
+              }),
         drillBy: isMetric
           ? undefined
           : {
@@ -674,7 +695,9 @@ export default function TableChart<D extends DataRecord = DataRecord>(
       grainColumns,
       filters,
       isActiveFilterValue,
+      isColumnFilterable,
       timestampFormatter,
+      columnLabelToNameMap,
       isTemporalColumn,
     ],
   );

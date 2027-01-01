@@ -212,6 +212,7 @@ The simplest way to create an MCP tool is using the `@tool` decorator:
 ```python
 from superset_core.mcp.decorators import tool
 
+
 @tool
 def hello_world() -> dict:
     """A simple greeting tool."""
@@ -230,6 +231,36 @@ The `@tool` decorator accepts several optional parameters:
 - **`description`**: Explains what the tool does (helps AI agents decide when to use it)
 - **`tags`**: Categories for organization and discovery
 - **`protect`**: Whether the tool requires user authentication (defaults to `True`)
+- **`replaces`**: Name of a built-in Superset tool to replace. The built-in tool is removed and your function is registered under that exact name, so AI agents keep calling it as before. See [Replacing a built-in tool](#replacing-a-built-in-tool).
+
+### Replacing a built-in tool
+
+Pass `replaces` to swap a built-in tool for your own implementation under the same name:
+
+```python
+from superset_core.mcp.decorators import tool
+
+@tool(replaces="health_check")
+async def lightweight_health_check() -> dict:
+    """Cheaper replacement for the built-in health check."""
+    return {"status": "ok"}
+```
+
+Registration fails with an error, rather than serving the replacement, when:
+
+- no built-in tool with that name is registered, or the name belongs to another extension's tool;
+- another extension already replaced the same tool;
+- the same function already replaces a different tool, or is also registered as another tool (use a separate function for each);
+- `name` is also given and differs from `replaces`;
+- the replacement is less restrictive than the built-in tool. It must use `protect=True` (even when the built-in tool is unprotected), declare the same `class_permission_name` and resolved `method_permission_name` as the built-in tool (or none, if the built-in tool declares none, since a class permission also adds a token scope that unlocks the tool), declare no `manual_class_permissions` the built-in tool lacks, and keep `@requires_data_model_metadata_access` if the built-in tool has it.
+
+The replacement is exposed to the same restricted principals (such as embedded guests in `MCP_GUEST_ALLOWED_TOOLS`) as the built-in tool, because those allow-lists are keyed on the tool name. The dataset allow-list (`MCP_DATASET_ROLE_ALLOWLIST`) and dashboard filter scope also admit it by name, so it must filter datasets, metadata and rows the same way as the built-in tool. Don't also list the name in `MCP_DISABLED_TOOLS`: that removes the replacement too.
+
+"At least as restrictive" compares the declared permissions only. Registration can't see checks the built-in tool does in its body, so the replacement has to do them again itself. For example, `execute_sql` checks access to the database and tables it queries, and `get_dataset_info` checks data-model metadata access on direct calls.
+
+Tools in the worker's metadata-only list (`METADATA_ONLY_TOOLS` in `superset/mcp_service/worker.py`, such as `get_instance_info` and `health_check`) are listed by name, so a replacement for one of them runs under the metadata-only bound too. Keep such a replacement to metadata.
+
+Each replacement is logged at WARNING with the extension's id when it is registered. The built-in `get_instance_info` tool also lists the replaced tools that are being served, with the extension that replaced each one, in `replaced_tools`. The field is `null` for users who can't access the **Extensions** page. If an extension replaces `get_instance_info` itself, the list is still in the `instance://metadata` resource.
 
 ### Naming Your Tools
 
@@ -246,23 +277,25 @@ from datetime import datetime, timezone
 from pydantic import BaseModel, Field
 from superset_core.mcp.decorators import tool
 
+
 class RandomNumberRequest(BaseModel):
     """Request schema for random number generation."""
 
     min_value: int = Field(
         description="Minimum value (inclusive) for random number generation",
         ge=-2147483648,
-        le=2147483647
+        le=2147483647,
     )
     max_value: int = Field(
         description="Maximum value (inclusive) for random number generation",
         ge=-2147483648,
-        le=2147483647
+        le=2147483647,
     )
+
 
 @tool(
     name="example_extension.random_number",
-    tags=["extension", "utility", "random", "generator"]
+    tags=["extension", "utility", "random", "generator"],
 )
 def random_number_generator(request: RandomNumberRequest) -> dict:
     """
@@ -277,7 +310,7 @@ def random_number_generator(request: RandomNumberRequest) -> dict:
         return {
             "status": "error",
             "error": f"min_value ({request.min_value}) cannot be greater than max_value ({request.max_value})",
-            "timestamp": datetime.now(timezone.utc).isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 
     # Generate random number
@@ -289,7 +322,7 @@ def random_number_generator(request: RandomNumberRequest) -> dict:
         "min_value": request.min_value,
         "max_value": request.max_value,
         "range_size": request.max_value - request.min_value + 1,
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 ```
 
@@ -419,18 +452,10 @@ Use consistent response structures:
 
 ```python
 # Success response
-{
-    "status": "success",
-    "result": "your_data_here",
-    "timestamp": "2024-01-01T00:00:00Z"
-}
+{"status": "success", "result": "your_data_here", "timestamp": "2024-01-01T00:00:00Z"}
 
 # Error response
-{
-    "status": "error",
-    "error": "Clear error message",
-    "timestamp": "2024-01-01T00:00:00Z"
-}
+{"status": "error", "error": "Clear error message", "timestamp": "2024-01-01T00:00:00Z"}
 ```
 
 ### Documentation
@@ -441,7 +466,7 @@ Write clear descriptions and docstrings:
 @tool(
     name="my_extension.process_data",
     description="Process customer data and generate insights. Requires valid customer ID and date range.",
-    tags=["analytics", "customer", "reporting"]
+    tags=["analytics", "customer", "reporting"],
 )
 def process_data(customer_id: int, start_date: str, end_date: str) -> dict:
     """
@@ -553,6 +578,7 @@ Create interactive prompts using the `@prompt` decorator:
 from superset_core.mcp.decorators import prompt
 from fastmcp import Context
 
+
 @prompt("my_extension.workflow_guide")
 async def workflow_guide(ctx: Context) -> str:
     """Interactive guide for data analysis workflows."""
@@ -588,7 +614,7 @@ async def workflow_guide(ctx: Context) -> str:
 @prompt(
     "sales_extension.sales_analysis_guide",
     title="Sales Analysis Guide",
-    description="Specialized guidance for sales data analysis workflows"
+    description="Specialized guidance for sales data analysis workflows",
 )
 async def sales_analysis_guide(ctx: Context) -> str:
     """Provides sales-specific analysis guidance and best practices."""
@@ -694,7 +720,7 @@ async def troubleshoot_charts(ctx: Context) -> str:
 async def context_aware_guide(ctx: Context) -> str:
     """Provides guidance based on current user context."""
     # Access user information if available
-    user_info = getattr(ctx, 'user', None)
+    user_info = getattr(ctx, "user", None)
 
     guidance = """# Personalized Analytics Guide\n\n"""
 
@@ -729,6 +755,7 @@ def calculate_metrics(data: dict) -> dict:
     """Calculate advanced analytics metrics."""
     # Implementation here
     pass
+
 
 # Prompt that guides users to the tool
 @prompt("analytics_extension.metrics_guide")

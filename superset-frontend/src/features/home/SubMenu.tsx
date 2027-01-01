@@ -214,14 +214,9 @@ const SubMenuComponent: FunctionComponent<SubMenuProps> = props => {
   const [navRightStyle, setNavRightStyle] = useState('nav-right');
   const theme = useTheme();
 
-  let hasHistory = true;
-  // If no parent <Router> component exists, useHistory throws an error
-  try {
-    useHistory();
-  } catch (err) {
-    // If error is thrown, we know not to use <Link> in render
-    hasHistory = false;
-  }
+  // If no parent <Router> component exists, useHistory returns undefined,
+  // and we know not to use <Link> in render
+  const hasHistory = Boolean(useHistory());
 
   useEffect(() => {
     let isMounted = true;

@@ -46,15 +46,21 @@ query simply misses.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from contextvars import ContextVar
-from typing import Any, Callable, cast, Iterator, TYPE_CHECKING
+from typing import Any, cast, TYPE_CHECKING
 
 from flask import current_app
 from flask_babel import gettext as _
 
+from superset.db_engine_specs.base import TIME_LIMIT_EXCEPTIONS
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.exceptions import QueryObjectValidationError, SupersetErrorException
+from superset.exceptions import (
+    QueryObjectValidationError,
+    QueryStoppedException,
+    SupersetErrorException,
+)
 from superset.stats_logger import BaseStatsLogger
 from superset.utils.backports import StrEnum
 
@@ -211,17 +217,22 @@ def notify_cursor(
 ) -> None:
     """Hand the live cursor, its database and its phase to the active sink, if any.
 
-    Called from ``get_df`` on the thread that runs the cursor. Best-effort: a
-    capture failure must never break query execution — it only forfeits
-    cancellability. The exception is ``ChartQueryAbortedError``, which a sink
-    raises to stop the task's remaining work once its abort is accepted.
+    Called from ``get_df`` on the thread that runs the cursor. Best-effort: an
+    ordinary capture failure only forfeits cancellability. Timeouts and Stop
+    propagate so an interrupted lookup cannot dispatch a statement after the
+    one-shot deadline has fired.
     """
     sink = _cancel_id_sink.get()
     if sink is None:
         return
     try:
         sink(cursor, database, phase)
-    except (ChartQueryAbortedError, ChartQueryStoppedError):
+    except (
+        *TIME_LIMIT_EXCEPTIONS,
+        QueryStoppedException,
+        ChartQueryAbortedError,
+        ChartQueryStoppedError,
+    ):
         # Deliberate: stop the task's or the run's remaining work.
         raise
     except Exception:  # noqa: BLE001 pylint: disable=broad-except

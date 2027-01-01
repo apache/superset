@@ -92,6 +92,7 @@ const sidebars = {
             'extensions/extension-points/ui-overrides',
             'extensions/extension-points/canvas',
             'extensions/extension-points/file-importers',
+            'extensions/extension-points/canvas-widget-renderer',
           ],
         },
         'extensions/semantic-provider-transport',

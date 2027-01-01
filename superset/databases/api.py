@@ -1679,6 +1679,8 @@ class DatabaseRestApi(BaseSupersetModelRestApi):
                 "result": sqllab_tab_states,
             },
             datasets={"count": data["dataset_count"], "result": datasets},
+            # Only a count: saved queries are private to the users who saved them.
+            saved_queries={"count": data["saved_query_count"]},
         )
 
     @expose("/<int:pk>/validate_sql/", methods=("POST",))
