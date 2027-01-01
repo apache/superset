@@ -101,7 +101,7 @@ test('bootstrap data helper returns undefined without a document', () => {
     coverage?.[
       Object.keys(coverage).find(file => file.endsWith('mapStyles.ts')) ?? ''
     ];
-  // eslint-disable-next-line no-new-func
+  // oxlint-disable-next-line no-new-func no-implied-eval
   const callWithoutDocument = new Function(
     counterName,
     'document',
