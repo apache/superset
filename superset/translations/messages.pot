@@ -504,6 +504,10 @@ msgid "%s (deleted)"
 msgstr ""
 
 #, python-format
+msgid "%s (local time)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
