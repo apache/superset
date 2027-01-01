@@ -616,11 +616,21 @@ def cast_to_boolean(value: Any) -> bool | None:
     False
     >>> cast_to_boolean('False')
     False
+    >>> cast_to_boolean('1')
+    True
+    >>> cast_to_boolean('yes')
+    True
+    >>> cast_to_boolean('on')
+    True
     >>> cast_to_boolean(None)
 
     :param value: value to be converted to boolean representation
-    :returns: value cast to `bool`. when value is 'true' or value that are not 0
-              converted into True. Return `None` if value is `None`
+    :returns: value cast to `bool`. Strings are parsed with the same truthy
+              spellings as `parse_boolean_string` (``y``/``yes``/``t``/
+              ``true``/``on``/``1``, case-insensitive), so environment
+              variables such as ``TALISMAN_ENABLED=1`` enable the setting
+              instead of silently disabling it. Return `None` if value is
+              `None`
     """
     if value is None:
         return None
@@ -629,7 +639,7 @@ def cast_to_boolean(value: Any) -> bool | None:
     if isinstance(value, (int, float)):
         return value != 0
     if isinstance(value, str):
-        return value.strip().lower() == "true"
+        return parse_boolean_string(value.strip())
     return False
 
 
