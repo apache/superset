@@ -137,6 +137,17 @@ const CollapsedBar = styled.button<{ offset: number }>`
   `}
 `;
 
+const CollapsedRailIndicatorSlot = styled.div<{ offset: number }>`
+  ${({ theme, offset }) => `
+    position: absolute;
+    top: ${offset + theme.sizeUnit * 16}px;
+    left: 0;
+    width: ${theme.sizeUnit * 8}px;
+    display: flex;
+    justify-content: center;
+  `}
+`;
+
 const FilterBarEmptyStateContainer = styled.div`
   margin-top: ${({ theme }) => theme.sizeUnit * 8}px;
 `;
@@ -359,8 +370,12 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
               iconColor={theme.colorTextTertiary}
               iconSize="l"
             />
-            <CollapsedHiddenFiltersIndicator />
           </CollapsedBar>
+        )}
+        {!mobileMode && !filtersOpen && (
+          <CollapsedRailIndicatorSlot offset={offset}>
+            <CollapsedHiddenFiltersIndicator />
+          </CollapsedRailIndicatorSlot>
         )}
         <Bar
           className={cx(

@@ -16,10 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
+import { uniqueId } from 'lodash-es';
 import { styled } from '@apache-superset/core/theme';
 import { Badge, Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { VisuallyHidden } from 'src/components/Accessibility';
 import AnimatedCollapse from './AnimatedCollapse';
 import {
   isHiddenNativeFiltersEnabled,
@@ -33,35 +35,48 @@ import {
 const Indicator = styled.span`
   ${({ theme }) => `
     display: inline-flex;
-    margin-top: ${theme.sizeUnit * 3}px;
     color: ${theme.colorTextSecondary};
+    border-radius: ${theme.borderRadiusSM}px;
+    cursor: default;
+    &:focus-visible {
+      outline: 2px solid ${theme.colorPrimary};
+      outline-offset: 2px;
+    }
   `}
 `;
 
 /**
  * Shown on the collapsed filter bar rail so viewers learn about fixed filters
- * without expanding the bar.
+ * without expanding the bar. Place it next to the rail button, not inside it:
+ * it is focusable so the keyboard can reach the explanation.
  */
 const CollapsedHiddenFiltersIndicator = () => {
   const { hiddenInScopeCount, isViewerView } = useHiddenFiltersSummary();
+  const descriptionId = useMemo(() => uniqueId('rail-hidden-filters-'), []);
   const show =
     isHiddenNativeFiltersEnabled() && isViewerView && hiddenInScopeCount > 0;
   const label = getHiddenFiltersNoteText(hiddenInScopeCount);
+  const description = `${label}. ${getHiddenFiltersTooltip()}`;
   return (
     <AnimatedCollapse show={show} animateOnMount>
       <Tooltip
-        title={`${label}. ${getHiddenFiltersTooltip()}`}
+        title={description}
         placement="right"
+        trigger={['hover', 'focus']}
       >
         <Indicator
+          role="img"
+          tabIndex={0}
           data-test="collapsed-hidden-filters-indicator"
           aria-label={label}
+          aria-describedby={descriptionId}
         >
           <Badge count={hiddenInScopeCount} size="small" color="grey">
-            <Icons.EyeInvisibleOutlined iconSize="l" />
+            <Icons.EyeInvisibleOutlined iconSize="l" aria-hidden />
           </Badge>
         </Indicator>
       </Tooltip>
+      <VisuallyHidden id={descriptionId}>{description}</VisuallyHidden>
     </AnimatedCollapse>
   );
 };

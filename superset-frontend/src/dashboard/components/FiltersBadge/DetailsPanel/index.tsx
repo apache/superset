@@ -23,6 +23,7 @@ import { Menu, MenuProps } from '@superset-ui/core/components/Menu';
 import { NoAnimationDropdown, Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { styled } from '@apache-superset/core/theme';
+import HiddenFiltersInfoButton from 'src/dashboard/components/nativeFilters/FilterBar/HiddenFilters/HiddenFiltersInfoButton';
 import {
   getHiddenFiltersNoteText,
   getHiddenFiltersTooltip,
@@ -58,10 +59,19 @@ const MutedLine = styled.div`
 `;
 
 const HiddenFiltersLine = ({ count }: { count: number }) => (
-  <Tooltip title={getHiddenFiltersTooltip()} placement="left">
+  <Tooltip
+    title={getHiddenFiltersTooltip()}
+    placement="left"
+    trigger={['hover', 'focus']}
+  >
     <MutedLine data-test="chart-hidden-filters-note">
-      <Icons.EyeInvisibleOutlined iconSize="s" />
+      <Icons.EyeInvisibleOutlined iconSize="s" aria-hidden />
       <span>{getHiddenFiltersNoteText(count)}</span>
+      <HiddenFiltersInfoButton
+        tooltip={getHiddenFiltersTooltip()}
+        ownTooltip={false}
+        data-test="chart-hidden-filters-info"
+      />
     </MutedLine>
   </Tooltip>
 );

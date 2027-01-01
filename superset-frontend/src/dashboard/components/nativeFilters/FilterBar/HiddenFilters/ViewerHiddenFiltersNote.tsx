@@ -21,6 +21,7 @@ import { styled } from '@apache-superset/core/theme';
 import { Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
 import AnimatedCollapse from './AnimatedCollapse';
+import HiddenFiltersInfoButton from './HiddenFiltersInfoButton';
 import { FilterBarOrientation } from 'src/dashboard/types';
 import {
   isHiddenNativeFiltersEnabled,
@@ -58,11 +59,19 @@ const ViewerHiddenFiltersNote = ({
   const horizontal = orientation === FilterBarOrientation.Horizontal;
   return (
     <AnimatedCollapse show={show} horizontal={horizontal} animateOnMount>
-      <Tooltip title={getHiddenFiltersTooltip()} placement="bottom">
+      <Tooltip
+        title={getHiddenFiltersTooltip()}
+        placement="bottom"
+        trigger={['hover', 'focus']}
+      >
         <NoteContainer horizontal={horizontal} data-test="hidden-filters-note">
-          <Icons.EyeInvisibleOutlined iconSize="s" />
+          <Icons.EyeInvisibleOutlined iconSize="s" aria-hidden />
           <span>{getHiddenFiltersNoteText(hiddenInScopeCount)}</span>
-          <Icons.InfoCircleOutlined iconSize="s" />
+          <HiddenFiltersInfoButton
+            tooltip={getHiddenFiltersTooltip()}
+            ownTooltip={false}
+            data-test="hidden-filters-note-info"
+          />
         </NoteContainer>
       </Tooltip>
     </AnimatedCollapse>

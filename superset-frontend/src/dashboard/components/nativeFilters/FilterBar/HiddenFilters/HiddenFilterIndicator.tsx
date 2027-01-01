@@ -16,13 +16,17 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { useMemo } from 'react';
+import { uniqueId } from 'lodash-es';
 import { t } from '@apache-superset/core/translation';
 import { useSelector } from 'react-redux';
-import { styled, useTheme } from '@apache-superset/core/theme';
+import { styled } from '@apache-superset/core/theme';
 import { Tag, Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { VisuallyHidden } from 'src/components/Accessibility';
 import { RootState } from 'src/dashboard/types';
 import { isFilterHidden } from '../../hiddenFilters';
+import HiddenFiltersInfoButton from './HiddenFiltersInfoButton';
 import { getStaleDefaultMessage } from '../../hiddenFilterUtils';
 
 const Marker = styled.span`
@@ -30,6 +34,11 @@ const Marker = styled.span`
     display: inline-flex;
     align-items: center;
     margin-left: ${theme.sizeUnit}px;
+    border-radius: ${theme.borderRadiusSM}px;
+    &:focus-visible {
+      outline: 2px solid ${theme.colorPrimary};
+      outline-offset: 2px;
+    }
     .ant-tag {
       margin: 0;
       display: inline-flex;
@@ -47,8 +56,14 @@ const Marker = styled.span`
  */
 type IndicatorFilter = { id?: string; type?: string; hidden?: boolean };
 
-const HiddenFilterTag = ({ filter }: { filter: IndicatorFilter }) => {
-  const theme = useTheme();
+const HiddenFilterTag = ({
+  filter,
+  compact,
+}: {
+  filter: IndicatorFilter;
+  compact: boolean;
+}) => {
+  const descriptionId = useMemo(() => uniqueId('hidden-filter-'), []);
   const staleDefaults = useSelector<RootState, string[] | undefined>(state =>
     filter.id
       ? state.dashboardState?.hiddenFilterStaleDefaults?.[filter.id]
@@ -57,32 +72,36 @@ const HiddenFilterTag = ({ filter }: { filter: IndicatorFilter }) => {
   const staleMessage = staleDefaults?.length
     ? getStaleDefaultMessage(staleDefaults)
     : undefined;
+  const hiddenMessage = t('Hidden from viewers. It still applies to charts.');
   return (
     <>
-      <Tooltip title={t('Hidden from viewers. It still applies to charts.')}>
-        <Marker data-test="hidden-filter-indicator">
-          <Tag
-            icon={
+      <Tooltip title={hiddenMessage} trigger={['hover', 'focus']}>
+        <span css={{ display: 'inline-flex' }}>
+          <Marker
+            data-test="hidden-filter-indicator"
+            tabIndex={0}
+            aria-describedby={descriptionId}
+          >
+            {compact ? (
               <Icons.EyeInvisibleOutlined
                 iconSize="s"
                 aria-label={t('Hidden from viewers')}
               />
-            }
-          >
-            {t('Hidden')}
-          </Tag>
-        </Marker>
-      </Tooltip>
-      {staleMessage && (
-        <Tooltip title={staleMessage}>
-          <Marker data-test="hidden-filter-stale-default">
-            <Icons.WarningOutlined
-              iconSize="m"
-              iconColor={theme.colorWarning}
-              aria-label={staleMessage}
-            />
+            ) : (
+              <Tag
+                icon={<Icons.EyeInvisibleOutlined iconSize="s" aria-hidden />}
+              >
+                {t('Hidden')}
+              </Tag>
+            )}
           </Marker>
-        </Tooltip>
+        </span>
+      </Tooltip>
+      <VisuallyHidden id={descriptionId}>{hiddenMessage}</VisuallyHidden>
+      {staleMessage && (
+        <Marker data-test="hidden-filter-stale-default">
+          <HiddenFiltersInfoButton tooltip={staleMessage} type="warning" />
+        </Marker>
       )}
     </>
   );
@@ -90,6 +109,12 @@ const HiddenFilterTag = ({ filter }: { filter: IndicatorFilter }) => {
 
 export const HiddenFilterIndicator = ({
   filter,
+  compact = false,
 }: {
   filter: IndicatorFilter;
-}) => (isFilterHidden(filter) ? <HiddenFilterTag filter={filter} /> : null);
+  /** Icon only, for places too narrow for the tag. */
+  compact?: boolean;
+}) =>
+  isFilterHidden(filter) ? (
+    <HiddenFilterTag filter={filter} compact={compact} />
+  ) : null;

@@ -48,13 +48,40 @@ test('shows only the Hidden tag when the default is valid', () => {
 
 test('shows a warning icon with the stale default tooltip', async () => {
   renderIndicator(['Oslo']);
-  const icon = screen.getByTestId('hidden-filter-stale-default');
+  const icon = screen.getByRole('button', { name: 'Show info tooltip' });
   await userEvent.hover(icon);
   expect(
     await screen.findByRole('tooltip', {
       name: /The default value ‘Oslo’ is no longer in the data/,
     }),
   ).toBeInTheDocument();
+});
+
+test('the warning is a button the keyboard can reach, and it opens on focus', async () => {
+  renderIndicator(['Oslo']);
+  await userEvent.tab();
+  await userEvent.tab();
+  const button = screen.getByRole('button', { name: 'Show info tooltip' });
+  expect(button).toHaveFocus();
+  expect(button).toHaveAccessibleDescription(
+    /The default value ‘Oslo’ is no longer in the data/,
+  );
+  expect(
+    await screen.findByRole('tooltip', {
+      name: /The default value ‘Oslo’ is no longer in the data/,
+    }),
+  ).toBeInTheDocument();
+});
+
+test('the Hidden tag can be focused and is described for screen readers', async () => {
+  renderIndicator();
+  await userEvent.tab();
+  expect(screen.getByTestId('hidden-filter-indicator')).toHaveFocus();
+  expect(
+    screen.getByTestId('hidden-filter-indicator'),
+  ).toHaveAccessibleDescription(
+    'Hidden from viewers. It still applies to charts.',
+  );
 });
 
 test('renders nothing with the flag off', () => {
