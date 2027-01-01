@@ -512,6 +512,10 @@ test('stale unit is removed in the same save', async () => {
   const region = await section();
   expect(region).toBeVisible();
   expect(await within(region).findByText(UNIT_GONE)).toBeInTheDocument();
+  expect(within(region).queryByRole('table')).not.toBeInTheDocument();
+  expect(
+    within(region).queryByText('Paused: unit no longer available'),
+  ).not.toBeInTheDocument();
   await waitFor(() => expect(saveButton()).toBeDisabled());
   expect(await tooltipOf(UNIT_GONE)).toBeInTheDocument();
 
