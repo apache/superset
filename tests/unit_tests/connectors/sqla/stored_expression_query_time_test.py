@@ -982,7 +982,7 @@ def _use_charts(mocker: Any, *charts: Any) -> MagicMock:
     by_id = {chart.id: chart for chart in charts}
     return mocker.patch(
         "superset.common.query_context_processor.ChartDAO.find_by_id",
-        side_effect=by_id.get,
+        side_effect=lambda chart_id, **_kwargs: by_id.get(chart_id),
     )
 
 
