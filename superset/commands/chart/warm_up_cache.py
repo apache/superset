@@ -151,18 +151,17 @@ class ChartWarmUpCacheCommand(BaseCommand):
 
     def run(self, *, skip_disabled: bool = False) -> dict[str, Any]:
         """Warm one chart, optionally returning a disabled result for batch callers."""
+        chart = self._load_chart()
         try:
-            self.validate()
+            self._check_chart_access(chart)
         except SemanticLayersDisabledError:
             if not skip_disabled:
                 raise
-            disabled_chart: Slice = cast(Slice, self._chart_or_id)
             return {
-                "chart_id": disabled_chart.id,
+                "chart_id": chart.id,
                 "viz_error": SemanticLayersDisabledError.message,
                 "viz_status": None,
             }
-        chart: Slice = cast(Slice, self._chart_or_id)
 
         errors: list[dict[str, Any]] = []
         try:
@@ -186,13 +185,19 @@ class ChartWarmUpCacheCommand(BaseCommand):
         return result
 
     def validate(self) -> None:
+        self._check_chart_access(self._load_chart())
+
+    def _load_chart(self) -> Slice:
+        """Return the chart passed to the command, or load it by ID."""
         if isinstance(self._chart_or_id, Slice):
-            chart = self._chart_or_id
-        else:
-            chart = db.session.query(Slice).filter_by(id=self._chart_or_id).scalar()
-            if not chart:
-                raise WarmUpCacheChartNotFoundError()
-            self._chart_or_id = chart
+            return self._chart_or_id
+        chart = db.session.query(Slice).filter_by(id=self._chart_or_id).scalar()
+        if not chart:
+            raise WarmUpCacheChartNotFoundError()
+        return chart
+
+    def _check_chart_access(self, chart: Slice) -> None:
+        """Check that the chart's datasource is enabled and the caller has access."""
         if (
             chart.datasource_type == "semantic_view"
             and not is_semantic_layers_enabled()
