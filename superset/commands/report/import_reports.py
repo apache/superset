@@ -343,10 +343,10 @@ class ImportReportSchedulesCommand(ImportModelsCommand):
         return set()
 
     def _prevent_overwrite_existing_model(
-        self, exceptions: list[ValidationError]
+        self, exceptions: list[ValidationError], configs: dict[str, Any]
     ) -> None:
-        exceptions.extend(duplicate_report_schedule_errors(self._configs))
-        for file_name, config in self._configs.items():
+        exceptions.extend(duplicate_report_schedule_errors(configs))
+        for file_name, config in configs.items():
             if not file_name.startswith(self.prefix):
                 continue
             identity = (config.get("name"), config.get("type"))
