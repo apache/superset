@@ -157,7 +157,7 @@ def test_where_clause_n_prefix_generic_string(dialect: Dialect) -> None:
     assert compile_(col == "Paris") == "col = 'Paris'"
     assert compile_(col == "東京") == "col = N'東京'"
     assert compile_(col.in_(["O'Hare", "東'京"])) == "col IN ('O''Hare', N'東''京')"
-    assert compile_(col.like("%東京%")).startswith("col LIKE N'%")
+    assert compile_(col.like("%東京%")) == "col LIKE N'%東京%'"
 
 
 def test_time_exp_mixed_case_col_1y() -> None:

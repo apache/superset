@@ -33,7 +33,7 @@ class GenericString(String):
     result.
 
     Without the N prefix, SQL Server replaces the characters that are not in the
-    database code page with "?". Only values that need the prefix get it, because
+    database code page with "?". Only non-ASCII values get the prefix, because
     comparing an indexed VARCHAR column with an NVARCHAR literal can scan the index.
     """
 
