@@ -680,7 +680,6 @@ const DashboardBuilder = () => {
   // the show_filters URL param. An explicit show_filters=true overrides the
   // report-mode default so the filter bar stays visible.
   const showFiltersUrlParam = getUrlParam(URL_PARAMS.showFilters);
-  const hideFilterBar = isReport && showFiltersUrlParam !== true;
   const hideDashboardHeader = isDashboardHeaderHidden(
     uiConfig.hideTitle,
     standaloneMode,
@@ -738,7 +737,10 @@ const DashboardBuilder = () => {
     toggleDashboardFiltersOpen,
     nativeFiltersEnabled,
     hasFilters,
+    hideBarForViewer,
   } = useNativeFilters();
+  const hideFilterBar =
+    (isReport && showFiltersUrlParam !== true) || Boolean(hideBarForViewer);
 
   const [containerRef, isSticky] = useElementOnScreen<HTMLDivElement>(
     ELEMENT_ON_SCREEN_OPTIONS,

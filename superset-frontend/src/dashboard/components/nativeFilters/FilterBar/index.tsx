@@ -36,6 +36,7 @@ import {
   Divider,
   DataMask,
   isNativeFilter,
+  isFilterDivider,
   usePrevious,
   NativeFilterTarget,
   ChartCustomization,
@@ -127,7 +128,10 @@ import {
   useSelectFiltersInScope,
   useChartCustomizationConfiguration,
 } from '../state';
-import { isFilterHidden, useIsViewerView } from '../hiddenFilters';
+import {
+  useHiddenFiltersSummary,
+  useViewerLockedFilterIds,
+} from '../hiddenFilters';
 
 // FilterBar is just being hidden as it must still
 // render fully due to encapsulated logics
@@ -324,25 +328,17 @@ const FilterBar: FC<FiltersBarProps> = ({
   );
   // Filters the viewer cannot see or change: Clear all, Reset to defaults and
   // the required-value check leave them alone.
-  const isViewerView = useIsViewerView();
-  const viewerLockedFilterIds = useMemo(
-    () =>
-      new Set(
-        isViewerView
-          ? nativeFilterValues.filter(isFilterHidden).map(({ id }) => id)
-          : [],
-      ),
-    [isViewerView, nativeFilterValues],
-  );
+  const viewerLockedFilterIds = useViewerLockedFilterIds();
 
   const hasOutOfScopeRequiredFilters = useMemo(
     () =>
       nativeFilterValues.some(
         filter =>
           !inScopeFilterIds.has(filter.id) &&
+          !viewerLockedFilterIds.has(filter.id) &&
           !!filter.controlValues?.enableEmptyFilter,
       ),
-    [nativeFilterValues, inScopeFilterIds],
+    [nativeFilterValues, inScopeFilterIds, viewerLockedFilterIds],
   );
 
   const [clearAllTriggers, setClearAllTriggers] = useState<
@@ -1230,22 +1226,37 @@ const FilterBar: FC<FiltersBarProps> = ({
 
   const isInitialized = useInitialization();
 
+  // A viewer of a dashboard whose filters are all hidden has nothing to
+  // apply, clear or reset.
+  const { isViewerView, hiddenTotalCount } = useHiddenFiltersSummary();
+  const hasNoViewerControls =
+    isViewerView &&
+    hiddenTotalCount > 0 &&
+    viewerLockedFilterIds.size ===
+      filterValues.filter(({ type }) => type === 'NATIVE_FILTER').length &&
+    visibleChartCustomizationValues.length === 0 &&
+    !filterValues.some(isFilterDivider);
+
   const actions = useMemo(
-    () => (
-      <ActionButtons
-        filterBarOrientation={orientation}
-        onApply={handleApply}
-        onClearAll={handleClearAll}
-        dataMaskSelected={dataMaskSelected}
-        dataMaskApplied={dataMaskApplied}
-        isApplyDisabled={isApplyDisabled}
-        chartCustomizationItems={visibleChartCustomizationValues}
-        hasOutOfScopeRequiredFilters={hasOutOfScopeRequiredFilters}
-        applyDescribedBy={applyDescribedBy}
-        missingRequiredFilterNames={missingRequiredFilterNames}
-      />
-    ),
+    () =>
+      hasNoViewerControls ? null : (
+        <ActionButtons
+          filterBarOrientation={orientation}
+          onApply={handleApply}
+          onClearAll={handleClearAll}
+          dataMaskSelected={dataMaskSelected}
+          dataMaskApplied={dataMaskApplied}
+          isApplyDisabled={isApplyDisabled}
+          chartCustomizationItems={visibleChartCustomizationValues}
+          hasOutOfScopeRequiredFilters={hasOutOfScopeRequiredFilters}
+          lockedFilterIds={viewerLockedFilterIds}
+          applyDescribedBy={applyDescribedBy}
+          missingRequiredFilterNames={missingRequiredFilterNames}
+        />
+      ),
     [
+      hasNoViewerControls,
+      viewerLockedFilterIds,
       applyDescribedBy,
       orientation,
       handleApply,
@@ -1269,7 +1280,9 @@ const FilterBar: FC<FiltersBarProps> = ({
         filterValues={filterValues}
         chartCustomizationValues={visibleChartCustomizationValues}
         isInitialized={isInitialized}
-        onRestoreDefaults={handleRestoreDefaults}
+        onRestoreDefaults={
+          hasNoViewerControls ? undefined : handleRestoreDefaults
+        }
         onSelectionChange={handleFilterSelectionChange}
         onPendingCustomizationDataMaskChange={
           handlePendingCustomizationDataMaskChange
@@ -1290,7 +1303,9 @@ const FilterBar: FC<FiltersBarProps> = ({
         isInitialized={isInitialized}
         height={verticalConfig.height}
         offset={verticalConfig.offset}
-        onRestoreDefaults={handleRestoreDefaults}
+        onRestoreDefaults={
+          hasNoViewerControls ? undefined : handleRestoreDefaults
+        }
         onSelectionChange={handleFilterSelectionChange}
         onPendingCustomizationDataMaskChange={
           handlePendingCustomizationDataMaskChange

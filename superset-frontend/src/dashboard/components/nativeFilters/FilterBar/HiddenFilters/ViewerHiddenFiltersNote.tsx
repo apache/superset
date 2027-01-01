@@ -17,7 +17,6 @@
  * under the License.
  */
 import { memo } from 'react';
-import { t, tn } from '@apache-superset/core/translation';
 import { keyframes, styled } from '@apache-superset/core/theme';
 import { Tooltip } from '@superset-ui/core/components';
 import { Icons } from '@superset-ui/core/components/Icons';
@@ -26,6 +25,10 @@ import {
   isHiddenNativeFiltersEnabled,
   useHiddenFiltersSummary,
 } from '../../hiddenFilters';
+import {
+  getHiddenFiltersNoteText,
+  getHiddenFiltersTooltip,
+} from '../../hiddenFilterUtils';
 
 const fadeIn = keyframes`
   from { opacity: 0; transform: translateY(-2px); }
@@ -47,19 +50,6 @@ const NoteContainer = styled.div<{ horizontal: boolean }>`
     }
   `}
 `;
-
-const getHiddenFiltersNoteText = (count: number) =>
-  tn(
-    '%s filter applied by the owner',
-    '%s filters applied by the owner',
-    count,
-    count,
-  );
-
-const getHiddenFiltersTooltip = () =>
-  t(
-    'The dashboard owner applies fixed filters to the charts. They affect the numbers you see but are not shown or changeable here.',
-  );
 
 /**
  * Tells viewers that the dashboard owner applies fixed filters, without

@@ -33,6 +33,8 @@ import { useSelector } from 'react-redux';
 import cx from 'classnames';
 import { t } from '@apache-superset/core/translation';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
+import CollapsedHiddenFiltersIndicator from './HiddenFilters/CollapsedHiddenFiltersIndicator';
+import { useVisibleFilters } from '../hiddenFilters';
 import ViewerPreviewToggle from './HiddenFilters/ViewerPreviewToggle';
 import ViewerHiddenFiltersNote from './HiddenFilters/ViewerHiddenFiltersNote';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
@@ -139,15 +141,18 @@ const FilterBarEmptyStateContainer = styled.div`
   margin-top: ${({ theme }) => theme.sizeUnit * 8}px;
 `;
 
-const FilterControlsWrapper = styled.div<{ bounded?: boolean }>`
-  ${({ theme, bounded }) => `
+const FilterControlsWrapper = styled.div<{
+  bounded?: boolean;
+  compact?: boolean;
+}>`
+  ${({ theme, bounded, compact }) => `
     display: flex;
     flex-direction: column;
     gap: ${theme.sizeUnit * 2}px;
     padding: ${theme.sizeUnit * 4}px;
     padding-top: 0; /* Works with other changes in PR https://github.com/apache/superset/pull/38646 to reduces space between filter header and 1st filter */
     ${
-      bounded
+      bounded || compact
         ? /* The buttons sit below the scroll area rather than over it, so
              there is no room to reserve. */
           `padding-bottom: ${theme.sizeUnit * 4}px;`
@@ -236,11 +241,13 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
     verboseMaps,
   });
 
+  const visibleFilterCount = useVisibleFilters(filterValues).length;
+
   // Determine available section types
   const availableSectionTypes = useMemo(() => {
     const types: SectionType[] = [];
 
-    if (filterValues.length > 0) {
+    if (visibleFilterCount > 0) {
       types.push(SectionType.Filters);
     }
 
@@ -254,7 +261,7 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
 
     return types;
   }, [
-    filterValues.length,
+    visibleFilterCount,
     chartCustomizationValues.length,
     selectedCrossFilters.length,
   ]);
@@ -266,7 +273,7 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
       filterValues.length > 0 || chartCustomizationValues.length > 0;
 
     return hasFiltersOrCustomizations ? (
-      <FilterControlsWrapper bounded={embedded}>
+      <FilterControlsWrapper bounded={embedded} compact={!actions}>
         <FilterControls
           clearAllTriggers={clearAllTriggers}
           dataMaskSelected={dataMaskSelected}
@@ -298,6 +305,7 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
       </FilterBarEmptyStateContainer>
     );
   }, [
+    actions,
     canEdit,
     clearAllTriggers,
     dataMaskSelected,
@@ -351,6 +359,7 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
               iconColor={theme.colorTextTertiary}
               iconSize="l"
             />
+            <CollapsedHiddenFiltersIndicator />
           </CollapsedBar>
         )}
         <Bar

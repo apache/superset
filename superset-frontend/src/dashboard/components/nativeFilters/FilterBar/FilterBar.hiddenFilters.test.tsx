@@ -62,9 +62,25 @@ const filters: Record<string, Filter> = {
   },
 };
 
+const hiddenFilterMask = {
+  id: 'NATIVE_FILTER-hidden',
+  filterState: { value: ['EMEA'] },
+  extraFormData: { filters: [{ col: 'region', op: 'IN', val: ['EMEA'] }] },
+};
+
 const renderBar = (
   orientation: FilterBarOrientation,
-  { canEdit, flag }: { canEdit: boolean; flag: boolean },
+  {
+    canEdit,
+    flag,
+    config = Object.values(filters),
+    dataMask = { 'NATIVE_FILTER-hidden': hiddenFilterMask },
+  }: {
+    canEdit: boolean;
+    flag: boolean;
+    config?: Filter[];
+    dataMask?: Record<string, unknown>;
+  },
 ) => {
   window.featureFlags = { HIDDEN_NATIVE_FILTERS: flag };
   const store = createStore(
@@ -77,11 +93,11 @@ const renderBar = (
         filterBarOrientation: orientation,
         metadata: {
           ...stateWithoutNativeFilters.dashboardInfo.metadata,
-          native_filter_configuration: Object.values(filters),
+          native_filter_configuration: config,
         },
       },
       nativeFilters: { filters, filtersState: {} },
-      dataMask: {},
+      dataMask,
     },
     reducerIndex,
   );
@@ -153,3 +169,46 @@ test.each([true, false])(
     expect(screen.queryByTestId('view-as-viewer-toggle')).toBeNull();
   },
 );
+
+test('the viewer note counts only hidden filters that apply a value', async () => {
+  renderBar(FilterBarOrientation.Vertical, {
+    canEdit: false,
+    flag: true,
+    dataMask: {},
+  });
+  expect(await screen.findByText('Country', {}, SLOW)).toBeInTheDocument();
+  expect(screen.queryByTestId('hidden-filters-note')).toBeNull();
+});
+
+test('the note never names the hidden filter', async () => {
+  renderBar(FilterBarOrientation.Vertical, { canEdit: false, flag: true });
+  const note = await screen.findByTestId('hidden-filters-note', {}, SLOW);
+  expect(note).not.toHaveTextContent('Region');
+});
+
+test('a viewer of an all-hidden dashboard gets no Apply or Clear all buttons', async () => {
+  renderBar(FilterBarOrientation.Horizontal, {
+    canEdit: false,
+    flag: true,
+    config: [filters['NATIVE_FILTER-hidden']],
+  });
+  expect(
+    await screen.findByTestId('hidden-filters-note', {}, SLOW),
+  ).toBeVisible();
+  expect(screen.queryByTestId('filter-bar__apply-button')).toBeNull();
+  expect(screen.queryByTestId('filter-bar__clear-button')).toBeNull();
+});
+
+test('Clear all stays disabled when only hidden filters have values', async () => {
+  renderBar(FilterBarOrientation.Vertical, { canEdit: false, flag: true });
+  await screen.findByText('Country', {}, SLOW);
+  expect(screen.getByTestId('filter-bar__clear-button')).toBeDisabled();
+});
+
+test('the collapsed rail tells viewers how many fixed filters apply', async () => {
+  renderBar(FilterBarOrientation.Vertical, { canEdit: false, flag: true });
+  await screen.findByText('Country', {}, SLOW);
+  expect(
+    screen.getByTestId('collapsed-hidden-filters-indicator'),
+  ).toHaveAttribute('aria-label', '1 filter applied by the owner');
+});
