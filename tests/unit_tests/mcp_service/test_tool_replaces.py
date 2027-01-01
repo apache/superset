@@ -144,12 +144,12 @@ def host_tools() -> Iterator[None]:
         core_mcp_injection._tool_replacements.pop(name, None)
 
 
-def _extension_context() -> Any:
-    """Patch the ambient context to look like an extension is loading."""
+def _extension_context(name: str = "speedups") -> Any:
+    """Patch the ambient context to look like extension ``acme.<name>`` is loading."""
     context = MagicMock()
     context.extension.publisher = "acme"
-    context.extension.name = "speedups"
-    context.extension.id = "acme.speedups"
+    context.extension.name = name
+    context.extension.id = f"acme.{name}"
     return patch(_CONTEXT_PATCH_TARGET, return_value=context)
 
 
@@ -515,15 +515,16 @@ def test_get_replaced_tools_lists_only_served_replacements(host_tools: None) -> 
 
     with _extension_context():
         create_tool_decorator(replaces=OPEN_HOST_TOOL)(first)
+    with _extension_context("shortcuts"):
         create_tool_decorator(replaces=HOST_TOOL, class_permission_name="Chart")(second)
 
     assert get_replaced_tools() == {
-        HOST_TOOL: "acme.speedups",
+        HOST_TOOL: "acme.shortcuts",
         OPEN_HOST_TOOL: "acme.speedups",
     }
 
     mcp.local_provider.remove_tool(OPEN_HOST_TOOL)
-    assert get_replaced_tools() == {HOST_TOOL: "acme.speedups"}
+    assert get_replaced_tools() == {HOST_TOOL: "acme.shortcuts"}
 
 
 @pytest.mark.parametrize(
