@@ -752,6 +752,10 @@ test('a removed unit shows the rules marked invalid, and other edits keep the ke
   expect(within(region).getByText('Hour')).toBeInTheDocument();
   expect(spanUnit()).toHaveAttribute('aria-invalid', 'true');
   expect(within(region).getByText(HOUR_GONE_FIELD)).toBeInTheDocument();
+  const longest = within(region).getByRole('row', { name: /Longest range/ });
+  expect(within(longest).getAllByRole('cell')[3]).toHaveTextContent(
+    'Paused: unit no longer available',
+  );
   expect(sectionIcon('exclamation-circle')).toBeInTheDocument();
 
   await setTitle('Other edit');

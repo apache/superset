@@ -4962,6 +4962,10 @@ def test_table_derives_nothing_when_the_chart_does_not(
         pytest.param(-100, -50, "-100", "-50", "-50", "-100.000%", id="both negative"),
         pytest.param(None, 50, "0", "50", "-50", "-100.000%", id="original null"),
         pytest.param(50, None, "50", "0", "50", "100.000%", id="comparison null"),
+        pytest.param(-100, 0, "-100", "0", "-100", "-100.000%", id="loss from zero"),
+        pytest.param(0, -100, "0", "-100", "100", "100.000%", id="loss to zero"),
+        pytest.param(-50, None, "-50", "0", "-50", "-100.000%", id="loss from null"),
+        pytest.param(None, -50, "0", "-50", "50", "100.000%", id="loss to null"),
         pytest.param(50, -50, "50", "-50", "100", "200.000%", id="negative against"),
     ],
 )
@@ -4981,9 +4985,11 @@ def test_table_comparison_arithmetic(  # pylint: disable=too-many-arguments
     in JavaScript, and taking the branch on the raw value would divide by a
     null instead of short-circuiting.
 
-    A zero on either side short-circuits to a whole step rather than dividing,
-    and the denominator is an absolute value, so a positive metric measured
-    against a negative comparison reads 200% rather than -200%.
+    A zero on either side short-circuits to a whole step in the direction of
+    the change rather than dividing, and the denominator is an absolute value,
+    so the percent always has the sign of the difference: a positive metric
+    measured against a negative comparison reads 200% rather than -200%, and a
+    loss measured against zero reads -100% rather than 100%.
     """
     # A second row keeps a null case from making the whole column null, which
     # would be a question about what generic type an empty column has rather

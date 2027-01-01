@@ -77,6 +77,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardCopyError,
     DashboardCreateFailedError,
     DashboardDeleteFailedError,
+    DashboardDeleteFailedReportsExistError,
     DashboardForbiddenError,
     DashboardInvalidError,
     DashboardNativeFiltersUpdateFailedError,
@@ -1934,6 +1935,11 @@ class DashboardRestApi(
             return self.response_404()
         except DashboardForbiddenError:
             return self.response_403()
+        except DashboardDeleteFailedReportsExistError as ex:
+            # Expected when a user tries to delete a dashboard that's still
+            # attached to an alert/report, so it isn't logged as an error.
+            logger.info("Refused to delete dashboard %s: alerts or reports exist", pk)
+            return self.response_422(message=str(ex))
         except DashboardDeleteFailedError as ex:
             logger.error(
                 "Error deleting model %s: %s",

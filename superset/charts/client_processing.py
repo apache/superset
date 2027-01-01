@@ -1753,14 +1753,16 @@ def percent_difference(original: Any, comparison: Any) -> float:
     """
     ``calculateDifferences``' percent difference, which is a ratio not a percent.
 
-    A zero operand short-circuits to a whole step in one direction rather than
-    dividing, and the denominator is an absolute value, so a positive metric
-    against a negative comparison grows the ratio instead of flipping its sign.
+    A zero operand short-circuits to a whole step in the direction of the
+    change rather than dividing, and the denominator is an absolute value, so
+    the ratio always has the sign of ``original - comparison``: a positive
+    metric against a negative comparison grows the ratio instead of flipping
+    its sign, and a loss measured against zero is a decrease.
     """
     if not original and not comparison:
         return 0
     if not original or not comparison:
-        return 1 if original else -1
+        return 1 if original - comparison > 0 else -1
     return (original - comparison) / abs(comparison)
 
 
