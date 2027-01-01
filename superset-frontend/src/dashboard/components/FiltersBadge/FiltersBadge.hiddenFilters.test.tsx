@@ -89,6 +89,7 @@ test('viewers see hidden filters only as a count in the chart popover', async ()
   expect(
     await screen.findByTestId('chart-hidden-filters-note'),
   ).toHaveTextContent('1 filter applied by the owner');
+  expect(screen.getByText('Applied filters (2)')).toBeInTheDocument();
   expect(screen.queryByText(/region/)).not.toBeInTheDocument();
 });
 

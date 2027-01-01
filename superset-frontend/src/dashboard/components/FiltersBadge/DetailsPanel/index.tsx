@@ -135,7 +135,11 @@ const DetailsPanelPopover = ({
     menuItems.push({
       key: 'grp-applied',
       type: 'group',
-      label: t('Applied filters (%d)', appliedIndicators.length),
+      // Matches the badge, which also counts hidden filters.
+      label: t(
+        'Applied filters (%d)',
+        appliedIndicators.length + hiddenFiltersCount,
+      ),
       children: appliedIndicators.map(indicator =>
         toMenuItem('applied', indicator),
       ),

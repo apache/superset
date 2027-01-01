@@ -192,6 +192,12 @@ queried directly, so use row-level security to restrict data. With the flag
 disabled, `hidden` is silently ignored and no MCP response carries any
 hidden-filter field.
 
+`fixed_filter_count` counts hidden filters whose saved value narrows charts,
+across every dashboard tab, because MCP has no current tab. The filter bar's
+"N filters applied by the owner" note counts only the tabs in view and also
+counts filters that resolve their value on load, such as "default to first
+item", which MCP cannot know.
+
 ## Native filter defaults
 
 `manage_native_filters` accepts `default_value` for select filters. An empty
