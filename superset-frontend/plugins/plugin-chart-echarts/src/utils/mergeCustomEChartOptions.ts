@@ -32,9 +32,28 @@ function isPlainObject(value: unknown): value is PlainObject {
 }
 
 /**
+ * Returns the custom options to merge into one generated series, which keeps
+ * its own name, id and existing markLine.
+ */
+function getSeriesOverrides(
+  series: PlainObject,
+  custom: PlainObject,
+): CustomEChartOptions {
+  const { name: _name, id: _id, ...shared } = custom;
+  // Chart-generated markLines carry their own data and styling.
+  const { markLine: _markLine, ...withoutMarkLine } = shared;
+  return (
+    series.markLine === undefined ? shared : withoutMarkLine
+  ) as CustomEChartOptions;
+}
+
+/**
  * Deep merges custom EChart options into base options.
  * Arrays are replaced entirely, objects are merged recursively.
- * A `series` object is merged into every series, as theme overrides do.
+ * A `series` object is merged into every series, as theme overrides do,
+ * except that each series keeps its own name, id and existing markLine.
+ * Entries of a `series` array are merged the same way, but only into the series
+ * with the same name. Entries that match no series are ignored.
  *
  * @param baseOptions - The base ECharts options object
  * @param customOptions - Custom options to merge (from safeParseEChartOptions)
@@ -75,13 +94,37 @@ export function mergeCustomEChartOptions<T extends EChartsCoreOption>(
     ) {
       // Apply a single series object to every series, except the fields
       // that identify an individual series
-      const { name: _name, id: _id, ...shared } = customValue as PlainObject;
       (result as PlainObject)[key] = baseValue.map(series =>
         isPlainObject(series)
           ? mergeCustomEChartOptions(
               series as EChartsCoreOption,
-              shared as CustomEChartOptions,
+              getSeriesOverrides(series, customValue),
             )
+          : series,
+      );
+    } else if (
+      key === 'series' &&
+      Array.isArray(customValue) &&
+      Array.isArray(baseValue)
+    ) {
+      // Several generated series can share a name, such as a forecast's trend
+      // and confidence band, so an entry applies to all of them
+      const entries = (customValue as unknown[]).filter(
+        (entry): entry is PlainObject =>
+          isPlainObject(entry) && entry.name !== undefined,
+      );
+      (result as PlainObject)[key] = baseValue.map(series =>
+        isPlainObject(series)
+          ? entries
+              .filter(entry => entry.name === series.name)
+              .reduce<EChartsCoreOption>(
+                (merged, entry) =>
+                  mergeCustomEChartOptions(
+                    merged,
+                    getSeriesOverrides(series, entry),
+                  ),
+                series,
+              )
           : series,
       );
     } else {

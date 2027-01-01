@@ -47,6 +47,13 @@ class DashboardInvalidError(CommandInvalidError):
     message = _("Dashboard parameters are invalid.")
 
 
+class DashboardTimeRangeLimitsShapeError(DashboardInvalidError):
+    """``json_metadata.time_range_limits`` isn't a valid policy (bad shape, or a
+    unit that isn't available), answered with 400 like the schema's checks."""
+
+    status = 400
+
+
 class DashboardLayoutInvalidError(DashboardInvalidError):
     """A malformed chart layout prevents rebuilding dashboard membership."""
 
@@ -112,6 +119,23 @@ class DashboardSlugConflictError(CommandException):
         "Dashboard cannot be restored because its slug is now used by "
         "another active dashboard. Rename one of the dashboards and retry."
     )
+
+    def __init__(self, slug: str | None = None) -> None:
+        # Name the claimed slug when the caller knows it, so the response
+        # says exactly what to rename; without one (a missing slug cannot
+        # conflict, but other callers may not have it) keep the generic
+        # class message.
+        if slug is not None:
+            super().__init__(
+                _(
+                    "Dashboard cannot be restored because slug '%(slug)s' is "
+                    "already in use by another active dashboard. Rename one "
+                    "of the dashboards and retry.",
+                    slug=slug,
+                )
+            )
+            return
+        super().__init__()
 
 
 class DashboardDeleteFailedError(DeleteFailedError):

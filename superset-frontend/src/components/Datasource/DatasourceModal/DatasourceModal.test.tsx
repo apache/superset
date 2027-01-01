@@ -29,6 +29,7 @@ import {
 import fetchMock from 'fetch-mock';
 import { SupersetClient } from '@superset-ui/core';
 import { Constants } from '@superset-ui/core/components';
+import { getErrorMessageComponentRegistry } from 'src/components/ErrorMessage';
 import mockDatasource from 'spec/fixtures/mockDatasource';
 import React from 'react';
 import DatasourceModalComponent, { buildExtraJsonObject } from '.';
@@ -44,6 +45,7 @@ const SAVE_PAYLOAD = { new: 'data' };
 const SAVE_DATASOURCE_ENDPOINT = 'glob:*/api/v1/dataset/7?override_columns=*';
 const GET_DATASOURCE_ENDPOINT = 'glob:*/api/v1/dataset/7';
 const GET_DATABASE_ENDPOINT = 'glob:*/api/v1/database/?q=*';
+const SOURCE_COLUMNS_ENDPOINT = 'glob:*/datasource/external_metadata_by_name/*';
 
 const mockedProps = {
   datasource: mockDatasource['7__table'],
@@ -150,6 +152,36 @@ test('calls the onDatasourceSave function when the save button is clicked', asyn
   expect(JSON.parse(putCall?.options?.body as string).editors).toEqual([1]);
 });
 
+test('sends a cleared default datetime column as null so the save clears it', async () => {
+  cleanup();
+  const onDatasourceSave = jest.fn();
+
+  // Clearing the Select in the editor leaves `main_dttm_col` undefined.
+  const { main_dttm_col: _cleared, ...clearedDatasource } =
+    mockedProps.datasource;
+  renderAndWait({
+    ...mockedProps,
+    datasource: clearedDatasource as typeof mockedProps.datasource,
+    onDatasourceSave:
+      onDatasourceSave as unknown as typeof mockedProps.onDatasourceSave,
+  });
+  await waitForSaveEnabled();
+  fireEvent.click(screen.getByTestId('datasource-modal-save'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+  await waitFor(() => {
+    expect(onDatasourceSave).toHaveBeenCalled();
+  });
+  const putCall = fetchMock.callHistory
+    .calls()
+    .find(
+      call =>
+        call.url.includes('/api/v1/dataset/7') &&
+        call.options?.method === 'put',
+    );
+  const body = JSON.parse(putCall?.options?.body as string);
+  expect(body).toHaveProperty('main_dttm_col', null);
+});
+
 test('saves dataset certification from Settings without dropping Extra metadata', async () => {
   cleanup();
   renderAndWait({
@@ -234,6 +266,32 @@ test('shows existing dataset certification in Settings', async () => {
   );
   expect(screen.getByPlaceholderText('Certification details')).toHaveValue(
     'Source of truth',
+  );
+});
+
+test('disables save while a column sync preview is open', async () => {
+  fetchMock.get(SOURCE_COLUMNS_ENDPOINT, [
+    { column_name: 'brand_new', type: 'VARCHAR', is_dttm: false },
+  ]);
+  await waitForSaveEnabled();
+  await userEvent.click(screen.getByTestId('collection-tab-Columns'));
+  await userEvent.click(
+    screen.getByRole('button', { name: /sync columns from source/i }),
+  );
+  await screen.findByText(/review the changes from the source/i);
+
+  const saveButton = screen.getByTestId('datasource-modal-save');
+  expect(saveButton).toBeDisabled();
+  await userEvent.hover(saveButton.parentElement as HTMLElement);
+  expect(
+    await screen.findByText(
+      'Apply or Discard the changes from "Sync columns from source" first.',
+    ),
+  ).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  await waitFor(() =>
+    expect(screen.getByTestId('datasource-modal-save')).toBeEnabled(),
   );
 });
 
@@ -335,6 +393,102 @@ test('shows a conflict dialog instead of a generic error on 412', async () => {
     expect(conflictElements.length).toBeGreaterThan(0);
     expect(screen.queryByText('Error saving dataset')).not.toBeInTheDocument();
   } finally {
+    putSpy.mockRestore();
+  }
+});
+
+test('a save whose column refresh failed says it saved and can be saved again', async () => {
+  // The update commits before the column refresh runs. The 422 says so, and
+  // carries the ETag of the version the update wrote.
+  const putSpy = jest.spyOn(SupersetClient, 'put').mockRejectedValueOnce(
+    new Response(
+      JSON.stringify({
+        message:
+          'The dataset was saved, but its columns could not be refreshed ' +
+          'from its SQL: no such column: no_such_col',
+        saved: true,
+      }),
+      { status: 422, headers: { ETag: '"v2"' } },
+    ),
+  );
+  const onHide = jest.fn();
+  cleanup();
+  renderAndWait({ ...mockedProps, onHide, etag: '"v1"' } as typeof mockedProps);
+
+  try {
+    fireEvent.click(screen.getByTestId('datasource-modal-save'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    expect(
+      (await screen.findAllByText('Dataset saved, columns not refreshed'))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/no such column: no_such_col/).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText('Error saving dataset')).not.toBeInTheDocument();
+    // The editor stays open so the SQL can be fixed.
+    expect(onHide).not.toHaveBeenCalled();
+
+    // Saving again sends the saved version's ETag, not the one the modal
+    // opened with, so it isn't refused as a stale tab.
+    putSpy.mockClear();
+    fireEvent.click(screen.getByTestId('datasource-modal-save'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    expect(putSpy.mock.calls[0][0].headers).toEqual({ 'If-Match': '"v2"' });
+  } finally {
+    putSpy.mockRestore();
+  }
+});
+
+test('a saved edit whose refresh failed for another reason is not a failed save', async () => {
+  // Failures other than the dataset's SQL keep the SIP-40 error body, with
+  // `saved` and the saved version's ETag added.
+  const putSpy = jest.spyOn(SupersetClient, 'put').mockRejectedValueOnce(
+    new Response(
+      JSON.stringify({
+        errors: [
+          {
+            message: 'unable to open database file',
+            error_type: 'GENERIC_DB_ENGINE_ERROR',
+            level: 'error',
+            extra: {},
+          },
+        ],
+        saved: true,
+      }),
+      { status: 400, headers: { ETag: '"v2"' } },
+    ),
+  );
+  // Some errors, such as an OAuth2 redirect, need their own component.
+  const registry = getErrorMessageComponentRegistry();
+  registry.registerValue('GENERIC_DB_ENGINE_ERROR', ({ error }) => (
+    <div>Custom: {error.message}</div>
+  ));
+  cleanup();
+  renderAndWait({ ...mockedProps, etag: '"v1"' } as typeof mockedProps);
+
+  try {
+    fireEvent.click(screen.getByTestId('datasource-modal-save'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    expect(
+      (await screen.findAllByText('Dataset saved, columns not refreshed'))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText('Custom: unable to open database file').length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText('Error saving dataset')).not.toBeInTheDocument();
+
+    putSpy.mockClear();
+    fireEvent.click(screen.getByTestId('datasource-modal-save'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(putSpy).toHaveBeenCalledTimes(1));
+    expect(putSpy.mock.calls[0][0].headers).toEqual({ 'If-Match': '"v2"' });
+  } finally {
+    registry.remove('GENERIC_DB_ENGINE_ERROR');
     putSpy.mockRestore();
   }
 });

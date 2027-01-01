@@ -18,39 +18,12 @@
  */
 
 /**
- * Drill to detail lets a viewer open a modal of the underlying sample rows for a
- * chart — optionally filtered to a single data point — by either the chart's
- * "More Options" header menu or a right-click context menu on the chart body.
- * The modal calls the real `/datasource/samples` API, so this is genuinely
- * end-to-end: each test API-builds a hermetic dashboard from the `birth_names`
- * dataset, renders it in the browser, drives the real menus, and asserts the
- * resulting backend round-trip (the samples POST and the filter the modal
- * applies).
+ * Drill through the chart header or a data point and verify the samples request
+ * and modal filter. Table and Pivot expose DOM cells. For canvas charts, use
+ * the value offered by the context menu at the point hit by rightClickCanvasDatum.
+ * Big Number and Big Number with Trendline drill without a datum filter.
  *
- * Why the original suite was fully `describe.skip`:
- *   "it has issues with autoscrolling and the locked title flakes intricately
- *    when the rightClick is obstructed by the title."
- * That failure mode is Cypress-specific — Cypress auto-scrolls the target under
- * the sticky chart header before every action. Playwright scrolls once and the
- * target stays put, so the entry points are portable here.
- *
- * What is migrated, and how it is kept deterministic:
- *   - Modal mechanics (open from header menu, pagination, reload-resets-page)
- *     and the no-filter big-number drill use stable DOM elements.
- *   - Table and Pivot drills right-click real DOM cells (no canvas pixels).
- *   - Canvas (echarts) charts — Pie, Line, Scatter, generic/smooth/step
- *     time-series, Mixed, Box plot, Funnel, Gauge, Treemap — DID rely on
- *     hard-coded pixel coordinates in Cypress to land on a specific slice/point.
- *     Instead of reproducing those brittle pixels, these tests scan a stable
- *     region of the canvas (see `rightClickCanvasDatum`), read whichever value
- *     the drill submenu actually offers for the point under the cursor, drill by
- *     that value, and assert the SAME value round-trips into the modal filter.
- *     This exercises the full canvas → contextmenu → datum → samples pipeline
- *     while staying independent of exact geometry. `Big Number with Trendline`
- *     drills the whole chart (no datum filter), like `Big Number`.
- *
- * Excluded (kept out, matching the original's own `describe.skip`s): Bar, Area,
- * World Map, Radar — skipped upstream for chart-specific reasons.
+ * This suite omits Bar, Area, World Map and Radar, which the Cypress suite skips too.
  */
 import {
   testWithAssets,
@@ -117,13 +90,9 @@ async function buildSingleChartDashboard(
  * context menu offers an *enabled* "Drill to detail by" submenu (a miss renders
  * that item disabled, as a plain menu item rather than a submenu title).
  *
- * echarts renders to a single canvas, so there is no per-datum DOM element to
- * target and the exact pixel of a mark depends on chart geometry (donut hole,
- * legend size, axis padding). Rather than hard-code Cypress's brittle pixel
- * coordinates, this scans a small set of candidate points — a radial ring for
- * pie/radial charts, a grid for cartesian charts — and stops at the first that
- * lands on a mark. The drill value is then whatever that mark represents, so the
- * caller asserts a value round-trip rather than a specific geometry.
+ * Canvas marks have no DOM locators and their pixels vary with the layout.
+ * Probe a ring for radial charts or a grid for cartesian charts, then assert
+ * the selected mark's value round-trips.
  */
 async function rightClickCanvasDatum(
   page: Page,

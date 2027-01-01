@@ -41,6 +41,7 @@ import {
   getLegendScrollDataIndex,
   getColtypesMapping,
   extractGroupbyLabel,
+  sanitizeHtml,
 } from '../utils/series';
 import { resolveLegendLayout } from '../utils/legendLayout';
 import { convertInteger } from '../utils/convertInteger';
@@ -63,7 +64,7 @@ function formatTooltip(
     return '';
   }
 
-  const { dataIndex, name } = axisParams[0];
+  const [{ dataIndex, name }] = axisParams;
   const title =
     (typeof dataIndex === 'number'
       ? categoryLabels.at(dataIndex)
@@ -71,11 +72,11 @@ function formatTooltip(
     (typeof name === 'string' ? categoryByKey.get(name) : undefined) ??
     name;
   const rows = axisParams.map(param => [
-    param.seriesName!,
+    sanitizeHtml(param.seriesName!),
     formatter(Math.abs(param.value as number)),
   ]);
 
-  return tooltipHtml(rows, title);
+  return tooltipHtml(rows, sanitizeHtml(title));
 }
 
 export default function transformProps(
@@ -95,7 +96,7 @@ export default function transformProps(
     emitCrossFilters,
   } = chartProps;
   const refs: Refs = {};
-  const { data = [] } = queriesData[0];
+  const [{ data = [] }] = queriesData;
   const {
     setDataMask = () => {},
     onContextMenu,

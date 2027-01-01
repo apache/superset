@@ -1516,3 +1516,105 @@ def test_rebuilt_paginated_table_executes_full_limit(
     )
     mocks["ChartDataCommand"].return_value.run.assert_called_once_with()
     assert json.loads(chart.params) == form_data
+
+
+def _saved_paged_context(window_totals: bool) -> dict[str, Any]:
+    """A saved query context of a server-paginated table on its third page."""
+    data_query: dict[str, Any] = {
+        "columns": ["country"],
+        "metrics": ["count"],
+        "row_limit": 10,
+        "row_offset": 20,
+        "post_processing": [],
+    }
+    queries = [
+        data_query,
+        {
+            "columns": ["country"],
+            "metrics": ["count"],
+            "row_limit": 1000,
+            "row_offset": 0,
+            "is_rowcount": True,
+        },
+    ]
+    if window_totals:
+        data_query["post_processing"] = [
+            {
+                "operation": "contribution",
+                "options": {
+                    "columns": ["count"],
+                    "rename_columns": ["%count"],
+                    "window_row_limit": 1000,
+                },
+            }
+        ]
+        queries.append(
+            {
+                "columns": [],
+                "metrics": ["count"],
+                "row_limit": 1000,
+                "row_offset": 0,
+                "is_window_totals": True,
+            }
+        )
+    return {
+        "form_data": {
+            "viz_type": "table",
+            "server_pagination": True,
+            "server_page_length": 10,
+            "row_limit": 1000,
+        },
+        "queries": queries,
+    }
+
+
+@pytest.mark.parametrize("window_totals", [False, True])
+def test_saved_paginated_table_executes_full_limit(
+    mocks: dict[str, Any], window_totals: bool
+) -> None:
+    """A saved paged table runs one full-limit query and writes one sheet."""
+    saved = _saved_paged_context(window_totals)
+    chart = _chart(20, "Saved", viz_type="table")
+    chart.query_context = json.dumps(saved)
+    mocks["get_charts_in_layout_order"].return_value = [chart]
+    mocks["ChartDataCommand"].return_value.run.return_value = {
+        "queries": [{"colnames": ["country"], "data": [{"country": "US"}]}]
+    }
+
+    _run()
+
+    payload = mocks["ChartDataQueryContextSchema"].return_value.load.call_args.args[0]
+    assert payload["queries"] == [
+        {
+            "columns": ["country"],
+            "metrics": ["count"],
+            "row_limit": 1000,
+            "row_offset": 0,
+            "post_processing": [
+                {
+                    "operation": "contribution",
+                    "options": {"columns": ["count"], "rename_columns": ["%count"]},
+                }
+            ]
+            if window_totals
+            else [],
+        }
+    ]
+    assert json.loads(chart.query_context) == saved
+
+
+def test_saved_unpaginated_context_executes_as_saved(mocks: dict[str, Any]) -> None:
+    """A saved context without server pagination runs its queries unchanged."""
+    saved = _saved_paged_context(window_totals=True)
+    saved["form_data"]["server_pagination"] = False
+    chart = _chart(20, "Saved", viz_type="table")
+    chart.query_context = json.dumps(saved)
+    mocks["get_charts_in_layout_order"].return_value = [chart]
+    mocks["ChartDataCommand"].return_value.run.return_value = {
+        "queries": [{"colnames": ["country"], "data": [{"country": "US"}]}]
+    }
+
+    _run()
+
+    payload = mocks["ChartDataQueryContextSchema"].return_value.load.call_args.args[0]
+    assert payload["queries"] == saved["queries"]

@@ -42,7 +42,7 @@ spec:
         checksum/superset_config.py: {{ include "superset.config" . | sha256sum }}
         checksum/superset_bootstrap.sh: {{ tpl .Values.bootstrapScript . | sha256sum }}
         checksum/database: {{ .Values.database | toYaml | sha256sum }}
-        checksum/redis: {{ .Values.cache | toYaml | sha256sum }}
+        checksum/redis: {{ include "superset.redis.env" . | sha256sum }}
         checksum/config: {{ .Values.config | toYaml | sha256sum }}
         checksum/featureFlags: {{ .Values.featureFlags | toYaml | sha256sum }}
         checksum/extraConfigs: {{ .Values.extraConfigs | toYaml | sha256sum }}
@@ -80,7 +80,7 @@ spec:
       {{- if or .Values.supersetMcp.initContainers .Values.supersetMcp.extraInitContainers }}
       initContainers:
       {{- if .Values.supersetMcp.initContainers }}
-      {{-  tpl (toYaml .Values.supersetMcp.initContainers) . | nindent 6 }}
+      {{- tpl (include "superset.initContainers" (dict "containers" .Values.supersetMcp.initContainers "context" $)) . | trim | nindent 6 }}
       {{- end }}
       {{- if .Values.supersetMcp.extraInitContainers }}
       {{-  tpl (toYaml .Values.supersetMcp.extraInitContainers) . | nindent 6 }}

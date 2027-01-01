@@ -17,7 +17,8 @@
  * under the License.
  */
 import { useEffect } from 'react';
-import { useDispatch, useSelector } from 'react-redux';
+import { useSelector } from 'react-redux';
+import { useAppDispatch } from 'src/SqlLab/hooks/useAppDispatch';
 import { isFeatureEnabled, FeatureFlag } from '@superset-ui/core';
 import { css } from '@apache-superset/core/theme';
 import { useSqlLabInitialState } from 'src/hooks/apiResources/sqlLab';
@@ -41,7 +42,7 @@ export default function SqlLab() {
   const { data, isLoading, isError, error, fulfilledTimeStamp, refetch } =
     useSqlLabInitialState();
   const shouldInitialize = lastInitializedAt <= (fulfilledTimeStamp || 0);
-  const dispatch = useDispatch();
+  const dispatch = useAppDispatch();
 
   const initBootstrapData = useEffectEvent(
     (sqlLabInitialState: InitialState) => {

@@ -16,9 +16,10 @@
 # under the License.
 """Internal task update commands for GTF internal use only.
 
-These commands perform zero-read updates using targeted SQL UPDATE statements.
-They're designed for use by TaskContext and executor code where the framework
-owns the authoritative state and doesn't need to read before writing.
+These commands write with targeted SQL UPDATE statements without reading the
+task's current values first. They're designed for use by TaskContext and
+executor code where the framework owns the authoritative state. The only reads
+are the row lock and the database clock that stamp ``changed_on``.
 
 Unlike UpdateTaskCommand, these commands:
 - Do NOT fetch the task entity before updating
@@ -47,10 +48,11 @@ logger = logging.getLogger(__name__)
 
 class InternalUpdateTaskCommand(BaseCommand):
     """
-    Zero-read task update command for properties/payload.
+    Task update command for properties/payload that doesn't read them first.
 
     This command directly writes properties and/or payload to the database
-    without reading the current values first. The caller (TaskContext)
+    without reading the current values first (it only locks the row and reads
+    the database clock to stamp ``changed_on``). The caller (TaskContext)
     maintains the authoritative cached state and passes complete merged
     values to write.
 
@@ -100,7 +102,7 @@ class InternalUpdateTaskCommand(BaseCommand):
     @transaction(on_error=partial(on_error, reraise=TaskUpdateFailedError))
     def _run_in_transaction(self) -> bool:
         """
-        Execute zero-read update.
+        Write properties and/or payload without reading their current values.
 
         :returns: True if task was updated, False if not found or nothing to update
         """
@@ -156,6 +158,7 @@ class InternalStatusTransitionCommand(BaseCommand):
         properties: TaskProperties | None = None,
         set_started_at: bool = False,
         set_ended_at: bool = False,
+        set_heartbeat: bool = False,
     ):
         """
         Initialize status transition command.
@@ -170,6 +173,7 @@ class InternalStatusTransitionCommand(BaseCommand):
             Should be True for PENDING → IN_PROGRESS transitions.
         :param set_ended_at: If True, also set ended_at to current timestamp.
             Should be True for terminal status transitions.
+        :param set_heartbeat: If True, also stamp last_heartbeat in the same update.
         """
         self._task_uuid = task_uuid
         self._new_status = new_status
@@ -177,6 +181,7 @@ class InternalStatusTransitionCommand(BaseCommand):
         self._properties = properties
         self._set_started_at = set_started_at
         self._set_ended_at = set_ended_at
+        self._set_heartbeat = set_heartbeat
 
     def validate(self) -> None:
         """No validation needed for internal command."""
@@ -220,4 +225,5 @@ class InternalStatusTransitionCommand(BaseCommand):
             properties=self._properties,
             set_started_at=self._set_started_at,
             set_ended_at=self._set_ended_at,
+            set_heartbeat=self._set_heartbeat,
         )

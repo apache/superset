@@ -26,6 +26,7 @@ from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import ngettext
 from sqlalchemy import inspect
 
+from superset.commands.exceptions import CommandException
 from superset.commands.importers.exceptions import (
     IncorrectFormatError,
     NoValidFilesFoundError,
@@ -36,6 +37,7 @@ from superset.commands.importers.v1.utils import (
 )
 from superset.commands.query.delete import DeleteSavedQueryCommand
 from superset.commands.query.exceptions import (
+    SavedQueryDatabaseAccessError,
     SavedQueryDeleteFailedError,
     SavedQueryLabelDuplicateError,
     SavedQueryNotFoundError,
@@ -43,6 +45,7 @@ from superset.commands.query.exceptions import (
 from superset.commands.query.export import ExportSavedQueriesCommand
 from superset.commands.query.importers.dispatcher import ImportSavedQueriesCommand
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
+from superset.daos.database import DatabaseDAO
 from superset.daos.query import SavedQueryDAO
 from superset.databases.filters import DatabaseFilter
 from superset.extensions import db, event_logger
@@ -60,7 +63,11 @@ from superset.queries.saved_queries.schemas import (
     openapi_spec_methods_override,
     validate_label,
 )
-from superset.utils.core import send_export_zip, write_zip_entry
+from superset.utils.core import (
+    parse_boolean_string,
+    send_export_zip,
+    write_zip_entry,
+)
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
     parse_json_form_field,
@@ -68,6 +75,7 @@ from superset.views.base_api import (
     requires_form_data,
     statsd_metrics,
 )
+from superset.views.error_handling import command_exception_response
 from superset.views.filters import BaseFilterRelatedUsers, FilterRelatedUsers
 
 logger = logging.getLogger(__name__)
@@ -138,7 +146,11 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
         "tags.name",
         "tags.type",
     ]
-    list_select_columns = list_columns + ["changed_by_fk", "changed_on"]
+    list_select_columns = list_columns + [
+        "changed_by_fk",
+        "changed_on",
+        "extra_json",
+    ]
     add_columns = [
         "db_id",
         "description",
@@ -206,7 +218,34 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
         item.user = g.user
         if item.label:
             item.label = item.label.strip()
+        self._validate_database_access(item)
         self._validate_label_uniqueness(item)
+
+    def _validate_database_access(self, item: SavedQuery) -> None:
+        """
+        Reject a database the caller cannot access.
+
+        ``db_id`` is client-writable, while the related-field endpoint only
+        ever offers databases the caller has a database, catalog, schema, or
+        datasource grant for (``DatabaseFilter``). Resolving through
+        ``DatabaseDAO`` applies that same scope, so a direct API call cannot
+        attach a saved query to an inaccessible database and then read its
+        configuration back through list/show/export. Updates that leave the
+        database untouched are not checked, so a saved query whose database
+        access was revoked remains editable. A nonexistent id gets the same
+        response as an inaccessible one.
+        """
+        if item.db_id is None:
+            return
+        if item.id is not None and not inspect(item).attrs.db_id.history.has_changes():
+            return
+        with db.session.no_autoflush:
+            database = DatabaseDAO.find_by_id(item.db_id)
+        if database is None:
+            # Discard the rejected values so a later commit on this session
+            # (e.g. event logging) cannot persist them.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            raise SavedQueryDatabaseAccessError()
 
     def _validate_label_uniqueness(self, item: SavedQuery) -> None:
         """
@@ -409,6 +448,11 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
                         "databases/db.yaml") and values are JSON objects mapping
                         JSONPath expressions to secrets.
                       type: string
+                    ignore_unknown_fields:
+                      description: >-
+                        skip fields this Superset version doesn't recognise;
+                        skipped fields are returned in `warnings`
+                      type: boolean
           responses:
             200:
               description: Saved Query import result
@@ -419,6 +463,13 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
                     properties:
                       message:
                         type: string
+                      warnings:
+                        description: >-
+                          fields skipped because this Superset version doesn't
+                          recognise them, as `<file>: <field path>`
+                        type: array
+                        items:
+                          type: string
             400:
               $ref: '#/components/responses/400'
             401:
@@ -441,6 +492,9 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
 
         passwords = parse_json_form_field("passwords")
         overwrite = request.form.get("overwrite") == "true"
+        ignore_unknown_fields = parse_boolean_string(
+            request.form.get("ignore_unknown_fields", "false")
+        )
         ssh_tunnel_passwords = parse_json_form_field("ssh_tunnel_passwords")
         ssh_tunnel_private_keys = parse_json_form_field("ssh_tunnel_private_keys")
         ssh_tunnel_priv_key_passwords = parse_json_form_field(
@@ -452,10 +506,16 @@ class SavedQueryRestApi(BaseSupersetModelRestApi):
             contents,
             passwords=passwords,
             overwrite=overwrite,
+            ignore_unknown_fields=ignore_unknown_fields,
             ssh_tunnel_passwords=ssh_tunnel_passwords,
             ssh_tunnel_private_keys=ssh_tunnel_private_keys,
             ssh_tunnel_priv_key_passwords=ssh_tunnel_priv_key_passwords,
             encrypted_extra_secrets=encrypted_extra_secrets,
         )
-        command.run()
-        return self.response(200, message="OK")
+        try:
+            command.run()
+        except CommandException as ex:
+            # Return the same well-formed error body as the global
+            # CommandException handler for expected, client-caused failures.
+            return command_exception_response(ex)
+        return self.response(200, message="OK", warnings=command.warnings)

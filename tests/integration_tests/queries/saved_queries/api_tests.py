@@ -29,7 +29,7 @@ import rison
 from freezegun import freeze_time
 from sqlalchemy.sql import func, and_
 
-from superset import db
+from superset import db, security_manager
 from superset.models.core import Database
 from superset.models.core import FavStar
 from superset.models.sql_lab import SavedQuery
@@ -37,7 +37,7 @@ from superset.tags.models import ObjectType, Tag, TaggedObject
 from superset.utils.database import get_example_database
 from superset.utils import json
 
-from tests.integration_tests.base_tests import SupersetTestCase
+from tests.integration_tests.base_tests import capture_statements, SupersetTestCase
 from tests.integration_tests.constants import ADMIN_USERNAME, GAMMA_SQLLAB_USERNAME
 from tests.integration_tests.fixtures.importexport import (
     database_config,
@@ -241,6 +241,37 @@ class TestSavedQueryApi(SupersetTestCase):
         assert rv.status_code == 200
         data = json.loads(rv.data.decode("utf-8"))
         assert data["count"] == len(saved_queries)
+
+    def test_get_list_saved_query_statement_count_is_per_page(self):
+        """
+        Saved Query API: Test get list does not run a statement per row
+        """
+        saved_queries = [
+            self.insert_default_saved_query(label=f"label{cx}", schema=f"schema{cx}")
+            for cx in range(SAVED_QUERIES_FIXTURE_COUNT)
+        ]
+        # Keep a reference so the session does not drop and reload the database.
+        database = get_example_database()  # noqa: F841
+        try:
+            self.login(ADMIN_USERNAME)
+
+            def get_list(page_size: int):
+                query = {"page_size": page_size}
+                return self.client.get(f"api/v1/saved_query/?q={rison.dumps(query)}")
+
+            get_list(1)
+            counts = {}
+            for page_size in (1, SAVED_QUERIES_FIXTURE_COUNT):
+                with capture_statements() as statements:
+                    rv = get_list(page_size)
+                assert rv.status_code == 200
+                assert len(json.loads(rv.data.decode("utf-8"))["result"]) == page_size
+                counts[page_size] = len(statements)
+            assert counts[1] == counts[SAVED_QUERIES_FIXTURE_COUNT]
+        finally:
+            for saved_query in saved_queries:
+                db.session.delete(saved_query)
+            db.session.commit()
 
     @pytest.mark.usefixtures("create_saved_queries")
     def test_get_list_sort_saved_query(self):
@@ -849,6 +880,106 @@ class TestSavedQueryApi(SupersetTestCase):
         finally:
             self._delete_saved_queries_by_label("other users label")
 
+    def test_create_saved_query_inaccessible_database(self) -> None:
+        """
+        Saved Query API: Test create rejects a database the user cannot access
+        """
+        example_db = get_example_database()
+        other_db = Database(database_name="inaccessible_db", sqlalchemy_uri="sqlite://")
+        db.session.add(other_db)
+        db.session.commit()
+        self.login(GAMMA_SQLLAB_USERNAME)
+        try:
+            rv = self._post_saved_query("inaccessible db label", other_db.id)
+            assert rv.status_code == 422
+            assert "Database not found." in rv.data.decode("utf-8")
+            assert (
+                db.session.query(SavedQuery)
+                .filter(SavedQuery.label == "inaccessible db label")
+                .count()
+                == 0
+            )
+            # The same user can still create a query on an accessible database.
+            assert (
+                self._post_saved_query("accessible db label", example_db.id).status_code
+                == 201
+            )
+        finally:
+            self._delete_saved_queries_by_label("inaccessible db label")
+            self._delete_saved_queries_by_label("accessible db label")
+            db.session.delete(other_db)
+            db.session.commit()
+
+    def test_create_saved_query_nonexistent_database(self) -> None:
+        """
+        Saved Query API: Test create rejects a nonexistent database id
+        """
+        max_id = db.session.query(func.max(Database.id)).scalar() or 0
+        self.login(ADMIN_USERNAME)
+        rv = self._post_saved_query("nonexistent db label", max_id + 99999)
+        assert rv.status_code == 422
+        assert "Database not found." in rv.data.decode("utf-8")
+        assert (
+            db.session.query(SavedQuery)
+            .filter(SavedQuery.label == "nonexistent db label")
+            .count()
+            == 0
+        )
+
+    def test_update_saved_query_to_inaccessible_database(self) -> None:
+        """
+        Saved Query API: Test update rejects repointing to a database the
+        user cannot access
+        """
+        example_db = get_example_database()
+        other_db = Database(database_name="inaccessible_db", sqlalchemy_uri="sqlite://")
+        db.session.add(other_db)
+        db.session.commit()
+        saved_query = self.insert_default_saved_query(
+            label="repoint label", username=GAMMA_SQLLAB_USERNAME
+        )
+        self.login(GAMMA_SQLLAB_USERNAME)
+        try:
+            rv = self.client.put(
+                f"api/v1/saved_query/{saved_query.id}",
+                json={"db_id": other_db.id},
+            )
+            assert rv.status_code == 422
+            db.session.expire_all()
+            model = db.session.query(SavedQuery).get(saved_query.id)
+            assert model.db_id == example_db.id
+        finally:
+            self._delete_saved_queries_by_label("repoint label")
+            db.session.delete(other_db)
+            db.session.commit()
+
+    def test_update_saved_query_unchanged_inaccessible_database(self) -> None:
+        """
+        Saved Query API: Test a saved query whose database access was revoked
+        stays editable as long as the database is not changed
+        """
+        other_db = Database(database_name="inaccessible_db", sqlalchemy_uri="sqlite://")
+        db.session.add(other_db)
+        db.session.commit()
+        gamma = self.get_user(GAMMA_SQLLAB_USERNAME)
+        saved_query = self.insert_saved_query(
+            "revoked db label",
+            "SELECT 1",
+            db_id=other_db.id,
+            created_by=gamma,
+        )
+        self.login(GAMMA_SQLLAB_USERNAME)
+        try:
+            rv = self.client.put(
+                f"api/v1/saved_query/{saved_query.id}",
+                json={"description": "edited", "sql": "SELECT 2"},
+            )
+            assert rv.status_code == 200
+        finally:
+            self._delete_saved_queries_by_label("revoked db label")
+            db.session.delete(other_db)
+            db.session.commit()
+
     def test_update_saved_query_keeps_own_label(self) -> None:
         """
         Saved Query API: Test update may resubmit the saved query's own label
@@ -1191,7 +1322,7 @@ class TestSavedQueryApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
 
         assert rv.status_code == 200
-        assert response == {"message": "OK"}
+        assert response == {"message": "OK", "warnings": []}
         database = (
             db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
         )
@@ -1207,3 +1338,126 @@ class TestSavedQueryApi(SupersetTestCase):
         db.session.delete(saved_query)
         db.session.delete(database)
         db.session.commit()
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_saved_queries_overwrite(self, mock_add_permissions):
+        """
+        Saved Query API: Test import existing saved query returns a typed 422,
+        not an unhandled 500, when overwrite is not passed.
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/saved_query/import/"
+
+        buf = self.create_saved_query_import()
+        form_data = {
+            "formData": (buf, "saved_query.zip"),
+        }
+        rv = self.client.post(uri, data=form_data, content_type="multipart/form-data")
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 200
+        assert response == {"message": "OK", "warnings": []}
+
+        # import again without overwrite flag: the existing saved query should
+        # be rejected with a typed 422 validation error (not a 500), and the
+        # exception must be caught locally by the endpoint rather
+        # than escaping to Flask's generic exception-dispatch machinery.
+        buf = self.create_saved_query_import()
+        form_data = {
+            "formData": (buf, "saved_query.zip"),
+        }
+        rv = self.client.post(uri, data=form_data, content_type="multipart/form-data")
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 422
+        assert len(response["errors"]) == 1
+        error = response["errors"][0]
+        assert error["message"].startswith("Error importing saved_queries")
+        assert error["error_type"] == "GENERIC_COMMAND_ERROR"
+        assert error["level"] == "warning"
+        assert "already exists and `overwrite=true` was not passed" in str(
+            error["extra"]
+        )
+
+        # import with overwrite flag
+        buf = self.create_saved_query_import()
+        form_data = {
+            "formData": (buf, "saved_query.zip"),
+            "overwrite": "true",
+        }
+        rv = self.client.post(uri, data=form_data, content_type="multipart/form-data")
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 200
+        assert response == {"message": "OK", "warnings": []}
+
+        database = (
+            db.session.query(Database).filter_by(uuid=database_config["uuid"]).one()
+        )
+        saved_query = (
+            db.session.query(SavedQuery)
+            .filter_by(uuid=saved_queries_config["uuid"])
+            .one()
+        )
+
+        db.session.delete(saved_query)
+        db.session.delete(database)
+        db.session.commit()
+
+    def test_saved_query_kept_when_its_owner_is_deleted(self) -> None:
+        """
+        Saved Query API: a deleted user's saved query is kept, and only
+        admins can still edit or delete it
+        """
+        username = "saved_query_owner_to_delete"
+        self.create_user_with_roles(username, ["Gamma", "sql_lab"])
+        owner = self.get_user(username)
+        # Insert directly: the fresh user has no database grant, and creating
+        # through the API requires access to the referenced database.
+        # ``insert_saved_query`` only sets ``created_by``, so set ``user``
+        # too, as creating through the API would.
+        saved_query = self.insert_saved_query(
+            "left behind",
+            "SELECT 1",
+            db_id=get_example_database().id,
+            created_by=owner,
+            schema="schema1",
+        )
+        saved_query.user = owner
+        db.session.commit()
+        assert saved_query.user_id == owner.id
+        query_id = saved_query.id
+        uri = f"api/v1/saved_query/{query_id}"
+        self.logout()
+
+        try:
+            self.login(ADMIN_USERNAME)
+            user_id = self.get_user(username).id
+            rv = self.client.delete(f"api/v1/security/users/{user_id}")
+            assert rv.status_code == 200
+            db.session.expire_all()
+            query = db.session.query(SavedQuery).get(query_id)
+            assert query is not None
+            assert query.created_by_fk is None
+            assert query.user_id is None
+
+            assert self.client.get(uri).status_code == 200
+            assert self.client.put(uri, json={"label": "renamed"}).status_code == 200
+            self.logout()
+
+            self.login(GAMMA_SQLLAB_USERNAME)
+            assert self.client.get(uri).status_code == 404
+            assert self.client.put(uri, json={"label": "mine"}).status_code == 404
+            assert self.client.delete(uri).status_code == 404
+            self.logout()
+
+            self.login(ADMIN_USERNAME)
+            assert self.client.delete(uri).status_code == 200
+            db.session.expire_all()
+            assert db.session.query(SavedQuery).get(query_id) is None
+        finally:
+            if query := db.session.query(SavedQuery).get(query_id):
+                db.session.delete(query)
+            if user := security_manager.find_user(username):
+                db.session.delete(user)
+            db.session.commit()

@@ -116,7 +116,7 @@ let query: any;
 
 function setupQueryEditors() {
   newState = { ...initialState };
-  defaultQueryEditor = newState.queryEditors[0];
+  [defaultQueryEditor] = newState.queryEditors;
   const action = {
     type: actions.ADD_QUERY_EDITOR,
     queryEditor: { ...initialState.queryEditors[0], id: 'abcd' },
@@ -164,7 +164,7 @@ test('should remove a query editor', () => {
 });
 test('should select the latest query editor when tabHistory is empty', () => {
   setupQueryEditors();
-  const currentQE = newState.queryEditors[0];
+  const [currentQE] = newState.queryEditors;
   newState = {
     ...initialState,
     tabHistory: [initialState.queryEditors[0].id],
@@ -454,7 +454,7 @@ function setupTables() {
     table: newTable,
   };
   newState = sqlLabReducer(initialState, action);
-  newTable = newState.tables[0];
+  [newTable] = newState.tables;
 }
 test('should add a table', () => {
   setupTables();
@@ -848,4 +848,21 @@ test('updates queries that have already been completed', () => {
     actions.clearInactiveQueries(Date.now()),
   );
   expect(newState.queries.abcd.state).toBe(QueryState.Success);
+});
+
+test('should persist description when a query editor is saved', () => {
+  setupQueryEditors();
+  const action = {
+    type: actions.QUERY_EDITOR_SAVED,
+    clientId: qe!.id,
+    query: { name: 'Saved name', description: 'Saved description' },
+    result: { remoteId: 99 },
+  } as unknown as SqlLabAction;
+
+  newState = sqlLabReducer(newState, action);
+  const saved = newState.queryEditors.find(editor => editor.id === qe!.id);
+
+  expect(saved?.remoteId).toBe(99);
+  expect(saved?.name).toBe('Saved name');
+  expect(saved?.description).toBe('Saved description');
 });

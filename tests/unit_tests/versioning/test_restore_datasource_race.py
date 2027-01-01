@@ -63,7 +63,7 @@ def capture_session(app: SupersetApp) -> Iterator[Session]:
 def test_concurrent_view_delete_cannot_leave_restored_chart_dangling(
     capture_session: Session,
 ) -> None:
-    """sc-123446: a view deleted by another connection right after the
+    """A view deleted by another connection right after the
     datasource check must not leave the restored chart pointing at it."""
     layer: SemanticLayer = SemanticLayer(
         uuid=uuid4(), name="layer", type="test", configuration="{}"

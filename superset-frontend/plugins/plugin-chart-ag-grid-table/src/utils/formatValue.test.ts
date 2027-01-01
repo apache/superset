@@ -91,3 +91,23 @@ test('valueFormatter applies the small number format to currency columns', () =>
   ).toBe('$ 10.00');
   expect(valueFormatter(makeParams(0.1), currencyColumn)).toBe('$ 10.00');
 });
+
+const throwingFormatter = (() => {
+  throw new Error('bad format');
+}) as unknown as InputColumn['formatter'];
+
+test('formatColumnValue falls back to the raw value when the formatter throws', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const column = makeColumn({ formatter: throwingFormatter, config: {} });
+  expect(
+    formatColumnValue(column as unknown as DataColumnMeta, 1234.5),
+  ).toEqual([false, '1234.5']);
+  warn.mockRestore();
+});
+
+test('valueFormatter falls back to the raw value when the formatter throws', () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const column = makeColumn({ formatter: throwingFormatter, config: {} });
+  expect(valueFormatter(makeParams(1234.5), column)).toBe('1234.5');
+  warn.mockRestore();
+});

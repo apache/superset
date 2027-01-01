@@ -23,7 +23,7 @@ from flask import current_app, g
 from flask_appbuilder.models.sqla import Model
 from marshmallow import ValidationError
 
-from superset import security_manager
+from superset import db, security_manager
 from superset.commands.base import BaseCommand, CreateMixin
 from superset.commands.chart.exceptions import (
     ChartCreateFailedError,
@@ -50,8 +50,12 @@ logger = logging.getLogger(__name__)
 
 
 class CreateChartCommand(CreateMixin, BaseCommand):
-    def __init__(self, data: dict[str, Any]):
+    def __init__(
+        self, data: dict[str, Any], *, bind_query_context: bool = False
+    ) -> None:
+        """Optionally bind caller-synthesized query context before committing."""
         self._properties = data.copy()
+        self._bind_query_context = bind_query_context
 
         if params_str := self._properties.get("params"):
             params = json.loads(params_str)
@@ -62,28 +66,42 @@ class CreateChartCommand(CreateMixin, BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=ChartCreateFailedError))
     def run(self) -> Model:
-        self.validate()
-        self._properties["last_saved_at"] = datetime.now()
-        self._properties["last_saved_by"] = g.user
-        chart = ChartDAO.create(attributes=self._properties)
+        properties = self._validated_properties()
+        properties["last_saved_at"] = datetime.now()
+        properties["last_saved_by"] = g.user
+        chart = ChartDAO.create(attributes=properties)
+        if self._bind_query_context and chart.query_context:
+            from superset.commands.chart.query_context_builder import (
+                bind_slice_id_to_stored_context,
+            )
+
+            db.session.flush()
+            chart.query_context = bind_slice_id_to_stored_context(
+                chart.query_context, chart.id
+            )
         # Touch attached dashboards to bump changed_on/changed_by (resolves #44305).
         # Ensures adding a chart updates the dashboard's last modified state.
-        touch_dashboards(self._properties.get("dashboards"))
+        touch_dashboards(properties.get("dashboards"))
         if after_create := current_app.config.get("AFTER_ASSET_CREATE"):
             after_create(chart, "chart")
         return chart
 
     def validate(self) -> None:
-        exceptions = []
-        datasource_type = self._properties["datasource_type"]
-        datasource_id = self._properties["datasource_id"]
-        dashboard_ids = self._properties.get("dashboards", [])
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:
+        """Check the payload and return a copy with its references resolved."""
+        properties = self._properties.copy()
+        exceptions: list[ValidationError] = []
+        datasource_type = properties["datasource_type"]
+        datasource_id = properties["datasource_id"]
+        dashboard_ids = properties.get("dashboards", [])
 
         # Validate/Populate datasource
         try:
             validate_chart_datasource_type(datasource_type)
             datasource = get_datasource_by_id(datasource_id, datasource_type)
-            self._properties["datasource_name"] = datasource.name
+            properties["datasource_name"] = datasource.name
             raise_for_saved_query_ownership(datasource)
             raise_for_chart_datasource_access(datasource)
         except SupersetSecurityException as ex:
@@ -92,7 +110,7 @@ class CreateChartCommand(CreateMixin, BaseCommand):
             exceptions.append(ex)
 
         validate_query_context_datasource(
-            self._properties.get("query_context"),
+            properties.get("query_context"),
             datasource_id,
             datasource_type,
             exceptions,
@@ -105,9 +123,10 @@ class CreateChartCommand(CreateMixin, BaseCommand):
         for dash in dashboards:
             if dash.is_managed_externally or not security_manager.is_editor(dash):
                 raise DashboardsForbiddenError()
-        self._properties["dashboards"] = dashboards
+        properties["dashboards"] = dashboards
 
-        populate_subjects(self._properties, exceptions)
+        populate_subjects(properties, exceptions)
 
         if exceptions:
             raise ChartInvalidError(exceptions=exceptions)
+        return properties

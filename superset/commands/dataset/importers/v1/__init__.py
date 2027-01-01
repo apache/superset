@@ -20,7 +20,6 @@ from typing import Any, Optional
 from marshmallow import Schema
 from sqlalchemy.orm import Session  # noqa: F401
 
-from superset.commands.database.importers.v1.utils import import_database
 from superset.commands.dataset.exceptions import (
     DatasetImportError,
     MultiCatalogDisabledValidationError,
@@ -28,6 +27,10 @@ from superset.commands.dataset.exceptions import (
 from superset.commands.dataset.importers.v1.utils import import_dataset
 from superset.commands.exceptions import CommandInvalidError
 from superset.commands.importers.v1 import ImportModelsCommand
+from superset.commands.importers.v1.errors import (
+    import_databases,
+    import_error_context,
+)
 from superset.daos.dataset import DatasetDAO
 from superset.databases.schemas import ImportV1DatabaseSchema
 from superset.datasets.schemas import ImportV1DatasetSchema
@@ -46,6 +49,10 @@ class ImportDatasetsCommand(ImportModelsCommand):
     }
     import_error = DatasetImportError
 
+    def _dataset_overwrite(self) -> bool:
+        """Whether this command writes existing bundled datasets."""
+        return self.overwrite
+
     @staticmethod
     def _import(
         configs: dict[str, Any],
@@ -61,11 +68,7 @@ class ImportDatasetsCommand(ImportModelsCommand):
                 database_uuids.add(config["database_uuid"])
 
         # import related databases
-        database_ids: dict[str, int] = {}
-        for file_name, config in configs.items():
-            if file_name.startswith("databases/") and config["uuid"] in database_uuids:
-                database = import_database(config, overwrite=False)
-                database_ids[str(database.uuid)] = database.id
+        database_ids, database_configs = import_databases(configs, database_uuids)
 
         # import datasets with the correct parent ref
         for file_name, config in configs.items():
@@ -74,11 +77,14 @@ class ImportDatasetsCommand(ImportModelsCommand):
                 and config["database_uuid"] in database_ids
             ):
                 config["database_id"] = database_ids[config["database_uuid"]]
-                try:
-                    import_dataset(config, overwrite=overwrite)
-                except MultiCatalogDisabledValidationError as ex:
-                    # surface as a 422 validation error instead of a generic 500
-                    raise CommandInvalidError(
-                        "; ".join(str(message) for message in ex.messages),
-                        [ex],
-                    ) from ex
+                with import_error_context(
+                    file_name, database_configs[config["database_uuid"]]
+                ):
+                    try:
+                        import_dataset(config, overwrite=overwrite)
+                    except MultiCatalogDisabledValidationError as ex:
+                        # surface as a 422 validation error instead of a 500
+                        raise CommandInvalidError(
+                            "; ".join(str(message) for message in ex.messages),
+                            [ex],
+                        ) from ex

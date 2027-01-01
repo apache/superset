@@ -45,14 +45,13 @@ Configuration:
 """
 
 import logging
+import time
+from collections.abc import Callable, Coroutine, Generator
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from typing import (
     Any,
-    Callable,
     cast,
-    Coroutine,
-    Generator,
     TYPE_CHECKING,
     TypeAlias,
     TypeVar,
@@ -70,6 +69,7 @@ from superset.mcp_service.composite_token_verifier import (
 from superset.mcp_service.guest_token_verifier import GUEST_TOKEN_CLAIM
 from superset.mcp_service.mcp_config import (
     default_user_resolver,
+    get_mcp_analytics_timeout,
     get_mcp_api_key_enabled,
     MCP_GUEST_ALLOWED_TOOLS,
     validate_multi_issuer_user_resolver,
@@ -78,12 +78,14 @@ from superset.mcp_service.session_scope import _mcp_session_token
 from superset.mcp_service.utils.error_sanitization import (
     sanitize_for_log as _sanitize_for_log,
 )
+from superset.mcp_service.utils.tool_errors import MCPValidationError
 from superset.security.api_key_scopes import (
     get_resource_scope,
     METHOD_PERMISSION_SCOPE_ACTION,
     RESOURCE_SCOPE_NAME as RESOURCE_SCOPE_NAME,
 )
 from superset.security.guest_token import GuestUser
+from superset.security.session_invalidation import is_credential_invalidated
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -104,6 +106,12 @@ logger = logging.getLogger(__name__)
 # audit logging can attribute the call to the right user.
 _mcp_user_id_var: ContextVar[int | None] = ContextVar("mcp_user_id", default=None)
 
+# Whether the call resolved to an embedded guest. The error middleware renders
+# the response outside the tool's app context, where ``g.user`` no longer
+# holds the guest, so this survives the pop like ``_mcp_user_id_var`` and lets
+# the response follow the same redaction rule as the tool's own messages.
+_mcp_guest_var: ContextVar[bool | None] = ContextVar("mcp_guest", default=None)
+
 # An MCP request resolves to a real DB ``User`` or, for embedded guests, a
 # ``GuestUser`` (an AnonymousUserMixin, not a ``User`` subclass). Both are valid
 # authenticated principals for tool execution.
@@ -114,19 +122,17 @@ PERMISSION_PREFIX = "can_"
 CLASS_PERMISSION_ATTR = "_class_permission_name"
 METHOD_PERMISSION_ATTR = "_method_permission_name"
 
+# How far a JWT's ``iat`` may be ahead of this server's clock and still count
+# as its issue time for the sign-out check.
+_JWT_IAT_CLOCK_SKEW_SECONDS: int = 30
+
 # Tools already warned about for declaring no class_permission_name, so the
 # warning surfaces once per tool instead of on every protected-tool call.
 _warned_permissionless_tools: set[str] = set()
 
 
-class MCPNoAuthSourceError(ValueError):
-    """Raised when no authentication source is configured for MCP.
-
-    Inherits from ``ValueError`` so callers can catch ``ValueError`` broadly
-    and then use ``isinstance(exc, MCPNoAuthSourceError)`` to distinguish
-    "no auth configured at all" (safe to fail open) from other value errors
-    (fail closed).
-    """
+class MCPNoAuthSourceError(MCPValidationError):
+    """Raised when no authentication source is configured for MCP."""
 
 
 # Maps a tool's method permission to the OAuth-style token scope it requires.
@@ -160,12 +166,10 @@ def _required_resource_scope(
 
 
 def _get_token_scopes() -> set[str] | None:
-    """Return the set of scopes on the current JWT access token, or None.
+    """Return the effective scopes on the current access token, or None.
 
-    Returns None when there is no JWT context or the token carries no scopes,
-    so callers can fall back to RBAC-only behavior (back-compat for API-key and
-    scope-less JWT deployments). Returns a (possibly populated) set only when
-    the token explicitly advertises scopes.
+    None skips per-tool scope checks when there is no token or no non-ignored
+    scope. Role checks are independent and controlled by MCP_RBAC_ENABLED.
     """
     try:
         from fastmcp.server.dependencies import get_access_token
@@ -176,10 +180,8 @@ def _get_token_scopes() -> set[str] | None:
         access_token = get_access_token()
     except Exception:  # noqa: BLE001 - fail closed on token-context errors
         logger.exception("Unable to resolve MCP access-token scopes")
-        # ``None`` means that no scoped credential was presented and enables
-        # legacy RBAC-only behavior. An empty set instead makes every scope
-        # check fail, so an unexpected context error cannot erase restrictions
-        # carried by a credential.
+        # An empty set fails every scope check. Returning None here would
+        # discard credential restrictions on an unexpected context error.
         return set()
 
     if access_token is None:
@@ -202,9 +204,7 @@ def _token_scope_allows(
 ) -> bool:
     """Return whether the current token's scopes permit the given method.
 
-    Back-compat: returns True (allow) when the token carries no scopes or there
-    is no JWT context, so deployments not using scopes keep RBAC-only behavior.
-    Only when the token advertises scopes is the mapped required scope enforced.
+    Without effective token scopes, this check adds no restrictions.
 
     The per-resource scope (``superset:<resource>:<action>``, derived via
     ``_required_resource_scope``) is an ALTERNATIVE grant path alongside the
@@ -388,6 +388,14 @@ def manual_class_permissions(*class_names: str) -> Callable[[F], F]:
     return decorate
 
 
+def user_can_read(class_permission_name: str) -> bool:
+    """Whether RBAC and the token scopes let the caller read an asset class."""
+    rbac_allows = not current_app.config.get(
+        "MCP_RBAC_ENABLED", True
+    ) or security_manager.can_access("can_read", class_permission_name)
+    return rbac_allows and _token_scope_allows("read", class_permission_name)
+
+
 def _tool_scope_allows(
     func: Callable[..., Any], method_name: str, class_name: str | None = None
 ) -> bool:
@@ -491,10 +499,7 @@ def check_tool_permission(  # noqa: C901
         # and DB RBAC. A tool is allowed only if the user has the RBAC
         # permission AND the token carries the required scope.
         #
-        # Back-compat: scope enforcement applies ONLY when the token actually
-        # advertises scopes. Tokens/deployments that don't use scopes (API keys,
-        # scope-less JWTs, dev-mode) fall through to RBAC-only behavior — see
-        # ``_token_scope_allows``.
+        # Keys and JWTs without effective scopes add no further restrictions.
         if has_permission and not _token_scope_allows(
             method_permission_name, class_permission_name
         ):
@@ -530,6 +535,16 @@ def check_tool_permission(  # noqa: C901
     except (AttributeError, ValueError, RuntimeError) as e:
         logger.warning("Error checking tool permission: %s", e)
         return False
+
+
+def is_tool_visible_without_user(tool: Any) -> bool:
+    """Protected tools can require authentication even without an RBAC class."""
+    func = getattr(tool, "fn", None)
+    return (
+        callable(func)
+        and not getattr(func, "_mcp_auth_protected", False)
+        and not getattr(func, CLASS_PERMISSION_ATTR, None)
+    )
 
 
 def is_tool_visible_to_current_user(tool: Any) -> bool:
@@ -636,7 +651,7 @@ def _reverify_guest_bearer(access_token: Any) -> dict[str, Any]:
         parsed = None
     if parsed is None:
         logger.warning("Guest-marked token is not a valid guest token; rejecting")
-        raise ValueError("Guest-marked token is not a valid guest token")
+        raise MCPValidationError("Guest-marked token is not a valid guest token")
     return parsed
 
 
@@ -711,7 +726,7 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
             # attempt, not an absent one. Returning None here would let the
             # request degrade to weaker auth sources (API key,
             # MCP_DEV_USERNAME, or a middleware-set g.user).
-            raise ValueError(
+            raise MCPValidationError(
                 "Guest-marked token presented but embedded guest auth is not enabled"
             )
         guest_claims = _reverify_guest_bearer(access_token)
@@ -758,7 +773,7 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
     if not username:
         # Fail closed: JWT is present but identity cannot be determined.
         # Do NOT fall through to weaker auth sources.
-        raise ValueError(
+        raise MCPValidationError(
             "JWT context present but no username could be extracted from claims"
         )
 
@@ -772,12 +787,49 @@ def _resolve_user_from_jwt_context(app: Any) -> MCPUser | None:  # noqa: C901
         # Avoid echoing the JWT-extracted username in the exception message
         # (CodeQL py/clear-text-logging-sensitive-data).
         logger.debug("JWT-authenticated user not found in database (identity from JWT)")
-        raise ValueError(
+        raise MCPValidationError(
             "JWT authenticated user not found in Superset database. "
             "Ensure the user exists before granting MCP access."
         )
 
+    _refuse_jwt_issued_before_sign_out(user, claims)
     return user
+
+
+def _refuse_jwt_issued_before_sign_out(user: User, claims: Any) -> None:
+    """
+    Apply the sign-out rule of browser sessions and Superset's own JWTs: a
+    token issued before the user's invalidation epoch is not accepted.
+
+    An ``iat`` later than now (beyond a small clock skew), such as one in
+    milliseconds, is not a usable issue time, so it is handled like a missing
+    one. Superset's own JWTs never get this far with such an ``iat``: the REST
+    API decoder refuses them.
+    """
+    issued_at: Any = claims.get("iat") if isinstance(claims, dict) else None
+    iat_in_future: bool = (
+        isinstance(issued_at, (int, float))
+        and not isinstance(issued_at, bool)
+        and issued_at > time.time() + _JWT_IAT_CLOCK_SKEW_SECONDS
+    )
+    if not is_credential_invalidated(user, None if iat_in_future else issued_at):
+        return
+    if iat_in_future:
+        raise MCPValidationError(
+            "JWT iat claim is in the future, which is not accepted for users "
+            "with a recorded sign-out. Configure the issuer to send iat in "
+            "seconds since the epoch."
+        )
+    if issued_at is None:
+        # Without an ``iat`` claim the issue time is unknown, so the token is
+        # handled like a session with no recorded login time.
+        raise MCPValidationError(
+            "JWT has no iat claim, which is required for users with a "
+            "recorded sign-out. Configure the issuer to include iat."
+        )
+    raise MCPValidationError(
+        "JWT was issued before the user's most recent sign-out. Obtain a new token."
+    )
 
 
 def _redact_access_token(access_token: Any) -> None:
@@ -927,7 +979,7 @@ def get_user_from_request() -> MCPUser:
     if username := current_app.config.get("MCP_DEV_USERNAME"):
         user = load_user_with_relationships(username)
         if not user:
-            raise ValueError(
+            raise MCPValidationError(
                 f"User '{username}' not found. "
                 f"Please create admin user with: superset fab create-admin"
             )
@@ -1041,7 +1093,7 @@ def _assert_user_active(user: MCPUser | None) -> None:
     if user is None:
         return
     if not getattr(user, "is_active", getattr(user, "active", True)):
-        raise ValueError(
+        raise MCPValidationError(
             f"Account for user '{getattr(user, 'username', user)}' is disabled."
         )
 
@@ -1128,6 +1180,7 @@ def _setup_user_context() -> MCPUser | None:
     # (e.g. sequential calls sharing one asyncio task) so a failed/
     # unauthenticated lookup below doesn't inherit a stale value.
     _mcp_user_id_var.set(None)
+    _mcp_guest_var.set(None)
 
     user = _resolve_user_with_retry()
     if user is None:
@@ -1141,8 +1194,11 @@ def _setup_user_context() -> MCPUser | None:
         _mcp_user_id_var.set(user_id)
     from superset.mcp_service.worker import _active_call
 
+    is_guest = isinstance(user, GuestUser)
+    _mcp_guest_var.set(is_guest)
     if call := _active_call.get():
         call.user_id = _mcp_user_id_var.get()
+        call.is_guest = is_guest
     return user
 
 
@@ -1441,9 +1497,11 @@ def mcp_auth_hook(  # noqa: C901
         result = inner_wrapper(*args, **kwargs)
         return await result if is_async else result
 
-    from superset.mcp_service.worker import METADATA_ONLY_TOOLS
+    from superset.mcp_service.worker import ANALYTICS_READ_TOOLS, METADATA_ONLY_TOOLS
 
     metadata_only = tool_name in METADATA_ONLY_TOOLS
+    # Match the full registered name so extension tools keep their own timeouts.
+    analytics_read = tool_name in ANALYTICS_READ_TOOLS
 
     @functools.wraps(tool_func)
     async def worker_wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -1451,14 +1509,18 @@ def mcp_auth_hook(  # noqa: C901
 
         bound = _tool_sig.bind_partial(*args, **kwargs)
         request = bound.arguments.get("request")
-        seconds = getattr(request, "timeout", None)
+        seconds = None if analytics_read else getattr(request, "timeout", None)
         if seconds is None:
             if has_app_context():
-                seconds = current_app.config.get("SQLLAB_TIMEOUT", 30)
+                config = current_app.config
             else:
                 from superset.mcp_service.flask_singleton import get_flask_app
 
-                seconds = get_flask_app().config.get("SQLLAB_TIMEOUT", 30)
+                config = get_flask_app().config
+            if analytics_read:
+                seconds = get_mcp_analytics_timeout(config)
+            if seconds is None:
+                seconds = config.get("SQLLAB_TIMEOUT", 30)
         # Bind ctx once on the transport loop, including positional callers.
         bound.arguments.update(_inject_ctx(dict(bound.arguments)))
         return await run_in_worker(

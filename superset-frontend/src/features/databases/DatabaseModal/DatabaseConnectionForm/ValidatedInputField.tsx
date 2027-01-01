@@ -20,13 +20,26 @@ import { t } from '@apache-superset/core/translation';
 import { LabeledErrorBoundInput as ValidatedInput } from '@superset-ui/core/components';
 import { DatabaseParameters, FieldPropTypes } from '../../types';
 
-const FIELD_TEXT_MAP = {
+interface FieldText {
+  label: string;
+  placeholder: string;
+  helpText?: string;
+  tooltip?: string;
+  className?: string;
+}
+
+const FIELD_TEXT_MAP: Record<string, FieldText> = {
   account: {
-    label: t('Account'),
-    helpText: t(
+    label: t('Account identifier'),
+    tooltip: t(
       'Copy the identifier of the account you are trying to connect to.',
     ),
-    placeholder: t('e.g. xy12345.us-east-2.aws'),
+    placeholder: t('e.g. myorg-myaccount'),
+  },
+  materializedb_cluster: {
+    label: t('Cluster'),
+    placeholder: t('e.g. quickstart'),
+    helpText: t('Materialize cluster to run queries on.'),
   },
   warehouse: {
     label: t('Warehouse'),
@@ -35,7 +48,7 @@ const FIELD_TEXT_MAP = {
   },
   role: {
     label: t('Role'),
-    placeholder: t('e.g. AccountAdmin'),
+    placeholder: t('e.g. analyst'),
     className: 'form-group-w-50',
   },
   aws_access_key_id: {
@@ -64,8 +77,6 @@ const FIELD_TEXT_MAP = {
   },
 };
 
-type FieldTextMapKey = keyof typeof FIELD_TEXT_MAP;
-
 export const validatedInputField = ({
   required,
   changeMethods,
@@ -74,19 +85,24 @@ export const validatedInputField = ({
   db,
   field,
   isValidating,
-}: FieldPropTypes) => (
-  <ValidatedInput
-    id={field}
-    name={field}
-    required={required}
-    isValidating={isValidating}
-    value={db?.parameters?.[field as keyof DatabaseParameters]}
-    validationMethods={{ onBlur: getValidation }}
-    errorMessage={validationErrors?.[field]}
-    placeholder={FIELD_TEXT_MAP[field as FieldTextMapKey].placeholder}
-    helpText={FIELD_TEXT_MAP[field as 'account']?.helpText}
-    label={FIELD_TEXT_MAP[field as FieldTextMapKey].label || field}
-    onChange={changeMethods.onParametersChange}
-    className={FIELD_TEXT_MAP[field as 'warehouse' | 'role'].className || field}
-  />
-);
+}: FieldPropTypes) => {
+  const text: Partial<FieldText> = FIELD_TEXT_MAP[field] ?? {};
+  return (
+    <ValidatedInput
+      id={field}
+      name={field}
+      required={required}
+      isValidating={isValidating}
+      value={db?.parameters?.[field as keyof DatabaseParameters]}
+      validationMethods={{ onBlur: getValidation }}
+      errorMessage={validationErrors?.[field]}
+      placeholder={text.placeholder}
+      helpText={text.helpText}
+      hasTooltip={!!text.tooltip}
+      tooltipText={text.tooltip}
+      label={text.label || field}
+      onChange={changeMethods.onParametersChange}
+      className={text.className || field}
+    />
+  );
+};

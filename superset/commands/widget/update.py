@@ -22,7 +22,6 @@ from marshmallow import ValidationError
 from sqlalchemy.orm.exc import StaleDataError
 
 from superset import db, security_manager
-from superset.canvas.definition.ops import entity_props, WidgetContentError
 from superset.commands.base import BaseCommand, UpdateMixin
 from superset.commands.utils import compute_subjects
 from superset.commands.widget.exceptions import (
@@ -32,6 +31,7 @@ from superset.commands.widget.exceptions import (
     WidgetRevisionConflictError,
     WidgetUpdateFailedError,
 )
+from superset.commands.widget.utils import validate_props
 from superset.daos.widget import WidgetDAO
 from superset.exceptions import SupersetSecurityException
 from superset.utils.decorators import on_error, transaction
@@ -57,15 +57,13 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
         self._widget_uuid = widget_uuid
         self._properties = data.copy()
         self._expected_revision = expected_revision
-        self._model: Optional[Widget] = None
 
     @transaction(on_error=partial(on_error, reraise=WidgetUpdateFailedError))
     def run(self) -> Widget:
-        self.validate()
-        assert self._model
-        current_revision = self._model.revision
-        self._properties["revision"] = current_revision + 1
-        widget = WidgetDAO.update(self._model, self._properties)
+        model, properties = self._validated_model_and_properties()
+        current_revision = model.revision
+        properties["revision"] = current_revision + 1
+        widget = WidgetDAO.update(model, properties)
         try:
             db.session.flush()
         except StaleDataError as ex:
@@ -78,41 +76,36 @@ class UpdateWidgetCommand(UpdateMixin, BaseCommand):
         return widget
 
     def validate(self) -> None:
-        self._model = WidgetDAO.find_by_id(self._widget_uuid, id_column="uuid")
-        if not self._model:
+        self._validated_model_and_properties()
+
+    def _validated_model_and_properties(self) -> tuple[Widget, dict[str, Any]]:
+        """Load the widget and check the update without storing either.
+
+        ``compute_subjects`` and resolved props land on a copy of the submitted
+        payload. ``self._properties`` stays the payload the command was
+        constructed with. The revision bump belongs to ``run()``.
+        """
+        properties = dict(self._properties)
+        model = WidgetDAO.find_by_id(self._widget_uuid, id_column="uuid")
+        if not model:
             raise WidgetNotFoundError(self._widget_uuid)
 
         # Check editorship on the persisted model first, so that a non-editor
         # cannot PUT themselves onto the editors list.
         try:
-            security_manager.raise_for_editorship(self._model)
+            security_manager.raise_for_editorship(model)
         except SupersetSecurityException as ex:
             raise WidgetForbiddenError() from ex
 
         if (
             self._expected_revision is not None
-            and self._expected_revision != self._model.revision
+            and self._expected_revision != model.revision
         ):
-            raise WidgetRevisionConflictError(self._model.revision)
+            raise WidgetRevisionConflictError(model.revision)
 
         exceptions: list[ValidationError] = []
-        compute_subjects(self._model, self._properties, exceptions)
-        self._validate_props(self._model, exceptions)
+        compute_subjects(model, properties, exceptions)
+        validate_props(properties, exceptions, model)
         if exceptions:
             raise WidgetInvalidError(exceptions=exceptions)
-
-    def _validate_props(self, model: Widget, exceptions: list[ValidationError]) -> None:
-        if "props" not in self._properties and "schema_version" not in self._properties:
-            return
-        try:
-            props, version = entity_props(
-                model.widget_type,
-                self._properties.get("props", model.props) or {},
-                self._properties.get("schema_version", model.schema_version),
-                previous=model.props,
-            )
-        except WidgetContentError as ex:
-            exceptions.append(ValidationError(ex.messages, field_name=ex.field_name))
-            return
-        self._properties["props"] = props
-        self._properties["schema_version"] = version
+        return model, properties

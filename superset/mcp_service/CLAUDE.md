@@ -97,6 +97,18 @@ The `@tool` and `@prompt` decorators are defined as stubs in the `superset-core`
 
 **IMPORTANT**: When creating new MCP tools, prompts, or resources, you MUST add their imports to `app.py` for auto-registration. Do NOT add them to `server.py` - that approach doesn't work properly.
 
+### How to Add a New Chart Type
+
+`superset/mcp_service/chart/plugins/__init__.py` lists the steps. Every plugin must
+also declare `guidance = ChartGuidance(...)`: the question the chart answers, the data
+it needs, how its numbers are computed and read, when it misleads, and what to use
+instead. LLM clients choose charts from this text. Check statistical claims against the
+chart's `buildQuery.ts` and `transformProps.ts`, not general knowledge of the chart.
+
+`tests/unit_tests/mcp_service/chart/test_chart_guidance.py` fails when guidance is
+missing. It also fails when a frontend chart has no MCP plugin and no entry, with a
+reason, in `VIZ_TYPES_WITHOUT_MCP_PLUGIN`.
+
 ### How to Add a New Tool
 
 1. **Create the tool file** in the appropriate directory (e.g., `chart/tool/my_new_tool.py`)
@@ -111,6 +123,7 @@ from fastmcp import Context
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.extensions import event_logger
+
 
 @tool(
     tags=["core"],
@@ -173,6 +186,7 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
 # superset/mcp_service/chart/prompts/my_new_prompt.py
 from superset_core.mcp.decorators import prompt
 
+
 @prompt("my_new_prompt")
 async def my_new_prompt_handler(
     chart_type: str = "auto", business_goal: str = "exploration"
@@ -189,6 +203,7 @@ Resources use direct FastMCP decorators and **must include `@mcp_auth_hook`** fo
 # superset/mcp_service/chart/resources/my_new_resource.py
 from superset.mcp_service.app import mcp
 from superset.mcp_service.auth import mcp_auth_hook  # REQUIRED for resources
+
 
 @mcp.resource("superset://chart/my_resource")
 @mcp_auth_hook  # Always add this decorator to resources
@@ -211,7 +226,7 @@ The `@tool` decorator from `superset_core.mcp.decorators` accepts:
 
 **ToolAnnotations** (from `superset_core.mcp.decorators`):
 ```python
-annotations=ToolAnnotations(
+annotations = ToolAnnotations(
     title="Human-readable title",
     readOnlyHint=False,  # Whether tool only reads data
     destructiveHint=False,  # Whether tool has destructive side effects
@@ -240,6 +255,7 @@ Authentication is handled automatically by the `@tool` decorator (via `mcp_auth_
 ```python
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
+
 # Authentication + RBAC enabled (default)
 @tool(
     class_permission_name="Chart",  # Checks user has Chart access
@@ -247,6 +263,7 @@ from superset_core.mcp.decorators import tool, ToolAnnotations
 async def my_tool(request: MyRequest, ctx: Context) -> MyResponse:
     # g.user is set automatically before this runs
     ...
+
 
 # Public tool (no auth) - use sparingly, and add the tool name to
 # ALLOWED_UNPROTECTED in app.py (e.g. generate_bug_report)
@@ -279,11 +296,13 @@ built into a `GuestUser` in `_resolve_user_from_jwt_context`. See `SECURITY.md`.
 ```python
 from pydantic import BaseModel, ConfigDict, Field
 
+
 class MyToolRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     param: str = Field(..., description="Parameter description for LLMs")
     optional_param: str | None = Field(None, description="Optional parameter")
+
 
 class MyToolResponse(BaseModel):
     result: str = Field(..., description="Result description")
@@ -314,10 +333,12 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+
 class MySchema(BaseModel):
     name: str | None = Field(None, description="Optional name")
     tags: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
 
 def my_function(
     id: int,
@@ -325,10 +346,12 @@ def my_function(
 ) -> MySchema | None:
     pass
 
+
 # BAD - Old-style (DO NOT USE)
 from typing import Optional, List, Dict
+
 name: Optional[str]  # Wrong! Use str | None
-tags: List[str]      # Wrong! Use list[str]
+tags: List[str]  # Wrong! Use list[str]
 ```
 
 ### 7. Event Logger Instrumentation
@@ -337,6 +360,7 @@ tags: List[str]      # Wrong! Use list[str]
 
 ```python
 from superset.extensions import event_logger
+
 
 @tool(...)
 async def my_tool(request: MyRequest, ctx: Context) -> MyResponse:
@@ -354,39 +378,71 @@ async def my_tool(request: MyRequest, ctx: Context) -> MyResponse:
     await ctx.info("Starting: param=%s" % (request.param,))
     await ctx.debug("Details: keys=%s" % (sorted(request.model_dump().keys()),))
     await ctx.warning("Something unexpected: %s" % (warning_msg,))
-    await ctx.error("Failed: %s" % (str(exc),))
     await ctx.report_progress(1, 5, "Step 1 of 5")
 ```
 
+FastMCP sends every `ctx.*` message to the client, so never format an
+exception into one. Report failures with `report_tool_error` (see Error
+Handling below).
+
 ### 9. Error Handling
 
-**Pattern**: Catch specific exceptions for known failure modes, use broad `Exception` only as the outermost safety net that re-raises:
+**Never format an exception into client output yourself.** Tool responses and
+`ctx.error`/`ctx.warning`/`ctx.info`/`ctx.debug` (sent to the client as log
+notifications) get their error text from `safe_error` in
+`superset/mcp_service/utils/tool_errors.py`, which follows the HTTP API's rule:
+
+- An exception Superset raised (`SupersetException`, `CommandException`) is
+  reported with its `message` and `SupersetErrorType`. For a failed query that
+  is the engine error, which a signed-in user needs. Embedded guests get the
+  generic message from `sanitize_error_message` unless the error type is one
+  Superset writes itself.
+- Any other exception (SQLAlchemy, drivers, providers, libraries) gets a fixed
+  message. Its text can carry SQL, parameters or connection details, so it only
+  goes to the server log.
+- A failed data query (`get_chart_data`, `query_dataset`, the chart compile
+  check) passes `query=True` (and `semantic=True` for a semantic view): the
+  failure is then classified by `public_query_error`, the rule of
+  `/api/v1/chart/data`, so the response carries the same error code and text.
 
 ```python
-from superset.commands.dataset.exceptions import DatasetInvalidError, DatasetCreateFailedError
+from superset.commands.dataset.exceptions import DatasetInvalidError
+from superset.mcp_service.utils.tool_errors import (
+    internal_error_response,
+    report_tool_error,
+)
+
 
 @tool(...)
-async def my_tool(request: MyRequest, ctx: Context) -> MyResponse:
+async def my_tool(request: MyRequest, ctx: Context) -> MyResponse | MyError:
     try:
-        # Specific exception handling for known failure modes
         with event_logger.log_context(action="mcp.my_tool"):
             result = SomeCommand(properties).run()
         return MyResponse(data=result)
 
     except DatasetInvalidError as exc:
-        # Return structured error response (don't raise)
-        await ctx.error("Validation failed: %s" % (exc.normalized_messages(),))
-        return MyResponse(error=str(exc.normalized_messages()))
+        # Superset-written validation text for the caller. Handlers like this
+        # one must be listed in HOST_MESSAGE_HANDLERS in
+        # tests/unit_tests/mcp_service/test_tool_error_text.py with a reason.
+        messages = exc.normalized_messages()
+        await ctx.warning("Validation failed: %s" % (messages,))
+        return MyError(error=str(messages), error_type="ValidationError")
 
-    except DatasetCreateFailedError as exc:
-        await ctx.error("Creation failed: %s" % (str(exc),))
-        return MyResponse(error=f"Failed: {exc}")
+    except (CommandException, SQLAlchemyError) as exc:
+        await report_tool_error(ctx, "Failed to create thing", exc)
+        return internal_error_response(
+            MyError, "Failed to create thing", exc, log=False
+        )
 
     except Exception as exc:
         # Outermost safety net: log and re-raise (middleware handles it)
-        await ctx.error("Unexpected: %s: %s" % (type(exc).__name__, str(exc)))
+        await report_tool_error(ctx, "Failed to create thing", exc)
         raise
 ```
+
+`tests/unit_tests/mcp_service/test_tool_error_text.py` scans the MCP service
+and fails when an `except` handler, or a function that takes an exception,
+formats the exception into client output instead of using these helpers.
 
 ### 10. Dataset Validation for Chart Tools
 
@@ -417,9 +473,7 @@ mutation and cached-preview update tools run Tier 2 before persistence.
 ```python
 from superset.mcp_service.chart.compile import validate_and_compile
 
-result = validate_and_compile(
-    config, form_data, dataset, run_compile_check=True
-)
+result = validate_and_compile(config, form_data, dataset, run_compile_check=True)
 if not result.success:
     # ``result.error_obj`` is a ``ChartGenerationError`` with fuzzy-match
     # suggestions ("did you mean revenue?") so the LLM can self-correct.
@@ -458,24 +512,29 @@ Default configuration is in `mcp_config.py`. Override in `superset_config.py`:
 
 ```python
 # Authentication
-MCP_DEV_USERNAME = None          # Fallback username for dev mode
-MCP_AUTH_ENABLED = False         # Enable JWT/API key auth
-MCP_AUTH_FACTORY = None          # Custom auth factory function
+MCP_DEV_USERNAME = None  # Fallback username for dev mode
+MCP_AUTH_ENABLED = False  # Enable JWT/API key auth
+MCP_AUTH_FACTORY = None  # Custom auth factory function
 MCP_JWT_PUBLIC_KEY = None
 MCP_JWT_SECRET = None
 MCP_JWKS_URI = None
-MCP_USER_RESOLVER = None         # Custom function to extract username from JWT
+MCP_USER_RESOLVER = None  # Custom function to extract username from JWT
 
 # RBAC
-MCP_RBAC_ENABLED = True          # Enable permission checking (default: True)
+MCP_RBAC_ENABLED = True  # Enable permission checking (default: True)
 
 # Embedded guest auth (opt-in; requires the EMBEDDED_SUPERSET feature flag).
 # Reuses core GUEST_TOKEN_JWT_* config — no MCP-specific guest secret/audience.
 MCP_EMBEDDED_GUEST_AUTH_ENABLED = False
 # Default-deny: the ONLY tools a guest may call (everything else is denied).
 MCP_GUEST_ALLOWED_TOOLS = {
-    "get_dashboard_info", "get_dashboard_layout", "list_dashboards",
-    "list_charts", "get_chart_info", "get_chart_data", "get_chart_preview",
+    "get_dashboard_info",
+    "get_dashboard_layout",
+    "list_dashboards",
+    "list_charts",
+    "get_chart_info",
+    "get_chart_data",
+    "get_chart_preview",
 }
 # Principal-agnostic extension point: given the current user, return an allow-list
 # (only these tools are callable) or None if unrestricted. Defaults to restricting
@@ -533,9 +592,11 @@ from fastmcp import Client
 from superset.mcp_service.app import mcp
 from superset.utils import json
 
+
 @pytest.fixture
 def mcp_server():
     return mcp
+
 
 @pytest.mark.asyncio
 async def test_my_tool_success(mcp_server):
@@ -545,9 +606,7 @@ async def test_my_tool_success(mcp_server):
 
     with patch("superset.daos.chart.ChartDAO.find_by_id", return_value=mock_obj):
         async with Client(mcp_server) as client:
-            result = await client.call_tool(
-                "my_tool", {"request": {"id": 1}}
-            )
+            result = await client.call_tool("my_tool", {"request": {"id": 1}})
             data = json.loads(result.content[0].text)
 
     assert data["id"] == 1

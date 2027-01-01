@@ -34,6 +34,7 @@ from superset.common.form_data_query_context import (
     MIXED_TIMESERIES_SECONDARY_QUERY_KEYS,
     SHARED_FORM_DATA_QUERY_ROLE_KEYS,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.schemas import (
     ChartError,
     ColumnRef,
@@ -117,6 +118,10 @@ class ChartTypePlugin(Protocol):
     #: Human-readable name shown to users (e.g. "Line / Bar / Area / Scatter").
     display_name: str
 
+    #: When to choose this chart type and how to read it. Built-in plugins must
+    #: declare it (see test_chart_guidance.py); None is for extension plugins.
+    guidance: ClassVar[ChartGuidance | None]
+
     #: Maps every Superset-internal viz_type this plugin can produce to a
     #: user-facing display name, e.g. {"echarts_timeseries_line": "Line Chart"}.
     #: Used by the registry to resolve display names for existing charts without
@@ -196,6 +201,16 @@ class ChartTypePlugin(Protocol):
 
         Returns None if valid, ChartGenerationError if invalid.
         """
+        ...
+
+    def nested_metric_paths(
+        self, form_data: Mapping[str, Any]
+    ) -> list[tuple[str, ...]]:
+        """Expose plugin-owned native metric controls outside shared query aliases."""
+        ...
+
+    def encode_metric_replacement(self, path: tuple[str, ...], metric: Any) -> Any:
+        """Encode a replacement for a plugin-owned native metric path."""
         ...
 
     def normalize_column_refs(
@@ -449,6 +464,10 @@ class ChartTypePlugin(Protocol):
         """Complete a partial update config from the saved form_data."""
         ...
 
+    def prepare_update_mapping(self, config: Any) -> Any:
+        """Separate merge-only instructions from a same-type config's fresh mapping."""
+        ...
+
     def merge_update_form_data(
         self,
         existing_form_data: dict[str, Any],
@@ -527,6 +546,7 @@ class BaseChartPlugin:
 
     chart_type: str = ""
     display_name: str = ""
+    guidance: ClassVar[ChartGuidance | None] = None
     # Subclasses must override this with their own class attribute.
     native_viz_types: ClassVar[Mapping[str, str]] = {}
     query_role_keys: ClassVar[frozenset[str]] = QUERY_ROLE_KEYS
@@ -595,6 +615,16 @@ class BaseChartPlugin:
         dataset_id: int | str | None = None,
     ) -> ChartGenerationError | None:
         return None
+
+    def nested_metric_paths(
+        self, form_data: Mapping[str, Any]
+    ) -> list[tuple[str, ...]]:
+        """Shared top-level aliases cover plugins without nested metric controls."""
+        return []
+
+    def encode_metric_replacement(self, path: tuple[str, ...], metric: Any) -> Any:
+        """Ordinary native metric slots store the metric directly."""
+        return metric
 
     def normalize_column_refs(
         self,
@@ -692,6 +722,10 @@ class BaseChartPlugin:
         *,
         dataset_rebind: bool,
     ) -> Any:
+        return config
+
+    def prepare_update_mapping(self, config: Any) -> Any:
+        """Keep ordinary configs unchanged before mapping a same-type update."""
         return config
 
     def merge_update_form_data(

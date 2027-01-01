@@ -1,0 +1,647 @@
+{
+  "comment": "Shared cases for the tab URL name rules, so the server's superset/dashboards/tab_url_names.py and the client's tabUrlNames.ts cannot drift: tests/unit_tests/dashboards/test_tab_url_names.py and tabUrlNames.test.ts both run every case. Edit the inputs by hand and update the expected values to match. It lives here because the frontend's test image carries only superset-frontend, while the Python tests run on a full checkout and can read up into it.",
+  "slugCases": [
+    {
+      "title": "Sales Overview",
+      "urlName": "sales-overview"
+    },
+    {
+      "title": "Régions & Märkte",
+      "urlName": "regions-markte"
+    },
+    {
+      "title": "  --Q1 / Q2--  ",
+      "urlName": "q1-q2"
+    },
+    {
+      "title": "Revenue 📈 2024",
+      "urlName": "revenue-2024"
+    },
+    {
+      "title": "📈📊",
+      "urlName": "tab"
+    },
+    {
+      "title": "東京",
+      "urlName": "tab"
+    },
+    {
+      "title": "",
+      "urlName": "tab"
+    },
+    {
+      "title": null,
+      "urlName": "tab"
+    },
+    {
+      "title": 42,
+      "urlName": "tab"
+    },
+    {
+      "title": true,
+      "urlName": "tab"
+    },
+    {
+      "title": "ﬁnance",
+      "urlName": "finance"
+    },
+    {
+      "title": "Ⅻ Report",
+      "urlName": "xii-report"
+    },
+    {
+      "title": "Straße",
+      "urlName": "strae"
+    },
+    {
+      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "urlName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b",
+      "urlName": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "title": "Ünïcödé-—–dashes",
+      "urlName": "unicode-dashes"
+    },
+    {
+      "title": "2026",
+      "urlName": "2026"
+    }
+  ],
+  "layoutCases": [
+    {
+      "name": "stored names, aliases and nested scopes",
+      "layout": {
+        "ROOT_ID": {
+          "type": "ROOT",
+          "children": ["GRID_ID"]
+        },
+        "GRID_ID": {
+          "type": "GRID",
+          "children": ["TABS-root"]
+        },
+        "TABS-root": {
+          "type": "TABS",
+          "children": ["TOP-overview", "TOP-regions"]
+        },
+        "TOP-overview": {
+          "type": "TAB",
+          "meta": {
+            "text": "Overview"
+          },
+          "children": []
+        },
+        "TOP-regions": {
+          "type": "TAB",
+          "meta": {
+            "text": "Regions",
+            "urlName": "regions",
+            "previousUrlNames": ["markets", "Not Valid"]
+          },
+          "children": ["TABS-regions"]
+        },
+        "TABS-regions": {
+          "type": "TABS",
+          "children": ["TAB-emea", "TAB-overview"]
+        },
+        "TAB-emea": {
+          "type": "TAB",
+          "meta": {
+            "text": "EMEA",
+            "previousUrlNames": ["europe"]
+          },
+          "children": []
+        },
+        "TAB-overview": {
+          "type": "TAB",
+          "meta": {
+            "text": "Overview"
+          },
+          "children": []
+        }
+      },
+      "urlNames": {
+        "TOP-regions": "regions",
+        "TOP-overview": "overview",
+        "TAB-emea": "emea",
+        "TAB-overview": "overview"
+      },
+      "urlPaths": {
+        "TOP-overview": "overview",
+        "TOP-regions": "regions",
+        "TAB-emea": "regions/emea",
+        "TAB-overview": "regions/overview"
+      },
+      "activeTabsCases": [
+        {
+          "activeTabs": ["TOP-overview"],
+          "param": "overview"
+        },
+        {
+          "activeTabs": ["TOP-regions", "TAB-emea"],
+          "param": "regions/emea"
+        },
+        {
+          "activeTabs": ["TOP-regions"],
+          "param": "regions"
+        },
+        {
+          "activeTabs": ["TAB-emea"],
+          "param": null
+        },
+        {
+          "activeTabs": [],
+          "param": null
+        },
+        {
+          "activeTabs": ["TOP-overview", "TOP-regions", "TAB-emea"],
+          "param": "overview,regions/emea"
+        }
+      ],
+      "resolveCases": [
+        {
+          "entries": ["regions/emea"],
+          "tabIds": ["TOP-regions", "TAB-emea"],
+          "unresolved": []
+        },
+        {
+          "entries": ["Regions/EMEA"],
+          "tabIds": ["TOP-regions", "TAB-emea"],
+          "unresolved": []
+        },
+        {
+          "entries": ["markets/europe"],
+          "tabIds": ["TOP-regions", "TAB-emea"],
+          "unresolved": []
+        },
+        {
+          "entries": ["regions/overview"],
+          "tabIds": ["TOP-regions", "TAB-overview"],
+          "unresolved": []
+        },
+        {
+          "entries": ["overview"],
+          "tabIds": ["TOP-overview"],
+          "unresolved": []
+        },
+        {
+          "entries": ["TAB-emea"],
+          "tabIds": ["TOP-regions", "TAB-emea"],
+          "unresolved": []
+        },
+        {
+          "entries": ["TOP-regions/TAB-emea"],
+          "tabIds": ["TOP-regions", "TAB-emea"],
+          "unresolved": []
+        },
+        {
+          "entries": ["regions/apac"],
+          "tabIds": ["TOP-regions"],
+          "unresolved": ["regions/apac"]
+        },
+        {
+          "entries": ["emea"],
+          "tabIds": [],
+          "unresolved": ["emea"]
+        },
+        {
+          "entries": ["not valid"],
+          "tabIds": [],
+          "unresolved": ["not valid"]
+        },
+        {
+          "entries": ["overview", "regions/emea", "regions"],
+          "tabIds": ["TOP-overview", "TOP-regions", "TAB-emea"],
+          "unresolved": []
+        },
+        {
+          "entries": ["", "  ", "overview,regions"],
+          "tabIds": [],
+          "unresolved": ["overview,regions"]
+        }
+      ]
+    },
+    {
+      "name": "stored names are claimed before derived names and aliases are reserved",
+      "layout": {
+        "ROOT_ID": {
+          "type": "ROOT",
+          "children": ["GRID_ID"]
+        },
+        "GRID_ID": {
+          "type": "GRID",
+          "children": ["TABS-root"]
+        },
+        "TABS-root": {
+          "type": "TABS",
+          "children": ["TOP-a", "TOP-b", "TOP-c", "TOP-d", "TOP-e", "TOP-f"]
+        },
+        "TOP-a": {
+          "type": "TAB",
+          "meta": {
+            "text": "Sales"
+          },
+          "children": []
+        },
+        "TOP-b": {
+          "type": "TAB",
+          "meta": {
+            "text": "Revenue",
+            "urlName": "sales"
+          },
+          "children": []
+        },
+        "TOP-c": {
+          "type": "TAB",
+          "meta": {
+            "text": "Costs",
+            "urlName": "sales"
+          },
+          "children": []
+        },
+        "TOP-d": {
+          "type": "TAB",
+          "meta": {
+            "text": "Q1",
+            "urlName": "first-quarter",
+            "previousUrlNames": ["q1"]
+          },
+          "children": []
+        },
+        "TOP-e": {
+          "type": "TAB",
+          "meta": {
+            "text": "Q1"
+          },
+          "children": []
+        },
+        "TOP-f": {
+          "type": "TAB",
+          "meta": {
+            "text": "Renamed",
+            "urlName": "Not Valid"
+          },
+          "children": []
+        }
+      },
+      "urlNames": {
+        "TOP-b": "sales",
+        "TOP-c": "sales-2",
+        "TOP-d": "first-quarter",
+        "TOP-a": "sales-3",
+        "TOP-e": "q1-2",
+        "TOP-f": "renamed"
+      },
+      "urlPaths": {
+        "TOP-a": "sales-3",
+        "TOP-b": "sales",
+        "TOP-c": "sales-2",
+        "TOP-d": "first-quarter",
+        "TOP-e": "q1-2",
+        "TOP-f": "renamed"
+      },
+      "activeTabsCases": [
+        {
+          "activeTabs": ["TOP-a"],
+          "param": "sales-3"
+        },
+        {
+          "activeTabs": ["TOP-c"],
+          "param": "sales-2"
+        },
+        {
+          "activeTabs": ["TOP-e"],
+          "param": "q1-2"
+        }
+      ],
+      "resolveCases": [
+        {
+          "entries": ["sales"],
+          "tabIds": ["TOP-b"],
+          "unresolved": []
+        },
+        {
+          "entries": ["sales-2"],
+          "tabIds": ["TOP-c"],
+          "unresolved": []
+        },
+        {
+          "entries": ["sales-3"],
+          "tabIds": ["TOP-a"],
+          "unresolved": []
+        },
+        {
+          "entries": ["q1"],
+          "tabIds": ["TOP-d"],
+          "unresolved": []
+        },
+        {
+          "entries": ["q1-2"],
+          "tabIds": ["TOP-e"],
+          "unresolved": []
+        },
+        {
+          "entries": ["first-quarter"],
+          "tabIds": ["TOP-d"],
+          "unresolved": []
+        },
+        {
+          "entries": ["renamed"],
+          "tabIds": ["TOP-f"],
+          "unresolved": []
+        },
+        {
+          "entries": ["SALES"],
+          "tabIds": ["TOP-b"],
+          "unresolved": []
+        }
+      ]
+    },
+    {
+      "name": "odd titles, long names and unreachable tabs",
+      "layout": {
+        "ROOT_ID": {
+          "type": "ROOT",
+          "children": ["GRID_ID"]
+        },
+        "GRID_ID": {
+          "type": "GRID",
+          "children": ["TABS-root"]
+        },
+        "TABS-root": {
+          "type": "TABS",
+          "children": [
+            "TOP-num",
+            "TOP-null",
+            "TOP-emoji",
+            "TOP-long",
+            "TOP-long2",
+            7,
+            "MISSING"
+          ]
+        },
+        "TOP-num": {
+          "type": "TAB",
+          "meta": {
+            "text": 2024
+          },
+          "children": []
+        },
+        "TOP-null": {
+          "type": "TAB",
+          "meta": {
+            "text": null
+          },
+          "children": []
+        },
+        "TOP-emoji": {
+          "type": "TAB",
+          "meta": {
+            "text": "📈"
+          },
+          "children": []
+        },
+        "TOP-long": {
+          "type": "TAB",
+          "meta": {
+            "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "children": []
+        },
+        "TOP-long2": {
+          "type": "TAB",
+          "meta": {
+            "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "children": []
+        },
+        "TAB-orphan": {
+          "type": "TAB",
+          "meta": {
+            "text": "Orphan"
+          },
+          "children": []
+        }
+      },
+      "urlNames": {
+        "TOP-num": "tab",
+        "TOP-null": "tab-2",
+        "TOP-emoji": "tab-3",
+        "TOP-long": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "TOP-long2": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+      },
+      "urlPaths": {
+        "TOP-num": "tab",
+        "TOP-null": "tab-2",
+        "TOP-emoji": "tab-3",
+        "TOP-long": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "TOP-long2": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+      },
+      "activeTabsCases": [
+        {
+          "activeTabs": ["TOP-long2"],
+          "param": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+        },
+        {
+          "activeTabs": ["TAB-orphan"],
+          "param": null
+        }
+      ],
+      "resolveCases": [
+        {
+          "entries": ["tab"],
+          "tabIds": ["TOP-num"],
+          "unresolved": []
+        },
+        {
+          "entries": ["tab-3"],
+          "tabIds": ["TOP-emoji"],
+          "unresolved": []
+        },
+        {
+          "entries": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+          ],
+          "tabIds": ["TOP-long2"],
+          "unresolved": []
+        },
+        {
+          "entries": ["orphan"],
+          "tabIds": [],
+          "unresolved": ["orphan"]
+        },
+        {
+          "entries": ["TAB-orphan"],
+          "tabIds": ["TAB-orphan"],
+          "unresolved": []
+        }
+      ]
+    },
+    {
+      "name": "explicit selections beat stale nested ID ancestors",
+      "layout": {
+        "ROOT_ID": {
+          "type": "ROOT",
+          "children": ["GRID_ID"]
+        },
+        "GRID_ID": {
+          "type": "GRID",
+          "children": ["TABS-root"]
+        },
+        "TABS-root": {
+          "type": "TABS",
+          "children": ["TAB-regions", "TAB-sales"]
+        },
+        "TAB-regions": {
+          "type": "TAB",
+          "meta": {
+            "text": "Regions"
+          },
+          "children": ["TABS-nested"]
+        },
+        "TABS-nested": {
+          "type": "TABS",
+          "children": ["TAB-emea", "TAB-americas"]
+        },
+        "TAB-emea": {
+          "type": "TAB",
+          "meta": {
+            "text": "EMEA"
+          },
+          "children": []
+        },
+        "TAB-americas": {
+          "type": "TAB",
+          "meta": {
+            "text": "Americas"
+          },
+          "children": []
+        },
+        "TAB-sales": {
+          "type": "TAB",
+          "meta": {
+            "text": "Sales Overview"
+          },
+          "children": ["TABS-sales"]
+        },
+        "TABS-sales": {
+          "type": "TABS",
+          "children": ["TAB-sales-emea"]
+        },
+        "TAB-sales-emea": {
+          "type": "TAB",
+          "meta": {
+            "text": "EMEA"
+          },
+          "children": []
+        }
+      },
+      "urlNames": {
+        "TAB-regions": "regions",
+        "TAB-emea": "emea",
+        "TAB-americas": "americas",
+        "TAB-sales": "sales-overview",
+        "TAB-sales-emea": "emea"
+      },
+      "urlPaths": {
+        "TAB-regions": "regions",
+        "TAB-emea": "regions/emea",
+        "TAB-americas": "regions/americas",
+        "TAB-sales": "sales-overview",
+        "TAB-sales-emea": "sales-overview/emea"
+      },
+      "activeTabsCases": [
+        {
+          "activeTabs": ["TAB-sales", "TAB-emea"],
+          "param": "sales-overview"
+        },
+        {
+          "activeTabs": ["TAB-emea"],
+          "param": null
+        },
+        {
+          "activeTabs": ["TAB-sales-emea"],
+          "param": null
+        }
+      ],
+      "resolveCases": [
+        {
+          "entries": ["TAB-sales", "TAB-emea"],
+          "tabIds": ["TAB-sales", "TAB-emea"],
+          "unresolved": []
+        },
+        {
+          "entries": ["TAB-emea", "TAB-sales"],
+          "tabIds": ["TAB-emea", "TAB-sales"],
+          "unresolved": []
+        },
+        {
+          "entries": ["sales-overview", "TAB-emea"],
+          "tabIds": ["TAB-sales", "TAB-emea"],
+          "unresolved": []
+        },
+        {
+          "entries": ["TAB-emea"],
+          "tabIds": ["TAB-regions", "TAB-emea"],
+          "unresolved": []
+        },
+        {
+          "entries": ["TAB-americas", "regions/emea"],
+          "tabIds": ["TAB-regions", "TAB-americas", "TAB-emea"],
+          "unresolved": []
+        },
+        {
+          "entries": [" Regions / EMEA "],
+          "tabIds": ["TAB-regions", "TAB-emea"],
+          "unresolved": []
+        }
+      ]
+    },
+    {
+      "name": "a suffix replaces trailing hyphens of a truncated name",
+      "layout": {
+        "ROOT_ID": { "type": "ROOT", "children": ["TABS-root"] },
+        "TABS-root": { "type": "TABS", "children": ["TAB-1", "TAB-2"] },
+        "TAB-1": {
+          "type": "TAB",
+          "meta": {
+            "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bc"
+          },
+          "children": []
+        },
+        "TAB-2": {
+          "type": "TAB",
+          "meta": {
+            "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bc"
+          },
+          "children": []
+        }
+      },
+      "urlNames": {
+        "TAB-1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bc",
+        "TAB-2": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+      },
+      "urlPaths": {
+        "TAB-1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bc",
+        "TAB-2": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+      },
+      "activeTabsCases": [
+        {
+          "activeTabs": ["TAB-2"],
+          "param": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+        }
+      ],
+      "resolveCases": [
+        {
+          "entries": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2"
+          ],
+          "tabIds": ["TAB-2"],
+          "unresolved": []
+        }
+      ]
+    }
+  ]
+}

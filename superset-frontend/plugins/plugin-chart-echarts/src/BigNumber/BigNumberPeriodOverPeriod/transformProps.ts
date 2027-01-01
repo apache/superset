@@ -18,7 +18,7 @@
  */
 // Type augmentation for dayjs plugins
 import 'dayjs/plugin/utc';
-import { Metric } from '@superset-ui/chart-controls';
+import { DEFAULT_NUMBER_FORMAT, Metric } from '@superset-ui/chart-controls';
 import {
   ChartProps,
   getMetricLabel,
@@ -175,7 +175,9 @@ export default function transformProps(chartProps: ChartProps) {
     metric,
     currencyFormats,
     columnFormats,
-    metricEntry?.d3format || yAxisFormat,
+    (yAxisFormat && yAxisFormat !== DEFAULT_NUMBER_FORMAT
+      ? yAxisFormat
+      : metricEntry?.d3format || yAxisFormat) || undefined,
     currencyFormat,
     undefined,
     data,
@@ -199,7 +201,9 @@ export default function transformProps(chartProps: ChartProps) {
   if (!bigNumber && !prevNumber) {
     percentDifferenceNum = 0;
   } else if (!bigNumber || !prevNumber) {
-    percentDifferenceNum = bigNumber ? 1 : -1;
+    // A whole step in the direction of the change: going from 0 to a loss
+    // is a decrease, and from a loss to 0 an increase
+    percentDifferenceNum = bigNumber - prevNumber > 0 ? 1 : -1;
   } else {
     percentDifferenceNum = (bigNumber - prevNumber) / Math.abs(prevNumber);
   }

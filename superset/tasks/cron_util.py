@@ -104,9 +104,10 @@ def _fires_once_when_time_repeats(cron: str) -> bool:
 
     Real cron runs a fixed-time job once when the clock falls back. Only
     jobs whose minute or hour field starts with ``*`` run again at the
-    second occurrence of the repeated local time.
+    second occurrence of the repeated local time. A shortcut such as
+    ``@daily`` is read as the five fields it stands for.
     """
-    fields = cron.split()
+    fields = CRON_SHORTCUTS.get(cron.lower(), cron).split()
     if len(fields) < 2:
         return False
     minute, hour = fields[0], fields[1]

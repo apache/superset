@@ -26,16 +26,25 @@ import {
   waitFor,
 } from 'spec/helpers/testing-library';
 import reducerIndex from 'spec/helpers/reducerIndex';
+import type { RootState } from 'src/views/store';
 import userEvent from '@testing-library/user-event';
 import { api } from 'src/hooks/apiResources/queryApi';
-import { initialState, defaultQueryEditor } from 'src/SqlLab/fixtures';
+import { initialState, defaultQueryEditor, table } from 'src/SqlLab/fixtures';
 
-import { ViewLocations } from 'src/SqlLab/contributions';
+import { ViewLocations } from 'src/core/viewLocations';
 import {
   registerToolbarAction,
   cleanupExtensions,
 } from 'spec/helpers/extensionTestHelpers';
 import TableExploreTree from '.';
+import {
+  getColumnNodeId,
+  getSchemaKey,
+  getSchemaNodeId,
+  getTableKey,
+  getTableNodeId,
+  parseTreeNodeId,
+} from './types';
 
 jest.mock('react-virtualized-auto-sizer', () => ({
   AutoSizer: ({
@@ -311,8 +320,8 @@ test('shows columns immediately on first toggle when searchTerm is active', asyn
 
 test('closes a schema while searchTerm is active and keeps it closed', async () => {
   // Regression: manuallyOpenedNodes must record the schema as closed when the
-  // user collapses it with a searchTerm active. If it remains true, the treeData
-  // effect would immediately re-open the schema on the next data change.
+  // user collapses it with a searchTerm active. If it remains true, the
+  // treeData effect would immediately re-open the schema on the next data change.
   //
   // Note: searchTerm 'users' is intentional. A term that matches the schema name
   // (e.g. 'pub') would cause highlightText to split 'public' across two DOM nodes,
@@ -414,5 +423,304 @@ test('clears the OAuth error banner after a Tables invalidateTags refetch', asyn
   expect(await screen.findByText('users')).toBeInTheDocument();
   await waitFor(() =>
     expect(screen.queryByText('Unexpected error')).not.toBeInTheDocument(),
+  );
+});
+
+test.each([undefined, 'active-tab-view'])(
+  'pins and unpins tables only for the active editor (tab view: %s)',
+  async tabViewId => {
+    const catalog = tabViewId ? 'warehouse' : null;
+    const otherEditorTable = {
+      ...table,
+      id: 'other-editor-table',
+      name: 'users',
+      schema: 'public',
+      queryEditorId: 'other-editor',
+      persistData: { columns: mockColumns },
+    };
+    const store = createStore(
+      getInitialState({
+        queryEditors: [
+          {
+            ...defaultQueryEditor,
+            dbId: 1,
+            catalog,
+            schema: 'public',
+            tabViewId,
+          },
+        ],
+        tables: [otherEditorTable],
+      }),
+      reducerIndex,
+    );
+
+    render(<TableExploreTree queryEditorId={mockedQueryEditorId} />, {
+      useRedux: true,
+      store,
+    });
+
+    await userEvent.click(await screen.findByText('public'));
+    await userEvent.click(await screen.findByText('users'));
+    await screen.findByText('id');
+
+    await userEvent.click(screen.getByTestId('pin-public-users'));
+
+    await waitFor(() =>
+      expect((store.getState() as RootState).sqlLab.tables).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            dbId: 1,
+            catalog,
+            schema: 'public',
+            name: 'users',
+            queryEditorId: tabViewId ?? mockedQueryEditorId,
+          }),
+          expect.objectContaining({ id: otherEditorTable.id }),
+        ]),
+      ),
+    );
+
+    await userEvent.click(await screen.findByTestId('unpin-public-users'));
+
+    await waitFor(() =>
+      expect((store.getState() as RootState).sqlLab.tables).toEqual([
+        otherEditorTable,
+      ]),
+    );
+
+    expect(await screen.findByTestId('pin-public-users')).toBeInTheDocument();
+  },
+);
+
+test('pin keys include catalog so same-named tables do not share pin state', async () => {
+  const tabViewId = 'active-tab-view';
+  const catalog = 'warehouse';
+
+  const otherCatalogTable = {
+    ...table,
+    id: 'archive-users',
+    name: 'users',
+    schema: 'public',
+    catalog: 'archive',
+    queryEditorId: tabViewId,
+    persistData: { columns: mockColumns },
+  };
+
+  const store = createStore(
+    getInitialState({
+      queryEditors: [
+        {
+          ...defaultQueryEditor,
+          dbId: 1,
+          catalog,
+          schema: 'public',
+          tabViewId,
+        },
+      ],
+      tables: [otherCatalogTable],
+    }),
+    reducerIndex,
+  );
+
+  render(<TableExploreTree queryEditorId={mockedQueryEditorId} />, {
+    useRedux: true,
+    store,
+  });
+
+  await userEvent.click(await screen.findByText('public'));
+  await userEvent.click(await screen.findByText('users'));
+  await screen.findByText('id');
+
+  expect(screen.queryByTestId('pinned-public-users')).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByTestId('pin-public-users'));
+
+  await waitFor(() =>
+    expect((store.getState() as RootState).sqlLab.tables).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          dbId: 1,
+          catalog,
+          schema: 'public',
+          name: 'users',
+          queryEditorId: tabViewId,
+        }),
+        expect.objectContaining({ id: otherCatalogTable.id }),
+      ]),
+    ),
+  );
+
+  await userEvent.click(await screen.findByTestId('unpin-public-users'));
+
+  await waitFor(() =>
+    expect((store.getState() as RootState).sqlLab.tables).toEqual([
+      otherCatalogTable,
+    ]),
+  );
+});
+
+test('round-trips schema names containing colons', () => {
+  const id = getSchemaNodeId(1, 'archive:2026');
+
+  expect(id).toBe('schema:1:archive%3A2026');
+
+  expect(parseTreeNodeId(id)).toEqual({
+    type: 'schema',
+    dbId: 1,
+    schema: 'archive:2026',
+  });
+});
+
+test('round-trips table names containing multiple colons', () => {
+  const id = getTableNodeId(1, 'public', 'events:2026:Q4');
+
+  expect(parseTreeNodeId(id)).toEqual({
+    type: 'table',
+    dbId: 1,
+    schema: 'public',
+    tableName: 'events:2026:Q4',
+  });
+});
+
+test('round-trips column names containing colons', () => {
+  const id = getColumnNodeId(1, 'public', 'events:2026', 'revenue:net');
+
+  expect(parseTreeNodeId(id)).toEqual({
+    type: 'column',
+    dbId: 1,
+    schema: 'public',
+    tableName: 'events:2026',
+    columnName: 'revenue:net',
+  });
+});
+
+test('preserves ordinary schema and table names', () => {
+  expect(parseTreeNodeId(getSchemaNodeId(1, 'public'))).toEqual({
+    type: 'schema',
+    dbId: 1,
+    schema: 'public',
+  });
+
+  expect(parseTreeNodeId(getTableNodeId(1, 'public', 'events'))).toEqual({
+    type: 'table',
+    dbId: 1,
+    schema: 'public',
+    tableName: 'events',
+  });
+});
+
+test('rejects malformed tree node IDs', () => {
+  expect(parseTreeNodeId('table::public:events')).toBeNull();
+  expect(parseTreeNodeId('unknown:1:public:events')).toBeNull();
+  expect(parseTreeNodeId('table:abc:public:events')).toBeNull();
+  expect(parseTreeNodeId('table:1:public:events%ZZ')).toBeNull();
+  expect(parseTreeNodeId('table:1:public')).toBeNull();
+  expect(parseTreeNodeId('schema:1:public:extra')).toBeNull();
+});
+
+test('generates distinct schema cache keys for ambiguous components', () => {
+  expect(getSchemaKey(1, 'warehouse:archive', 'sales')).not.toBe(
+    getSchemaKey(1, 'warehouse', 'archive:sales'),
+  );
+});
+
+test('generates distinct table cache keys for colon-containing names', () => {
+  expect(getTableKey(1, null, 'public', 'events:2026')).not.toBe(
+    getTableKey(1, null, 'public:events', '2026'),
+  );
+});
+
+test('generates distinct IDs for similarly named tables', () => {
+  expect(getTableNodeId(1, 'public', 'events:2026')).not.toBe(
+    getTableNodeId(1, 'public:events', '2026'),
+  );
+});
+
+test('loads metadata independently for colon-containing schema and table names', async () => {
+  const requestedMetadata: Array<{
+    schema: string;
+    table: string;
+  }> = [];
+
+  const colonTableColumns = [
+    { name: 'event_id', type: 'INTEGER' },
+    { name: 'revenue', type: 'INTEGER' },
+  ];
+
+  // Replace the default routes with isolated routes for this test.
+  fetchMock.removeRoutes().clearHistory();
+
+  fetchMock.get('glob:*/api/v1/database/1/schemas/?*', {
+    count: 2,
+    result: ['public', 'archive:2026'],
+  });
+
+  fetchMock.get('glob:*/api/v1/database/1/tables/*', {
+    count: 2,
+    result: [
+      { label: 'events', value: 'events', type: 'table' },
+      {
+        label: 'events:2026',
+        value: 'events:2026',
+        type: 'table',
+      },
+    ],
+  });
+
+  // Match the regular metadata endpoint, excluding the /extra/ endpoint.
+  fetchMock.get(
+    /\/api\/v1\/database\/1\/table_metadata\/\?/,
+    ({ url }: { url: string }) => {
+      const requestUrl = new URL(url);
+      const schemaName = requestUrl.searchParams.get('schema') ?? '';
+      const tableName = requestUrl.searchParams.get('name') ?? '';
+
+      requestedMetadata.push({
+        schema: schemaName,
+        table: tableName,
+      });
+
+      return {
+        status: 200,
+        body: {
+          columns:
+            tableName === 'events:2026' ? colonTableColumns : mockColumns,
+        },
+      };
+    },
+  );
+
+  fetchMock.get('glob:*/api/v1/database/1/table_metadata/extra/*', {
+    status: 200,
+    body: {},
+  });
+
+  renderComponent();
+
+  // Expand the schema containing a colon.
+  await userEvent.click(await screen.findByText('archive:2026'));
+
+  // Wait until both tables are loaded.
+  await screen.findByText('events');
+  await screen.findByText('events:2026');
+
+  // Load and cache metadata for the normal table first.
+  await userEvent.click(screen.getByText('events'));
+
+  expect(await screen.findByText('created_at')).toBeInTheDocument();
+
+  // Now expand the colon-containing table.
+  await userEvent.click(screen.getByText('events:2026'));
+
+  // Verify that its own columns are displayed.
+  expect(await screen.findByText('event_id')).toBeInTheDocument();
+  expect(await screen.findByText('revenue')).toBeInTheDocument();
+
+  // Verify that both complete schema and table names reached the API.
+  expect(requestedMetadata).toEqual(
+    expect.arrayContaining([
+      { schema: 'archive:2026', table: 'events' },
+      { schema: 'archive:2026', table: 'events:2026' },
+    ]),
   );
 });

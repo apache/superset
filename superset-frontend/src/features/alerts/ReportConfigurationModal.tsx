@@ -37,7 +37,7 @@ import type { ImpactedSchedule, ReportConfiguration } from './types';
 
 const SECONDS_PER_MINUTE = 60;
 const EMAIL_DOMAIN_REGEX =
-  /^(?!\*\..*\.\*$)(?:\*\.)?(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:[a-zA-Z]{2,63}|\*)$/;
+  /^(?!\*\..*\.\*$)(?=.{1,253}$)(?:(?:\*\.)?(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+(?:[a-zA-Z]{2,63}|\*)|[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?|\d{1,3}(?:\.\d{1,3}){3}|\*\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)$/;
 
 export interface ReportConfigurationModalProps {
   show: boolean;

@@ -16,6 +16,7 @@
 # under the License.
 
 import inspect
+from datetime import datetime
 
 import pandas as pd
 import pytest
@@ -31,7 +32,9 @@ from superset.charts.schemas import (
     chart_get_list_schema,
     ChartDataAdhocMetricSchema,
     ChartDataAggregateOptionsSchema,
+    ChartDataBoxplotOptionsSchema,
     ChartDataExtrasSchema,
+    ChartDataFilterSchema,
     ChartDataPivotOptionsSchema,
     ChartDataPostProcessingOperationSchema,
     ChartDataProphetOptionsSchema,
@@ -49,6 +52,54 @@ from superset.charts.schemas import (
     MAX_VIZ_TYPE_ORDER_LENGTH,
 )
 from superset.utils.pandas_postprocessing.utils import PROPHET_TIME_GRAIN_MAP
+
+
+@pytest.mark.parametrize("points", [20, 100, 500])
+@pytest.mark.parametrize("bandwidth", [0.1, 1.0, 5.0])
+def test_boxplot_schema_accepts_density_settings(points: int, bandwidth: float) -> None:
+    """The documented density ranges match runtime validation."""
+    options = {
+        "whisker_type": "tukey",
+        "density_points": points,
+        "density_bandwidth": bandwidth,
+    }
+    assert ChartDataBoxplotOptionsSchema().load(options) == options
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"whisker_type": "tukey"}, {"whisker_type": "tukey", "density_points": None}],
+)
+def test_boxplot_schema_does_not_enable_density_by_default(
+    options: dict[str, object],
+) -> None:
+    """Loading a legacy request never injects a density point default."""
+    assert ChartDataBoxplotOptionsSchema().load(options) == options
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("density_points", 19),
+        ("density_points", 501),
+        ("density_points", 100.5),
+        ("density_points", True),
+        ("density_points", "100"),
+        ("density_bandwidth", 0.05),
+        ("density_bandwidth", 5.1),
+        ("density_bandwidth", True),
+        ("density_bandwidth", None),
+        ("density_bandwidth", float("nan")),
+        ("density_bandwidth", float("inf")),
+    ],
+)
+def test_boxplot_schema_rejects_invalid_density_settings(
+    field: str, value: object
+) -> None:
+    """Invalid limits and types cannot load through the boxplot schema."""
+    with pytest.raises(ValidationError) as exc_info:
+        ChartDataBoxplotOptionsSchema().load({"whisker_type": "tukey", field: value})
+    assert field in exc_info.value.messages
 
 
 def test_chart_get_list_schema_accepts_viz_type_display_order() -> None:
@@ -135,6 +186,17 @@ def test_chart_data_timing_schema_validates_version(app_context: None) -> None:
     with pytest.raises(ValidationError) as exc_info:
         schema.load({**payload, "version": 2})
     assert "version" in exc_info.value.messages
+
+
+def test_chart_data_response_is_cached_is_required_and_nullable() -> None:
+    """Cache misses, including forced refreshes, return null in the response."""
+    schema: ChartDataResponseResult = ChartDataResponseResult(only=("is_cached",))
+
+    assert schema.load({"is_cached": None})["is_cached"] is None
+    assert schema.load({"is_cached": True})["is_cached"] is True
+    assert schema.load({"is_cached": False})["is_cached"] is False
+    with pytest.raises(ValidationError):
+        schema.load({})
 
 
 def test_chart_data_response_timing_is_optional_but_never_null(
@@ -257,6 +319,42 @@ def test_chart_post_schema_query_context_requires_datasource_and_queries(
         schema.load({**base, "query_context": VALID_QUERY_CONTEXT})["query_context"]
         == VALID_QUERY_CONTEXT
     )
+
+
+@pytest.mark.parametrize("name", [" \ufeff\t", "   ", "\t\n", "\u00a0"])
+def test_chart_post_schema_rejects_blank_names(name: str, app_context: None) -> None:
+    """POST rejects whitespace-only and BOM-only names."""
+    with pytest.raises(ValidationError) as exc_info:
+        ChartPostSchema().load(
+            {"slice_name": name, "datasource_id": 1, "datasource_type": "table"}
+        )
+
+    assert exc_info.value.messages == {
+        "slice_name": ["Name cannot consist of whitespace only."]
+    }
+
+
+@pytest.mark.parametrize("name", [" \ufeff\t", "   ", "\t\n", "\u00a0"])
+def test_chart_put_schema_leaves_blank_names_to_the_command(
+    name: str, app_context: None
+) -> None:
+    """PUT loads a blank name: UpdateChartCommand checks it only when it
+    differs from the stored name, which the schema can't see."""
+    assert ChartPutSchema().load({"slice_name": name})["slice_name"] == name
+
+
+def test_chart_schema_preserves_whitespace_in_valid_name(app_context: None) -> None:
+    """PUT retains empty names and valid chart names keep their whitespace."""
+    name = "  Sales chart  "
+    assert (
+        ChartPostSchema().load(
+            {"slice_name": name, "datasource_id": 1, "datasource_type": "table"}
+        )["slice_name"]
+        == name
+    )
+    assert ChartPutSchema().load({"slice_name": name})["slice_name"] == name
+    assert ChartPutSchema().load({"slice_name": None})["slice_name"] is None
+    assert ChartPutSchema().load({"slice_name": ""})["slice_name"] == ""
 
 
 def test_chart_data_prophet_options_schema_periods_range(
@@ -896,3 +994,32 @@ def test_aggregate_accepts_an_empty_groupby(app_context: None) -> None:
         ]
         == []
     )
+
+
+def test_filter_grain_null_selects_the_native_value(app_context: None) -> None:
+    """`grain: null` asks for the native value; an omitted grain uses the default."""
+    explicit: dict[str, object] = ChartDataFilterSchema().load(
+        {"col": "event_time", "op": "==", "val": "2026-01-15", "grain": None}
+    )
+    assert "grain" in explicit
+    assert explicit["grain"] is None
+    assert "grain" not in ChartDataFilterSchema().load(
+        {"col": "event_time", "op": "==", "val": "2026-01-15"}
+    )
+
+
+def test_put_schema_takes_only_a_naive_basis_changed_on(app_context: None) -> None:
+    """The basis is compared with a naive column, so it can't carry an offset."""
+    changed_on: str = "2026-12-22T10:00:00.123456"
+    loaded: dict[str, object] = ChartPutSchema().load(
+        {"query_context_basis_changed_on": changed_on}
+    )
+    assert loaded["query_context_basis_changed_on"] == datetime.fromisoformat(
+        changed_on
+    )
+    for offset in ("Z", "+02:00"):
+        with pytest.raises(ValidationError) as error:
+            ChartPutSchema().load(
+                {"query_context_basis_changed_on": f"{changed_on}{offset}"}
+            )
+        assert "query_context_basis_changed_on" in error.value.messages

@@ -74,6 +74,9 @@ class SoftDeleteBinding:
     forbidden: type[Exception]
     delete_failed: type[Exception]
     impact_collector: ImpactCollector | None = None
+    #: Who may purge. ``None`` means editors and admins; an entity without
+    #: editors supplies the predicate that already decides who may delete it.
+    can_purge: Callable[[Any], bool] | None = None
 
 
 class PurgeArchivedCommand(BaseCommand):
@@ -88,16 +91,11 @@ class PurgeArchivedCommand(BaseCommand):
         self._model_uuid = model_uuid
         self._binding = binding
         self._confirmed_impact_token: str | None = confirmed_impact_token
-        #: The authorized entity, resolved by ``validate()``. ``BaseCommand``
-        #: fixes ``validate()``'s return type as ``None``, so the model is
-        #: handed to ``run()`` here rather than returned.
-        self._model: SoftDeleteMixin | None = None
 
     def run(self) -> None:
-        self.validate()
-        model = self._model
-        if model is None:  # pragma: no cover — validate() raises or sets it
-            raise self._binding.not_found(f"No row with uuid={self._model_uuid!r}")
+        model = self.validate()
+        if model is None:
+            model = self._validated_model()
         if self._binding.impact_collector is not None:
             impact: DatasetPurgeImpact = self._binding.impact_collector(
                 db.session, model
@@ -163,7 +161,11 @@ class PurgeArchivedCommand(BaseCommand):
                 or f"Purge was blocked for uuid={self._model_uuid!r}"
             )
 
-    def validate(self) -> None:
+    def validate(self) -> SoftDeleteMixin:  # type: ignore[override]
+        return self._validated_model()
+
+    def _validated_model(self) -> SoftDeleteMixin:
+        """Load the archived row and refuse a purge the caller cannot make."""
         if not is_feature_enabled("SOFT_DELETE"):
             # Every other surface of this feature is already gated: the archive
             # page, the Settings entry, and the retention task all stand down
@@ -198,18 +200,23 @@ class PurgeArchivedCommand(BaseCommand):
                 f"Row with uuid={self._model_uuid!r} is not soft-deleted; "
                 "nothing to purge"
             )
-        try:
-            security_manager.raise_for_editorship(model)
-        except SupersetSecurityException as ex:
-            raise self._binding.forbidden() from ex
-        self._model = model
+        if self._binding.can_purge is not None:
+            if not self._binding.can_purge(model):
+                raise self._binding.forbidden()
+        else:
+            try:
+                security_manager.raise_for_editorship(model)
+            except SupersetSecurityException as ex:
+                raise self._binding.forbidden() from ex
+        return model
 
     def preview_dataset_impact(self) -> DatasetPurgeImpact:
         """Return the authorized impact snapshot for an archived dataset."""
-        self.validate()
-        model: SoftDeleteMixin | None = self._model
+        model = self.validate()
+        if model is None:
+            model = self._validated_model()
         collector: ImpactCollector | None = self._binding.impact_collector
-        if model is None or collector is None:
+        if collector is None:
             raise self._binding.not_found("The purge target is not a dataset")
         return collector(db.session, model)
 

@@ -60,7 +60,9 @@ def _commit_canvas_draft_impl(token: str, revision: int) -> dict[str, Any]:
 def commit_canvas_draft(token: str, revision: int) -> CanvasDraftResponse:
     """Publish a canvas draft and delete it. Call this only when the person
     asks to publish. On ``CanvasRevisionConflict`` or ``WidgetRevisionConflict``,
-    start a fresh draft; on ``DraftRevisionConflict``, reload the draft.
+    call ``create_canvas_draft`` to rebase the draft; on
+    ``DraftRevisionConflict``, reload the draft. Tell the user about any
+    changes a rebase lists in ``dropped``.
 
     Returns the canvas ``url`` and ``canvas_revision`` observed by the command.
     An empty draft (one with no accepted operations) closes without a published
@@ -69,8 +71,9 @@ def commit_canvas_draft(token: str, revision: int) -> CanvasDraftResponse:
     A mutating commit returns the ``error_type`` ``CanvasRevisionConflict`` if
     the canvas changed, or ``WidgetRevisionConflict`` if a shared widget
     changed. Widget conflicts can have ``canvas_changed=false``.
-    ``DraftUnavailable`` means the token cannot be used. No conflict publishes
-    partial changes.
+    ``DraftUnavailable`` means the token can't be used; start a new draft only
+    for the next change, not to retry the publish.
+    No conflict publishes partial changes.
     """
     return CanvasDraftResponse.model_validate(
         _commit_canvas_draft_impl(token, revision)

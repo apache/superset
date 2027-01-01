@@ -1672,22 +1672,24 @@ def test_an_executable_comment_stops_the_probe_before_the_engine(app: Flask) -> 
 def test_a_unicode_escaped_identifier_is_refused_by_every_gate(app: Flask) -> None:
     """
     The second construct that made the gates reason about a name the engine
-    does not use. sqlglot reports `U&"\\0071uery_to_xml"` as an anonymous
-    function literally called `\\0071uery_to_xml`, so the function denylist --
-    which matches on the reported name -- never sees `query_to_xml`, while
-    PostgreSQL decodes the escape and runs it. An owner with dataset write and
+    does not use. Older sqlglot releases reported `U&"\\0071uery_to_xml"` as an
+    anonymous function literally called `\\0071uery_to_xml`, so the function
+    denylist -- which matches on the reported name -- never saw `query_to_xml`,
+    while PostgreSQL decodes the escape and runs it. An owner with dataset write and
     no SQL Lab could read rows outside their RLS scope back out of
     `emitted_predicate`.
     """
     database = Database(database_name="probe_db", sqlalchemy_uri="postgresql://u@h/d")
     transform = "CAST(U&\"\\0071uery_to_xml\"(:value, false, true, '') AS TEXT)"
 
-    # The premise: the denylist is matching the wrong name.
+    # sqlglot decodes the escape, so the denylist sees the real name. The gates
+    # below refuse the escape prefix on their own, which is what this pins: they
+    # must not depend on the parser's reading of the name.
     statement = SQLStatement(
         "SELECT CAST(U&\"\\0071uery_to_xml\"('x', false, true, '') AS TEXT) AS v0",
         "postgresql",
     )
-    assert statement.get_disallowed_functions({"query_to_xml"}) == set()
+    assert statement.get_disallowed_functions({"query_to_xml"}) == {"query_to_xml"}
 
     with app.app_context():
         assert stored_expression_error(database, None, None, transform) is not None
@@ -1968,6 +1970,66 @@ def test_the_function_denylist_is_keyed_on_the_engine_spec_name(
 
     assert reason is not None
     assert "version" in reason
+
+
+@pytest.mark.parametrize("function", ["remote", "url"])
+def test_the_function_denylist_includes_entries_of_parent_engine_specs(
+    app: Flask, monkeypatch: pytest.MonkeyPatch, function: str
+) -> None:
+    """
+    `clickhousedb` subclasses `clickhouse` but carries its own engine name, so
+    functions listed only under `clickhouse` have to apply to it as well.
+    """
+    database = Database(
+        database_name="probe_db", sqlalchemy_uri="clickhousedb://u:p@h:8123/d"
+    )
+
+    with app.app_context():
+        assert database.db_engine_spec.engine == "clickhousedb"
+
+        monkeypatch.setitem(
+            app.config, "DISALLOWED_SQL_FUNCTIONS", {"clickhouse": {function}}
+        )
+        reason = stored_expression_error(
+            database, None, None, f"{function}('x', :value)"
+        )
+
+    assert reason is not None
+    assert function in reason
+
+
+@pytest.mark.parametrize(
+    "backend,configured,function",
+    [
+        ("clickhousedb", {"clickhouse": ["url"]}, "url"),
+        ("clickhousedb", {"clickhousedb": ("remote",)}, "remote"),
+        ("postgres", {"postgresql": {"version"}}, "version"),
+        ("unknown", {"unknown": ["custom_function"]}, "custom_function"),
+    ],
+)
+def test_function_denylist_fallback_preserves_engine_entries(
+    app: Flask,
+    monkeypatch: pytest.MonkeyPatch,
+    backend: str,
+    configured: dict[str, list[str] | tuple[str, ...] | set[str]],
+    function: str,
+) -> None:
+    """Driver import failures preserve inherited, aliased and custom entries."""
+    from superset.connectors.sqla.partition_mapping import _denylisted_functions
+
+    database = Database(database_name="probe_db", sqlalchemy_uri=f"{backend}://")
+    with (
+        app.app_context(),
+        patch.object(
+            type(database),
+            "db_engine_spec",
+            new_callable=lambda: property(
+                lambda self: (_ for _ in ()).throw(ModuleNotFoundError("no driver"))
+            ),
+        ),
+    ):
+        monkeypatch.setitem(app.config, "DISALLOWED_SQL_FUNCTIONS", configured)
+        assert _denylisted_functions(database) == {function}
 
 
 def test_the_denylist_key_falls_back_when_the_engine_spec_cannot_load(
@@ -4953,7 +5015,7 @@ def test_an_array_partition_column_is_refused_whatever_the_value(
 )
 def test_a_postgres_array_partition_column_is_refused(column_type: str) -> None:
     """
-    SC-128852. `PostgresEngineSpec` does not opt into multi-value columns, so it
+    `PostgresEngineSpec` does not opt into multi-value columns, so it
     resolves ``TEXT[]`` to ``STRING`` and the ``MULTI_VALUE`` check never fired:
     the preview said valid and ``region_keys = 'us'`` failed every chart with
     ``malformed array literal``. The declared type answers on its own.

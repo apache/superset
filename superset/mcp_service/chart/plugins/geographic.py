@@ -35,6 +35,7 @@ from superset.mcp_service.chart.chart_utils import (
     create_metric_object,
     merge_geographic_update_form_data,
 )
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.query_result import (
     column_result_label,
@@ -50,6 +51,7 @@ from superset.mcp_service.chart.schemas import (
     WorldMapChartConfig,
 )
 from superset.mcp_service.chart.validation.dataset_validator import DatasetValidator
+from superset.mcp_service.utils.tool_errors import internal_error_response
 
 logger = logging.getLogger(__name__)
 
@@ -304,8 +306,16 @@ class GeographicChartPlugin(BaseChartPlugin):
             return result
         try:
             self._validate_rows(result, form_data)
-        except (ValueError, TypeError, KeyError) as exc:
+        except ValueError as exc:
+            # Raised by the plugin's own row validators with host-authored text.
             return ChartError(error=str(exc), error_type="InvalidGeographicResult")
+        except (TypeError, KeyError) as exc:
+            return internal_error_response(
+                ChartError,
+                "Geographic query result could not be validated",
+                exc,
+                error_type="InvalidGeographicResult",
+            )
         return result
 
     # ------------------------------------------------------------------
@@ -506,6 +516,33 @@ class CountryMapChartPlugin(GeographicChartPlugin):
 
     chart_type = "country_map"
     display_name = "Country Map"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("geographic",),
+        question=("How does a rate or value vary between the regions of one country?"),
+        data=(
+            "An `entity` column with region names or codes that match "
+            "`region_format`, a supported `country` and one `metric`, which can be "
+            "a rate such as sales per resident, an average or a total. State which "
+            "in the chart name."
+        ),
+        method=(
+            "Color shows the metric for each region. Totals mostly reproduce "
+            "population, so a rate per resident or store compares regions better "
+            "when that number is available. Large regions draw attention whatever "
+            "their value, and results depend on where borders are drawn (the "
+            "modifiable areal unit problem)."
+        ),
+        avoid=(
+            "Reading a total as a rate, because totals tend to follow population; "
+            "precise ranking; rates from very few observations, which vary widely "
+            "by chance; countries that are not supported."
+        ),
+        alternatives={
+            "xy": ("regions have to be ranked precisely (kind='bar')"),
+            "world_map": ("values belong to countries"),
+            "deck_scatter": ("exact coordinates are available"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {"country_map": "Country Map"}
     owned_query_roles: ClassVar[frozenset[str]] = frozenset({"entity", "metric"})
     query_role_keys = BaseChartPlugin.query_role_keys | {
@@ -555,6 +592,33 @@ class WorldMapChartPlugin(GeographicChartPlugin):
 
     chart_type = "world_map"
     display_name = "World Map"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("geographic",),
+        question=("How does a rate or value vary between countries?"),
+        data=(
+            "An `entity` column with country names or codes that match "
+            "`country_format`, and a `metric`, which can be a rate, an average or "
+            "a total. State which in the chart name. `secondary_metric` with "
+            "`show_bubbles` adds a nonnegative volume."
+        ),
+        method=(
+            "Color shows the metric. Bubble radius follows the square root of the "
+            "volume but starts from the smallest value on the map, so the smallest "
+            "country always gets the smallest bubble and sizes are not strictly "
+            "proportional. Large countries draw attention whatever their value, "
+            "and totals tend to follow population or economic size."
+        ),
+        avoid=(
+            "Reading a total as a rate; precise ranking; an answer that depends on "
+            "very small countries, which are hard to see; locations inside one "
+            "country."
+        ),
+        alternatives={
+            "xy": ("countries have to be ranked precisely (kind='bar')"),
+            "country_map": ("values belong to regions of one country"),
+            "deck_scatter": ("exact coordinates are available"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {"world_map": "World Map"}
     owned_query_roles: ClassVar[frozenset[str]] = frozenset(
         {"entity", "metric", "secondary_metric"}
@@ -677,6 +741,33 @@ class DeckScatterChartPlugin(GeographicChartPlugin):
 
     chart_type = "deck_scatter"
     display_name = "Geographic Points"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("geographic",),
+        question=("Where exactly are the locations, and how do they cluster?"),
+        data=(
+            "Numeric `latitude` and `longitude` columns in degrees (WGS 84), an "
+            "optional `dimension` for color and an optional nonnegative "
+            "`radius_metric`."
+        ),
+        method=(
+            "Each point is drawn at its coordinates with a size in `point_unit`, "
+            "limited to between 2 and 250 pixels. The default 'radius_m' reads "
+            "`radius_metric` as a radius, so area grows with its square; use a "
+            "'square_' unit to make area proportional. Points overlap in dense "
+            "areas, so visible density is lower than real density, and clusters "
+            "often follow population. At most `row_limit` points are returned."
+        ),
+        avoid=(
+            "Values that belong to an area rather than a point; swapped or "
+            "projected coordinates; precise comparison of sizes; personal "
+            "locations that should not be exposed."
+        ),
+        alternatives={
+            "world_map": ("values belong to countries"),
+            "country_map": ("values belong to regions"),
+            "xy": ("the location itself does not matter"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "deck_scatter": "Geographic Points"
     }
@@ -768,6 +859,24 @@ class DeckScatterChartPlugin(GeographicChartPlugin):
             extras.pop("time_grain_sqla", None)
         qd["orderby"] = [[metric_result_label(metrics[0]), False]] if metrics else []
         return [qd]
+
+    def nested_metric_paths(
+        self, form_data: Mapping[str, Any]
+    ) -> list[tuple[str, ...]]:
+        """Expose the radius value only when the points query uses it as a metric."""
+        if not self.result_metrics(form_data):
+            return []
+        return [
+            ("point_radius_fixed", "value")
+            if isinstance(form_data.get("point_radius_fixed"), Mapping)
+            else ("point_radius_fixed",)
+        ]
+
+    def encode_metric_replacement(self, path: tuple[str, ...], metric: Any) -> Any:
+        """Encode legacy radius replacements explicitly, including numeric names."""
+        if path == ("point_radius_fixed",):
+            return {"type": "metric", "value": metric}
+        return metric
 
     def result_metrics(self, form_data: Mapping[str, Any]) -> list[Any]:
         """Require the radius metric when the radius is metric-backed.

@@ -25,6 +25,7 @@ from superset.commands.exceptions import (
     DeleteFailedError,
     ForbiddenError,
     ImportFailedError,
+    ImportRefusedError,
     UpdateFailedError,
 )
 from superset.exceptions import SupersetSyntaxErrorException, SupersetTemplateException
@@ -131,6 +132,26 @@ class DatasetColumnsDuplicateValidationError(ValidationError):
         )
 
 
+class DatasetColumnDateFormatValidationError(ValidationError):
+    """
+    Marshmallow validation error when a column's python_date_format is one the
+    dataset's database can't parse
+    """
+
+    def __init__(self, column_name: str) -> None:
+        super().__init__(
+            [
+                _(
+                    "Column %(column)s: invalid python_date_format for this "
+                    "database. Use an ISO 8601 format such as %%Y-%%m-%%d or "
+                    "an epoch format",
+                    column=column_name,
+                )
+            ],
+            field_name="columns",
+        )
+
+
 class DatasetColumnsExistsValidationError(ValidationError):
     """
     Marshmallow validation error when dataset columns already exist
@@ -226,15 +247,23 @@ class DatasetRestoreFailedError(UpdateFailedError):
 class DatasetSoftDeletedTwinExistsError(CommandException):
     """A soft-deleted dataset holds the physical table the caller targets.
 
-    Single source of the blocked-by-hidden-twin message: the create command,
-    ``get_or_create_dataset``, and any future caller raise this so the
-    wording (restore pointer, executable recoveries only) cannot drift
-    between surfaces.
+    Creation callers supply the dataset name for user-facing recovery guidance.
+    Callers without a name retain the UUID and restore endpoint.
     """
 
     status = 422
 
-    def __init__(self, dataset_uuid: str) -> None:
+    def __init__(self, dataset_uuid: str, dataset_name: str | None = None) -> None:
+        if dataset_name is not None:
+            super().__init__(
+                _(
+                    'Dataset "%(name)s" already exists in Recently Archived. '
+                    "Restore it to use the existing dataset, or delete it permanently "
+                    "before creating a new dataset with the same name.",
+                    name=dataset_name,
+                )
+            )
+            return
         super().__init__(
             _(
                 "A soft-deleted dataset (uuid %(uuid)s) already references "
@@ -254,6 +283,45 @@ class DatasetLogicalDuplicateError(CommandException):
         "and table name). Delete the duplicate or rename the table before "
         "restoring."
     )
+
+
+class DatasetVersionRestoreDuplicateError(DatasetLogicalDuplicateError):
+    """Version-restore variant of the logical-duplicate conflict.
+
+    Unlike the trash restore, which only looks at active datasets, a
+    version restore is also blocked by an archived dataset holding the
+    table, so its wording must not promise that archiving the duplicate
+    is enough. It subclasses the base error so existing conflict
+    handling (``conflict_exc``, the MCP restore tool) still matches.
+    """
+
+    message = _(
+        "Dataset cannot be restored because another dataset already "
+        "references the same physical table (same database, catalog, schema, "
+        "and table name). Rename the duplicate's table, or delete it "
+        "permanently — an archived dataset still holds its table until "
+        "then — before restoring."
+    )
+
+    def __init__(self, table_name: str | None = None) -> None:
+        # Name the claimed table when the caller knows it, so the response
+        # says exactly which identity is taken; without one keep the
+        # generic class message.
+        if table_name is not None:
+            super().__init__(
+                _(
+                    "Dataset cannot be restored because table "
+                    "'%(table_name)s' is already in use: another dataset "
+                    "already references the same physical table (same "
+                    "database, catalog, schema, and table name). Rename the "
+                    "duplicate's table, or delete it permanently — an "
+                    "archived dataset still holds its table until then — "
+                    "before restoring.",
+                    table_name=table_name,
+                ),
+            )
+            return
+        super().__init__()
 
 
 class DatasetDeleteFailedError(DeleteFailedError):
@@ -280,11 +348,28 @@ class DatasetAccessDeniedError(ForbiddenError):
     message = _("You don't have access to this dataset.")
 
 
+class DatasetRLSWriteRequiredError(ForbiddenError):
+    """
+    An import links a dataset to row level security rules the user can't manage.
+
+    The message is built where the refusal is raised, and names who can run
+    the import, so import error reporting adds no second recovery step.
+    """
+
+    includes_recovery = True
+
+
 class DatasetDuplicateFailedError(CreateFailedError):
     message = _("Dataset could not be duplicated.")
 
 
-class DatasetForbiddenDataURI(ImportFailedError):  # noqa: N818
+class DatasetForbiddenDataURI(ImportRefusedError):  # noqa: N818
+    """The bundle contains a forbidden ``data:`` URI.
+
+    The import validation correctly rejected the payload, so this is a
+    client-error (bad/forbidden input), not a server fault.
+    """
+
     message = _("Data URI is not allowed.")
 
 

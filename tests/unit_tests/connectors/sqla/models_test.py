@@ -25,7 +25,7 @@ import pandas as pd
 import pytest
 from flask import Flask
 from freezegun import freeze_time
-from jinja2.exceptions import UndefinedError
+from jinja2.exceptions import TemplateError, UndefinedError
 from pytest_mock import MockerFixture
 from sqlalchemy import create_engine
 from sqlalchemy.dialects import sqlite
@@ -34,6 +34,7 @@ from sqlalchemy.orm.session import Session
 
 from superset.connectors.sqla.models import (
     BaseDatasource,
+    MAIN_DTTM_COL_CLEARED_KEY,
     SqlaTable,
     SqlMetric,
     TableColumn,
@@ -41,6 +42,8 @@ from superset.connectors.sqla.models import (
 )
 from superset.daos.dataset import DatasetDAO
 from superset.db_engine_specs.base import BaseEngineSpec
+from superset.db_engine_specs.clickhouse import ClickHouseConnectEngineSpec
+from superset.db_engine_specs.postgres import PostgresEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
     OAuth2RedirectError,
@@ -179,6 +182,318 @@ def test_get_timestamp_expression_leaves_snowflake_lowercase_column_unquoted(
 
     assert '"added_at"' not in rendered.replace('AS "added_at"', "")
     assert "added_at" in rendered
+
+
+def test_get_timestamp_expression_parses_postgres_varchar_with_date_format() -> None:
+    """
+    A Postgres VARCHAR column marked temporal with a ``python_date_format`` is
+    parsed with that format before the time grain, not with a bare ``CAST``.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    table = SqlaTable(
+        table_name="events",
+        database=Database(
+            id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@host/db"
+        ),
+        columns=[
+            TableColumn(
+                column_name="event_date",
+                type="VARCHAR(10)",
+                is_dttm=True,
+                python_date_format="%d/%m/%Y",
+            ),
+        ],
+    )
+    event_date = table.get_column("event_date")
+    assert event_date is not None
+
+    rendered = str(
+        event_date.get_timestamp_expression(time_grain="P1M").compile(
+            dialect=postgresql.dialect()
+        )
+    )
+
+    assert rendered == (
+        "DATE_TRUNC('month', (TO_TIMESTAMP('+00 ' || (event_date),"
+        " 'TZH DD/MM/YYYY') AT TIME ZONE 'UTC'))"
+    )
+
+
+@pytest.mark.parametrize("column_type", [None, "SOME_UNKNOWN_TYPE"])
+def test_get_timestamp_expression_year_pdf_unknown_column_type(
+    column_type: str | None,
+) -> None:
+    """
+    A bare-year (``%Y``) column whose native type Superset does not
+    recognize must not be treated as a native timestamp: the unknown-type
+    fallback would otherwise skip the bare-year conversion and hand the raw
+    year to ``DATE_TRUNC``, which Postgres rejects for integer/text years.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    table = SqlaTable(
+        table_name="events",
+        database=Database(
+            id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@host/db"
+        ),
+        columns=[
+            TableColumn(
+                column_name="year",
+                type=column_type,
+                is_dttm=True,
+                python_date_format="%Y",
+            ),
+        ],
+    )
+    year = table.get_column("year")
+    assert year is not None
+
+    rendered = str(
+        year.get_timestamp_expression(time_grain="P1Y").compile(
+            dialect=postgresql.dialect()
+        )
+    )
+
+    assert rendered == (
+        "DATE_TRUNC('year', MAKE_TIMESTAMP("
+        "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0))"
+    )
+
+
+@pytest.mark.parametrize(
+    "sqlalchemy_uri,expected",
+    [
+        (
+            "duckdb:///:memory:",
+            "DATE_TRUNC('year', MAKE_TIMESTAMP("
+            "CAST(LEFT(CAST(year AS TEXT), 4) AS INTEGER), 1, 1, 0, 0, 0))",
+        ),
+        # BigQuery has no bare-year conversion, so an unrecognized type keeps
+        # the historical DateTime fallback: the grain resolves through
+        # DATETIME_TRUNC exactly as it did before the Postgres/DuckDB fix,
+        # rather than leaving the ``{func}`` placeholder unsubstituted.
+        ("bigquery://project/dataset", "DATETIME_TRUNC(year, YEAR)"),
+    ],
+)
+@pytest.mark.parametrize("column_type", [None, "SOME_UNKNOWN_TYPE"])
+def test_get_timestamp_expression_year_pdf_unknown_type_by_engine(
+    sqlalchemy_uri: str,
+    expected: str,
+    column_type: str | None,
+) -> None:
+    table = SqlaTable(
+        table_name="events",
+        database=Database(id=1, database_name="db", sqlalchemy_uri=sqlalchemy_uri),
+        columns=[
+            TableColumn(
+                column_name="year",
+                type=column_type,
+                is_dttm=True,
+                python_date_format="%Y",
+            ),
+        ],
+    )
+    year = table.get_column("year")
+    assert year is not None
+
+    assert str(year.get_timestamp_expression(time_grain="P1Y")) == expected
+    # Without a grain the bare column is passed through untouched.
+    assert str(year.get_timestamp_expression(time_grain=None)) == "year"
+
+
+def _postgres_string_time_column(
+    python_date_format: str, sqlalchemy_uri: str = "postgresql://u:p@host/db"
+) -> tuple[SqlaTable, TableColumn]:
+    table = SqlaTable(
+        table_name="events",
+        database=Database(id=1, database_name="pg", sqlalchemy_uri=sqlalchemy_uri),
+        columns=[
+            TableColumn(
+                column_name="event_date",
+                type="VARCHAR(10)",
+                is_dttm=True,
+                python_date_format=python_date_format,
+            ),
+        ],
+    )
+    time_col = table.get_column("event_date")
+    assert time_col is not None
+    return table, time_col
+
+
+def _compile_time_filter(
+    app: Flask, table: SqlaTable, time_col: TableColumn, time_grain: str | None
+) -> str:
+    from sqlalchemy.dialects import postgresql
+
+    with app.app_context():
+        clause = table.get_time_filter(
+            time_col=time_col,
+            start_dttm=datetime(2024, 12, 1),
+            end_dttm=datetime(2025, 1, 1),
+            time_grain=time_grain,
+        )
+    assert clause is not None
+    return " ".join(str(clause.compile(dialect=postgresql.dialect())).split())
+
+
+def test_get_time_filter_parses_postgres_varchar_with_date_format(
+    app: Flask,
+) -> None:
+    """
+    Without a time grain (a chart's usual time range), a non-ISO string column
+    is parsed with its format and compared against timestamp bounds, rather than
+    compared as text against bounds rendered with that format.
+    """
+    table, time_col = _postgres_string_time_column("%d/%m/%Y")
+
+    sql = _compile_time_filter(app, table, time_col, time_grain=None)
+
+    parsed = (
+        "(TO_TIMESTAMP('+00 ' || (event_date), 'TZH DD/MM/YYYY') AT TIME ZONE 'UTC')"
+    )
+    assert sql == (
+        f"{parsed} >= "
+        "CAST('2024-12-01 00:00:00.000000' AS TIMESTAMP) "
+        f"AND {parsed} < "
+        "CAST('2025-01-01 00:00:00.000000' AS TIMESTAMP)"
+    )
+    assert "01/12/2024" not in sql
+
+
+def test_get_time_filter_parses_postgres_varchar_with_date_format_and_grain(
+    app: Flask,
+) -> None:
+    """
+    With a time grain the column is already parsed; the bounds are timestamp
+    literals too, so they don't depend on the server's ``DateStyle``.
+    """
+    table, time_col = _postgres_string_time_column("%d/%m/%Y")
+
+    sql = _compile_time_filter(app, table, time_col, time_grain="P1D")
+
+    parsed = (
+        "DATE_TRUNC('day', (TO_TIMESTAMP('+00 ' || (event_date), "
+        "'TZH DD/MM/YYYY') AT TIME ZONE 'UTC'))"
+    )
+    assert sql == (
+        f"{parsed} >= "
+        "CAST('2024-12-01 00:00:00.000000' AS TIMESTAMP) "
+        f"AND {parsed} < "
+        "CAST('2025-01-01 00:00:00.000000' AS TIMESTAMP)"
+    )
+
+
+@pytest.mark.parametrize(
+    "python_date_format,start,end",
+    [
+        # Date-only: the parsed value is midnight, so the bounds keep only their
+        # day, as the text comparison of a ``%Y-%m-%d`` column does.
+        ("%d/%m/%Y", "2024-12-01 00:00:00.000000", "2025-01-01 00:00:00.000000"),
+        # With a time of day the offset still moves the bounds.
+        (
+            "%d/%m/%Y %H:%M",
+            "2024-12-01 05:00:00.000000",
+            "2025-01-01 05:00:00.000000",
+        ),
+    ],
+)
+def test_get_time_filter_parsed_varchar_bounds_with_hour_offset(
+    app: Flask, python_date_format: str, start: str, end: str
+) -> None:
+    """
+    An Hours offset shifts the bounds by some hours; on a date-only column that
+    would drop the first day of the range and add the day after it.
+    """
+    table, time_col = _postgres_string_time_column(python_date_format)
+    table.offset = -5
+
+    sql = _compile_time_filter(app, table, time_col, time_grain=None)
+
+    assert f">= CAST('{start}' AS TIMESTAMP)" in sql
+    assert f"< CAST('{end}' AS TIMESTAMP)" in sql
+
+
+@pytest.mark.parametrize(
+    "python_date_format,start,end",
+    [
+        # Day-level formats keep the day.
+        ("%d/%m/%Y", "2024-11-18 00:00:00.000000", "2024-12-18 00:00:00.000000"),
+        # Month-only formats parse to the 1st, so the bounds go to the 1st too,
+        # as the text comparison of a ``%Y-%m`` column does.
+        ("%m/%Y", "2024-11-01 00:00:00.000000", "2024-12-01 00:00:00.000000"),
+        ("%b %Y", "2024-11-01 00:00:00.000000", "2024-12-01 00:00:00.000000"),
+        # Year-only formats parse to 1 January; within one year the range is
+        # empty, as it is for a ``%Y`` column compared as text.
+        ("%y", "2024-01-01 00:00:00.000000", "2024-01-01 00:00:00.000000"),
+    ],
+)
+def test_get_time_filter_parsed_varchar_bounds_cut_to_format_unit(
+    app: Flask, python_date_format: str, start: str, end: str
+) -> None:
+    """
+    A parsed date-only value starts the finest unit its format holds, so the
+    bounds are cut to that unit: 18 Nov to 18 Dec matches 11/2024, not 12/2024.
+    """
+    from sqlalchemy.dialects import postgresql
+
+    table, time_col = _postgres_string_time_column(python_date_format)
+
+    with app.app_context():
+        clause = table.get_time_filter(
+            time_col=time_col,
+            start_dttm=datetime(2024, 11, 18, 13, 30),
+            end_dttm=datetime(2024, 12, 18, 13, 30),
+        )
+    assert clause is not None
+    sql = " ".join(str(clause.compile(dialect=postgresql.dialect())).split())
+
+    assert f">= CAST('{start}' AS TIMESTAMP)" in sql
+    assert f"< CAST('{end}' AS TIMESTAMP)" in sql
+
+
+@pytest.mark.parametrize("time_grain", [None, "P1D"])
+def test_get_time_filter_keeps_postgres_varchar_with_iso_date_format(
+    app: Flask, time_grain: str | None
+) -> None:
+    """An ISO format sorts as text, so its filter is left as it was."""
+    table, time_col = _postgres_string_time_column("%Y-%m-%d")
+
+    sql = _compile_time_filter(app, table, time_col, time_grain=time_grain)
+
+    column = (
+        "event_date"
+        if time_grain is None
+        else ("DATE_TRUNC('day', CAST(event_date AS TIMESTAMP))")
+    )
+    assert sql == (f"{column} >= '2024-12-01' AND {column} < '2025-01-01'")
+
+
+@freeze_time("2024-01-05")
+def test_get_time_filter_parses_swapped_iso_like_format_on_any_day(
+    app: Flask,
+) -> None:
+    """
+    ``%Y-%d-%m`` renders valid ISO text on days 1-12 only; whether the filter
+    parses the column can't depend on the day the chart runs.
+    """
+    table, time_col = _postgres_string_time_column("%Y-%d-%m")
+
+    sql = _compile_time_filter(app, table, time_col, time_grain=None)
+
+    assert "TO_TIMESTAMP('+00 ' || (event_date), 'TZH YYYY-DD-MM')" in sql
+
+
+def test_get_time_filter_leaves_varchar_on_other_engines(app: Flask) -> None:
+    """Engines without a conversion keep comparing the stored text."""
+    table, time_col = _postgres_string_time_column(
+        "%d/%m/%Y", sqlalchemy_uri="mysql://u:p@host/db"
+    )
+
+    sql = _compile_time_filter(app, table, time_col, time_grain=None)
+
+    assert sql == "event_date >= '01/12/2024' AND event_date < '01/01/2025'"
 
 
 def test_adhoc_metric_to_sqla_leaves_snowflake_lowercase_column_unquoted() -> None:
@@ -360,10 +675,10 @@ def _query_obj() -> QueryObjectDict:
 
 
 def _build_sqla_table_for_query(
-    mocker: MockerFixture, sql: str, engine: str = "postgresql"
+    mocker: MockerFixture,
+    sql: str,
+    db_engine_spec: type[BaseEngineSpec] = PostgresEngineSpec,
 ) -> SqlaTable:
-    db_engine_spec = mocker.MagicMock()
-    db_engine_spec.engine = engine
     database = mocker.MagicMock()
     database.db_engine_spec = db_engine_spec
     sqla_table = SqlaTable(
@@ -397,6 +712,32 @@ def test_query_blocks_disallowed_function_on_chart_data_path(
         clear=False,
     )
     sqla_table = _build_sqla_table_for_query(mocker, "SELECT version()")
+    with pytest.raises(SupersetDisallowedSQLFunctionException):
+        sqla_table.query(_query_obj())
+    sqla_table.database.get_df.assert_not_called()  # type: ignore[attr-defined]
+
+
+def test_query_blocks_function_configured_for_parent_engine_spec(
+    mocker: MockerFixture,
+) -> None:
+    """
+    ``clickhousedb`` subclasses ``clickhouse``; a function listed only under
+    ``clickhouse`` still applies to the chart-data path of a ``clickhousedb``
+    database.
+    """
+    mocker.patch.dict(
+        "flask.current_app.config",
+        {
+            "DISALLOWED_SQL_FUNCTIONS": {"clickhouse": {"remote", "url"}},
+            "DISALLOWED_SQL_TABLES": {},
+        },
+        clear=False,
+    )
+    sqla_table = _build_sqla_table_for_query(
+        mocker,
+        "SELECT * FROM remote('host', db, tbl)",
+        db_engine_spec=ClickHouseConnectEngineSpec,
+    )
     with pytest.raises(SupersetDisallowedSQLFunctionException):
         sqla_table.query(_query_obj())
     sqla_table.database.get_df.assert_not_called()  # type: ignore[attr-defined]
@@ -697,6 +1038,35 @@ def _fetch_metadata_table(mocker: MockerFixture, **kwargs: Any) -> SqlaTable:
     return table
 
 
+def test_fetch_metadata_reads_each_source_column_name_a_bounded_number_of_times(
+    mocker: MockerFixture,
+) -> None:
+    """Refreshing a wide table must not rescan the source for every old column."""
+    reads = 0
+
+    class CountingColumn(dict[str, Any]):
+        def __getitem__(self, key: str) -> Any:
+            nonlocal reads
+            reads += key == "column_name"
+            return super().__getitem__(key)
+
+    names = [f"col_{i}" for i in range(100)]
+    table = _fetch_metadata_table(mocker)
+    table.columns = [TableColumn(column_name=name, type="INTEGER") for name in names]
+    mocker.patch.object(
+        table,
+        "external_metadata",
+        return_value=[
+            CountingColumn(column_name=name, type="INTEGER") for name in names[1:]
+        ],
+    )
+
+    result = table.fetch_metadata()
+
+    assert result.removed == ["col_0"]
+    assert reads <= 10 * len(names)
+
+
 def test_fetch_metadata_does_not_default_onto_the_partition_column(
     mocker: MockerFixture,
 ) -> None:
@@ -744,6 +1114,57 @@ def test_fetch_metadata_still_defaults_without_a_partition_column(
 ) -> None:
     """The entire installed base: unchanged."""
     table = _fetch_metadata_table(mocker)
+
+    table.fetch_metadata()
+
+    assert table.main_dttm_col == "event_time"
+
+
+def test_fetch_metadata_keeps_a_cleared_default_datetime_column(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A dataset that was synced before (it has columns) and whose default
+    datetime column was then cleared keeps it cleared across a later sync.
+    """
+    table = _fetch_metadata_table(
+        mocker, extra=json.dumps({MAIN_DTTM_COL_CLEARED_KEY: True})
+    )
+    table.columns = [
+        TableColumn(column_name="event_time", type="TIMESTAMP", is_dttm=True),
+        TableColumn(column_name="dt_epoch", type="TIMESTAMP", is_dttm=True),
+    ]
+    table.main_dttm_col = None
+
+    table.fetch_metadata()
+
+    assert table.main_dttm_col is None
+
+
+def test_fetch_metadata_defaults_a_synced_dataset_that_never_had_one(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Without the marker, NULL means "never set": a later sync that finds a date
+    column still picks it, e.g. for a dataset whose first sync found none.
+    """
+    table = _fetch_metadata_table(mocker, extra=json.dumps({"warning_markdown": "x"}))
+    table.columns = [
+        TableColumn(column_name="event_time", type="TIMESTAMP", is_dttm=True),
+    ]
+
+    table.fetch_metadata()
+
+    assert table.main_dttm_col == "event_time"
+
+
+@pytest.mark.parametrize("extra", ["null", "42", "[]"])
+def test_fetch_metadata_with_a_non_object_extra_still_defaults(
+    mocker: MockerFixture,
+    extra: str,
+) -> None:
+    """A stored `extra` that isn't a JSON object doesn't break the sync."""
+    table = _fetch_metadata_table(mocker, extra=extra)
 
     table.fetch_metadata()
 
@@ -798,7 +1219,6 @@ def test_fetch_metadata_with_comment_field_new_columns(mocker: MockerFixture) ->
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Verify results
     assert len(result.added) == 3
     assert set(result.added) == {"id", "name", "status"}
 
@@ -873,7 +1293,6 @@ def test_fetch_metadata_with_comment_field_existing_columns(
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Verify no new columns were added
     assert len(result.added) == 0
 
     # Check that descriptions were updated from comments
@@ -1028,7 +1447,6 @@ def test_fetch_metadata_mixed_comment_scenarios(mocker: MockerFixture) -> None:
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Check added columns
     assert len(result.added) == 2
     assert set(result.added) == {"new_with_comment", "new_without_comment"}
 
@@ -1082,7 +1500,6 @@ def test_fetch_metadata_no_comment_field_safe_handling(
     # Execute fetch_metadata - should not raise any exceptions
     result = table.fetch_metadata()
 
-    # Check that columns were added successfully
     assert len(result.added) == 2
     assert set(result.added) == {"col1", "col2"}
 
@@ -1138,7 +1555,6 @@ def test_fetch_metadata_empty_comment_field_handling(mocker: MockerFixture) -> N
     # Execute fetch_metadata
     result = table.fetch_metadata()
 
-    # Check that all columns were added
     assert len(result.added) == 3
 
     columns_by_name = {col.column_name: col for col in table.columns}
@@ -1844,6 +2260,28 @@ def test_sqla_table_data_includes_currency_code_column(mocker: MockerFixture) ->
     assert data["main_dttm_col"] == "ds"
 
 
+def test_data_builds_database_data_once(mocker: MockerFixture) -> None:
+    """
+    ``data`` fills both ``database`` and ``parent`` from one ``database.data``.
+    """
+    database = Database(database_name="my_db", sqlalchemy_uri="sqlite://")
+    database_data = mocker.patch.object(
+        Database,
+        "data",
+        new_callable=PropertyMock,
+        return_value={"id": 1, "name": "my_db"},
+    )
+    table = SqlaTable(table_name="sales", database=database)
+    mocker.patch.object(SqlaTable, "columns", [])
+    mocker.patch.object(SqlaTable, "metrics", [])
+
+    data = table.data
+
+    database_data.assert_called_once_with()
+    assert data["database"] == {"id": 1, "name": "my_db"}
+    assert data["parent"] == {"name": "my_db"}
+
+
 def test_sqla_table_link_escapes_url(mocker: MockerFixture) -> None:
     """
     Test that link property properly escapes URL to prevent XSS.
@@ -2456,6 +2894,23 @@ def test_get_timestamp_expression_wraps_jinja_template_error(
         )
 
 
+def test_get_timestamp_expression_wraps_raw_jinja_runtime_error(
+    mocker: MockerFixture,
+) -> None:
+    """A plain jinja ``TemplateError`` (e.g. raised while rendering) is wrapped in
+    ``QueryObjectValidationError`` with its own message."""
+    tc = _stored_col("{{ macro() }}", "sqlite", mocker)
+    template_processor = mocker.MagicMock()
+    template_processor.process_template.side_effect = TemplateError("render failed")
+    with pytest.raises(
+        QueryObjectValidationError,
+        match=r"Error in jinja expression in datetime column.*render failed",
+    ):
+        tc.get_timestamp_expression(
+            time_grain=None, template_processor=template_processor
+        )
+
+
 def test_get_timestamp_expression_wraps_superset_template_exception(
     mocker: MockerFixture,
 ) -> None:
@@ -2631,7 +3086,7 @@ def test_get_sqla_col_falls_back_when_stored_expression_unparseable(
         "superset.models.helpers.validate_adhoc_subquery",
         wraps=validate_adhoc_subquery,
     )
-    literal = mocker.patch("superset.connectors.sqla.models.literal_column")
+    literal = mocker.patch("superset.models.helpers.literal_column")
     _stored_col("DATE_ADD(ds, 1)", "mysql", mocker).get_sqla_col()
     assert literal.call_args.args[0] == "DATE_ADD(ds, 1)"
     # The gate ran rather than being skipped: the bare expression on the engine
@@ -2678,7 +3133,7 @@ def test_get_sqla_col_allows_semicolon_inside_string_literal(
     The multi-statement detector must not treat a semicolon inside a string
     literal as a second statement, or a legitimate calculated column breaks.
     """
-    literal = mocker.patch("superset.connectors.sqla.models.literal_column")
+    literal = mocker.patch("superset.models.helpers.literal_column")
     expression = "CASE WHEN x = 'a;b' THEN 1 END"
     _stored_col(expression, "mysql", mocker).get_sqla_col()
     assert literal.call_args.args[0] == expression
@@ -2807,6 +3262,112 @@ def test_has_extra_cache_key_calls_scans_guest_token_rls(
 
     get_guest_rls.return_value = [{"clause": "tenant = 'acme'"}]
     assert table.has_extra_cache_key_calls(query_obj) is False
+
+
+def test_has_extra_cache_key_calls_scans_columns_a_templated_adhoc_column_can_name(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An adhoc column is looked up against the dataset's columns after rendering,
+    so ``{{ 'calc' }}`` renders the calculated column ``calc``. A macro in that
+    column's expression must still trigger extra cache key extraction.
+    """
+    mocker.patch(
+        "superset.connectors.sqla.models.is_feature_enabled",
+        return_value=False,
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[],
+    )
+    table = SqlaTable(
+        table_name="t",
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(
+                column_name="calc",
+                type="VARCHAR",
+                expression="'{{ current_username() }}'",
+            ),
+        ],
+    )
+
+    def query_obj(sql_expression: str) -> QueryObjectDict:
+        return {
+            "metrics": [],
+            "columns": [
+                {  # type: ignore[list-item]
+                    "label": "ac",
+                    "sqlExpression": sql_expression,
+                    "expressionType": "SQL",
+                }
+            ],
+            "extras": {},
+        }
+
+    assert table.has_extra_cache_key_calls(query_obj("{{ 'calc' }}")) is True
+    assert table.has_extra_cache_key_calls(query_obj("other_col")) is False
+
+
+def _templated_adhoc_column_table(
+    mocker: MockerFixture, column_name: str, expression: str
+) -> SqlaTable:
+    mocker.patch(
+        "superset.connectors.sqla.models.is_feature_enabled",
+        side_effect=lambda flag: flag == "ENABLE_TEMPLATE_PROCESSING",
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[],
+    )
+    return SqlaTable(
+        table_name="t",
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(column_name=column_name, type="VARCHAR", expression=expression)
+        ],
+    )
+
+
+def _adhoc_column_query_obj(sql_expression: str) -> QueryObjectDict:
+    return {
+        "metrics": [],
+        "columns": [
+            {  # type: ignore[list-item]
+                "label": "ac",
+                "sqlExpression": sql_expression,
+                "expressionType": "SQL",
+            }
+        ],
+        "extras": {},
+    }
+
+
+def test_templated_adhoc_column_lookup_sees_jinja_comment(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Jinja strips ``{# ... #}`` comments, so ``ca{# x #}lc`` renders to ``calc``
+    and resolves to the calculated column of that name.
+    """
+    table = _templated_adhoc_column_table(mocker, "calc", "{{ current_username() }}")
+    query_obj = _adhoc_column_query_obj("ca{# x #}lc")
+    assert table.has_extra_cache_key_calls(query_obj) is True
+    assert table.filter_value_order_may_matter(query_obj) is True
+
+
+def test_templated_adhoc_column_lookup_sees_raw_expression_named_like_a_column(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The raw adhoc expression is rendered before the lookup, so it must be
+    scanned even when it equals a calculated column's name.
+    """
+    name = "{{ current_username() }}"
+    table = _templated_adhoc_column_table(mocker, name, "'plain'")
+    query_obj = _adhoc_column_query_obj(name)
+    assert table.has_extra_cache_key_calls(query_obj) is True
+    assert table.filter_value_order_may_matter(query_obj) is True
 
 
 def test_dttm_cols_excludes_column_after_temporal_flag_removed(
@@ -2962,6 +3523,25 @@ def test_get_fetch_values_predicate_wraps_undefined_error(
         sqla_table.get_fetch_values_predicate(template_processor=mock_processor)
 
 
+def test_adhoc_column_to_sqla_reports_a_rejected_subquery(
+    mocker: MockerFixture,
+) -> None:
+    """An adhoc column whose SQL isn't allowed surfaces as a
+    ``QueryObjectValidationError``, not a raw ``SupersetSecurityException``."""
+    mocker.patch("superset.models.helpers.is_feature_enabled", return_value=False)
+    sqla_table = SqlaTable(
+        table_name="my_sqla_table",
+        columns=[],
+        metrics=[],
+        database=Database(database_name="db", sqlalchemy_uri="sqlite://"),
+    )
+
+    with pytest.raises(QueryObjectValidationError, match="sub-queries"):
+        sqla_table.adhoc_column_to_sqla(
+            {"label": "my_col", "sqlExpression": "(SELECT 1)"}
+        )
+
+
 def test_adhoc_column_to_sqla_wraps_undefined_error_in_metadata_lookup(
     mocker: MockerFixture,
 ) -> None:
@@ -2978,7 +3558,7 @@ def test_adhoc_column_to_sqla_wraps_undefined_error_in_metadata_lookup(
         metrics=[],
         database=database,
     )
-    template_processor = JinjaTemplateProcessor(database=database, table=sqla_table)
+    template_processor = JinjaTemplateProcessor(database, None, sqla_table)
 
     with pytest.raises(QueryObjectValidationError, match="Error in jinja expression"):
         sqla_table.adhoc_column_to_sqla(
@@ -3085,7 +3665,7 @@ def test_adhoc_metric_to_sqla_wraps_template_undefined_error(
         table.adhoc_metric_to_sqla(
             metric,
             {},
-            template_processor=JinjaTemplateProcessor(database=database, table=table),
+            template_processor=JinjaTemplateProcessor(database, None, table),
         )
 
 
@@ -3102,5 +3682,196 @@ def test_process_select_expression_wraps_template_undefined_error() -> None:
             "{{ [].x.y }}",
             "sqlite",
             "main",
-            JinjaTemplateProcessor(database=database, table=table),
+            JinjaTemplateProcessor(database, None, table),
         )
+
+
+def test_get_templatable_statements_covers_every_rendered_snippet(
+    app: Flask, mocker: MockerFixture
+) -> None:
+    """
+    Every snippet ``get_sqla_query`` passes to the template processor must come
+    from ``get_templatable_statements``. Both cache-key guards (per-user macros
+    and IN value order) trust that list, so a site missing from it could let two
+    requests that render different SQL share a cache entry.
+    """
+    mocker.patch(
+        "superset.connectors.sqla.models.is_feature_enabled",
+        side_effect=lambda flag: flag == "ENABLE_TEMPLATE_PROCESSING",
+    )
+    mocker.patch(
+        "superset.connectors.sqla.models.security_manager.get_rls_filters",
+        return_value=[SimpleNamespace(id=1, clause="rls_col = 1", group_key=None)],
+    )
+    table = SqlaTable(
+        table_name="t",
+        sql="SELECT * FROM base",
+        fetch_values_predicate="fv = 1",
+        main_dttm_col="ds",
+        database=Database(id=1, database_name="db", sqlalchemy_uri="sqlite://"),
+        columns=[
+            TableColumn(
+                column_name="ds", type="TIMESTAMP", is_dttm=True, expression="ds_expr"
+            ),
+            TableColumn(column_name="country", type="VARCHAR"),
+            TableColumn(
+                column_name="calc",
+                type="VARCHAR",
+                expression="calc_expr",
+            ),
+            TableColumn(
+                column_name="metric_calc", type="INT", expression="metric_calc_expr"
+            ),
+            TableColumn(
+                column_name="filter_calc",
+                type="VARCHAR",
+                expression="filter_calc_expr",
+                verbose_name="Filter Calc",
+            ),
+            TableColumn(column_name="num", type="INT"),
+        ],
+        metrics=[SqlMetric(metric_name="saved", expression="SUM(num)")],
+    )
+    rendered: list[str] = []
+    get_processor = SqlaTable.get_template_processor
+
+    def recording_processor(self: SqlaTable, **kwargs: Any) -> Any:
+        processor = get_processor(self, **kwargs)
+        process_template = processor.process_template
+
+        def record(sql: str, /, **process_kwargs: Any) -> str:
+            rendered.append(sql)
+            return process_template(sql, **process_kwargs)
+
+        processor.process_template = record  # type: ignore[method-assign]
+        return processor
+
+    mocker.patch.object(SqlaTable, "get_template_processor", recording_processor)
+    query_obj: dict[str, Any] = {
+        "granularity": "ds",
+        "columns": [
+            "calc",
+            {"label": "ac", "sqlExpression": "adhoc_col", "expressionType": "SQL"},
+        ],
+        "metrics": [
+            "saved",
+            {"expressionType": "SQL", "sqlExpression": "SUM(am)", "label": "am"},
+            {
+                "expressionType": "SIMPLE",
+                "aggregate": "SUM",
+                "column": {"column_name": "metric_calc"},
+                "label": "sm",
+            },
+        ],
+        "orderby": [
+            (
+                {"expressionType": "SQL", "sqlExpression": "MAX(om)", "label": "om"},
+                False,
+            )
+        ],
+        "series_limit": 5,
+        "series_limit_metric": {
+            "expressionType": "SQL",
+            "sqlExpression": "MAX(slm)",
+            "label": "slm",
+        },
+        "filter": [
+            {"col": "Filter Calc", "op": "IN", "val": ["a"]},
+            {"col": "country", "op": "IN", "val": ["x"]},
+        ],
+        "extras": {"where": "w = 1", "having": "SUM(h) > 0"},
+        "is_timeseries": True,
+        "row_limit": 10,
+        "apply_fetch_values_predicate": True,
+    }
+
+    table.get_query_str_extended(query_obj)  # type: ignore[arg-type]
+
+    statements = table.get_templatable_statements(query_obj)  # type: ignore[arg-type]
+    assert rendered
+    # Some snippets are validated wrapped in ``SELECT ...`` first, so match by
+    # containment rather than equality. An empty statement is contained in any
+    # string, so it would let every rendered snippet pass.
+    assert all(statements)
+    assert [
+        sql for sql in rendered if not any(stmt in sql for stmt in statements)
+    ] == []
+    # Every kind of snippet in the query was rendered and is listed as its own
+    # statement, so the check is not vacuous and no snippet passes only through
+    # another statement that happens to contain it.
+    for snippet in (
+        "SELECT * FROM base",
+        "fv = 1",
+        "ds_expr",
+        "calc_expr",
+        "metric_calc_expr",
+        "filter_calc_expr",
+        "adhoc_col",
+        "SUM(num)",
+        "SUM(am)",
+        "MAX(om)",
+        "MAX(slm)",
+        "w = 1",
+        "SUM(h) > 0",
+        "rls_col = 1",
+    ):
+        assert any(snippet in sql for sql in rendered), snippet
+        assert snippet in statements, snippet
+
+
+def test_data_for_slices_builds_verbose_map_once(mocker: MockerFixture) -> None:
+    """Test the dataset labels are not rebuilt for every metric of every chart."""
+    database = mocker.MagicMock()
+    database.id = 1
+
+    table = SqlaTable(
+        table_name="test_table",
+        database=database,
+        columns=[TableColumn(column_name="state")],
+        metrics=[
+            SqlMetric(metric_name="cnt", verbose_name="Count", expression="COUNT(*)"),
+            SqlMetric(metric_name="total", expression="SUM(1)"),
+        ],
+    )
+    mock_slice = mocker.MagicMock()
+    mock_slice.form_data = {
+        "metrics": [
+            "cnt",
+            "total",
+            {"expressionType": "SQL", "sqlExpression": "1", "label": "adhoc"},
+        ],
+        "percent_metrics": ["cnt"],
+    }
+    mock_slice.query_context = None
+    build = BaseDatasource.__dict__["verbose_map"].fget
+    reads = mocker.patch.object(
+        SqlaTable,
+        "verbose_map",
+        new_callable=PropertyMock,
+        side_effect=lambda: build(table),
+    )
+
+    result = table.data_for_slices([mock_slice, mock_slice])
+
+    assert reads.call_count == 1
+    assert [metric["metric_name"] for metric in result["metrics"]] == ["cnt", "total"]
+
+
+def test_interval_is_not_the_default_time_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    SqlaTable.metadata.create_all(session.get_bind())
+    table = SqlaTable(
+        table_name="t",
+        database=Database(database_name="db", sqlalchemy_uri="duckdb://"),
+    )
+    mocker.patch.object(
+        table,
+        "external_metadata",
+        return_value=[
+            {"column_name": "duration", "type": "INTERVAL"},
+            {"column_name": "ts", "type": "TIMESTAMP"},
+        ],
+    )
+    table.fetch_metadata()
+    assert table.main_dttm_col == "ts"

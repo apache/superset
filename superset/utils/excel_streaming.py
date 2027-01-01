@@ -39,11 +39,17 @@ from typing import Any
 
 import xlsxwriter
 
-from superset.utils.excel import looks_like_formula, NEUTRAL_DOCUMENT_PROPERTIES
+from superset.utils.excel import (
+    _large_number_as_text,
+    looks_like_formula,
+    NEUTRAL_DOCUMENT_PROPERTIES,
+)
 
 # Excel limits a sheet name to 31 characters and forbids these characters.
 MAX_SHEET_NAME_LEN = 31
 _INVALID_SHEET_CHARS_RE = re.compile(r"[\[\]:*?/\\]")
+# XML 1.0 forbids C0 control characters other than tab, LF, and CR.
+_XML_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 # Excel reserves the sheet name "History" (case-insensitive).
 _RESERVED_SHEET_NAME = "history"
 _STRIP_SHEET_NAME_CHARS = string.whitespace + "'"
@@ -96,24 +102,44 @@ def _coerce_float_cell(value: Any) -> Any:
     return str(number) if abs(number) > _MAX_EXCEL_INT else number
 
 
+def _truncate_utf16(text: str, max_units: int) -> str:
+    """
+    Truncate ``text`` to at most ``max_units`` UTF-16 code units.
+
+    Excel and ``xlsxwriter`` measure the 31-character worksheet name limit in
+    UTF-16 code units, where supplementary characters (such as emojis,
+    ``ord(ch) > 0xFFFF``) occupy 2 code units (a surrogate pair). Slicing by
+    Python ``len()`` can therefore exceed 31 UTF-16 code units and raise
+    ``InvalidWorksheetName``.
+    """
+    units = 0
+    for idx, ch in enumerate(text):
+        char_units = 2 if ord(ch) > 0xFFFF else 1
+        if units + char_units > max_units:
+            return text[:idx]
+        units += char_units
+    return text
+
+
 def sanitize_sheet_name(raw: str, used: set[str]) -> str:
     """
     Produce a valid, unique Excel sheet name from ``raw``.
 
     Replaces forbidden characters, strips surrounding apostrophes/whitespace,
-    avoids the reserved name "History", truncates to 31 characters, and
+    avoids the reserved name "History", truncates to 31 UTF-16 code units, and
     disambiguates case-insensitive collisions with ``~2``/``~3`` suffixes.
     The chosen name (lower-cased) is added to ``used``.
 
     :param raw: The desired sheet name (e.g. ``"42 - Sales by Region"``)
     :param used: Lower-cased names already taken; mutated with the result
-    :returns: A sanitized, unique sheet name no longer than 31 characters
+    :returns: A sanitized, unique sheet name no longer than 31 UTF-16 code units
     """
-    name = _INVALID_SHEET_CHARS_RE.sub("_", raw or "")
+    name = _XML_CONTROL_CHARS_RE.sub("", raw or "")
+    name = _INVALID_SHEET_CHARS_RE.sub("_", name)
     name = name.strip(_STRIP_SHEET_NAME_CHARS)
     if not name:
         name = "Sheet"
-    name = name[:MAX_SHEET_NAME_LEN].strip(_STRIP_SHEET_NAME_CHARS)
+    name = _truncate_utf16(name, MAX_SHEET_NAME_LEN).strip(_STRIP_SHEET_NAME_CHARS)
     if not name:
         name = "Sheet"
     if name.lower() == _RESERVED_SHEET_NAME:
@@ -127,7 +153,9 @@ def sanitize_sheet_name(raw: str, used: set[str]) -> str:
     while True:
         marker = f"~{suffix}"
         base = (
-            name[: MAX_SHEET_NAME_LEN - len(marker)].strip(_STRIP_SHEET_NAME_CHARS)
+            _truncate_utf16(name, MAX_SHEET_NAME_LEN - len(marker)).strip(
+                _STRIP_SHEET_NAME_CHARS
+            )
             or "Sheet"
         )
         candidate = f"{base}{marker}"
@@ -156,7 +184,18 @@ def _sanitize_cell(value: Any) -> Any:
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     if isinstance(value, Decimal):
-        return _coerce_float_cell(value)
+        # Decimals are exact database values (NUMERIC/DECIMAL columns).
+        # Routing them through float() rounds anything past Excel's 15
+        # significant digits, underflows tiny magnitudes to 0.0, and blanks
+        # magnitudes too large for a float. Keep the exact digits as text
+        # where Excel cannot hold them, matching the chart Excel export;
+        # non-finite values stay blank, as they are for floats.
+        if not value.is_finite():
+            return ""
+        # This writer stores negative Decimal text as-is, without the
+        # formula-quoting apostrophe the chart export adds, so it does
+        # not reserve a character of the cell limit for one.
+        return _large_number_as_text(value, reserve_quote=False)
     if isinstance(value, numbers.Integral):
         number = int(value)
         return str(number) if abs(number) > _MAX_EXCEL_INT else number
@@ -178,7 +217,12 @@ class StreamingXlsxWriter:
     """
 
     def __init__(self, path: str) -> None:
-        self._workbook = xlsxwriter.Workbook(path, {"constant_memory": True})
+        # strings_to_urls=False writes URL-like text as plain strings: as links,
+        # values past Excel's per-sheet link limit or URL length are dropped, and
+        # mailto:/internal: values lose their prefix
+        self._workbook = xlsxwriter.Workbook(
+            path, {"constant_memory": True, "strings_to_urls": False}
+        )
         # Reset document properties so the file carries no identifying details.
         self._workbook.set_properties(NEUTRAL_DOCUMENT_PROPERTIES)
         self._used_sheet_names: set[str] = set()

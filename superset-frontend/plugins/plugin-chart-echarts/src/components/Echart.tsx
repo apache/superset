@@ -24,11 +24,17 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useCallback,
+  useContext,
   Ref,
   useState,
 } from 'react';
 import { useSelector } from 'react-redux';
-import { ensureIsArray } from '@superset-ui/core';
+import {
+  ensureIsArray,
+  FeatureFlag,
+  isFeatureEnabled,
+} from '@superset-ui/core';
+import { useNonTextContrastColor } from '@superset-ui/core/components';
 import type GlobalModel from 'echarts/types/src/model/Global';
 import type CartesianAxisModel from 'echarts/types/src/coord/cartesian/AxisModel';
 
@@ -52,13 +58,14 @@ import {
   SunburstChart,
   CustomChart,
 } from 'echarts/charts';
-import { CanvasRenderer } from 'echarts/renderers';
+import { CanvasRenderer, SVGRenderer } from 'echarts/renderers';
 import {
   TooltipComponent,
   TitleComponent,
   GridComponent,
   VisualMapComponent,
   LegendComponent,
+  type LegendComponentOption,
   DataZoomComponent,
   type DataZoomComponentOption,
   ToolboxComponent,
@@ -66,16 +73,14 @@ import {
   AriaComponent,
   MarkAreaComponent,
   MarkLineComponent,
+  MarkPointComponent,
+  PolarComponent,
 } from 'echarts/components';
 import { LabelLayout, LegacyGridContainLabel } from 'echarts/features';
-import {
-  EchartsHandler,
-  EchartsProps,
-  EchartsStylesProps,
-  QueryEventHandlers,
-} from '../types';
+import { EchartsHandler, EchartsProps, EchartsStylesProps } from '../types';
 import { DEFAULT_LOCALE } from '../constants';
 import { mergeEchartsThemeOverrides } from '../utils/themeOverrides';
+import { ChartLegendNamesContext } from './ChartLegendNamesContext';
 import { loadLocale } from './echartsLocale';
 import type { SpacedXAxisFormatter } from '../utils/formatters';
 
@@ -98,6 +103,7 @@ const Styles = styled.div<EchartsStylesProps>`
 // eslint-disable-next-line react-hooks/rules-of-hooks -- This is ECharts' use function, not a React hook
 use([
   CanvasRenderer,
+  SVGRenderer,
   BarChart,
   BoxplotChart,
   CandlestickChart,
@@ -120,6 +126,8 @@ use([
   GridComponent,
   MarkAreaComponent,
   MarkLineComponent,
+  MarkPointComponent,
+  PolarComponent,
   LegendComponent,
   ToolboxComponent,
   TooltipComponent,
@@ -159,6 +167,7 @@ function Echart(
     width,
     height,
     echartOptions,
+    onOptionsApplied,
     eventHandlers,
     queryEventHandlers,
     zrEventHandlers,
@@ -169,6 +178,7 @@ function Echart(
   ref: Ref<EchartsHandler>,
 ) {
   const theme = useTheme();
+  const axisLineColor = useNonTextContrastColor('colorSplit');
   const divRef = useRef<HTMLDivElement>(null);
   if (refs) {
     // eslint-disable-next-line no-param-reassign
@@ -176,12 +186,29 @@ function Echart(
   }
   const [didMount, setDidMount] = useState(false);
   const chartRef = useRef<EChartsType>();
-  const previousQueryEventHandlers = useRef<QueryEventHandlers>([]);
   const currentSelection = useMemo(
     () => Object.keys(selectedValues) || [],
     [selectedValues],
   );
   const previousSelection = useRef<string[]>([]);
+
+  const reportLegendNames = useContext(ChartLegendNamesContext);
+  const legend = echartOptions.legend as
+    | LegendComponentOption
+    | LegendComponentOption[]
+    | undefined;
+  useEffect(() => {
+    if (!reportLegendNames) return;
+
+    const legends = ensureIsArray(legend).filter(option =>
+      Array.isArray(option?.data),
+    );
+    const names = legends
+      .flatMap(option => option.data ?? [])
+      .map(item => (typeof item === 'string' ? item : item?.name))
+      .filter((name): name is string => typeof name === 'string');
+    reportLegendNames(legends.length ? [...new Set(names)] : undefined);
+  }, [legend, reportLegendNames]);
 
   useImperativeHandle(ref, () => ({
     getEchartInstance: () => chartRef.current,
@@ -210,15 +237,25 @@ function Echart(
       }
       if (!divRef.current) return;
       if (!chartRef.current) {
+        // Accessibility option: when ACCESSIBLE_CHART_RENDERING is enabled, use the
+        // SVG renderer so chart text stays as real text (scalable, recolors
+        // with theme tokens) instead of being rasterized into a canvas
+        // bitmap. Default stays on canvas because SVG can be slower for
+        // very large series; deployments that prioritise a11y opt in via
+        // the feature flag.
+        const renderer = isFeatureEnabled(FeatureFlag.AccessibleChartRendering)
+          ? 'svg'
+          : 'canvas';
         // Pass width and height to init to avoid "Can't get DOM width or height" warning
         // since the DOM element may not have its dimensions yet when init is called
         chartRef.current = init(divRef.current, null, {
           locale,
+          renderer,
           width,
           height,
         });
         // Paint marker for the report-screenshot readiness gate. `finished`
-        // is the only event that guarantees the canvas is fully drawn.
+        // is the only event that guarantees the chart is fully drawn.
         chartRef.current.on('finished', () => {
           divRef.current?.classList.add(ECHARTS_RENDER_FINISHED_CLASS);
         });
@@ -229,21 +266,28 @@ function Echart(
     });
   }, [locale, width, height, handleSizeChange]);
 
+  // Replace listeners before resize can emit 'rendered' for the new layout.
+  useLayoutEffect(() => {
+    const chart = chartRef.current;
+    if (!didMount || !chart) return undefined;
+
+    const handlers = Object.entries(eventHandlers ?? {});
+    handlers.forEach(([name, handler]) => chart.on(name, handler));
+    queryEventHandlers?.forEach(({ name, query, handler }) => {
+      chart.on(name, query, handler);
+    });
+
+    return () => {
+      if (chart.isDisposed?.()) return;
+      handlers.forEach(([name, handler]) => chart.off(name, handler));
+      queryEventHandlers?.forEach(({ name, handler }) => {
+        chart.off(name, handler);
+      });
+    };
+  }, [didMount, eventHandlers, queryEventHandlers]);
+
   useEffect(() => {
     if (didMount) {
-      previousQueryEventHandlers.current.forEach(({ name, handler }) => {
-        chartRef.current?.off(name, handler);
-      });
-      Object.entries(eventHandlers || {}).forEach(([name, handler]) => {
-        chartRef.current?.off(name);
-        chartRef.current?.on(name, handler);
-      });
-
-      (queryEventHandlers || []).forEach(({ name, query, handler }) => {
-        chartRef.current?.on(name, query, handler);
-      });
-      previousQueryEventHandlers.current = queryEventHandlers || [];
-
       Object.entries(zrEventHandlers || {}).forEach(([name, handler]) => {
         chartRef.current?.getZr().off(name);
         chartRef.current?.getZr().on(name, handler);
@@ -277,30 +321,36 @@ function Echart(
             label: { color: antdTheme.colorText },
           },
         } as any;
-        if (options?.xAxis) {
-          echartsTheme.xAxis = {
-            axisLine: { lineStyle: { color: antdTheme.colorSplit } },
-            axisLabel: { color: antdTheme.colorTextSecondary },
-            splitLine: { lineStyle: { color: antdTheme.colorSplit } },
-            minorSplitLine: {
-              lineStyle: { color: antdTheme.colorBorderSecondary },
-            },
-          };
-        }
-        if (options?.yAxis) {
-          echartsTheme.yAxis = {
-            axisLine: { lineStyle: { color: antdTheme.colorSplit } },
-            axisLabel: { color: antdTheme.colorTextSecondary },
-            splitLine: { lineStyle: { color: antdTheme.colorSplit } },
-            minorSplitLine: {
-              lineStyle: { color: antdTheme.colorBorderSecondary },
-            },
-          };
-        }
+        const axisDefaults = {
+          axisLine: { lineStyle: { color: axisLineColor } },
+          axisLabel: { color: antdTheme.colorTextSecondary },
+          splitLine: { lineStyle: { color: axisLineColor } },
+          minorSplitLine: {
+            lineStyle: { color: antdTheme.colorBorderSecondary },
+          },
+        };
+        if (options?.xAxis) echartsTheme.xAxis = axisDefaults;
+        if (options?.yAxis) echartsTheme.yAxis = axisDefaults;
         return echartsTheme;
       };
 
       const baseTheme = getEchartsTheme(echartOptions);
+      // Array-shaped axes (e.g. dual y-axis) replace an object-shaped theme
+      // default wholesale when merged, so lay the defaults under each axis
+      // entry first; the chart's explicit axis settings still win.
+      const withPerAxisDefaults = (axisKey: 'xAxis' | 'yAxis') => {
+        const axes = echartOptions?.[axisKey];
+        if (!Array.isArray(axes) || !baseTheme[axisKey]) return {};
+        return {
+          [axisKey]: axes.map(axis =>
+            mergeEchartsThemeOverrides(baseTheme[axisKey], axis),
+          ),
+        };
+      };
+      const themedAxisOptions = {
+        ...withPerAxisDefaults('xAxis'),
+        ...withPerAxisDefaults('yAxis'),
+      };
       const globalOverrides = theme.echartsOptionsOverrides || {};
       const chartOverrides = vizType
         ? theme.echartsOptionsOverridesByChartType?.[vizType] || {}
@@ -326,6 +376,7 @@ function Echart(
         ariaDefault,
         baseTheme,
         echartOptions,
+        themedAxisOptions,
         globalOverrides,
         chartOverrides,
         animationOverride,
@@ -424,15 +475,19 @@ function Echart(
           }
         }
       }
+      return onOptionsApplied?.();
     }
+    return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- isDashboardRefreshing intentionally excluded to prevent extra setOption calls
   }, [
     didMount,
     echartOptions,
+    onOptionsApplied,
     eventHandlers,
     queryEventHandlers,
     zrEventHandlers,
     theme,
+    axisLineColor,
     vizType,
   ]);
 

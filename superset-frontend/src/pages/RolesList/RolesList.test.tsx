@@ -32,11 +32,19 @@ import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
 import RolesList from './index';
 
+// Render the page itself so the toast callbacks the tests pass are used.
+jest.mock('src/components/MessageToasts/withToasts', () => ({
+  __esModule: true,
+  default: (Component: any) => Component,
+  useToasts: () => ({ addDangerToast: jest.fn(), addSuccessToast: jest.fn() }),
+}));
+
 const mockStore = createMockStore([thunk]);
 const store = mockStore({});
 
 const rolesEndpoint = 'glob:*/security/roles/search/?*';
 const roleEndpoint = 'glob:*/api/v1/security/roles/*';
+const exportEndpoint = 'glob:*/api/v1/security/roles/export*';
 const permissionsEndpoint = 'glob:*/api/v1/security/permissions-resources/?*';
 const groupsEndpoint = 'glob:*/api/v1/security/groups/?*';
 const usersEndpoint = 'glob:*/api/v1/security/users/?*';
@@ -48,6 +56,15 @@ const mockRoles = Array.from({ length: 3 }, (_, i) => ({
   permission_ids: [i, i + 1, i + 2],
   group_ids: [i, i + 10],
 }));
+
+const mockExportedRoles = [
+  {
+    name: 'role 0',
+    permissions: [
+      { permission: { name: 'can_read' }, view_menu: { name: 'Dashboard' } },
+    ],
+  },
+];
 
 const mockUsers = Array.from({ length: 5 }, (_, i) => ({
   id: i,
@@ -83,6 +100,9 @@ fetchMock.get(rolesEndpoint, {
   result: mockRoles,
   count: 3,
 });
+fetchMock.get(exportEndpoint, {
+  result: mockExportedRoles,
+});
 
 fetchMock.get(usersEndpoint, {
   count: mockUsers.length,
@@ -100,7 +120,9 @@ fetchMock.get(groupsEndpoint, {
 fetchMock.delete(roleEndpoint, {});
 fetchMock.put(roleEndpoint, {});
 
-async function renderAndWait() {
+async function renderAndWait(
+  addSuccessToast: (message: string) => void = () => {},
+) {
   const mounted = act(async () => {
     const mockedProps = {};
     render(
@@ -109,7 +131,7 @@ async function renderAndWait() {
           <RolesList
             user={mockUser}
             addDangerToast={() => {}}
-            addSuccessToast={() => {}}
+            addSuccessToast={addSuccessToast}
             {...mockedProps}
           />
         </QueryParamProvider>
@@ -121,6 +143,10 @@ async function renderAndWait() {
 }
 beforeEach(() => {
   fetchMock.clearHistory();
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
 });
 
 test('renders', async () => {
@@ -183,9 +209,9 @@ test('open duplicate modal when duplicate button is clicked', async () => {
 
   const table = screen.getByRole('table');
   expect(table).toBeInTheDocument();
-  const duplicateAction = within(table).queryAllByTestId(
+  const [duplicateAction] = within(table).queryAllByTestId(
     'role-list-duplicate-action',
-  )[0];
+  );
   expect(duplicateAction).toBeInTheDocument();
   fireEvent.click(duplicateAction);
   expect(
@@ -198,8 +224,95 @@ test('open edit modal when edit button is clicked', async () => {
 
   const table = screen.getByRole('table');
   expect(table).toBeInTheDocument();
-  const editAction = within(table).queryAllByTestId('role-list-edit-action')[0];
+  const [editAction] = within(table).queryAllByTestId('role-list-edit-action');
   expect(editAction).toBeInTheDocument();
   fireEvent.click(editAction);
   expect(screen.queryByTestId('Edit Role-modal')).toBeInTheDocument();
+});
+
+test('opens the import modal when the import button is clicked', async () => {
+  await renderAndWait();
+
+  fireEvent.click(screen.getByTestId('import-roles-button'));
+
+  expect(await screen.findByText('Import roles')).toBeInTheDocument();
+});
+
+test('exports only the selected roles', async () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  Object.assign(URL, {
+    createObjectURL: jest.fn(() => 'blob:roles'),
+    revokeObjectURL: jest.fn(),
+  });
+  const clickSpy = jest
+    .spyOn(HTMLAnchorElement.prototype, 'click')
+    .mockImplementation(() => {});
+
+  try {
+    await renderAndWait();
+    fireEvent.click(screen.getByText('Bulk select'));
+
+    const checkboxes = await screen.findAllByRole('checkbox');
+    // The first checkbox is the header "select all" toggle.
+    fireEvent.click(checkboxes[1]);
+    fireEvent.click(checkboxes[2]);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Export' }));
+
+    await waitFor(() => {
+      const [call] = fetchMock.callHistory.calls(exportEndpoint);
+      expect(call).toBeDefined();
+      const ids = new URL(call.url).searchParams.get('ids');
+      expect(ids).not.toBeNull();
+      expect(new Set(ids?.split(','))).toEqual(new Set(['0', '1']));
+    });
+  } finally {
+    Object.assign(URL, {
+      createObjectURL: originalCreateObjectURL,
+      revokeObjectURL: originalRevokeObjectURL,
+    });
+    clickSpy.mockRestore();
+  }
+});
+
+const readBlobText = (blob: Blob) =>
+  new Promise<string>(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.readAsText(blob);
+  });
+
+test('exports all roles when the export all button is clicked', async () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  const createObjectURL = jest.fn((_blob: Blob) => 'blob:roles');
+  const revokeObjectURL = jest.fn();
+  Object.assign(URL, { createObjectURL, revokeObjectURL });
+  const clickSpy = jest
+    .spyOn(HTMLAnchorElement.prototype, 'click')
+    .mockImplementation(() => {});
+  const addSuccessToast = jest.fn();
+
+  try {
+    await renderAndWait(addSuccessToast);
+    fireEvent.click(screen.getByTestId('export-all-roles-button'));
+
+    await waitFor(() => {
+      expect(fetchMock.callHistory.calls(exportEndpoint)).toHaveLength(1);
+      expect(createObjectURL).toHaveBeenCalled();
+      expect(revokeObjectURL).toHaveBeenCalled();
+      expect(addSuccessToast).toHaveBeenCalledWith('Exported 1 role(s)');
+    });
+
+    // The exported file must be the bare roles array, not the API envelope.
+    const [[blob]] = createObjectURL.mock.calls;
+    expect(JSON.parse(await readBlobText(blob))).toEqual(mockExportedRoles);
+  } finally {
+    Object.assign(URL, {
+      createObjectURL: originalCreateObjectURL,
+      revokeObjectURL: originalRevokeObjectURL,
+    });
+    clickSpy.mockRestore();
+  }
 });

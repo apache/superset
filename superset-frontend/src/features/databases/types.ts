@@ -60,6 +60,7 @@ export type DatabaseParameters = {
   warehouse?: string;
   role?: string;
   account?: string;
+  materializedb_cluster?: string;
   aws_access_key_id?: string;
   aws_secret_access_key?: string;
   region_name?: string;
@@ -99,7 +100,7 @@ export type DatabaseObject = {
   parameters?: DatabaseParameters;
 
   // Performance
-  cache_timeout?: string;
+  cache_timeout?: string | null;
   allow_run_async?: boolean;
 
   // SQL Lab

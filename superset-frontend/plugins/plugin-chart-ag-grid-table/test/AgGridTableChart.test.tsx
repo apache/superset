@@ -196,10 +196,17 @@ test('AgGridTableChart reorders header groups without a chart refresh', async ()
       ),
     });
 
+  // ag-grid 37 keeps header group elements in place and moves them with
+  // `left`, so DOM order no longer reflects what the user sees. Read the
+  // labels in column (aria-colindex) order instead.
   const groupLabels = (): string[] =>
-    Array.from(document.querySelectorAll('.ag-header-group-cell')).map(
-      cell => cell.textContent ?? '',
-    );
+    Array.from(document.querySelectorAll('.ag-header-group-cell'))
+      .sort(
+        (a, b) =>
+          Number(a.getAttribute('aria-colindex')) -
+          Number(b.getAttribute('aria-colindex')),
+      )
+      .map(cell => cell.textContent ?? '');
 
   const { rerender } = render(renderChart([namesGroup, metricsGroup]));
 
@@ -289,7 +296,10 @@ test('AgGridTableChart renders with server pagination', async () => {
   });
 
   expect(screen.getByText('Page Size:')).toBeInTheDocument();
-  expect(screen.getByText('Page')).toBeInTheDocument();
+  // ag-grid 37 renders "Page [input] of N" as one phrase, not a separate "Page" node.
+  expect(
+    document.querySelector('.ag-paging-description')?.textContent,
+  ).toContain('Page');
 
   const paginationEl = screen.getByText('Page Size:').closest('div')!;
   const paginationText = paginationEl.textContent;
@@ -329,10 +339,69 @@ test('AgGridTableChart renders with search enabled', async () => {
   const searchContainer = document.querySelector('.search-container');
   expect(searchContainer).toBeInTheDocument();
 
-  const searchInput = screen.getByPlaceholderText('Search');
+  const searchInput = screen.getByPlaceholderText('3 records...');
   expect(searchInput).toBeInTheDocument();
   expect(searchInput).toHaveAttribute('type', 'text');
   expect(searchInput).toHaveAttribute('id', 'filter-text-box');
+  expect(searchInput).toHaveAccessibleName('Search 3 records');
+});
+
+test('AgGridTableChart search box uses the singular form for one record', async () => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: { ...testData.basic.rawFormData, include_search: true },
+    queriesData: [
+      {
+        ...testData.basic.queriesData[0],
+        data: [testData.basic.queriesData[0].data[0]],
+      },
+    ],
+  });
+  props.includeSearch = true;
+
+  render(
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          setDataMask={mockSetDataMask}
+          slice_id={1}
+        />
+      ),
+    }),
+  );
+
+  const searchInput = await screen.findByPlaceholderText('1 record...');
+  expect(searchInput).toHaveAccessibleName('Search 1 record');
+});
+
+test('AgGridTableChart search box counts every record under server pagination', async () => {
+  const props = transformProps({
+    ...testData.basic,
+    rawFormData: {
+      ...testData.basic.rawFormData,
+      include_search: true,
+      server_pagination: true,
+    },
+  });
+  props.includeSearch = true;
+
+  render(
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          serverPagination
+          rowCount={1234}
+          setDataMask={mockSetDataMask}
+          slice_id={1}
+        />
+      ),
+    }),
+  );
+
+  const searchInput = await screen.findByPlaceholderText('1234 records...');
+  expect(searchInput).toHaveAccessibleName('Search 1234 records');
 });
 
 test('AgGridTableChart hides Search by dropdown if includeSearch is false', async () => {
@@ -644,6 +713,85 @@ test('AgGridTableChart keeps Main columns when a comparison type is selected', a
     expect(headerTexts).toContain('metric_1');
     expect(headerTexts).not.toContain('△');
     expect(headerTexts).not.toContain('%');
+  });
+});
+
+test('AgGridTableChart shows comparison colors again after its rows were stored', async () => {
+  // The grid publishes its row objects in ownState, and the app's store
+  // freezes what it keeps. The next render then gets the frozen rows back,
+  // because they are memoized per chart.
+  const storedRows: object[] = [];
+  const setDataMask = jest.fn(({ ownState }: JsonObject) =>
+    ownState?.clientView?.rows.forEach((row: object) =>
+      storedRows.push(Object.freeze(row)),
+    ),
+  );
+  const renderedChart = (width: number) =>
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...transformProps({
+            ...testData.comparison,
+            rawFormData: { ...testData.comparison.rawFormData, slice_id: 9201 },
+            width,
+          })}
+          setDataMask={setDataMask}
+          slice_id={9201}
+        />
+      ),
+    });
+
+  const { rerender } = render(renderedChart(800));
+  await waitFor(() => expect(storedRows).toHaveLength(2), { timeout: 5000 });
+
+  rerender(renderedChart(600));
+
+  expect(screen.getAllByText('↑').length).toBeGreaterThan(0);
+});
+
+test('AgGridTableChart removes comparison colors when they are switched off', async () => {
+  const chartProps = (comparisonColorEnabled: boolean) =>
+    transformProps({
+      ...testData.comparison,
+      rawFormData: {
+        ...testData.comparison.rawFormData,
+        slice_id: 9202,
+        // With cell bars on, the bars would replace the arrows anyway.
+        show_cell_bars: false,
+        comparison_color_enabled: comparisonColorEnabled,
+      },
+    });
+  const renderedChart = (props: ReturnType<typeof chartProps>) =>
+    ProviderWrapper({
+      children: (
+        <AgGridTableChart
+          {...props}
+          setDataMask={mockSetDataMask}
+          slice_id={9202}
+        />
+      ),
+    });
+  const coloredCells = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('.ag-cell')).filter(
+      cell => cell.style.backgroundColor,
+    );
+
+  const withColors = chartProps(true);
+  const { rerender } = render(renderedChart(withColors));
+  await waitFor(() => {
+    expect(screen.getAllByText('↑').length).toBeGreaterThan(0);
+    expect(coloredCells().length).toBeGreaterThan(0);
+  });
+
+  // No new query runs, so these are the same row objects as before, and their
+  // formatters are still stored.
+  const withoutColors = chartProps(false);
+  expect(withoutColors.data[0]).toBe(withColors.data[0]);
+  rerender(renderedChart(withoutColors));
+
+  await waitFor(() => {
+    expect(screen.queryByText('↑')).not.toBeInTheDocument();
+    expect(coloredCells()).toHaveLength(0);
   });
 });
 
@@ -1279,8 +1427,8 @@ test('AgGridTableChart emits column state with aggFunc through the debounced sav
     timeout: 5000,
   });
 
-  const savedState =
-    onChartStateChange.mock.calls[onChartStateChange.mock.calls.length - 1][0];
+  const [savedState] =
+    onChartStateChange.mock.calls[onChartStateChange.mock.calls.length - 1];
   const savedColumn = (savedState.columnState as ColumnState[]).find(
     col => col.colId === 'sum__num',
   );

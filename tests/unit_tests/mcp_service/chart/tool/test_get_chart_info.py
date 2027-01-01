@@ -37,7 +37,9 @@ from superset.mcp_service.chart.chart_helpers import (
     ChartNotOnDashboardError,
 )
 from superset.mcp_service.chart.schemas import (
+    AppliedDashboardFilter,
     ChartError,
+    ChartFiltersInfo,
     ChartInfo,
     extract_filters_from_form_data,
     GetChartInfoRequest,
@@ -67,6 +69,19 @@ def mock_auth():
         mock_user.id = 1
         mock_user.username = "admin"
         mock_get_user.return_value = mock_user
+        yield
+
+
+@pytest.fixture(autouse=True)
+def dashboard_access_filter_passthrough():
+    """These tests mock the session, so the access filter has nothing to query.
+
+    ``test_chart_dashboards.py`` runs the real filter against a database.
+    """
+    with patch(
+        "superset.dashboards.filters.DashboardAccessFilter.apply",
+        side_effect=lambda query, _value: query,
+    ):
         yield
 
 
@@ -391,6 +406,17 @@ class TestBuildAppliedDashboardFilters:
 
 
 @pytest.mark.asyncio
+async def test_get_chart_info_description_requests_form_data_before_write() -> None:
+    """The tool description tells callers to select form_data before editing."""
+    tool = next(t for t in await mcp.list_tools() if t.name == "get_chart_info")
+
+    assert "Before editing or copying a chart" in tool.description
+    assert "not returned by default" in tool.description
+    assert '"form_data"' in tool.description
+    assert "_response_truncated" in tool.description
+
+
+@pytest.mark.asyncio
 async def test_attach_dashboard_filters_warns_when_metadata_unreadable() -> None:
     """Unreadable filter config is reported to the caller, not just the log."""
     result = ChartInfo(id=1, slice_name="c")
@@ -406,6 +432,47 @@ async def test_attach_dashboard_filters_warns_when_metadata_unreadable() -> None
     assert result.filters is None or not result.filters.dashboard_filters
     ctx.warning.assert_awaited_once()
     assert "malformed" in ctx.warning.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_attach_dashboard_filters_skips_a_chart_without_an_id() -> None:
+    """An unsaved chart is on no dashboard, so nothing is looked up."""
+    result = ChartInfo(slice_name="unsaved")
+    ctx = SimpleNamespace(warning=AsyncMock())
+    with patch.object(
+        get_chart_info_module, "build_applied_dashboard_filters"
+    ) as lookup:
+        error = await get_chart_info_module._attach_dashboard_filters(
+            result, dashboard_id=10, ctx=ctx
+        )
+
+    assert error is None
+    assert result.filters is None
+    lookup.assert_not_called()
+    ctx.warning.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_attach_dashboard_filters_keeps_the_charts_own_filters() -> None:
+    """Dashboard filters are added next to filters the chart already reports."""
+    applied = AppliedDashboardFilter(
+        id="NATIVE_FILTER-1", column="country", status="applied"
+    )
+    result = ChartInfo(
+        id=1, slice_name="c", filters=ChartFiltersInfo(time_range="Last week")
+    )
+    ctx = SimpleNamespace(warning=AsyncMock())
+    with patch.object(
+        get_chart_info_module, "build_applied_dashboard_filters", return_value=[applied]
+    ):
+        error = await get_chart_info_module._attach_dashboard_filters(
+            result, dashboard_id=10, ctx=ctx
+        )
+
+    assert error is None
+    assert result.filters is not None
+    assert result.filters.time_range == "Last week"
+    assert result.filters.dashboard_filters == [applied]
 
 
 @pytest.mark.asyncio
@@ -869,3 +936,22 @@ async def test_validate_dataset_access_skips_perm_check_for_guest() -> None:
 
     assert outcome is None
     mock_validate.assert_not_called()
+
+
+def test_build_unsaved_chart_info_parse_error_hides_exception_text() -> None:
+    """A cached form_data parse failure returns a host message, not its text."""
+    with (
+        patch.object(
+            get_chart_info_module, "get_cached_form_data", return_value="{bad"
+        ),
+        patch(
+            "superset.utils.json.loads",
+            side_effect=ValueError("password=hunter2 host=db.internal"),
+        ),
+    ):
+        result = get_chart_info_module._build_unsaved_chart_info("cached-key")
+
+    assert result.error_type == "ParseError"
+    assert "hunter2" not in result.error
+    assert "db.internal" not in result.error
+    assert "Failed to parse cached form_data" in result.error

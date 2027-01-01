@@ -71,6 +71,47 @@ tests:
     asserts:
       - matchRegex: {path: 'stringData["superset_init.sh"]', pattern: "grep -qF 'username:"}
       - notMatchRegex: {path: 'stringData["superset_init.sh"]', pattern: 'create-admin[\s\S]*\|\| true'}
+  - it: allows empty password when adminUser.secretKeys.secretName is set
+    set:
+      init:
+        createAdmin: true
+        adminUser:
+          password: ""
+          secretKeys:
+            secretName: admin-secret
+    asserts:
+      - hasDocuments:
+          count: 1
+      - matchRegex:
+          path: 'stringData["superset_init.sh"]'
+          pattern: 'ADMIN_PASSWORD="[$]SUPERSET_ADMIN_PASSWORD"'
+      - notMatchRegex:
+          path: 'stringData["superset_init.sh"]'
+          pattern: "ADMIN_PASSWORD=''"
+  - it: does not require admin credentials when init job is disabled
+    set:
+      init:
+        enabled: false
+        createAdmin: true
+        adminUser:
+          password: ""
+          secretKeys:
+            secretName: ""
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: sentinels do not receive the bundled Redis password
+    set:
+      redis.auth.password: bundled-pw
+      cache.sentinel: {enabled: true, sentinels: [[ext, 26379]]}
+    asserts:
+      - matchRegex: {path: 'stringData["superset_config.py"]', pattern: '"CACHE_REDIS_PASSWORD": "",'}
+  - it: sentinels receive an explicit cache.password
+    set:
+      cache.password: cache-pw
+      cache.sentinel: {enabled: true, sentinels: [[ext, 26379]]}
+    asserts:
+      - matchRegex: {path: 'stringData["superset_config.py"]', pattern: '"CACHE_REDIS_PASSWORD": "cache-pw",'}
   - it: sentinel disabled does not fail render
     set: {cache: {enabled: true, sentinel: {enabled: false}}}
     asserts:
@@ -92,3 +133,11 @@ tests:
     set: {featureFlags: {SOME_MAP: {nested: true}}}
     asserts:
       - matchRegex: {path: 'stringData["superset_config.py"]', pattern: '"SOME_MAP": json\.loads\('}
+  - it: allows extraSecretEnv to configure Redis when cache is disabled
+    template: secret-superset-config.yaml
+    set:
+      cache.enabled: false
+      extraSecretEnv.REDIS_HOST: ext.example.com
+    asserts:
+      - isKind:
+          of: Secret

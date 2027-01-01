@@ -100,7 +100,7 @@ const addSeparators = function (
   decimalSep: string,
 ): string {
   const x = String(nStr).split('.');
-  let x1 = x[0];
+  let [x1] = x;
   const x2 = x.length > 1 ? decimalSep + x[1] : '';
   const rgx = /(\d+)(\d{3})/;
   while (rgx.test(x1)) {
@@ -708,7 +708,10 @@ const baseAggregatorTemplates = {
       return function () {
         return {
           vals: [] as number[],
-          strMap: {} as Record<string, number>,
+          // Keyed by each non-numeric data value, so use a null-prototype
+          // object: a value such as "__proto__" is then an ordinary counted
+          // key rather than one of the map's inherited members.
+          strMap: Object.create(null) as Record<string, number>,
           currencySet: new Set<string>(),
           push(record: PivotRecord) {
             const val = record[attr];

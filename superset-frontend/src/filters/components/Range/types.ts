@@ -36,6 +36,7 @@ interface PluginFilterSelectCustomizeProps {
   max?: number;
   min?: number;
   rangeDisplayMode?: RangeDisplayMode;
+  nativeFilterId?: string;
 }
 
 export type PluginFilterRangeQueryFormData = QueryFormData &

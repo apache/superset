@@ -143,6 +143,7 @@ beforeEach(() => {
     timeline: [],
     newestGroup: null,
     currentVersionStatus: 'empty',
+    isListCurrent: true,
     count: 0,
     isLoading: false,
     error: null,
@@ -217,7 +218,7 @@ test('a restore that also moves the save signal refreshes exactly once', () => {
 test('activity without a snapshot cannot start a dashboard preview', () => {
   const store = makeStore();
   renderAdapter(store);
-  const { onPreview } = mockPanelProps.mock.lastCall[0];
+  const [{ onPreview }] = mockPanelProps.mock.lastCall;
   act(() => {
     onPreview({
       type: 'group',
@@ -243,7 +244,7 @@ test('preview is blocked while the dashboard has unsaved edit-mode changes', () 
   });
   renderAdapter(store);
 
-  const { onPreview } = mockPanelProps.mock.lastCall[0];
+  const [{ onPreview }] = mockPanelProps.mock.lastCall;
   act(() => {
     onPreview({
       type: 'group',
@@ -299,7 +300,7 @@ test('renders nothing in place while the panel is closed', () => {
   // The DashboardBuilder overlay relies on this contract: the closed
   // column must stay DOM-empty (the restore modal portals out of it), or
   // its :empty guard stops matching and the column, with its shadow, stays
-  // visible over the content's right edge (sc-119737). The
+  // visible over the content's right edge. The
   // panel mock renders a marker and the restore-modal mock portals a
   // marker into document.body, so this test fails if the closed state
   // ever renders the panel — or any wrapper element — in place.

@@ -34,6 +34,7 @@ from superset.db_engine_specs.base import (
     BasicParametersSchema,
     BasicParametersType,
     BasicPropertiesType,
+    ColumnTypeMapping,
     DatabaseCategory,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
@@ -181,7 +182,15 @@ class MssqlEngineSpec(BasicParametersMixin, BaseEngineSpec):
         " DATEDIFF(WEEK, 0, DATEADD(DAY, -1, {col})), 0)",
     }
 
-    column_type_mappings = (
+    column_type_mappings: tuple[ColumnTypeMapping, ...] = (
+        # T-SQL `timestamp` is a synonym for `rowversion`, a binary(8) version
+        # stamp with no date or time in it. SQLAlchemy's own `TIMESTAMP` type
+        # can't render string literals, so `String` keeps text filters compiling.
+        (
+            re.compile(r"^(timestamp|rowversion)\b", re.IGNORECASE),
+            types.String(),
+            GenericDataType.STRING,
+        ),
         (
             re.compile(r"^smalldatetime.*", re.IGNORECASE),
             SMALLDATETIME(),
@@ -268,6 +277,41 @@ class MssqlEngineSpec(BasicParametersMixin, BaseEngineSpec):
     @classmethod
     def epoch_to_dttm(cls) -> str:
         return "dateadd(S, {col}, '1970-01-01')"
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # The generic template divides by 1000 first, and T-SQL integer
+        # division truncates toward zero, so every row lost its
+        # milliseconds and pre-1970 values rounded up into the next
+        # second. Adding the whole seconds and the signed remainder
+        # separately reconstructs the value exactly: ``%`` keeps the
+        # dividend's sign, so quotient and remainder agree for negative
+        # values too. The column is cast to BIGINT in both places
+        # because T-SQL has no ``%`` for FLOAT (or REAL), so a float
+        # epoch column would error instead of converting. A direct
+        # ``DATEADD(MILLISECOND, {col}, ...)`` is not an option either,
+        # as its number argument is an ``int`` and an epoch_ms value
+        # for a present-day date overflows it. The base is cast to
+        # DATETIME2 because a string literal resolves to ``datetime``,
+        # whose 1/300-second grid rounds milliseconds to
+        # .000/.003/.007.
+        return (
+            "DATEADD(MILLISECOND, CAST({col} AS BIGINT) % 1000, "
+            "DATEADD(SECOND, CAST({col} AS BIGINT) / 1000, "
+            "CAST('1970-01-01' AS DATETIME2(3))))"
+        )
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        # Same quotient-plus-remainder split as ``epoch_ms_to_dttm``,
+        # including the BIGINT cast for float columns. DATETIME2(6) is
+        # required here rather than just preferred: DATEADD does not
+        # accept a microsecond datepart on a ``datetime`` value at all.
+        return (
+            "DATEADD(MICROSECOND, CAST({col} AS BIGINT) % 1000000, "
+            "DATEADD(SECOND, CAST({col} AS BIGINT) / 1000000, "
+            "CAST('1970-01-01' AS DATETIME2(6))))"
+        )
 
     @classmethod
     def convert_dttm(

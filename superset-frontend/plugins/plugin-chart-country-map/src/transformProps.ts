@@ -55,7 +55,7 @@ export default function transformProps(chartProps: ChartProps) {
     columnFormats = {},
     currencyCodeColumn,
   } = datasource;
-  const { data: rawData, detected_currency: detectedCurrency } = queriesData[0];
+  const [{ data: rawData, detected_currency: detectedCurrency }] = queriesData;
 
   // The legacy explore_json endpoint renamed the entity and metric columns
   // server-side; the v1 chart data endpoint returns them under their own
@@ -74,7 +74,10 @@ export default function transformProps(chartProps: ChartProps) {
   // Every normalized region maps back to its source value, including regions
   // whose metric is blank, so cross-filters and drills on returned regions
   // filter on the original identifier rather than the boundary ISO.
-  const sourceValues: Record<string, string> = {};
+  // Keyed by the normalized region, which comes from the data, so build the map
+  // as a null-prototype object. A region value such as "__proto__" is then an
+  // ordinary string key rather than the map's inherited members.
+  const sourceValues: Record<string, string> = Object.create(null);
   if (formData.regionFormat) {
     displayData.forEach((row: Record<string, unknown>, index: number) => {
       sourceValues[String(row[entityLabel])] = rawData[index][entityLabel];

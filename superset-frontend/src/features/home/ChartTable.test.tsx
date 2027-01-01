@@ -211,9 +211,11 @@ test('refreshes other tab data after deleting a chart', async () => {
     message: 'Chart deleted',
   });
 
+  const onActivityRefresh = jest.fn();
   await renderChartTable({
     ...otherTabProps,
     otherTabTitle: 'All',
+    onActivityRefresh,
   });
 
   expect(screen.getByText('cool chart 0')).toBeInTheDocument();
@@ -250,6 +252,7 @@ test('refreshes other tab data after deleting a chart', async () => {
 
   expect(screen.getByText('cool chart 1')).toBeInTheDocument();
   expect(screen.getByText('cool chart 2')).toBeInTheDocument();
+  expect(onActivityRefresh).toHaveBeenCalledTimes(1);
 });
 
 const deleteChartFromCard = async (index: number) => {
@@ -267,7 +270,11 @@ const deleteChartFromCard = async (index: number) => {
 };
 
 test('notifies the Home activity feed after a chart delete succeeds', async () => {
-  fetchMock.delete('glob:*/api/v1/chart/1', { message: 'Chart deleted' });
+  fetchMock.delete(
+    'glob:*/api/v1/chart/1',
+    { message: 'Chart deleted' },
+    { name: 'delete-chart-1' },
+  );
   const onActivityRefresh = jest.fn();
 
   await renderChartTable({
@@ -278,6 +285,52 @@ test('notifies the Home activity feed after a chart delete succeeds', async () =
 
   expect(onActivityRefresh).not.toHaveBeenCalled();
   await deleteChartFromCard(1);
+
+  await waitFor(() => {
+    expect(onActivityRefresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+test('refreshes recent activity only after a Mine tab chart delete completes', async () => {
+  // Restore the full chart list the previous test replaced, and drop the
+  // earlier delete route so this test's deferred delete is the one matched.
+  fetchMock.removeRoute(chartsEndpoint);
+  fetchMock.removeRoute('delete-chart-1');
+  fetchMock.clearHistory();
+  fetchMock.get(
+    chartsEndpoint,
+    { result: mockCharts },
+    { name: chartsEndpoint },
+  );
+  let resolveDelete: (value: unknown) => void = () => {};
+  fetchMock.delete(
+    'glob:*/api/v1/chart/1',
+    () =>
+      new Promise(resolve => {
+        resolveDelete = resolve;
+      }),
+  );
+
+  const onActivityRefresh = jest.fn();
+  await renderChartTable({ ...mineTabProps, onActivityRefresh });
+  await userEvent.click(screen.getByText(/mine/i));
+  await waitFor(() => {
+    expect(screen.getAllByText(/cool chart/i)).toHaveLength(3);
+  });
+  onActivityRefresh.mockClear();
+
+  await deleteChartFromCard(1);
+
+  await waitFor(() => {
+    expect(
+      fetchMock.callHistory.calls(/api\/v1\/chart\/1/, { method: 'DELETE' }),
+    ).toHaveLength(1);
+  });
+  expect(onActivityRefresh).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolveDelete({ message: 'Chart deleted' });
+  });
 
   await waitFor(() => {
     expect(onActivityRefresh).toHaveBeenCalledTimes(1);
@@ -306,4 +359,36 @@ test('does not notify the Home activity feed when a chart delete fails', async (
     await new Promise(resolve => setTimeout(resolve, 50));
   });
   expect(onActivityRefresh).not.toHaveBeenCalled();
+});
+
+const userWithPermissions = (permissions: [string, string][]) => ({
+  ...mockedProps.user,
+  roles: { TestRole: permissions },
+});
+
+test('offers the create actions to a user who can write charts', async () => {
+  await renderChartTable({
+    ...mockedProps,
+    user: userWithPermissions([['can_write', 'Chart']]),
+  });
+
+  // One in the section header, one in the empty state.
+  expect(screen.getAllByRole('button', { name: /chart$/i })).toHaveLength(2);
+  expect(screen.getByText('View All »')).toBeInTheDocument();
+});
+
+test('hides the create actions from a user who cannot write charts', async () => {
+  await renderChartTable({
+    ...mockedProps,
+    user: userWithPermissions([
+      ['can_read', 'Chart'],
+      ['can_write', 'Dashboard'],
+    ]),
+  });
+
+  expect(screen.getByText(/nothing here yet/i)).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /chart$/i }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText('View All »')).toBeInTheDocument();
 });

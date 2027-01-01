@@ -21,7 +21,7 @@ import { getSelectExtraFormData } from 'src/filters/utils';
 import { ReactNode } from 'react';
 import { Store } from 'redux';
 import { DatasourceType, Filters, NativeFilterType } from '@superset-ui/core';
-import { act, render } from 'spec/helpers/testing-library';
+import { act, render, screen, userEvent } from 'spec/helpers/testing-library';
 import {
   CHART_RENDERING_SUCCEEDED,
   CHART_UPDATE_SUCCEEDED,
@@ -48,8 +48,33 @@ jest.mock('src/dashboard/contexts/AutoRefreshContext', () => ({
 }));
 
 jest.mock('src/dashboard/components/FiltersBadge/DetailsPanel', () => {
-  const MockDetailsPanel = ({ children }: { children: ReactNode }) => (
-    <div data-test="mock-details-panel">{children}</div>
+  const MockDetailsPanel = ({
+    children,
+    popoverVisible,
+    popoverPinned,
+    setPopoverVisible,
+    setPopoverPinned,
+  }: {
+    children: ReactNode;
+    popoverVisible: boolean;
+    popoverPinned: boolean;
+    setPopoverVisible: (visible: boolean) => void;
+    setPopoverPinned: (pinned: boolean) => void;
+  }) => (
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
+    <div
+      data-test="mock-details-panel"
+      data-popover-visible={String(popoverVisible)}
+      data-popover-pinned={String(popoverPinned)}
+      onClick={() => {
+        if (popoverVisible && popoverPinned) {
+          setPopoverPinned(false);
+          setPopoverVisible(false);
+        }
+      }}
+    >
+      {children}
+    </div>
   );
   return MockDetailsPanel;
 });
@@ -209,7 +234,6 @@ test('auto-refresh: preserves indicator count during loading state', () => {
     store,
   });
 
-  // Verify badge is visible with count 1
   expect(getByTestId('applied-filter-count')).toHaveTextContent('1');
 
   // Now simulate auto-refresh by setting the context
@@ -251,7 +275,6 @@ test('manual refresh: clears indicators during loading state', () => {
     { store },
   );
 
-  // Verify badge is visible with count 1
   expect(getByTestId('applied-filter-count')).toHaveTextContent('1');
 
   // Keep auto-refresh as false (manual refresh)
@@ -484,7 +507,7 @@ test.each(['12__table', '9__semantic_view'])(
     });
     const { getByRole, queryByRole } = setup(store);
     expect(getByRole('button', { name: 'Filters (1)' })).toBeInTheDocument();
-    const selectedMask = store.getState().dataMask[999];
+    const { 999: selectedMask } = store.getState().dataMask;
     act(() => {
       store.dispatch(
         updateDataMask(999, {
@@ -502,3 +525,91 @@ test.each(['12__table', '9__semantic_view'])(
     expect(getByRole('button', { name: 'Filters (1)' })).toBeInTheDocument();
   },
 );
+
+const setupWithAppliedFilter = () => {
+  const store = getMockStoreWithFilters();
+  store.dispatch({
+    type: CHART_UPDATE_SUCCEEDED,
+    key: sliceId,
+    queriesResponse: [
+      {
+        status: 'success',
+        applied_filters: [{ column: 'region' }],
+        rejected_filters: [],
+      },
+    ],
+    dashboardFilters,
+  });
+  store.dispatch({ type: CHART_RENDERING_SUCCEEDED, key: sliceId });
+  return setup(store);
+};
+
+test('initial aria-expanded is false and click toggles popover open and closed', async () => {
+  setupWithAppliedFilter();
+  const trigger = screen.getByRole('button', { name: /Applied filters/ });
+  const panel = screen.getByTestId('mock-details-panel');
+
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('data-popover-visible', 'false');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'false');
+
+  await userEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).toHaveAttribute('data-popover-visible', 'true');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'true');
+
+  await userEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('data-popover-visible', 'false');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'false');
+});
+
+test('Enter toggles the popover and clears the pin on close', async () => {
+  setupWithAppliedFilter();
+  const trigger = screen.getByRole('button', { name: /Applied filters/ });
+  const panel = screen.getByTestId('mock-details-panel');
+
+  trigger.focus();
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+  await userEvent.keyboard('{Enter}');
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).toHaveAttribute('data-popover-visible', 'true');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'true');
+
+  await userEvent.keyboard('{Enter}');
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('data-popover-visible', 'false');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'false');
+});
+
+test('Space toggles the popover and clears the pin on close', async () => {
+  setupWithAppliedFilter();
+  const trigger = screen.getByRole('button', { name: /Applied filters/ });
+  const panel = screen.getByTestId('mock-details-panel');
+
+  trigger.focus();
+  await userEvent.keyboard(' ');
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).toHaveAttribute('data-popover-visible', 'true');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'true');
+
+  await userEvent.keyboard(' ');
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('data-popover-visible', 'false');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'false');
+});
+
+test('closing a click-opened popover with Enter clears the pin', async () => {
+  setupWithAppliedFilter();
+  const trigger = screen.getByRole('button', { name: /Applied filters/ });
+  const panel = screen.getByTestId('mock-details-panel');
+
+  await userEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'true');
+
+  await userEvent.keyboard('{Enter}');
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('data-popover-pinned', 'false');
+});

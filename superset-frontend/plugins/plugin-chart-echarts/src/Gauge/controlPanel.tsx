@@ -213,6 +213,18 @@ const config: ControlPanelConfig = {
         [<ControlSubSectionHeader>{t('Axis')}</ControlSubSectionHeader>],
         [
           {
+            name: 'show_axis_label',
+            config: {
+              type: 'CheckboxControl',
+              label: t('Show axis labels'),
+              description: t('Whether to show axis labels on the gauge'),
+              renderTrigger: true,
+              default: DEFAULT_FORM_DATA.showAxisLabel,
+            },
+          },
+        ],
+        [
+          {
             name: 'show_axis_tick',
             config: {
               type: 'CheckboxControl',
@@ -246,6 +258,11 @@ const config: ControlPanelConfig = {
               min: 3,
               max: 30,
               default: DEFAULT_FORM_DATA.splitNumber,
+              resetOnHide: false,
+              visibility: ({ controls }) =>
+                controls?.show_axis_label?.value !== false ||
+                Boolean(controls?.show_split_line?.value) ||
+                Boolean(controls?.show_axis_tick?.value),
             },
           },
         ],

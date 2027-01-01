@@ -56,10 +56,20 @@ class TeradataEngineSpec(BaseEngineSpec):
 
     _time_grain_expressions = {
         None: "{col}",
-        "PT1M": "TRUNC(CAST({col} as DATE), 'MI')",
-        "PT1H": "TRUNC(CAST({col} as DATE), 'HH')",
+        # TRUNC returns a DATE, which has no time of day, so the minute and
+        # hour grains rebuild a TIMESTAMP from the day plus EXTRACTed fields.
+        "PT1M": (
+            "CAST(CAST({col} AS DATE) AS TIMESTAMP(0))"
+            " + CAST(EXTRACT(HOUR FROM CAST({col} AS TIMESTAMP)) AS INTERVAL HOUR)"
+            " + CAST(EXTRACT(MINUTE FROM CAST({col} AS TIMESTAMP)) AS INTERVAL MINUTE)"
+        ),
+        "PT1H": (
+            "CAST(CAST({col} AS DATE) AS TIMESTAMP(0))"
+            " + CAST(EXTRACT(HOUR FROM CAST({col} AS TIMESTAMP)) AS INTERVAL HOUR)"
+        ),
         "P1D": "TRUNC(CAST({col} as DATE), 'DDD')",
-        "P1W": "TRUNC(CAST({col} as DATE), 'WW')",
+        # 'WW' would align weeks to the weekday of January 1; 'IW' is Monday
+        "P1W": "TRUNC(CAST({col} as DATE), 'IW')",
         "P1M": "TRUNC(CAST({col} as DATE), 'MONTH')",
         "P3M": "TRUNC(CAST({col} as DATE), 'Q')",
         "P1Y": "TRUNC(CAST({col} as DATE), 'YEAR')",

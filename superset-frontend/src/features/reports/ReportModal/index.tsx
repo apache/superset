@@ -182,7 +182,7 @@ function ReportModal({
   const [executeAsSelf, setExecuteAsSelf] = useState(false);
 
   const dispatch = useAppDispatch();
-  const store = useStore();
+  const store = useStore<Record<string, unknown>>();
   // Report fetch logic
   const report = useSelector<any, ReportObject>(state => {
     const isChartReport = creationMethod === CreationMethod.Charts;

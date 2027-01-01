@@ -198,7 +198,6 @@ test('shows edit modal', async () => {
   );
   fireEvent.click(editButton);
 
-  // Check for modal
   expect(await screen.findByRole('dialog')).toBeInTheDocument();
 });
 
@@ -220,9 +219,15 @@ test('shows delete confirmation', async () => {
   );
   fireEvent.click(deleteButton);
 
-  // Check for confirmation dialog
   expect(
     await screen.findByText(/Are you sure you want to delete/i),
+  ).toBeInTheDocument();
+});
+
+test('names the Import button after its action', async () => {
+  renderDashboardList(mockAdminUser);
+  expect(
+    await screen.findByRole('button', { name: 'Import dashboards' }),
   ).toBeInTheDocument();
 });
 
@@ -243,7 +248,6 @@ test('renders all standard filters', async () => {
   renderDashboardList(mockAdminUser);
   await screen.findByTestId('dashboard-list-view');
 
-  // Verify filter labels exist
   expect(screen.getByText('Editor')).toBeInTheDocument();
   expect(screen.getByText('Status')).toBeInTheDocument();
   expect(screen.getByText('Modified by')).toBeInTheDocument();

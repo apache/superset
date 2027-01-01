@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120050: real-database proof for the locked validator read.
+"""Real-database proof for the locked validator read.
 
 The statement-shape pins live in
 tests/unit_tests/versioning/test_version_info_locking.py. These tests
@@ -129,7 +129,7 @@ class TestConditionalTokenLockingRead(SupersetTestCase):
         # so the version under test represents a separate committed save.
         db.session.commit()
         original: str | None = chart.description
-        chart.description = "sc-120050 probe"
+        chart.description = "lock probe"
         db.session.commit()
         return chart, original
 
