@@ -64,6 +64,13 @@ assists people when migrating to a new version.
   timestamp is read as UTC instead of reporting no age. Chart, dataset and
   dashboard links are omitted for objects in the trash, and dashboard chart
   links for charts the caller cannot open.
+- [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
+  exports, and theme files bundled with dashboard exports, now include the theme
+  ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or
+  colliding sanitized names are not dropped from export bundles. Existing files
+  still import under their old names. If managing assets as code, rename existing
+  theme YAML files to match (and avoid duplicated files).
+
 - Creating or updating a saved query through `POST /api/v1/saved_query/` or
   `PUT /api/v1/saved_query/<id>` now requires access to the referenced
   database (a database, catalog, schema, or datasource grant, matching the

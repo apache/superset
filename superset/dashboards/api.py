@@ -285,6 +285,7 @@ from superset.versioning.api_helpers import (
 )
 from superset.versioning.etag import set_version_etag
 from superset.versioning.schemas import VersionListItemSchema
+from superset.views.base import generate_download_headers
 from superset.views.base_api import (
     BaseSupersetModelRestApi,
     parse_json_form_field,
@@ -3310,18 +3311,14 @@ class DashboardRestApi(
                 return Response(
                     pdf_data,
                     mimetype="application/pdf",
-                    headers={
-                        "Content-Disposition": f'attachment; filename="{filename}.pdf"'
-                    },
+                    headers=generate_download_headers("pdf", filename),
                     direct_passthrough=True,
                 )
             if download_format == "png":
                 return Response(
                     FileWrapper(image),
                     mimetype="image/png",
-                    headers={
-                        "Content-Disposition": f'attachment; filename="{filename}.png"'
-                    },
+                    headers=generate_download_headers("png", filename),
                     direct_passthrough=True,
                 )
         return self.response_404()
