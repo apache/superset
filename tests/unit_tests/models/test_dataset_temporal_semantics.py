@@ -61,7 +61,18 @@ def test_the_default_applies_only_with_the_flag_on(
     assert _table(None).temporal_semantics.is_unchanged
 
 
-@pytest.mark.parametrize("extra", ["[]", "3", '"text"', '{"timezone": null}', "{"])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "[]",
+        "3",
+        '"text"',
+        '{"timezone": null}',
+        "{",
+        pytest.param("[" * 100_000, id="deep"),
+        pytest.param("9" * 5_000, id="long"),
+    ],
+)
 def test_an_extra_without_a_zone_has_none(extra: str) -> None:
     assert _table(extra).get_dataset_timezone() is None
     assert _table(extra).temporal_semantics.is_unchanged

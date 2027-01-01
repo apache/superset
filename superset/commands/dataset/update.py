@@ -68,7 +68,10 @@ from superset.daos.dataset import DatasetDAO, find_invalid_date_format_column
 from superset.datasets.schemas import (
     FolderSchema,
     get_default_time_filter,
+    resolve_updated_timezone,
+    store_updated_timezone,
     validate_default_time_filter,
+    validate_timezone_engine,
 )
 from superset.exceptions import (
     QueryClauseValidationException,
@@ -179,6 +182,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
     )
     def run(self) -> Model:
         model, properties = self._validated_model_and_properties()
+        store_updated_timezone(model, properties)
         return DatasetDAO.update(
             model,
             attributes=properties,
@@ -724,6 +728,25 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             )
         return valid_uuids
 
+    def _validate_timezone_engine(
+        self, update: _DatasetUpdate, exceptions: list[ValidationError]
+    ) -> None:
+        """
+        Reject a time zone the dataset's database cannot bucket in.
+
+        Only when this update changes the zone or the database, so that other edits
+        to an existing dataset still save.
+        """
+        model = update.model
+        zone = resolve_updated_timezone(model, update.properties)
+        database = update.properties.get("database") or model.database
+        if zone == model.get_dataset_timezone() and database == model.database:
+            return
+        try:
+            validate_timezone_engine(zone, database)
+        except ValidationError as ex:
+            exceptions.append(ex)
+
     def _validate_semantics(
         self, update: _DatasetUpdate, exceptions: list[ValidationError]
     ) -> None:
@@ -739,6 +762,7 @@ class UpdateDatasetCommand(UpdateMixin, BaseCommand):
             self._validate_fetch_values_predicate(update, predicate, exceptions)
 
         self._validate_partition_mapping(update, exceptions)
+        self._validate_timezone_engine(update, exceptions)
 
         if folders := update.properties.get("folders"):
             valid_uuids = self._resolve_surviving_uuids(

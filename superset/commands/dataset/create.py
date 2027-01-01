@@ -42,6 +42,7 @@ from superset.connectors.sqla.partition_mapping import (
     validate_partition_mapping,
 )
 from superset.daos.dataset import DatasetDAO
+from superset.datasets.schemas import submitted_timezone, validate_timezone_engine
 from superset.db_engine_specs.exceptions import (
     SupersetDBAPIConnectionError,
     SupersetDBAPIDatabaseError,
@@ -61,6 +62,7 @@ from superset.models.helpers import (
 )
 from superset.sql.parse import Table
 from superset.utils.decorators import on_error, transaction
+from superset.utils.timezone_names import current_zone_name
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import SqlaTable
@@ -153,6 +155,13 @@ class CreateDatasetCommand(CreateMixin, BaseCommand):
         if not database:
             exceptions.append(DatabaseNotFoundValidationError())
         properties["database"] = database
+
+        if "timezone" in properties:
+            properties["timezone"] = current_zone_name(submitted_timezone(properties))
+            try:
+                validate_timezone_engine(properties["timezone"], database)
+            except ValidationError as ex:
+                exceptions.append(ex)
 
         # Validate uniqueness
         if database:

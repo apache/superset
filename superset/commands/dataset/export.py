@@ -52,18 +52,19 @@ def add_rls_filter_names(payload: dict[str, Any], model: SqlaTable) -> None:
         payload["rls_filters"] = rls_filters
 
 
-def _omit_default_partition_fields(payload: dict[str, Any]) -> None:
+def omit_unset_fields(payload: dict[str, Any]) -> None:
     """
-    Leave the partition mapping fields out while they hold their defaults.
+    Leave the partition mapping fields and the time zone out while they hold
+    their defaults.
 
-    So a dataset that does not use partition filter mapping exports a bundle an
-    older Superset can import: its schemas refuse a field they do not know. The
-    importer reads an omitted field as its default, so nothing is lost.
+    So a dataset that uses neither exports a bundle an older Superset can
+    import: its schemas refuse a field they do not know. The importer reads an
+    omitted field as its default, so nothing is lost.
 
     The monotonic declaration describes the transform, so without one it is
     left out whatever it says.
     """
-    for key in ("partition_column", "partition_mapped_column"):
+    for key in ("partition_column", "partition_mapped_column", "timezone"):
         if payload.get(key) is None:
             payload.pop(key, None)
     for attributes in payload.get("columns", []):
@@ -145,7 +146,7 @@ class ExportDatasetsCommand(ExportModelsCommand):
                             "Unable to decode `extra` field: %s", attributes["extra"]
                         )
 
-        _omit_default_partition_fields(payload)
+        omit_unset_fields(payload)
 
         payload["version"] = EXPORT_VERSION
         payload["database_uuid"] = str(model.database.uuid)

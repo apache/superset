@@ -495,6 +495,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "datasource_type",
         "explore_url",
         "extra",
+        "timezone",
         "kind",
         "editors.id",
         "editors.label",
@@ -580,6 +581,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "datasource_type",
         "url",
         "extra",
+        "timezone",
         "kind",
         "created_on",
         "created_on_humanized",
@@ -677,6 +679,7 @@ class DatasetRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "columns",
         "metrics",
         "extra",
+        "timezone",
     ]
     openapi_spec_tag = "Datasets"
 

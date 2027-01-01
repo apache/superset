@@ -51,6 +51,8 @@ from zoneinfo import available_timezones, ZoneInfo, ZoneInfoNotFoundError
 import isodate
 import pandas as pd
 
+from superset.utils.timezone_names import current_zone_name
+
 logger = logging.getLogger(__name__)
 
 #: Config key holding the deployment-wide default IANA zone name.
@@ -235,7 +237,7 @@ class TemporalSemantics:
     #: Resolved zone, or ``None`` when no zone applies.
     zone: ZoneInfo | None
 
-    #: The IANA name as configured, for labels and cache keys.
+    #: The current IANA name, for SQL, labels and cache keys.
     zone_name: str | None
 
     source: ZoneSource
@@ -322,6 +324,8 @@ def resolve_temporal_semantics(
         ):
             if name is None:
                 continue
+            if isinstance(name, str):
+                name = current_zone_name(name)
             if (zone := parse_zone(name)) is not None:
                 if source is ZoneSource.DEPLOYMENT and not (
                     engine_supports_bucketing or zone_needs_no_conversion(name)

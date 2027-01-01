@@ -53,6 +53,7 @@ from superset.commands.importers.v1.errors import (
     import_error_context,
     ImportBundleError,
 )
+from superset.commands.importers.v1.import_warnings import collect_import_warnings
 from superset.commands.importers.v1.utils import (
     find_existing_for_import,
     import_tag,
@@ -183,7 +184,11 @@ class ImportDashboardsCommand(ImportModelsCommand):
         configs, warnings = self._configs_from_validate()
         self.warnings = warnings
 
-        with import_error_context("dashboard bundle"), deferred_data_loads():
+        with (
+            import_error_context("dashboard bundle"),
+            collect_import_warnings(self.warnings),
+            deferred_data_loads(),
+        ):
             self._import(
                 configs,
                 self.overwrite,
