@@ -209,6 +209,7 @@ from superset.utils.date_parser import (
     is_constant_human_timedelta,
     move_elapsed,
     normalize_time_delta,
+    resolve_wall_time,
     shift_range,
     TimeDeltaAmbiguousError,
     to_instant,
@@ -792,6 +793,27 @@ def _shift_grainless_temporal_source(
         return value + (get_past_or_future(offset, truncated) - truncated)
 
     return source.map(shift)
+
+
+def _move_past_clock_gaps(
+    shifted: pd.Series, compared: pd.Series, zone: ZoneInfo
+) -> pd.Series:
+    """
+    ``shifted`` with each local time that clocks in ``zone`` skip moved forward,
+    as ``shift_range`` moved the bounds of the compared query.
+
+    A skipped time that is in ``compared`` stays. Only values that are not instants
+    have one, such as the midnight of a ``DATE`` column.
+    """
+    stored = set(compared.dropna())
+
+    def move(value: Any) -> Any:
+        if pd.isna(value) or not isinstance(value, datetime) or value in stored:
+            return value
+        label = pd.Timestamp(value).floor("s").to_pydatetime()
+        return value + (resolve_wall_time(label, zone).replace(tzinfo=None) - label)
+
+    return shifted.map(move)
 
 
 #: Returned by `ExploreMixin._as_probe_input` when the engine cannot render a
@@ -4574,9 +4596,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         if elapsed := _elapsed_offset(self, offset, None):
             shifted = source.map(lambda value: elapsed(value, 1))
         else:
-            shifted = _shift_grainless_temporal_source(
-                source, offset, delta, get_zone_from_datasource(self)
-            )
+            zone = get_zone_from_datasource(self)
+            shifted = _shift_grainless_temporal_source(source, offset, delta, zone)
+            if zone is not None:
+                shifted = _move_past_clock_gaps(
+                    shifted, _as_wall_clock(offset_values), zone
+                )
 
         # Join on string values so that mismatched key dtypes (e.g. an empty
         # offset series materializes its join keys as NaN floats) cannot break

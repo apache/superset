@@ -1042,7 +1042,7 @@ def shift_range(
         start, end = (
             bound and _move_by_phrase(bound, phrase, delta, zone) for bound in given
         )
-        if is_constant_human_timedelta(phrase):
+        if until is not None and is_constant_human_timedelta(phrase):
             start, end = _keep_length(given, (start, end))
     return name_instants((start, end), zone)
 
