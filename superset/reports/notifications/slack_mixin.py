@@ -207,7 +207,7 @@ Error: %(text)s
         truncated_row = pd.DataFrame(
             [["..."] * len(df.columns)], columns=df.columns, index=["..."]
         )
-        last_fitting_table = ""
+        last_fitting_table = "(table was too large to include)"
         for i in range(len(df) - 1):
             truncated_df = pd.concat([df[: i + 1], truncated_row])
             table = self._format_markdown_table(truncated_df, truncated=True)
