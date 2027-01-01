@@ -775,7 +775,8 @@ class ChartFilter(ColumnOperator):
         "specific dashboard, filter by 'dashboards' with an integer "
         "dashboard ID using opr='eq' (other supported operators on "
         "'dashboards': ne, in, nin, is_null, is_not_null — like/sw/gt are "
-        "rejected because they don't apply to a collection relationship).",
+        "rejected because they don't apply to a collection relationship). "
+        "Only dashboards you can access are matched.",
     )
     opr: ColumnOperatorEnum = Field(
         ...,
