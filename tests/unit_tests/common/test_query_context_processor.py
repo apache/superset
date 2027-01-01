@@ -362,7 +362,7 @@ def test_annotation_cache_key_binds_the_source_connection_embedded_identity(
     database.db_engine_spec.get_embedded_credential_cache_key.side_effect = (
         lambda credentials: credentials["username"]
     )
-    source = MagicMock(spec=SqlaTable, database=database)
+    source = MagicMock(spec=SqlaTable, database=database, fetch_values_predicate=None)
     source.get_rendered_rls_cache_key.return_value = []
     source.get_inner_rls_cache_key.return_value = []
 

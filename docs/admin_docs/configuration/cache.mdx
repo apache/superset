@@ -586,6 +586,11 @@ DISTRIBUTED_COORDINATION_CONFIG = {
 }
 ```
 
+Instead of the individual host, port, database and password options, you can set `CACHE_REDIS_URL`
+(for example `redis://:password@localhost:6379/0` or `rediss://...`). When set, values parsed from the
+URL take precedence over the individual `CACHE_REDIS_*` options, as in Flask-Caching. The URL cannot
+change the protocol; coordination connections always use RESP2.
+
 For Redis Sentinel deployments:
 
 ```python
