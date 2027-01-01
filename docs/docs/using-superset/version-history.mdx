@@ -359,6 +359,13 @@ delete it, then retry. An archived dataset still holds its physical table, so
 restore and rename it, or delete it permanently. A restore that does not
 change the slug or physical table is never refused for this reason.
 
+A dashboard restore is refused as well when the version's native filters
+target a dataset that the dashboard's current filters do not and that you do
+not have access to. Unlike a chart you cannot access, which a partial restore
+leaves out, the filter is not skipped: the whole restore is refused, the
+dashboard stays unchanged, and Superset lists the ids of those datasets.
+Filter targets the dashboard already has are not checked again.
+
 API clients can guard a restore against edits they haven't seen: send the
 `ETag` from an earlier read of the entity (or of its version list) as an
 `If-Match` header on `POST /api/v1/{chart,dashboard,dataset,canvas}/<uuid>/versions/<version_uuid>/restore`.
