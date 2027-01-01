@@ -37,10 +37,7 @@ import { setDirectPathToChild } from 'src/dashboard/actions/dashboardState';
 import { useChartLayoutItems } from 'src/dashboard/util/useChartLayoutItems';
 import { Badge } from '@superset-ui/core/components';
 import { useViewerLockedFilterIds } from '../nativeFilters/hiddenFilters';
-import {
-  dataMaskAppliesValue,
-  getHiddenFiltersNoteText,
-} from '../nativeFilters/hiddenFilterUtils';
+import { dataMaskAppliesValue } from '../nativeFilters/hiddenFilterUtils';
 import DetailsPanelPopover from './DetailsPanel';
 import {
   Indicator,
@@ -321,9 +318,11 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
         indicator => indicator.status === IndicatorStatus.Incompatible,
       )
     : [];
-  const totalFilterCount = filterCount + incompatibleIndicators.length;
+  // Hidden filters count toward the number without being named.
+  const totalFilterCount =
+    filterCount + incompatibleIndicators.length + hiddenFiltersCount;
 
-  if (!totalFilterCount && !hiddenFiltersCount) {
+  if (!totalFilterCount) {
     return null;
   }
 
@@ -343,13 +342,9 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
       <StyledFilterCount
         type="button"
         aria-label={
-          // Only hidden filters narrow this chart: viewers get the count of
-          // them and no number badge.
-          !totalFilterCount
-            ? getHiddenFiltersNoteText(hiddenFiltersCount)
-            : incompatibleIndicators.length
-              ? t('Filters (%s)', totalFilterCount)
-              : t('Applied filters (%s)', filterCount)
+          incompatibleIndicators.length
+            ? t('Filters (%s)', totalFilterCount)
+            : t('Applied filters (%s)', filterCount + hiddenFiltersCount)
         }
         aria-haspopup="true"
         aria-expanded={popoverVisible}
@@ -361,15 +356,13 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
         onClick={handleClick}
       >
         <Icons.FilterOutlined iconSize="m" />
-        {totalFilterCount > 0 && (
-          <StyledBadge
-            data-test="applied-filter-count"
-            className="applied-count"
-            count={totalFilterCount}
-            size="small"
-            showZero
-          />
-        )}
+        <StyledBadge
+          data-test="applied-filter-count"
+          className="applied-count"
+          count={totalFilterCount}
+          size="small"
+          showZero
+        />
       </StyledFilterCount>
     </DetailsPanelPopover>
   );

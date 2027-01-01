@@ -31,6 +31,7 @@ import {
   getHiddenFilterIds,
   isHiddenNativeFiltersEnabled,
   omitFilterIds,
+  setViewerLockedFilterIds,
 } from 'src/dashboard/components/nativeFilters/hiddenFilterUtils';
 import { canDownloadData, findPermission } from 'src/utils/findPermission';
 import {
@@ -145,6 +146,17 @@ export const hydrateDashboard =
   (dispatch: AppDispatch, getState: GetState): AnyAction => {
     const { user, common, dashboardState } = getState();
     const { metadata, position_data: positionData } = dashboard;
+    const canEdit = canUserEditDashboard(dashboard, user);
+    // Viewers always get a hidden filter's saved value: whatever a link,
+    // permalink or stored selection carries for it is dropped, and chart
+    // requests do not forward it from the URL either.
+    const viewerLockedIds =
+      !canEdit && isHiddenNativeFiltersEnabled()
+        ? getHiddenFilterIds(
+            (metadata?.native_filter_configuration ?? []) as JsonObject[],
+          )
+        : new Set<string>();
+    setViewerLockedFilterIds(viewerLockedIds);
     const regularUrlParams = extractUrlParams('regular');
     const reservedUrlParams = extractUrlParams('reserved');
     const editMode = reservedUrlParams.edit === 'true';
@@ -359,13 +371,6 @@ export const hydrateDashboard =
     metadata.global_chart_configuration = globalChartConfiguration;
 
     const { roles } = user;
-    const canEdit = canUserEditDashboard(dashboard, user);
-    // Viewers always get a hidden filter's saved value: whatever a link,
-    // permalink or stored selection carries for it is dropped.
-    const viewerLockedIds =
-      !canEdit && isHiddenNativeFiltersEnabled()
-        ? getHiddenFilterIds(filters as JsonObject[])
-        : new Set<string>();
     const hydratedDataMask = omitFilterIds(dataMask, viewerLockedIds) as
       | DataMaskStateWithId
       | undefined;

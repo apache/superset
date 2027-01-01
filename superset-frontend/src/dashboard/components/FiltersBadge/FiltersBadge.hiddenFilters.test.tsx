@@ -81,7 +81,7 @@ afterEach(() => {
 test('viewers see hidden filters only as a count in the chart popover', async () => {
   setup();
   expect(await screen.findByTestId('applied-filter-count')).toHaveTextContent(
-    '1',
+    '2',
   );
   await act(async () => {
     await userEvent.click(screen.getByRole('button', { name: /filters/i }));
@@ -111,12 +111,12 @@ test('with the flag off every filter shows for viewers', async () => {
   );
 });
 
-test('a chart narrowed only by hidden filters still offers the owner note', async () => {
+test('a chart narrowed only by hidden filters shows a number and the owner note', async () => {
   setup({ onlyHidden: true });
   const trigger = await screen.findByRole('button', {
-    name: '1 filter applied by the owner',
+    name: 'Applied filters (1)',
   });
-  expect(screen.queryByTestId('applied-filter-count')).toBeNull();
+  expect(screen.getByTestId('applied-filter-count')).toHaveTextContent('1');
   await act(async () => {
     await userEvent.click(trigger);
   });

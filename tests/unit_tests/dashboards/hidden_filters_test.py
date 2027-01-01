@@ -148,14 +148,14 @@ def test_viewer_hidden_ids_respect_flag_and_editorship() -> None:
 
 def test_fixed_filter_count_counts_only_filters_with_a_value() -> None:
     empty = {**HIDDEN, "id": "NATIVE_FILTER-empty", "defaultDataMask": {}}
-    by_value = {
+    state_only = {
         **HIDDEN,
         "id": "NATIVE_FILTER-value",
         "defaultDataMask": {"filterState": {"value": "x"}},
     }
-    configs = [VISIBLE, HIDDEN, empty, by_value]
+    configs = [VISIBLE, HIDDEN, empty, state_only]
     with patch(FLAG, return_value=True), patch(CAN_EDIT, return_value=False):
-        assert fixed_filter_count(object(), configs) == 2
+        assert fixed_filter_count(object(), configs) == 1
     with patch(FLAG, return_value=True), patch(CAN_EDIT, return_value=True):
         assert fixed_filter_count(object(), configs) == 0
     with patch(FLAG, return_value=False), patch(CAN_EDIT, return_value=False):

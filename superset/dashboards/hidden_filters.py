@@ -141,24 +141,24 @@ def viewer_hidden_ids_for_dashboard(dashboard: Any) -> set[str]:
 
 
 def _applies_value(conf: dict[str, Any]) -> bool:
-    """Whether a filter's saved default data mask carries a value to apply."""
+    """Whether a filter's saved default data mask narrows charts.
+
+    The filter bar counts a hidden filter the same way: its data mask carries a
+    non-empty ``extraFormData``.
+    """
     mask = conf.get("defaultDataMask")
-    if not isinstance(mask, dict):
-        return False
-    if mask.get("extraFormData"):
-        return True
-    state = mask.get("filterState")
-    value = state.get("value") if isinstance(state, dict) else None
-    return value not in (None, "", [], {})
+    return isinstance(mask, dict) and bool(mask.get("extraFormData"))
 
 
 def fixed_filter_count(dashboard: Any, configs: Iterable[Any]) -> int:
     """How many hidden filters apply a value the current user cannot change.
 
-    Counts only hidden filters whose saved ``defaultDataMask`` carries a value
-    (a non-empty ``filterState.value``) or a non-empty ``extraFormData``.
-    Filters that resolve their value at load time, such as "default to first
-    item", cannot be known server side and are not counted. The count is 0
+    Counts only hidden filters whose saved ``defaultDataMask`` has a non-empty
+    ``extraFormData``, which is what the filter bar's "N filters applied by the
+    owner" note counts once a dashboard has loaded. Filters that resolve their
+    value at load time, such as "default to first item", are not known here and
+    are not counted, and the count covers every tab rather than the tabs in
+    view. The count is 0
     with the feature flag off and for users who can edit the dashboard, so it
     is the only thing a viewer learns about hidden filters.
     """

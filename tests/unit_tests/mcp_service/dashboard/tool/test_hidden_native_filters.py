@@ -416,15 +416,27 @@ def test_non_editor_learns_only_a_count_of_hidden_filters(data_model: bool) -> N
         assert leaked not in serialized
 
 
-def test_count_skips_hidden_filters_without_a_saved_value() -> None:
+def test_count_matches_the_filter_bar_and_skips_filters_narrowing_nothing() -> None:
     empty_hidden = {
         **HIDDEN_FILTER,
         "id": "NATIVE_FILTER-empty",
         "defaultDataMask": {"filterState": {"value": None}, "extraFormData": {}},
     }
+    state_only_hidden = {
+        **HIDDEN_FILTER,
+        "id": "NATIVE_FILTER-state-only",
+        "defaultDataMask": {"filterState": {"value": ["x"]}},
+    }
     dashboard = _describe_dashboard()
     dashboard.json_metadata = json.dumps(
-        {"native_filter_configuration": [VISIBLE_FILTER, HIDDEN_FILTER, empty_hidden]}
+        {
+            "native_filter_configuration": [
+                VISIBLE_FILTER,
+                HIDDEN_FILTER,
+                empty_hidden,
+                state_only_hidden,
+            ]
+        }
     )
     with (
         patch(FLAG, return_value=True),

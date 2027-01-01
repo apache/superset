@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import rison from 'rison';
 import { t, tn } from '@apache-superset/core/translation';
 import {
   DataMask,
@@ -81,3 +82,33 @@ export const getHiddenFiltersTooltip = (): string =>
   t(
     'The dashboard owner applies fixed filters to the charts. They affect the numbers you see but are not shown or changeable here.',
   );
+
+let viewerLockedFilterIds: ReadonlySet<string> = new Set();
+
+/** Records the hidden filters viewers cannot override on the loaded dashboard. */
+export const setViewerLockedFilterIds = (ids: ReadonlySet<string>): void => {
+  viewerLockedFilterIds = ids;
+};
+
+/**
+ * Removes the viewer-locked filters from a `native_filters` URL parameter
+ * before it is forwarded to chart queries. Returns null when nothing is left.
+ */
+export const sanitizeNativeFiltersParam = (value: string): string | null => {
+  if (viewerLockedFilterIds.size === 0) {
+    return value;
+  }
+  try {
+    const decoded = rison.decode(value);
+    if (decoded === null || typeof decoded !== 'object') {
+      return value;
+    }
+    const kept = omitFilterIds(
+      decoded as Record<string, unknown>,
+      viewerLockedFilterIds,
+    );
+    return kept && Object.keys(kept).length > 0 ? rison.encode(kept) : null;
+  } catch {
+    return value;
+  }
+};
