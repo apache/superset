@@ -65,7 +65,7 @@ test('shows a label with verbose_name', () => {
   const { container } = setup();
   const lbl = container.getElementsByClassName('option-label');
   expect(lbl).toHaveLength(1);
-  expect(`${lbl[0].textContent}`).toEqual(defaultProps.metric.verbose_name);
+  expect(lbl[0].textContent).toEqual(defaultProps.metric.verbose_name);
 });
 test('shows a InfoTooltip', () => {
   const { getByTestId } = setup();

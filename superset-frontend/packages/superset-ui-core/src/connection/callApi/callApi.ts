@@ -87,7 +87,7 @@ export default async function callApi({
   searchParams,
 }: CallApi): Promise<Response> {
   const fetchWithRetry = fetchRetry(fetch, fetchRetryOptions);
-  const url = `${getFullUrl(url_, searchParams)}`;
+  const url = getFullUrl(url_, searchParams);
 
   const request = {
     body,

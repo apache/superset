@@ -37,7 +37,7 @@ export const VizTile = ({
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
   const chartName = vizMeta.name
-    ? mountedPluginMetadata[vizMeta.name]?.name || `${vizMeta.name}`
+    ? mountedPluginMetadata[vizMeta.name]?.name || vizMeta.name
     : t('Select chart type');
 
   const handleTileClick = useCallback(() => {

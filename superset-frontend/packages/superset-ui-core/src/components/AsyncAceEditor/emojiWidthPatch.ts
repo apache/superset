@@ -62,7 +62,7 @@ const EMOJI_PRESENTATION_RE = /\p{Emoji_Presentation}/u;
 // presentation by VS16.
 const EMOJI_CLUSTER_SOURCE =
   '(?:\\p{Emoji_Presentation}\\uFE0F?|\\p{Emoji}\\uFE0F)';
-const EMOJI_RUN_TEST_RE = new RegExp(`${EMOJI_CLUSTER_SOURCE}`, 'u');
+const EMOJI_RUN_TEST_RE = new RegExp(EMOJI_CLUSTER_SOURCE, 'u');
 const EMOJI_RUN_SPLIT_RE = new RegExp(`(${EMOJI_CLUSTER_SOURCE}+)`, 'gu');
 const EMOJI_CLUSTER_RE = new RegExp(EMOJI_CLUSTER_SOURCE, 'gu');
 

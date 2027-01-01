@@ -251,7 +251,7 @@ function cellBackground({
   theme: SupersetTheme;
 }) {
   if (!colorPositiveNegative) {
-    return `${theme.colorFill}`;
+    return theme.colorFill;
   }
 
   // colord accepts any CSS color token, where a hex alpha suffix needs a
@@ -701,7 +701,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           const valueLabels = filterValues.map(value =>
             isTimestamp ? timestampFormatter(value) : value,
           );
-          labelElements.push(`${valueLabels.join(', ')}`);
+          labelElements.push(valueLabels.join(', '));
         }
       });
 

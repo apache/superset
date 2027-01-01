@@ -213,7 +213,7 @@ export const sortComparatorWithSearchHelper = (
   sortComparator: (
     a: AntdLabeledValue,
     b: AntdLabeledValue,
-    search?: string | undefined,
+    search?: string,
   ) => number,
 ) => sortCallback(a, b) || sortComparator(a, b, inputValue);
 
@@ -224,7 +224,7 @@ export const sortComparatorForNoSearchHelper = (
   sortComparator: (
     a: AntdLabeledValue,
     b: AntdLabeledValue,
-    search?: string | undefined,
+    search?: string,
   ) => number,
 ) => sortCallback(a, b) || sortComparator(a, b, '');
 

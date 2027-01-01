@@ -280,7 +280,7 @@ function Welcome({ user, addDangerToast }: WelcomeProps) {
       {
         col: 'created_by',
         opr: 'rel_o_m',
-        value: `${id}`,
+        value: id,
       },
     ];
     Promise.all([

@@ -85,10 +85,10 @@ const SparklineCell = ({
   const xyTheme = useMemo(
     () =>
       buildChartTheme({
-        backgroundColor: `${theme.colorBgContainer}`,
-        colors: [`${theme.colorText}`],
-        gridColor: `${theme.colorSplit}`,
-        gridColorDark: `${theme.colorBorder}`,
+        backgroundColor: theme.colorBgContainer,
+        colors: [theme.colorText],
+        gridColor: theme.colorSplit,
+        gridColorDark: theme.colorBorder,
         tickLength: 6,
       }),
     [theme],

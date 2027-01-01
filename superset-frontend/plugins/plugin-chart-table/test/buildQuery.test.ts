@@ -1170,7 +1170,7 @@ test('plugin-chart-table buildQuery Testing for server pagination with search fi
   expect(queries[0].filters).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
-        col: `${ownState.searchColumn}`,
+        col: ownState.searchColumn,
         op: 'ILIKE',
         val: `${ownState.searchText}%`,
       }),

@@ -41,8 +41,7 @@ import { QueryData, DataRecordFilters } from '..';
 type AnnotationData = PlainObject;
 type SnakeCaseDatasource = PlainObject;
 type CamelCaseFormData = PlainObject;
-type SnakeCaseFormData = PlainObject;
-type RawFormData = CamelCaseFormData | SnakeCaseFormData;
+type RawFormData = CamelCaseFormData;
 
 type ChartPropsSelector = (c: ChartPropsConfig) => ChartProps;
 

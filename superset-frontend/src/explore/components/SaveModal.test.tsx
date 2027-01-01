@@ -163,7 +163,7 @@ const queryStore = mockStore({
   },
 });
 
-const fetchChartEndpoint = `glob:*/api/v1/chart/${1}*`;
+const fetchChartEndpoint = `glob:*/api/v1/chart/1*`;
 const fetchDashboardEndpoint = `glob:*/api/v1/dashboard/*`;
 const recentDashboardKey = 'save_chart_recent_dashboard';
 

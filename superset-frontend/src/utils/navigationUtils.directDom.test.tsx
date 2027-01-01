@@ -207,10 +207,8 @@ test('openInNewTab / redirect reject open-redirect URL shapes', async () => {
         // the prefix path by stubbing window.open and reading the arg.
         const sideEffectSpy = jest.fn();
         window.open = sideEffectSpy as unknown as typeof window.open;
-        // Construct the literal piecewise so oxlint's `no-script-url` rule
-        // does not flag the test for the exact shape it is asserting the
-        // navigation guard neutralises.
-        const scriptScheme = `${'java'}${'script:'}alert(1)`;
+        // oxlint-disable-next-line no-script-url -- intentional test input
+        const scriptScheme = 'javascript:alert(1)';
         openInNewTab(scriptScheme);
         expect(sideEffectSpy).toHaveBeenCalledWith(
           `/superset/${scriptScheme}`,
