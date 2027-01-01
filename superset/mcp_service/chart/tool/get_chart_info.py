@@ -28,9 +28,6 @@ from sqlalchemy.orm import subqueryload
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.commands.dashboard.exceptions import DashboardNotFoundError
-from superset.exceptions import (
-    SupersetSecurityException,
-)
 from superset.explore.permalink.types import ExplorePermalinkValue
 from superset.extensions import event_logger
 from superset.mcp_service.chart.chart_helpers import (
@@ -38,6 +35,7 @@ from superset.mcp_service.chart.chart_helpers import (
     build_applied_dashboard_filters,
     ChartNotOnDashboardError,
     get_cached_form_data,
+    user_can_use_dashboard_context,
 )
 from superset.mcp_service.chart.chart_utils import (
     DatasetValidationResult,
@@ -207,10 +205,20 @@ async def _attach_dashboard_filters(
     """Resolve dashboard-scoped native filters and attach them to result.filters.
 
     Returns a ChartError to surface to the caller on validation / access
-    failures, or None on success (including the no-filters case).
+    failures, or None on success (including the no-filters case). A dashboard
+    the caller cannot access is reported like one that does not exist.
     """
     if not result.id:
         return None
+    if not user_can_use_dashboard_context():
+        await ctx.warning("dashboard_id refused: no read access to dashboards")
+        return ChartError(
+            error=(
+                "You don't have permission to read dashboards, so dashboard_id "
+                "can't be used."
+            ),
+            error_type="DashboardNotAccessible",
+        )
     with event_logger.log_context(action="mcp.get_chart_info.dashboard_filters"):
         try:
             dashboard_filters = build_applied_dashboard_filters(dashboard_id, result.id)
@@ -220,9 +228,6 @@ async def _attach_dashboard_filters(
         except ChartNotOnDashboardError as exc:
             await ctx.warning("Chart not on dashboard: %s" % (str(exc),))
             return ChartError(error=str(exc), error_type="ChartNotOnDashboard")
-        except SupersetSecurityException as exc:
-            await ctx.warning("Dashboard not accessible: %s" % (str(exc),))
-            return ChartError(error=str(exc), error_type="DashboardNotAccessible")
 
         if dashboard_filters is None:
             await ctx.warning(
@@ -470,7 +475,8 @@ async def get_chart_info(  # noqa: C901
     ```
     When dashboard_id is provided, the response's filters.dashboard_filters
     lists native filters (with column, operator, and value) that are in scope
-    for this chart on that dashboard.
+    for this chart on that dashboard. It needs read access to dashboards; a
+    dashboard the current user cannot access is reported as not found.
 
     The dashboards field lists the dashboards that contain the saved chart and
     that the current user can access. Check it before editing a chart: the
