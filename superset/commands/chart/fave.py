@@ -35,15 +35,16 @@ logger = logging.getLogger(__name__)
 class AddFavoriteChartCommand(BaseCommand):
     def __init__(self, chart_id: int) -> None:
         self._chart_id = chart_id
-        self._chart: Slice | None = None
 
     @transaction(on_error=partial(on_error, reraise=ChartFaveError))
     def run(self) -> None:
-        self.validate()
-        if self._chart:
-            return ChartDAO.add_favorite(self._chart)
+        return ChartDAO.add_favorite(self._load_chart())
 
     def validate(self) -> None:
+        self._load_chart()
+
+    def _load_chart(self) -> Slice:
+        """Load the chart and check that the caller can access it."""
         chart = ChartDAO.find_by_id(self._chart_id)
         if not chart:
             raise ChartNotFoundError()
@@ -51,4 +52,4 @@ class AddFavoriteChartCommand(BaseCommand):
             security_manager.raise_for_access(chart=chart)
         except SupersetSecurityException as ex:
             raise ChartAccessDeniedError() from ex
-        self._chart = chart
+        return chart

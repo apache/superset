@@ -31,7 +31,10 @@ if TYPE_CHECKING:
     from superset.models.slice import Slice
 
 from superset.extensions import event_logger
-from superset.mcp_service.chart.chart_helpers import attach_accessible_dashboards
+from superset.mcp_service.chart.chart_helpers import (
+    attach_accessible_dashboards,
+    user_can_use_dashboard_context,
+)
 from superset.mcp_service.chart.schemas import (
     ChartError,
     ChartFilter,
@@ -121,6 +124,47 @@ class _LiveDatasourceNameFilter:
         return query
 
 
+class _AccessibleDashboardsFilter:
+    """Apply ``dashboards`` operators to the dashboards the caller can access.
+
+    A dashboard the caller cannot access counts as absent for every operator,
+    so it gives the same rows as an id that does not exist.
+    """
+
+    def __init__(self, filters: list[ChartFilter]) -> None:
+        """Bind the validated dashboard filters for the DAO invocation."""
+        self.filters = filters
+
+    def apply(self, query: Any, value: Any) -> Any:
+        """Filter in SQL so counts and pagination only reflect those dashboards."""
+        from flask_appbuilder.models.sqla.interface import SQLAInterface
+
+        from superset.daos.chart import ChartDAO
+        from superset.dashboards.filters import DashboardAccessFilter
+        from superset.extensions import db
+        from superset.models.dashboard import Dashboard
+        from superset.models.slice import Slice
+
+        # A subquery, so the dashboards it reads are not correlated with the
+        # ones of the relationship's own EXISTS clause.
+        accessible = (
+            DashboardAccessFilter("id", SQLAInterface(Dashboard, db.session))
+            .apply(db.session.query(Dashboard.id), None)
+            .subquery()
+        )
+        is_accessible = Dashboard.id.in_(select(accessible.c.id))
+        for dashboard_filter in self.filters:
+            query = ChartDAO._apply_relationship_filter(
+                query,
+                Slice.dashboards,
+                dashboard_filter.col,
+                dashboard_filter.opr,
+                dashboard_filter.value,
+                extra_criteria=(is_accessible,),
+            )
+        return query
+
+
 class _ChartListCore(ModelListCore[ChartList]):
     """List core that loads the live datasource whenever its name is requested.
 
@@ -158,6 +202,15 @@ class _ChartListCore(ModelListCore[ChartList]):
             custom_filters = {
                 **(custom_filters or {}),
                 "live_datasource_name": _LiveDatasourceNameFilter(name_filters),
+            }
+        dashboard_filters = [
+            item for item in (filters or []) if item.col == "dashboards"
+        ]
+        if dashboard_filters:
+            filters = [item for item in filters if item.col != "dashboards"]
+            custom_filters = {
+                **(custom_filters or {}),
+                "accessible_dashboards": _AccessibleDashboardsFilter(dashboard_filters),
             }
         if "datasource_name" in columns_to_load:
             columns_to_load = [
@@ -232,7 +285,9 @@ async def list_charts(
         ``created_on``
 
     To see which dashboards each chart is on, add ``dashboards`` to
-    ``select_columns``. Only dashboards the current user can access are listed.
+    ``select_columns``. Only dashboards the current user can access are listed,
+    and the ``dashboards`` filter only matches those. Both need read access to
+    dashboards.
 
     To filter by a person, call find_users to resolve the name to a user ID,
     then pass it as a filter: filters=[{"col": "created_by_fk", "opr": "eq",
@@ -274,6 +329,18 @@ async def list_charts(
                 "database details for your role."
             ),
             error_type=DATA_MODEL_METADATA_ERROR_TYPE,
+        )
+
+    if (
+        any(item.col == "dashboards" for item in request.filters)
+        and not user_can_use_dashboard_context()
+    ):
+        return ChartError(
+            error=(
+                "You don't have permission to read dashboards, so charts can't be "
+                "filtered by dashboard."
+            ),
+            error_type="DashboardNotAccessible",
         )
 
     # Get all column names dynamically from the model
