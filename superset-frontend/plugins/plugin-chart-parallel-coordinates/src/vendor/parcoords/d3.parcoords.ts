@@ -1,6 +1,8 @@
 /* [LICENSE TBD] */
 // @ts-nocheck
 /* eslint-disable */
+import d3 from 'd3v3';
+
 export default function (config?) {
   var __ = {
     data: [],
