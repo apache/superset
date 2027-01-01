@@ -2789,7 +2789,7 @@ def test_slack_mixin_escapes_triple_backticks_in_cells(mock_header_data) -> None
     content = NotificationContent(
         name="backtick report",
         header_data=mock_header_data,
-        embedded_data=pd.DataFrame([["hello ``` world"]], columns=["col"]),
+        embedded_data=pd.DataFrame([["hello ```` world"]], columns=["col"]),
     )
     notification = SlackNotification(
         recipient=ReportRecipients(

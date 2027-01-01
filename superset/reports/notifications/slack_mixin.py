@@ -169,7 +169,7 @@ Error: %(text)s
             )
         else:
             tabulated = df.to_markdown()
-        tabulated = tabulated.replace("```", "`\u200b``")
+        tabulated = tabulated.replace("``", "`\u200b`")
         suffix = "\n\n(table was truncated)" if truncated else ""
         return f"```\n{tabulated}\n```{suffix}"
 
@@ -207,18 +207,15 @@ Error: %(text)s
         truncated_row = pd.DataFrame(
             [["..."] * len(df.columns)], columns=df.columns, index=["..."]
         )
+        last_fitting_table = ""
         for i in range(len(df) - 1):
             truncated_df = pd.concat([df[: i + 1], truncated_row])
             table = self._format_markdown_table(truncated_df, truncated=True)
             message = self._message_template(table=table, content=content)
             if len(message) > MAXIMUM_MESSAGE_SIZE:
-                # Decrement i and build a message that is under the limit
-                if i == 0:
-                    table = ""
-                else:
-                    prev_df = pd.concat([df[:i], truncated_row])
-                    table = self._format_markdown_table(prev_df, truncated=True)
+                table = last_fitting_table
                 break
+            last_fitting_table = table
 
         # Send full data
         else:
@@ -229,6 +226,6 @@ Error: %(text)s
                 len(self._message_template(table=table, content=content))
                 > MAXIMUM_MESSAGE_SIZE
             ):
-                table = ""
+                table = last_fitting_table
 
         return self._message_template(table=table, content=content)
