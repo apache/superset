@@ -29,6 +29,9 @@ Changes since `apache-superset-core` 0.2.0, the version on the 7.0 release line.
 
 ### Added
 
+- `replaces` argument on the MCP `@tool` decorator, letting an extension tool
+  replace a host tool under the host tool's name, provided it is at least as
+  restrictive as the original.
 - `CompatibilityEvidence` and `SemanticView.get_compatibility_evidence()` for
   optional, cache-only finite evidence that bounds Explore compatibility guidance.
 - Semantic-layer provider contracts for execution context

@@ -85,41 +85,66 @@ def _is_trusted_missing_or_nonfinite(value: Any) -> bool:
     return False
 
 
-def _convert_decimals(value: Any) -> Any:
-    """Keep SQL Lab decimals exact across JSON, MessagePack and browser parsing."""
-    # Match exact types only, as below, so object-column values never get to run
-    # overridden ``items``/``__iter__`` hooks during conversion.
-    value_type = type(value)
-    if value_type is Decimal:
-        return format(value, "f") if Decimal.is_finite(value) else None
-    if value_type is dict:
-        return {key: _convert_decimals(item) for key, item in dict.items(value)}
-    if value_type is list:
-        return [_convert_decimals(item) for item in value]
-    if value_type is tuple:
-        return tuple(_convert_decimals(item) for item in value)
-    return value
+def _convert_container(
+    value: Any, convert_big_integers: bool, convert_decimals: bool
+) -> Any:
+    """Convert an exact dict/list/tuple/ndarray cell, leaf by leaf."""
+    if type(value) is dict:
+        return {
+            key: _convert_value(item, convert_big_integers, convert_decimals)
+            for key, item in dict.items(value)
+        }
+    if type(value) is tuple:
+        return tuple(
+            _convert_value(item, convert_big_integers, convert_decimals)
+            for item in value
+        )
+    if type(value) is np.ndarray and value.dtype.names is not None:
+        # Structured records become tuples of their fields, as in ``tolist()``.
+        return _convert_value(value.tolist(), convert_big_integers, convert_decimals)
+    if type(value) is np.ndarray and value.ndim == 0:
+        return _convert_value(value[()], convert_big_integers, convert_decimals)
+    # Lists and ndarrays both become lists of converted items; iterating an
+    # ndarray yields sub-arrays or NumPy scalars, which recurse the same way.
+    return [
+        _convert_value(item, convert_big_integers, convert_decimals) for item in value
+    ]
 
 
 def _convert_value(
     value: Any, convert_big_integers: bool, convert_decimals: bool
 ) -> Any:
-    """Convert a single cell to its JSON-compatible form."""
+    """Convert a single cell to its JSON-compatible form.
+
+    Array and JSON columns carry their values inside dicts, lists and tuples,
+    so the same leaf rules apply at every depth: a big integer nested in a
+    container is quoted exactly like a top-level one, since JavaScript
+    numbers can't hold it exactly. Exact ``numpy.ndarray`` cells (some
+    drivers return array columns that way) are walked the same way and
+    become lists.
+    """
+    # Match exact container types only, so object-column values never get to
+    # run overridden ``items``/``__iter__`` hooks during conversion.
+    value_type = type(value)
+    if value_type in (dict, list, tuple, np.ndarray):
+        return _convert_container(value, convert_big_integers, convert_decimals)
     # Restore pandas' native scalar boxing without calling hooks on
     # arbitrary objects or scalar subclasses. Keep longdouble intact:
     # converting it to float can overflow or lose precision.
-    if type(value) in _NUMPY_NATIVE_TYPES:
+    if value_type in _NUMPY_NATIVE_TYPES:
         value = value.item()
-    elif type(value) is np.timedelta64:
+    elif value_type is np.timedelta64:
         value = pd.Timedelta(value)
-    elif type(value) is np.datetime64:
+    elif value_type is np.datetime64:
         value = pd.Timestamp(value)
     if _is_trusted_missing_or_nonfinite(value):
         return None
     if convert_big_integers:
         value = _convert_big_integers(value)
-    if convert_decimals:
-        value = _convert_decimals(value)
+    if convert_decimals and type(value) is Decimal:
+        # Keep SQL Lab decimals exact across JSON, MessagePack and browser
+        # parsing. Non-finite decimals already returned None above.
+        value = format(value, "f")
     return value
 
 

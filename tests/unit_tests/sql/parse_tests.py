@@ -4220,6 +4220,97 @@ def test_read_only_pragmas_stay_read() -> None:
     assert not SQLStatement("PRAGMA table_info('t')", "duckdb").is_mutating()
 
 
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        # SELECT ... INTO below the root (set operation branch or subquery)
+        ("postgresql", "SELECT * INTO t FROM foo UNION SELECT * FROM bar"),
+        ("postgresql", "(SELECT * INTO t FROM foo)"),
+        ("redshift", "SELECT * INTO t FROM foo UNION ALL SELECT * FROM bar"),
+        ("redshift", "(SELECT * INTO t FROM foo)"),
+        # Spark table cache management
+        ("spark", "CACHE TABLE t"),
+        ("spark", "CACHE LAZY TABLE t AS SELECT 1"),
+        ("spark", "UNCACHE TABLE t"),
+        # ClickHouse SYSTEM commands
+        ("clickhouse", "SYSTEM STOP MERGES"),
+        ("clickhouse", "SYSTEM FLUSH LOGS"),
+        # SQLite header-writing pragmas
+        ("sqlite", "PRAGMA user_version = 42"),
+        ("sqlite", "PRAGMA main.user_version = 42"),
+        ("sqlite", "PRAGMA user_version(42)"),
+        ("sqlite", "PRAGMA application_id = 1"),
+        ("sqlite", "PRAGMA schema_version = 5"),
+        ("sqlite", "PRAGMA journal_mode = WAL"),
+        # PostgreSQL functions that change server-side state
+        ("postgresql", "SELECT pg_create_physical_replication_slot('s')"),
+        ("postgresql", "SELECT pg_create_logical_replication_slot('s', 'pgoutput')"),
+        ("postgresql", "SELECT pg_copy_physical_replication_slot('a', 'b')"),
+        ("postgresql", "SELECT pg_copy_logical_replication_slot('a', 'b')"),
+        ("postgresql", "SELECT pg_replication_slot_advance('s', '0/0')"),
+        ("postgresql", "SELECT * FROM pg_logical_slot_get_changes('s', NULL, NULL)"),
+        (
+            "postgresql",
+            "SELECT * FROM pg_logical_slot_get_binary_changes('s', NULL, NULL)",
+        ),
+        ("postgresql", "SELECT pg_sync_replication_slots()"),
+        ("postgresql", "SELECT pg_replication_origin_create('o')"),
+        ("postgresql", "SELECT pg_replication_origin_drop('o')"),
+        ("postgresql", "SELECT pg_replication_origin_advance('o', '0/0')"),
+        ("postgresql", "SELECT pg_replication_origin_session_setup('o')"),
+        ("postgresql", "SELECT pg_replication_origin_session_reset()"),
+        ("postgresql", "SELECT pg_replication_origin_xact_setup('0/0', now())"),
+        ("postgresql", "SELECT pg_replication_origin_xact_reset()"),
+        ("postgresql", "SELECT pg_promote()"),
+        ("postgresql", "SELECT pg_wal_replay_pause()"),
+        ("postgresql", "SELECT pg_wal_replay_resume()"),
+        ("postgresql", "SELECT pg_backup_start('label')"),
+        ("postgresql", "SELECT * FROM pg_backup_stop()"),
+        ("postgresql", "SELECT pg_log_standby_snapshot()"),
+        ("postgresql", "SELECT pg_log_backend_memory_contexts(1234)"),
+        ("postgresql", "SELECT pg_import_system_collations('pg_catalog')"),
+        ("postgresql", "SELECT pg_extension_config_dump('t', '')"),
+        ("postgresql", "SELECT pg_stat_reset_shared('io')"),
+        ("postgresql", "SELECT pg_stat_reset_single_table_counters(1234)"),
+        ("postgresql", "SELECT pg_stat_reset_single_function_counters(1234)"),
+        ("postgresql", "SELECT pg_stat_reset_slru()"),
+        ("postgresql", "SELECT pg_stat_reset_replication_slot('s')"),
+        ("postgresql", "SELECT pg_stat_reset_subscription_stats(1234)"),
+        ("postgresql", "SELECT pg_stat_statements_reset()"),
+    ],
+)
+def test_is_mutating_state_changing_statements(engine: str, sql: str) -> None:
+    """
+    Statements that change server or database-file state are classified as
+    mutating, including SELECT ... INTO nested below the root, Spark cache
+    management, ClickHouse SYSTEM commands, SQLite header pragmas and
+    PostgreSQL state-changing functions.
+    """
+    assert SQLStatement(sql, engine).is_mutating() is True
+
+
+@pytest.mark.parametrize(
+    "engine, sql",
+    [
+        ("postgresql", "SELECT 1 UNION SELECT 2"),
+        ("postgresql", "SELECT * FROM (SELECT 1) AS s"),
+        ("mssql", "SELECT * FROM (SELECT 1 AS a) AS s"),
+        ("spark", "SELECT * FROM t"),
+        ("sqlite", "PRAGMA user_version"),
+        ("sqlite", "PRAGMA main.user_version"),
+        ("sqlite", "PRAGMA journal_mode"),
+        ("sqlite", "PRAGMA table_info(foo)"),
+        ("postgresql", "SELECT pg_current_wal_lsn()"),
+    ],
+)
+def test_is_mutating_state_changing_controls_stay_read(engine: str, sql: str) -> None:
+    """
+    Plain reads, bare read pragmas and read-only functions keep their read
+    classification.
+    """
+    assert SQLStatement(sql, engine).is_mutating() is False
+
+
 def test_plain_select_stays_read_and_table_correct() -> None:
     """
     A plain `SELECT` keeps its read classification and single-table extraction
@@ -13369,6 +13460,59 @@ def test_format_select_clause_dialect(apply_dialect: bool, expected: str) -> Non
     statement = SQLStatement("SELECT `column`", "mysql")
 
     assert statement.format_select_clause(apply_dialect=apply_dialect) == expected
+
+
+@pytest.mark.parametrize(
+    ("sql", "engine", "expected"),
+    [
+        ("SELECT 1 WHERE a = 1 AND b IN (2, 3)", "postgresql", "a = 1 AND b IN (2, 3)"),
+        (
+            "SELECT 1 WHERE a = (SELECT MAX(a) FROM t)",
+            "postgresql",
+            "a = (SELECT MAX(a) FROM t)",
+        ),
+        # T-SQL reads ``a = <expr>`` as an alias in a select list, not here
+        (
+            "SELECT 1 WHERE a = (SELECT MAX(a) FROM t)",
+            "mssql",
+            "a = (SELECT MAX(a) FROM t)",
+        ),
+        ("SELECT 1 WHERE `a` = 1", "mysql", "`a` = 1"),
+        # a comment ahead of the condition is kept
+        ("SELECT 1 WHERE /* note */ a = 1", "postgresql", "a = /* note */ 1"),
+    ],
+)
+def test_format_where_clause(sql: str, engine: str, expected: str) -> None:
+    """Extract the condition without mutating the parsed statement."""
+    statement = SQLStatement(sql, engine)
+    original = statement.format()
+
+    assert statement.format_where_clause() == expected
+    assert statement.format_where_clause() == expected
+    assert statement.format() == original
+    # the condition reads back as itself
+    assert (
+        SQLStatement(f"SELECT 1 WHERE {expected}", engine).format_where_clause()
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 1 UNION SELECT 2",
+        "SELECT 1",
+        "SELECT 1 FROM t WHERE a = 1",
+        "SELECT 1 WHERE a = 1 GROUP BY a",
+        "SELECT 1 WHERE a = 1 HAVING b = 1",
+        "SELECT 1 WHERE a = 1 ORDER BY a",
+        "SELECT 1 WHERE a = 1 LIMIT 1",
+    ],
+)
+def test_format_where_clause_refuses_other_clauses(sql: str) -> None:
+    """Anything but a lone WHERE is refused instead of being dropped."""
+    with pytest.raises(SupersetParseError):
+        SQLStatement(sql, "postgresql").format_where_clause()
 
 
 @pytest.mark.parametrize(
