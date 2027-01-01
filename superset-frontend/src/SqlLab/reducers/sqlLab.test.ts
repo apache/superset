@@ -893,3 +893,20 @@ test('should remember where a tab without a backend id was dropped', () => {
   expect(newState.queryEditors[0]).toEqual({ ...queryEditors[1], position: 0 });
   expect(newState.queryEditors[1]).toBe(queryEditors[0]);
 });
+
+test('should persist description when a query editor is saved', () => {
+  setupQueryEditors();
+  const action = {
+    type: actions.QUERY_EDITOR_SAVED,
+    clientId: qe!.id,
+    query: { name: 'Saved name', description: 'Saved description' },
+    result: { remoteId: 99 },
+  } as unknown as SqlLabAction;
+
+  newState = sqlLabReducer(newState, action);
+  const saved = newState.queryEditors.find(editor => editor.id === qe!.id);
+
+  expect(saved?.remoteId).toBe(99);
+  expect(saved?.name).toBe('Saved name');
+  expect(saved?.description).toBe('Saved description');
+});

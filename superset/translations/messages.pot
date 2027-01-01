@@ -25,7 +25,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-28 06:39+0000\n"
+"POT-Creation-Date: 2026-12-30 22:12+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -734,6 +734,14 @@ msgstr[0] ""
 msgstr[1] ""
 
 #, python-format
+msgid "%s limit reached: it has the first %s of %s rows. Narrow the filters to get the rest."
+msgstr ""
+
+#, python-format
+msgid "%s limit reached: it has the first %s rows, and there may be more. Narrow the filters to get the rest."
+msgstr ""
+
+#, python-format
 msgid "%s loaded chart freshly queried"
 msgid_plural "%s loaded charts freshly queried"
 msgstr[0] ""
@@ -812,6 +820,10 @@ msgid "%s s ago"
 msgid_plural "%s s ago"
 msgstr[0] ""
 msgstr[1] ""
+
+#, python-format
+msgid "%s s · please keep this page open"
+msgstr ""
 
 #, python-format
 msgid "%s saved metric(s)"
@@ -5345,6 +5357,12 @@ msgstr ""
 msgid "Creating a data source and creating a new tab"
 msgstr ""
 
+msgid "Creating the PDF…"
+msgstr ""
+
+msgid "Creating the screenshot…"
+msgstr ""
+
 msgid "Creator"
 msgstr ""
 
@@ -6840,6 +6858,10 @@ msgstr ""
 
 #, python-format
 msgid "Downloading %(rows)s rows based on the LIMIT configuration. If you want the entire result set, you need to adjust the LIMIT."
+msgstr ""
+
+#, python-format
+msgid "Downloading the %s file…"
 msgstr ""
 
 msgid "Draft"
@@ -8343,7 +8365,15 @@ msgstr ""
 msgid "Fetching"
 msgstr ""
 
+#, python-format
+msgid "Fetching %s rows for the %s file…"
+msgstr ""
+
 msgid "Fetching data..."
+msgstr ""
+
+#, python-format
+msgid "Fetching rows for the %s file…"
 msgstr ""
 
 #, python-format
@@ -12479,6 +12509,9 @@ msgid "Pause auto refresh if tab is inactive"
 msgstr ""
 
 msgid "Pause auto-refresh"
+msgstr ""
+
+msgid "Paused: unit no longer available"
 msgstr ""
 
 msgid "Pending"
@@ -22577,28 +22610,4 @@ msgid "№"
 msgstr ""
 
 msgid "⌘ + click"
-msgstr ""
-
-msgid "%s limit reached: it has the first %s rows, and there may be more. Narrow the filters to get the rest."
-msgstr ""
-
-msgid "%s limit reached: it has the first %s of %s rows. Narrow the filters to get the rest."
-msgstr ""
-
-msgid "Fetching %s rows for the %s file…"
-msgstr ""
-
-msgid "Fetching rows for the %s file…"
-msgstr ""
-
-msgid "Downloading the %s file…"
-msgstr ""
-
-msgid "Creating the screenshot…"
-msgstr ""
-
-msgid "Creating the PDF…"
-msgstr ""
-
-msgid "%s s · please keep this page open"
 msgstr ""

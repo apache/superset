@@ -325,12 +325,15 @@ test('keeps the tags and can be cancelled after a pending save fails', async () 
   await userEvent.click(await screen.findByText('Finance'));
   await userEvent.click(screen.getByRole('button', { name: 'Save' }));
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  // a tag added now would not be sent, but a successful save would clear it
+  expect(screen.getByRole('combobox', { name: /tags/i })).toBeDisabled();
 
   respond(500);
   await waitFor(() => expect(mockedProps.addDangerToast).toHaveBeenCalled());
   expect(
     within(screen.getByRole('dialog')).getByText('Finance'),
   ).toBeInTheDocument();
+  expect(screen.getByRole('combobox', { name: /tags/i })).toBeEnabled();
 
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(mockedProps.onHide).toHaveBeenCalledTimes(1);

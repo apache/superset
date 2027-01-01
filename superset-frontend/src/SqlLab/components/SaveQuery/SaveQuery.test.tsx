@@ -20,13 +20,16 @@ import createMockStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import {
   act,
+  createStore,
   render,
   screen,
   userEvent,
   waitFor,
 } from 'spec/helpers/testing-library';
+import reducerIndex from 'spec/helpers/reducerIndex';
 import { FeatureFlag, SupersetClient } from '@superset-ui/core';
 import SaveQuery from 'src/SqlLab/components/SaveQuery';
+import { updateSavedQuery } from 'src/SqlLab/actions/sqlLab';
 import { initialState, databases } from 'src/SqlLab/fixtures';
 
 const RESULT_COLUMNS = [{ column_name: 'col', type: 'STRING' }];
@@ -896,4 +899,231 @@ test('sends template_params when saving a dataset with "Include Template Paramet
     window.featureFlags = originalFeatureFlags;
     postSpy.mockRestore();
   }
+});
+
+test('resets name and description when reopening a saved query after canceling', async () => {
+  const storedDescription = 'Stored description';
+  const mockOnUpdate = jest.fn();
+
+  render(<SaveQuery {...mockedProps} onUpdate={mockOnUpdate} />, {
+    useRedux: true,
+    store: mockStore({
+      ...savedQueryState,
+      sqlLab: {
+        ...savedQueryState.sqlLab,
+        queryEditors: [
+          {
+            ...savedQueryState.sqlLab.queryEditors[0],
+            description: storedDescription,
+          },
+        ],
+      },
+    }),
+  });
+
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+  const nameInput = screen.getByRole('textbox', { name: 'Name' });
+  const descriptionInput = screen.getByRole('textbox', { name: 'Description' });
+  await userEvent.clear(nameInput);
+  await userEvent.type(nameInput, 'Cancelled name');
+  await userEvent.clear(descriptionInput);
+  await userEvent.type(descriptionInput, 'Cancelled description');
+  await userEvent.click(screen.getByTestId('cancel-query'));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('heading', { name: /save query/i }),
+    ).not.toBeInTheDocument(),
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
+    'My saved query',
+  );
+  expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue(
+    storedDescription,
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: /update/i }));
+  await waitFor(() => expect(mockOnUpdate).toHaveBeenCalledTimes(1));
+  expect(mockOnUpdate.mock.calls[0][0]).toEqual(
+    expect.objectContaining({
+      name: 'My saved query',
+      description: storedDescription,
+    }),
+  );
+});
+
+test('resets name and description when reopening an unsaved query after canceling', async () => {
+  render(<SaveQuery {...mockedProps} />, {
+    useRedux: true,
+    store: mockStore(mockState),
+  });
+
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+  const nameInput = screen.getByRole('textbox', { name: 'Name' });
+  const descriptionInput = screen.getByRole('textbox', { name: 'Description' });
+  await userEvent.clear(nameInput);
+  await userEvent.type(nameInput, 'Draft name');
+  await userEvent.type(descriptionInput, 'Draft description');
+  await userEvent.click(screen.getByTestId('cancel-query'));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('heading', { name: /save query/i }),
+    ).not.toBeInTheDocument(),
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue(
+    'Undefined',
+  );
+  expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('');
+});
+
+test('shows the saved values when a pending update finishes after reopening', async () => {
+  let finishUpdate!: () => void;
+  const putSpy = jest.spyOn(SupersetClient, 'put').mockReturnValue(
+    new Promise(resolve => {
+      finishUpdate = () => resolve({ json: {} } as never);
+    }),
+  );
+  const store = createStore(savedQueryState, reducerIndex);
+  render(
+    <SaveQuery
+      {...mockedProps}
+      onUpdate={(query, id) =>
+        store.dispatch(updateSavedQuery(query, id) as never)
+      }
+    />,
+    { store },
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const nameInput = screen.getByRole('textbox', { name: 'Name' });
+  await userEvent.clear(nameInput);
+  await userEvent.type(nameInput, 'New name');
+  await userEvent.type(
+    screen.getByRole('textbox', { name: 'Description' }),
+    'New description',
+  );
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }));
+  await userEvent.click(screen.getByTestId('cancel-query'));
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  finishUpdate();
+
+  await waitFor(() => expect(nameInput).toHaveValue('New name'));
+  expect(screen.getByLabelText('Description')).toHaveValue('New description');
+  putSpy.mockRestore();
+});
+
+test('keeps text typed after reopening when a pending update finishes', async () => {
+  let finishUpdate!: () => void;
+  const putSpy = jest.spyOn(SupersetClient, 'put').mockReturnValue(
+    new Promise(resolve => {
+      finishUpdate = () => resolve({ json: {} } as never);
+    }),
+  );
+  const store = createStore(savedQueryState, reducerIndex);
+  render(
+    <SaveQuery
+      {...mockedProps}
+      onUpdate={(query, id) =>
+        store.dispatch(updateSavedQuery(query, id) as never)
+      }
+    />,
+    { store },
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const nameInput = screen.getByRole('textbox', { name: 'Name' });
+  const descriptionInput = screen.getByLabelText('Description');
+  await userEvent.clear(nameInput);
+  await userEvent.type(nameInput, 'First name');
+  await userEvent.type(descriptionInput, 'First description');
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }));
+  await userEvent.click(screen.getByTestId('cancel-query'));
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await userEvent.type(descriptionInput, 'Typed later');
+  finishUpdate();
+
+  // The untouched name follows the finished save, the edited text stays.
+  await waitFor(() => expect(nameInput).toHaveValue('First name'));
+  expect(descriptionInput).toHaveValue('Typed later');
+
+  await userEvent.type(nameInput, ' edited');
+  act(() => {
+    store.dispatch({
+      type: 'QUERY_EDITOR_SET_TITLE',
+      queryEditor: { id: mockedProps.queryEditorId },
+      name: 'Later name',
+    });
+  });
+  expect(nameInput).toHaveValue('First name edited');
+  putSpy.mockRestore();
+});
+
+test('keeps the modal open when the description was edited while updating', async () => {
+  let finishUpdate!: () => void;
+  const putSpy = jest.spyOn(SupersetClient, 'put').mockReturnValue(
+    new Promise(resolve => {
+      finishUpdate = () => resolve({ json: {} } as never);
+    }),
+  );
+  const store = createStore(savedQueryState, reducerIndex);
+  render(
+    <SaveQuery
+      {...mockedProps}
+      onUpdate={(query, id) =>
+        store.dispatch(updateSavedQuery(query, id) as never)
+      }
+    />,
+    { store },
+  );
+
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const descriptionInput = screen.getByLabelText('Description');
+  await userEvent.type(descriptionInput, 'First');
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }));
+  await userEvent.type(descriptionInput, ' and more');
+  finishUpdate();
+
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Update' })).toBeEnabled(),
+  );
+  expect(screen.getByRole('dialog')).toBeVisible();
+  expect(descriptionInput).toHaveValue('First and more');
+
+  // Nothing was typed during the second update, so it closes the modal.
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }));
+  finishUpdate();
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+  );
+  expect(putSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      jsonPayload: expect.objectContaining({ description: 'First and more' }),
+    }),
+  );
+  putSpy.mockRestore();
+});
+
+test('shows an error that arrives after only the description was edited', async () => {
+  let rejectSave: (error: Error) => void = () => {};
+  const mockOnSave = jest.fn().mockImplementation(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectSave = reject;
+      }),
+  );
+  render(<SaveQuery {...mockedProps} onSave={mockOnSave} />, {
+    useRedux: true,
+    store: mockStore(mockState),
+  });
+
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+  await userEvent.click(screen.getAllByRole('button', { name: /save/i })[1]);
+  await userEvent.type(screen.getByLabelText('Description'), 'More');
+  rejectSave(new Error(DUPLICATE_ERROR));
+
+  expect(await screen.findByText(DUPLICATE_ERROR)).toBeInTheDocument();
+  expect(screen.getByLabelText('Description')).toHaveValue('More');
 });

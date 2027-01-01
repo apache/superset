@@ -50,6 +50,7 @@ from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.orm.exc import StaleDataError
 from superset import db, security_manager  # noqa: F401
 from superset.extensions import feature_flag_manager
+from superset.commands.dashboard.exceptions import DashboardDeleteFailedError
 from superset.commands.dashboard.permalink.create import CreateDashboardPermalinkCommand
 from superset.daos.dashboard import (
     DashboardDAO,
@@ -2578,13 +2579,37 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             .one_or_none()
         )
         uri = f"api/v1/dashboard/{dashboard.id}"
-        rv = self.client.delete(uri)
+        with patch("superset.dashboards.api.logger") as mock_logger:
+            rv = self.client.delete(uri)
         response = json.loads(rv.data.decode("utf-8"))
         assert rv.status_code == 422
         expected_response = {
             "message": "There are associated alerts or reports: report_with_dashboard"
         }
         assert response == expected_response
+        # An expected, user-caused refusal: logged at INFO, not as an ERROR
+        # with a traceback.
+        mock_logger.error.assert_not_called()
+        mock_logger.info.assert_called_once()
+
+    @patch("superset.dashboards.api.DeleteDashboardCommand.run")
+    def test_delete_dashboard_failed(self, mock_run):
+        """
+        Dashboard API: Test delete failing for a reason other than reports
+        """
+        mock_run.side_effect = DashboardDeleteFailedError()
+        admin_id = self.get_user("admin").id
+        dashboard = self.insert_dashboard("title", "slug_delete_failed", [admin_id])
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/dashboard/{dashboard.id}"
+        with patch("superset.dashboards.api.logger") as mock_logger:
+            rv = self.client.delete(uri)
+        response = json.loads(rv.data.decode("utf-8"))
+        assert rv.status_code == 422
+        assert response == {"message": "Dashboard could not be deleted."}
+        mock_logger.error.assert_called_once()
+        db.session.delete(dashboard)
+        db.session.commit()
 
     def test_delete_bulk_dashboards_not_found(self):
         """

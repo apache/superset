@@ -24,6 +24,72 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
+  exports, and theme files bundled with dashboard exports, now include the theme
+  ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or
+  colliding sanitized names are not dropped from export bundles. Existing files
+  still import under their old names. If managing assets as code, rename existing
+  theme YAML files to match (and avoid duplicated files).
+
+- Creating or updating a saved query through `POST /api/v1/saved_query/` or
+  `PUT /api/v1/saved_query/<id>` now requires access to the referenced
+  database (a database, catalog, schema, or datasource grant, matching the
+  databases the related-field endpoint offers). A `db_id` the caller cannot
+  access, or that does not exist, is rejected with 422 instead of being
+  stored. Updates that do not change the database are unaffected, so saved
+  queries whose database access was revoked remain editable.
+
+- Dashboard Excel exports now keep exact `Decimal` values that Excel cannot
+  hold as numbers (more than 15 significant digits, magnitudes outside the
+  float range, or nonzero magnitudes below the minimum normal float) as
+  exact text, matching chart Excel exports. Previously they were rounded
+  through float64, tiny values became `0.0` or a rounded subnormal, and
+  values too large for a float were exported as blank cells. A value whose
+  exact digits cannot fit in one Excel cell (32,767 characters) is exported
+  blank rather than truncated to a different number. Chart Excel exports
+  change the same way for those values and for subnormal magnitudes, which
+  they previously truncated or wrote as rounded numbers.
+
+- The built-in Alpha and Gamma roles no longer receive
+  `can invalidate on CacheRestApi` when `superset init` next syncs role
+  definitions. `POST /api/v1/cachekey/invalidate` deletes cached query
+  results for arbitrary datasource uids with no per-datasource access
+  check, so it is now admin-only, like cache warm-up. Custom roles that
+  were explicitly granted the permission are unchanged, so external
+  automation should use an admin or a custom role with the grant.
+
+- **Breaking:** with the default MCP auth factory, `MCP_REQUIRED_SCOPES` now
+  applies to API keys and embedded guest tokens when `MCP_AUTH_ENABLED` is off,
+  as it already did when it is on. Before, the setting was read only by the JWT
+  verifier, so a deployment with `MCP_AUTH_ENABLED = False` and a nonempty
+  `MCP_REQUIRED_SCOPES` accepted any valid API key and guest token, with a
+  startup warning that the setting was not enforced. Now the MCP HTTP
+  transports refuse (HTTP 403) an API key whose stored scopes don't include
+  every required scope, including a key with no scopes, and refuse every
+  embedded guest token, since guest tokens carry no scopes. The startup log
+  lists the required scopes and the credential types they affect. If you run
+  with `MCP_AUTH_ENABLED = False` and have `MCP_REQUIRED_SCOPES` set, either
+  switch to API keys that carry every required scope, which is possible only
+  when every required scope starts with `superset:` (the only scopes an API key
+  can store), or set `MCP_REQUIRED_SCOPES = []` to keep accepting unscoped keys
+  and guest tokens. In this mode a `MCP_REQUIRED_SCOPES` value that is not a
+  list (or set or tuple) of scopes or a comma- or space-separated string stops
+  the MCP server from starting. Deployments with `MCP_REQUIRED_SCOPES` empty
+  (the default), with `MCP_AUTH_ENABLED = True`, or with a custom
+  `MCP_AUTH_FACTORY` are unaffected. The REST API does not use this setting.
+
+- **Breaking:** the MCP `list_charts` filter on `dashboards` and the
+  `dashboard_id` option of `get_chart_info` now follow dashboard read access, as
+  the `dashboards` field of both tools already does. Both take `can_read` on
+  `Dashboard` and, for a scoped token, a dashboard read scope; without them the
+  tools return a `DashboardNotAccessible` error instead of a result. The filter
+  only matches dashboards the caller can access, so a chart whose dashboards are
+  all out of the caller's reach now matches `is_null` and no longer matches
+  `eq`, `in` or `is_not_null`. `dashboard_id` reports a dashboard the caller
+  cannot access as `DashboardNotFound`; before, it returned
+  `DashboardNotAccessible` for it. Embedded guests keep using both with the
+  dashboards named in their token. The REST API is unchanged.
+
 - [48801](https://github.com/apache/superset/pull/48801): **Breaking:** Integers
   beyond JavaScript's safe range (`9007199254740991`) nested inside array or JSON
   column values are sent as strings in chart data and SQL Lab responses, like

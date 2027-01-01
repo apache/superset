@@ -113,6 +113,7 @@ export default function sqlLabReducer(
     [actions.QUERY_EDITOR_SAVED]() {
       const { query, result, clientId } = action;
       const existing = state.queryEditors.find(qe => qe.id === clientId);
+      const savedQuery = query as { name: string; description?: string };
       return alterInArr(
         state,
         'queryEditors',
@@ -120,7 +121,10 @@ export default function sqlLabReducer(
         existing as any,
         {
           remoteId: result!.remoteId,
-          name: (query as { name: string }).name,
+          name: savedQuery.name,
+          ...(savedQuery.description !== undefined && {
+            description: savedQuery.description,
+          }),
         },
         'id',
       );
