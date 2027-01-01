@@ -161,8 +161,10 @@ import {
   getPercentFormatter,
   getTooltipTimeFormatter,
   getXAxisDomain,
+  getTimeAxisTitle,
   getXAxisFormatter,
   getYAxisFormatter,
+  withTimezone,
 } from '../utils/formatters';
 import { safeParseEChartOptions } from '../utils/safeEChartOptionsParser';
 import { mergeCustomEChartOptions } from '../utils/mergeCustomEChartOptions';
@@ -528,8 +530,8 @@ export default function transformProps(
     xAxisSortAsc,
     xAxisTimeFormat,
     xAxisNumberFormat,
-    xAxisTitle,
-    xAxisTitleMargin,
+    xAxisTitle: customXAxisTitle,
+    xAxisTitleMargin: customXAxisTitleMargin,
     xAxisMinInterval,
     yAxisBounds,
     yAxisFormat,
@@ -663,6 +665,12 @@ export default function transformProps(
   const colorScale = CategoricalColorNamespace.getScale(colorScheme as string);
   const forecastRebasedData = rebaseForecastDatum(data, verboseMap);
   const xAxisColumn = getXAxisLabel(chartProps.rawFormData) as string;
+  const timezone = queryData.column_timezones?.[xAxisColumn];
+  const { title: xAxisTitle, margin: xAxisTitleMargin } = getTimeAxisTitle(
+    customXAxisTitle,
+    customXAxisTitleMargin,
+    timezone,
+  );
   let xAxisLabel = xAxisColumn;
   if (
     isPhysicalColumn(chartProps.rawFormData?.x_axis) &&
@@ -2768,7 +2776,10 @@ export default function transformProps(
         }
         return tooltipHtml(
           rows,
-          truncateLabel(tooltipFormatter(xValue), tooltipTruncation),
+          withTimezone(
+            truncateLabel(tooltipFormatter(xValue), tooltipTruncation),
+            timezone,
+          ),
           focusedRow,
           tooltipTruncation,
         );

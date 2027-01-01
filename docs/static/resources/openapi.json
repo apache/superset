@@ -2528,6 +2528,14 @@
             },
             "type": "array"
           },
+          "column_timezones": {
+            "additionalProperties": {
+              "description": "IANA time zone name",
+              "type": "string"
+            },
+            "description": "The time zone of each column whose times are on the clock of the dataset. Those times are wall clock times, also when they are sent as epoch milliseconds. Absent when the dataset has no time zone.",
+            "type": "object"
+          },
           "data": {
             "description": "A list with results",
             "items": {
@@ -2555,6 +2563,13 @@
             "description": "True for a result cache hit. A miss or forced refresh can return null.",
             "nullable": true,
             "type": "boolean"
+          },
+          "long_bucket_columns": {
+            "description": "Columns of `column_timezones` that hold time buckets longer than an hour. When clocks repeat the start of such a bucket, it starts at the first of the two times.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "queried_dttm": {
             "description": "UTC timestamp when the query was executed (ISO 8601 format)",

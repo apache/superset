@@ -34,7 +34,8 @@ import {
   TimeGranularity,
   ValueFormatter,
 } from '@superset-ui/core';
-import { TIMESERIES_CONSTANTS } from '../constants';
+import { DEFAULT_TITLE_FORM_DATA, TIMESERIES_CONSTANTS } from '../constants';
+import { convertInteger } from './convertInteger';
 
 export const getSmartDateDetailedFormatter = () =>
   getTimeFormatter(SMART_DATE_DETAILED_ID);
@@ -252,6 +253,26 @@ export function getZoomLabelOptions(
     showDetail,
     ...(showDetail ? { left: gutter, right: gutter } : {}),
   };
+}
+
+/** `text` followed by the time zone that its time is in, if there is one. */
+export const withTimezone = (text: string, timezone?: string): string =>
+  timezone ? `${text} (${timezone})` : text;
+
+/** The title of a time axis, which names the time zone also without a title. */
+export function getTimeAxisTitle(
+  title: string,
+  margin: number,
+  timezone?: string,
+) {
+  if (!timezone) return { title, margin };
+  return title
+    ? { title: withTimezone(title, timezone), margin }
+    : {
+        title: timezone,
+        margin:
+          convertInteger(margin) || DEFAULT_TITLE_FORM_DATA.xAxisTitleMargin,
+      };
 }
 
 export function getXAxisFormatter(

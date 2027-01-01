@@ -123,8 +123,10 @@ import {
   getZoomLabelOptions,
   getTooltipTimeFormatter,
   getXAxisDomain,
+  getTimeAxisTitle,
   getXAxisFormatter,
   getYAxisFormatter,
+  withTimezone,
 } from '../utils/formatters';
 import { getMetricDisplayName } from '../utils/metricDisplayName';
 import { mergeCustomEChartOptions } from '../utils/mergeCustomEChartOptions';
@@ -247,9 +249,9 @@ export default function transformProps(
     xAxis: xAxisOrig,
     xAxisForceCategorical,
     xAxisContinuousNumeric,
-    xAxisTitle,
+    xAxisTitle: customXAxisTitle,
     yAxisTitle,
-    xAxisTitleMargin,
+    xAxisTitleMargin: customXAxisTitleMargin,
     yAxisTitleMargin,
     yAxisTitlePosition,
     sliceId,
@@ -273,6 +275,12 @@ export default function transformProps(
   const xAxisColumn = getXAxisLabel(
     chartProps.rawFormData as QueryFormData,
   ) as string;
+  const timezone = queriesData[0].column_timezones?.[xAxisColumn];
+  const { title: xAxisTitle, margin: xAxisTitleMargin } = getTimeAxisTitle(
+    customXAxisTitle,
+    customXAxisTitleMargin,
+    timezone,
+  );
   let xAxisLabel = xAxisColumn;
   if (
     isPhysicalColumn(chartProps.rawFormData?.x_axis) &&
@@ -1105,7 +1113,10 @@ export default function transformProps(
           });
         return tooltipHtml(
           rows,
-          truncateLabel(tooltipFormatter(xValue), tooltipTruncation),
+          withTimezone(
+            truncateLabel(tooltipFormatter(xValue), tooltipTruncation),
+            timezone,
+          ),
           focusedRow,
           tooltipTruncation,
         );

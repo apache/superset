@@ -6885,3 +6885,34 @@ test.each([
     expect(echartOptions.yAxis).not.toHaveProperty('axisLabel.width');
   },
 );
+
+test.each([
+  ['', 'America/New_York'],
+  ['Day', 'Day (America/New_York)'],
+])('names the time zone of the axis with the title "%s"', (title, expected) => {
+  const query = createTestQueryData(
+    [{ 'San Francisco': 1, __timestamp: BASE_TIMESTAMP }],
+    { column_timezones: { __timestamp: 'America/New_York' } },
+  );
+  const { echartOptions } = transformProps(
+    createTestChartProps({
+      formData: {
+        granularity_sqla: 'ds',
+        xAxisTitle: title,
+        richTooltip: false,
+      },
+      queriesData: [query],
+    }),
+  );
+  expect(echartOptions.xAxis).toEqual(
+    expect.objectContaining({ name: expected, nameGap: 40 }),
+  );
+  const { tooltip } = echartOptions as unknown as TooltipFormatterOptions;
+  expect(
+    tooltip.formatter({
+      seriesId: 'San Francisco',
+      seriesName: 'San Francisco',
+      value: [BASE_TIMESTAMP, 1],
+    }),
+  ).toContain('(America/New_York)');
+});

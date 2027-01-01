@@ -526,7 +526,10 @@ The macro takes the following parameters:
   the format of the `from_expr` and `to_expr` properties of the returned `TimeFilter` object.
 - `strftime`: format using the `strftime` method of `datetime` for custom time formatting.
   ([see docs for valid format codes](https://docs.python.org/3/library/datetime.html#strftime-and-strptime-format-codes)).
-  When defined `target_type` will be ignored.
+  When defined, it sets the format instead of `target_type`. If `DATASET_TIMEZONE_SQL_BUCKETING` is on and the
+  dataset has a time zone, the bounds are UTC timestamps, so a format without a time, such as `%Y-%m-%d`, gives UTC
+  dates. Set `target_type="DATE"` as well to get the dates of the dataset's time zone. To filter a partition column
+  that holds UTC dates, include the partition of `to_expr` (`<=` instead of `<`), because the range can end during it.
 - `remove_filter`: When set to true, mark the filter as processed, removing it from the outer query. Useful when a
   filter should only apply to the inner query.
 

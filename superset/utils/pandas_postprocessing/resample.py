@@ -17,6 +17,7 @@
 import re
 from datetime import datetime, tzinfo
 from typing import Any, Optional, Union
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from flask_babel import gettext as _
@@ -24,6 +25,7 @@ from pandas.tseries.frequencies import to_offset
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.pandas_postprocessing.utils import RESAMPLE_METHOD
+from superset.utils.temporal_semantics import is_skipped
 
 # Upper bound on the number of rows a resample may project. ``rule`` arrives
 # through the post-processing ``options`` dict, which is not schema-validated;
@@ -330,6 +332,37 @@ def _validate_projected_rows(start: pd.Timestamp, end: pd.Timestamp, rule: str) 
         )
 
 
+def _drop_skipped(
+    df: pd.DataFrame, rule: str, zone: Optional[ZoneInfo]
+) -> pd.DataFrame:
+    """
+    Remove the buckets that lie in an hour the clocks of ``zone`` skip.
+
+    pandas adds them, because the index holds wall clock times without a zone. A
+    longer bucket that only starts in that hour, such as a day, did take place.
+    """
+    offset = to_offset(rule)
+    if (
+        zone is None
+        or df.index.tz is not None
+        or not isinstance(offset, pd.offsets.Tick)
+    ):
+        return df
+    last = pd.Timedelta(offset) - pd.Timedelta(1, unit="us")
+    # Few buckets have no single instant, so the slower check runs on those only.
+    unclear = df.index.tz_localize(zone, ambiguous="NaT", nonexistent="NaT").isna()
+    keep = [
+        not is_unclear
+        or pd.isna(start)
+        or not all(
+            is_skipped(value.to_pydatetime(warn=False), zone)
+            for value in (start, start + last)
+        )
+        for start, is_unclear in zip(df.index, unclear, strict=True)
+    ]
+    return df if all(keep) else df[keep]
+
+
 def _nullable_integers_to_float(df: pd.DataFrame) -> pd.DataFrame:
     """
     Return ``df`` with nullable (masked or Arrow) integer columns as ``Float64``.
@@ -353,6 +386,7 @@ def resample(  # pylint: disable=too-many-arguments
     fill_value: Optional[Union[float, int]] = None,
     time_range_start: Optional[TimeBound] = None,
     time_range_end: Optional[TimeBound] = None,
+    zone: Optional[ZoneInfo] = None,
 ) -> pd.DataFrame:
     """
     support upsampling in resample
@@ -382,6 +416,8 @@ def resample(  # pylint: disable=too-many-arguments
     :param time_range_end: Exclusive end of the period to cover. When set, the
                            result is padded so it ends at the end of the period
                            even if the data ends earlier.
+    :param zone: Time zone of the wall clock times in the index. Buckets that lie in
+                 an hour its clocks skip are left out.
     :return: DataFrame after resample
     :raises InvalidPostProcessingError: If the request in incorrect
     """
@@ -414,14 +450,14 @@ def resample(  # pylint: disable=too-many-arguments
         # (dimension/label) column has no meaningful "zero" and, since pandas 3.0
         # enforces per-column dtype purity, writing a number into a string column
         # now raises instead of silently coercing.
-        _df = df.resample(rule).asfreq()
+        _df = _drop_skipped(df.resample(rule).asfreq(), rule, zone)
         numeric_cols = _df.select_dtypes(include="number").columns
         _df[numeric_cols] = _df[numeric_cols].fillna(fill_value)
     elif method == "linear":
         # interpolate() only supports numeric dtypes; leave non-numeric columns
         # as the NaN that resample's upsampling introduced for them.
         df = _nullable_integers_to_float(df)
-        resampled = df.resample(rule).asfreq()
+        resampled = _drop_skipped(df.resample(rule).asfreq(), rule, zone)
         _df = resampled.copy()
         numeric_cols = resampled.select_dtypes(include="number").columns
         # limit_area="inside" keeps interpolation between known points only;
@@ -454,14 +490,14 @@ def resample(  # pylint: disable=too-many-arguments
         # Forward-fill real observations onto the padded bin edges so a
         # synthetic NaN end anchor sitting on a period edge (e.g. ``2024-01-31``
         # for ``1ME``) cannot shadow the last real value in that period.
-        target_index = df.resample(rule).asfreq().index
+        target_index = _drop_skipped(df.resample(rule).asfreq(), rule, zone).index
         _df = (
             raw_df.sort_index(kind="stable")
             .reindex(target_index, method="ffill")
             .ffill()
         )
     else:
-        _df = getattr(df.resample(rule), method)()
+        _df = _drop_skipped(getattr(df.resample(rule), method)(), rule, zone)
         if method in ("ffill", "bfill"):
             _df = getattr(_df, method)()
     return _df

@@ -37,6 +37,8 @@ import {
   getXAxisDomain,
   getXAxisFormatter,
   getZoomLabelOptions,
+  getTimeAxisTitle,
+  withTimezone,
 } from '../../src/utils/formatters';
 
 // The app normally registers these via setupFormatters() at bootstrap.
@@ -937,4 +939,21 @@ test('explicit axis formats take precedence over the quarter-year grain', () => 
       TimeGranularity.QUARTER_YEAR,
     )?.(Date.UTC(2020, 3, 1)),
   ).toBe('2020-04-01');
+});
+
+test('names the time zone of a time axis, also without a title', () => {
+  const timezone = 'America/New_York';
+  expect(getTimeAxisTitle('Day', 15, timezone)).toEqual({
+    title: 'Day (America/New_York)',
+    margin: 15,
+  });
+  expect(getTimeAxisTitle('', 0, timezone)).toEqual({
+    title: timezone,
+    margin: 40,
+  });
+  expect(getTimeAxisTitle('', 0)).toEqual({ title: '', margin: 0 });
+  expect(withTimezone('2026-12-04', timezone)).toBe(
+    '2026-12-04 (America/New_York)',
+  );
+  expect(withTimezone('2026-12-04')).toBe('2026-12-04');
 });

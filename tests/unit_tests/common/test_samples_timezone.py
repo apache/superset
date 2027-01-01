@@ -101,6 +101,7 @@ def _shown(table: SqlaTable, result_type: ChartDataResultType) -> dict[str, str]
     context = mock.MagicMock()
     context.get_data = lambda frame, _types: frame.astype(str).to_dict("records")
     context.result_type = result_type
+    context.writes_file = False
     payload = {
         "df": df,
         "status": QueryStatus.SUCCESS,

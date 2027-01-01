@@ -17,6 +17,7 @@
 import importlib
 import time
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -1146,6 +1147,55 @@ def test_resample_invalid_rule_with_time_range_end_raises() -> None:
             time_range_start="2024-01-01",
             time_range_end="2024-02-01",
         )
+
+
+@pytest.mark.parametrize(
+    "options,values",
+    [
+        ({"method": "asfreq", "fill_value": 0}, [1, 3, 4]),
+        ({"method": "ffill"}, [1, 3, 4]),
+        ({"method": "bfill"}, [1, 3, 4]),
+        ({"method": "linear"}, [1, 3, 4]),
+        ({"method": "sum"}, [1, 3, 4]),
+    ],
+)
+def test_resample_leaves_out_the_hour_that_clocks_skip(options, values):
+    index = to_datetime(["2026-03-08 01:00", "2026-03-08 03:00", "2026-03-08 04:00"])
+    df = pd.DataFrame({"y": [1, 3, 4]}, index=index)
+    zone = ZoneInfo("America/New_York")
+
+    assert len(pp.resample(df, rule="1h", **options)) == 4
+    result = pp.resample(df, rule="1h", zone=zone, **options)
+    assert result.index.tolist() == index.tolist()
+    assert result["y"].tolist() == values
+
+    half_hours = pp.resample(df, rule="30min", zone=zone, **options).index
+    assert [f"{time:%H:%M}" for time in half_hours] == [
+        "01:00",
+        "01:30",
+        "03:00",
+        "03:30",
+        "04:00",
+    ]
+
+
+@pytest.mark.parametrize("rule,rows", [("1D", 3), ("6h", 9)])
+def test_resample_keeps_a_bucket_that_only_starts_in_a_skipped_hour(rule, rows):
+    """September 6, 2026 starts at 01:00 in Santiago."""
+    index = to_datetime(["2026-09-05", "2026-09-07"])
+    df = pd.DataFrame({"y": [1, 3]}, index=index)
+    result = pp.resample(
+        df, rule=rule, method="asfreq", fill_value=0, zone=ZoneInfo("America/Santiago")
+    )
+    assert len(result) == rows
+    assert pd.Timestamp("2026-09-06") in result.index
+
+
+def test_resample_keeps_the_hour_that_clocks_repeat():
+    index = to_datetime(["2026-11-01 00:00", "2026-11-01 02:00"])
+    df = pd.DataFrame({"y": [1, 3]}, index=index)
+    zone = ZoneInfo("America/New_York")
+    assert len(pp.resample(df, rule="1h", method="asfreq", zone=zone)) == 3
 
 
 @pytest.mark.parametrize(

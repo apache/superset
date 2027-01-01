@@ -58,7 +58,7 @@ from superset.utils.core import (
 )
 from superset.utils.hashing import hash_from_dict
 from superset.utils.json import json_int_dttm_ser
-from superset.utils.temporal_semantics import parse_dataset_zone
+from superset.utils.temporal_semantics import parse_dataset_zone, TemporalSemantics
 
 if TYPE_CHECKING:
     from superset.connectors.sqla.models import BaseDatasource
@@ -1115,9 +1115,19 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         concrete datetimes server side. Client-supplied ``time_range_start`` /
         ``time_range_end`` are ignored in favor of the query's resolved bounds.
 
+        Also adds the time zone of the dataset, whose clocks skip an hour in spring.
+
         :param options: Options of the `resample` post processing operation.
         :return: Options with the boundaries of the queried time range applied.
         """
+        options = {key: value for key, value in options.items() if key != "zone"}
+        semantics = getattr(self.datasource, "temporal_semantics", None)
+        if (
+            isinstance(semantics, TemporalSemantics)
+            and semantics.zone is not None
+            and not self._is_resample_calendar_column()
+        ):
+            options["zone"] = semantics.zone
         if not options.get("fill_time_range"):
             return options
 

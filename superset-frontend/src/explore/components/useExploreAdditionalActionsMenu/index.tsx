@@ -38,6 +38,7 @@ import {
   Behavior,
   getChartMetadataRegistry,
   stringifyWithBigInt,
+  type ChartDataResponseResult,
 } from '@superset-ui/core';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
@@ -85,6 +86,7 @@ import ViewQueryModal from '../controls/ViewQueryModal';
 import EmbedCodeContent from '../EmbedCodeContent';
 import { useDashboardsMenuItems } from './DashboardsSubMenu';
 import { useExploreDataExport } from './useExploreDataExport';
+import { withUtcOffsets } from './utcOffsets';
 
 export const SEARCH_THRESHOLD = 10;
 
@@ -401,6 +403,9 @@ export const useExploreAdditionalActionsMenu = (
   const chart = useSelector<ExploreState, ChartState | undefined>(state =>
     state.explore ? state.charts?.[getChartKey(state.explore)] : undefined,
   );
+  const chartResult = chart?.queriesResponse?.[0] as
+    | ChartDataResponseResult
+    | undefined;
   const exploreChartState = useSelector<ExploreState, JsonObject | undefined>(
     state => {
       const chartKey = state.explore ? getChartKey(state.explore) : undefined;
@@ -945,7 +950,7 @@ export const useExploreAdditionalActionsMenu = (
             if (downloadReason === undefined) return;
             const { rows = [], columns = [] } = ownState.clientView;
             downloadClientCSV(
-              rows,
+              withUtcOffsets(rows, chartResult),
               columns,
               slice?.slice_name || 'current_view',
             );
@@ -984,7 +989,7 @@ export const useExploreAdditionalActionsMenu = (
           ) {
             const { rows = [], columns = [] } = ownState.clientView;
             downloadClientJSON(
-              rows,
+              withUtcOffsets(rows, chartResult),
               columns,
               slice?.slice_name || 'current_view',
             );
@@ -1054,7 +1059,7 @@ export const useExploreAdditionalActionsMenu = (
             if (downloadReason === undefined) return;
             const { rows = [], columns = [] } = ownState.clientView;
             await downloadClientXLSX(
-              rows,
+              withUtcOffsets(rows, chartResult),
               columns,
               slice?.slice_name || 'current_view',
             );
@@ -1242,6 +1247,7 @@ export const useExploreAdditionalActionsMenu = (
     canShareChart,
     canViewQuery,
     chart?.id,
+    chartResult,
     copyLink,
     dashboards,
     dashboardMenuItems,

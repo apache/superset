@@ -21,6 +21,7 @@ import datetime as dt
 import time
 from collections.abc import Callable
 from typing import Any, TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from flask_babel import _
@@ -36,10 +37,12 @@ from superset.common.utils.time_range_utils import get_zone_from_datasource
 from superset.exceptions import QueryObjectValidationError, SupersetParseError
 from superset.explorables.base import Explorable
 from superset.utils.core import (
+    DTTM_ALIAS,
     extract_column_dtype,
     extract_dataframe_dtypes,
     extract_display_labels,
     ExtraFiltersReasonType,
+    get_base_axis_labels,
     get_column_name,
     get_time_filter_status,
 )
@@ -48,7 +51,13 @@ from superset.utils.currency import (
     detect_currency_from_df,
     has_auto_currency_in_column_config,
 )
-from superset.utils.temporal_semantics import series_to_local
+from superset.utils.temporal_semantics import (
+    instant_with_offset,
+    is_hour_or_less,
+    local_with_offset,
+    series_to_local,
+    TemporalSemantics,
+)
 from superset.utils.timing_metrics import timed
 
 if TYPE_CHECKING:
@@ -329,6 +338,71 @@ def _localize_row_level_temporal_columns(
     return df
 
 
+def _local_temporal_labels(
+    datasource: Explorable, query_obj: QueryObject, df: pd.DataFrame
+) -> list[str]:
+    """Columns of ``df`` that ``normalize_df`` returned on the clock of the dataset."""
+    collect = getattr(datasource, "_collect_dttm_labels", None)
+    is_date_only = getattr(datasource, "_is_date_only_column", None)
+    if not callable(collect) or not callable(is_date_only):
+        return []
+    sources = {label: label for label, _fmt in collect(query_obj)}
+    if query_obj.granularity:
+        sources[DTTM_ALIAS] = query_obj.granularity
+    return [
+        label
+        for label in df.columns
+        if label in sources and not is_date_only(sources[label])
+    ]
+
+
+def _long_bucket_labels(query_obj: QueryObject, local: list[str]) -> list[str]:
+    """
+    The columns of ``local`` that hold buckets longer than an hour.
+
+    Such a bucket starts at the first of the two times when clocks repeat its start.
+    """
+    grain = (query_obj.extras or {}).get("time_grain_sqla")
+    if not grain or is_hour_or_less(grain):
+        return []
+    axes = {DTTM_ALIAS, query_obj.granularity, *get_base_axis_labels(query_obj.columns)}
+    return [label for label in local if label in axes]
+
+
+def _with_utc_offsets(
+    query_obj: QueryObject,
+    df: pd.DataFrame,
+    zone: ZoneInfo,
+    instants: list[str],
+    local: list[str],
+) -> pd.DataFrame:
+    """
+    The times of an exported file as text with their UTC offset.
+
+    :param instants: columns that hold instants, so every offset is known
+    :param local: columns that already hold wall clock times in ``zone``
+    """
+    long_buckets = _long_bucket_labels(query_obj, local)
+
+    def as_text(value: Any, label: str) -> Any:
+        if not isinstance(value, dt.datetime) or pd.isna(value):
+            return value
+        if isinstance(value, pd.Timestamp):
+            value = value.to_pydatetime(warn=False)
+        if label in instants or value.tzinfo:
+            return instant_with_offset(value, zone)
+        return local_with_offset(value, zone, label in long_buckets)
+
+    df = df.copy()
+    for label in [*instants, *local]:
+        if pd.api.types.is_datetime64_any_dtype(df[label]) or (
+            pd.api.types.is_object_dtype(df[label])
+        ):
+            texts = [as_text(value, label) for value in df[label]]
+            df[label] = pd.Series(texts, index=df.index, dtype=object)
+    return df
+
+
 def _materialize_full_payload(
     query_context: QueryContext,
     query_obj: QueryObject,
@@ -339,9 +413,23 @@ def _materialize_full_payload(
     df = payload["df"]
     status = payload["status"]
     if status != QueryStatus.FAILED:
-        df = payload["df"] = _localize_row_level_temporal_columns(
-            datasource, query_obj, df
+        semantics = getattr(datasource, "temporal_semantics", None)
+        if not isinstance(semantics, TemporalSemantics):
+            semantics = None
+        zone = semantics.zone if semantics else None
+        instants = (
+            _unconverted_temporal_labels(datasource, query_obj, df) if zone else []
         )
+        local = _local_temporal_labels(datasource, query_obj, df) if zone else []
+        if zone and query_context.writes_file:
+            df = _with_utc_offsets(query_obj, df, zone, instants, local)
+        else:
+            df = _localize_row_level_temporal_columns(datasource, query_obj, df)
+        payload["df"] = df
+        if semantics and (labels := [*instants, *local]):
+            payload["column_timezones"] = dict.fromkeys(labels, semantics.zone_name)
+            if long_buckets := _long_bucket_labels(query_obj, local):
+                payload["long_bucket_columns"] = long_buckets
         payload["colnames"] = list(df.columns)
         payload["indexnames"] = list(df.index)
         payload["coltypes"] = extract_dataframe_dtypes(df, datasource)
@@ -383,7 +471,11 @@ def _materialize_full_payload(
             "sql_rowcount": payload.get("sql_rowcount"),
             "detected_currency": payload.get("detected_currency"),
             "semantic_cache_status": payload.get("semantic_cache_status"),
-            **({"warning": payload["warning"]} if payload.get("warning") else {}),
+            **{
+                key: payload[key]
+                for key in ("warning", "column_timezones")
+                if payload.get(key)
+            },
         }
     return payload
 

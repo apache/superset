@@ -93,7 +93,10 @@ def test_provided_query_context_is_used_without_resolving_again(
     _build(workbook_path, query_contexts={10: provided})
 
     mocks["resolve_query_context"].assert_not_called()
-    loaded = mocks["ChartDataQueryContextSchema"].return_value.load.call_args.args[0]
+    load = mocks["ChartDataQueryContextSchema"].return_value.load
+    # Times in the workbook name their UTC offset.
+    assert load.return_value.writes_file is True
+    loaded = load.call_args.args[0]
     assert loaded["queries"] == provided["queries"]
 
 

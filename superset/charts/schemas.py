@@ -2023,6 +2023,23 @@ class ChartDataResponseResult(Schema):
     rejected_filters = fields.List(
         fields.Dict(), metadata={"description": "A list with rejected filters"}
     )
+    column_timezones = fields.Dict(
+        keys=fields.String(metadata={"description": "Column name"}),
+        values=fields.String(metadata={"description": "IANA time zone name"}),
+        metadata={
+            "description": "The time zone of each column whose times are on the clock "
+            "of the dataset. Those times are wall clock times, also when they are sent "
+            "as epoch milliseconds. Absent when the dataset has no time zone."
+        },
+    )
+    long_bucket_columns = fields.List(
+        fields.String(),
+        metadata={
+            "description": "Columns of `column_timezones` that hold time buckets "
+            "longer than an hour. When clocks repeat the start of such a bucket, it "
+            "starts at the first of the two times."
+        },
+    )
     detected_currency = fields.String(
         metadata={
             "description": "Detected ISO 4217 currency code when AUTO mode is used. "

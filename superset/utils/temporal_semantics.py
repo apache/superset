@@ -230,6 +230,44 @@ def utc_to_local(value: datetime, zone: ZoneInfo) -> datetime:
     return local if MINYEAR <= local.year <= MAXYEAR else value.replace(tzinfo=None)
 
 
+def instant_with_offset(value: datetime, zone: ZoneInfo) -> str:
+    """An instant as text on the clock of ``zone``, with its offset. Naive is UTC."""
+    aware = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    try:
+        local = aware.astimezone(zone)
+    except (OverflowError, pd.errors.OutOfBoundsDatetime):
+        local = None
+    if local is None or not MINYEAR <= local.year <= MAXYEAR:
+        return str(value.replace(tzinfo=None))
+    return local.isoformat(sep=" ")
+
+
+def local_with_offset(value: datetime, zone: ZoneInfo, is_bucket: bool = False) -> str:
+    """
+    A naive wall clock time in ``zone`` as text, with its UTC offset.
+
+    A time in the hour that clocks repeat has two offsets. The start of a bucket longer
+    than an hour is the first of them. Any other is written without an offset, because
+    the wrong one would name another instant.
+    """
+    first, second = (value.replace(tzinfo=zone, fold=fold) for fold in (0, 1))
+    try:
+        repeated = (first.utcoffset() or timedelta(0)) > (
+            second.utcoffset() or timedelta(0)
+        )
+    except OverflowError:
+        return str(value)
+    if repeated and not is_bucket:
+        return str(value)
+    return first.isoformat(sep=" ")
+
+
+def is_skipped(value: datetime, zone: ZoneInfo) -> bool:
+    """Whether clocks in ``zone`` go forward past this wall clock time."""
+    first, second = (value.replace(tzinfo=zone, fold=fold) for fold in (0, 1))
+    return (first.utcoffset() or timedelta(0)) < (second.utcoffset() or timedelta(0))
+
+
 @dataclass(frozen=True)
 class TemporalSemantics:
     """The resolved zone settings of a dataset. Immutable and hashable."""

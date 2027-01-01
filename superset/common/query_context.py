@@ -138,6 +138,9 @@ class QueryContext:
         # Set for downloads (e.g. exported files) whose result is not rendered
         # in the browser, so engine fetch memory caps do not apply.
         self.is_download = False
+        # Whether the result is written to a file, whose times name their UTC offset.
+        # A caller that writes a file from JSON results sets it itself.
+        self.writes_file = result_format in ChartDataResultFormat.table_like()
         # Normalize the contribution totals query before any cache key is
         # computed. The return value is unused here; we only need the side
         # effect on the totals query's row_limit.
