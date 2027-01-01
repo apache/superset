@@ -636,7 +636,8 @@ assists people when migrating to a new version.
   refused in SQL Lab and Charts. To allow a function or table again, remove it
   from that engine's entry in `superset_config.py`; deployments that replace
   either dict wholesale should add the new keys themselves if they want these
-  defaults.
+  defaults. `cockroachdb` and `greenplum`, which already inherit the functions,
+  get the same copy in `DISALLOWED_SQL_TABLES`.
 - Embedded guest chart-data requests that do not resolve to a saved chart
   (native filter values, Drill By, Drill to Detail and the layer charts of a
   deck.gl Multiple Layers chart) now have `extras.where` / `extras.having`

@@ -157,9 +157,10 @@ check the file for the exact list), `mysql` and `mssql`. Unlike
 `DISALLOWED_SQL_FUNCTIONS`, entries are looked up by the engine's own name only
 and are not inherited from parent engine specs, which is why the default
 configuration copies the `mysql` entry to `mariadb`, and the `postgresql` entry
-to `hologres`, `redshift`, `timescaledb` and `yugabytedb`. Each copy is a
-separate set, so a change to `mysql` doesn't reach `mariadb`, for example. Other
-derived engines, such as `cockroachdb`, get no default entries.
+to `cockroachdb`, `greenplum`, `hologres`, `redshift`, `timescaledb` and
+`yugabytedb`. Each copy is a separate set, so a change to `mysql` doesn't reach
+`mariadb`, for example. Other derived engines, such as `materialize`, get no
+default entries.
 
 To extend or relax the list, change the set for each engine in
 `superset_config.py`:

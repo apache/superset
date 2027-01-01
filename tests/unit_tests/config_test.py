@@ -1001,7 +1001,15 @@ def test_postgres_compatible_engines_use_postgres_disallowed_functions(
 
 
 @pytest.mark.parametrize(
-    "engine", ["hologres", "redshift", "timescaledb", "yugabytedb"]
+    "engine",
+    [
+        "cockroachdb",
+        "greenplum",
+        "hologres",
+        "redshift",
+        "timescaledb",
+        "yugabytedb",
+    ],
 )
 def test_postgres_compatible_engines_use_postgres_disallowed_tables(
     engine: str,

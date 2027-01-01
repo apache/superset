@@ -3000,6 +3000,10 @@ DISALLOWED_SQL_FUNCTIONS["timescaledb"] = set(DISALLOWED_SQL_FUNCTIONS["postgres
 DISALLOWED_SQL_TABLES["timescaledb"] = set(DISALLOWED_SQL_TABLES["postgresql"])
 DISALLOWED_SQL_FUNCTIONS["yugabytedb"] = set(DISALLOWED_SQL_FUNCTIONS["postgresql"])
 DISALLOWED_SQL_TABLES["yugabytedb"] = set(DISALLOWED_SQL_TABLES["postgresql"])
+# These derive from ``PostgresEngineSpec`` and inherit its functions, but tables are
+# looked up by the spec's own engine name only.
+DISALLOWED_SQL_TABLES["cockroachdb"] = set(DISALLOWED_SQL_TABLES["postgresql"])
+DISALLOWED_SQL_TABLES["greenplum"] = set(DISALLOWED_SQL_TABLES["postgresql"])
 
 
 # A function that intercepts the SQL to be executed and can alter it.
