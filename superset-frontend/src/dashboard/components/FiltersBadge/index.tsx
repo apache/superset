@@ -36,6 +36,11 @@ import { Icons } from '@superset-ui/core/components/Icons';
 import { setDirectPathToChild } from 'src/dashboard/actions/dashboardState';
 import { useChartLayoutItems } from 'src/dashboard/util/useChartLayoutItems';
 import { Badge } from '@superset-ui/core/components';
+import { useViewerLockedFilterIds } from '../nativeFilters/hiddenFilters';
+import {
+  dataMaskAppliesValue,
+  getHiddenFiltersNoteText,
+} from '../nativeFilters/hiddenFilterUtils';
 import DetailsPanelPopover from './DetailsPanel';
 import {
   Indicator,
@@ -129,6 +134,19 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
     state => state.dataMask,
   );
 
+  // Viewers never see hidden filters here; they only learn how many of them
+  // narrow this chart.
+  const viewerLockedFilterIds = useViewerLockedFilterIds();
+  const hiddenFiltersCount = useMemo(
+    () =>
+      [...viewerLockedFilterIds].filter(
+        id =>
+          nativeFilters?.[id]?.chartsInScope?.includes(chartId) &&
+          dataMaskAppliesValue(dataMask?.[id]),
+      ).length,
+    [viewerLockedFilterIds, nativeFilters, dataMask, chartId],
+  );
+
   const [nativeIndicators, setNativeIndicators] = useState<Indicator[]>(
     indicatorsInitialState,
   );
@@ -202,6 +220,7 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
   ]);
 
   const prevNativeFilters = usePrevious(nativeFilters);
+  const prevViewerLockedFilterIds = usePrevious(viewerLockedFilterIds);
   const prevChartLayoutItems = usePrevious(chartLayoutItems);
   const prevDataMask = usePrevious(dataMask);
   const prevChartConfig = usePrevious(chartConfiguration);
@@ -220,6 +239,7 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
       chart?.queriesResponse?.[0]?.applied_filters !==
         prevChart?.queriesResponse?.[0]?.applied_filters ||
       nativeFilters !== prevNativeFilters ||
+      viewerLockedFilterIds !== prevViewerLockedFilterIds ||
       chartLayoutItems !== prevChartLayoutItems ||
       dataMask !== prevDataMask ||
       prevChartConfig !== chartConfiguration;
@@ -238,6 +258,7 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
         chartLayoutItems,
         chartConfiguration,
         sourceDatasources,
+        viewerLockedFilterIds,
       );
       setNativeIndicators(newIndicators);
     }
@@ -256,6 +277,8 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
     prevChartStatus,
     prevDataMask,
     prevNativeFilters,
+    viewerLockedFilterIds,
+    prevViewerLockedFilterIds,
     showIndicators,
     chartLayoutItems,
     prevChartLayoutItems,
@@ -300,7 +323,7 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
     : [];
   const totalFilterCount = filterCount + incompatibleIndicators.length;
 
-  if (!totalFilterCount) {
+  if (!totalFilterCount && !hiddenFiltersCount) {
     return null;
   }
 
@@ -309,6 +332,7 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
       appliedCrossFilterIndicators={appliedCrossFilterIndicators}
       appliedIndicators={appliedIndicators}
       incompatibleIndicators={incompatibleIndicators}
+      hiddenFiltersCount={hiddenFiltersCount}
       onHighlightFilterSource={onHighlightFilterSource}
       setPopoverVisible={setPopoverVisible}
       popoverVisible={popoverVisible}
@@ -319,9 +343,13 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
       <StyledFilterCount
         type="button"
         aria-label={
-          incompatibleIndicators.length
-            ? t('Filters (%s)', totalFilterCount)
-            : t('Applied filters (%s)', filterCount)
+          // Only hidden filters narrow this chart: viewers get the count of
+          // them and no number badge.
+          !totalFilterCount
+            ? getHiddenFiltersNoteText(hiddenFiltersCount)
+            : incompatibleIndicators.length
+              ? t('Filters (%s)', totalFilterCount)
+              : t('Applied filters (%s)', filterCount)
         }
         aria-haspopup="true"
         aria-expanded={popoverVisible}
@@ -333,13 +361,15 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
         onClick={handleClick}
       >
         <Icons.FilterOutlined iconSize="m" />
-        <StyledBadge
-          data-test="applied-filter-count"
-          className="applied-count"
-          count={totalFilterCount}
-          size="small"
-          showZero
-        />
+        {totalFilterCount > 0 && (
+          <StyledBadge
+            data-test="applied-filter-count"
+            className="applied-count"
+            count={totalFilterCount}
+            size="small"
+            showZero
+          />
+        )}
       </StyledFilterCount>
     </DetailsPanelPopover>
   );

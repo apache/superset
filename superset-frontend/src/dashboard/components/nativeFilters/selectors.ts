@@ -410,6 +410,7 @@ const cachedNativeFilterDataForChart: Record<
     appliedColumns: Set<string>;
     rejectedColumns: Set<string>;
     ignoredFilterIds: string[];
+    excludedFilterIds?: ReadonlySet<string>;
   }
 > = {};
 
@@ -421,6 +422,8 @@ export const selectNativeIndicatorsForChart = (
   chartLayoutItems: LayoutItem[],
   chartConfiguration: ChartConfiguration = defaultChartConfig,
   sourceDatasources?: ChartDatasources,
+  /** Filters left out of the indicators, e.g. hidden ones for viewers. */
+  excludedFilterIds?: ReadonlySet<string>,
 ): Indicator[] => {
   const ignoredFilterIds = getIgnoredDashboardFilterIds(
     chart?.form_data ?? {},
@@ -445,7 +448,8 @@ export const selectNativeIndicatorsForChart = (
     areObjectsEqual(cachedFilterData.nativeFilters, nativeFilters) &&
     areObjectsEqual(cachedFilterData.chartLayoutItems, chartLayoutItems) &&
     areObjectsEqual(cachedFilterData.chartConfiguration, chartConfiguration) &&
-    areObjectsEqual(cachedFilterData.dataMask, dataMask)
+    areObjectsEqual(cachedFilterData.dataMask, dataMask) &&
+    areObjectsEqual(cachedFilterData.excludedFilterIds, excludedFilterIds)
   ) {
     return cachedNativeIndicatorsForChart[chartId];
   }
@@ -455,6 +459,7 @@ export const selectNativeIndicatorsForChart = (
       .filter(
         nativeFilter =>
           nativeFilter.type === NativeFilterType.NativeFilter &&
+          !excludedFilterIds?.has(nativeFilter.id) &&
           nativeFilter.chartsInScope?.includes(chartId),
       )
       .map(nativeFilter => {
@@ -520,6 +525,7 @@ export const selectNativeIndicatorsForChart = (
     dataMask,
     appliedColumns,
     rejectedColumns,
+    excludedFilterIds,
   };
   return indicators;
 };
