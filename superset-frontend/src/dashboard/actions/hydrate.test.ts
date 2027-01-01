@@ -82,6 +82,7 @@ const hydrate = (
     metadata?: Record<string, unknown>;
     charts?: unknown[];
     linkTimeFilters?: Record<string, string>;
+    dataMask?: Record<string, unknown>;
     dispatch?: jest.Mock;
   } = {},
 ) => {
@@ -97,7 +98,7 @@ const hydrate = (
       history: { replace: jest.fn() },
       dashboard: buildDashboard(positionData, undefined, overrides.metadata),
       charts: overrides.charts ?? [],
-      dataMask: {},
+      dataMask: overrides.dataMask ?? {},
       activeTabs: overrides.activeTabs ?? null,
       chartStates: null,
       linkTimeFilters: overrides.linkTimeFilters,
@@ -742,4 +743,79 @@ test('leaves native filters canonical when no localized map is delivered', () =>
   const { filters } = action.data.nativeFilters;
   expect(filters['NATIVE_FILTER-1'].localizedName).toBeUndefined();
   expect(filters['NATIVE_FILTER-1'].name).toBe('Region');
+});
+
+const positionData = {
+  [DASHBOARD_ROOT_ID]: layoutItem(
+    DASHBOARD_ROOT_ID,
+    DASHBOARD_ROOT_TYPE,
+    ['TABS-1'],
+    [],
+  ),
+  'TABS-1': layoutItem('TABS-1', TABS_TYPE, ['TAB-1'], [DASHBOARD_ROOT_ID]),
+  'TAB-1': layoutItem('TAB-1', TAB_TYPE, [], [DASHBOARD_ROOT_ID, 'TABS-1']),
+};
+const filter = (id: string, hidden: boolean) => ({
+  id,
+  type: 'NATIVE_FILTER',
+  name: id,
+  filterType: 'filter_select',
+  hidden,
+  targets: [{ datasetId: 1, column: { name: 'country' } }],
+  scope: { rootPath: [DASHBOARD_ROOT_ID], excluded: [] },
+  controlValues: {},
+  cascadeParentIds: [],
+  defaultDataMask: {},
+});
+const metadata = {
+  native_filter_configuration: [
+    filter('NATIVE_FILTER-hidden', true),
+    filter('NATIVE_FILTER-shown', false),
+  ],
+};
+const linkMask = {
+  'NATIVE_FILTER-hidden': { id: 'NATIVE_FILTER-hidden', filterState: {} },
+  'NATIVE_FILTER-shown': { id: 'NATIVE_FILTER-shown', filterState: {} },
+};
+const editorOnly = { user: editorUser };
+
+afterEach(() => {
+  window.featureFlags = {};
+});
+
+test('viewers ignore link state for a hidden filter', () => {
+  window.featureFlags = { HIDDEN_NATIVE_FILTERS: true };
+  const { data } = hydrate(positionData, { metadata, dataMask: linkMask });
+  expect(Object.keys(data.dataMask)).toEqual(['NATIVE_FILTER-shown']);
+  expect(HYDRATE_DASHBOARD).toBe('HYDRATE_DASHBOARD');
+});
+
+test('editors keep link state for a hidden filter', () => {
+  window.featureFlags = { HIDDEN_NATIVE_FILTERS: true };
+  const { data } = hydrate(positionData, {
+    metadata,
+    dataMask: linkMask,
+    ...editorOnly,
+  });
+  expect(Object.keys(data.dataMask)).toHaveLength(2);
+});
+
+test('the flag off leaves link state untouched', () => {
+  window.featureFlags = { HIDDEN_NATIVE_FILTERS: false };
+  const { data } = hydrate(positionData, { metadata, dataMask: linkMask });
+  expect(Object.keys(data.dataMask)).toHaveLength(2);
+});
+
+test('viewers ignore a link Time Range for a hidden filter', () => {
+  window.featureFlags = { HIDDEN_NATIVE_FILTERS: true };
+  const { data } = hydrate(positionData, {
+    metadata,
+    linkTimeFilters: {
+      'NATIVE_FILTER-hidden': 'Last week',
+      'NATIVE_FILTER-shown': 'Last day',
+    },
+  });
+  expect(data.linkTimeFilters).toEqual({
+    'NATIVE_FILTER-shown': 'Last day',
+  });
 });

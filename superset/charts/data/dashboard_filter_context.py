@@ -31,6 +31,10 @@ from superset.constants import (
     EXTRA_FORM_DATA_OVERRIDE_EXTRA_KEYS,
     EXTRA_FORM_DATA_OVERRIDE_REGULAR_MAPPINGS,
 )
+from superset.dashboards.hidden_filters import (
+    strip_hidden_from_data_mask,
+    viewer_hidden_filter_ids,
+)
 from superset.models.dashboard import Dashboard
 from superset.utils import json
 from superset.utils.core import merge_custom_form_data, QueryObjectFilterClause
@@ -305,6 +309,14 @@ def get_dashboard_filter_context(
     position_json: dict[str, Any] = json.loads(dashboard.position_json or "{}")
 
     context = DashboardFilterContext()
+
+    # Viewers always get a hidden filter's saved value, whatever state the
+    # caller carries for it.
+    if active_data_mask:
+        active_data_mask = strip_hidden_from_data_mask(
+            viewer_hidden_filter_ids(dashboard, native_filter_config),
+            active_data_mask,
+        )
 
     for flt in native_filter_config:
         flt_type = flt.get("type", "")

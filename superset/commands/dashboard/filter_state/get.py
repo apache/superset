@@ -22,6 +22,10 @@ from superset.commands.dashboard.filter_state.utils import check_access
 from superset.commands.temporary_cache.get import GetTemporaryCacheCommand
 from superset.commands.temporary_cache.parameters import CommandParameters
 from superset.daos.dashboard import DashboardDAO
+from superset.dashboards.hidden_filters import (
+    strip_hidden_from_filter_state,
+    viewer_hidden_ids_for_dashboard,
+)
 from superset.extensions import cache_manager
 from superset.temporary_cache.utils import cache_key
 from superset.utils import json
@@ -40,11 +44,14 @@ class GetFilterStateCommand(GetTemporaryCacheCommand):
         key = cache_key(resource_id, cmd_params.key)
         # Keep the metadata for ``get_filter_names``. Read it here: refreshing
         # the entry below commits, which expires the loaded dashboard.
-        self._json_metadata = check_access(resource_id).json_metadata or "{}"
+        dashboard = check_access(resource_id)
+        self._json_metadata = dashboard.json_metadata or "{}"
+        hidden_ids = viewer_hidden_ids_for_dashboard(dashboard)
         entry = cache_manager.filter_state_cache.get(key) or {}
         if entry and self._refresh_timeout:
             cache_manager.filter_state_cache.set(key, entry)
-        return entry.get("value")
+        # Viewers never hydrate a value for a hidden filter.
+        return strip_hidden_from_filter_state(hidden_ids, entry.get("value"))
 
     def get_filter_names(
         self, resource_id: int, value: Optional[str]

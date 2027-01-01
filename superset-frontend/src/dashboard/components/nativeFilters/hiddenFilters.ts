@@ -18,38 +18,24 @@
  */
 import { useMemo } from 'react';
 import { useSelector } from 'react-redux';
-import {
-  Divider,
-  FeatureFlag,
-  Filter,
-  isFeatureEnabled,
-  NativeFilterType,
-} from '@superset-ui/core';
+import { DataMaskStateWithId, Divider, Filter } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
 import { RootState } from 'src/dashboard/types';
 import { useFilters } from './FilterBar/state';
 import { useSelectFiltersInScope } from './state';
+import {
+  dataMaskAppliesValue,
+  isFilterHidden,
+  isHiddenNativeFiltersEnabled,
+} from './hiddenFilterUtils';
 
-export const isHiddenNativeFiltersEnabled = (): boolean =>
-  isFeatureEnabled(FeatureFlag.HiddenNativeFilters);
+export { isFilterHidden, isHiddenNativeFiltersEnabled };
 
 /** Help text shown wherever the hide control appears. */
 export const getHiddenFilterHelpText = (): string =>
   t(
     "Viewers won't see or change this filter. It still applies to charts. This isn't a security control; use row-level security to restrict data.",
   );
-
-/**
- * True when the feature flag is on and the filter is marked hidden. With the
- * flag off a stored `hidden` value is ignored.
- */
-export const isFilterHidden = (filter: {
-  type?: string;
-  hidden?: boolean;
-}): boolean =>
-  isHiddenNativeFiltersEnabled() &&
-  filter.type === NativeFilterType.NativeFilter &&
-  filter.hidden === true;
 
 /**
  * True when the current user should see the dashboard as a viewer does:
@@ -80,30 +66,64 @@ export const useVisibleFilters = <T extends Filter | Divider>(
 };
 
 export type HiddenFiltersSummary = {
-  /** Hidden filters that apply to the tabs currently in view. */
+  /**
+   * Hidden filters in the tabs currently in view that apply a value. This is
+   * the only thing viewers learn about them.
+   */
   hiddenInScopeCount: number;
-  /** All hidden filters on the dashboard, regardless of tab scope. */
+  /** All hidden filters on the dashboard, applying a value or not. */
   hiddenTotalCount: number;
+  /** Ids of the hidden filters that apply a value, whatever their tab. */
+  hiddenAppliedIds: ReadonlySet<string>;
   canEdit: boolean;
   isViewerView: boolean;
 };
 
 export const useHiddenFiltersSummary = (): HiddenFiltersSummary => {
   const filters = useFilters();
+  const dataMask = useSelector<RootState, DataMaskStateWithId>(
+    state => state.dataMask,
+  );
   const canEdit = useSelector<RootState, boolean>(({ dashboardInfo }) =>
     Boolean(dashboardInfo?.dash_edit_perm),
   );
   const isViewerView = useIsViewerView();
-  const nativeFilters = useMemo(
+  const hiddenFilters = useMemo(
     () =>
       (Object.values(filters) as (Filter | Divider)[]).filter(isFilterHidden),
     [filters],
   );
-  const [inScope] = useSelectFiltersInScope(nativeFilters);
-  return {
-    hiddenInScopeCount: inScope.length,
-    hiddenTotalCount: nativeFilters.length,
-    canEdit,
-    isViewerView,
-  };
+  const [inScope] = useSelectFiltersInScope(hiddenFilters);
+  return useMemo(() => {
+    const hiddenAppliedIds = new Set(
+      hiddenFilters
+        .filter(filter => dataMaskAppliesValue(dataMask?.[filter.id]))
+        .map(({ id }) => id),
+    );
+    return {
+      hiddenInScopeCount: inScope.filter(({ id }) => hiddenAppliedIds.has(id))
+        .length,
+      hiddenTotalCount: hiddenFilters.length,
+      hiddenAppliedIds,
+      canEdit,
+      isViewerView,
+    };
+  }, [hiddenFilters, inScope, dataMask, canEdit, isViewerView]);
+};
+
+/** Ids of hidden filters that viewers cannot see; empty for editors. */
+export const useViewerLockedFilterIds = (): ReadonlySet<string> => {
+  const filters = useFilters();
+  const isViewerView = useIsViewerView();
+  return useMemo(
+    () =>
+      new Set(
+        isViewerView
+          ? (Object.values(filters) as (Filter | Divider)[])
+              .filter(isFilterHidden)
+              .map(({ id }) => id)
+          : [],
+      ),
+    [filters, isViewerView],
+  );
 };

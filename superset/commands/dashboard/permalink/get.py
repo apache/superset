@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 import logging
-from typing import Optional
+from typing import cast, Optional
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -23,6 +23,9 @@ from superset.commands.dashboard.exceptions import DashboardNotFoundError
 from superset.commands.dashboard.permalink.base import BaseDashboardPermalinkCommand
 from superset.daos.dashboard import DashboardDAO
 from superset.daos.key_value import KeyValueDAO
+from superset.dashboards.hidden_filters import (
+    strip_viewer_hidden_from_permalink_value,
+)
 from superset.dashboards.permalink.exceptions import (
     DashboardPermalinkGetFailedError,
     DashboardPermalinkInvalidKeyError,
@@ -49,8 +52,12 @@ class GetDashboardPermalinkCommand(BaseDashboardPermalinkCommand):
             key = decode_permalink_id(self.key, salt=self.salt)
             value = KeyValueDAO.get_value(self.resource, key, self.codec)
             if value:
-                DashboardDAO.get_by_id_or_slug(value["dashboardId"])
-                return value
+                dashboard = DashboardDAO.get_by_id_or_slug(value["dashboardId"])
+                # Viewers never hydrate a value for a hidden filter.
+                return cast(
+                    DashboardPermalinkValue,
+                    strip_viewer_hidden_from_permalink_value(dashboard, value),
+                )
             return None
         except KeyValueParseKeyError as ex:
             raise DashboardPermalinkInvalidKeyError() from ex
