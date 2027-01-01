@@ -231,15 +231,14 @@ def _temporal_suffix(datasources: Iterable[Any], charts: Iterable[Slice]) -> str
 
     The deployment default and the feature flag live in config, so changing them
     does not otherwise change the digest of a cached screenshot. With the flag off
-    the annotating charts, which take queries to find, are left out.
+    there is no fragment, so the digests stay as they are.
     """
+    if not is_feature_enabled(FEATURE_FLAG):
+        return ""
     # Imported lazily: query_context_processor pulls in the whole query stack.
     from superset.common.query_context_processor import temporal_cache_parts
 
-    annotating = (
-        _annotation_datasources(charts) if is_feature_enabled(FEATURE_FLAG) else ()
-    )
-    found = {d for d in (*datasources, *annotating) if d}
+    found = {d for d in (*datasources, *_annotation_datasources(charts)) if d}
     parts = []
     for datasource in sorted(found, key=lambda d: str(getattr(d, "id", ""))):
         if (zone_parts := temporal_cache_parts(datasource)) is not None:
