@@ -29,7 +29,11 @@ import { SelectFilterOperatorType } from './types';
 
 jest.useFakeTimers({ advanceTimers: true });
 
-type Row = { channel_id: number | string; channel?: string | null };
+type Row = {
+  channel_id?: number | string;
+  team_id?: number;
+  channel?: string | null;
+};
 
 const ROWS: Row[] = [
   { channel_id: 1, channel: 'sports' },
@@ -231,6 +235,35 @@ test('keeps the text of a selected value that leaves the options', async () => {
   expect(screen.queryByTitle('1')).not.toBeInTheDocument();
   expect(lastDataMask()?.filterState?.label).toEqual('sports');
 });
+
+test.each([
+  [
+    'dataset',
+    { datasource: '4__table' },
+    [{ channel_id: 2, channel: 'finance' }],
+  ],
+  [
+    'filter column',
+    { groupby: ['team_id'] },
+    [{ team_id: 2, channel: 'finance' }],
+  ],
+])(
+  'forgets the texts when the %s changes',
+  async (_, formData: Record<string, unknown>, data: Row[]) => {
+    const { update } = renderFilter({ value: [1] });
+    expect(await screen.findByTitle('sports')).toBeInTheDocument();
+
+    // The filter gets its new settings first and the matching rows later.
+    update({ value: [1], formData });
+    update({ value: [1], formData, data });
+
+    expect(await screen.findByTitle('1')).toBeInTheDocument();
+    expect(screen.queryByTitle('sports')).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(lastDataMask()?.filterState?.label).toEqual('1'),
+    );
+  },
+);
 
 test('shows a selected value nobody has a text for as the value', async () => {
   // For example an id that arrives in a link and is not among the options.

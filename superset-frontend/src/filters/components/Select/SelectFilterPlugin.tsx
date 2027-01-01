@@ -265,44 +265,54 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       }),
     [data, col],
   );
+  const labelSource = JSON.stringify([formData.datasource, col, displayCol]);
   // With a display column, every value the options have ever offered keeps
   // the text it came with. A selected value can drop out of the options (a
   // search or a parent filter narrows them) and must not turn back into its
   // raw value while it is still selected.
-  const displayLabelsRef = useRef({
-    column: displayCol,
-    labels: new Map<DataRecordValue, string>(),
-  });
+  const displayLabelsRef = useRef<{
+    source?: string;
+    rows?: typeof data;
+    labels: Map<DataRecordValue, string>;
+  }>({ labels: new Map() });
   const labelFormatter = useMemo(() => {
     if (!displayCol) {
       return valueFormatter;
     }
-    if (displayLabelsRef.current.column !== displayCol) {
-      displayLabelsRef.current = {
-        column: displayCol,
-        labels: new Map<DataRecordValue, string>(),
-      };
-    }
-    const { labels } = displayLabelsRef.current;
-    const displayFormatter = getDataRecordFormatter({
-      timeFormatter: finestTemporalGrainFormatter(
-        data.map(el => el[displayCol]),
-      ),
-    });
-    const current = new Set<DataRecordValue>();
-    data.forEach(row => {
-      const text = row[displayCol];
-      // A value that comes with several texts shows the first one, and a
-      // value with no text shows itself.
-      if (text != null && !current.has(row[col])) {
-        current.add(row[col]);
-        labels.set(row[col], displayFormatter(text, coltypeMap[displayCol]));
+    const cache = displayLabelsRef.current;
+    if (cache.rows !== data) {
+      // Another dataset or column can reuse the same values for other things.
+      // Its settings arrive before its rows, so the texts are dropped with the
+      // first new rows: until then the options still list the old ones.
+      if (cache.source !== labelSource) {
+        cache.source = labelSource;
+        cache.labels = new Map();
       }
-    });
+      cache.rows = data;
+      const displayFormatter = getDataRecordFormatter({
+        timeFormatter: finestTemporalGrainFormatter(
+          data.map(el => el[displayCol]),
+        ),
+      });
+      const current = new Set<DataRecordValue>();
+      data.forEach(row => {
+        const text = row[displayCol];
+        // A value that comes with several texts shows the first one, and a
+        // value with no text shows itself.
+        if (text != null && !current.has(row[col])) {
+          current.add(row[col]);
+          cache.labels.set(
+            row[col],
+            displayFormatter(text, coltypeMap[displayCol]),
+          );
+        }
+      });
+    }
+    const { labels } = cache;
     const formatter: typeof valueFormatter = (value, dtype) =>
       labels.get(value) ?? valueFormatter(value, dtype);
     return formatter;
-  }, [coltypeMap, col, data, displayCol, valueFormatter]);
+  }, [coltypeMap, col, data, displayCol, labelSource, valueFormatter]);
   const [excludeFilterValues, setExcludeFilterValues] = useState(
     isUndefined(filterState?.excludeFilterValues)
       ? true
