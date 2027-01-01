@@ -886,6 +886,7 @@ def _columns_skipping_default_bars(
     header_row: int,
     rules: list[dict[str, Any]],
     verbose_map: Optional[Mapping[str, Any]] = None,
+    index_columns: int = 0,
 ) -> set[int]:
     """Columns with background/CELL_BAR CF that must not get default bars."""
     skipped: set[int] = set()
@@ -898,7 +899,9 @@ def _columns_skipping_default_bars(
         paint_name = _paint_column_name(rule)
         if not isinstance(paint_name, str) or not paint_name:
             continue
-        col_idx = _column_index(sheet, header_row, paint_name, verbose_map)
+        col_idx = _column_index(
+            sheet, header_row, paint_name, verbose_map, index_columns
+        )
         if col_idx is not None:
             skipped.add(col_idx)
     return skipped
@@ -976,7 +979,7 @@ def _stamp_conditional_formatting(
         sheet,
         header_row,
         skip_columns=_columns_skipping_default_bars(
-            sheet, header_row, rules, verbose_map
+            sheet, header_row, rules, verbose_map, index_columns
         ),
         show_cell_bars=show_cell_bars,
         color_pn=color_pn,
