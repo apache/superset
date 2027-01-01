@@ -2650,6 +2650,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         """
         return parse_dataset_zone(self.get_dataset_timezone()) is not None
 
+    def _zone_name_replaces_sql_offset(self) -> bool:
+        """
+        Whether the stored zone name keeps the Hours offset out of time buckets in SQL.
+
+        With the feature flag off any name does, usable or not. ``normalize_dttm_col``
+        then adds the offset to the labels when the name does not resolve.
+        """
+        if feature_flag_manager.is_feature_enabled(FEATURE_FLAG):
+            return self._has_valid_dataset_timezone()
+        return bool(self.get_dataset_timezone())
+
     @property
     def temporal_semantics(self) -> "TemporalSemantics":
         """
@@ -7606,6 +7617,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         ):
             # A resolved zone does not move a date kept as text either.
             is_date = dates_stay = True
+        in_sql = feature_flag_manager.is_feature_enabled(FEATURE_FLAG)
         offset_hours: float = 0
         if tz is None and (offset_hours := getattr(self, "offset", 0) or 0):
             offset_hours = get_effective_hours_offset(
@@ -7625,6 +7637,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 dataset_timezone=tz,
                 offset_hours=offset_hours,
                 is_date=is_date and (dates_stay or start_dttm.utcoffset() is not None),
+                snap_to_day=in_sql,
             )
             if start_dttm is not None
             else None,
@@ -7633,6 +7646,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 dataset_timezone=tz,
                 offset_hours=offset_hours,
                 is_date=is_date and (dates_stay or end_dttm.utcoffset() is not None),
+                snap_to_day=in_sql,
             )
             if end_dttm is not None
             else None,
@@ -8986,7 +9000,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             # A resolved zone replaces the Hours offset.
                             and self.temporal_semantics.zone is None
                             # A SQL-shifted grouping already matches the label.
-                            and not db_engine_spec.supports_temporal_column_shift
+                            and not (
+                                db_engine_spec.supports_temporal_column_shift
+                                and not self._zone_name_replaces_sql_offset()
+                            )
                             # pandas skips the offset only for a valid timezone.
                             and not self._has_valid_dataset_timezone()
                             else 0

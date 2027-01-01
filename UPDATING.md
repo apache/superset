@@ -2317,22 +2317,19 @@ are formats with a time of day.
 This change applies with the `DATASET_TIMEZONE_SQL_BUCKETING` feature flag off too:
 
 - An unusable timezone name, such as `America`, no longer breaks the charts of a
-  dataset. It is ignored, like any other unknown name. The Hours offset of the dataset
-  applies instead, to time buckets as well as filters, and results that were cached
-  with such a name are not used again. With the flag off, a dataset used only by an
-  annotation does not change the host chart or dashboard thumbnail key. Invalidate
-  affected thumbnails if you need fresh images immediately.
+  dataset. It is ignored, like any other unknown name.
 - A date with no local time in the timezone of the dataset, such as `9999-12-31` used
   for "no end", is shown as it is stored.
 - The `extra` field of a dataset is ignored when it is valid JSON but not an object.
-- Where clocks skip midnight, such as in `America/Santiago`, a time range on a `DATE`
-  column includes the day on which they do.
 
 With the feature flag on:
 
 - Timezone names must match the IANA name exactly. `europe/berlin` and names under
   `posix/` or `right/`, which work on some systems, are ignored, and so are `Factory`,
-  `localtime` and `posixrules`.
+  `localtime` and `posixrules`. The Hours offset of the dataset then applies to time
+  buckets as well as filters.
+- Where clocks skip midnight, such as in `America/Santiago`, a time range on a `DATE`
+  column includes the day on which they do.
 - No database can group in a time zone yet. Charts with a time grain fail for a dataset
   that has its own time zone, unless it is UTC. `DATASET_TIMEZONE_DEFAULT` has no
   effect, unless it is UTC.
