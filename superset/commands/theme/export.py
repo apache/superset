@@ -36,7 +36,7 @@ class ExportThemesCommand(ExportModelsCommand):
 
     @staticmethod
     def _file_name(model: Theme) -> str:
-        file_name = get_filename(model.theme_name, model.id, skip_id=True)
+        file_name = get_filename(model.theme_name, model.id)
         return f"themes/{file_name}.yaml"
 
     @staticmethod

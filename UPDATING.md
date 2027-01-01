@@ -34,6 +34,13 @@ assists people when migrating to a new version.
   lookups (`find_all`, `find_one_or_none`, `filter_by`, `query`) and `delete`
   are unchanged.
 
+- [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
+  exports, and theme files bundled with dashboard exports, now include the theme
+  ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or
+  colliding sanitized names are not dropped from export bundles. Existing files
+  still import under their old names. If managing assets as code, rename existing
+  theme YAML files to match (and avoid duplicated files).
+
 - Creating or updating a saved query through `POST /api/v1/saved_query/` or
   `PUT /api/v1/saved_query/<id>` now requires access to the referenced
   database (a database, catalog, schema, or datasource grant, matching the
