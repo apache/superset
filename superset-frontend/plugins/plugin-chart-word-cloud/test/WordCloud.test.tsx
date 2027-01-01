@@ -18,79 +18,73 @@
  */
 import { render, screen } from 'spec/helpers/testing-library';
 import WordCloud from '../src/chart/WordCloud';
-import type { PlainObject, Word } from '../src/chart/WordCloud';
+import type { PlainObject } from '../src/chart/WordCloud';
 
 // Shared state for the d3-cloud mock; `mock` prefix allows use inside
 // the hoisted jest.mock factory
 const mockCloudState = {
+  // One entry per layout pass (each pass clears the layout first)
   sizes: [] as Array<[number, number]>,
-  // When true, the first layout run returns an incomplete word set,
-  // forcing the component to retry at a larger scale factor
+  // When true, the first layout pass places only one word, forcing the
+  // component to retry at a larger scale factor
   dropFirstLayout: false,
 };
 
-jest.mock('d3-cloud', () =>
-  jest.fn(() => {
-    const config: {
-      size?: [number, number];
-      words?: Word[];
-      text?: (d: PlainObject) => string;
-      end?: (words: Word[]) => void;
-    } = {};
-    const layout = {
-      size(s: [number, number]) {
-        config.size = s;
-        return layout;
-      },
-      words(w: Word[]) {
-        config.words = w;
-        return layout;
-      },
-      padding() {
-        return layout;
-      },
-      rotate() {
-        return layout;
-      },
-      text(fn: (d: PlainObject) => string) {
-        config.text = fn;
-        return layout;
-      },
-      font() {
-        return layout;
-      },
-      fontWeight() {
-        return layout;
-      },
-      fontSize() {
-        return layout;
-      },
-      on(_event: string, cb: (words: Word[]) => void) {
-        config.end = cb;
-        return layout;
-      },
-      start() {
-        mockCloudState.sizes.push(config.size ?? [0, 0]);
-        const out = (config.words ?? []).map((w, i) => ({
-          ...w,
-          text: config.text?.(w as PlainObject) ?? '',
-          size: 20,
-          x: i * 10,
-          y: i * 10,
-          rotate: 0,
-          font: 'Arial',
-          weight: 'bold',
-        }));
-        const isFirstRun = mockCloudState.sizes.length === 1;
-        config.end?.(
-          mockCloudState.dropFirstLayout && isFirstRun ? out.slice(0, 1) : out,
-        );
-        return layout;
-      },
-    };
-    return layout;
-  }),
-);
+jest.mock('d3-cloud', () => {
+  type MockSprite = {
+    text: string;
+    datum: PlainObject;
+    font: string;
+    weight: string | number;
+  };
+  return class MockCloudLayout {
+    private layoutSize: [number, number] = [0, 0];
+
+    private placedCount = 0;
+
+    overflow() {
+      return this;
+    }
+
+    size(s: [number, number]) {
+      this.layoutSize = s;
+      return this;
+    }
+
+    clear() {
+      mockCloudState.sizes.push(this.layoutSize);
+      this.placedCount = 0;
+      return this;
+    }
+
+    getSprite(
+      text: string,
+      options: Omit<MockSprite, 'text'>,
+    ): MockSprite | null {
+      return { text, ...options };
+    }
+
+    place(sprite: MockSprite) {
+      const isFirstPass = mockCloudState.sizes.length === 1;
+      if (
+        mockCloudState.dropFirstLayout &&
+        isFirstPass &&
+        this.placedCount > 0
+      ) {
+        return null;
+      }
+      const i = this.placedCount;
+      this.placedCount += 1;
+      return {
+        ...sprite,
+        size: 20,
+        x: i * 10,
+        y: i * 10,
+        rotate: 0,
+      };
+    }
+  };
+});
 
 beforeEach(() => {
   mockCloudState.sizes = [];
