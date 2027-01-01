@@ -43,3 +43,8 @@ class SavedQueryInvalidError(CommandInvalidError):
 class SavedQueryLabelDuplicateError(CommandException):
     status = 422
     message = _("A saved query with this name already exists")
+
+
+class SavedQueryDatabaseAccessError(CommandException):
+    status = 422
+    message = _("Database not found.")

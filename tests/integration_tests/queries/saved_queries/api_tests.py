@@ -880,6 +880,106 @@ class TestSavedQueryApi(SupersetTestCase):
         finally:
             self._delete_saved_queries_by_label("other users label")
 
+    def test_create_saved_query_inaccessible_database(self) -> None:
+        """
+        Saved Query API: Test create rejects a database the user cannot access
+        """
+        example_db = get_example_database()
+        other_db = Database(database_name="inaccessible_db", sqlalchemy_uri="sqlite://")
+        db.session.add(other_db)
+        db.session.commit()
+        self.login(GAMMA_SQLLAB_USERNAME)
+        try:
+            rv = self._post_saved_query("inaccessible db label", other_db.id)
+            assert rv.status_code == 422
+            assert "Database not found." in rv.data.decode("utf-8")
+            assert (
+                db.session.query(SavedQuery)
+                .filter(SavedQuery.label == "inaccessible db label")
+                .count()
+                == 0
+            )
+            # The same user can still create a query on an accessible database.
+            assert (
+                self._post_saved_query("accessible db label", example_db.id).status_code
+                == 201
+            )
+        finally:
+            self._delete_saved_queries_by_label("inaccessible db label")
+            self._delete_saved_queries_by_label("accessible db label")
+            db.session.delete(other_db)
+            db.session.commit()
+
+    def test_create_saved_query_nonexistent_database(self) -> None:
+        """
+        Saved Query API: Test create rejects a nonexistent database id
+        """
+        max_id = db.session.query(func.max(Database.id)).scalar() or 0
+        self.login(ADMIN_USERNAME)
+        rv = self._post_saved_query("nonexistent db label", max_id + 99999)
+        assert rv.status_code == 422
+        assert "Database not found." in rv.data.decode("utf-8")
+        assert (
+            db.session.query(SavedQuery)
+            .filter(SavedQuery.label == "nonexistent db label")
+            .count()
+            == 0
+        )
+
+    def test_update_saved_query_to_inaccessible_database(self) -> None:
+        """
+        Saved Query API: Test update rejects repointing to a database the
+        user cannot access
+        """
+        example_db = get_example_database()
+        other_db = Database(database_name="inaccessible_db", sqlalchemy_uri="sqlite://")
+        db.session.add(other_db)
+        db.session.commit()
+        saved_query = self.insert_default_saved_query(
+            label="repoint label", username=GAMMA_SQLLAB_USERNAME
+        )
+        self.login(GAMMA_SQLLAB_USERNAME)
+        try:
+            rv = self.client.put(
+                f"api/v1/saved_query/{saved_query.id}",
+                json={"db_id": other_db.id},
+            )
+            assert rv.status_code == 422
+            db.session.expire_all()
+            model = db.session.query(SavedQuery).get(saved_query.id)
+            assert model.db_id == example_db.id
+        finally:
+            self._delete_saved_queries_by_label("repoint label")
+            db.session.delete(other_db)
+            db.session.commit()
+
+    def test_update_saved_query_unchanged_inaccessible_database(self) -> None:
+        """
+        Saved Query API: Test a saved query whose database access was revoked
+        stays editable as long as the database is not changed
+        """
+        other_db = Database(database_name="inaccessible_db", sqlalchemy_uri="sqlite://")
+        db.session.add(other_db)
+        db.session.commit()
+        gamma = self.get_user(GAMMA_SQLLAB_USERNAME)
+        saved_query = self.insert_saved_query(
+            "revoked db label",
+            "SELECT 1",
+            db_id=other_db.id,
+            created_by=gamma,
+        )
+        self.login(GAMMA_SQLLAB_USERNAME)
+        try:
+            rv = self.client.put(
+                f"api/v1/saved_query/{saved_query.id}",
+                json={"description": "edited", "sql": "SELECT 2"},
+            )
+            assert rv.status_code == 200
+        finally:
+            self._delete_saved_queries_by_label("revoked db label")
+            db.session.delete(other_db)
+            db.session.commit()
+
     def test_update_saved_query_keeps_own_label(self) -> None:
         """
         Saved Query API: Test update may resubmit the saved query's own label
@@ -1311,18 +1411,22 @@ class TestSavedQueryApi(SupersetTestCase):
         """
         username = "saved_query_owner_to_delete"
         self.create_user_with_roles(username, ["Gamma", "sql_lab"])
-        self.login(username)
-        rv = self.client.post(
-            "api/v1/saved_query/",
-            json={
-                "label": "left behind",
-                "sql": "SELECT 1",
-                "schema": "schema1",
-                "db_id": get_example_database().id,
-            },
+        owner = self.get_user(username)
+        # Insert directly: the fresh user has no database grant, and creating
+        # through the API requires access to the referenced database.
+        # ``insert_saved_query`` only sets ``created_by``, so set ``user``
+        # too, as creating through the API would.
+        saved_query = self.insert_saved_query(
+            "left behind",
+            "SELECT 1",
+            db_id=get_example_database().id,
+            created_by=owner,
+            schema="schema1",
         )
-        assert rv.status_code == 201
-        query_id = json.loads(rv.data.decode("utf-8"))["id"]
+        saved_query.user = owner
+        db.session.commit()
+        assert saved_query.user_id == owner.id
+        query_id = saved_query.id
         uri = f"api/v1/saved_query/{query_id}"
         self.logout()
 
@@ -1335,6 +1439,7 @@ class TestSavedQueryApi(SupersetTestCase):
             query = db.session.query(SavedQuery).get(query_id)
             assert query is not None
             assert query.created_by_fk is None
+            assert query.user_id is None
 
             assert self.client.get(uri).status_code == 200
             assert self.client.put(uri, json={"label": "renamed"}).status_code == 200
