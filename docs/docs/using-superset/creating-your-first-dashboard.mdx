@@ -913,6 +913,10 @@ as shown in the legend, matches its `name`. For example, a dashed outline on `Pl
 Entries without a `name`, or whose `name` matches no series, are ignored. A forecast's trend and
 confidence band share the name of their metric, so they are styled together with it.
 
+With **Color By X-Axis** on, the legend lists the x-axis values instead of the series, so use the
+metric's name. In that mode each bar sets its own color, opacity and border width, so only other
+styles, such as a `decal` pattern, take effect.
+
 Only static values are accepted: no functions, variables or expressions. Each option is checked
 against the options Superset knows about. Options it doesn't know are ignored, and an invalid
 value for a known option is listed as an error under the editor; while there is an error, the
