@@ -2248,6 +2248,43 @@ def test_extract_tables_pivoted_cte_reference_is_not_a_table() -> None:
     ) == {Table("other_table")}
 
 
+@pytest.mark.parametrize(
+    "sql, engine",
+    [
+        ("PIVOT some_table ON k USING first(v)", "duckdb"),
+        ("UNPIVOT some_table ON a, b INTO NAME k VALUE v", "duckdb"),
+        ("SUMMARIZE some_table", "duckdb"),
+        ("SUMMARIZE SELECT * FROM some_table", "duckdb"),
+        ("SELECT * FROM (PIVOT some_table ON k USING first(v))", "duckdb"),
+        ("WITH c AS (PIVOT some_table ON k USING first(v)) SELECT * FROM c", "duckdb"),
+        ("SELECT * FROM some_table PIVOT(SUM(v) FOR k IN ('a', 'b'))", "snowflake"),
+        ("SELECT * FROM some_table UNPIVOT(v FOR k IN (a, b))", "snowflake"),
+    ],
+)
+def test_extract_tables_pivot_and_summarize(sql: str, engine: str) -> None:
+    """
+    Test that the table read by a `PIVOT`, `UNPIVOT` or `SUMMARIZE` is extracted.
+
+    The DuckDB statement forms of these get no scope of their own, so their tables
+    are read off the nodes directly.
+    """
+    assert extract_tables_from_sql(sql, engine=engine) == {Table("some_table")}
+
+
+def test_extract_tables_pivot_subquery_table_listed_once() -> None:
+    """
+    Test that a table read by a sub-query inside a `PIVOT` is listed once.
+
+    Scope traversal already finds it, so collecting the `PIVOT` node's tables must
+    not add it again.
+    """
+    statement = SQLStatement(
+        "SELECT * FROM some_table PIVOT(SUM(v) FOR k IN (SELECT k FROM keys))",
+        engine="snowflake",
+    )
+    assert sorted(str(table) for table in statement.tables) == ["keys", "some_table"]
+
+
 def test_extract_tables_aliased_cte_does_not_hide_table() -> None:
     """Test that aliasing a CTE reference does not erase a table of the same name.
 
