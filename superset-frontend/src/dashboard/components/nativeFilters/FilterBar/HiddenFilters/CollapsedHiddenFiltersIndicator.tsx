@@ -65,7 +65,7 @@ const CollapsedHiddenFiltersIndicator = () => {
         trigger={['hover', 'focus']}
       >
         <Indicator
-          role="img"
+          role="note"
           tabIndex={0}
           data-test="collapsed-hidden-filters-indicator"
           aria-label={label}
