@@ -37,7 +37,9 @@ from superset.mcp_service.chart.chart_helpers import (
     ChartNotOnDashboardError,
 )
 from superset.mcp_service.chart.schemas import (
+    AppliedDashboardFilter,
     ChartError,
+    ChartFiltersInfo,
     ChartInfo,
     extract_filters_from_form_data,
     GetChartInfoRequest,
@@ -67,6 +69,19 @@ def mock_auth():
         mock_user.id = 1
         mock_user.username = "admin"
         mock_get_user.return_value = mock_user
+        yield
+
+
+@pytest.fixture(autouse=True)
+def dashboard_access_filter_passthrough():
+    """These tests mock the session, so the access filter has nothing to query.
+
+    ``test_chart_dashboards.py`` runs the real filter against a database.
+    """
+    with patch(
+        "superset.dashboards.filters.DashboardAccessFilter.apply",
+        side_effect=lambda query, _value: query,
+    ):
         yield
 
 
@@ -417,6 +432,47 @@ async def test_attach_dashboard_filters_warns_when_metadata_unreadable() -> None
     assert result.filters is None or not result.filters.dashboard_filters
     ctx.warning.assert_awaited_once()
     assert "malformed" in ctx.warning.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_attach_dashboard_filters_skips_a_chart_without_an_id() -> None:
+    """An unsaved chart is on no dashboard, so nothing is looked up."""
+    result = ChartInfo(slice_name="unsaved")
+    ctx = SimpleNamespace(warning=AsyncMock())
+    with patch.object(
+        get_chart_info_module, "build_applied_dashboard_filters"
+    ) as lookup:
+        error = await get_chart_info_module._attach_dashboard_filters(
+            result, dashboard_id=10, ctx=ctx
+        )
+
+    assert error is None
+    assert result.filters is None
+    lookup.assert_not_called()
+    ctx.warning.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_attach_dashboard_filters_keeps_the_charts_own_filters() -> None:
+    """Dashboard filters are added next to filters the chart already reports."""
+    applied = AppliedDashboardFilter(
+        id="NATIVE_FILTER-1", column="country", status="applied"
+    )
+    result = ChartInfo(
+        id=1, slice_name="c", filters=ChartFiltersInfo(time_range="Last week")
+    )
+    ctx = SimpleNamespace(warning=AsyncMock())
+    with patch.object(
+        get_chart_info_module, "build_applied_dashboard_filters", return_value=[applied]
+    ):
+        error = await get_chart_info_module._attach_dashboard_filters(
+            result, dashboard_id=10, ctx=ctx
+        )
+
+    assert error is None
+    assert result.filters is not None
+    assert result.filters.time_range == "Last week"
+    assert result.filters.dashboard_filters == [applied]
 
 
 @pytest.mark.asyncio
