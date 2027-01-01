@@ -53,6 +53,7 @@ import {
   SET_DASHBOARD_SHARED_LABELS_COLORS_SYNCABLE,
   SET_DASHBOARD_SHARED_LABELS_COLORS_SYNCED,
   TOGGLE_NATIVE_FILTERS_BAR,
+  SET_PREVIEW_AS_VIEWER,
   UPDATE_CHART_STATE,
   REMOVE_CHART_STATE,
   RESTORE_CHART_STATES,
@@ -110,6 +111,7 @@ interface DashboardStateShape {
   overwriteConfirmMetadata?: JsonObject;
   copyAdjustConfirmMetadata?: JsonObject;
   nativeFiltersBarOpen?: boolean;
+  previewAsViewer?: boolean;
   chartStates?: Record<string, ChartStateEntry>;
   css?: string;
   preselectNativeFilters?: JsonObject;
@@ -151,6 +153,7 @@ interface DashboardStateAction {
   overwriteConfirmMetadata?: JsonObject;
   copyAdjustConfirmMetadata?: JsonObject;
   isOpen?: boolean;
+  previewAsViewer?: boolean;
   vizType?: string;
   chartState?: JsonObject;
   lastModified?: number;
@@ -446,6 +449,12 @@ export default function dashboardStateReducer(
       return {
         ...state,
         nativeFiltersBarOpen: action.isOpen,
+      };
+    },
+    [SET_PREVIEW_AS_VIEWER](): DashboardStateShape {
+      return {
+        ...state,
+        previewAsViewer: action.previewAsViewer,
       };
     },
     [UPDATE_CHART_STATE](): DashboardStateShape {

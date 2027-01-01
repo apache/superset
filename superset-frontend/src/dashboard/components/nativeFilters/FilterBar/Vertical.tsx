@@ -33,6 +33,8 @@ import { useSelector } from 'react-redux';
 import cx from 'classnames';
 import { t } from '@apache-superset/core/translation';
 import { css, styled, useTheme } from '@apache-superset/core/theme';
+import ViewerPreviewToggle from './HiddenFilters/ViewerPreviewToggle';
+import ViewerHiddenFiltersNote from './HiddenFilters/ViewerHiddenFiltersNote';
 import { FilterBarOrientation, RootState } from 'src/dashboard/types';
 import { DataMaskStateWithId } from '@superset-ui/core';
 import { Icons } from '@superset-ui/core/components/Icons';
@@ -374,6 +376,10 @@ const VerticalFilterBar: FC<VerticalBarProps> = ({
               onRestoreDefaults={onRestoreDefaults}
             />
           )}
+          <ViewerPreviewToggle />
+          <ViewerHiddenFiltersNote
+            orientation={FilterBarOrientation.Vertical}
+          />
           {!isInitialized ? (
             <div
               css={{

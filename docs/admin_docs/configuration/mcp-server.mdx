@@ -169,6 +169,23 @@ membership, certification, deletion, and restoration. Their responses set
 of truth; changing Superset permissions or retrying does not override it.
 Read-only dashboard tools and certification's inspect-only call remain available.
 
+## Hidden native filters
+
+With the `HIDDEN_NATIVE_FILTERS` feature flag enabled, `manage_native_filters`
+accepts `hidden` when adding or updating a filter (not a divider). A hidden
+filter keeps applying its value to every chart in its scope, but only users who
+can edit the dashboard see it in the filter bar. `manage_native_filters`
+responses list `hidden` for every filter. `get_dashboard_info` shows editors the
+`hidden` flag on each native filter; other users see hidden filters only as
+read-only `fixed_filters` entries (name, type, column when data-model metadata is
+allowed, and a default value summary), never as adjustable filters, and filter
+value discovery refuses them. `apply_dashboard_filters` rejects a request that
+sets a hidden filter's value unless the caller can edit the dashboard. Hiding is
+a presentation feature, not an access control: use row-level security to
+restrict data. With the flag disabled, `hidden` is ignored (the
+`manage_native_filters` response carries a warning) and every filter behaves as
+usual.
+
 ## Native filter defaults
 
 `manage_native_filters` accepts `default_value` for select filters. An empty

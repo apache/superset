@@ -82,6 +82,12 @@
         "description": "Enable granular export controls (can_export_data, can_export_image, can_copy_clipboard) instead of the single can_csv permission"
       },
       {
+        "name": "HIDDEN_NATIVE_FILTERS",
+        "default": false,
+        "lifecycle": "development",
+        "description": "Lets dashboard editors hide individual native filters from viewers. A hidden filter keeps applying its value to every chart in its scope, but viewers do not see it in the filter bar and cannot change it. This is a presentation feature, not an access control: use row-level security to restrict data."
+      },
+      {
         "name": "MATRIXIFY",
         "default": false,
         "lifecycle": "development",

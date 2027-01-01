@@ -50,6 +50,8 @@ import {
   UrlFilterIndicator,
 } from './UrlFilters/urlFilterUtils';
 import UrlFilterTag from './UrlFilters/UrlFilterTag';
+import ViewerPreviewToggle from './HiddenFilters/ViewerPreviewToggle';
+import ViewerHiddenFiltersNote from './HiddenFilters/ViewerHiddenFiltersNote';
 
 const HorizontalBar = styled.div`
   ${({ theme }) => `
@@ -216,6 +218,7 @@ const HorizontalFilterBar: FC<HorizontalBarProps> = ({
         ) : (
           <>
             <FilterBarSettings onRestoreDefaults={onRestoreDefaults} />
+            <ViewerPreviewToggle />
             {!hasFilters && (
               <FilterBarEmptyStateContainer data-test="horizontal-filterbar-empty">
                 {t('No filters are currently added to this dashboard.')}
@@ -238,6 +241,9 @@ const HorizontalFilterBar: FC<HorizontalBarProps> = ({
                 />
               </>
             )}
+            <ViewerHiddenFiltersNote
+              orientation={FilterBarOrientation.Horizontal}
+            />
             {actions}
           </>
         )}

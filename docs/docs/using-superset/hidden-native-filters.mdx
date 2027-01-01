@@ -1,0 +1,81 @@
+---
+title: Hidden native filters
+---
+
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements.  See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership.  The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License.  You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied.  See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+
+# Hidden native filters
+
+Dashboard editors can apply a native filter to a dashboard without showing it
+to viewers. A hidden filter keeps applying its value to every chart in its
+scope, but it does not appear in the filter bar and viewers cannot change or
+clear it.
+
+This is useful for fixed constraints, such as one region or "exclude test
+accounts", when one dashboard serves several audiences.
+
+:::warning
+Hiding a filter is **not a security control**. It only changes what the filter
+bar shows. A determined viewer can still query the underlying data another
+way. Use [row-level security](/admin-docs/security/security#row-level-security)
+to restrict the data a user can see.
+:::
+
+## Enabling the feature
+
+The feature is off by default. Turn it on with the `HIDDEN_NATIVE_FILTERS`
+feature flag in `superset_config.py`:
+
+```python
+FEATURE_FLAGS = {"HIDDEN_NATIVE_FILTERS": True}
+```
+
+With the flag off, dashboards behave as usual and any stored hidden setting is
+ignored.
+
+## Hiding a filter
+
+1. Edit the dashboard and open **Add or edit filters and controls**.
+2. Select the filter and open its **Settings** section.
+3. Turn on **Hide from viewers**, then save.
+
+Give a hidden filter a default value. A hidden filter with no default value
+narrows nothing, and a hidden filter that requires a value cannot be filled in
+by viewers. The configuration dialog warns you about both cases.
+
+Hiding and showing a filter again keeps its configuration and default value.
+The hidden setting is part of the dashboard definition, so it survives export,
+import and **Save as**.
+
+## What editors see
+
+Editors still see hidden filters in the filter bar, marked with an eye-off icon
+and shown muted. Turn on **View as viewer** in the filter bar to preview the
+dashboard the way viewers see it. Nothing is saved.
+
+## What viewers see
+
+Viewers do not see hidden filters. The filter bar tells them how many filters
+the owner applies, without revealing the filters or their values, so the
+numbers on the dashboard are not unexplained.
+
+Hidden filters are still applied to cascading filters, permalinks, shared
+links, reports and alerts, CSV and Excel exports, Drill to detail, and
+embedded dashboards.

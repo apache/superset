@@ -57,6 +57,7 @@ export interface NativeFiltersFormItem {
   time_grains?: string[];
   type: typeof NativeFilterType.NativeFilter;
   description: string;
+  hidden?: boolean;
   datasourceType?: DatasourceType;
   semantic_selection_version?: string;
 }

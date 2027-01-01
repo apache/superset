@@ -769,6 +769,13 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # Enables Table V2 (AG Grid) viz plugin
     # @lifecycle: development
     "AG_GRID_TABLE_ENABLED": False,
+    # Lets dashboard editors hide individual native filters from viewers. A
+    # hidden filter keeps applying its value to every chart in its scope, but
+    # viewers do not see it in the filter bar and cannot change it. This is a
+    # presentation feature, not an access control: use row-level security to
+    # restrict data.
+    # @lifecycle: development
+    "HIDDEN_NATIVE_FILTERS": False,
     # Enables the per-schedule "Run As" fields in Alerts & Reports (SIP-209).
     # When enabled, each alert/report records which user's credentials (RBAC,
     # database OAuth2 tokens) are used at execution time, and alerts can specify

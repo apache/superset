@@ -95,6 +95,8 @@ export type Filter = {
   chartsInScope?: number[];
   type: typeof NativeFilterType.NativeFilter;
   description: string;
+  /** When true (and HIDDEN_NATIVE_FILTERS is on), viewers don't see the filter. */
+  hidden?: boolean;
 };
 
 export type ChartCustomization = {

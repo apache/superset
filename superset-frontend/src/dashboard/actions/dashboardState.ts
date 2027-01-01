@@ -129,6 +129,19 @@ export function toggleNativeFiltersBar(
   return { type: TOGGLE_NATIVE_FILTERS_BAR, isOpen };
 }
 
+export const SET_PREVIEW_AS_VIEWER = 'SET_PREVIEW_AS_VIEWER';
+
+interface SetPreviewAsViewerAction {
+  type: typeof SET_PREVIEW_AS_VIEWER;
+  previewAsViewer: boolean;
+}
+
+export function setPreviewAsViewer(
+  previewAsViewer: boolean,
+): SetPreviewAsViewerAction {
+  return { type: SET_PREVIEW_AS_VIEWER, previewAsViewer };
+}
+
 export const SET_UNSAVED_CHANGES = 'SET_UNSAVED_CHANGES';
 
 interface SetUnsavedChangesAction {

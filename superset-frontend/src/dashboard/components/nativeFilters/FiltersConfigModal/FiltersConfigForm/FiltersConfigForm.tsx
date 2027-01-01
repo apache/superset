@@ -60,6 +60,8 @@ import {
   memo,
 } from 'react';
 import rison from 'rison';
+import { isHiddenNativeFiltersEnabled } from '../../hiddenFilters';
+import HiddenFilterControl from './HiddenFilterControl';
 import { Alert } from '@apache-superset/core/components';
 import {
   PluginFilterSelectCustomizeProps,
@@ -1399,6 +1401,31 @@ const FiltersConfigForm = (
     }
   }, [formValues, filterId, form, isRemoved, undoFormValues]);
 
+  const hiddenFilterWarning = useMemo(() => {
+    if (
+      isChartCustomization ||
+      !isHiddenNativeFiltersEnabled() ||
+      !formFilter?.hidden ||
+      hasDefaultValue ||
+      formFilter?.controlValues?.defaultToFirstItem
+    ) {
+      return null;
+    }
+    return isRequired
+      ? t(
+          'This filter is hidden and requires a value, but has no default value. Viewers cannot pick one, so charts in its scope may show errors. Set a default value.',
+        )
+      : t(
+          'This filter is hidden but has no default value, so it is not narrowing any chart. Set a default value or show the filter.',
+        );
+  }, [
+    isChartCustomization,
+    formFilter?.hidden,
+    formFilter?.controlValues?.defaultToFirstItem,
+    hasDefaultValue,
+    isRequired,
+  ]);
+
   const showPreviewAlert =
     preview.needsSave &&
     (!hasDefaultValue ||
@@ -2475,6 +2502,14 @@ const FiltersConfigForm = (
                           >
                             <Input.TextArea onChange={debouncedFormChanged} />
                           </StyledFormItem>
+                          {!isChartCustomization && (
+                            <HiddenFilterControl
+                              filterId={filterId}
+                              initialValue={filterToEdit?.hidden}
+                              warning={hiddenFilterWarning}
+                              onChange={formChanged}
+                            />
+                          )}
                           <FormItem
                             name={['filters', filterId, 'type']}
                             hidden

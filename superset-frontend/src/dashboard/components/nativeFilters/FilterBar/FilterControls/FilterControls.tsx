@@ -80,6 +80,7 @@ import {
   getFilterDisplayName,
   isHiddenSemanticCustomization,
 } from '../../utils';
+import { useVisibleFilters } from '../../hiddenFilters';
 import FilterControl from './FilterControl';
 import FilterDivider from './FilterDivider';
 
@@ -213,8 +214,12 @@ const FilterControls: FC<FilterControlsProps> = ({
 
   const filterIds = new Set(filtersWithValues.map(item => item.id));
 
-  const [filtersInScope, filtersOutOfScope] =
+  const [allFiltersInScope, allFiltersOutOfScope] =
     useSelectFiltersInScope(filtersWithValues);
+  // Hidden filters stay mounted in their portals, so they keep resolving
+  // defaults and applying values; they are only left out of what is rendered.
+  const filtersInScope = useVisibleFilters(allFiltersInScope);
+  const filtersOutOfScope = useVisibleFilters(allFiltersOutOfScope);
 
   const filteredChartCustomizationValues = useMemo(
     () =>

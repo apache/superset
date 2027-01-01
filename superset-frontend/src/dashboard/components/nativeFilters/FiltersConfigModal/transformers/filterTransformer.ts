@@ -162,6 +162,7 @@ function transformFormInput(
     time_range: formInputs.time_range,
     granularity_sqla: formInputs.granularity_sqla,
     sortMetric: formInputs.sortMetric,
+    hidden: formInputs.hidden ? true : undefined,
     requiredFirst: Object.entries(formInputs.requiredFirst ?? {}).some(
       ([controlName, value]) =>
         isRequiredFirstControlOn(

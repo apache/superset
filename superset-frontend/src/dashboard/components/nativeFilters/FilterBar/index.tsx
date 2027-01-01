@@ -127,6 +127,7 @@ import {
   useSelectFiltersInScope,
   useChartCustomizationConfiguration,
 } from '../state';
+import { isFilterHidden, useIsViewerView } from '../hiddenFilters';
 
 // FilterBar is just being hidden as it must still
 // render fully due to encapsulated logics
@@ -320,6 +321,18 @@ const FilterBar: FC<FiltersBarProps> = ({
   const inScopeFilterIds = useMemo(
     () => new Set(filtersInScope.map(f => f.id)),
     [filtersInScope],
+  );
+  // Filters the viewer cannot see or change: Clear all, Reset to defaults and
+  // the required-value check leave them alone.
+  const isViewerView = useIsViewerView();
+  const viewerLockedFilterIds = useMemo(
+    () =>
+      new Set(
+        isViewerView
+          ? nativeFilterValues.filter(isFilterHidden).map(({ id }) => id)
+          : [],
+      ),
+    [isViewerView, nativeFilterValues],
   );
 
   const hasOutOfScopeRequiredFilters = useMemo(
@@ -977,7 +990,12 @@ const FilterBar: FC<FiltersBarProps> = ({
     const triggers: Record<string, DataMask> = {};
     nativeFilterValues.forEach(
       ({ id, defaultDataMask, filterType, targets }) => {
-        if (!inScopeFilterIds.has(id) || !defaultDataMask) return;
+        if (
+          !inScopeFilterIds.has(id) ||
+          viewerLockedFilterIds.has(id) ||
+          !defaultDataMask
+        )
+          return;
         const mask = withNativeFilterProvenance(
           {
             filterState: defaultDataMask.filterState ?? {},
@@ -1004,7 +1022,12 @@ const FilterBar: FC<FiltersBarProps> = ({
       ),
     );
     setClearAllTriggers(prev => ({ ...prev, ...triggers }));
-  }, [inScopeFilterIds, nativeFilterValues, setDataMaskSelected]);
+  }, [
+    inScopeFilterIds,
+    nativeFilterValues,
+    setDataMaskSelected,
+    viewerLockedFilterIds,
+  ]);
 
   const handleClearAll = useCallback(() => {
     const newClearAllTriggers = { ...clearAllTriggers };
@@ -1013,7 +1036,7 @@ const FilterBar: FC<FiltersBarProps> = ({
       const { id, filterType } = filter;
 
       // Only clear in-scope filters
-      if (!inScopeFilterIds.has(id)) return;
+      if (!inScopeFilterIds.has(id) || viewerLockedFilterIds.has(id)) return;
       // The time range limits need a Time Range filter value
       if (timeFiltersKeptOnClear.includes(id)) return;
 
@@ -1086,6 +1109,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     clearAllTriggers,
     dispatch,
     timeFiltersKeptOnClear,
+    viewerLockedFilterIds,
   ]);
 
   const handleClearAllComplete = useCallback((filterId: string) => {
@@ -1132,7 +1156,9 @@ const FilterBar: FC<FiltersBarProps> = ({
       const applyState = getApplyState(
         visibleDataMaskSelected,
         visibleDataMaskApplied,
-        filtersInScope.filter(isNativeFilter),
+        filtersInScope
+          .filter(isNativeFilter)
+          .filter(({ id }) => !viewerLockedFilterIds.has(id)),
         nativeFilterValues,
       );
       return {
@@ -1146,6 +1172,7 @@ const FilterBar: FC<FiltersBarProps> = ({
     }, [
       filtersInScope,
       nativeFilterValues,
+      viewerLockedFilterIds,
       visibleDataMaskApplied,
       visibleDataMaskSelected,
     ]);

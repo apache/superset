@@ -132,6 +132,7 @@ export type DashboardState = {
   sliceIds: number[];
   directPathLastUpdated: number;
   nativeFiltersBarOpen?: boolean;
+  previewAsViewer?: boolean;
   css?: string;
   focusedFilterField?: {
     chartId: number;

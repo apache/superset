@@ -56,6 +56,7 @@ from superset.mcp_service.chart.chart_helpers import (
     build_query_dicts_from_form_data,
     merge_extra_form_data,
 )
+from superset.mcp_service.dashboard.hidden_filters import viewer_hidden_filter_ids
 from superset.mcp_service.dashboard.schemas import (
     _extract_native_filters,
     FilterValueDiscovery,
@@ -305,9 +306,13 @@ def validate_discovery_configuration(  # noqa: C901
         started=time.monotonic() if started_at is None else started_at,
         force=request.force_refresh or not request.use_cache,
     )
-    requests = _requests(configured, request)
+    # Hidden filters stay in ``configs`` so a visible filter's hidden parents
+    # still resolve, but a caller who cannot edit the dashboard can neither
+    # page over nor request them.
+    hidden_ids = viewer_hidden_filter_ids(dashboard, configured)
+    requests = _requests([c for c in configured if c["id"] not in hidden_ids], request)
     for item in requests:
-        if item.filter_id not in configs:
+        if item.filter_id not in configs or item.filter_id in hidden_ids:
             raise ValueError(f"Unknown native filter ID: {item.filter_id}")
         if "exact_value" in item.model_fields_set:
             try:
@@ -335,7 +340,11 @@ def validate_discovery_configuration(  # noqa: C901
                     pending.extend(p for p in parents if isinstance(p, str))
             allowed.update(visited - {item.filter_id})
     for proposal in request.proposed_filter_values or []:
-        if proposal.filter_id not in configs or proposal.filter_id not in allowed:
+        if (
+            proposal.filter_id not in configs
+            or proposal.filter_id not in allowed
+            or proposal.filter_id in hidden_ids
+        ):
             raise ValueError(
                 "Proposed filters must be configured ancestors of requested filters"
             )
@@ -1445,7 +1454,8 @@ def discover_filter_values(
         dashboard, request, started_at=started_at
     )
     configs = context.configs
-    configured = list(configs.values())
+    hidden_ids = viewer_hidden_filter_ids(dashboard, configs.values())
+    configured = [c for c in configs.values() if c["id"] not in hidden_ids]
     requests = _requests(configured, request)
     summaries = {
         s.id: NativeFilterValueSummary.model_validate(s.model_dump())

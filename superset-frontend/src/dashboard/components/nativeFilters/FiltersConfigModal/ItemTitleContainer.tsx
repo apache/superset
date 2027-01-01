@@ -16,11 +16,12 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { forwardRef, useState } from 'react';
+import { forwardRef, useContext, useState } from 'react';
 
 import { t } from '@apache-superset/core/translation';
 import { css, styled } from '@apache-superset/core/theme';
 import { Icons } from '@superset-ui/core/components/Icons';
+import { Tooltip } from '@superset-ui/core/components';
 import { useDndMonitor } from '@dnd-kit/core';
 import {
   verticalListSortingStrategy,
@@ -28,6 +29,7 @@ import {
 } from '@dnd-kit/sortable';
 import { FilterRemoval } from './types';
 import { DraggableFilter } from './DraggableFilter';
+import { HiddenFilterIdsContext } from './HiddenFilterIdsContext';
 
 export const ItemTitle = styled.div`
   ${({ theme }) => `
@@ -111,6 +113,7 @@ const ItemTitleContainer = forwardRef<HTMLDivElement, Props>(
     ref,
   ) => {
     const [isDragging, setIsDragging] = useState(false);
+    const hiddenFilterIds = useContext(HiddenFilterIdsContext);
 
     useDndMonitor({
       onDragStart: () => {
@@ -154,6 +157,19 @@ const ItemTitleContainer = forwardRef<HTMLDivElement, Props>(
             >
               {isRemoved ? t('(Removed)') : getItemTitle(id)}
             </div>
+            {!isRemoved && hiddenFilterIds.has(id) && (
+              <Tooltip title={t('Hidden from viewers')}>
+                <Icons.EyeInvisibleOutlined
+                  className="hidden-filter-marker"
+                  iconSize="s"
+                  css={css`
+                    margin-left: 8px;
+                    opacity: 0.6;
+                  `}
+                  aria-label={t('Hidden from viewers')}
+                />
+              </Tooltip>
+            )}
             {!removedItems[id] && isErrored && (
               <StyledWarning className="warning" iconSize="s" />
             )}

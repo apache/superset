@@ -22,6 +22,7 @@ import {
   InPortal,
   OutPortal,
 } from 'react-reverse-portal';
+import { SupersetTheme } from '@apache-superset/core/theme';
 import { FilterBarOrientation } from 'src/dashboard/types';
 import { isChartCustomization } from '@superset-ui/core';
 import { ChartCustomizationPlugins } from 'src/constants';
@@ -33,6 +34,8 @@ import { FilterBarScrollContext } from '../Vertical';
 import { FilterControlProps } from './types';
 import { FilterCardPlacement } from '../../FilterCard/types';
 import { isFilterWithoutScope, useIsFilterInScope } from '../../state';
+import { isFilterHidden } from '../../hiddenFilters';
+import { HiddenFilterIndicator } from '../HiddenFilters/HiddenFilterIndicator';
 import {
   FilterStyledIcon,
   FilterControlTitleGroup,
@@ -76,6 +79,7 @@ const FilterControl = ({
       ? 'error'
       : undefined;
   const isRequired = !!filter.controlValues?.enableEmptyFilter;
+  const isHiddenFilter = isFilterHidden(filter);
   const inverseSelection = !!filter.controlValues?.inverseSelection;
   const isOutOfScope = isFilterWithoutScope(filter);
 
@@ -98,6 +102,7 @@ const FilterControl = ({
           </FilterControlTitle>
           {isRequired && <RequiredFieldIndicator />}
           {isOutOfScope && <OutOfScopeFilterToolTip />}
+          <HiddenFilterIndicator filter={filter} />
         </FilterControlTitleGroup>
         {filter.description?.trim() && (
           <DescriptionToolTip description={filter.description} />
@@ -119,6 +124,7 @@ const FilterControl = ({
       filter.filterType,
       icon,
       isOutOfScope,
+      filter,
     ],
   );
 
@@ -183,7 +189,16 @@ const FilterControl = ({
           isVisible={!isFilterActive && !isScrolling}
           placement={filterCardPlacement}
         >
-          <div>
+          <div
+            css={
+              isHiddenFilter &&
+              ((theme: SupersetTheme) => ({
+                opacity: 0.65,
+                transition: `opacity ${theme.motionDurationMid}`,
+                '&:hover': { opacity: 1 },
+              }))
+            }
+          >
             <FormItem
               label={label}
               htmlFor={filter.id}

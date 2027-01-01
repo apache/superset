@@ -273,3 +273,21 @@ test.each([
 ])('normalizeRequiredFirst(%s)', (_, value, expected) => {
   expect(normalizeRequiredFirst(value)).toBe(expected);
 });
+
+test('persists the hidden setting only when it is on', () => {
+  const formItem = {
+    ...baseFormItem,
+    name: 'Region',
+    filterType: 'filter_select',
+    hidden: true,
+  } as NativeFiltersFormItem;
+
+  const hidden = transformFilterForSave('NATIVE_FILTER-a', formItem) as Filter;
+  expect(hidden.hidden).toBe(true);
+
+  const shown = transformFilterForSave('NATIVE_FILTER-a', {
+    ...formItem,
+    hidden: false,
+  }) as Filter;
+  expect(JSON.parse(JSON.stringify(shown))).not.toHaveProperty('hidden');
+});
