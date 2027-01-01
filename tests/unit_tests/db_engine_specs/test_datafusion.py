@@ -17,6 +17,7 @@
 from datetime import datetime
 
 import pytest
+from sqlalchemy import column
 
 from superset.db_engine_specs.datafusion import DataFusionEngineSpec
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
@@ -44,6 +45,28 @@ def test_convert_dttm(
 
 def test_epoch_to_dttm() -> None:
     assert DataFusionEngineSpec.epoch_to_dttm().format(col="ts") == "from_unixtime(ts)"
+
+
+@pytest.mark.parametrize(
+    "pdf,time_grain,expected",
+    [
+        ("epoch_s", None, "from_unixtime(ts)"),
+        ("epoch_ms", None, "to_timestamp_millis(ts::BIGINT)"),
+        ("epoch_us", None, "to_timestamp_micros(ts::BIGINT)"),
+        ("epoch_ms", "PT1S", "DATE_TRUNC('second', to_timestamp_millis(ts::BIGINT))"),
+        ("epoch_us", "PT1S", "DATE_TRUNC('second', to_timestamp_micros(ts::BIGINT))"),
+    ],
+)
+def test_get_timestamp_expr_epoch(
+    pdf: str, time_grain: str | None, expected: str
+) -> None:
+    """
+    ``from_unixtime`` only takes whole seconds, so epoch_ms and epoch_us columns
+    need the functions that keep the sub-second part. Before DataFusion 53, those
+    functions don't take floats, so the column is cast.
+    """
+    expr = DataFusionEngineSpec.get_timestamp_expr(column("ts"), pdf, time_grain)
+    assert str(expr.compile()) == expected
 
 
 @pytest.mark.parametrize(

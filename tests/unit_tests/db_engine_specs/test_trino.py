@@ -3052,7 +3052,7 @@ def test_expired_token_is_refreshed_and_query_retried(
         force=True,
         rejected_access_token="stale-token",  # noqa: S106
     )
-    db.session.expire.assert_called_once_with(stored_token)
+    db.session.expire.assert_not_called()
     database.start_oauth2_dance.assert_not_called()
 
 

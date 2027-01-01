@@ -300,12 +300,21 @@ CTE_FORWARD_REFERENCE_ENGINES = {"postgres", "postgresql"}
 # disallowed-function entry for either spelling matches. Only unquoted,
 # unqualified references count; a quoted or table-qualified ``user`` is a column.
 NILADIC_FUNCTION_KEYWORDS: dict[Any, dict[str, set[str]]] = {
-    Dialects.ORACLE: {"USER": set()},
+    Dialects.ORACLE: {"USER": set(), "UID": set()},
     Dialects.POSTGRES: {
         "USER": {"CURRENT_USER"},
         "CURRENT_ROLE": {"CURRENT_USER"},
     },
     Dialects.TSQL: {"USER": {"USER_NAME"}},
+}
+
+# Niladic keywords that some sqlglot releases parse into a function node whose
+# ``sql_name()`` differs from the keyword (Oracle's ``USER`` became
+# ``exp.CurrentUser`` in sqlglot 30.38, ``UID`` became ``exp.CurrentUserId``).
+# Each node type maps to the keyword it was written as, so a disallowed-function
+# entry for the keyword still matches whichever way the keyword was parsed.
+NILADIC_FUNCTION_NODES: dict[Any, dict[type[exp.Expression], str]] = {
+    Dialects.ORACLE: {exp.CurrentUser: "USER", exp.CurrentUserId: "UID"},
 }
 
 
@@ -772,13 +781,7 @@ class RLSAsPredicateTransformer(RLSTransformer):
             select.set("where", exp.Where(this=predicate))
 
         elif isinstance(target.parent, exp.Join):
-            join = target.parent
-            if on := join.args.get("on"):
-                predicate = exp.And(
-                    this=predicate,
-                    expression=exp.Paren(this=on),
-                )
-            join.set("on", predicate)
+            self._add_predicate_to_join(target.parent, predicate)
 
         else:
             raise ValueError(
@@ -786,6 +789,23 @@ class RLSAsPredicateTransformer(RLSTransformer):
             )
 
         return node
+
+    @staticmethod
+    def _add_predicate_to_join(join: exp.Join, predicate: exp.Expression) -> None:
+        """
+        AND the RLS predicate into a join's ON condition.
+        """
+        if on := join.args.get("on"):
+            predicate = exp.And(
+                this=predicate,
+                expression=exp.Paren(this=on),
+            )
+        # A join with no condition parses as a CROSS JOIN, which cannot take
+        # an ON clause in most dialects. Filtering a cross join on the
+        # predicate is the same as an inner join on it.
+        if (join.args.get("kind") or "").upper() == "CROSS":
+            join.set("kind", None)
+        join.set("on", predicate)
 
 
 class RLSAsSubqueryTransformer(RLSTransformer):
@@ -1890,6 +1910,43 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # channel observes, so the call changes shared state even though it
             # reads like a SELECT.
             "PG_NOTIFY",
+            # Replication slot and origin management: creating, copying,
+            # advancing or consuming a slot (pg_logical_slot_get_changes
+            # advances it) changes shared replication state.
+            "PG_CREATE_PHYSICAL_REPLICATION_SLOT",
+            "PG_CREATE_LOGICAL_REPLICATION_SLOT",
+            "PG_COPY_PHYSICAL_REPLICATION_SLOT",
+            "PG_COPY_LOGICAL_REPLICATION_SLOT",
+            "PG_REPLICATION_SLOT_ADVANCE",
+            "PG_LOGICAL_SLOT_GET_CHANGES",
+            "PG_LOGICAL_SLOT_GET_BINARY_CHANGES",
+            "PG_SYNC_REPLICATION_SLOTS",
+            "PG_REPLICATION_ORIGIN_CREATE",
+            "PG_REPLICATION_ORIGIN_DROP",
+            "PG_REPLICATION_ORIGIN_ADVANCE",
+            "PG_REPLICATION_ORIGIN_SESSION_SETUP",
+            "PG_REPLICATION_ORIGIN_SESSION_RESET",
+            "PG_REPLICATION_ORIGIN_XACT_SETUP",
+            "PG_REPLICATION_ORIGIN_XACT_RESET",
+            # Recovery, WAL and backup control.
+            "PG_PROMOTE",
+            "PG_WAL_REPLAY_PAUSE",
+            "PG_WAL_REPLAY_RESUME",
+            "PG_BACKUP_START",
+            "PG_BACKUP_STOP",
+            "PG_LOG_STANDBY_SNAPSHOT",
+            "PG_LOG_BACKEND_MEMORY_CONTEXTS",
+            # Catalog writers.
+            "PG_IMPORT_SYSTEM_COLLATIONS",
+            "PG_EXTENSION_CONFIG_DUMP",
+            # Statistics resets, siblings of pg_stat_reset.
+            "PG_STAT_RESET_SHARED",
+            "PG_STAT_RESET_SINGLE_TABLE_COUNTERS",
+            "PG_STAT_RESET_SINGLE_FUNCTION_COUNTERS",
+            "PG_STAT_RESET_SLRU",
+            "PG_STAT_RESET_REPLICATION_SLOT",
+            "PG_STAT_RESET_SUBSCRIPTION_STATS",
+            "PG_STAT_STATEMENTS_RESET",
         }
     )
 
@@ -1925,6 +1982,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             "REFRESH",  # REFRESH MATERIALIZED VIEW
             "REINDEX",
             "VACUUM",
+            # ClickHouse SYSTEM STOP/START MERGES, FLUSH LOGS, RELOAD, DROP
+            # CACHE, etc. control server state and have no structured node.
+            "SYSTEM",
             # StarRocks/MySQL-family admin and job-control commands that
             # sqlglot has no structured node for, so every form always falls
             # back to an opaque exp.Command with one of these heads:
@@ -1997,6 +2057,18 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # statistics, like ANALYZE. (Teradata `COMMENT` is handled in
             # is_mutating(), since one of its forms is a read.)
             "COLLECT",
+            # Keyword-only session and server commands. Older sqlglot parsed
+            # them as a bare column or alias, which is_mutating() treats as a
+            # command; newer releases fall back to an opaque exp.Command, so
+            # the head has to be listed. `LISTEN`/`NOTIFY`/`UNLISTEN` change
+            # notification state shared across sessions, `DISCARD` resets
+            # session state, and `DEALLOCATE` drops a prepared statement or
+            # cursor.
+            "LISTEN",
+            "NOTIFY",
+            "UNLISTEN",
+            "DISCARD",
+            "DEALLOCATE",
             # NOTE: `SHOW` is intentionally NOT included. It is a read (mutates
             # nothing), so classifying it as mutating would be wrong for every
             # is_mutating()/has_mutation() consumer (the commit decision, the
@@ -2084,6 +2156,17 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             Dialects.POSTGRES,
             Dialects.REDSHIFT,
             Dialects.TSQL,
+        }
+    )
+
+    # SQLite pragmas whose assignment form writes to the database file header
+    # or changes its on-disk journal mode. Names are uppercased for comparison.
+    _WRITE_PRAGMA_NAMES: frozenset[str] = frozenset(
+        {
+            "USER_VERSION",
+            "APPLICATION_ID",
+            "SCHEMA_VERSION",
+            "JOURNAL_MODE",
         }
     )
 
@@ -3060,6 +3143,12 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             # object. Structured on Snowflake, so the exp.Command fallback
             # never sees it there.
             exp.Undrop,
+            # Spark `CACHE TABLE` / `UNCACHE TABLE` materialize or evict a
+            # table in the shared cache (`CACHE TABLE t AS SELECT ...` also
+            # registers a new view). Structured nodes, so the exp.Command
+            # fallback never sees them.
+            exp.Cache,
+            exp.Uncache,
         )
 
         if self._parsed.find(*mutating_nodes):
@@ -3091,6 +3180,16 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 "IMPORT_DATABASE",
                 "COPY_DATABASE",
             }:
+                return True
+            # SQLite header pragmas such as `PRAGMA user_version = 42` (or the
+            # call form `PRAGMA user_version(42)`) write to the database file.
+            # Both forms parse to an `exp.EQ` body, as does the read-only
+            # `table_info(t)`, so they are matched by name; the bare form
+            # (`PRAGMA user_version`) parses to an `exp.Var` and stays a read.
+            if (
+                isinstance(pragma_body, exp.EQ)
+                and pragma_body.this.name.upper() in self._WRITE_PRAGMA_NAMES
+            ):
                 return True
 
         if self._has_select_into_table():
@@ -3795,6 +3894,30 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             result = f"{generator.generate(distinct.copy())} {result}"
         return result
 
+    def format_where_clause(self) -> str:
+        """Unwrap a synthetic ``SELECT 1 WHERE <condition>`` using its parsed WHERE.
+
+        The condition is parsed in predicate position, so a dialect that reads
+        ``name = <expr>`` in a select list as an alias keeps it a comparison.
+        Any clause besides the WHERE means the text was more than one
+        condition, and is refused rather than dropped.
+        """
+        select = self._parsed
+        if not isinstance(select, exp.Select):
+            raise SupersetParseError("Expected a SELECT statement")
+        where = select.args.get("where")
+        if where is None or any(
+            value
+            for key, value in select.args.items()
+            if key not in ("expressions", "where")
+        ):
+            raise SupersetParseError("Expected a single WHERE condition")
+        condition = where.this.copy()
+        condition.add_comments(where.comments)
+        return _normalized_generator(
+            self._dialect, pretty=False, comments=True
+        ).generate(condition)
+
     def get_settings(self) -> dict[str, str | bool]:
         """
         Return the settings for the SQL statement.
@@ -3903,6 +4026,14 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                 ):
                     names.add(name)
                     names.update(keywords[name])
+
+        # Some of those keywords parse into function nodes instead, named after
+        # the node rather than the keyword (Oracle ``USER`` is ``CURRENT_USER``).
+        if nodes := NILADIC_FUNCTION_NODES.get(self._dialect):
+            for node in self._parsed.find_all(*nodes):
+                name = nodes[type(node)]
+                names.add(name)
+                names.update((keywords or {}).get(name, set()))
 
         # Statements such as ``KILL 123`` parse to statement nodes, and syntax
         # sqlglot does not model falls back to ``exp.Command``; neither is an

@@ -3816,6 +3816,42 @@ def test_related_objects_includes_datasets(
     assert payload["datasets"]["result"][0]["table_name"] == "qa_orders"
 
 
+def test_related_objects_counts_saved_queries(
+    session: Session,
+    client: Any,
+    full_api_access: None,
+) -> None:
+    """The delete confirmation warns how many saved queries will be deleted.
+
+    Only the count is returned: saved queries are private to the users who saved
+    them, and this route only requires ``can_read`` on Database.
+    """
+    from superset.databases.api import DatabaseRestApi
+    from superset.models.core import Database
+    from superset.models.sql_lab import SavedQuery
+
+    DatabaseRestApi.datamodel._session = session
+
+    SavedQuery.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+
+    database = Database(database_name="saved_db", sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+    db.session.add_all(
+        [
+            SavedQuery(db_id=database.id, label="alice's revenue", sql="select 1"),
+            SavedQuery(db_id=database.id, label="bob's orders", sql="select 2"),
+        ]
+    )
+    db.session.commit()
+
+    response = client.get(f"/api/v1/database/{database.id}/related_objects/")
+    assert response.status_code == 200
+
+    assert response.json["saved_queries"] == {"count": 2}
+    assert "revenue" not in response.text
+
+
 def test_related_objects_datasets_filtered_by_access(
     mocker: MockerFixture,
     session: Session,

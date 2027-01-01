@@ -23,7 +23,8 @@ import logging
 import traceback
 from contextvars import ContextVar
 from datetime import datetime
-from typing import cast
+from pathlib import Path
+from typing import Any, cast
 
 import pytest
 import requests
@@ -93,7 +94,9 @@ def test_get_oauth2_access_token_base_refresh(mocker: MockerFixture) -> None:
     """
     Test `get_oauth2_access_token` when the token needs to be refreshed.
     """
+    mocker.patch("superset.utils.oauth2._synchronize_oauth2_token")
     db = mocker.patch("superset.utils.oauth2.db")
+    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
     db_engine_spec = mocker.MagicMock()
     db_engine_spec.get_oauth2_fresh_token.return_value = {
         "access_token": "new-token",
@@ -112,6 +115,89 @@ def test_get_oauth2_access_token_base_refresh(mocker: MockerFixture) -> None:
     assert token.access_token == "new-token"  # noqa: S105
     assert token.access_token_expiration == datetime(2024, 1, 2, 1)
     db.session.add.assert_called_with(token)
+    # the token is committed before the lock is released, not left to the caller
+    db.session.commit.assert_called_once_with()
+
+
+def test_get_oauth2_access_token_commits_refreshed_token_before_returning(
+    mocker: MockerFixture,
+    tmp_path: Path,
+) -> None:
+    """
+    A worker waiting on the refresh lock must see the token the winner refreshed.
+
+    The winner keeps its own request transaction open after returning, as a request
+    does until teardown. A second caller for the same user and connection must reuse
+    the stored token instead of exchanging the refresh token again.
+    """
+    base = declarative_base()
+
+    class OAuthToken(base):  # type: ignore[valid-type,misc]
+        __tablename__ = "oauth_token"
+
+        id = Column(Integer, primary_key=True)
+        user_id = Column(Integer, nullable=False)
+        database_id = Column(Integer, nullable=False)
+        access_token = Column(String, nullable=True)
+        access_token_expiration = Column(DateTime, nullable=True)
+        refresh_token = Column(String, nullable=True)
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'tokens.db'}")
+    base.metadata.create_all(engine)
+    with sessionmaker(bind=engine)() as setup_session:
+        setup_session.add(
+            OAuthToken(
+                user_id=2,
+                database_id=1,
+                access_token="expired-token",  # noqa: S106
+                access_token_expiration=datetime(2024, 1, 1),
+                refresh_token="refresh-token",  # noqa: S106
+            )
+        )
+        setup_session.commit()
+
+    db = mocker.patch("superset.utils.oauth2.db")
+    mocker.patch("superset.models.core.DatabaseUserOAuth2Tokens", OAuthToken)
+    lock = mocker.patch("superset.utils.oauth2.DistributedLock").return_value
+    db_engine_spec = mocker.MagicMock()
+    db_engine_spec.get_oauth2_fresh_token.return_value = {
+        "access_token": "new-token",
+        "expires_in": 3600,
+    }
+
+    def assert_visible_before_unlock(*args: object) -> None:
+        """A lock waiter must see the committed token before acquiring the lock."""
+        with sessionmaker(bind=engine)() as observer:
+            assert observer.query(OAuthToken).one().access_token == "new-token"  # noqa: S105
+
+    lock.__exit__.side_effect = assert_visible_before_unlock
+    request_sessions = [sessionmaker(bind=engine)(), sessionmaker(bind=engine)()]
+    cached_tokens = [session.query(OAuthToken).one() for session in request_sessions]
+    commits = [mocker.spy(session, "commit") for session in request_sessions]
+    try:
+        with freeze_time("2024-01-02"):
+            results = []
+            for request_session in request_sessions:
+                # Each request has its own session, and none of them commits.
+                db.session = request_session
+                results.append(get_oauth2_access_token({}, 1, 2, db_engine_spec))
+            assert [token.access_token for token in cached_tokens] == [
+                "new-token",
+                "new-token",
+            ]
+            for commit in commits:
+                commit.assert_not_called()
+    finally:
+        for request_session in request_sessions:
+            request_session.close()
+
+    assert results == ["new-token", "new-token"]
+    db_engine_spec.get_oauth2_fresh_token.assert_called_once_with(
+        DUMMY_OAUTH2_CONFIG, "refresh-token"
+    )
+    with sessionmaker(bind=engine)() as check_session:
+        stored = check_session.query(OAuthToken).one()
+        assert stored.access_token == "new-token"  # noqa: S105
 
 
 def test_get_oauth2_access_token_base_no_refresh(mocker: MockerFixture) -> None:
@@ -150,8 +236,7 @@ def test_refresh_oauth2_token_force_refreshes_valid_token(
     token.access_token = "stale-token"  # noqa: S105
     token.access_token_expiration = datetime(2024, 1, 2)
     token.refresh_token = "refresh-token"  # noqa: S105
-    token_query = db.session.query().populate_existing().filter_by()
-    token_query.order_by().limit().first.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     with freeze_time("2024-01-01"):
         result = refresh_oauth2_token(
@@ -174,8 +259,7 @@ def test_force_refresh_reuses_concurrently_refreshed_token(
     mocker.patch("superset.utils.oauth2.DistributedLock")
     db_engine_spec = mocker.MagicMock()
     token = mocker.MagicMock(access_token="winning-token")  # noqa: S106
-    token_query = db.session.query().populate_existing().filter_by()
-    token_query.order_by().limit().first.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     result = refresh_oauth2_token(
         DUMMY_OAUTH2_CONFIG,
@@ -203,8 +287,7 @@ def test_force_refresh_commits_deletion_without_refresh_token(
         access_token="rejected-token",  # noqa: S106
         refresh_token=None,
     )
-    token_query = db.session.query().populate_existing().filter_by()
-    token_query.order_by().limit().first.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     result = refresh_oauth2_token(
         DUMMY_OAUTH2_CONFIG,
@@ -233,6 +316,7 @@ def test_execute_with_oauth2_retry_forces_refresh_once(
     database.db_engine_spec.needs_oauth2.return_value = True
     database.get_oauth2_config.return_value = DUMMY_OAUTH2_CONFIG
     mocker.patch("superset.utils.oauth2.g").user.id = 2
+    synchronize = mocker.patch("superset.utils.oauth2._synchronize_oauth2_token")
     db = mocker.patch("superset.utils.oauth2.db")
     token = mocker.MagicMock(access_token="stale-token")  # noqa: S106
     db.session.query().filter_by().order_by().limit().first.return_value = token
@@ -251,7 +335,8 @@ def test_execute_with_oauth2_retry_forces_refresh_once(
         force=True,
         rejected_access_token="stale-token",  # noqa: S106
     )
-    db.session.expire.assert_called_once_with(token)
+    # Refresh owns synchronization; the retry wrapper must not reread after unlock.
+    synchronize.assert_not_called()
 
 
 @pytest.mark.parametrize("retry_fails", [False, True])
@@ -266,6 +351,11 @@ def test_execute_with_oauth2_retry_guards_both_attempts(
         "superset.utils.oauth2._oauth2_retry_active",
         ContextVar("test_oauth2_retry_active", default=outer_active),
     )
+    outer_tokens: dict[tuple[int, int], str | None] = {(99, 99): "outer-token"}
+    connection_tokens: ContextVar[dict[tuple[int, int], str | None] | None] = (
+        ContextVar("test_connection_tokens", default=outer_tokens)
+    )
+    mocker.patch("superset.utils.oauth2._oauth2_connection_tokens", connection_tokens)
     database = mocker.MagicMock(id=1)
     database.is_oauth2_enabled.return_value = True
     database.db_engine_spec.needs_oauth2.return_value = True
@@ -283,6 +373,12 @@ def test_execute_with_oauth2_retry_guards_both_attempts(
         nonlocal attempts
         attempts += 1
         assert is_oauth2_retry_active()
+        assert connection_tokens.get() is not outer_tokens
+        assert (
+            get_oauth2_access_token(DUMMY_OAUTH2_CONFIG, 1, 2, database.db_engine_spec)
+            is None
+        )
+        assert connection_tokens.get() == {(1, 2): None}
         if attempts == 1 or retry_fails:
             raise RuntimeError("token rejected")
         return "result"
@@ -304,8 +400,10 @@ def test_execute_with_oauth2_retry_guards_both_attempts(
     )
     assert is_oauth2_retry_active() is outer_active
 
+    assert connection_tokens.get() is outer_tokens
 
-def test_execute_with_oauth2_retry_expires_token_from_ambient_session(
+
+def test_execute_with_oauth2_retry_updates_token_from_ambient_session(
     mocker: MockerFixture,
 ) -> None:
     """The retry observes a forced refresh committed by an isolated session."""
@@ -455,6 +553,10 @@ def test_refresh_oauth2_token_deletes_token_on_oauth2_exception(
     db = mocker.patch("superset.utils.oauth2.db")
     retire = mocker.patch("superset.utils.oauth2._retire_token")
     mocker.patch("superset.utils.oauth2.DistributedLock")
+    lock_session = mocker.MagicMock()
+    mocker.patch(
+        "superset.utils.oauth2.Session", side_effect=[db.session, lock_session]
+    )
 
     class OAuth2ExceptionError(Exception):
         pass
@@ -477,6 +579,9 @@ def test_refresh_oauth2_token_deletes_token_on_oauth2_exception(
         refresh_oauth2_token(DUMMY_OAUTH2_CONFIG, 1, 1, db_engine_spec)
 
     retire.assert_called_once_with(db.session, token)
+    db.session.commit.assert_called_once_with()
+    db.session.close.assert_called_once_with()
+    lock_session.close.assert_called_once_with()
     db.session.flush.assert_called_once()
     assert (
         "OAuth2 token refresh failed: database_id=1 engine=postgresql "
@@ -496,6 +601,7 @@ def test_refresh_oauth2_token_starts_dance_for_vendor_exception(
     db = mocker.patch("superset.utils.oauth2.db")
     retire = mocker.patch("superset.utils.oauth2._retire_token")
     mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
 
     class VendorOAuthError(Exception):
         pass
@@ -556,6 +662,7 @@ def test_refresh_oauth2_token_keeps_token_on_other_exception(
     """
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
 
     class OAuth2ExceptionError(Exception):
         pass
@@ -601,6 +708,7 @@ def test_refresh_oauth2_token_network_error_raises_typed_error(
     db = mocker.patch("superset.utils.oauth2.db")
     retire = mocker.patch("superset.utils.oauth2._retire_token")
     mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
 
     class OAuth2ExceptionError(Exception):
         pass
@@ -641,6 +749,7 @@ def test_refresh_oauth2_token_no_access_token_in_response(
     """
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
     db_engine_spec = mocker.MagicMock()
     db_engine_spec.get_oauth2_fresh_token.return_value = {
         "error": "invalid_grant",
@@ -666,6 +775,7 @@ def test_refresh_oauth2_token_updates_refresh_token(
     """
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
     db_engine_spec = mocker.MagicMock()
     db_engine_spec.get_oauth2_fresh_token.return_value = {
         "access_token": "new-access-token",
@@ -697,6 +807,7 @@ def test_refresh_oauth2_token_keeps_refresh_token(
     """
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
     db_engine_spec = mocker.MagicMock()
     db_engine_spec.get_oauth2_fresh_token.return_value = {
         "access_token": "new-access-token",
@@ -727,6 +838,7 @@ def test_refresh_oauth2_token_refreshes_when_access_token_expired_under_lock(
     """
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
     db_engine_spec = mocker.MagicMock()
     db_engine_spec.get_oauth2_fresh_token.return_value = {
         "access_token": "new-access-token",
@@ -761,6 +873,7 @@ def test_refresh_oauth2_token_returns_existing_token_when_still_valid_under_lock
     """
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
     db_engine_spec = mocker.MagicMock()
     token = mocker.MagicMock()
     token.access_token = "fresh-access-token"  # noqa: S105
@@ -789,6 +902,10 @@ def test_refresh_oauth2_token_deletes_when_no_refresh_token_under_lock(
     db = mocker.patch("superset.utils.oauth2.db")
     retire = mocker.patch("superset.utils.oauth2._retire_token")
     mocker.patch("superset.utils.oauth2.DistributedLock")
+    lock_session = mocker.MagicMock()
+    mocker.patch(
+        "superset.utils.oauth2.Session", side_effect=[db.session, lock_session]
+    )
     db_engine_spec = mocker.MagicMock()
     token = mocker.MagicMock()
     token.access_token = "expired-token"  # noqa: S105
@@ -801,6 +918,9 @@ def test_refresh_oauth2_token_deletes_when_no_refresh_token_under_lock(
 
     assert result is None
     retire.assert_called_once_with(db.session, token)
+    db.session.commit.assert_called_once_with()
+    db.session.close.assert_called_once_with()
+    lock_session.close.assert_called_once_with()
     db_engine_spec.get_oauth2_fresh_token.assert_not_called()
 
 
@@ -816,6 +936,7 @@ def test_refresh_oauth2_token_returns_none_when_row_deleted_under_lock(
     """
     db = mocker.patch("superset.utils.oauth2.db")
     mocker.patch("superset.utils.oauth2.DistributedLock")
+    mocker.patch("superset.utils.oauth2.Session", return_value=db.session)
     db_engine_spec = mocker.MagicMock()
     db.session.query().filter_by().order_by().limit().first.return_value = None
 
@@ -1040,8 +1161,7 @@ def test_force_refresh_waits_out_lock_contention(
     ]
     db_engine_spec = mocker.MagicMock()
     token = mocker.MagicMock(access_token="winning-token")  # noqa: S106
-    token_query = db.session.query().populate_existing().filter_by()
-    token_query.order_by().limit().first.return_value = token
+    db.session.query().filter_by().order_by().limit().first.return_value = token
 
     result = force_refresh_oauth2_token(
         DUMMY_OAUTH2_CONFIG,
@@ -1129,6 +1249,7 @@ def test_execute_with_oauth2_retry_survives_lock_contention(
     Without contention tolerance the lock failure is not an OAuth2 error, so it
     escapes as an opaque `AcquireDistributedLockFailedException` and the chart fails.
     """
+    mocker.patch("superset.utils.oauth2._synchronize_oauth2_token")
     mocker.patch("time.sleep")  # avoid backoff delays in tests
     operation = mocker.Mock(side_effect=[RuntimeError("stale OAuth token"), "result"])
     database = mocker.MagicMock()
@@ -1306,3 +1427,74 @@ def test_execute_with_oauth2_retry_preserves_failed_flush_error(
     refresh.assert_not_called()
     db.session.rollback.assert_not_called()
     assert not is_oauth2_retry_active()
+
+
+def _seed_duplicate_tokens(session: Any) -> list[int]:
+    """
+    Create the token table without its unique index and seed duplicate rows.
+
+    Two rows share one (user_id, database_id) pair, as happens on databases where
+    the de-duplicating migration has not run; a third row belongs to another pair.
+    """
+    from sqlalchemy import text
+
+    from superset import db
+    from superset.models.core import DatabaseUserOAuth2Tokens
+
+    DatabaseUserOAuth2Tokens.metadata.create_all(db.session.get_bind())
+    session.execute(text("DROP INDEX idx_user_id_database_id"))
+    tokens = [
+        DatabaseUserOAuth2Tokens(user_id=1, database_id=1, access_token=name)  # noqa: S106
+        for name in ("older", "newer")
+    ] + [DatabaseUserOAuth2Tokens(user_id=2, database_id=1, access_token="other")]  # noqa: S106
+    session.add_all(tokens)
+    session.flush()
+    return [token.id for token in tokens]
+
+
+def test_find_latest_token_tolerates_duplicate_rows(session: Any) -> None:
+    """Duplicate rows for one pair resolve to the newest instead of raising."""
+    from superset.utils.oauth2 import _find_latest_token
+
+    _seed_duplicate_tokens(session)
+
+    token = _find_latest_token(session, 1, 1)
+    assert token is not None
+    assert token.access_token == "newer"  # noqa: S105
+    other = _find_latest_token(session, 2, 1)
+    assert other is not None
+    assert other.access_token == "other"  # noqa: S105
+    assert _find_latest_token(session, 3, 1) is None
+
+
+def test_retire_token_removes_older_duplicates_only(session: Any) -> None:
+    """
+    Retiring the newest duplicate must not resurrect an older row, and must
+    leave other pairs alone.
+    """
+    from superset.models.core import DatabaseUserOAuth2Tokens
+    from superset.utils.oauth2 import _find_latest_token, _retire_token
+
+    _seed_duplicate_tokens(session)
+    newest = _find_latest_token(session, 1, 1)
+    assert newest is not None
+
+    _retire_token(session, newest)
+
+    assert _find_latest_token(session, 1, 1) is None
+    remaining = session.query(DatabaseUserOAuth2Tokens).all()
+    assert [token.access_token for token in remaining] == ["other"]
+
+
+def test_retire_token_preserves_newer_issuance(session: Any) -> None:
+    """Rows issued after the observed token (higher id) survive the retirement."""
+    from superset.models.core import DatabaseUserOAuth2Tokens
+    from superset.utils.oauth2 import _retire_token
+
+    ids = _seed_duplicate_tokens(session)
+    older = session.get(DatabaseUserOAuth2Tokens, ids[0])
+
+    _retire_token(session, older)
+
+    remaining = session.query(DatabaseUserOAuth2Tokens).order_by("id").all()
+    assert [token.access_token for token in remaining] == ["newer", "other"]

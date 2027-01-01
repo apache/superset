@@ -753,6 +753,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         col_name: str,
         operator_enum: "ColumnOperatorEnum",
         value: Any,
+        extra_criteria: tuple[Any, ...] = (),
     ) -> Any:
         """Apply a filter on a many-to-many or one-to-many relationship column.
 
@@ -762,6 +763,9 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
         (sw, like, gt, etc.) don't make sense on a collection of related
         rows and raise a clear ValueError instead of producing a
         cryptic SQLAlchemy error at query time.
+
+        ``extra_criteria`` narrows which related rows count for every operator,
+        so a caller can limit the match to a subset of the related model.
         """
         pk_cols = inspect(column.property.mapper).primary_key
         if len(pk_cols) != 1:
@@ -783,7 +787,7 @@ class BaseDAO(CoreBaseDAO[T], Generic[T]):
             # soft-delete listener's loader criteria don't reach, so a row
             # whose only related rows are in the trash would still match.
             # Add the related model's `deleted_at IS NULL` explicitly.
-            conditions = (*criteria, *not_deleted)
+            conditions = (*criteria, *extra_criteria, *not_deleted)
             return column.any(sa.and_(*conditions)) if conditions else column.any()
 
         if operator_enum in (ColumnOperatorEnum.eq, ColumnOperatorEnum.ne):
