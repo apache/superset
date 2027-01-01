@@ -500,10 +500,6 @@ msgid "%s (copy from %s)"
 msgstr ""
 
 #, python-format
-msgid "%s (deleted)"
-msgstr ""
-
-#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -894,6 +890,10 @@ msgid "(archived)"
 msgstr ""
 
 msgid "(deleted or invalid type)"
+msgstr ""
+
+#, python-format
+msgid "(deleted) %s"
 msgstr ""
 
 msgid "(no description, click to see stack trace)"
@@ -1313,8 +1313,17 @@ msgstr ""
 msgid "A dashboard filter this report refers to no longer exists. Update the report to refer to active filters."
 msgstr ""
 
+msgid "A dashboard filter this report uses no longer exists. Remove it from the report, or pick a filter the dashboard still has."
+msgstr ""
+
 #, python-format
 msgid "A dashboard filter this report uses no longer exists: %(filters)s. The report will not be sent until you remove or replace it."
+msgstr ""
+
+msgid "A dashboard filter this report uses was deleted. Remove that row, or pick a filter the dashboard still has."
+msgstr ""
+
+msgid "A dashboard tab this report was sending no longer exists. Pick a tab the dashboard still has, or clear the tab selection."
 msgstr ""
 
 msgid "A database error occurred. Please try again shortly."
@@ -5214,6 +5223,14 @@ msgstr ""
 msgid "Could not save this schedule"
 msgstr ""
 
+#, python-format
+msgid "Could not update alert \"%(name)s\". %(reason)s"
+msgstr ""
+
+#, python-format
+msgid "Could not update report \"%(name)s\". %(reason)s"
+msgstr ""
+
 msgid "Could not validate the user in the current session."
 msgstr ""
 
@@ -5760,6 +5777,9 @@ msgid ""
 "Dashboard time range filters apply to temporal columns defined in\n"
 "          the filter section of each chart. Add temporal columns to the chart\n"
 "          filters to have this dashboard filter impact those charts."
+msgstr ""
+
+msgid "Dashboard tabs this report was sending no longer exist. Pick tabs the dashboard still has, or clear the tab selection."
 msgstr ""
 
 msgid "Dashboard time range limits could not be saved."
@@ -9663,10 +9683,6 @@ msgid "Invalid state."
 msgstr ""
 
 #, python-format
-msgid "Invalid tab ids: %(tab_ids)s"
-msgstr ""
-
-#, python-format
 msgid "Invalid temporal filter value for column %(column)s"
 msgstr ""
 
@@ -12804,6 +12820,9 @@ msgstr ""
 
 #, python-format
 msgid "Please specify the Dataset ID for the ``%(name)s`` metric in the Jinja macro."
+msgstr ""
+
+msgid "Please try again."
 msgstr ""
 
 msgid "Plot each time-shifted series across its full time range instead of truncating it to the main series. Useful for comparing a partial current period (e.g. today so far) against complete prior periods (e.g. all of yesterday)."
@@ -16936,6 +16955,10 @@ msgstr ""
 
 #, python-format
 msgid "The custom SQL expression %(expression)s could not be run against this dataset's database: %(error)s. Check that it only uses columns and functions this database supports."
+msgstr ""
+
+#, python-format
+msgid "The dashboard filter \"%(filter_name)s\" this report uses no longer exists. Remove it from the report, or pick a filter the dashboard still has."
 msgstr ""
 
 msgid "The dashboard has been saved"
@@ -22161,10 +22184,6 @@ msgstr ""
 
 #, python-format
 msgid "nativeFilters[%(idx)s].filterValues must be a list"
-msgstr ""
-
-#, python-format
-msgid "nativeFilters[%(idx)s].nativeFilterId '%(filter_id)s' does not exist on the dashboard"
 msgstr ""
 
 #, python-format

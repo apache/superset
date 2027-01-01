@@ -3109,7 +3109,10 @@ def test_create_with_an_invalid_tab_id_keeps_the_tab_error(
     errors = save_errors(time_board(), stored)
 
     assert ReportScheduleInvalidError(exceptions=errors).normalized_messages() == {
-        "extra": ["Invalid tab ids: {'TAB-NOPE'}"]
+        "extra": [
+            "A dashboard tab this report was sending no longer exists. Pick a tab "
+            "the dashboard still has, or clear the tab selection."
+        ]
     }
 
 

@@ -74,7 +74,7 @@ def test_raise_exception_for_invalid_tab_ids(tabbed_dashboard: Dashboard) -> Non
                 "extra": {"dashboard": {"activeTabs": ["TAB-INVALID_ID"]}},
             }
         ).run()
-    assert "Invalid tab ids" in str(exc_info.value.normalized_messages())
+    assert "no longer exists" in str(exc_info.value.normalized_messages())
 
     with pytest.raises(ReportScheduleInvalidError) as exc_info:
         CreateReportScheduleCommand(
@@ -90,4 +90,4 @@ def test_raise_exception_for_invalid_tab_ids(tabbed_dashboard: Dashboard) -> Non
                 },
             }
         ).run()
-    assert "Invalid tab ids" in str(exc_info.value.normalized_messages())
+    assert "no longer exists" in str(exc_info.value.normalized_messages())

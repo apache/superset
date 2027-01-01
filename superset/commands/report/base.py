@@ -512,9 +512,22 @@ class BaseReportScheduleCommand(BaseCommand):
                     invalid_tab_ids.add(anchor_id)
 
         if invalid_tab_ids:
+            # The owner sees this when they save or switch the report back on, so
+            # it says what to do about it. The tab is gone from the layout and the
+            # report only ever stored its id, so there is no title left to name.
             exceptions.append(
                 ValidationError(
-                    _("Invalid tab ids: %(tab_ids)s", tab_ids=str(invalid_tab_ids)),
+                    _(
+                        "A dashboard tab this report was sending no longer exists. "
+                        "Pick a tab the dashboard still has, or clear the tab "
+                        "selection."
+                    )
+                    if len(invalid_tab_ids) == 1
+                    else _(
+                        "Dashboard tabs this report was sending no longer exist. "
+                        "Pick tabs the dashboard still has, or clear the tab "
+                        "selection."
+                    ),
                     "extra",
                 )
             )
@@ -625,13 +638,23 @@ class BaseReportScheduleCommand(BaseCommand):
                     if isinstance(f, dict) and isinstance(f.get("id"), str)
                 }
             if filter_id not in valid_filter_ids:
+                # Named after the filter the report saved rather than its id: the
+                # owner meets this message on save and on the list's Active
+                # toggle, where an id tells them nothing about what to fix.
+                filter_name = native_filter.get("filterName")
                 exceptions.append(
                     ValidationError(
                         _(
-                            "nativeFilters[%(idx)s].nativeFilterId '%(filter_id)s' "
-                            "does not exist on the dashboard",
-                            idx=idx,
-                            filter_id=filter_id,
+                            'The dashboard filter "%(filter_name)s" this report '
+                            "uses no longer exists. Remove it from the report, or "
+                            "pick a filter the dashboard still has.",
+                            filter_name=filter_name,
+                        )
+                        if isinstance(filter_name, str) and filter_name.strip()
+                        else _(
+                            "A dashboard filter this report uses no longer exists. "
+                            "Remove it from the report, or pick a filter the "
+                            "dashboard still has."
                         ),
                         "extra",
                     )

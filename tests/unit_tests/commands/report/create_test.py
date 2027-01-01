@@ -241,7 +241,7 @@ def test_validate_report_extra_null_position_json_is_an_empty_layout() -> None:
     command._validate_report_extra(exceptions)
 
     assert len(exceptions) == 1
-    assert "Invalid tab ids" in str(exceptions[0].messages)
+    assert "no longer exists" in str(exceptions[0].messages)
 
 
 @pytest.mark.parametrize(
@@ -317,8 +317,9 @@ def test_validate_report_extra_skips_non_string_filter_ids() -> None:
     command._validate_report_extra(exceptions)
 
     assert len(exceptions) == 1
-    assert "NATIVE_FILTER-1" in str(exceptions[0].messages)
-    assert "does not exist" in str(exceptions[0].messages)
+    # The refusal is about the filter the report stored; it carries no id.
+    assert "no longer exists" in str(exceptions[0].messages)
+    assert "NATIVE_FILTER" not in str(exceptions[0].messages)
 
 
 def test_validate_report_extra_malformed_json_metadata() -> None:

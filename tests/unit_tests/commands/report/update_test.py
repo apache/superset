@@ -558,7 +558,7 @@ def test_update_rejects_invalid_active_tab_ids(mocker: MockerFixture) -> None:
         cmd.validate()
     messages = _get_validation_messages(exc_info)
     assert "extra" in messages
-    assert "invalid tab ids" in messages["extra"].lower()
+    assert "no longer exists" in messages["extra"].lower()
 
 
 def test_update_accepts_valid_active_tab_ids(mocker: MockerFixture) -> None:
@@ -736,6 +736,7 @@ def _stale_extra_model(mocker: MockerFixture, *, active: bool) -> Mock:
             "nativeFilters": [
                 {
                     "nativeFilterId": "NATIVE_FILTER-deleted",
+                    "filterName": "State",
                     "columnName": "state",
                     "filterType": "filter_select",
                     "filterValues": ["TX"],
@@ -765,7 +766,7 @@ def test_reenable_rejected_when_stored_filter_was_deleted(
         cmd.validate()
     messages = _get_validation_messages(exc_info)
     assert "extra" in messages
-    assert "NATIVE_FILTER-deleted" in messages["extra"]
+    assert '"State"' in messages["extra"]
 
 
 def _deleted_anchor_model(mocker: MockerFixture) -> Mock:
@@ -793,7 +794,7 @@ def test_reenable_rejected_when_stored_anchor_tab_was_deleted(
         cmd.validate()
     messages = _get_validation_messages(exc_info)
     assert "extra" in messages
-    assert "invalid tab ids" in messages["extra"].lower()
+    assert "no longer exists" in messages["extra"].lower()
 
 
 @patch.dict(
@@ -865,7 +866,7 @@ def test_reenable_still_rejected_when_a_used_anchor_tab_was_deleted(
 
     with pytest.raises(ReportScheduleInvalidError) as exc_info:
         cmd.validate()
-    assert "TAB-deleted" in _get_validation_messages(exc_info)["extra"]
+    assert "no longer exists" in _get_validation_messages(exc_info)["extra"]
 
 
 @patch.dict(
@@ -914,7 +915,7 @@ def test_reenable_checks_filters_on_a_non_object_layout(
 
     with pytest.raises(ReportScheduleInvalidError) as exc_info:
         cmd.validate()
-    assert "NATIVE_FILTER-deleted" in _get_validation_messages(exc_info)["extra"]
+    assert '"State"' in _get_validation_messages(exc_info)["extra"]
 
 
 @pytest.mark.parametrize("json_metadata", ["[]", '"a string"'])
@@ -957,7 +958,7 @@ def test_reenable_with_null_metadata_reports_the_missing_filter(
 
     with pytest.raises(ReportScheduleInvalidError) as exc_info:
         cmd.validate()
-    assert "NATIVE_FILTER-deleted" in _get_validation_messages(exc_info)["extra"]
+    assert '"State"' in _get_validation_messages(exc_info)["extra"]
 
 
 def test_reenable_with_null_filter_configuration_reports_the_missing_filter(
@@ -973,7 +974,7 @@ def test_reenable_with_null_filter_configuration_reports_the_missing_filter(
 
     with pytest.raises(ReportScheduleInvalidError) as exc_info:
         cmd.validate()
-    assert "NATIVE_FILTER-deleted" in _get_validation_messages(exc_info)["extra"]
+    assert '"State"' in _get_validation_messages(exc_info)["extra"]
 
 
 @patch.dict(
@@ -995,7 +996,7 @@ def test_reenable_survives_non_object_filter_configuration_entries(
     with pytest.raises(ReportScheduleInvalidError) as exc_info:
         cmd.validate()
     messages = _get_validation_messages(exc_info)
-    assert "does not exist on the dashboard" in messages["extra"]
+    assert "no longer exists" in messages["extra"]
 
 
 @patch.dict(
@@ -1180,3 +1181,65 @@ def test_reenable_ignores_the_old_dashboard_of_a_report_already_on_a_chart(
     model.chart_id = 7
     _setup_mocks(mocker, model)
     UpdateReportScheduleCommand(model_id=1, data={"active": True}).validate()
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_refusal_names_the_filter_and_carries_no_id(
+    mocker: MockerFixture,
+) -> None:
+    """The owner meets this on the list's Active toggle, where an id says nothing."""
+    model = _stale_extra_model(mocker, active=False)
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    message = _get_validation_messages(exc_info)["extra"]
+    assert 'The dashboard filter "State" this report uses no longer exists.' in message
+    assert "NATIVE_FILTER" not in message
+    assert "nativeFilterId" not in message
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_refusal_without_a_saved_filter_name_still_reads_plainly(
+    mocker: MockerFixture,
+) -> None:
+    """A report saved before names were stored has no name to fall back on."""
+    model = _stale_extra_model(mocker, active=False)
+    del model.extra["dashboard"]["nativeFilters"][0]["filterName"]
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    message = _get_validation_messages(exc_info)["extra"]
+    assert "A dashboard filter this report uses no longer exists." in message
+    assert "NATIVE_FILTER" not in message
+
+
+@patch.dict(
+    "superset.extensions.feature_flag_manager._feature_flags",
+    {"ALERT_REPORT_TABS": True},
+)
+def test_reenable_refusal_over_a_deleted_tab_carries_no_id(
+    mocker: MockerFixture,
+) -> None:
+    """A deleted tab leaves no title behind, but the id is no use to the owner."""
+    model = _deleted_anchor_model(mocker)
+    _setup_mocks(mocker, model)
+
+    cmd = UpdateReportScheduleCommand(model_id=1, data={"active": True})
+
+    with pytest.raises(ReportScheduleInvalidError) as exc_info:
+        cmd.validate()
+    message = _get_validation_messages(exc_info)["extra"]
+    assert "A dashboard tab this report was sending no longer exists." in message
+    assert "TAB-" not in message
