@@ -1896,12 +1896,16 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         be first and one raises ``RuntimeError: dictionary changed size during
         iteration``. Importing it here, while the process is still
         single-threaded, makes later imports a no-op. Drivers that are not
-        installed are skipped.
+        installed, or that fail to import, are skipped (the latter with a warning).
         """
         try:
             import snowflake.connector  # noqa: F401
         except ImportError:
             logger.debug("snowflake.connector is not installed; skipping preload")
+        except Exception:  # pylint: disable=broad-except
+            # An optional preload must never stop startup; the driver will
+            # surface the same error if and when it is actually used.
+            logger.warning("Could not preload snowflake.connector", exc_info=True)
 
     def setup_soft_delete_listener(self) -> None:
         """Register the global soft-delete filter on the SQLAlchemy Session.

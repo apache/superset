@@ -61,3 +61,28 @@ def test_app_startup_imports_snowflake_connector() -> None:
     )
 
     assert result.returncode == 0, result.stderr
+
+
+def test_preload_driver_modules_tolerates_import_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A non-ImportError at import time (e.g. a bad SNOWFLAKE_HOME) must not
+    stop startup."""
+    from superset.initialization import SupersetAppInitializer
+
+    def _raise(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("could not determine home directory")
+
+    monkeypatch.delitem(sys.modules, "snowflake.connector", raising=False)
+    import builtins
+
+    real_import = builtins.__import__
+
+    def fake_import(name: str, *args: object, **kwargs: object) -> object:
+        if name == "snowflake.connector":
+            return _raise()
+        return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+
+    SupersetAppInitializer.preload_driver_modules()
