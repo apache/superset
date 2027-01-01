@@ -22,7 +22,7 @@ prompt to add the x-axis to filters when the column name case didn't match
 exactly (e.g., 'order_date' vs 'OrderDate').
 """
 
-from typing import Any, Dict
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -189,7 +189,7 @@ class TestNormalizeFilters:
         self, mock_dataset_context: DatasetContext
     ) -> None:
         """Test that filter column names are normalized."""
-        config_dict: Dict[str, Any] = {
+        config_dict: dict[str, Any] = {
             "filters": [
                 {"column": "productline", "op": "=", "value": "Classic Cars"},
                 {"column": "ORDERDATE", "op": ">", "value": "2023-01-01"},

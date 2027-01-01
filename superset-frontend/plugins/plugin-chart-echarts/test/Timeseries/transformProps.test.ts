@@ -1758,6 +1758,31 @@ test('derives custom legend items from a single-object custom series override', 
   ]);
 });
 
+test('recolors only the matching custom legend item for a series array override', () => {
+  const getItems = (echartOptions?: string) =>
+    getCustomLegend(
+      transformProps(
+        createTestChartProps({
+          formData: {
+            ...formData,
+            echartOptions,
+            legendOrientation: LegendOrientation.Top,
+            legendType: LegendType.Plain,
+            showLegend: true,
+          },
+        }),
+      ),
+    )?.items;
+  const [sanFrancisco, newYork] = getItems() ?? [];
+
+  expect(
+    getItems(
+      "{ series: [{ name: 'San Francisco', itemStyle: { color: '#123456' } }] }",
+    ),
+  ).toEqual([{ ...sanFrancisco, color: '#123456' }, newYork]);
+  expect(newYork.name).toBe('New York');
+});
+
 test('keeps a hidden native legend model active for custom legend dispatch actions', () => {
   const transformed = transformProps(
     createTestChartProps({

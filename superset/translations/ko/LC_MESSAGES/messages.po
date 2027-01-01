@@ -17,7 +17,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-23 03:09+0000\n"
+"POT-Creation-Date: 2026-12-28 06:39+0000\n"
 "PO-Revision-Date: 2019-02-02 22:28+0900\n"
 "Last-Translator: \n"
 "Language: ko\n"
@@ -559,6 +559,10 @@ msgid "%s (copy from %s)"
 msgstr "%s (%s에서 복사)"
 
 #, python-format
+msgid "%s (deleted)"
+msgstr ""
+
+#, python-format
 msgid "%s (missing)"
 msgstr ""
 
@@ -699,6 +703,12 @@ msgid "%s column(s)"
 msgstr "%s개 열"
 
 #, python-format
+msgid ""
+"%s could not be tagged because you don’t have edit permissions to all "
+"selected objects."
+msgstr ""
+
+#, python-format
 msgid "%s created, %s skipped, %s failed"
 msgstr ""
 
@@ -765,12 +775,6 @@ msgstr[0] "항목 %s개"
 #, python-format
 msgid "%s item(s)"
 msgstr "%s개 항목"
-
-#, python-format
-msgid ""
-"%s items could not be tagged because you don’t have edit permissions to "
-"all selected objects."
-msgstr "선택한 항목 중 편집 권한이 없는 항목이 있어 %s개 항목에 태그를 지정하지 못했습니다."
 
 #, python-format
 msgid "%s key"
@@ -850,6 +854,11 @@ msgstr[0] "%s초 전"
 #, python-format
 msgid "%s saved metric(s)"
 msgstr "저장된 메트릭 %s개"
+
+#, python-format
+msgid "%s saved query"
+msgid_plural "%s saved queries"
+msgstr[0] ""
 
 #, python-format
 msgid "%s second"
@@ -1392,6 +1401,17 @@ msgstr ""
 " 않으므로 해당 컨트롤의 범위에서 이 차트를 제거하세요. 다른 필터나 컨트롤의 경우 필드 또는 저장된 값을 초기화한 후 다시 "
 "선택하세요. 다른 시맨틱 뷰를 대상으로 하는 경우 해당 범위에서 이 차트를 제거하세요."
 
+msgid ""
+"A dashboard filter this report refers to no longer exists. Update the "
+"report to refer to active filters."
+msgstr ""
+
+#, python-format
+msgid ""
+"A dashboard filter this report uses no longer exists: %(filters)s. The "
+"report will not be sent until you remove or replace it."
+msgstr ""
+
 msgid "A database error occurred. Please try again shortly."
 msgstr ""
 
@@ -1487,6 +1507,11 @@ msgid ""
 "A multiplier applied to the point radius. Use this to uniformly scale all"
 " points."
 msgstr "포인트 반지름에 곱하는 배율입니다. 모든 포인트의 크기를 같은 비율로 조정할 때 사용하세요."
+
+msgid ""
+"A new canvas is created with the same charts, filters and layout. This "
+"dashboard is not changed."
+msgstr ""
 
 msgid "A new chart and dashboard will be created."
 msgstr "새 차트와 대시보드가 생성됩니다."
@@ -3474,6 +3499,12 @@ msgstr "막대 차트는 메트릭을 일련의 막대로 보여 줍니다."
 msgid "Bar orientation"
 msgstr "막대 방향"
 
+msgid ""
+"Bar series on a numeric x-axis use a categorical axis by default, so bars"
+" do not overflow and tick labels line up with the data. Enable to use a "
+"continuous numeric axis that preserves spacing for missing values."
+msgstr ""
+
 msgid "Base"
 msgstr "기본"
 
@@ -4010,6 +4041,13 @@ msgstr "시스템 기본 테마 또는 다크 테마로 설정된 테마는 삭�
 msgid "Cannot find the table (%s) metadata."
 msgstr "테이블 (%s) 메타데이터를 찾을 수 없습니다."
 
+#, python-format
+msgid ""
+"Cannot flatten the result: the column(s) %(names)s are present both as an"
+" index level and as a column. Rename or remove the duplicate column or "
+"dimension."
+msgstr ""
+
 msgid "Cannot have multiple credentials for the SSH Tunnel"
 msgstr "SSH 터널에 대한 자격 증명이 여러 개일 수 없습니다"
 
@@ -4045,6 +4083,9 @@ msgid "Canvas could not be updated."
 msgstr ""
 
 msgid "Canvas parameters are invalid."
+msgstr ""
+
+msgid "Canvas title"
 msgstr ""
 
 msgid "Canvases"
@@ -5058,11 +5099,11 @@ msgid ""
 "table."
 msgstr "테이블에서 지역/주/도 등 행정 구역의 ISO 3166-2 코드가 들어 있는 열입니다."
 
-msgid "Column containing latitude data"
-msgstr "위도 데이터를 포함하는 열"
+msgid "Column containing latitude data, in decimal degrees"
+msgstr ""
 
-msgid "Column containing longitude data"
-msgstr "경도 데이터를 포함하는 열"
+msgid "Column containing longitude data, in decimal degrees"
+msgstr ""
 
 msgid "Column data types"
 msgstr "열 데이터 유형"
@@ -5451,6 +5492,9 @@ msgstr "계속"
 msgid "Continuous"
 msgstr "연속"
 
+msgid "Continuous numeric axis"
+msgstr ""
+
 msgid "Contours"
 msgstr "등고선"
 
@@ -5785,6 +5829,12 @@ msgstr "새 태그를 만들어 차트나 대시보드 같은 기존 항목에 �
 msgid "Create and explore dataset"
 msgstr "데이터셋 만들기 및 탐색"
 
+msgid "Create canvas"
+msgstr ""
+
+msgid "Create canvas from dashboard"
+msgstr ""
+
 msgid "Create chart"
 msgstr "차트 만들기"
 
@@ -6054,6 +6104,9 @@ msgstr "날짜/시간"
 #, python-format
 msgid "DB column %(col_name)s has unknown type: %(value_type)s"
 msgstr "데이터베이스 열 %(col_name)s의 유형을 알 수 없습니다: %(value_type)s"
+
+msgid "DB engine"
+msgstr ""
 
 msgid "DD/MM format dates, international and European format"
 msgstr "DD/MM 형식 날짜, 국제 및 유럽 형식"
@@ -6528,6 +6581,9 @@ msgstr "데이터셋 이름 변경됨"
 msgid "Dataset renamed to '%s'"
 msgstr "데이터셋 이름이 '%s'(으)로 변경됨"
 
+msgid "Dataset saved, columns not refreshed"
+msgstr ""
+
 #, python-format
 msgid "Dataset schema is invalid, caused by: %(error)s"
 msgstr "데이터셋 스키마가 유효하지 않습니다. 원인: %(error)s"
@@ -6587,9 +6643,6 @@ msgstr "데이터 소스"
 
 msgid "Date Time Format"
 msgstr "날짜 및 시간 형식"
-
-msgid "Date arithmetic out of range"
-msgstr ""
 
 #, python-format
 msgid "Date arithmetic out of range: %(phrase)s"
@@ -7482,6 +7535,9 @@ msgid ""
 msgstr ""
 "툴팁 내용을 지정하려면 열과 메트릭을 여기로 드래그하세요. 순서가 중요합니다. 항목은 툴팁에 같은 순서로 표시됩니다. 버튼을 "
 "클릭하면 열과 메트릭을 직접 선택할 수 있습니다."
+
+msgid "Drag to move"
+msgstr ""
 
 msgid "Drag to reorder"
 msgstr "드래그하여 순서 변경"
@@ -8712,6 +8768,12 @@ msgid ""
 " %(quota)d bytes."
 msgstr "확장 기능 '%(extension_id)s'이(가) 영구 저장소 할당량 %(quota)d바이트를 초과했습니다."
 
+#, python-format
+msgid ""
+"Extension '%(extension_id)s' has reached the limit of %(limit)d shared "
+"keys created over the REST API. Remove a key or wait for one to expire."
+msgstr ""
+
 msgid "Extensions"
 msgstr "확장 기능"
 
@@ -8845,6 +8907,10 @@ msgstr "차트 데이터를 내보내지 못했습니다. 다시 시도하거나
 
 msgid "Failed to fetch API keys"
 msgstr "API 키를 가져오지 못했습니다"
+
+#, python-format
+msgid "Failed to fetch user info: %s"
+msgstr ""
 
 msgid "Failed to generate chart edit URL"
 msgstr "차트 편집 URL 생성에 실패했습니다"
@@ -9319,8 +9385,8 @@ msgid "Font size for the smallest value in the list"
 msgstr "목록에서 가장 작은 값의 글꼴 크기"
 
 msgid ""
-"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake and Redshift, "
-"shows a button to compute cost before running a query."
+"For BigQuery, Presto, Trino, Postgres, Oracle, Snowflake, Redshift and "
+"ClickHouse, shows a button to compute cost before running a query."
 msgstr ""
 
 msgid ""
@@ -11113,6 +11179,9 @@ msgstr ""
 msgid "Link Copied!"
 msgstr "링크가 복사되었습니다!"
 
+msgid "Link URL"
+msgstr ""
+
 #, python-format
 msgid "Linked to %(parent)s by"
 msgstr ""
@@ -11476,6 +11545,9 @@ msgid ""
 " their validation guards."
 msgstr "MCP 지리 계약으로 만든 차트임을 표시해 차트 편집 화면이 해당 차트의 유효성 검사를 유지하도록 합니다."
 
+msgid "Marks scanned"
+msgstr ""
+
 msgid ""
 "Marks the column as a time column for time range filters and time grains."
 " If the column type in the database is not a date or timestamp, set a "
@@ -11733,6 +11805,9 @@ msgstr "메트릭 이름 [%s]이(가) 중복되었습니다"
 
 msgid "Metric percent change in value from `since` to `until`"
 msgstr "`since`에서 `until`까지의 메트릭 값 변화율"
+
+msgid "Metric separator"
+msgstr ""
 
 msgid "Metric that defines the size of the bubble"
 msgstr "버블 크기를 정하는 메트릭"
@@ -12227,6 +12302,9 @@ msgstr "초당 바이트를 비트로 환산한 네트워크 처리량 (1000000 
 msgid "New"
 msgstr "새로 만들기"
 
+msgid "New canvas"
+msgstr ""
+
 msgid "New chart"
 msgstr "새 차트"
 
@@ -12453,6 +12531,9 @@ msgid "No multilayer deck.gl charts are currently added to this dashboard."
 msgstr "현재 이 대시보드에 추가된 다중 레이어 deck.gl 차트가 없습니다."
 
 msgid "No native filters affect this chart."
+msgstr ""
+
+msgid "No numeric metric values returned for this range."
 msgstr ""
 
 msgid "No partition column is set."
@@ -12905,9 +12986,6 @@ msgstr "10월"
 msgid "Off"
 msgstr "끔"
 
-msgid "Offline"
-msgstr "오프라인"
-
 msgid "Older history exists but is beyond what can be shown here."
 msgstr "더 오래된 기록이 있지만 여기에는 표시할 수 없습니다."
 
@@ -13087,6 +13165,9 @@ msgstr "새 차트로 열기"
 msgid "Open as new dashboard"
 msgstr "새 대시보드로 열기"
 
+msgid "Open canvas"
+msgstr ""
+
 msgid "Open chart in new tab"
 msgstr "새 탭에서 차트 열기"
 
@@ -13202,6 +13283,9 @@ msgstr ""
 msgid "Optional name of the data column."
 msgstr "데이터 열의 이름입니다. 선택 사항입니다."
 
+msgid "Optional secondary metric displayed alongside the primary metric (X/Y)"
+msgstr ""
+
 msgid "Optional warning about use of this metric"
 msgstr "이 메트릭을 사용할 때 표시할 경고 (선택 사항)"
 
@@ -13230,9 +13314,6 @@ msgid "Options"
 msgstr "옵션"
 
 msgid "Options outside the time range limit are disabled."
-msgstr ""
-
-msgid "Options unavailable: the semantic view has changed"
 msgstr ""
 
 msgid "Or choose from all databases"
@@ -13492,6 +13573,9 @@ msgid ""
 " are pruned"
 msgstr "부모 높이 대비 높이 비율이 이 값 미만인 파티션은 제거됩니다"
 
+msgid "Parts scanned"
+msgstr ""
+
 msgid "Password"
 msgstr "비밀번호"
 
@@ -13537,6 +13621,9 @@ msgstr "탭이 비활성 상태이면 자동 새로고침 일시 정지"
 
 msgid "Pause auto-refresh"
 msgstr "자동 새로고침 일시 정지"
+
+msgid "Paused: unit no longer available"
+msgstr ""
 
 msgid "Pending"
 msgstr "대기 중"
@@ -14275,6 +14362,9 @@ msgstr "순위"
 
 msgid "Ratio"
 msgstr "비율"
+
+msgid "Ratio (%)"
+msgstr ""
 
 msgid ""
 "Raw epoch conversion does not specify the partition bucket. Use the "
@@ -15227,6 +15317,9 @@ msgid "Rows per page, 0 means no pagination"
 msgstr "페이지당 행 수(0이면 페이지를 나누지 않음)"
 
 msgid "Rows per page. Viewers can change it under the table."
+msgstr ""
+
+msgid "Rows scanned"
 msgstr ""
 
 msgid "Rows shown per parent"
@@ -17477,6 +17570,9 @@ msgstr "실행 중지 (Ctrl + e)"
 msgid "Stop running (Ctrl + x)"
 msgstr "실행 중지 (Ctrl + x)"
 
+msgid "Stopped"
+msgstr ""
+
 msgid "Stopped an unsafe database connection"
 msgstr "안전하지 않은 데이터베이스 연결이 중지되었습니다"
 
@@ -17785,6 +17881,13 @@ msgstr ""
 msgid "Table cache timeout"
 msgstr "테이블 캐시 만료 시간"
 
+#, python-brace-format
+msgid ""
+"Table chart only. Show cells as links that open in a new tab. {value} is "
+"replaced with the cell value, for example "
+"https://example.com/items/{value}. Exports keep the plain value."
+msgstr ""
+
 msgid "Table columns"
 msgstr "테이블 열"
 
@@ -17854,9 +17957,10 @@ msgstr "태그 매개변수가 유효하지 않습니다."
 msgid "Tag updated"
 msgstr "태그를 수정했습니다"
 
+#. i18n: %s is a count with a type, such as "2 charts"
 #, python-format
-msgid "Tagged %s %ss"
-msgstr "%s개 %s에 태그를 지정했습니다"
+msgid "Tagged %s"
+msgstr ""
 
 msgid "Tagged Object could not be deleted."
 msgstr "태그된 항목을 삭제할 수 없습니다."
@@ -18002,6 +18106,9 @@ msgstr "텍스트 / 마크다운"
 
 msgid "Text align"
 msgstr "텍스트 정렬"
+
+msgid "Text displayed between the primary and secondary metrics"
+msgstr ""
 
 msgid "Text embedded in email"
 msgstr "이메일에 포함된 텍스트"
@@ -18227,10 +18334,31 @@ msgstr ""
 msgid "The canvas changed too much since your revision; reload it."
 msgstr ""
 
+msgid "The canvas could not be created."
+msgstr ""
+
+#, python-format
+msgid "The canvas could not be renamed: %s"
+msgstr ""
+
+msgid "The canvas is ready. Everything on the dashboard was carried over."
+msgstr ""
+
+msgid ""
+"The canvas is ready. These parts of the dashboard have no canvas "
+"equivalent and were left out:"
+msgstr ""
+
 msgid ""
 "The canvas was replaced since this draft started, so all your changes "
 "were reapplied to it without checking what they overwrite. Review them, "
 "then save."
+msgstr ""
+
+msgid ""
+"The canvas was saved after its history loaded, so the restore was "
+"cancelled to keep that save. Reload the history and choose the version to"
+" restore again."
 msgstr ""
 
 #, python-format
@@ -18404,6 +18532,11 @@ msgid "The dashboard layout (position_json) is not a JSON object"
 msgstr ""
 
 msgid ""
+"The dashboard tab this report was sending no longer exists. Select a tab "
+"before saving, or the report will send the whole dashboard."
+msgstr ""
+
+msgid ""
 "The dashboard this report targets was deleted. Restore the dashboard, or "
 "update the report to point at an active dashboard."
 msgstr "이 리포트의 대상 대시보드가 삭제되었습니다. 대시보드를 복원하거나, 활성 상태인 대시보드를 가리키도록 리포트를 수정하세요."
@@ -18553,6 +18686,15 @@ msgid ""
 msgstr ""
 "데이터셋을 연 이후 다른 사용자 또는 브라우저 탭에서 데이터셋이 변경되었습니다. 다시 열어 최신 버전을 불러온 후 변경 사항을 다시"
 " 적용하세요."
+
+#, python-format
+msgid ""
+"The dataset was saved, but its columns could not be refreshed from its "
+"SQL: %(error)s"
+msgstr ""
+
+msgid "The dataset was saved, but its columns could not be refreshed."
+msgstr ""
 
 msgid "The datasource couldn't be loaded"
 msgstr "데이터 소스를 불러올 수 없습니다"
@@ -19618,6 +19760,9 @@ msgstr "%(mapped)s의 값 변환이 필터를 미러링하지 않으므로 쿼�
 msgid "The values overlap other breakpoint values"
 msgstr "값이 다른 구간 경계 값과 겹칩니다"
 
+msgid "The version list could not be reloaded, so Restore is unavailable."
+msgstr ""
+
 msgid "The version of the service"
 msgstr "서비스 버전"
 
@@ -20531,6 +20676,9 @@ msgid "This filter needs a value before the changes can be applied: %s"
 msgid_plural "These filters need a value before the changes can be applied: %s"
 msgstr[0] ""
 
+msgid "This filter's semantic view changed; an editor has to update the filter."
+msgstr ""
+
 msgid "This folder is currently empty"
 msgstr "이 폴더는 현재 비어 있습니다"
 
@@ -20720,6 +20868,12 @@ msgstr ""
 msgid ""
 "This query asks for more rows than this semantic provider can return. "
 "Request fewer rows, add filters, or go back to an earlier page."
+msgstr ""
+
+#, python-format
+msgid ""
+"This report refers to %(missing)s, which no longer exists on the "
+"dashboard. Update the report to refer to active filters."
 msgstr ""
 
 #, python-format
@@ -21899,6 +22053,9 @@ msgstr "알 수 없는 사용자"
 
 msgid "Unknown value"
 msgstr "알 수 없는 값"
+
+msgid "Unnamed filter"
+msgstr ""
 
 msgid "Unpin"
 msgstr "고정 해제"
@@ -23323,8 +23480,8 @@ msgid ""
 msgstr ""
 
 #, python-format
-msgid "You are adding tags to %s %ss"
-msgstr "%s개 %s에 태그를 추가합니다"
+msgid "You are adding tags to %s"
+msgstr ""
 
 msgid ""
 "You are already subscribed to this chart. Your existing report has been "
@@ -23713,6 +23870,12 @@ msgid ""
 "match this new dataset have been retained."
 msgstr "데이터셋을 변경했습니다. 새 데이터셋과 일치하는 데이터(열, 메트릭)가 있는 컨트롤은 그대로 유지했습니다."
 
+msgid ""
+"Your Snowflake trial has expired and your warehouses are suspended. The "
+"Snowflake account owner needs to add billing information in the Snowflake"
+" web UI to re-enable access."
+msgstr ""
+
 msgid "Your account is activated. You can sign in with your credentials."
 msgstr ""
 
@@ -23912,6 +24075,9 @@ msgid ""
 msgstr ""
 "[선택 사항] 이 보조 메트릭은 기본 메트릭에 대한 비율로 색상을 정의하는 데 사용됩니다. 생략하면 색상은 범주형이며 레이블을 "
 "기반으로 합니다"
+
+msgid "[unknown error]"
+msgstr ""
 
 msgid "[untitled customization]"
 msgstr "[제목 없는 사용자 지정]"
@@ -24171,6 +24337,9 @@ msgstr "CSS"
 
 msgid "css_template"
 msgstr "CSS 템플릿"
+
+msgid "ctrl + click"
+msgstr ""
 
 msgid "cumsum"
 msgstr "cumsum"
@@ -24704,6 +24873,9 @@ msgstr "nativeFilters[%(idx)s].nativeFilterId '%(filter_id)s'가 대시보드에
 msgid "nativeFilters[%(idx)s].nativeFilterId must be a non-empty string"
 msgstr "nativeFilters[%(idx)s].nativeFilterId는 비어 있지 않은 문자열이어야 합니다"
 
+msgid "new label"
+msgstr ""
+
 msgid "no SQL validator is configured"
 msgstr "SQL 검증기가 구성되어 있지 않습니다"
 
@@ -25151,3 +25323,6 @@ msgstr[0] "…외 %s개의 차트"
 
 msgid "№"
 msgstr "№"
+
+msgid "⌘ + click"
+msgstr ""

@@ -35,6 +35,7 @@ from superset import security_manager
 from superset.charts.schemas import ImportV1ChartSchema
 from superset.commands.chart.export import ExportChartsCommand
 from superset.commands.chart.importers.v1 import utils as chart_import_utils
+from superset.commands.database.importers.v1 import utils as database_import_utils
 from superset.commands.exceptions import CommandInvalidError, ImportFailedError
 from superset.connectors.sqla.models import SqlaTable
 from superset.models.core import Database
@@ -204,8 +205,13 @@ def test_dependency_failure_precedes_any_bundle_write(
     module: ModuleType = importlib.import_module(module_name)
     importer: Any = getattr(module, command_name)
     writes: list[Mock] = []
+    # Charts and dashboards import databases through the shared helper, which
+    # looks ``import_database`` up in the database importer's module.
+    database_target: ModuleType = (
+        module if hasattr(module, "import_database") else database_import_utils
+    )
     for target, name in (
-        (module, "import_database"),
+        (database_target, "import_database"),
         (module, "import_dataset"),
         (chart_import_utils, "import_chart"),
     ):
@@ -636,8 +642,11 @@ def test_import_transaction_rolls_back_late_failure(
 
     module: ModuleType = importlib.import_module(module_name)
     command: Any = getattr(module, command_name)({})
-    command._configs = {"charts/chart.yaml": chart_config()}
-    monkeypatch.setattr(command, "validate", lambda: None)
+    monkeypatch.setattr(
+        command,
+        "_validated_configs",
+        lambda: ({"charts/chart.yaml": chart_config()}, []),
+    )
     monkeypatch.setattr(module, "get_default_viewers_for_current_user", lambda: [])
 
     def write_then_fail(config: dict[str, Any], **kwargs: Any) -> Slice:
@@ -676,8 +685,11 @@ def test_public_command_preserves_clear_dependency_error(
     """Dependency failures must not turn into a generic unknown-error HTTP 500."""
     module: ModuleType = importlib.import_module(module_name)
     command: Any = getattr(module, command_name)({})
-    command._configs = {"charts/chart.yaml": chart_config()}
-    monkeypatch.setattr(command, "validate", lambda: None)
+    monkeypatch.setattr(
+        command,
+        "_validated_configs",
+        lambda: ({"charts/chart.yaml": chart_config()}, []),
+    )
     monkeypatch.setattr(security_manager, "can_access", lambda *args: False)
     error: pytest.ExceptionInfo[CommandInvalidError]
     with pytest.raises(

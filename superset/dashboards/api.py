@@ -21,9 +21,10 @@ import os
 import tempfile
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, cast, ClassVar
+from typing import Any, cast, ClassVar
 from zipfile import is_zipfile, ZipFile
 
 import rison
@@ -76,6 +77,7 @@ from superset.commands.dashboard.exceptions import (
     DashboardCopyError,
     DashboardCreateFailedError,
     DashboardDeleteFailedError,
+    DashboardDeleteFailedReportsExistError,
     DashboardForbiddenError,
     DashboardInvalidError,
     DashboardNativeFiltersUpdateFailedError,
@@ -1933,6 +1935,11 @@ class DashboardRestApi(
             return self.response_404()
         except DashboardForbiddenError:
             return self.response_403()
+        except DashboardDeleteFailedReportsExistError as ex:
+            # Expected when a user tries to delete a dashboard that's still
+            # attached to an alert/report, so it isn't logged as an error.
+            logger.info("Refused to delete dashboard %s: alerts or reports exist", pk)
+            return self.response_422(message=str(ex))
         except DashboardDeleteFailedError as ex:
             logger.error(
                 "Error deleting model %s: %s",
@@ -3919,7 +3926,7 @@ class DashboardRestApi(
         try:
             body = self.embedded_config_schema.load(request.json)
 
-            embedded = EmbeddedDashboardDAO.upsert(
+            embedded = EmbeddedDashboardDAO.upsert_for_dashboard(
                 dashboard,
                 body["allowed_domains"],
             )

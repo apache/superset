@@ -536,7 +536,9 @@ test('calls setMobileFiltersOpen(false) when drawer is closed', async () => {
   );
 
   // Click the close button on the drawer
-  const closeButton = screen.getByLabelText('Close');
+  const closeButton = within(screen.getByRole('dialog')).getByRole('button', {
+    name: 'Close',
+  });
   await userEvent.click(closeButton);
 
   expect(setMobileFiltersOpen).toHaveBeenCalledWith(false);

@@ -35,7 +35,12 @@ from superset.commands.canvas.exceptions import (
     DraftConflictError,
 )
 from superset.exceptions import SupersetSecurityException
-from tests.unit_tests.canvas.fixtures import FakeResolver
+from tests.unit_tests.canvas.fixtures import (
+    canvas,
+    FakeResolver,
+    node,
+    stacking_widget_types,
+)
 
 DRAFT = "superset.commands.canvas.draft"
 
@@ -509,6 +514,54 @@ def test_publishing_a_multi_op_request_lays_out_as_the_draft_showed(
     published, _ = apply_batches(base(), batches)
 
     assert rows(published) == rows(draft.definition)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"op": "rename", "id": "f", "name": "Region"},
+        {"op": "set_props", "id": "f", "props": {}},
+    ],
+)
+def test_an_edit_a_draft_does_not_replay_leaves_a_short_widget_its_height(
+    store: Store, mocker: MockerFixture, edit: dict[str, Any]
+) -> None:
+    """
+    A rename or a widget entity's new props are left out of the draft's log,
+    so growing a widget under its row minimum there would show two rows in the
+    draft and one once it is published. An edit that replays grows it in both.
+    """
+    from superset.commands.canvas import draft as drafts
+    from superset.commands.canvas.apply_ops import apply_batches
+
+    mocker.patch(
+        "superset.canvas.definition.ops.get_widget_types",
+        return_value=stacking_widget_types(),
+    )
+    mocker.patch(f"{DRAFT}.widgets_to_write", side_effect=lambda widgets: widgets)
+    one_row = {"col": 1, "row": 1, "colSpan": 6, "rowSpan": 1}
+    base = canvas({"f": node("filter-1", layout=one_row)}, children=["f"])
+    dao: Any = drafts.CanvasDAO
+    dao.load.return_value = base
+    command = mocker.patch(f"{DRAFT}.ApplyCanvasOperationsCommand")
+    command.return_value.run.return_value = MagicMock(revision=4)
+
+    def heights(*raw: dict[str, Any]) -> tuple[int, int]:
+        """The filter's rows in the draft, and once the draft is published."""
+        draft = drafts.CreateCanvasDraftCommand(7).run()
+        draft, _ = drafts.ApplyCanvasDraftOperationsCommand(
+            draft.token, draft.revision, ops(*raw)
+        ).run()
+        drafts.CommitCanvasDraftCommand(draft.token, draft.revision).run()
+        published, _ = apply_batches(base, command.call_args.kwargs["batches"])
+        return (
+            draft.definition["nodes"]["f"]["layout"]["rowSpan"],
+            published["nodes"]["f"]["layout"]["rowSpan"],
+        )
+
+    assert heights(edit) == (1, 1)
+    move = {"op": "move", "id": "f", "parent": "root", "index": 0}
+    assert heights(edit, move) == (2, 2)
 
 
 def test_a_draft_written_before_grouping_is_still_readable(store: Store) -> None:

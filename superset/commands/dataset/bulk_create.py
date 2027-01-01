@@ -56,13 +56,17 @@ class BulkCreateDatasetsCommand(BaseCommand):
 
     def validate(self) -> None:
         """Validate the batch size, table names, and connection parameters."""
-        self._properties = DatasetBulkCreateSchema().load(self._properties)
+        self._load_properties()
+
+    def _load_properties(self) -> dict[str, Any]:
+        """Return the validated payload, leaving the submitted one unchanged."""
+        return DatasetBulkCreateSchema().load(self._properties)
 
     def run(self) -> list[DatasetRegistrationResult]:
         """Reuse single-dataset authorization, metadata loading, and transactions."""
-        self.validate()
+        properties = self._load_properties()
         results: list[DatasetRegistrationResult] = []
-        for item in self._properties["tables"]:
+        for item in properties["tables"]:
             schema = item.get("schema")
             table_name = item["table_name"]
             result: DatasetRegistrationResult = {
@@ -77,8 +81,8 @@ class BulkCreateDatasetsCommand(BaseCommand):
                 # couple failures and successes across the entire batch.
                 dataset = CreateDatasetCommand(
                     {
-                        "database": self._properties["database"],
-                        "catalog": self._properties.get("catalog"),
+                        "database": properties["database"],
+                        "catalog": properties.get("catalog"),
                         "schema": schema,
                         "table_name": table_name,
                     }

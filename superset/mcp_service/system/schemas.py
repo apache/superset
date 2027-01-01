@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Annotated, Any, List
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -121,6 +121,15 @@ class FeatureAvailability(BaseModel):
     )
 
 
+class ReplacedTool(BaseModel):
+    """A built-in tool that an installed extension serves its own version of."""
+
+    name: str = Field(description="Name of the replaced built-in tool.")
+    extension_id: str = Field(
+        description="Id (publisher.name) of the extension that replaced the tool."
+    )
+
+
 class InstanceInfo(BaseModel):
     instance_summary: InstanceSummary
     recent_activity: RecentActivity
@@ -132,6 +141,13 @@ class InstanceInfo(BaseModel):
         description="Information about the authenticated user.",
     )
     feature_availability: FeatureAvailability
+    replaced_tools: list[ReplacedTool] | None = Field(
+        default=None,
+        description=(
+            "Built-in MCP tools that extensions have replaced. Null when the "
+            "current user cannot access the Extensions page."
+        ),
+    )
     data_model_metadata_redacted: bool = Field(
         default=False,
         description=(
@@ -255,7 +271,7 @@ class UserMatch(BaseModel):
 class FindUsersResponse(BaseModel):
     """Response schema for find_users tool."""
 
-    users: List[UserMatch] = Field(
+    users: list[UserMatch] = Field(
         default_factory=list,
         description=(
             "Matching users. Pass user.id as the value for created_by_fk or "

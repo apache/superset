@@ -29,7 +29,7 @@ import {
 } from '@superset-ui/core';
 import { logging } from '@apache-superset/core/utils';
 import { GenericDataType } from '@apache-superset/core/common';
-import memoizeOne from 'memoize-one';
+import { memoizeOne } from 'memoize-one';
 import { maxBy, minBy } from 'lodash-es';
 import type { ComposeOption } from 'echarts/core';
 import type { HeatmapSeriesOption } from 'echarts/charts';
@@ -536,6 +536,8 @@ export default function transformProps(
         // narrow dashboard tiles readable, matching the behaviour that
         // Explore's wider canvas gets from interval skipping alone.
         hideOverlap: true,
+        // Label room is measured with this font rather than the global textStyle.
+        fontFamily: theme.fontFamily,
       },
     },
     yAxis: {
@@ -553,6 +555,7 @@ export default function transformProps(
         formatter: yAxisFormatter,
         interval: yscaleInterval === -1 ? 'auto' : yscaleInterval - 1,
         hideOverlap: true,
+        fontFamily: theme.fontFamily,
       },
     },
   };

@@ -129,10 +129,21 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         0,
     ): (
         "user-facing restore refusals written by superset.versioning.restore "
-        "(missing datasource, pruned or recycled child history, purge race) "
-        "and by the time range limits restore check (field-keyed validation "
-        "messages, the fixed 'could not be verified' message); every other "
-        "exception returns None first"
+        "(missing datasource, pruned or recycled child history, purge race), "
+        "the restore command's conflict message, canvas definition issues "
+        "and the time range limits check's fixed 'could not be verified' "
+        "message; every other exception returns None first"
+    ),
+    (
+        "version_history.py",
+        "_validation_refusal",
+        "parameter Exception",
+        0,
+    ): (
+        "field-keyed validation messages Superset writes: the time range "
+        "limits restore check and the restore command's invalid_exc (the "
+        "native filter target check a dashboard update also runs); every "
+        "other exception returns None first"
     ),
     (
         "dashboard_scope_sql.py",
@@ -197,11 +208,12 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
     (
         "chart/tool/get_chart_sql.py",
         "_sql_from_form_data",
-        "MarshmallowValidationError",
+        "(MarshmallowValidationError, DateArithmeticOutOfRangeError)",
         1,
     ): (
-        "query-context schema validation of the caller's form_data; "
-        "normalized messages follow the guest redaction rule"
+        "query-context schema validation of the caller's form_data, such as "
+        "the date parser's text about an unparsable or out-of-range time "
+        "range; it follows the guest redaction rule and the message budget"
     ),
     (
         "chart/tool/get_chart_data.py",
@@ -266,6 +278,18 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         1,
     ): "pydantic locations and messages for the caller's draft operations",
     (
+        "canvas/tool/convert_dashboard_to_canvas.py",
+        "_convert_dashboard_to_canvas_impl",
+        "ValidationError",
+        1,
+    ): "CanvasFromDashboardSchema validation messages about the caller's input",
+    (
+        "canvas/tool/convert_dashboard_to_canvas.py",
+        "_convert_dashboard_to_canvas_impl",
+        "CanvasInvalidError",
+        3,
+    ): "CreateCanvasCommand validation messages about the caller's canvas",
+    (
         "canvas/tool/create_canvas.py",
         "_create_canvas_impl",
         "ValidationError",
@@ -307,6 +331,18 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "CanvasInvalidError",
         2,
     ): "UpdateCanvasCommand validation messages about the caller's changes",
+    (
+        "canvas/tool/duplicate_canvas.py",
+        "_duplicate_canvas_impl",
+        "ValidationError",
+        1,
+    ): "CanvasDuplicateSchema validation messages about the caller's title",
+    (
+        "canvas/tool/duplicate_canvas.py",
+        "_duplicate_canvas_impl",
+        "CanvasInvalidError",
+        4,
+    ): "CreateCanvasCommand validation messages about the caller's canvas",
     (
         "chart/chart_utils.py",
         "validate_gantt_form_data",
@@ -397,12 +433,6 @@ HOST_MESSAGE_HANDLERS: dict[tuple[str, str, str, int], str] = {
         "DashboardNotFoundError",
         1,
     ): "fixed not-found text for the requested dashboard id",
-    (
-        "chart/tool/get_chart_info.py",
-        "_attach_dashboard_filters",
-        "SupersetSecurityException",
-        3,
-    ): "access-denied text from security_manager.raise_for_access",
     (
         "chart/tool/update_chart.py",
         "_validate_update_against_dataset",
