@@ -16532,6 +16532,9 @@ msgstr "若分頁未啟用則暫停自動重新整理"
 msgid "Pause auto-refresh"
 msgstr "設定自動刷新"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 #, fuzzy
 msgid "Pending"
 msgstr "正在處理"
