@@ -155,6 +155,16 @@ test.each([0.1, 1, 1.5, 5, '1.3', '2'])(
   },
 );
 
+test('ridgeline mode requests the same density as violin mode', () => {
+  const build = (distribution_style: string) =>
+    boxplotOperator(
+      { ...formData, whiskerOptions: 'Tukey', distribution_style },
+      queryObject,
+    );
+  expect(build('ridgeline')).toEqual(build('violin'));
+  expect(build('ridgeline')?.options.density_points).toBe(100);
+});
+
 test.each(['box', undefined])(
   'style %s omits density options even when smoothness is present',
   distributionStyle => {

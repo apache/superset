@@ -20,6 +20,7 @@ from flask_babel import gettext as _
 from pandas import DataFrame
 
 from superset.exceptions import InvalidPostProcessingError
+from superset.utils.pandas_postprocessing.rename import rename as rename_columns
 from superset.utils.pandas_postprocessing.utils import (
     scalar_to_sequence,
     validate_column_args,
@@ -71,5 +72,8 @@ def select(
             )
         df_select = df_select.drop(exclude, axis=1)
     if rename is not None:
-        df_select = df_select.rename(columns=rename)
+        df_select = rename_columns(
+            df_select,
+            columns={key: value for key, value in rename.items() if key in df_select},
+        )
     return df_select

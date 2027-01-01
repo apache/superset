@@ -16,9 +16,12 @@
 # under the License.
 import io
 import math
+import sys
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Mapping, Optional
+from functools import partial
+from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
@@ -527,7 +530,105 @@ def df_to_excel(
     return output.getvalue()
 
 
-def _large_number_as_text(value: Any) -> Any:
+# Excel truncates a cell's text at 32,767 characters without an error, so a
+# longer rendering would silently lose its trailing digits and become a
+# different number.
+_EXCEL_MAX_CELL_CHARS = 32767
+
+# Smallest positive normal float64. Nonzero magnitudes below it are subnormal
+# as floats and lose significant digits even when a 15-digit rendering of the
+# float happens to match the Decimal (``Decimal("1E-308")`` would otherwise
+# reach the worksheet as ``9.999999999999999E-309``).
+_MIN_NORMAL_FLOAT = Decimal(str(sys.float_info.min))
+
+
+def _compact_decimal(value: Decimal) -> Decimal:
+    """*value* with insignificant trailing zeros folded into the exponent.
+
+    Built from the digit tuple directly: ``Decimal.normalize`` and unary
+    minus are context-sensitive and would round a coefficient longer than
+    the context precision (28 digits by default) instead of keeping it
+    exact. The result is equal to *value*; only its rendering is shorter,
+    so ``Decimal("1" + "0" * 32767)`` and ``Decimal("1E+32767")`` both
+    render as ``"1E+32767"`` rather than the first keeping all 32,768
+    digits for the writer to truncate to a tenfold-smaller number.
+    """
+    sign, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):
+        return value  # non-finite values have no coefficient to compact
+    if not any(digits):
+        return Decimal((sign, (0,), 0))
+    trailing_zeros = 0
+    for digit in reversed(digits):
+        if digit != 0:
+            break
+        trailing_zeros += 1
+    if trailing_zeros:
+        digits = digits[:-trailing_zeros]
+        exponent += trailing_zeros
+    return Decimal((sign, digits, exponent))
+
+
+def _decimal_fixed_length(value: Decimal, *, reserve_quote: bool) -> int:
+    """Length of *value*'s fixed-point rendering, sign included.
+
+    Worked out from the tuple so a huge exponent never materializes a
+    huge string just to be rejected. ``reserve_quote`` adds the
+    apostrophe the chart export's formula quoting prefixes to negative
+    text; the dashboard streaming writer adds no apostrophe, so it does
+    not reserve the character.
+    """
+    sign, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):
+        raise ValueError("fixed-point length is only defined for finite values")
+    if exponent > 0 and not any(digits):
+        length = 1  # zero renders as "0", whatever its exponent
+    elif exponent >= 0:
+        length = len(digits) + exponent
+    elif len(digits) + exponent > 0:
+        length = len(digits) + 1  # digits plus the decimal point
+    else:
+        length = 2 - exponent  # "0." plus leading zeros and digits
+    if sign:
+        length += 2 if reserve_quote else 1  # "-" and any reserved "'"
+    return length
+
+
+def _exact_decimal_text(value: Decimal, *, reserve_quote: bool) -> str:
+    """Exact digits of *value* as text that fits in one Excel cell.
+
+    Fixed-point while it fits. When only insignificant trailing zeros
+    push it past the cell limit, the compact fixed-point form (trailing
+    zeros folded into the exponent) can still fit: ``Decimal("1" * 32767
+    + ".0")`` exports as its 32,767 digits rather than blank. Beyond
+    that the compact scientific form carries the same value in far fewer
+    characters. A coefficient with more significant digits than one cell
+    can hold has no exact rendering that fits, so it exports blank
+    rather than truncated to a different number.
+
+    ``reserve_quote`` is writer-specific: the chart export quotes
+    negative text with a leading apostrophe, so a negative rendering
+    must leave room for it, while the dashboard streaming writer writes
+    negative text as-is and can use the full cell.
+    """
+    sign, _, exponent = value.as_tuple()
+    if not isinstance(exponent, int):
+        return format(value, "f")  # non-finite values render as-is
+    if _decimal_fixed_length(value, reserve_quote=reserve_quote) <= (
+        _EXCEL_MAX_CELL_CHARS
+    ):
+        return format(value, "f")
+    compact = _compact_decimal(value)
+    if _decimal_fixed_length(compact, reserve_quote=reserve_quote) <= (
+        _EXCEL_MAX_CELL_CHARS
+    ):
+        return format(compact, "f")
+    text = format(compact, "E")
+    quote_chars = 1 if sign and reserve_quote else 0
+    return text if len(text) + quote_chars <= _EXCEL_MAX_CELL_CHARS else ""
+
+
+def _large_number_as_text(value: Any, *, reserve_quote: bool) -> Any:
     """
     Return numbers Excel cannot hold exactly as text, everything else unchanged.
 
@@ -535,7 +636,11 @@ def _large_number_as_text(value: Any) -> Any:
     minimum would overflow and ``str`` of a rounded float would lose digits.
     Decimals are rendered from their exact digits for the same reason:
     ``str`` of the float64 rounding of a Decimal is already corrupted
-    (9007199254740993 becomes "9007199254740992.0").
+    (9007199254740993 becomes "9007199254740992.0"). ``reserve_quote``
+    tells the Decimal rendering whether the calling writer prefixes
+    negative text with a formula-quoting apostrophe (the chart export
+    does; the dashboard streaming writer does not), so only that writer
+    gives up a character of the cell limit for it.
     """
     if isinstance(value, np.integer):
         value = int(value)
@@ -550,16 +655,29 @@ def _large_number_as_text(value: Any) -> Any:
         # Count normalized digits so insignificant trailing zeros added
         # by a column's scale (e.g. DECIMAL(18, 6)) do not tip an exactly
         # representable value into text.
-        if abs(value) > 10**15 or len(value.normalize().as_tuple().digits) > 15:
-            return format(value, "f")
+        # ``copy_abs`` and the tuple-based compaction are context-free:
+        # ``abs``/``normalize`` apply the default context and raise
+        # ``decimal.Overflow`` once the exponent passes 999999 (e.g.
+        # ``Decimal("1E+1000000")``), failing the whole export.
+        if (
+            value.copy_abs() > 10**15
+            or len(_compact_decimal(value).as_tuple().digits) > 15
+        ):
+            return _exact_decimal_text(value, reserve_quote=reserve_quote)
         as_float = float(value)
         # Magnitudes below the float64 normal range underflow to 0.0 or
         # lose significant digits as subnormals; a numeric cell would
         # silently change the value, so keep those exact as text too.
+        # The magnitude check comes first and does not rely on the
+        # 15-digit comparison: a subnormal such as 1E-308 renders back
+        # as itself at 15 digits, yet the writer stores the float's
+        # exact binary value (9.999999999999999E-309) in the worksheet.
         if value != 0 and (
-            as_float == 0.0 or Decimal(format(as_float, ".15g")) != value
+            value.copy_abs() < _MIN_NORMAL_FLOAT
+            or as_float == 0.0
+            or Decimal(format(as_float, ".15g")) != value
         ):
-            return format(value, "f")
+            return _exact_decimal_text(value, reserve_quote=reserve_quote)
         return as_float
     if isinstance(value, (int, float)) and abs(value) > 10**15:
         return str(value)
@@ -610,7 +728,12 @@ def apply_column_types(
                     ).astype(object)
                 # if the number is too large, convert it to a string
                 # Excel does not support numbers larger than 10^15
-                series = series.apply(_large_number_as_text)
+                # Chart exports go through ``df_to_excel``, whose formula
+                # quoting prefixes negative text with an apostrophe, so
+                # Decimal text must reserve a character for it.
+                series = series.apply(
+                    partial(_large_number_as_text, reserve_quote=True)
+                )
             except (TypeError, ValueError):
                 # ``to_numeric`` raises TypeError for values it cannot
                 # interpret at all (e.g. lists); fall back to text either way.

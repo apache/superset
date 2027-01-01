@@ -124,7 +124,7 @@ class ImportDashboardsCommand(ImportModelsCommand):
         return self.overwrite and self.overwrite_all
 
     def _prevent_overwrite_existing_model(  # pylint: disable=invalid-name
-        self, exceptions: list[ValidationError]
+        self, exceptions: list[ValidationError], configs: dict[str, Any]
     ) -> None:
         """Dashboards are also identified by ``slug`` on import.
 
@@ -145,10 +145,10 @@ class ImportDashboardsCommand(ImportModelsCommand):
         Flagging it here would only send the user through an OVERWRITE prompt
         that dead-ends on that restore error.
         """
-        super()._prevent_overwrite_existing_model(exceptions)
+        super()._prevent_overwrite_existing_model(exceptions, configs)
         if self.overwrite:
             return
-        for file_name, config in self._configs.items():
+        for file_name, config in configs.items():
             slug = config.get("slug")
             # ``slug is None`` rather than ``not slug``: ``import_dashboard()``
             # resolves a slug collision with ``is not None``, so an empty-string
@@ -182,11 +182,12 @@ class ImportDashboardsCommand(ImportModelsCommand):
     # open to suggestions
     @transaction()
     def run(self) -> None:
-        self.validate()
+        configs, warnings = self._configs_from_validate()
+        self.warnings = warnings
 
         with import_error_context("dashboard bundle"), deferred_data_loads():
             self._import(
-                self._configs,
+                configs,
                 self.overwrite,
                 self.contents,
                 overwrite_all=self.overwrite_all,

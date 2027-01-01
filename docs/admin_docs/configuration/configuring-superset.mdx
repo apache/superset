@@ -112,6 +112,21 @@ entry as well. To disallow additional functions for one child engine, add them
 under that child's engine name. Setting the child's entry to an empty collection
 does not clear inherited entries.
 
+On Oracle, an entry can also name a package (`utl_http`) or one function of a
+package (`utl_http.request`). A package entry matches every package-qualified
+call to it, such as `UTL_HTTP.REQUEST(...)`, also when it is schema-qualified
+(`SYS.UTL_HTTP.REQUEST(...)`) or written without parentheses. The default
+`oracle` entry includes the file, network and LDAP packages `utl_http`,
+`utl_tcp`, `utl_smtp`, `utl_file`, `utl_inaddr` and `dbms_ldap`, so SQL Lab
+queries and charts on Oracle that call them are refused. To allow one, remove it
+in `superset_config.py`:
+
+```python
+from superset.config import DISALLOWED_SQL_FUNCTIONS
+
+DISALLOWED_SQL_FUNCTIONS["oracle"].discard("utl_http")
+```
+
 ## Configuring disallowed SQL tables
 
 `DISALLOWED_SQL_TABLES` maps engine names to sets of table names that queries
@@ -825,7 +840,7 @@ class CustomSsoSecurityManager(SupersetSecurityManager):
         if provider == 'egaSSO':
             # As example, this line request a GET to base_url + '/' + userDetails with Bearer  Authentication,
     # and expects that authorization server checks the token, and response with user details
-            me = self.appbuilder.sm.oauth_remotes[provider].get('userDetails').data
+            me = self.appbuilder.sm.oauth_remotes[provider].get('userDetails').json()
             logging.debug("user_data: {0}".format(me))
             return { 'name' : me['name'], 'email' : me['email'], 'id' : me['user_name'], 'username' : me['user_name'], 'first_name':'', 'last_name':''}
     ...
@@ -985,6 +1000,62 @@ PERMANENT_SESSION_LIFETIME = timedelta(hours=24)
 def FLASK_APP_MUTATOR(app: Flask) -> None:
     app.before_request_funcs.setdefault(None, []).append(make_session_permanent)
 ```
+
+### Adding request filtering
+
+You can use the same hook to add security rules inside the application, next to a WAF at the edge. Rules here can use what only Superset knows: its own routes, the client address after your proxy settings are applied, and the logged-in user. This example opens the SQL Lab API only to an internal network, and rejects query parameters that fail a check:
+
+```python
+# superset_config.py
+from ipaddress import ip_address, ip_network
+
+from flask import Flask, abort, request
+
+INTERNAL_NETWORK = ip_network("10.0.0.0/8")
+# These carry SQL and free text on normal pages.
+UNCHECKED_PARAMS = {"q", "form_data", "sql", "native_filters"}
+
+
+def looks_malicious(value: str) -> bool:
+    # Replace this with your own check or the filter you use.
+    return "<script" in value.lower()
+
+
+def sql_lab_only_from_inside() -> None:
+    if (
+        request.path.startswith("/api/v1/sqllab/")
+        and ip_address(request.remote_addr) not in INTERNAL_NETWORK
+    ):
+        abort(403)
+
+
+def no_malicious_query_parameters() -> None:
+    for name, values in request.args.lists():
+        if name not in UNCHECKED_PARAMS and any(map(looks_malicious, values)):
+            abort(400)
+
+
+def FLASK_APP_MUTATOR(app: Flask) -> None:
+    # Flask runs these in order and stops at the first one that rejects.
+    app.before_request(sql_lab_only_from_inside)
+    app.before_request(no_malicious_query_parameters)
+```
+
+Each check is a small function, so you can build the pipeline your deployment needs. Together with `after_request`, the same hook is also the place for:
+
+- **Rules per route**, such as a tighter budget on `/login/` or on `/api/v1/sqllab/execute/` than on the rest of the application.
+- **Rules based on behavior**, such as a temporary ban for a client that keeps failing to log in or keeps requesting pages that don't exist.
+- **Decoys**, such as a path no real user requests, where a single request marks a scanner.
+- **An emergency mode** that only lets a list of addresses in during an incident.
+
+Whichever filter you use:
+
+- **Match on `request.path`.** The hook runs before Superset registers most of its views, so `app.view_functions` is still incomplete at that point.
+- **Resolve the client address once.** With `ENABLE_PROXY_FIX = True`, `request.remote_addr` is already the address taken from `X-Forwarded-For`, so the filter shouldn't read that header again. `ProxyFix` accepts the header from any peer, so Superset should only be reachable through your proxy.
+- **Don't scan the bodies of SQL Lab and chart requests.** They contain SQL during normal use, so an SQL injection rule blocks real users.
+- **Leave out the `q`, `form_data`, `sql` and `native_filters` query parameters.** They carry search text, filters and SQL.
+- **Share counters and bans between workers.** Each worker process has its own memory, so keep them in a shared store such as Redis.
+- **Log before you block.** Run a new filter in log-only mode first and check what it would have rejected.
 
 ## Reacting to chart, dashboard and canvas creation
 
@@ -1313,6 +1384,28 @@ Setting `FETCH_ROWS_TIMEOUT_MS=0` disables the timeout and can delay Stop until 
 fetch returns. Impala checks for cancellation between row batches, so a batch whose
 rows are slow to compute runs to its end before the query stops.
 
+## SQL Lab query cost estimation
+
+SQL Lab can show a database's own estimate of what a query will cost before it runs (see
+[SQL Lab Tips](/user-docs/using-superset/exploring-data#sql-lab-tips)). To turn it on:
+
+1. Enable the `ESTIMATE_QUERY_COST` feature flag in `superset_config.py`:
+
+   ```python
+   FEATURE_FLAGS = {"ESTIMATE_QUERY_COST": True}
+   ```
+
+2. Edit the database connection and, under **Advanced** > **SQL Lab**, check **Enable query cost
+   estimation**. This sets `cost_estimate_enabled: true` in the connection's Extra.
+
+The estimate is available on PostgreSQL, Presto (0.319 or later; set the connection's
+**Version**, under **Advanced** > **Other**, to the server's version), Trino, BigQuery, Oracle,
+Snowflake, Redshift and ClickHouse. It runs an `EXPLAIN` (a dry run on BigQuery), never the query
+itself, and goes through the same SQL checks as running the query, such as
+[disallowed functions](#configuring-disallowed-sql-functions) and tables. An estimate that takes
+longer than `SQLLAB_QUERY_COST_ESTIMATE_TIMEOUT` seconds (10 by default) is stopped with an
+error.
+
 ## SQL Lab Query History Pruning
 
 SQL Lab query history is stored in the metadata database and is **not** pruned by default. To trim older rows, enable the `prune_query` Celery beat task by uncommenting it in `CELERY_BEAT_SCHEDULE` and choosing a retention window:
@@ -1366,6 +1459,36 @@ them in `superset_config.py`:
 UPLOAD_MAX_FILE_SIZE_BYTES = 250 * 1024 * 1024  # allow uploads up to 250 MB
 SQLALCHEMY_DAO_MAX_PAGE_SIZE = 500
 ```
+
+## Per-user upload schemas
+
+`ALLOWED_USER_CSV_SCHEMA_FUNC(database, user)` returns the schemas a user may upload files
+(CSV, Excel and columnar) to in a database. Its result is added to that database's
+**Schemas allowed for File upload** list (`schemas_allowed_for_file_upload` in the connection's
+Extra), and an upload to a schema outside the combined list is refused. When the combined list is
+empty, a user with access to the whole database can upload to any schema. The default function
+returns `UPLOADED_CSV_HIVE_NAMESPACE` when that is set, and nothing otherwise.
+
+Anyone with `schema access` on a schema can read every table in it, whoever owns the dataset. To
+keep each user's uploads private, give each user their own schema:
+
+```python
+# superset_config.py
+def allowed_schemas_for_csv_upload(database, user):
+    if database.database_name != "uploads":
+        return []
+    return [f"upload_{user.username}"]
+
+
+ALLOWED_USER_CSV_SCHEMA_FUNC = allowed_schemas_for_csv_upload
+```
+
+Then, for each user:
+
+- create their schema (here `upload_<username>`) in the database;
+- give them a role with `schema access` on only that schema, plus `can upload on Database`;
+- keep the per-user schemas out of the database's **Schemas allowed for File upload** list,
+  since every user may upload to the schemas in that list.
 
 ## Semantic layer setup documentation
 

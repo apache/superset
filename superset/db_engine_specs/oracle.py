@@ -27,7 +27,12 @@ from sqlalchemy import types
 from sqlalchemy.dialects.oracle.base import OracleDialect
 
 from superset.constants import TimeGrain
-from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
+from superset.db_engine_specs.base import (
+    BaseEngineSpec,
+    DatabaseCategory,
+    TIME_LIMIT_EXCEPTIONS,
+)
+from superset.exceptions import QueryStoppedException
 from superset.sql.parse import LimitMethod, ORACLE_LEGACY_MAX_IDENTIFIER_LENGTH
 from superset.utils.core import GenericDataType
 
@@ -358,6 +363,8 @@ class OracleEngineSpec(BaseEngineSpec):
                 "SYS_CONTEXT('USERENV', 'INSTANCE') FROM dual"
             )
             sid, serial, instance = cursor.fetchone()
+        except (*TIME_LIMIT_EXCEPTIONS, QueryStoppedException):
+            raise
         except Exception:  # pylint: disable=broad-except
             logger.warning("Could not identify the Oracle session", exc_info=True)
             return None
