@@ -4631,6 +4631,10 @@ msgid "Column \"%(column)s\" is not numeric or does not exists in the query resu
 msgstr ""
 
 #, python-format
+msgid "Column %(column)s has values with a fractional part, such as %(value)s, but the table stores it as %(type)s. They would be rounded, so nothing was uploaded."
+msgstr ""
+
+#, python-format
 msgid "Column %(column)s: invalid python_date_format for this database. Use an ISO 8601 format such as %%Y-%%m-%%d or an epoch format"
 msgstr ""
 
@@ -4669,6 +4673,10 @@ msgstr ""
 
 #, python-format
 msgid "Column name [%s] is duplicated"
+msgstr ""
+
+#, python-format
+msgid "Column names must be unique, but these appear more than once: %(names)s"
 msgstr ""
 
 msgid "Column or metric used to order the X-axis categories. Pick a dedicated sort column to control the category order — for example, to drive a waterfall movement narrative. A column that is not the X-axis or the breakdown is ordered by its lowest value within each category, so the sort never changes what the bars aggregate. Leave empty to sort by the X-axis value."
