@@ -116,7 +116,8 @@ stored in the database.
 - Days, weeks and months still start at midnight UTC, so a viewer in New York sees the day
   2024-03-01 start at `2024-02-29 19:00`. Keep the time of day in a local format, because a date on
   its own can name the wrong day.
-- If the dataset already moves its times with **Hours offset**, `local!` moves them a second time.
+- If the dataset already moves its times with **Hours offset** or a
+  [dataset timezone](./exploring-data.mdx#dataset-timezone), `local!` moves them a second time.
   Use one or the other.
 
 ## Currency
