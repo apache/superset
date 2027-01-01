@@ -83,6 +83,19 @@ export default function EchartsSunburst(props: SunburstTransformedProps) {
         };
       }
 
+      // Every ancestor narrows the selection, matching drill by. Ancestors use
+      // grained equality: target queries rewrite temporal range bounds from the
+      // single time_range, which only the clicked level may set.
+      const ancestorFilters = records
+        .slice(0, index)
+        .map((record, i) =>
+          getSunburstDetailFilter(
+            columns[i],
+            record,
+            formData,
+            coltypeMapping?.[getColumnLabel(columns[i])],
+          ),
+        );
       const filter = getSunburstFilter(
         columns[index],
         records[index],
@@ -93,7 +106,7 @@ export default function EchartsSunburst(props: SunburstTransformedProps) {
       return {
         dataMask: {
           extraFormData: {
-            filters: [filter],
+            filters: [...ancestorFilters, filter],
             // Target queries rewrite temporal filter bounds from time_range.
             ...(filter.op === 'TEMPORAL_RANGE' && {
               time_range: String(filter.val),

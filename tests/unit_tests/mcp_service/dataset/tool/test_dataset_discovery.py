@@ -102,6 +102,7 @@ def catalog(session, monkeypatch):
             "id",
             "table_id",
             "column_name",
+            "expression",
             "verbose_name",
             "description",
             "type",
@@ -116,6 +117,7 @@ def catalog(session, monkeypatch):
             "verbose_name",
             "description",
             "d3format",
+            "currency",
         ],
     }
     tables = {}
@@ -153,6 +155,7 @@ def catalog(session, monkeypatch):
             for n in [1, 2]
         ],
     )
+    expressions = {1: "secret_fn(price)", 2: " \n\t ", 3: "\v", 4: "\f", 5: " \v \f "}
     session.execute(
         tables[TableColumn].insert(),
         [
@@ -160,6 +163,7 @@ def catalog(session, monkeypatch):
                 "id": n,
                 "table_id": 1,
                 "column_name": f"column{n:03}",
+                "expression": expressions.get(n),
                 "verbose_name": None,
                 "description": "literal_%" if n == 3 else "description",
                 "type": "VARCHAR",
@@ -252,6 +256,11 @@ def test_member_pages_use_sql_limit_and_reauthorize(catalog):
     assert len(first.items) == 25
     assert first.next_page == 2
     assert first.has_more
+    assert first.items[0].is_calculated is True
+    for item in first.items[1:]:
+        assert item.is_calculated is False, item.column_name
+    assert "secret_fn" not in first.model_dump_json()
+    assert "expression" not in first.items[0].model_dump()
     assert [item.column_name for item in first.items] == [
         f"column{n:03}" for n in range(1, 26)
     ]
@@ -270,6 +279,23 @@ def test_member_pages_use_sql_limit_and_reauthorize(catalog):
     assert denied.error_type == "not_found"
     assert len(statements) == 1
     assert "table_columns" not in statements[0]
+
+
+def test_discovery_distinguishes_nested_paths_from_calculations(catalog, session):
+    """A dotted name alone does not identify a generated path."""
+    session.execute(
+        text(
+            "UPDATE table_columns SET column_name='meta.id', "
+            "expression=:expr WHERE id=1"
+        ),
+        {"expr": '"meta"."id"'},
+    )
+    request = GetDatasetInfoRequest(
+        identifier=1, discovery={"section": "columns", "search": "meta.id"}
+    )
+    assert discover_dataset(request).items[0].is_calculated is False
+    session.execute(text("UPDATE table_columns SET expression='price * 2' WHERE id=1"))
+    assert discover_dataset(request).items[0].is_calculated is True
 
 
 def test_search_is_literal_and_metrics_have_no_expressions(catalog):
@@ -461,3 +487,24 @@ def test_blank_metric_discovery_search_is_absent(
     )
     assert len(result.items) == 30
     assert not any("LIKE" in statement.upper() for statement in statements)
+
+
+@pytest.mark.parametrize(
+    "currency", [None, {}, {"symbol": "EUR", "symbolPosition": "suffix"}]
+)
+def test_metric_discovery_projects_currency(catalog, session, currency) -> None:
+    """Paged SQL reads expose currency only when a symbol exists."""
+    metrics = Table("sql_metrics", MetaData(), autoload_with=session.connection())
+    session.execute(metrics.update().where(metrics.c.id == 1).values(currency=currency))
+    result = discover_dataset(
+        GetDatasetInfoRequest(
+            identifier=1, discovery={"section": "metrics", "page_size": 1}
+        )
+    )
+    data = result.model_dump(mode="json")
+    assert data["items"][0]["d3format"] == ".2f"
+    if currency:
+        assert data["items"][0]["currency"] == currency
+    else:
+        assert "currency" not in data["items"][0]
+    assert data["has_more"] is True

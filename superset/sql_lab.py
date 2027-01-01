@@ -46,6 +46,9 @@ from superset.constants import (
     QUERY_CANCEL_KEY,
     QUERY_DISPATCHED_KEY,
     QUERY_EARLY_CANCEL_KEY,
+    QUERY_EXECUTED_SCRIPT_KEY,
+    QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY,
+    QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY,
 )
 from superset.dataframe import df_to_records
 from superset.db_engine_specs import BaseEngineSpec
@@ -71,6 +74,7 @@ from superset.sql.execution.utils import (
     _extract_errors,
     commit_query_unless_stopped,
     commit_target_transaction,
+    executed_sql_has_mutation,
 )
 from superset.sql.parse import BaseSQLStatement, CTASMethod, SQLScript, Table
 from superset.sqllab.limiting_factor import LimitingFactor
@@ -355,11 +359,31 @@ def apply_limit(query: Query, parsed_statement: BaseSQLStatement[Any]) -> None:
         query.limit = sql_max_row
 
     if query.limit:
-        parsed_statement.set_limit_value(
-            # fetch an extra row to inform user if there are more rows
-            query.limit + 1,
-            query.database.db_engine_spec.get_limit_method(query.database),
-        )
+        # fetch an extra row to inform user if there are more rows
+        cap = query.limit + 1
+        method = query.database.db_engine_spec.get_limit_method(query.database)
+        current_limit = parsed_statement.get_limit_value()
+        if current_limit == query.limit:
+            # The statement's own fixed limit is the binding one
+            # (``query.limit`` is the smaller of it and the dropdown), so
+            # raise it by the probe row instead of capping it away.
+            parsed_statement.set_limit_value(cap, method)
+        elif query.database.db_engine_spec.engine == "mssql" and current_limit is None:
+            # SQL Server cannot wrap a ``TOP ... PERCENT`` / ``WITH TIES``
+            # query in a derived table (unnamed or duplicate output
+            # columns), and its fetch path loads every row before
+            # trimming, so preserving the clause would send the query out
+            # uncapped. Keep the old replacement with the fixed cap here,
+            # as ``Database.apply_limit_to_sql`` does.
+            parsed_statement.set_limit_value(cap, method)
+        else:
+            # Cap, never enlarge: a smaller fixed limit stays as written,
+            # and a non-fixed limit (``WITH TIES``, an expression,
+            # ``LIMIT ALL``) is preserved under the cap rather than
+            # replaced by it, which would silently change the result set
+            # the query asks for. This matches the unified SQL executor
+            # and ``Database.apply_limit_to_sql``.
+            parsed_statement.cap_limit_value(cap, method)
 
 
 def execute_query(  # pylint: disable=too-many-statements, too-many-locals  # noqa: C901
@@ -678,9 +702,30 @@ def execute_sql_statements(  # noqa: C901
     # `MUTATE_AFTER_SPLIT` (shared with the async path in `celery_task` so the
     # `run_multiple_statements_as_one` × `MUTATE_AFTER_SPLIT` matrix behaves
     # identically in both).
+    # Store the script only when the submitted query has several statements, so a
+    # statement the mutator adds does not turn a single query into a script. With
+    # `MUTATE_AFTER_SPLIT` the export replay applies the mutator to each statement
+    # again, so the statements are stored as submitted; otherwise the replay does
+    # not mutate, so the effective (already mutated) blocks are stored. Joined on
+    # its own line so a trailing `--` comment on a statement cannot swallow the
+    # separator.
+    statements = [
+        statement.format(comments=db_engine_spec.allows_sql_comments)
+        for statement in parsed_script.statements
+    ]
     parsed_script, blocks = build_statement_blocks(
         parsed_script, db_engine_spec, database
     )
+    if len(blocks) > 1 and len(statements) > 1:
+        mutate_after_split = bool(app.config["MUTATE_AFTER_SPLIT"])
+        replay = statements if mutate_after_split else blocks
+        query.set_extra_json_key(QUERY_EXECUTED_SCRIPT_KEY, "\n;\n".join(replay))
+        query.set_extra_json_key(
+            QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY, "\n;\n".join(statements)
+        )
+        query.set_extra_json_key(
+            QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY, mutate_after_split
+        )
 
     with database.get_raw_connection(
         catalog=query.catalog,
@@ -700,6 +745,7 @@ def execute_sql_statements(  # noqa: C901
         db.session.commit()
 
         block_count = len(blocks)
+        executed_blocks: list[str] = []
         for i, block in enumerate(blocks):
             # Check if stopped
             refresh_query_recovering_session(query)
@@ -726,6 +772,7 @@ def execute_sql_statements(  # noqa: C901
                 block,
                 is_split=not db_engine_spec.run_multiple_statements_as_one,
             )
+            executed_blocks.append(query.executed_sql)
 
             try:
                 result_set = execute_query(query, cursor, log_params)
@@ -748,7 +795,13 @@ def execute_sql_statements(  # noqa: C901
 
         # A recorded Stop discards results even when an autocommit statement
         # has already changed the target database. It cannot undo those effects.
-        if parsed_script.has_mutation() or query.select_as_cta:
+        # The executed text counts too: a per-statement `SQL_QUERY_MUTATOR`
+        # can turn a read into a write after the script was classified.
+        if (
+            parsed_script.has_mutation()
+            or query.select_as_cta
+            or executed_sql_has_mutation(executed_blocks, db_engine_spec.engine)
+        ):
             if not commit_target_transaction(query, conn.commit):
                 payload.update({"status": QueryStatus.STOPPED})
                 return payload

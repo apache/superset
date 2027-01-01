@@ -983,3 +983,40 @@ def test_get_catalog_names(mocker: MockerFixture) -> None:
 
     result = DatastoreEngineSpec.get_catalog_names(database, inspector)
     assert result == {"my-project"}
+
+
+@pytest.mark.parametrize(
+    "time_grain,seconds",
+    [
+        ("PT1M", "60"),
+        ("PT5M", "5*60"),
+        ("PT10M", "10*60"),
+        ("PT15M", "15*60"),
+        ("PT30M", "30*60"),
+    ],
+)
+def test_sub_hour_time_grain_floors_pre_1970_timestamps(
+    time_grain: str, seconds: str
+) -> None:
+    """
+    Sub-hour grains must floor to the start of the interval.
+
+    GoogleSQL ``DIV`` truncates toward zero, so bucketing with
+    ``n * DIV(UNIX_SECONDS(...), n)`` sent every pre-1970 timestamp that
+    was not exactly on a boundary to the *end* of its interval (e.g.
+    1969-12-31 23:59:30 landed in the 1970-01-01 00:00:00 minute
+    bucket). Subtracting the non-negative remainder floors instead and
+    leaves post-1970 buckets unchanged.
+    """
+    from sqlalchemy import column
+
+    col = column("temporal", type_=sqltypes.TIMESTAMP())
+    actual = DatastoreEngineSpec.get_timestamp_expr(
+        col=col, pdf=None, time_grain=time_grain
+    )
+    epoch_seconds = "UNIX_SECONDS(CAST(temporal AS TIMESTAMP))"
+    assert str(actual) == (
+        "CAST(TIMESTAMP_SECONDS("
+        f"{epoch_seconds} - MOD(MOD({epoch_seconds}, {seconds}) + {seconds}, {seconds})"
+        ") AS TIMESTAMP)"
+    )

@@ -41,10 +41,10 @@ import {
 import { getDefaultTooltip } from '../utils/tooltip';
 import { defaultGrid, defaultYAxis } from '../defaults';
 import { ASSIST_MARK, LEGEND, TOKEN, TOTAL_MARK } from './constants';
-import { getColtypesMapping } from '../utils/series';
+import { getColtypesMapping, sanitizeHtml } from '../utils/series';
 import { normalizeRgbaColor } from '../utils/colors';
 import { Refs } from '../types';
-import { NULL_STRING, OpacityEnum } from '../constants';
+import { EMPTY_STRING, NULL_STRING, OpacityEnum } from '../constants';
 import { getSelectedCrossFilterKeys } from '../utils/crossFilter';
 import { isWaterfallBarDimmed, WaterfallCategory } from './crossFilter';
 
@@ -89,7 +89,7 @@ function formatTooltip({
 
   const title =
     !isTotal || breakdownName
-      ? xAxisFormatter(series.name, series.dataIndex)
+      ? sanitizeHtml(xAxisFormatter(series.name, series.dataIndex))
       : undefined;
   const rows: string[][] = [];
   if (!isTotal) {
@@ -408,8 +408,10 @@ export default function transformProps(
       column = breakdownName;
       value = row.data[breakdownName];
     }
-    if (!value) {
+    if (value == null) {
       value = NULL_STRING;
+    } else if (value === '') {
+      value = EMPTY_STRING;
     }
     if (typeof value !== 'string' && typeof value !== 'number') {
       value = String(value);

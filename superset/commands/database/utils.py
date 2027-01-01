@@ -38,7 +38,7 @@ from superset.constants import PASSWORD_MASK
 from superset.databases.ssh_tunnel.models import SSHTunnel
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.base import GenericDBException
-from superset.exceptions import OAuth2RedirectError
+from superset.exceptions import OAuth2DanceDeferredError, OAuth2RedirectError
 from superset.models.core import Database
 from superset.security.manager import SupersetSecurityManager
 from superset.utils import json
@@ -152,8 +152,9 @@ def connection_identity_changed(
     Whether a submitted URI and ``extra`` point a stored connection at a
     different endpoint.
 
-    The one comparison every import path uses before it carries a stored
-    secret over onto a submitted config. ``submitted_uri`` and
+    The comparison import paths use before they carry the stored database
+    password or Secure Extra over onto a submitted config. SSH tunnel secrets
+    and the OAuth2 endpoint rule have their own checks. ``submitted_uri`` and
     ``submitted_extra`` may come straight from a YAML file, so neither is
     assumed to have the right type; ``submitted_extra`` may be a mapping or
     its serialized form.
@@ -364,9 +365,9 @@ def _get_all_schema_names_with_retry(
     """
     try:
         return database.get_all_schema_names(catalog=catalog, cache=False)
-    except OAuth2RedirectError:
+    except (OAuth2RedirectError, OAuth2DanceDeferredError):
         # Not transient: retrying would just kick off a second, redundant
-        # OAuth2 authorization redirect for the same request.
+        # OAuth2 authorization redirect (or hit the same deferral again).
         raise
     except GenericDBException:  # pylint: disable=broad-except
         return database.get_all_schema_names(catalog=catalog, cache=False)
@@ -379,8 +380,19 @@ def _add_pvm_in_savepoint(
     view_menu_name: str | None,
 ) -> PermissionView | None:
     """``add_pvm`` whose failure rolls back only its own writes."""
+    connection = session.connection()
+    if (
+        connection.dialect.name == "sqlite"
+        and not connection.connection.dbapi_connection.in_transaction
+    ):
+        # Pysqlite's legacy mode does not BEGIN for SELECT or SAVEPOINT;
+        # releasing a first-write savepoint must not commit the caller's work.
+        connection.exec_driver_sql("BEGIN")
     with session.begin_nested():
-        return add_pvm(session, security_manager, permission_name, view_menu_name)
+        pv = add_pvm(session, security_manager, permission_name, view_menu_name)
+        # Flush inside the savepoint so an integrity failure is rolled back to it.
+        session.flush()
+        return pv
 
 
 def add_permissions(database: Database, *, commit: bool = True) -> None:

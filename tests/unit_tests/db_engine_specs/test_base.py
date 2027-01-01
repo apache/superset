@@ -230,6 +230,8 @@ def test_cte_query_parsing(original: types.TypeEngine, expected: str) -> None:
         ("SMALLINT", types.SmallInteger, None, GenericDataType.NUMERIC, False),
         ("TINYINT", types.SmallInteger, None, GenericDataType.NUMERIC, False),
         ("INTEGER", types.Integer, None, GenericDataType.NUMERIC, False),
+        ("INT", types.Integer, None, GenericDataType.NUMERIC, False),
+        ("INT64", types.Integer, None, GenericDataType.NUMERIC, False),
         ("BIGINT", types.BigInteger, None, GenericDataType.NUMERIC, False),
         ("DECIMAL", types.Numeric, None, GenericDataType.NUMERIC, False),
         ("NUMERIC", types.Numeric, None, GenericDataType.NUMERIC, False),
@@ -244,6 +246,17 @@ def test_cte_query_parsing(original: types.TypeEngine, expected: str) -> None:
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
         ("DATETIME", types.DateTime, None, GenericDataType.TEMPORAL, True),
+        # INTERVAL starts with "int", so it must not be claimed by the
+        # integer pattern above. Like TIME, it is not temporal: a duration
+        # cannot be a dataset's time column.
+        ("INTERVAL", types.Interval, None, GenericDataType.STRING, False),
+        (
+            "INTERVAL DAY TO SECOND",
+            types.Interval,
+            None,
+            GenericDataType.STRING,
+            False,
+        ),
         # Time of day only: no date part, so not usable as a time column
         ("TIME", types.Time, None, GenericDataType.STRING, False),
         ("TIME WITH TIME ZONE", types.Time, None, GenericDataType.STRING, False),

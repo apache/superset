@@ -43,18 +43,19 @@ Security properties:
 import base64
 import binascii
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 from fastmcp import Context
 from superset_core.mcp.decorators import tool, ToolAnnotations
 
 from superset.extensions import event_logger
 from superset.mcp_service.auth import (
-    _token_scope_allows,
     manual_class_permissions,
     MCPPermissionDeniedError,
+    user_can_read,
 )
 from superset.mcp_service.catalog.schemas import (
     CATALOG_MAX_DESCRIPTION_LENGTH,
@@ -200,6 +201,7 @@ def encode_cursor(
 ) -> str:
     """Encode an opaque keyset cursor bound to the asset type and search.
 
+    For a nonempty search, the cursor also binds the ``search_metadata`` mode.
     The cursor only positions the next page; it carries no authorization.
     Every page is re-filtered for the calling user.
     """
@@ -220,8 +222,8 @@ def decode_cursor(
 ) -> int:
     """Return the last-seen ID encoded in ``cursor``.
 
-    Raises ValueError for malformed cursors or cursors issued for a different
-    asset type or search.
+    Raises MCPValidationError for malformed cursors or a different asset type
+    or search. For a nonempty search, ``search_metadata`` must also match.
     """
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
@@ -240,22 +242,17 @@ def decode_cursor(
         or after_id < 0
     ):
         raise MCPValidationError(
-            "Invalid cursor: it does not match this asset_type and search. "
-            "Restart without a cursor."
+            "Invalid cursor for this combination of asset_type, search and "
+            "search_metadata. Restart without a cursor."
         )
     return after_id
 
 
 def _check_class_permission(spec: _AssetSpec, asset_type: str) -> None:
     """Apply the same class-level RBAC as the matching list tool."""
-    from flask import current_app, g
+    from flask import g
 
-    from superset import security_manager
-
-    rbac_allows = not current_app.config.get(
-        "MCP_RBAC_ENABLED", True
-    ) or security_manager.can_access("can_read", spec.class_permission)
-    if rbac_allows and _token_scope_allows("read", spec.class_permission):
+    if user_can_read(spec.class_permission):
         return
     user_str = getattr(getattr(g, "user", None), "username", None)
     logger.warning(

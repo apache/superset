@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Dict, List
 
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from sqlalchemy import or_, select
+from sqlalchemy.engine import Row
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Query
 
 from superset.charts.filters import ChartFilter
@@ -113,7 +114,7 @@ class ChartDAO(BaseDAO[Slice]):
         return query
 
     @classmethod
-    def get_filterable_columns_and_operators(cls) -> Dict[str, List[str]]:
+    def get_filterable_columns_and_operators(cls) -> dict[str, list[str]]:
         filterable = super().get_filterable_columns_and_operators()
         # Add custom fields for charts
         filterable.update(CHART_CUSTOM_FIELDS)
@@ -128,6 +129,38 @@ class ChartDAO(BaseDAO[Slice]):
         if not chart:
             raise ChartNotFoundError()
         return chart
+
+    @staticmethod
+    def get_accessible_dashboards(chart_ids: list[int]) -> dict[int, list[Row]]:
+        """
+        Return the dashboards that contain each chart and that the current user
+        can access, ordered by dashboard id.
+
+        One query covers all charts, and only the columns needed to link to a
+        dashboard are read. Charts without an accessible dashboard have no entry.
+        """
+        from superset.dashboards.filters import DashboardAccessFilter
+        from superset.models.dashboard import Dashboard, dashboard_slices
+
+        if not chart_ids:
+            return {}
+        query = (
+            db.session.query(
+                dashboard_slices.c.slice_id,
+                Dashboard.id,
+                Dashboard.dashboard_title,
+                Dashboard.slug,
+            )
+            .join(Dashboard, Dashboard.id == dashboard_slices.c.dashboard_id)
+            .filter(dashboard_slices.c.slice_id.in_(chart_ids))
+        )
+        query = DashboardAccessFilter("id", SQLAInterface(Dashboard, db.session)).apply(
+            query, None
+        )
+        dashboards: dict[int, list[Row]] = {}
+        for row in query.order_by(Dashboard.id):
+            dashboards.setdefault(row.slice_id, []).append(row)
+        return dashboards
 
     @staticmethod
     def favorited_ids(charts: list[Slice]) -> list[FavStar]:
@@ -145,27 +178,44 @@ class ChartDAO(BaseDAO[Slice]):
 
     @staticmethod
     def add_favorite(chart: Slice) -> None:
-        ids = ChartDAO.favorited_ids([chart])
-        if chart.id not in ids:
-            db.session.add(
-                FavStar(
-                    class_name=FavStarClassName.CHART,
-                    obj_id=chart.id,
-                    user_id=get_user_id(),
-                    dttm=datetime.now(),
+        """
+        Mark the chart as a favorite of the current user.
+
+        The unique constraint on ``(user_id, class_name, obj_id)`` decides
+        whether the chart is already a favorite, so concurrent requests cannot
+        add a duplicate. The insert runs in a SAVEPOINT, so a duplicate only
+        rolls back the savepoint and leaves the session usable.
+
+        Without a user id there is nothing to attach the favorite to, and the
+        constraint cannot catch duplicates (NULLs never collide), so nothing
+        is stored.
+        """
+        if (user_id := get_user_id()) is None:
+            return
+        # Flush unrelated pending changes outside the SAVEPOINT so the
+        # ``except IntegrityError`` below only sees this favorite's own insert.
+        db.session.flush()
+        try:
+            with db.session.begin_nested():
+                db.session.add(
+                    FavStar(
+                        class_name=FavStarClassName.CHART,
+                        obj_id=chart.id,
+                        user_id=user_id,
+                        dttm=datetime.now(),
+                    )
                 )
-            )
+        except IntegrityError:
+            # Already a favorite.
+            pass
 
     @staticmethod
     def remove_favorite(chart: Slice) -> None:
-        fav = (
-            db.session.query(FavStar)
-            .filter(
-                FavStar.class_name == FavStarClassName.CHART,
-                FavStar.obj_id == chart.id,
-                FavStar.user_id == get_user_id(),
-            )
-            .one_or_none()
-        )
-        if fav:
-            db.session.delete(fav)
+        # Delete every matching row instead of expecting exactly one, so
+        # duplicate rows left from before the unique constraint cannot make
+        # this raise.
+        db.session.query(FavStar).filter(
+            FavStar.class_name == FavStarClassName.CHART,
+            FavStar.obj_id == chart.id,
+            FavStar.user_id == get_user_id(),
+        ).delete(synchronize_session="fetch")

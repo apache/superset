@@ -266,36 +266,40 @@ class TaskDAO(BaseDAO[Task]):
         chart-data query tasks) so a client tracks only the work it cares about.
 
         Without a ``cursor`` this establishes a **baseline**: it returns no
-        statuses and a fresh watermark (the database clock, see
-        ``floored_status_cursor``), so a client
-        gets a definitive starting point without dumping every task in the
-        metastore. Subsequent calls pass that watermark back and receive only
-        tasks whose ``changed_on >= cursor`` (``>=``, not ``>``, so no transition
-        straddling the boundary is missed — re-delivery of an already-seen status
-        is idempotent for the client, a miss would hang it).
+        statuses and a fresh watermark (the database clock less a one-second lag,
+        see ``floored_status_cursor``), so a client gets a definitive starting
+        point without dumping every task in the metastore. Subsequent calls pass
+        that watermark back and receive only tasks whose ``changed_on >= cursor``
+        (``>=``, not ``>``, so no transition straddling the boundary is missed —
+        re-delivery of an already-seen status is idempotent for the client, a miss
+        would hang it).
 
         Returns the ``{uuid: {status, progress}}`` map (``progress`` is the
         0.0–1.0 percent from the task's properties, or ``None`` when unknown) plus
         the next cursor to poll with — the database clock captured *before* the read,
-        so the watermark always advances. (Using the batch's ``max(changed_on)``
-        would freeze the cursor on a task whose ``changed_on`` sits exactly at it —
-        the ``>=`` bound re-delivers that row every poll, so ``max`` never moves and
-        an idle/orphaned in-progress task is re-fetched forever.)
+        less the lag, so the watermark keeps advancing. (Using the batch's
+        ``max(changed_on)`` would freeze the cursor on a task whose ``changed_on``
+        sits exactly at it — the ``>=`` bound re-delivers that row every poll, so
+        ``max`` never moves and an idle/orphaned in-progress task is re-fetched
+        forever.)
         """
         # Baseline: no cursor → start "from now", surfacing only later changes.
         # Floor to whole seconds: changed_on is stored at the metastore column's
         # precision (MySQL DATETIME truncates to seconds), so a sub-second cursor
         # could sit *after* a same-second change and miss it under the >= bound.
-        # Flooring keeps >= inclusive on every backend; re-delivering an earlier
-        # same-second change is harmless (idempotent for the client).
+        # Flooring keeps >= inclusive on every backend. The cursor also lags the
+        # clock by a second, for a change stamped before it but committed after.
+        # Re-delivering a change from that window is harmless (idempotent for the
+        # client).
         if cursor is None:
             return {}, floored_status_cursor()
 
         # Watermark for the *next* poll, captured before the read so a change
-        # landing during the query is caught next time (>= is inclusive), never
-        # skipped. Same clock (the database's, as naive UTC) that stamps
-        # ``changed_on`` on a status transition, floored to whole seconds (see
-        # the baseline case above).
+        # landing during the query is caught next time (>= is inclusive). Same
+        # clock (the database's, as naive UTC) that stamps ``changed_on`` on a
+        # status transition, floored to whole seconds and lagged by one, so a
+        # change stamped before this read but committed within a second of its
+        # stamp is caught too (see the baseline case above).
         next_cursor = floored_status_cursor()
         query = cls._apply_base_filter(db.session.query(Task)).filter(
             # Task.changed_on's type is shadowed by CoreTask's bare annotation

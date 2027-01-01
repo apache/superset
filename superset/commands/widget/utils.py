@@ -42,6 +42,7 @@ def validate_props(
         props = properties.get("props") or {}
         version = properties.get("schema_version")
         previous = None
+        previous_version = None
     else:
         if "props" not in properties and "schema_version" not in properties:
             return
@@ -49,9 +50,16 @@ def validate_props(
         props = properties.get("props", model.props) or {}
         version = properties.get("schema_version", model.schema_version)
         previous = model.props
+        previous_version = model.schema_version
 
     try:
-        props, version = entity_props(widget_type, props, version, previous=previous)
+        props, version = entity_props(
+            widget_type,
+            props,
+            version,
+            previous=previous,
+            previous_version=previous_version,
+        )
     except WidgetContentError as ex:
         exceptions.append(ValidationError(ex.messages, field_name=ex.field_name))
         return

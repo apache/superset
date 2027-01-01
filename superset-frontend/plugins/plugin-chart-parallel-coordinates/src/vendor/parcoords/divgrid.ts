@@ -1,6 +1,8 @@
 /* [LICENSE TBD] */
 // @ts-nocheck
 /* eslint-disable */
+import d3 from 'd3v3';
+
 // from http://bl.ocks.org/3687826
 export default function (config?) {
   var columns = [];

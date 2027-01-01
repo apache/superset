@@ -16,7 +16,13 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import '@testing-library/jest-dom';
 import {
   AxisType,
@@ -98,6 +104,7 @@ let mockChart: {
   dispatchAction: jest.Mock;
   setOption: jest.Mock;
   getHeight: jest.Mock;
+  getWidth: jest.Mock;
   convertToPixel: jest.Mock;
   convertFromPixel: jest.Mock;
   getModel: jest.Mock;
@@ -105,15 +112,17 @@ let mockChart: {
 const mockEchart = jest.fn();
 
 jest.mock('../../src/components/Echart', () => {
-  const { forwardRef, useImperativeHandle } = jest.requireActual('react');
+  const { forwardRef, useEffect, useImperativeHandle } =
+    jest.requireActual('react');
   return {
     __esModule: true,
-    default: forwardRef((props: unknown, ref: unknown) => {
+    default: forwardRef((props: EchartsProps, ref: unknown) => {
       mockEchart(props);
       useImperativeHandle(ref, () => ({
         getEchartInstance: () => mockChart,
       }));
-      const { height } = props as { height: number };
+      const { height, echartOptions, onOptionsApplied } = props;
+      useEffect(() => onOptionsApplied?.(), [echartOptions, onOptionsApplied]);
       return <div data-height={height} data-test="mock-echart" />;
     }),
   };
@@ -126,6 +135,7 @@ function setupChartMock() {
     dispatchAction: jest.fn(),
     setOption: jest.fn(),
     getHeight: jest.fn(() => 400),
+    getWidth: jest.fn(() => 800),
     // A trivial, invertible mapping so drag pixel deltas translate to
     // predictable x-data-value deltas: pixel = x * PX_PER_UNIT.
     convertToPixel: jest.fn((_finder: unknown, x: number) => x * PX_PER_UNIT),
@@ -362,6 +372,111 @@ test.each([
   ).toHaveStyle({ flexDirection });
 });
 
+test.each([LegendOrientation.Left, LegendOrientation.Right])(
+  'fits both titles to the canvas beside a %s Plain legend and restores them on resize',
+  orientation => {
+    const xAxis = { name: 'Date of observation (September 2026)' };
+    const yAxis = {
+      name: 'Number of observations per group',
+      nameLocation: 'end',
+      nameTruncate: { maxWidth: 240 },
+      tooltip: { show: true },
+    };
+    renderTimeseries({
+      width: 280,
+      customLegend: getCustomLegend(3, { orientation }),
+      formData: DEFAULT_FORM_DATA,
+      echartOptions: { xAxis, yAxis },
+    });
+    const redraw = (width: number) => {
+      // A 41px left margin (including ticks) and 20px on the right.
+      const grid = { getRect: () => ({ x: 41, width: width - 61 }) };
+      mockChart.getWidth.mockReturnValue(width);
+      mockChart.getModel.mockReturnValue({
+        getComponent: () => ({ coordinateSystem: grid }),
+      });
+      act(() => getLatestEchartProps().eventHandlers?.rendered?.({}));
+    };
+    redraw(192);
+    expect(getLatestEchartProps().echartOptions).toMatchObject({
+      xAxis: {
+        ...xAxis,
+        nameTruncate: { maxWidth: 171 },
+        tooltip: { show: true },
+      },
+      yAxis: { ...yAxis, nameTruncate: { maxWidth: 151 } },
+    });
+    expect(yAxis.nameTruncate.maxWidth).toBe(240);
+    const renders = mockEchart.mock.calls.length;
+    redraw(192);
+    expect(mockEchart).toHaveBeenCalledTimes(renders);
+    redraw(512);
+    expect(getLatestEchartProps().echartOptions).toEqual({ xAxis, yAxis });
+  },
+);
+
+test('settles title fitting on a zoomed chart beside a Plain legend', () => {
+  const frames: FrameRequestCallback[] = [];
+  jest.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
+    frames.push(cb);
+    return frames.length;
+  });
+  const xAxis = { name: 'Date of observation (September 2026)' };
+  renderTimeseries({
+    width: 280,
+    customLegend: getCustomLegend(3, { orientation: LegendOrientation.Right }),
+    formData: { ...DEFAULT_FORM_DATA, zoomable: true },
+    echartOptions: { xAxis },
+  });
+  mockChart.getWidth.mockReturnValue(192);
+  // Wide ticks before the zoom is restored, narrow ones on the zoomed range.
+  let gridX = 0;
+  mockChart.getModel.mockReturnValue({
+    getComponent: () => ({
+      coordinateSystem: { getRect: () => ({ x: gridX, width: 172 - gridX }) },
+    }),
+  });
+  const redraw = () =>
+    act(() => {
+      // Echart's setOption renders the full range, then dispatchAction
+      // restores the zoom and ECharts renders again on its next frame.
+      gridX = 120;
+      getLatestEchartProps().eventHandlers?.rendered?.({});
+      gridX = 20;
+      getLatestEchartProps().eventHandlers?.rendered?.({});
+      frames.splice(0).forEach(frame => frame(0));
+    });
+  redraw();
+  expect(getLatestEchartProps().echartOptions).toMatchObject({
+    xAxis: { nameTruncate: { maxWidth: 192 } },
+  });
+  const renders = mockEchart.mock.calls.length;
+  redraw();
+  redraw();
+  expect(mockEchart).toHaveBeenCalledTimes(renders);
+});
+
+test('keeps an array of X axes intact when fitting a Plain legend title', () => {
+  const xAxis = [{ name: 'Order date' }, { name: 'Ship date' }];
+  renderTimeseries({
+    customLegend: getCustomLegend(2, { orientation: LegendOrientation.Right }),
+    echartOptions: {
+      xAxis,
+      yAxis: { name: 'Total sales', nameLocation: 'end' },
+    },
+  });
+  mockChart.getWidth.mockReturnValue(100);
+  mockChart.getModel.mockReturnValue({
+    getComponent: () => ({
+      coordinateSystem: { getRect: () => ({ x: 60, width: 40 }) },
+    }),
+  });
+  act(() => getLatestEchartProps().eventHandlers?.rendered?.({}));
+  const { echartOptions } = getLatestEchartProps();
+  expect(echartOptions.xAxis).toBe(xAxis);
+  expect(echartOptions.yAxis).toMatchObject({ nameTruncate: { maxWidth: 40 } });
+});
+
 test('dispatches the native ECharts toggle, All, and Inverse legend actions', () => {
   renderTimeseries({
     ...({ customLegend: getCustomLegend(2) } as any),
@@ -415,6 +530,87 @@ test('draws the baseline handle at the first x value on mount', () => {
   });
   // x=0 -> convertToPixel returns 0 -> handle left edge is centered on it.
   expect(graphic.x).toBe(0 - 4);
+});
+
+test('redraws the baseline handle after a Plain legend title-fit redraw', () => {
+  renderTimeseries({
+    width: 280,
+    customLegend: getCustomLegend(3, { orientation: LegendOrientation.Right }),
+    echartOptions: {
+      series: [{ data: BASE_SERIES_DATA }],
+      xAxis: { name: 'Date of observation (September 2026)' },
+    },
+  });
+  const handle = getBaselineGraphic();
+  expect(handle).toMatchObject({ id: 'percent-change-baseline' });
+  handle.ondrag.call({ x: PX_PER_UNIT - 4, y: 0 });
+  handle.ondragend();
+  const optionsBeforeFit = getLatestEchartProps().echartOptions;
+  mockChart.setOption.mockClear();
+
+  jest.useFakeTimers();
+  mockChart.getWidth.mockReturnValue(192);
+  const getRect = jest.fn(() => ({ x: 41, width: 131 }));
+  mockChart.getModel.mockReturnValue({
+    getComponent: () => ({ coordinateSystem: { getRect } }),
+  });
+  const redraw = () => {
+    const { rendered } = getLatestEchartProps().eventHandlers!;
+    // A full setOption and the restored series both emit rendered.
+    rendered({});
+    rendered({});
+    jest.advanceTimersByTime(16);
+  };
+  act(redraw);
+  expect(getLatestEchartProps().echartOptions).not.toBe(optionsBeforeFit);
+  expect(getBaselineGraphic()).toMatchObject({
+    id: 'percent-change-baseline',
+    x: PX_PER_UNIT - 4,
+  });
+  const rebase = mockChart.setOption.mock.calls.find(
+    ([option]) => option.series,
+  );
+  expect(rebase?.[0].series[0].data[1]).toEqual([1, 0]);
+
+  // The same final grid should require only one measurement and no more writes.
+  mockChart.setOption.mockClear();
+  getRect.mockClear();
+  act(redraw);
+  expect(getRect).toHaveBeenCalledTimes(1);
+  expect(mockChart.setOption).not.toHaveBeenCalled();
+});
+
+test('skips title fitting for a Plain side legend without axis titles', () => {
+  renderTimeseries({
+    customLegend: getCustomLegend(3, { orientation: LegendOrientation.Right }),
+  });
+  mockChart.getModel.mockClear();
+  getLatestEchartProps().eventHandlers?.rendered?.({});
+  expect(mockChart.getModel).not.toHaveBeenCalled();
+});
+
+test('cancels pending title fitting when switching legends and restores the handle', () => {
+  jest.useFakeTimers();
+  const customLegend = getCustomLegend(3, {
+    orientation: LegendOrientation.Right,
+  });
+  const { rerenderTimeseries } = renderTimeseries({
+    customLegend,
+    echartOptions: {
+      xAxis: { name: 'Date' },
+      series: [{ data: BASE_SERIES_DATA }],
+    },
+  });
+  getLatestEchartProps().eventHandlers?.rendered?.({});
+  mockChart.setOption.mockClear();
+  rerenderTimeseries({ customLegend: undefined });
+  expect(getBaselineGraphic()).toMatchObject({ id: 'percent-change-baseline' });
+  mockChart.getModel.mockClear();
+  act(() => jest.advanceTimersByTime(16));
+  expect(mockChart.getModel).not.toHaveBeenCalled();
+  mockChart.setOption.mockClear();
+  rerenderTimeseries({ customLegend });
+  expect(getBaselineGraphic()).toMatchObject({ id: 'percent-change-baseline' });
 });
 
 test('does not draw a baseline when the rebase flag is off', () => {

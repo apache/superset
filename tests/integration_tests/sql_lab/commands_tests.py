@@ -34,6 +34,7 @@ from superset.commands.sql_lab import (
     streaming_export_command,
 )
 from superset.common.db_query_status import QueryStatus
+from superset.constants import QUERY_EXECUTED_SCRIPT_KEY
 from superset.db_engine_specs.base import BaseEngineSpec
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
@@ -291,6 +292,34 @@ class TestSqlResultExportCommand(SupersetTestCase):
 
     @pytest.mark.usefixtures("create_database_and_query")
     @patch("superset.models.sql_lab.Query.raise_for_access", lambda _: None)
+    @patch("superset.models.core.Database.get_df")
+    def test_run_no_results_backend_multi_statement_sql(
+        self, get_df_mock: Mock
+    ) -> None:
+        # `SET val` parses as a plain SET on every dialect the suite runs on;
+        # MySQL's `SET @val` does not parse on PostgreSQL, where the export then
+        # falls back to the last statement.
+        full_sql = "SET val = 'foo';\nSELECT * FROM bar WHERE col = 'foo'"
+        last_statement_only = "SELECT * FROM bar WHERE col = 'foo'"
+
+        query_obj = db.session.query(Query).filter_by(client_id="test").one()
+        query_obj.sql = full_sql
+        query_obj.executed_sql = last_statement_only
+        query_obj.select_sql = None
+        query_obj.set_extra_json_key(QUERY_EXECUTED_SCRIPT_KEY, full_sql)
+        db.session.commit()
+
+        get_df_mock.return_value = pd.DataFrame({"col": ["foo"]})
+
+        command = export.SqlResultExportCommand("test")
+        result = command.run()
+
+        assert get_df_mock.call_args.args[0] == full_sql
+        assert result["count"] == 1
+        assert result["query"].client_id == "test"
+
+    @pytest.mark.usefixtures("create_database_and_query")
+    @patch("superset.models.sql_lab.Query.raise_for_access", lambda _: None)
     @patch("superset.commands.sql_lab.export.results_backend_use_msgpack", False)
     def test_run_with_results_backend(self) -> None:
         command = export.SqlResultExportCommand("test")
@@ -515,10 +544,10 @@ class TestSqlExecutionResultsCommand(SupersetTestCase):
     def test_validation_warms_database_relationship_before_releasing_connection(
         self,
     ) -> None:
-        # ``run`` needs ``self._query.database.db_engine_spec`` after the
-        # connection has been released by ``validate``. The relationship
-        # must therefore already be loaded by then, and the query must stay
-        # attached to the session (unlike a full ``db.session.close()``,
+        # ``run`` needs ``query.database.db_engine_spec`` after the connection
+        # has been released by ``validate``. The relationship must therefore
+        # already be loaded on the query ``validate`` loads, and that query
+        # must stay attached to the session (unlike a full ``db.session.close()``,
         # which would detach every object in the session -- including
         # ``g.user`` -- not just the query), or accessing it later would
         # either raise (detached instance with an unloaded attribute) or
@@ -540,11 +569,11 @@ class TestSqlExecutionResultsCommand(SupersetTestCase):
         admin = self.get_user("admin")
         with current_app.test_request_context():
             with override_user(admin):
-                command.validate()
+                query, _blob = command._load_query_and_blob()
 
-        assert object_session(command._query) is not None
-        assert "database" not in sa_inspect(command._query).unloaded
-        assert command._query.database is not None
+        assert object_session(query) is not None
+        assert "database" not in sa_inspect(query).unloaded
+        assert query.database is not None
 
     @pytest.mark.usefixtures("create_database_and_query")
     @patch("superset.commands.sql_lab.results.results_backend_use_msgpack", False)

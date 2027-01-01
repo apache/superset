@@ -616,6 +616,34 @@ def test_dataset_check_each_chart_once(world: Any, mocker: MockerFixture) -> Non
     assert result["charts"][0]["message"].startswith("Range")
 
 
+@with_feature_flags(**FLAG_ON)
+def test_save_checks_measure_from_the_dataset_clock(
+    world: Any, mocker: MockerFixture
+) -> None:
+    """
+    At 00:30 UTC on July 2 it is still July 1 in Chicago, so "Last week" on a
+    Chicago dataset is June 24 to July 1, which a 7-day look-back allows, as the
+    query check does.
+    """
+    world[7].extra = json.dumps({"timezone": "America/Chicago"})
+    chart = modern(83, "Last week", 7, [tr("Last week")])
+    mocker.patch(
+        "superset.time_range_limits.save_check.dataset_charts", return_value=[chart]
+    )
+
+    with freeze_time("2026-07-02 00:30:00"):
+        on_dataset = dataset_save_check(
+            world[7],
+            load_stored_levels([world[7]]),
+            parse_time_range_limits(P(back=7)),
+            datetime.now(),
+        )
+        on_dashboard = check(make_dash([chart]), P(back=7))
+
+    assert on_dataset["charts"] == []
+    assert on_dashboard["charts"] == []
+
+
 @pytest.mark.parametrize(
     "value, expected",
     [
@@ -711,6 +739,77 @@ def test_chart_range_label(params: dict[str, Any], failing: Any, label: Any) -> 
     chart = Slice(id=1, params=json.dumps(params))
 
     assert chart_range_label(chart, failing) == label
+
+
+@with_feature_flags(**FLAG_ON)
+def test_save_check_names_the_failing_range_on_the_dataset_clock(
+    world: Any, mocker: MockerFixture
+) -> None:
+    """
+    "Last week" on a Chicago dataset at 00:30 UTC on July 2 starts on June 24,
+    which a 6-day look-back refuses, and the listed range is that filter's.
+    """
+    world[7].extra = json.dumps({"timezone": "America/Chicago"})
+    chart = modern(
+        84, "Two ranges", 7, [tr("Current day", "other_ts"), tr("Last week")]
+    )
+    mocker.patch(
+        "superset.time_range_limits.save_check.dataset_charts", return_value=[chart]
+    )
+
+    with freeze_time("2026-07-02 00:30:00"):
+        result = dataset_save_check(
+            world[7],
+            load_stored_levels([world[7]]),
+            parse_time_range_limits(P(back=6)),
+            datetime.now(),
+        )
+
+    assert [item["range"] for item in result["charts"]] == ["Last week"]
+
+
+@with_feature_flags(**FLAG_ON)
+def test_a_chart_on_the_filter_default_is_matched_on_the_dataset_clock(
+    world: Any,
+) -> None:
+    """
+    At 00:30 UTC on July 2 a Chicago dataset's "Last year" still ends on July 1.
+    The chart's range is the filter default read on that clock, so only the
+    filter is reported, not the chart as well.
+    """
+    world[7].extra = json.dumps({"timezone": "America/Chicago"})
+    dashboard = make_dash(
+        [modern(85, "Supplied", 7, [tr("Last month")])],
+        [named_filter("Time range", "Last year")],
+    )
+
+    with freeze_time("2026-07-02 00:30:00"):
+        result = check(dashboard, P(span=90))
+
+    assert result["charts"] == []
+    assert [item["range"] for item in result["filters"]] == ["Last year"]
+
+
+def test_chart_range_label_resolves_on_the_given_clock() -> None:
+    """The failing range was read on a Chicago dataset's clock, still July 1."""
+    from superset.models.slice import Slice
+    from superset.time_range_limits.enforcement import chart_range_label
+
+    chart = Slice(
+        id=1,
+        params=json.dumps(
+            {"adhoc_filters": other_ts("Last month"), "time_range": "Last week"}
+        ),
+    )
+
+    with freeze_time("2026-07-02 00:30:00"):
+        label = chart_range_label(
+            chart,
+            (datetime(2026, 6, 24), datetime(2026, 7, 1)),
+            datetime(2026, 7, 1, 19, 30),
+        )
+
+    assert label == "Last week"
 
 
 @freeze_time(NOW)
@@ -996,13 +1095,14 @@ def test_dataset_check_hides_charts_user_cannot_see(
     mocker.patch.object(
         security_manager, "can_access_all_datasources", return_value=False
     )
+    mocker.patch.object(security_manager, "can_view_all_charts", return_value=False)
     mocker.patch.object(security_manager, "get_accessible_databases", return_value=[])
     mocker.patch.object(
         security_manager,
         "user_view_menu_names",
-        side_effect=lambda name: {visible.perm}
-        if name == "datasource_access"
-        else set(),
+        side_effect=lambda name: (
+            {visible.perm} if name == "datasource_access" else set()
+        ),
     )
     mocker.patch(
         "superset.datasets.api.DatasetDAO.find_by_id",

@@ -19,7 +19,7 @@
 import {
   ControlSetItem,
   Dataset,
-  semanticViewOrderByChoices,
+  semanticViewOrderByProps,
 } from '@superset-ui/chart-controls';
 import { DatasourceType, VizType } from '@superset-ui/core';
 import { t } from '@apache-superset/core/translation';
@@ -37,19 +37,7 @@ export const orderByControlSetItem: ControlSetItem = {
     mapStateToProps: ({ datasource, controls }) => {
       // A semantic view can only order by columns in the query.
       if (datasource?.type === DatasourceType.SemanticView) {
-        // A viz switch first builds these controls against the previous
-        // chart's controls, whose Columns are missing or differ. Leave the
-        // choices unset there so the saved Ordering is checked only against
-        // this chart's Columns.
-        if (
-          !controls?.all_columns ||
-          (controls.viz_type && controls.viz_type.value !== VizType.Handlebars)
-        ) {
-          return {};
-        }
-        return {
-          choices: semanticViewOrderByChoices(controls?.all_columns?.value),
-        };
+        return semanticViewOrderByProps(controls, VizType.Handlebars);
       }
       return {
         choices: datasource?.hasOwnProperty('order_by_choices')

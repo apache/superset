@@ -24,6 +24,421 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Creating or updating a saved query through `POST /api/v1/saved_query/` or
+  `PUT /api/v1/saved_query/<id>` now requires access to the referenced
+  database (a database, catalog, schema, or datasource grant, matching the
+  databases the related-field endpoint offers). A `db_id` the caller cannot
+  access, or that does not exist, is rejected with 422 instead of being
+  stored. Updates that do not change the database are unaffected, so saved
+  queries whose database access was revoked remain editable.
+
+- Dashboard Excel exports now keep exact `Decimal` values that Excel cannot
+  hold as numbers (more than 15 significant digits, magnitudes outside the
+  float range, or nonzero magnitudes below the minimum normal float) as
+  exact text, matching chart Excel exports. Previously they were rounded
+  through float64, tiny values became `0.0` or a rounded subnormal, and
+  values too large for a float were exported as blank cells. A value whose
+  exact digits cannot fit in one Excel cell (32,767 characters) is exported
+  blank rather than truncated to a different number. Chart Excel exports
+  change the same way for those values and for subnormal magnitudes, which
+  they previously truncated or wrote as rounded numbers.
+
+- The built-in Alpha and Gamma roles no longer receive
+  `can invalidate on CacheRestApi` when `superset init` next syncs role
+  definitions. `POST /api/v1/cachekey/invalidate` deletes cached query
+  results for arbitrary datasource uids with no per-datasource access
+  check, so it is now admin-only, like cache warm-up. Custom roles that
+  were explicitly granted the permission are unchanged, so external
+  automation should use an admin or a custom role with the grant.
+
+- **Breaking:** with the default MCP auth factory, `MCP_REQUIRED_SCOPES` now
+  applies to API keys and embedded guest tokens when `MCP_AUTH_ENABLED` is off,
+  as it already did when it is on. Before, the setting was read only by the JWT
+  verifier, so a deployment with `MCP_AUTH_ENABLED = False` and a nonempty
+  `MCP_REQUIRED_SCOPES` accepted any valid API key and guest token, with a
+  startup warning that the setting was not enforced. Now the MCP HTTP
+  transports refuse (HTTP 403) an API key whose stored scopes don't include
+  every required scope, including a key with no scopes, and refuse every
+  embedded guest token, since guest tokens carry no scopes. The startup log
+  lists the required scopes and the credential types they affect. If you run
+  with `MCP_AUTH_ENABLED = False` and have `MCP_REQUIRED_SCOPES` set, either
+  switch to API keys that carry every required scope, which is possible only
+  when every required scope starts with `superset:` (the only scopes an API key
+  can store), or set `MCP_REQUIRED_SCOPES = []` to keep accepting unscoped keys
+  and guest tokens. In this mode a `MCP_REQUIRED_SCOPES` value that is not a
+  list (or set or tuple) of scopes or a comma- or space-separated string stops
+  the MCP server from starting. Deployments with `MCP_REQUIRED_SCOPES` empty
+  (the default), with `MCP_AUTH_ENABLED = True`, or with a custom
+  `MCP_AUTH_FACTORY` are unaffected. The REST API does not use this setting.
+
+- **Breaking:** the MCP `list_charts` filter on `dashboards` and the
+  `dashboard_id` option of `get_chart_info` now follow dashboard read access, as
+  the `dashboards` field of both tools already does. Both take `can_read` on
+  `Dashboard` and, for a scoped token, a dashboard read scope; without them the
+  tools return a `DashboardNotAccessible` error instead of a result. The filter
+  only matches dashboards the caller can access, so a chart whose dashboards are
+  all out of the caller's reach now matches `is_null` and no longer matches
+  `eq`, `in` or `is_not_null`. `dashboard_id` reports a dashboard the caller
+  cannot access as `DashboardNotFound`; before, it returned
+  `DashboardNotAccessible` for it. Embedded guests keep using both with the
+  dashboards named in their token. The REST API is unchanged.
+
+- [48801](https://github.com/apache/superset/pull/48801): **Breaking:** Integers
+  beyond JavaScript's safe range (`9007199254740991`) nested inside array or JSON
+  column values are sent as strings in chart data and SQL Lab responses, like
+  top-level big integers already were. Previously they were sent as bare JSON
+  numbers, which clients using `JSON.parse` rounded and which SQL Lab failed to
+  display. API clients that read these nested values as numbers should accept
+  strings for out-of-range integers.
+- `INTERVAL` columns on engines that rely on the default column type mappings
+  (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
+  columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not
+  treated as temporal. Filter values on them are passed as text (for example
+  `1 hour` on DuckDB). This applies to existing datasets without a re-sync.
+  Engines with their own interval mapping (ClickHouse, Postgres, Presto/Trino)
+  are unaffected.
+
+- Chart data requests made from a dashboard without a chart (`/api/v1/chart/data`
+  with a `dashboardId` but no `slice_id`/`chart_id`, as the drill-to-detail
+  CSV/XLSX download sends) now require the `can samples on Datasource`
+  permission, the same one `/datasource/samples` requires, when the dataset is
+  reachable only through the dashboard (embedded guests, and listed viewers
+  under `ENABLE_VIEWERS` with `VIEWER_PROMISCUOUS_MODE`). Roles without it,
+  including the default embedded guest role (`GUEST_ROLE_NAME`, `Public` by
+  default), get a 403 on these requests; grant `can samples on Datasource` to
+  keep them working. Native filters are not affected, and embedded guests can
+  still load the column and time grain options of display controls (dynamic
+  group by, time column, time grain). For non-guest viewers who reach the
+  dataset only through the dashboard, those display controls now need
+  `can samples on Datasource` as well: without it (`Gamma` does not include
+  it) they show "Cannot load filter". A later change is expected to lift that
+  for column and time grain options.
+- [48337](https://github.com/apache/superset/pull/48337): **Breaking:** guest
+  (embedded) data requests that resolve no saved chart -- a native
+  filter's value lookup, Drill to Detail, Drill By and a deck.gl Multiple
+  Layers layer -- may send only `extras.where`/`extras.having` SQL that a chart
+  or filter on the requesting dashboard was saved with, plus the `1 = 0`
+  empty-filter predicate, and that SQL must also be what the request's own
+  flow was saved with (see the entry below on chart-data requests that do not
+  resolve to a saved chart). Drill By on a Custom SQL dimension sends the
+  clicked value as a filter on that dimension, not as SQL in `extras`; the
+  filter's column must then be the saved expression. On SQL datasets, ad-hoc
+  SQL columns (including string columns that
+  are not dataset columns), metrics, order-by terms, series-limit metrics and
+  structured-filter columns on these requests must be an expression saved on
+  one of the dashboard's charts, the name of one of the dataset's own columns,
+  `COUNT(*)`, or the `REPLACE(<column>, ' ', '')` deck.gl Path and GeoJSON
+  cross-filters compare (and `__timestamp`). Plain strings in column controls
+  and dict-form column references must belong to the request's dataset;
+  references read from a stored query context also require its own datasource
+  to match when present.
+  Nested display labels do not qualify. Other saved Custom SQL dimensions
+  remain available to cross-filters across the dashboard. A request that names no
+  `dashboardId`, or names a
+  dashboard the guest token does not grant, may send only the empty-filter
+  predicate and those built-in terms, and a column or time-grain options
+  request may send no other filter clause. An embedded
+  integration that builds its own chart-data payloads with SQL of its own gets
+  a 403; save the SQL on a chart or native filter on the dashboard instead.
+
+- A chart update that carries only `query_context` and
+  `query_context_generation: true` is the background save Explore and reports
+  make for a chart that has no stored query context. When the user is not an
+  editor of the chart, such an update can now only fill in a missing query
+  context; replacing an existing one needs editorship, like any other chart
+  edit, and returns 403 otherwise. A backfill is also refused (422, with
+  `"reason": "query_context_basis_changed"`) if the chart gained a query context
+  after the request was validated. Editors are otherwise unaffected.
+- [48600](https://github.com/apache/superset/pull/48600): **Breaking:** MySQL
+  and MariaDB connections that use the `mariadbconnector` driver
+  (`mysql+mariadbconnector://`, `mariadb+mariadbconnector://`) now get the same
+  enforced connection arguments as the `mysqldb` and `mysqlconnector` drivers.
+  A SQLAlchemy URI with `local_infile` in its query string is rejected with
+  `Forbidden query parameter(s)`, including one that is already saved, and a
+  `local_infile` value in `connect_args` is replaced with `0`. Remove the
+  parameter from the URI to keep the connection working.
+
+- [48959](https://github.com/apache/superset/pull/48959): **Breaking:** Time
+  comparisons in the Table charts, Big Number with Time Period Comparison and
+  table reports show a change from zero to a negative value as -100%, and from a
+  negative value to zero as 100%. Both signs, and the arrow and color that
+  follow them, were reversed before.
+- `preview_widget` sends every widget type except `chart` to the
+  `CANVAS_WIDGET_RENDERER_URL` renderer, not only `echarts`, at
+  `<url>/render/<widget type>`, and the
+  request body gains `widgetType` and `layers`. Its rows carry dates as epoch
+  milliseconds, as the canvas page gets them. ECharts requests
+  keep their other fields and their answers are read as before. A renderer
+  that answers 404 or 501 for a type it doesn't draw needs no change: those
+  previews carry a warning instead of an image, and each such answer is logged
+  at `WARNING`.
+
+- Charts backed by schema-less virtual datasets or SQL queries gain a cache-key
+  entry for the resolved schema, even when no row-level security rule applies.
+  Affected charts are recomputed once after upgrading; subsequent requests reuse
+  the new cache entry while the schema and other cache-key inputs remain unchanged.
+
+- [47807](https://github.com/apache/superset/pull/47807): **Breaking:** JWT access and
+  refresh tokens, API keys and MCP bearer tokens follow a user's sign-out time
+  the way browser sessions do: after a password change or reset, an admin
+  ending the user's sessions, or a disable, a credential issued before that
+  moment is refused. Token issue times are in whole seconds and the sign-out
+  time is rounded up to the next second, so a token from a login in the same
+  second as the sign-out is refused too. Scripts that change a password and log
+  straight back in may need to wait one second before logging in. API keys are
+  compared by their creation time, which is stored in the server's local time,
+  so Superset processes sharing a metadata database must run with the same `TZ`.
+  External MCP bearer tokens must include a usable `iat` claim in epoch seconds
+  for users with a recorded sign-out time. A missing or invalid issue time,
+  including an `iat` more than 30 seconds ahead of the server clock, is treated
+  as unknown and refused for those users.
+
+- Parseable columns whose date format is `epoch_ms` or `epoch_us` now keep their
+  sub-second part when converted to timestamps, and values before 1970 are no
+  longer rounded up to the next second. Existing charts on such columns may show
+  different timestamps or groupings, and cached results may show the old values
+  until they expire.
+
+- Amazon Redshift columns whose date format is `epoch_ms` or `epoch_us` now
+  keep their sub-second part when converted to timestamps. Previously an
+  integer column was divided by 1000 in integer arithmetic (twice for
+  `epoch_us`), which kept whole seconds only. Existing charts on such columns may show different timestamps or
+  groupings, and cached results may show the old values until they expire.
+
+- Microsoft SQL Server and Azure Synapse `timestamp`/`rowversion` columns are no
+  longer classified as temporal. In T-SQL, `timestamp` is a synonym for
+  `rowversion`, a binary(8) version stamp with no date or time in it. Existing
+  datasets keep their stored temporal flag, and syncing columns does not clear
+  it. Charts that apply a time range to such a column fail with a SQL Server
+  conversion error, so dataset owners should untick "Is temporal" on the column
+  in the dataset editor, pick a real datetime column as the default if this one
+  was the default, and update any charts that use it. SAP Sybase `timestamp`
+  columns are unchanged, since that spec also serves SQL Anywhere, where
+  `timestamp` is a real datetime.
+
+- IBM Netezza columns whose date format is `epoch_ms` or `epoch_us` now keep
+  their sub-second part when converted to timestamps. Previously an integer
+  column was divided by 1000 in integer arithmetic (twice for `epoch_us`),
+  which kept whole seconds only. Existing charts on such columns may show
+  different timestamps or groupings, and cached results may show the old
+  values until they expire.
+
+- Apache DataFusion columns whose date format is `epoch_ms` or `epoch_us` now
+  keep their sub-second part when converted to timestamps, and values before
+  1970 are no longer rounded up to the next second. Existing charts on such
+  columns may show different timestamps or groupings, and cached results may
+  show the old values until they expire.
+
+- [48579](https://github.com/apache/superset/pull/48579): **Breaking:** MySQL
+  connections using the `pymysql` driver (such as `mysql+pymysql://`,
+  `mariadb+pymysql://` and `starrocks://`) now reject `local_infile` in the
+  SQLAlchemy URI and always connect with `local_infile=0`, as `mysqldb`
+  connections already do.
+  A saved connection with `local_infile` in its URI, whatever the value, fails
+  with `Forbidden query parameter(s)` until the parameter is removed.
+- With the `CANVAS` flag enabled (off by default), new or changed format-bearing widget props reject
+  malformed literal d3 number formats and `formatDate` arguments without a
+  percent directive or a supported named format (an empty format still means
+  the default, `smart_date`). Use `%b %Y`, not `MMM YYYY`,
+  in `formatDate`; put constant labels outside the helper. Native ECharts time
+  templates are unchanged. This applies to ECharts `$template`, structured
+  tooltips, and Markdown pipe-number formats as appropriate. Existing saved
+  rendering, renames, draft publication, moves/resizes and unrelated prop edits
+  preserve unchanged legacy formats. A changed format-bearing property must be
+  valid; other schema checks still run. Unbound Markdown is literal text, and
+  unknown string/date pipe helpers are not treated as malformed number formats.
+  No schema migration or currency default is added.
+  `preview_widget` returns non-blocking warnings for duplicate dollar affixes
+  without rewriting templates.
+  A changed template that calls a helper other than `formatNumber`,
+  `formatDate`, `default` and the Handlebars built-ins is rejected as well: it
+  drew `Missing helper: "…"` in place of the value. So is a call passing an
+  argument the helper ignores, such as `scale=`: `formatNumber` takes a value
+  and a format, and drew `{{formatNumber value '$,.0f' scale=0.001}}K` as
+  `$1,000,000K`. Two literal dollar signs right before a value are rejected in
+  changed `chrome.xAxisFormat`/`chrome.yAxisFormat`, native ECharts `formatter`
+  strings and templates: `$${value}` drew `$$10M`; write `${value}`. A changed
+  template holding an HTML line break (`<br/>`) or an ECharts placeholder
+  (`{b}`, `{c}`, `{value}`) is rejected too: templates are plain text and fill
+  in only their `{{…}}` expressions, so a tooltip read
+  `Avg Order Value<br/>{b}: $19,696.56`.
+- Canvas ECharts, KPI tiles and tables use widget schema version 4 for explicit
+  number, currency and date controls and readable monthly chart labels. A single
+  chained v3-to-v4 props migrator removes previously ignored
+  `numberFormat`/`currencyFormat`/`dateFormat` column keys (including snake-case
+  aliases) and pins unformatted monthly ECharts category axes to their canonical
+  `YYYY-MM` labels. Existing saved canvases keep their display and remain editable;
+  unrelated column properties, explicit axis formats and earlier compatibility
+  pins survive. New controls authored at v4 are active.
+  New monthly category axes default to UTC `%b %Y` (`Jan 2003`), with matching
+  axis-trigger tooltip headers and slider zoom handle labels. Item-trigger
+  tooltips retain raw values. Table
+  dates change only with an opt-in `columnDefs[].dateFormat` on a temporal result
+  column; omitted formats preserve table display. Column currency null opts out
+  of table/saved currency objects. Any KPI affix conflicts with an explicit
+  currency object; literal dollar affixes also conflict with dollar directives,
+  including registered aliases. Raw values and query ordering are unchanged.
+  This is a widget-props migration, not a database migration.
+
+- Canvas ECharts, KPI tiles and tables inherit saved metric formats starting
+  at schema version 3. The chained
+  props migrator pins `inheritMetricFormats: false` on existing version 1/2
+  instances so upgrades and unrelated edits preserve their number displays.
+  Replacement writes retain an omitted compatibility flag; MCP control schemas
+  omit this internal field, and new widgets leave it unset.
+  Newly created instances inherit saved metric formats when no explicit widget
+  format applies. Positive KPI decimals and explicit ECharts templates retain
+  precedence; nonempty KPI affixes suppress the entire inherited format. No deployment
+  currency default or database migration is introduced (CANVAS remains opt-in).
+- Role export and import are new Admin-only permissions, `can_export_roles` and
+  `can_import_roles`, added to the role export and import endpoints. Run
+  `superset init` after upgrading to register them; grant them to a custom role
+  only where an RBAC-write capability is intended, since an import can change
+  the permissions of any non-built-in role.
+- The MCP `get_table` tool, given a time range but no `time_column` on a
+  semantic view, applies the range to the one temporal dimension in
+  `dimensions`, else the view's default time dimension, else the only temporal
+  dimension the selected metrics and dimensions can reach, and names the
+  column in `warnings`. It used to take the first temporal dimension in the
+  view's catalog, which could be one the metrics aren't measured by. A view with
+  several such dimensions and no default now gets a `ValidationError` with
+  `error_code="INVALID_QUERY"` that lists them; set `time_column`. When the
+  selection can reach no temporal dimension, the refusal reports
+  `error_code="UNRELATED_FIELDS"`. `time_range="No filter"` filters nothing and
+  is not applied to any dimension.
+- [48642](https://github.com/apache/superset/pull/48642): **Breaking:** the MCP
+  chart tools reject a table `sort_by` that a table with metrics cannot apply,
+  such as `sort_by: ["region"]` for a dimension, a name that is not one of its
+  metrics, or more than one entry. These requests used to be accepted and the
+  sort was ignored. Sort by one metric, or use `query_mode: "raw"` to sort
+  individual rows by any column.
+- [48535](https://github.com/apache/superset/pull/48535): In a terminal,
+  `superset import-dashboards --overwrite-all` now asks to confirm before it
+  imports, since it also deletes dataset columns, metrics and annotations
+  missing from the file and overwrites every annotation layer in the file.
+  Pass `--yes` (`-y`) to skip the question. When stdin isn't a terminal, as in
+  most scripts and CI jobs, nothing changes: the command doesn't ask. A job that
+  runs with a pseudo-terminal (`docker exec -it`, `kubectl exec -it`, some CI
+  runners) does get the question and waits: pass `--yes` there.
+- [48510](https://github.com/apache/superset/pull/48510): **Breaking:** an
+  overwrite import refused because it changes a database's connection without
+  the database password, or its SSH tunnel endpoint without the tunnel
+  credentials, returns HTTP 400 instead of 500, as the Secure Extra refusal
+  already did. This applies to database import (`/api/v1/database/import/`),
+  assets import (`/api/v1/assets/import/`) and dashboard import with
+  `overwrite_all` (`/api/v1/dashboard/import/`). An OAuth2 endpoint change
+  without the client secret still returns 422 from these routes. An import
+  whose database file has a masked value in a plain `encrypted_extra` ("Must
+  provide value for masked_encrypted_extra field") also returns 400 instead of
+  500, with or without overwrite, from those three routes and from chart,
+  dataset and saved query import (`/api/v1/chart/import/`,
+  `/api/v1/dataset/import/`, `/api/v1/saved_query/import/`). Code that calls
+  the lower-level `import_database` helper directly gets `ImportRefusedError`,
+  a subclass of `ImportFailedError`, for all five refusals. What gets refused
+  is unchanged.
+- [48373](https://github.com/apache/superset/pull/48373): On a dataset with a
+  timezone (`"timezone"` in its extra settings), relative time ranges such as
+  `Current day`, `Last week` or `now` are now resolved on that timezone's clock
+  instead of the server's, before the bounds are converted to UTC. Before, the
+  server's date and time were read as the dataset's local ones. So during the
+  hours when the dataset's date differs from the server's, saved charts returned
+  the wrong day's rows, and ranges ending at `now` were shifted by the zone's UTC
+  offset. In those hours, such charts, and the scheduled reports built on them,
+  now return different rows than before. Results cached before the upgrade are
+  served until they expire. Time comparisons, annotation layers sourced from a
+  chart, and the time range limits checks of chart queries use the same clock.
+  Datasets without a timezone are unaffected.
+- [47805](https://github.com/apache/superset/pull/47805): **Breaking:** an
+  overwrite import that changes a database's OAuth2 endpoints (authorization
+  request, token request or redirect URI) while leaving the client secret
+  masked is now refused, the same way an edit through the database API is. In
+  the import dialog the client secret is asked for instead. CLI and API imports
+  need a bundle that supplies the client secret again.
+- [47805](https://github.com/apache/superset/pull/47805): An overwrite import
+  that changes a database's connection (the SQLAlchemy URI or engine
+  parameters) without Secure Extra in the file is now refused when the stored
+  connection has Secure Extra secrets, the same way an edit through the
+  database API is. Include the Secure Extra for the new connection in the
+  bundle, or update the connection first.
+- [48318](https://github.com/apache/superset/pull/48318): **Breaking:** The keys of
+  `encrypted_extra_secrets` on the import endpoints must each name one field,
+  using only field names and single list positions (`$.a.b`, `$.a[0].b`). A
+  key with any other step is no longer accepted: a wildcard (`$.*`, `$.a[*]`),
+  a descendant step (`$..secret`), a slice (`$.a[0:2].b`), several names or
+  positions in one step (`$.a,b`, `$.a[0,1].b`), a union (`$.a|b`), a `where`
+  clause (`$.a where $.b`), the `` `this` `` and `` `parent` `` operators, or the root after
+  the start of the key (`$.a.$.b`). A field named exactly `*` can't be set
+  through a key either, however it is quoted (`$."*"`). That file fails with a
+  validation error on `encrypted_extra_secrets` instead of the value being
+  written to every match. Scripts that pass such a key should
+  send one key per field instead, for example
+  `$.credentials_info.private_key`, the form the `Must provide value for
+  masked_encrypted_extra field` error names. Keys longer than 256 characters
+  are refused the same way. The validation error for a refused key now says
+  what is wrong with it, in place of the fixed `Each key must be a JSONPath to
+  an object field.`
+- [48287](https://github.com/apache/superset/pull/48287): An overwrite import
+  that changes only a database's engine parameters (`engine_params` in `extra`,
+  for example `pool_size` or a timeout) with no database password supplied is
+  now refused, as one that changes the SQLAlchemy URI already was. A stored
+  `extra` that isn't a JSON object counts as changed. Supply the password with
+  the import, or update the connection first.
+- [48425](https://github.com/apache/superset/pull/48425): **Breaking:** when
+  Superset builds a chart's query on the server from saved form data (the MCP
+  chart tools, the dashboard Excel export, and the query context generated for
+  imported or duplicated charts), a Table or Table V2 (`table`,
+  `ag-grid-table`) chart with a Sort-by metric and no saved `order_desc` now
+  sorts descending, as it does in Explore and on dashboards. It used to sort
+  ascending, so on those paths the row order changes, and with a row limit the
+  rows returned can change too. Charts saved from Explore store `order_desc`
+  and are unaffected. To keep ascending order, set `order_desc: false` in the
+  chart's params (untick "Sort descending" and save). Query contexts already
+  generated and stored for such charts (by a chart import, MCP duplication or
+  `superset charts backfill-query-context`) are not rewritten: paths that read
+  the stored context keep the ascending order until the chart is re-saved in
+  Explore.
+- [48608](https://github.com/apache/superset/pull/48608): **Breaking:** two
+  sort-direction defaults change:
+  - The Table and Table V2 `buildQuery` (`@superset-ui/plugin-chart-table`,
+    `@superset-ui/plugin-chart-ag-grid-table`) now sort a Sort-by metric
+    descending when the form data has no `order_desc`, the control's default.
+    They used to sort ascending. Explore and dashboards fill in the control's
+    default before building the query, so they are unaffected. Code that
+    calls `buildQuery` directly, or `ChartClient` / `ChartDataProvider` with
+    form data that leaves `order_desc` out, gets descending order now (and,
+    with a row limit, possibly different rows). Pass `order_desc: false` to
+    keep ascending.
+  - On the server paths listed under 48425 above, a Pivot Table, Handlebars,
+    Bubble or ECharts timeseries chart saved with `order_desc: null` now sorts
+    its sort metric ascending, and a timeseries series limit keeps the lowest
+    series, as on dashboards and from a direct `buildQuery`. It used to be
+    descending. Explore replaces a null with the control's default, so it
+    shows descending there, and saving the chart from Explore stores `true`.
+    A missing `order_desc` still sorts descending. On a Mixed Chart, query B
+    with no saved `order_desc_b` now takes that control's default,
+    descending, as on dashboards, rather than query A's direction.
+- [47822](https://github.com/apache/superset/pull/47822): **Breaking:** the
+  datasource column-values and compatibility endpoints now resolve their cache
+  timeout like chart data does: dataset, database,
+  `DATA_CACHE_CONFIG["CACHE_DEFAULT_TIMEOUT"]`, then the top-level
+  `CACHE_DEFAULT_TIMEOUT`. They used to skip the `DATA_CACHE_CONFIG` default, so
+  a nested default of `-1` now also disables caching for these endpoints, and
+  each request queries the source. To keep caching them, set a positive timeout
+  on the dataset or database, which also applies to its charts. A dataset or
+  database timeout of `0` now means no expiry here too, where it used to fall
+  back to the top-level default. Column values for a search term and
+  compatibility results with their own validity period still expire.
+- [47012](https://github.com/apache/superset/pull/47012): Custom dashboard CSS
+  can no longer reference absolute or protocol-relative URLs (`url(https://...)`,
+  `url(//...)`, or a string URL inside `image-set(...)`), matching the existing
+  `@import` restriction. Creating, copying or importing a dashboard, or changing
+  a dashboard's CSS, now fails validation when the CSS contains such a
+  reference. Existing dashboards keep rendering their saved CSS, and saves that
+  leave the CSS unchanged are unaffected. To migrate, serve images and fonts
+  from a relative path on the Superset host (for example under `/static/`) or
+  embed them as `data:` URIs, and update the `css` field of exported bundles
+  before importing them. The "Convert @import to inline CSS" action keeps
+  absolute font URLs, so its output needs the same treatment before saving.
 - GTF tasks (`/api/v1/task/`) now store `changed_on` as naive UTC, like
   `started_at` and `ended_at`, instead of the writing host's local time. It is
   read from the metastore's clock. `created_on` is unchanged. On hosts whose time zone
@@ -36,6 +451,22 @@ assists people when migrating to a new version.
   worker that isn't upgraded yet (west of UTC) or return recently finished tasks
   again (east of UTC), and sorting tasks by `changed_on` is off across the
   upgrade. Hosts on UTC are unaffected.
+- [48482](https://github.com/apache/superset/pull/48482): `superset-extensions init`
+  now sets `publicPath: "auto"` in `frontend/webpack.config.js`, so an extension
+  loads its chunks from wherever the host loaded its remote entry. **An extension
+  scaffolded before this change has to make the same edit by hand to work when
+  Superset is served under a subpath** (for example `/analytics/`), because `init`
+  writes that file once and later builds don't regenerate it:
+
+  ```javascript
+  output: {
+    // ...existing keys
+    publicPath: "auto",
+  },
+  ```
+
+  Rebuild the extension afterwards. Without the edit it still works at the site
+  root, but fails with a `ChunkLoadError` under a subpath.
 - Datasource-info responses add optional `capabilities.operations` metadata.
   An absent list preserves legacy behavior; an empty list explicitly declares
   no host operations. Existing sample, drill-to-detail and ad-hoc metric flags
@@ -43,10 +474,100 @@ assists people when migrating to a new version.
   authorized metadata. This metadata does not grant access or change query
   validation.
 - [47929](https://github.com/apache/superset/pull/47929): Database exports, and the database files bundled with dataset, chart, dashboard and saved-query exports, now include the database ID in their file names (`databases/<name>_<id>.yaml`, `datasets/<name>_<id>/...`). If you pass `passwords` or other secrets to the import API keyed by file name, use the new names. If managing assets as code, rename existing database YAMLs and dataset folders to match (and avoid duplicated files).
+- [48353](https://github.com/apache/superset/pull/48353): Saved-query exports now include the database and saved-query IDs in their
+  file names (`queries/<database>_<id>/[<schema>/]<label>_<id>.yaml`), like the
+  other asset exporters. Previously two saved queries whose labels slugified
+  to the same name silently collided and only one was written to the bundle.
+  If managing assets as code, rename existing saved-query YAMLs and folders
+  to match (and avoid duplicated files).
+
+- [47880](https://github.com/apache/superset/pull/47880): Extensions can now
+  create at most 1000 shared ephemeral (Tier 2) keys each through the storage
+  REST API, which the frontend `ctx.storage.ephemeral.shared` accessor uses. The
+  limit is best-effort: the count is kept in the ephemeral cache and starts over
+  if the cache evicts it. A request creating a new shared key past the limit is
+  rejected with a 413; updates to existing keys, user-scoped keys and backend
+  writes are not limited. A key counts until its TTL runs out. Change the limit
+  with `MAX_REST_SHARED_KEYS` in `EXTENSIONS_EPHEMERAL_STORAGE`, or set it to
+  `None` to turn it off. A deployment that replaces
+  `EXTENSIONS_EPHEMERAL_STORAGE` without that entry gets the default of 1000. A
+  backend remove of a key, or an overwrite while it is still stored, frees its
+  slot unless the cache reports failure. If the index lock stays busy, a
+  backend overwrite still succeeds but its slot stays counted until its TTL.
+  To reset an extension's count, delete the cache entry
+  `superset-ext:<extension id>:rest-shared-index` from the ephemeral cache, or
+  set the limit to `None` (the next REST write to a new or REST-created shared
+  key drops it). Hitting the limit logs a warning naming the extension, at most
+  once a minute per extension in each process.
 - [47982](https://github.com/apache/superset/pull/47982): On BigQuery, `%%` in
   SQL Superset executes is no longer collapsed to `%` by the driver. Saved
   queries, datasets or charts that wrote `%%` to get a single `%` (for example
   `FORMAT_DATE('%%Y', d)`) should change it to `%`.
+- Stored `params` and `template_params` must be valid JSON. `json_to_dict`,
+  which reads `slices.params`, `tables.params`, `tables.template_params` and
+  `dashboards.json_metadata` (through `params_dict` and
+  `template_params_dict`), used to strip trailing commas before parsing, so a
+  value such as `{"my_table": "foo", }` was accepted. It no longer does: such a
+  value raises `json.JSONDecodeError` when it is read, the same as any other
+  invalid JSON. The values Superset writes itself are serialized JSON and are
+  not affected; this concerns values typed by hand, most likely a dataset's
+  "Template parameters" field, or written by an API client or a script. With a
+  trailing comma in a dataset's template parameters, its charts fail with a
+  JSON decode error until the value is fixed, and creating, duplicating or
+  re-pointing (changing the SQL, template parameters or location of) a virtual
+  dataset with such a value is rejected as invalid. A chart or dashboard whose
+  stored value has one fails wherever that value is read, legacy (v0) imports
+  included, since they read every existing chart and dashboard; setting or
+  clearing a dashboard's time range limits is rejected as invalid. Fix affected
+  rows before upgrading. To find them, run this in `superset shell` on the
+  current version (it lists every value that is not valid JSON, but not
+  soft-deleted rows, which need the same fix before they are restored), then
+  remove the trailing commas, either by editing the dataset, chart or dashboard
+  or by updating the column directly:
+
+  ```python
+  from superset import db
+  from superset.connectors.sqla.models import SqlaTable
+  from superset.models.dashboard import Dashboard
+  from superset.models.slice import Slice
+  from superset.utils import json
+
+  for model, columns in (
+      (SqlaTable, ("params", "template_params")),
+      (Slice, ("params",)),
+      (Dashboard, ("json_metadata",)),
+  ):
+      for row in db.session.query(model):
+          for column in columns:
+              try:
+                  json.loads(getattr(row, column) or "{}")
+              except json.JSONDecodeError as ex:
+                  print(model.__name__, row.id, column, ex)
+  ```
+- Pivot Table rollups now honor the chart's row limit. A rollup (`GROUPING SETS`)
+  query previously ignored `row_limit`, so a pivot with many high-cardinality
+  dimensions and a non-additive metric (for example `AVG` or a custom SQL metric)
+  could return every row at every subtotal level and exhaust the server. The leaf
+  groups are now ranked and capped at `row_limit`, and every subtotal level is
+  computed over only those kept groups, bounding the result to `row_limit` times
+  the number of levels. Subtotals of non-additive metrics therefore reflect the
+  kept groups rather than the whole dataset, as in 6.1.0. This applies to charts
+  with no explicit series limit, both on engines with native `GROUPING SETS`
+  support and on engines using the per-level fallback. Druid and engines without
+  joins or subqueries (for example Pinot and Elasticsearch) still ignore the row
+  limit for these rollups.
+- [48602](https://github.com/apache/superset/pull/48602): In Handlebars charts,
+  `{{formatNumber value}}` without a locale now follows the deployment's
+  `D3_FORMAT` config, which is US style (`1,234.5`) when unset. It used to follow
+  each viewer's browser locale, so existing charts may show different separators.
+  Rounding can also change, even in a US browser: a number with exactly four
+  decimals ending in 5 may round down instead of up, so `1.2345` shows as `1.234`
+  instead of `1.235`. To keep the old rounding or a specific format, pass a
+  locale: `{{formatNumber value 'en-US'}}`.
+- The `TABLE_V2_TIME_COMPARISON_ENABLED` feature flag is removed. Nothing has read it
+  since [#37072](https://github.com/apache/superset/pull/37072) made time comparison
+  in the AG Grid table (`ag-grid-table`) available without it. Remove it from `FEATURE_FLAGS` in
+  `superset_config.py` if you set it; a leftover entry is ignored.
 - `PUT /api/v1/tag/<pk>` (and the Edit Tag modal, which calls it) now follows
   the same rules as tag deletion for a tag's name and description. Only an
   admin or the user who created a custom tag can change them: anyone else
@@ -84,15 +605,33 @@ assists people when migrating to a new version.
   autocommit on, so turn off any client setting that opens a transaction
   automatically. If the metadata tables aren't on the default `search_path`,
   use the schema-qualified name the check prints in the `DROP`, and
-  `ON <schema>.ab_user` in the `CREATE`.
-- Import failures on the chart, dataset, database and saved-query
+  `ON <schema>.ab_user` in the `CREATE`. Installs that track `master` and are
+  already stamped at `f72b6e9c104a` can have the same problem with
+  `idx_oauth2_tokens_database_id`: if the check lists it, drop it the same way
+  and run
+  `CREATE INDEX CONCURRENTLY idx_oauth2_tokens_database_id ON database_user_oauth2_tokens (database_id)`
+  (`ON <schema>.database_user_oauth2_tokens` if the tables aren't on the default `search_path`).
+  A manual `CREATE INDEX CONCURRENTLY` that is cancelled or fails leaves a new
+  INVALID index, so start again from the `DROP`.
+- Restoring a dashboard or dataset version whose slug / physical table
+  identity has since been claimed by another dashboard or dataset is now
+  refused with 422 (previously the dashboard restore could fail with a
+  generic update error, and the dataset restore could succeed and leave
+  two datasets referencing the same physical table). The MCP version
+  restore tools report the same refusal as `RestoreConflict`. Rename or
+  delete the claiming row, then retry the restore. An archived dataset still
+  holds its physical table until it is deleted permanently.
+- **Breaking:** Import failures on the chart, dataset, database and saved-query
   `/api/v1/*/import/` endpoints, and for annotation layers imported as part of
   one of those bundles, are reported the way dashboard imports have been since
   #46394. A failure Superset recognizes (an invalid asset, a missing driver, a
   connection, credential or catalog problem) now returns 400 instead of 500,
   and a permission failure returns 403. The message names the failing file or
-  import step (charts are imported together and reported as `chart bundle`),
-  says how to recover, and carries a reference to the server log entry.
+  import step (charts are imported together and reported as `chart bundle`; a
+  dataset's data load that fails after a bundle's files are imported is
+  reported against that dataset's file, and a database error there returns 400
+  like one during the import step), says how to recover, and carries a
+  reference to the server log entry.
   Unexpected errors still return 500. The dataset endpoint still returns 422
   for a catalog its connection does not allow; the same failure inside a chart
   or database bundle returns 400. Code calling the import commands directly
@@ -106,7 +645,19 @@ assists people when migrating to a new version.
   `DataError` (#47356), or a driver error the database's engine spec maps to an
   unknown column, table, schema or object or a syntax error, such as SQLite's
   `no such column` (#47987). The 422 body carries the driver's message.
-  Connection and other server-side failures still return 500.
+  Connection and other server-side failures while running the dataset's SQL
+  still return 500. A failure to read a physical table's metadata (for example
+  a SQLite database file that can't be opened) returns 422 "Dataset could not
+  be updated.", as it did before.
+- `PUT /api/v1/dataset/<pk>?override_columns=true` saves the update before it
+  refreshes the columns. When that refresh fails on the dataset's own SQL, the
+  response is now the same 422 `/refresh` returns, instead of 400, and when it
+  fails to read the table's metadata it is still 422. Both say the dataset was
+  saved but its columns were not refreshed, carry `"saved": true`, and send
+  the saved version's `ETag`, which a client can use as `If-Match` on its next
+  save. Any other refresh failure, such as a connection failure, keeps its
+  previous status and message, and its response also carries `"saved": true`
+  and that `ETag`.
 - Strict table-name matching (SQL Lab, alert/report SQL, MCP `execute_sql` and
   the Superset meta database) now considers only physical datasets. A role
   whose only grant on a table is `datasource_access` on a virtual (SQL-backed)
@@ -115,6 +666,42 @@ assists people when migrating to a new version.
   database, catalog and schema, so a physical dataset cannot be registered
   while the same-named virtual one exists), register a physical dataset for the
   table, and grant the role `datasource_access` on it.
+- `DISALLOWED_SQL_FUNCTIONS` adds the PostgreSQL functions `pg_stat_file`,
+  `pg_ls_logdir`, `pg_ls_waldir`, `pg_ls_tmpdir`, `pg_ls_archive_statusdir`,
+  `pg_ls_logicalsnapdir`, `pg_ls_logicalmapdir`, `pg_ls_replslotdir` and
+  `pg_ls_summariesdir`; the MySQL UDFs `sys_exec`, `sys_eval`, `sys_get` and
+  `sys_set`; the SQL Server row-set providers `openrowset`, `opendatasource`
+  and `openquery`; and the ClickHouse table functions `azureBlobStorage`,
+  `azureBlobStorageCluster`, `redis`, `sqlite`, `cosn`, the `iceberg*` family
+  (`iceberg`, `icebergS3`, `icebergAzure`, `icebergHDFS`, `icebergLocal`,
+  their `*Cluster` forms and `icebergCluster`) and the `deltaLake*` family (`deltaLake`,
+  `deltaLakeS3`, `deltaLakeAzure`, `deltaLakeLocal`, and the `*Cluster`
+  forms of the others). New `hive`, `spark` and `databricks` entries name
+  the JVM reflection functions `reflect`, `java_method` and `try_reflect`. The
+  `mysql` and `clickhouse` additions also apply to the `mariadb` and
+  `clickhousedb` keys. Saved queries, charts and virtual datasets that call
+  these are refused in SQL Lab and Charts after upgrading. To keep them,
+  override `DISALLOWED_SQL_FUNCTIONS` in `superset_config.py` and drop the
+  entries you need from every key the engine spec inherits (for example both
+  `spark` and `hive`, or both `mariadb` and `mysql`); deployments that replace
+  the dict wholesale should add the new engine keys themselves if they want
+  these defaults.
+- Embedded guest chart-data requests that do not resolve to a saved chart
+  (native filter values, Drill By, Drill to Detail and the layer charts of a
+  deck.gl Multiple Layers chart) now have `extras.where` / `extras.having`
+  compared with saved configuration, as requests for a saved chart already
+  are. Such a request may repeat the SQL pre-filters of the native filter it
+  names, the SQL filters its Drill By source chart was saved with, those of the
+  layer chart and its container, or (Drill to Detail) those of the dashboard's
+  charts on the same datasource, read from the dashboard named in `dashboardId`
+  when the guest token grants it. A request carrying other SQL there gets a 403
+  (`Guest user cannot modify chart payload`), and the server log names the kind
+  of request and the datasource. Requests built by the Superset frontend from
+  saved charts and filters are unaffected. In embedded mode, Drill By on a
+  custom SQL dimension now sends the clicked value as a filter on that
+  dimension rather than as a SQL comparison in `extras`. Integrations that add
+  their own SQL to `extras` for guest users need to save it on the chart or
+  filter instead.
 - `BaseTemplateProcessor.process_template` and `NoOpTemplateProcessor.process_template`
   now take the template text as a positional-only argument
   (`process_template(self, sql, /, **kwargs)`), so template parameters named
@@ -134,7 +721,12 @@ assists people when migrating to a new version.
   `self` itself, so `{{ self }}` does not render the param). `extra_cache_keys`,
   `removed_filters` and `applied_filters` are still keyword arguments of
   `BaseTemplateProcessor.__init__`, so template params with those names are not
-  exposed as template variables. Code that calls these by keyword
+  exposed as template variables. A template param named after a built-in macro
+  (such as `url_param` or `filter_values`), a `JINJA_CONTEXT_ADDONS` entry, or
+  the engine's namespace on Presto, Hive, Spark and Trino (`presto`, `hive`,
+  `spark`, `trino`; Spark also sets `hive`, Trino also sets `presto`) is hidden
+  by that macro: the name renders the macro, not the param. Code that calls
+  these functions by keyword
   (`get_template_processor(database=db, table=t)`) should pass the arguments
   positionally (`get_template_processor(db, t)`). Custom template processors
   (set through `CUSTOM_TEMPLATE_PROCESSORS`) are now constructed positionally,
@@ -147,6 +739,22 @@ assists people when migrating to a new version.
   the query as `table` and the table as `query` without raising. A
   `set_context` override still takes only keyword arguments and just needs the
   `/` after `self` (`def set_context(self, /, **kwargs)`).
+- `Modal`, `Tabs`, `Table`, `CodeSyntaxHighlighter`, `Dropdown` (with
+  `MenuDotsDropdown` and `IconOrientation`) and `Menu` are now published from
+  `@apache-superset/core/components`, beside `Alert`, `Button` and `Tooltip`,
+  so an extension can build a dialog or an actions menu the way Superset
+  builds its own. In `@apache-superset/core`, `Menu` and `Tabs` take their
+  entries as `items` only, and `Table`'s `loading` also takes antd's spin
+  settings (`{ spinning, indicator }`); an extension's table shows antd's
+  spinner and renders every row. `@superset-ui/core/components` re-exports
+  them and keeps what only Superset uses: `NoAnimationDropdown`, `MainNav`,
+  the `Menu.Item`/`Menu.SubMenu` and `Tabs.TabPane` children, `Modal`'s
+  deprecated `bodyStyle`, and `Table`'s `virtualize`, `allowHTML`, `resizable`
+  and `reorderable` with `ETableAction` and `SUPERSET_TABLE_COLUMN`, so
+  imports from it are unchanged. `copyTextToClipboard` moved to
+  `@apache-superset/core/utils`, which `@superset-ui/core` re-exports.
+  `@apache-superset/core` now depends on `@ant-design/icons`, `re-resizable`,
+  `react-draggable` and `react-syntax-highlighter`.
 - MCP `get_dashboard_layout` chart positions include `component_id` for moves.
   Optional chart-position and component-placement fields with no value are
   omitted rather than serialized as null. Opt-in component text and
@@ -197,13 +805,22 @@ assists people when migrating to a new version.
   custom role onto Public (keeping dataset grants already on Public) instead
   of resetting it; permissions added to the built-in Public defaults in later
   releases need to be added to the custom role by hand.
+- [47224](https://github.com/apache/superset/pull/47224): The Share submenu in
+  Explore's "..." menu (copy permalink, share by email, embed code) is offered
+  only to users with the `can share chart on Superset` permission, as the
+  dashboard chart menu already does. Admin, Alpha and Gamma hold the permission
+  by default, as does a Public role copied from Gamma through
+  `PUBLIC_ROLE_LIKE = "Gamma"`, so they see no change. Custom roles, and a
+  Public role assembled by hand with `PUBLIC_ROLE_LIKE` unset, that lack the
+  permission no longer see Share in Explore. To keep it for such a role, grant
+  it `can share chart on Superset`.
 - Changing a chart's datasource with `PUT /api/v1/chart/<id>` without supplying
   `query_context` clears its saved query context. Send a context for the new
   datasource in the same request, or re-save the chart in Explore before using
-  saved chart-data requests or reports. A `PUT` that sets `query_context`,
-  `datasource_id` or `datasource_type` is rejected with "Chart changed; reload
-  before retrying." if another request changed the chart's datasource after it
-  was validated. Reload the chart before retrying the save.
+  saved chart-data requests or reports. A `PUT` that includes `query_context`,
+  `datasource_id` or `datasource_type` is rejected (422) with "Chart changed;
+  reload before retrying." if another request changed the chart's datasource
+  after it was validated. Reload the chart before retrying the save.
 
 - `PUT /api/v1/chart/<id>` now rejects (422) a `query_context` whose
   `datasource` does not match the chart's datasource, or the datasource the same
@@ -372,6 +989,14 @@ assists people when migrating to a new version.
   has both will lose the Light / Dark / Match system selector on upgrade, and
   users who had chosen dark mode are returned to light mode. Define
   `THEME_DARK` again to keep dark mode available.
+
+- A report whose dashboard native filter was deleted no longer delivers
+  anyway. Such a report is refused at execution time and its run is recorded as
+  an error rather than a success that quietly sends the unfiltered dashboard.
+  Switching a report back on is also rejected until it refers to filters and
+  tabs that still exist. Reports carrying a stale filter that previously
+  appeared to succeed will start reporting the error instead; repoint or remove
+  the filter to restore delivery.
 
 - The default Superset Docker image now uses Python 3.12.
 - [47111](https://github.com/apache/superset/pull/47111): The `pip` bundled with the system Python is
@@ -560,6 +1185,29 @@ assists people when migrating to a new version.
   `MACHINE_AUTH_PROVIDER_CLASS` that overrides `get_auth_cookies` is no longer
   consulted for guest users; a `WEBDRIVER_AUTH_FUNC` override still applies to them.
 
+- Two new permissions give a user the same access as a listed viewer on
+  dashboards and charts, without data access. Both are granted to Alpha by
+  default:
+  - `all_published_dashboards_view`: see every published dashboard. The user
+    still sees an unpublished (draft) dashboard only if they are one of its
+    editors.
+  - `all_charts_view`: see every chart.
+
+  A user holding them can do what a listed viewer can, and no more (for
+  example, they can add or remove a tag on a single dashboard or chart through
+  the API, and if they open a chart that has no query context in Explore, one
+  is generated and stored). Neither permission grants data access either:
+  querying a chart still requires access to its dataset, which Alpha already
+  has through `all_datasource_access`.
+
+  **This changes what Alpha users can see.** Previously, adding viewers to a
+  dashboard or chart hid it from any Alpha user who wasn't on that viewer list.
+  Now Alpha users see every published dashboard and every chart, whether or not
+  it has a viewer list. `superset init` rebuilds the built-in Alpha role, so
+  removing these permissions from it won't survive an upgrade. To keep the old
+  behavior, give those users a custom role (a copy of Alpha) without
+  `all_published_dashboards_view` and `all_charts_view` instead.
+
 - The MCP service verifies the Redis server certificate and hostname for
   `rediss://` URLs in `MCP_STORE_CONFIG["CACHE_REDIS_URL"]`. Previously
   verification was disabled. Deployments whose Redis uses a certificate from a
@@ -641,6 +1289,14 @@ assists people when migrating to a new version.
   The old `"Query execution failed:"` and `"Database error:"` message prefixes
   are removed. Clients matching error types or message prefixes should handle
   these changes.
+
+- **Breaking:** Chart-data requests with `result_type=samples` on a semantic
+  view return HTTP 400 instead of returning rows where the provider previously
+  allowed it.
+  Semantic views do not expose raw row samples; use a dataset for raw rows.
+  Unsupported `samples` and `drill_detail` requests, including per-query
+  overrides, are refused before contribution totals or async task submission
+  rather than accepting async work with HTTP 202 and failing later.
 
 - Some semantic view refusals now say what to change. A query that groups,
   orders or ranks by a dimension its metrics can't be combined with names that
@@ -1088,6 +1744,13 @@ assists people when migrating to a new version.
   on Teradata will regroup, and cached results may show the old buckets until
   they expire.
 
+- The `Minute` and `Hour` time grains for Teradata now return a `TIMESTAMP(0)`
+  truncated to the minute or hour. Previously they used
+  `TRUNC(CAST(... AS DATE), 'MI')` and `'HH'`, and a `DATE` has no time of
+  day, so both grains grouped rows by day. Existing Minute- and Hour-grain
+  charts on Teradata will show one bucket per minute or hour instead of one per
+  day, and cached results may show the old buckets until they expire.
+
 - The `Week` time grain for Denodo now uses `TRUNC(..., 'IW')`, so weeks
   always start on Monday, as they do for Oracle and Teradata above. Previously
   `'W'` aligned weeks to the weekday of the 1st of each month, so the week
@@ -1107,6 +1770,14 @@ assists people when migrating to a new version.
   row into the next bucket (with a Month grain, `2026-01-20` showed up under
   February). Existing time-series charts on Ocient will regroup, and cached
   results may show the old buckets until they expire.
+
+- YugabyteDB columns whose date format is `epoch_ms` or `epoch_us` are now
+  converted to timestamps the same way as on PostgreSQL. Previously the value
+  was integer-divided by 1000, which dropped the milliseconds and moved every
+  pre-1970 value into the next second, so `-1` ms showed up as
+  `1970-01-01 00:00:00` instead of `1969-12-31 23:59:59.999`. Existing charts
+  on such columns may regroup at fine time grains and before 1970, and cached
+  results may show the old values until they expire.
 
 - [45929](https://github.com/apache/superset/pull/45929): Partition filter
   mapping (`PARTITION_FILTER_MAPPING`) only applies on engines whose spec sets
@@ -1447,6 +2118,11 @@ assists people when migrating to a new version.
   the default for independently supplied time-range bounds. No chart migration
   or compatibility shim is applied. The provider conformance kit validates the
   optional declaration and its stability across equivalent catalog reloads.
+- [47963](https://github.com/apache/superset/pull/47963): Webhook reports in the
+  Text format now include the chart's table in the payload, as `embedded_data`,
+  so request bodies grow with the chart's row limit. If the table can't be
+  converted to JSON, the webhook isn't sent and the failure is recorded in the
+  report's execution log.
 
 ### Dashboard layout chart access
 
@@ -1633,6 +2309,16 @@ days shown at a time of day, often on the day before. The timezone still takes
 precedence over Hours offset. Columns that Superset reads as a date type are
 treated the same even if the database stores a time of day in them, such as
 Oracle `DATE`. `DATETIME` and `TIMESTAMP` columns are not affected.
+
+### Hours offset and date-only text columns
+
+On a text column whose `python_date_format` holds no time of day, such as
+`%Y-%m-%d` or `%d/%m/%Y`, only the whole days of a dataset's Hours offset apply
+to time range filters, as on a `DATE` column. An offset of 8 hours used to move
+such a range to the day before. Charts on these columns can return different rows
+if the dataset has an Hours offset that isn't a multiple of 24. Databases that
+compare text with a full timestamp, such as SQLite, are not affected, and neither
+are formats with a time of day.
 
 ### Table and AG Grid server pagination for semantic views
 
@@ -3271,8 +3957,28 @@ longer has an "Advanced" section.
 
 Any saved charts with these fields set will simply ignore them going forward and fall back
 to deck.gl's built-in field-based tooltips (`tooltip_contents`/`tooltip_template`) and
-native click/cross-filter behavior. No migration is required; the fields are dropped
-silently on next save.
+native click/cross-filter behavior. For the tooltip and click fields, no migration is
+required. The fields are dropped silently on next save.
+
+`js_data_mutator` is different: it changed the data a layer plotted, not just how it was
+presented. A chart that used it still renders after the upgrade, but with the
+untransformed query results, so it can show different points or values without any
+error. To list those charts, run this against the metadata database before upgrading, or
+at least before anyone re-saves them (re-saving drops the field):
+
+```sql
+SELECT id, slice_name, viz_type
+FROM slices
+WHERE params LIKE '%"js_data_mutator":%'
+  AND params NOT LIKE '%"js_data_mutator":""%'
+  AND params NOT LIKE '%"js_data_mutator": ""%'
+  AND params NOT LIKE '%"js_data_mutator":null%'
+  AND params NOT LIKE '%"js_data_mutator": null%';
+```
+
+Transforms such as grouping or keeping the latest row per key can usually move into a
+virtual dataset, for example with `ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ... DESC)`
+filtered to the first row.
 
 ### Owners, dashboard roles, and RLS roles replaced by Subjects
 
@@ -3542,7 +4248,7 @@ The thumbnail endpoint redirects to the current digest URL regardless of whether
 
 Re-importing an existing dashboard previously overwrote only the dashboard itself; its related charts, datasets, and databases were never updated (the importer hardcoded `overwrite=False` for them). They can now be overwritten as part of the import.
 
-A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, and the CLI `superset import-dashboards` and the `ImportDashboardsCommand` likewise default `overwrite_all` to `false`.
+A new `overwrite_all` form field controls this, and defaults to `false` everywhere, so existing behavior is preserved: passing `overwrite=true` alone still overwrites only the dashboard, exactly as before. To also overwrite the related charts, datasets, and databases on the `/api/v1/dashboard/import/` endpoint, pass `overwrite_all=true` explicitly. The import modal in the UI exposes this as an "also overwrite all assets" checkbox, the CLI `superset import-dashboards` turns it on with `--overwrite-all`, and `ImportDashboardsCommand` likewise defaults `overwrite_all` to `false`. With it on, dataset columns and metrics that exist on the target but not in the file are deleted, and every annotation layer in the file is overwritten, with its annotations that aren't in the file deleted.
 
 ### Tagging fix for `create_all`-bootstrapped schemas
 
@@ -3815,7 +4521,7 @@ The migration is transactional (all-or-nothing) and idempotent — it can be saf
 
 **Flag-toggle caveat:** the soft-delete visibility filter is evaluated per query while the flag is on. If datasets are soft-deleted during a flag-on window and the flag is later turned **off**, those rows reappear as live datasets in all lists, lookups, and relationship loads (including charts that reference them). The `POST /<uuid>/restore` endpoint and the `dataset_deleted_state` list filter remain functional regardless of the flag, deliberately, so rows soft-deleted during a flag-on window stay discoverable and restorable after a rollback of the flag.
 
-**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; the chart list's text search (`chart_all_text`) never matching a chart by the name of an archived semantic view (so after turning the flag off, an archived view reappears in lists but searching charts by its name does not find them); and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
+**Flag-independent parts of this work** (active even with `SOFT_DELETE` off): the restore endpoint and deleted-state filter (above); the database-deletion guard counting soft-deleted datasets; the `get_or_create_dataset` soft-deleted-twin pre-check; the combined datasource listing (`GET /api/v1/datasource/...`) always excluding soft-deleted datasets; the chart list's text search (`chart_all_text`) never matching a chart by the name of a soft-deleted dataset or an archived semantic view (so after turning the flag off, such a dataset or view is queryable again, but searching charts by its name still does not find them); and the two uniqueness-validation changes documented at the end of this section. Everything else — the soft DELETE itself and the visibility filtering — is flag-gated.
 
 With the flag enabled: `DELETE /api/v1/dataset/<id>` no longer hard-deletes the dataset (the bulk-delete endpoint behaves the same way). The row is marked with a `deleted_at` timestamp and hidden from all list, detail, and lookup endpoints. Datasets in this state are excluded from default queries and from relationship loads (e.g. `database.tables`).
 
@@ -4236,11 +4942,11 @@ See `superset/mcp_service/PRODUCTION.md` for deployment guides.
 
   # After (Superset 6.x) - Option 1: Use theme system (recommended)
   THEME_DEFAULT = {
-    "token": {
-      "brandAppName": "My Custom App",  # Window titles
-      "brandLogoAlt": "My Custom App",  # Logo alt text
-      "brandLogoUrl": "/static/assets/images/custom_logo.png"
-    }
+      "token": {
+          "brandAppName": "My Custom App",  # Window titles
+          "brandLogoAlt": "My Custom App",  # Logo alt text
+          "brandLogoUrl": "/static/assets/images/custom_logo.png",
+      }
   }
 
   # After (Superset 6.x) - Option 2: Temporary fallback
@@ -4254,18 +4960,18 @@ See `superset/mcp_service/PRODUCTION.md` for deployment guides.
   - **Before:**
   ```python
   CUSTOM_FONT_URLS = [
-    "https://fonts.example.com/myfont.css",
+      "https://fonts.example.com/myfont.css",
   ]
   ```
   - **After:**
   ```python
   THEME_DEFAULT = {
-    "token": {
-      "fontUrls": [
-        "https://fonts.example.com/myfont.css",
-        ],
-        # ... other tokens
-    }
+      "token": {
+          "fontUrls": [
+              "https://fonts.example.com/myfont.css",
+          ],
+          # ... other tokens
+      }
   }
   ```
 

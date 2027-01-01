@@ -21,17 +21,15 @@ from __future__ import annotations
 import logging
 import re
 import warnings
-from collections.abc import Collection, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta
 from inspect import signature
 from re import Match, Pattern
 from typing import (
     Any,
-    Callable,
     cast,
-    ContextManager,
     NamedTuple,
     Optional,
     TYPE_CHECKING,
@@ -83,6 +81,7 @@ from superset.databases.utils import (
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
+    OAuth2DanceDeferredError,
     OAuth2Error,
     OAuth2RedirectError,
     OAuth2TokenRefreshError,
@@ -500,6 +499,10 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # normalizer set this so re-rendering cannot undo the normalization.
     preserves_custom_sql_metric_source = False
 
+    # Opt into a read-only retry only after a missing floating-point ROUND
+    # signature. Bare NUMERIC must preserve scale on this engine.
+    supports_round_numeric_retry = False
+
     @classmethod
     def normalize_custom_sql_metric(cls, expression: str) -> str:
         """Return custom metric SQL in the engine's canonical form."""
@@ -536,8 +539,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             types.SmallInteger(),
             GenericDataType.NUMERIC,
         ),
+        # The negative lookahead keeps INTERVAL (which starts with "int")
+        # from being claimed here; it has its own mapping below.
+        # Digits are still allowed so INT64/INT4 keep matching.
         (
-            re.compile(r"^int(eger)?", re.IGNORECASE),
+            re.compile(r"^int(eger)?(?![a-z])", re.IGNORECASE),
             types.Integer(),
             GenericDataType.NUMERIC,
         ),
@@ -623,7 +629,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         (
             re.compile(r"^interval", re.IGNORECASE),
             types.Interval(),
-            GenericDataType.TEMPORAL,
+            GenericDataType.STRING,
         ),
         (
             re.compile(r"^bool(ean)?", re.IGNORECASE),
@@ -933,6 +939,11 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
     # driver exposes it. This does not enable SQL Lab's cross-process stop path.
     supports_cancel_on_live_cursor = False
 
+    # Does canceling a query depend on its SQL Lab ``Query`` row? Chart-data runs
+    # have no such row (``query.id`` is ``None``), so an engine that sets this can
+    # cancel queries in SQL Lab but never a chart's.
+    cancel_requires_query_row = False
+
     @classmethod
     def can_cancel_live_cursor(  # pylint: disable=unused-argument
         cls, driver: str, cursor: Any
@@ -1063,7 +1074,9 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         # The dance commits the session below; a caller inside a transaction it
         # cannot commit (see ``defer_oauth2_dance``) gets a tolerable error instead.
         if is_oauth2_dance_deferred():
-            raise OAuth2Error("OAuth2 sign-in cannot be started from this operation")
+            raise OAuth2DanceDeferredError(
+                "OAuth2 sign-in cannot be started from this operation"
+            )
 
         # Every caller is expected to have gone through `needs_oauth2`, which refuses
         # the dance for principals that cannot complete it. This is the backstop: the
@@ -1451,6 +1464,25 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return None
 
     @classmethod
+    def normalize_catalog(
+        cls,
+        database: Database,  # pylint: disable=unused-argument
+        catalog: str,
+    ) -> str:
+        """
+        Return the stored name of a catalog that a user or an import refers to.
+
+        Engines that fold unquoted identifiers may know one catalog under several
+        spellings (``sales`` and ``SALES`` in Snowflake). Returning the default
+        catalog's stored name for each of its spellings keeps datasets from
+        splitting over them, and lets a bundle exported from one deployment be
+        imported into another whose connection spells the catalog differently.
+        Callers apply it only to connections limited to their default catalog,
+        where no other catalog can be meant.
+        """
+        return catalog
+
+    @classmethod
     def get_default_schema(cls, database: Database, catalog: str | None) -> str | None:
         """
         Return the default schema for a catalog in a given database.
@@ -1669,7 +1701,7 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         catalog: str | None = None,
         schema: str | None = None,
         source: utils.QuerySource | None = None,
-    ) -> ContextManager[Engine]:
+    ) -> AbstractContextManager[Engine]:
         """
         Return an engine context manager.
 
@@ -1728,13 +1760,18 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             # so adding a new EPOCH_FORMATS entry needs no second edit here.
             method_name = _EPOCH_METHOD_ALIASES.get(pdf, f"{pdf}_to_dttm")
             time_expr = time_expr.replace("{col}", getattr(cls, method_name)())
-        elif pdf == "%Y":
+        elif pdf == "%Y" and not isinstance(
+            getattr(col, "type", None), (types.Date, types.DateTime)
+        ):
             # a bare four-digit year (e.g. the `year` column on the `video_game_sales`
             # example dataset) has no native date type to lean on; without this the
             # column value is passed straight into the grain function below, which
             # every engine interprets as something other than a calendar year (SQLite
             # reads a bare integer as a Julian day number, for instance), silently
-            # producing NULL for every row.
+            # producing NULL for every row. A native DATE/TIMESTAMP column that
+            # happens to have `%Y` set is already temporal, though: the grain runs
+            # on the value itself, and converting it as a bare year would emit
+            # e.g. CAST(<date> AS INTEGER), which engines reject.
             time_expr = cls._apply_year_to_dttm(time_expr)
 
         return TimestampExpression(time_expr, col, type_=col.type)
@@ -1768,6 +1805,31 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         return isinstance(sqla_type, types.String) or (
             isinstance(sqla_type, type) and issubclass(sqla_type, types.String)
         )
+
+    @classmethod
+    def get_parsed_temporal_column_expr(
+        cls,
+        col: ColumnClause,
+        pdf: str | None,
+    ) -> ColumnClause:
+        """
+        The timestamp a temporal string or epoch column holds, for
+        `get_temporal_column_shift_expr` to shift.
+
+        `get_timestamp_expr` converts such a column inside the time grain
+        expression, so a shift applied to the column itself would land on the
+        text or the number. Epoch columns are converted here on every engine, so
+        the caller must not pass their format to `get_timestamp_expr` again.
+        Engines that parse text there override this to parse it first; other
+        columns are returned unchanged.
+        """
+        if pdf in EPOCH_FORMATS:
+            return TimestampExpression(
+                cls.get_timestamp_expr(col, pdf, None).name,
+                col,
+                type_=types.DateTime(),
+            )
+        return col
 
     @classmethod
     def get_temporal_column_shift_expr(
@@ -2067,6 +2129,21 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         :return: SQL Expression
         """
         raise NotImplementedError()
+
+    @classmethod
+    def supports_year_to_dttm(cls) -> bool:
+        """Whether this engine implements the bare-year conversion above.
+
+        Callers that would otherwise change how a ``%Y`` column is typed or
+        compared must gate on this: on an engine without the conversion
+        (e.g. BigQuery, where a bare integer year already compares and
+        truncates as a date) the historical handling has to stay untouched.
+        """
+        try:
+            cls.year_to_dttm()
+        except NotImplementedError:
+            return False
+        return True
 
     @classmethod
     def get_datatype(cls, type_code: Any) -> str | None:
@@ -2454,6 +2531,20 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
             except (Exception, KeyboardInterrupt):  # pylint: disable=broad-except
                 logger.warning("Abandoning an interrupted cursor failed")
             raise
+
+    @classmethod
+    def execute_sync_with_cursor(
+        cls,
+        cursor: Any,
+        sql: str,
+        query: Query,
+    ) -> None:
+        """Dispatch with query metadata without enabling async cursor polling.
+
+        Synchronous callers retain their deadline and cursor cleanup scope.
+        Engines needing per-query execution settings can override this hook.
+        """
+        cls.execute(cursor, sql, query.database)
 
     @classmethod
     # pylint: disable=consider-using-transaction
@@ -3385,6 +3476,12 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         """
         Get a minimum limit size for the sample SELECT column query
         to fetch the column metadata.
+
+        Returning 0 opts the engine into a zero-row probe: instead of getting a
+        ``LIMIT``, the query is wrapped as ``SELECT * FROM (<query>) WHERE 1 = 0``,
+        which some optimizers answer without running it. The one-row probe is still
+        used when the wrapped query fails or when its columns come back without a
+        type, as happens with drivers that leave the types to be read from the rows.
 
         :return: A number of limit size
         """

@@ -383,17 +383,15 @@ def test_non_legacy_chart_returns_first_error(mock_chart_data_command):
 
 
 @patch("superset.commands.chart.warm_up_cache.db")
-def test_validate_with_integer_chart_id(mock_db):
-    """Test validation when passing integer chart ID instead of Slice object"""
+def test_load_chart_with_integer_chart_id(mock_db):
+    """Test loading when passing integer chart ID instead of Slice object"""
     chart = Slice(id=133, slice_name="Test Chart")
     mock_db.session.query.return_value.filter_by.return_value.scalar.return_value = (
         chart
     )
 
     command = ChartWarmUpCacheCommand(133, None, None)
-    command.validate()
-
-    assert command._chart_or_id == chart
+    assert command._load_chart() is chart
     mock_db.session.query.assert_called_once()
 
 
@@ -441,9 +439,7 @@ def _render_dataset_sql(sql: str, query_context: Any) -> str:
     """Render virtual dataset SQL as ``get_sqla_query`` does: through the
     template processor, with the query's filters as the ``filter`` kwarg."""
     database = Database(id=1, database_name="my_database", sqlalchemy_uri="sqlite://")
-    processor = get_template_processor(
-        database=database, filter=query_context.queries[0].filter
-    )
+    processor = get_template_processor(database, filter=query_context.queries[0].filter)
     return processor.process_template(sql)
 
 
@@ -545,7 +541,7 @@ def test_warm_up_url_params_reach_url_param() -> None:
 
         def run() -> dict[str, Any]:
             processor = get_template_processor(
-                database=database, extra_cache_keys=extra_cache_keys
+                database, extra_cache_keys=extra_cache_keys
             )
             rendered.append(
                 processor.process_template(

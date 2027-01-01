@@ -93,8 +93,12 @@ const DragDroppableStyles = styled.div`
     }
     /* workaround to avoid a bug in react-dnd where the drag
       preview expands outside of the bounds of the drag source card, see:
-      https://github.com/react-dnd/react-dnd/issues/832 */
-    &.dragdroppable-column {
+      https://github.com/react-dnd/react-dnd/issues/832
+      Grid rows opt in with dragdroppable--contain-preview. The
+      dragdroppable-row class is also used by drop targets, headers
+      and charts stacked in a column. */
+    &.dragdroppable-column,
+    &.dragdroppable--contain-preview {
       /* for chrome */
       transform: translate3d(0, 0, 0);
       /* for safari */
