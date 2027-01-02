@@ -497,6 +497,14 @@ and that the series starts later as the ramp up period is excluded.
 
 Save the chart as Tutorial Rolling Mean and add it to the Tutorial Dashboard.
 
+### Cumulative Sum
+
+To display a running total, select **cumsum** in the **Rolling** control under
+**Advanced Analytics**. Integer metrics are accumulated without wrapping at the
+64-bit boundary. Totals that exceed the supported integer range are returned as
+floating-point numbers and may be rounded; they remain available for subsequent
+numeric transformations, such as contribution percentages.
+
 ### Time Comparison
 
 In this section, we will compare values in our time series to the value a week before. Start off by

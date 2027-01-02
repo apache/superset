@@ -298,21 +298,21 @@ def _append_columns(
     if overwritten:
         # make sure to return a new DataFrame instead of changing the `base_df`.
         _base_df = base_df.copy()
-        # One column at a time, keyed by target rather than by source, because
-        # the source name may differ from the target and it is the target that
-        # says which column to write. The label is list-wrapped so that a
-        # pivoted MultiIndex label's sub-columns resolve correctly, and the
-        # write is guarded because pandas 3 raises instead of widening the base
-        # column's dtype when the new values do not fit it, NaN into an int64
-        # column being the common case -- that falls back to plain column
-        # replacement, which allows the dtype to change.
+        # Keep the existing dtype only when assignment is lossless. Compare as
+        # Python objects so large integers are not rounded during the check.
         for source, target in overwritten.items():
+            replacement = append_df[[source]].rename(columns={source: target})
             try:
-                _base_df.loc[:, [target]] = append_df[[source]].rename(
-                    columns={source: target}
-                )
+                _base_df.loc[:, [target]] = replacement
+                if (
+                    _base_df.loc[:, [target]]
+                    .astype(object)
+                    .equals(replacement.astype(object))
+                ):
+                    continue
             except TypeError:
-                _base_df[target] = append_df[source]
+                pass
+            _base_df[target] = append_df[source]
     if not appended:
         return _base_df
     # Select before renaming: `append_df` may carry columns the mapping does not
