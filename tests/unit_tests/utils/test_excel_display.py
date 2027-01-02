@@ -23,6 +23,7 @@ import pandas as pd
 import pytest
 from openpyxl import load_workbook, Workbook
 
+from superset.utils.excel_conditional import write_explore_xlsx
 from superset.utils.excel_display import (
     apply_column_display,
     attach_datasource_formats,
@@ -31,6 +32,7 @@ from superset.utils.excel_display import (
     detected_currency_from_frame,
     ExcelColumnDisplay,
     metric_currency_formats,
+    stamp_column_display,
     styles_from_pivot_form_data,
     styles_from_table_form_data,
 )
@@ -55,6 +57,26 @@ def test_d3_number_to_excel_common_specifiers() -> None:
         d3_number_to_excel(".2f", {"symbol": "USD", "symbolPosition": "suffix"})
         == '0.00"$"'
     )
+
+
+@pytest.mark.parametrize(
+    ("legacy_format", "excel_format"),
+    [
+        (",f", "#,##0"),
+        ("f", "#,##0"),
+        ("0f", "#,##0"),
+        ("0%", "0%"),
+        ("1%", "0%"),
+        (",%", "#,##0%"),
+        (",0", "#,##0.####"),
+        (".", "0.####"),
+    ],
+)
+def test_d3_number_to_excel_applies_legacy_shims(
+    legacy_format: str, excel_format: str
+) -> None:
+    """Deprecated formats render as the replacement the chart uses."""
+    assert d3_number_to_excel(legacy_format) == excel_format
 
 
 def test_d3_number_to_excel_significant_digits_keep_full_value() -> None:
@@ -464,3 +486,130 @@ def test_d3_number_to_excel_keeps_dollar_without_currency() -> None:
 @with_config({"D3_FORMAT": {"currency": ["", " €"]}})
 def test_d3_number_to_excel_dollar_follows_d3_format_config() -> None:
     assert d3_number_to_excel("$,.2f") == '#,##0.00" €"'
+
+
+def test_d3_number_to_excel_drops_dollar_before_shim_with_currency() -> None:
+    """The chart looks up the replacement without ``$`` when a currency is set."""
+    assert d3_number_to_excel("$,0f", {"symbol": "EUR"}) == '"€"#,##0'
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [(1234, "#,##0"), (1234.00001, "#,##0"), (1234.5, "#,##0.####")],
+)
+def test_stamp_column_display_whole_numbers_have_no_bare_point(
+    value: float, expected: str
+) -> None:
+    """Optional decimals are dropped when the value would show none."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["sales"])
+    sheet.append([value])
+    stamp_column_display(
+        sheet, {"sales": ExcelColumnDisplay(number_format="#,##0.####")}
+    )
+    assert sheet["A2"].number_format == expected
+
+
+def test_styles_from_pivot_form_data_unresolved_auto_currency_keeps_dollar() -> None:
+    """An unresolved AUTO falls back to the plain formatter, so ``$`` stays."""
+    form_data = {
+        "valueFormat": "$,0f",
+        "currencyFormat": {"symbol": "AUTO", "symbolPosition": "prefix"},
+    }
+    styles = styles_from_pivot_form_data(["SUM(revenue)"], form_data)
+    assert styles["SUM(revenue)"].number_format == '"$"#,##0.0000'
+    euro = styles_from_pivot_form_data(
+        ["SUM(revenue)"], form_data, detected_currency="EUR"
+    )
+    assert euro["SUM(revenue)"].number_format == '"€"#,##0'
+
+
+def test_styles_from_table_form_data_unresolved_auto_currency_drops_dollar() -> None:
+    """Table strips ``$`` before the shim lookup even for an unresolved AUTO."""
+    form_data = {
+        "column_config": {
+            "revenue": {
+                "d3NumberFormat": "$,0f",
+                "currencyFormat": {"symbol": "AUTO", "symbolPosition": "prefix"},
+            }
+        }
+    }
+    styles = styles_from_table_form_data(["revenue"], form_data)
+    assert styles["revenue"].number_format == "#,##0"
+    euro = styles_from_table_form_data(["revenue"], form_data, detected_currency="EUR")
+    assert euro["revenue"].number_format == '"€"#,##0'
+
+
+def test_write_explore_xlsx_whole_numbers_have_no_bare_point() -> None:
+    """The default download path drops optional decimals for whole values too."""
+    frame = pd.DataFrame({"sales": [1234, 1234.5]})
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {"sales": {"d3NumberFormat": ",0"}},
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].number_format == "#,##0"
+    assert sheet["A3"].number_format == "#,##0.####"
+
+
+@pytest.mark.parametrize(
+    ("export_columns", "expected_headers", "expected_rows"),
+    [
+        (["profit"], ["profit"], [[12], [13]]),
+        (
+            ["profit", "sales"],
+            ["profit", "sales"],
+            [[12, 1234], [13, 1234.5]],
+        ),
+    ],
+)
+def test_write_explore_xlsx_exported_columns_keep_their_values(
+    export_columns: list[str],
+    expected_headers: list[str],
+    expected_rows: list[list[Any]],
+) -> None:
+    """A subset or reordered export must not restamp another column's values."""
+    frame = pd.DataFrame({"sales": [1234, 1234.5], "profit": [12, 13]})
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {"sales": {"d3NumberFormat": ",0"}},
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False, "columns": export_columns},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    rows = [[cell.value for cell in row] for row in sheet.iter_rows()]
+    assert rows[0] == expected_headers
+    assert rows[1:] == expected_rows
+
+
+def test_write_explore_xlsx_whole_numbers_keep_float_format_rounding() -> None:
+    """Restamping a whole number keeps the rounding ``float_format`` applied."""
+    payload = write_explore_xlsx(
+        pd.DataFrame({"sales": [1.00001, 2.346]}),
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {"sales": {"d3NumberFormat": ",0"}},
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False, "float_format": "%.2f"},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert [sheet["A2"].value, sheet["A3"].value] == [1, 2.35]
