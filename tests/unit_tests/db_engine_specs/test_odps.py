@@ -76,6 +76,28 @@ def test_odps_engine_spec_select_star_no_partition() -> None:
     assert "my_table" in sql
 
 
+def test_odps_engine_spec_select_star_with_columns() -> None:
+    """select_star lists the columns when they are requested."""
+    database = MagicMock()
+    database.backend = "odps"
+    database.get_columns.return_value = [{"column_name": "id"}, {"column_name": "name"}]
+    database.compile_sqla_query = lambda query, catalog, schema: str(
+        query.compile(dialect=sqlite.dialect())
+    )
+
+    sql = OdpsEngineSpec.select_star(
+        database=database,
+        table=Table("my_table", None, None),
+        dialect=sqlite.dialect(),
+        limit=0,
+        show_cols=True,
+        indent=False,
+        latest_partition=False,
+    )
+
+    assert sql.split() == ["SELECT", "id,", "name", "FROM", "my_table"]
+
+
 def test_odps_engine_spec_select_star_with_partition() -> None:
     """select_star for a partitioned ODPS table adds a WHERE clause."""
     database = MagicMock()

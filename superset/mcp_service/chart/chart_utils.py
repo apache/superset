@@ -77,6 +77,7 @@ from superset.mcp_service.chart.validation.dataset_validator import (
     resolve_exact_first_casefold,
 )
 from superset.mcp_service.common.error_schemas import DatasetContext
+from superset.mcp_service.utils.response_utils import humanize_identifier
 from superset.mcp_service.utils.tool_errors import (
     log_tool_exception,
     tool_error_message,
@@ -3829,7 +3830,7 @@ def _humanize_column(col: ColumnRef) -> str:
         return col.label
     if col.sql_expression:
         return col.sql_expression
-    name = (col.name or "").replace("_", " ").title()
+    name = humanize_identifier(col.name or "")
     if col.saved_metric:
         return name
     if col.aggregate:
@@ -3849,7 +3850,7 @@ def _summarize_filters(
         val = getattr(f, "value", "")
         if isinstance(val, list):
             val = ", ".join(str(v) for v in val[:3])
-        parts.append(f"{str(col).replace('_', ' ').title()} {val}")
+        parts.append(f"{humanize_identifier(str(col)) or str(col)} {val}")
     return ", ".join(parts) if parts else None
 
 
