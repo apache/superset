@@ -586,6 +586,20 @@ test('getTabs falls back to the editor id as backendId for a backend-hydrated ed
   expect(tab.backendId).toBe(EDITOR_ID);
 });
 
+test('getTabs reports a saved tab with no database, with its backendId', () => {
+  // A user without database access still gets tabs; extensions need their
+  // backend ids even though no database is selected.
+  const editor = mockStore.getState().sqlLab.queryEditors[0] as QueryEditor;
+  editor.dbId = undefined;
+  editor.tabViewId = 'backend-7';
+
+  const [tab] = sqlLab.getTabs();
+  expect(tab).toBeDefined();
+  expect(tab.databaseId).toBe(0);
+  expect(tab.backendId).toBe('backend-7');
+  expect(sqlLab.getCurrentTab()?.backendId).toBe('backend-7');
+});
+
 test('query events resolve backendId through the editor tabViewId', () => {
   // Once a tab has synced, query payloads carry the backend id as their
   // sqlEditorId (see executeQuery), so the lookup must match on either id.

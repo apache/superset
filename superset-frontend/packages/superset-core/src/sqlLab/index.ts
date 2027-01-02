@@ -77,6 +77,8 @@ export interface Tab {
   /**
    * The database identifier for this tab's query context.
    * This determines which database the queries will be executed against.
+   * `0` when the tab has no database selected, e.g. for a user without
+   * database access; such a tab is still listed, with its `backendId`.
    */
   databaseId: number;
 

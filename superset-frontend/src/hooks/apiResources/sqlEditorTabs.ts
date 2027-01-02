@@ -32,6 +32,7 @@ const sqlEditorApi = api.injectEndpoints({
         queryEditor: {
           version = LatestQueryEditorVersion,
           id,
+          immutableId,
           dbId,
           catalog,
           schema,
@@ -61,7 +62,12 @@ const sqlEditorApi = api.injectEndpoints({
             template_params: templateParams,
             hide_left_bar: hideLeftBar,
             autorun,
-            extra_json: JSON.stringify({ updatedAt, version, ...extra }),
+            extra_json: JSON.stringify({
+              updatedAt,
+              version,
+              immutableId,
+              ...extra,
+            }),
           },
           value => value !== undefined,
         ),

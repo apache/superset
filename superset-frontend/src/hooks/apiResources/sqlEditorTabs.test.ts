@@ -97,6 +97,7 @@ test('puts api request with formData', async () => {
       JSON.stringify({
         updatedAt: expectedQueryEditor.updatedAt,
         version: LatestQueryEditorVersion,
+        immutableId: expectedQueryEditor.immutableId,
       }),
     ),
   );
