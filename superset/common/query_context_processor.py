@@ -512,6 +512,7 @@ def _apply_time_range(
             query_object.time_shift,
             query_object.extras,
             now=get_dataset_now(query_object.datasource),
+            time_shift_is_display_shift=True,
         )
 
 

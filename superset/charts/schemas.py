@@ -1548,8 +1548,11 @@ class ChartDataQueryObjectSchema(Schema):
     )
     time_shift = fields.String(
         metadata={
-            "description": "A human-readable date/time shift, applied per row "
-            "as calendar arithmetic (e.g. `1 month ago`). An empty value "
+            "description": "A human-readable shift applied to each returned "
+            "timestamp as calendar arithmetic: `1 month ago` shows rows a "
+            "month earlier than they were read, so the query reads the month "
+            "after the chart range, while `1 month later` reads the previous "
+            "month and shows it on the chart's dates. An empty value "
             "applies no shift. Please refer to "
             "[parsedatetime](https://github.com/bear/parsedatetime) "
             "documentation for details on valid values."

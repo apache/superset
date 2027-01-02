@@ -124,6 +124,7 @@ class QueryObjectFactory:  # pylint: disable=too-few-public-methods
                 else None,
             ),
             now=get_dataset_now(datasource_model_instance),
+            time_shift_is_display_shift=True,
         )
         kwargs["from_dttm"] = from_dttm
         kwargs["to_dttm"] = to_dttm

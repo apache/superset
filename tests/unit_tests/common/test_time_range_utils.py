@@ -166,9 +166,11 @@ def test__get_since_until_from_time_range():
     }
 )
 def test__since_until_from_time_range(dummy_query_object):
+    # A query object's time_shift is a display shift, so the bounds that
+    # are read move the opposite way: "8 hours ago" reads 8 hours later.
     assert get_since_until_from_query_object(dummy_query_object) == (
-        datetime(2000, 12, 31, 16, 0, 0),
-        datetime(2001, 12, 31, 16, 0, 0),
+        datetime(2001, 1, 1, 8, 0, 0),
+        datetime(2002, 1, 1, 8, 0, 0),
     )
 
 
@@ -231,6 +233,20 @@ def test__since_until_from_adhoc_filters(dummy_query_object):
             datetime(2026, 7, 18),
             datetime(2026, 10, 16),
             (datetime(2026, 1, 1), datetime(2026, 4, 1)),
+        ),
+        # A custom start after the range start compares against the future
+        # period starting on that date, not the mirrored past period.
+        (
+            "2026-03-01",
+            datetime(2026, 1, 1),
+            datetime(2026, 2, 1),
+            (datetime(2026, 3, 1), datetime(2026, 4, 1)),
+        ),
+        (
+            "2026-01-01",
+            datetime(2026, 1, 1),
+            datetime(2026, 2, 1),
+            (datetime(2026, 1, 1), datetime(2026, 2, 1)),
         ),
         (
             "2025-01-01 : 2025-03-31",

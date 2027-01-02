@@ -130,6 +130,7 @@ def get_since_until_from_time_range(
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
     now: datetime | None = None,
+    time_shift_is_display_shift: bool = False,
 ) -> tuple[datetime | None, datetime | None]:
     with reference_now(now):
         return get_since_until(
@@ -145,6 +146,7 @@ def get_since_until_from_time_range(
                 "instant_time_comparison_range"
             ),
             time_range_normalizer=time_range_normalizer,
+            time_shift_is_display_shift=time_shift_is_display_shift,
         )
 
 
@@ -197,7 +199,13 @@ def get_offset_custom_or_inherit(
         from_comparison, date_comparison = get_comparable_bounds(
             outer_from_dttm, offset_date
         )
-        return f"{(from_comparison - date_comparison).days} days ago"
+        days = (from_comparison - date_comparison).days
+        # A custom start after the range start shifts forwards. Spelling
+        # that as a negative "days ago" would flip it back into the past:
+        # the parser resolves "-59 days ago" to 59 days before the source,
+        # so the comparison silently covered the mirrored past period
+        # instead of the period starting on the chosen date.
+        return f"{days} days ago" if days >= 0 else f"{-days} days later"
     return ""
 
 
@@ -256,6 +264,7 @@ def get_since_until_from_temporal_filter(
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
     now: datetime | None = None,
+    time_shift_is_display_shift: bool = False,
 ) -> tuple[datetime | None, datetime | None]:
     """Parse one temporal filter's range, reporting a bad range as a bad request.
 
@@ -272,6 +281,8 @@ def get_since_until_from_temporal_filter(
     :param extras: Query extras holding the relative-date anchors.
     :param time_range_normalizer: Destination column's SQL time semantics.
     :param now: Wall-clock time to resolve relative dates against.
+    :param time_shift_is_display_shift: The phrase is the query-level
+        ``time_shift``, so the bounds move opposite the display shift.
     :return: The parsed bounds
     :raises QueryObjectValidationError: If the range is unusable
     """
@@ -282,6 +293,7 @@ def get_since_until_from_temporal_filter(
             extras=extras,
             time_range_normalizer=time_range_normalizer,
             now=now,
+            time_shift_is_display_shift=time_shift_is_display_shift,
         )
     except (ValidationError, ValueError) as ex:
         # ``TimeRangeParseFailError`` and ``TimeRangeAmbiguousError`` are
@@ -299,7 +311,12 @@ def get_since_until_from_temporal_filter(
 def get_since_until_from_query_object(
     query_object: QueryObject,
 ) -> tuple[datetime | None, datetime | None]:
-    """Resolve the explicit range or the temporal filter used by the main query."""
+    """Resolve the explicit range or the temporal filter used by the main query.
+
+    The query's ``time_shift`` is a display shift, so the resolved bounds
+    are the window actually read: opposite the shift applied to the
+    returned timestamps.
+    """
     time_range = query_object.time_range
     selected = (
         get_time_range_filter(query_object.filter, query_object.columns)
@@ -319,4 +336,5 @@ def get_since_until_from_query_object(
             filter_column=selected.get("col") if selected is not None else None,
         ),
         now=get_dataset_now(query_object.datasource),
+        time_shift_is_display_shift=True,
     )

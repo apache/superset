@@ -493,11 +493,53 @@ def parse_past_timedelta(
     parse_human_timedelta('1 year') find the timedelta 1 year in the future.
     parse_past_timedelta('1 year') returns -datetime.timedelta(-365)
     or datetime.timedelta(365).
+
+    A phrase carrying its own direction ("59 days ago", "59 days later",
+    "59 days after") already says which way it shifts, so it is taken as
+    written: "later" yields a negative past delta, and subtracting it moves
+    bounds forwards. Prefixing "-" unconditionally flipped "later" phrases
+    into the past, which mirrored future custom time comparisons.
     """
+    if re.search(r"\b(?:ago|later|after|from\s+now)\s*$", delta_str, re.IGNORECASE):
+        return -parse_human_timedelta(delta_str, source_time)
     return -parse_human_timedelta(
         delta_str if delta_str.startswith("-") else f"-{delta_str}",
         source_time,
     )
+
+
+def _invert_display_time_shift(time_shift: str) -> str:
+    """
+    Return the fetch phrase that undoes a query-level display shift.
+
+    The chart-data ``time_shift`` field shifts each returned timestamp as
+    written (a bare phrase shifts forwards), so the window that is read
+    must move the opposite way for the rows to land on the chart's dates:
+    "1 week later" and a bare "1 week" both read the week before, while
+    "1 week ago" reads the week after. A time comparison offset is the
+    opposite convention -- it names the window to read -- so only callers
+    resolving the query-level field invert the phrase. Phrases without a
+    recognised direction are returned unchanged.
+    """
+    phrase = time_shift.strip()
+    if match := re.search(r"\b(ago|later|after|from\s+now)\s*$", phrase, re.IGNORECASE):
+        # The parser ignores a leading sign when a direction word is
+        # present ("-59 days ago" shifts back 59 days, like the unsigned
+        # phrase), so drop the sign and invert the direction as usual.
+        unsigned = phrase[1:].lstrip() if phrase.startswith(("+", "-")) else phrase
+        match = re.search(
+            r"\b(ago|later|after|from\s+now)\s*$", unsigned, re.IGNORECASE
+        )
+        assert match is not None
+        inverse = "later" if match.group(1).lower() == "ago" else "ago"
+        return f"{unsigned[: match.start()]}{inverse}"
+    unit = r"(?:second|minute|hour|day|week|month|quarter|year)s?"
+    if re.fullmatch(rf"[0-9]+\s+{unit}", phrase, re.IGNORECASE):
+        return f"{phrase} ago"
+    if match := re.fullmatch(rf"([+-])\s*([0-9]+\s+{unit})", phrase, re.IGNORECASE):
+        inverse = "later" if match.group(1) == "-" else "ago"
+        return f"{match.group(2)} {inverse}"
+    return time_shift
 
 
 def get_relative_base(unit: str, relative_start: str | None = None) -> str:
@@ -787,9 +829,16 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
     instant_time_comparison_range: str | None = None,
     time_range_normalizer: Callable[[datetime, datetime], tuple[datetime, datetime]]
     | None = None,
+    time_shift_is_display_shift: bool = False,
 ) -> tuple[datetime | None, datetime | None]:
     """Return `since` and `until` date time tuple from string representations of
     time_range, since, until and time_shift.
+
+    ``time_shift`` moves the bounds as written, which is what a time
+    comparison offset names. Set ``time_shift_is_display_shift`` when the
+    phrase is the query-level ``time_shift`` instead: that field shifts the
+    returned timestamps as written, so the bounds move the opposite way
+    and the rows land inside the chart's range.
 
     This function supports both reading the keys separately (from `since` and
     `until`), as well as the new `time_range` key. Valid formats are:
@@ -1055,6 +1104,8 @@ def get_since_until(  # pylint: disable=too-many-arguments,too-many-locals,too-m
             _since = parse_human_datetime(since_part)
             _until = parse_human_datetime(until_part)
         else:
+            if time_shift_is_display_shift:
+                time_shift = _invert_display_time_shift(time_shift)
             # Skip absent bounds: shifting a missing bound would evaluate
             # the phrase against the current time, which can raise (or
             # silently succeed) for a bound that is not even in the range.
