@@ -77,14 +77,35 @@ type DayjsWithPlugins = {
 export const extendedDayjs = dayjs as unknown as DayjsWithPlugins;
 export type { Dayjs, ConfigType };
 
+const MS_PER_HOUR = 60 * 60 * 1000;
+
 export const fDuration = function (
   t1: number,
   t2: number,
   format = 'HH:mm:ss.SSS',
 ): string {
-  const diffSec = t2 - t1;
-  const duration = dayjs(new Date(diffSec));
-  return duration.utc().format(format);
+  const diffMs = t2 - t1;
+  if (!Number.isFinite(diffMs)) {
+    return dayjs(new Date(diffMs)).utc().format(format);
+  }
+  const absMs = Math.abs(diffMs);
+  const duration = dayjs(new Date(absMs));
+  const totalHours = Math.floor(absMs / MS_PER_HOUR);
+  const resolvedFormat = format.replace(
+    /(\[[^\]]*\])|HH|H/g,
+    (match, escaped) => {
+      if (escaped) {
+        return escaped;
+      }
+      const formattedHours =
+        match === 'HH'
+          ? String(totalHours).padStart(2, '0')
+          : String(totalHours);
+      return `[${formattedHours}]`;
+    },
+  );
+  const sign = diffMs < 0 ? '-' : '';
+  return `${sign}${duration.utc().format(resolvedFormat)}`;
 };
 
 export const now = function (): number {
@@ -105,14 +126,7 @@ export const epochTimeXYearsAgo = function (y: number): number {
 };
 
 export const isDST = function (date: Dayjs, timezoneName: string): boolean {
-  const dateInZone = date.tz(timezoneName);
-  const year = dateInZone.year();
-  // Standard time is the smaller of the January/July offsets. January is
-  // not always standard time: southern-hemisphere zones are on daylight
-  // saving time then, so a fixed January reference inverts the result.
-  const standardOffset = Math.min(
-    dayjs.tz(`${year}-01-01`, timezoneName).utcOffset(),
-    dayjs.tz(`${year}-07-01`, timezoneName).utcOffset(),
-  );
-  return dateInZone.utcOffset() > standardOffset;
+  const standardOffset = dayjs.tz('2021-01-01', timezoneName).utcOffset();
+  const currentOffset = date.tz(timezoneName).utcOffset();
+  return currentOffset !== standardOffset;
 };
