@@ -670,9 +670,9 @@ except `chart` (a placed saved chart, whose preview points at the chart itself)
 to `<url>/render/<widget type>` with the layers the caller asked for: a PNG
 (`include_image`, on by default), the widget as text (`include_outline`) and
 `checks`, the problems the drawn widget shows. A renderer answers 404 or 501
-for a type it doesn't draw; the preview then keeps its rows and carries a
-warning instead of an image, and Superset logs the answer at `WARNING` with the
-renderer's base URL. When every type gets a 404, check the URL. Superset ships
+for a type it doesn't draw; the preview then keeps its rows and answers
+`rendered: false` with the reason instead of an image, and Superset logs the
+answer at `WARNING` with the renderer's base URL. When every type gets a 404, check the URL. Superset ships
 no renderer. The contract is in
 [Canvas widget renderer](/developer-docs/extensions/extension-points/canvas-widget-renderer).
 
