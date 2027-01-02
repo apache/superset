@@ -363,8 +363,8 @@ dataset expression may require a dataset change; editing the widget does not
 repair that saved expression.
 
 MCP metrics count returned preview errors as failures. Warnings alone remain
-successful tool results, including an unavailable optional renderer. A successful
-renderer result retains its image and option alongside up to ten actionable
+successful tool results, as does a widget the optional renderer didn't draw.
+A successful renderer result retains its image and option alongside up to ten actionable
 warning strings, each limited to 500 characters. Warnings require review; tool
 success alone must not be presented as successful visual verification. The
 operator-configured renderer's nonempty string error is an application repair
@@ -372,10 +372,10 @@ hint: it is limited to 500 characters and returned with `RendererError` and the
 resolved option, when that option is an object. These failed renders set
 `rendered: false` and return no image, even if the response contained one.
 Transport, HTTP and decoding failures, non-object responses, and malformed error
-payloads instead return fixed
-guidance that the chart was not visually checked, without publishing exception
-details or an option. Clients can keep these unavailable visual checks as notes
-while treating structured renderer errors as actionable chart problems.
+payloads instead set `rendered: false` with a fixed `not_rendered_reason`,
+without publishing exception details or an option. The tool's description, not
+each answer, tells clients not to present a widget that wasn't drawn as checked;
+structured renderer errors remain actionable chart problems.
 
 The Canvas client clears prior rows and query text when runtime filter values,
 the binding, or the Canvas, placement, draft or version context changes. A filter

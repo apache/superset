@@ -71,25 +71,25 @@ SAMPLE_ROWS = 10
 RENDER_TIMEOUT_SECONDS = 15
 MAX_RENDER_WARNINGS = 10
 MAX_RENDER_WARNING_LENGTH = 500
-RENDERER_FAILURE_MESSAGE = (
-    "The renderer could not check the widget, so it was not checked visually; "
-    "don't report it as verified."
+# Why a widget wasn't drawn, beside ``rendered: false``. What that means for the
+# caller is said once, in the tool's description.
+RENDERER_FAILED_REASON = "The renderer failed."
+ROWS_NOT_SENT_REASON = "The widget's rows couldn't be sent to the renderer."
+RENDERER_ANSWERED_NOTHING_REASON = (
+    "The renderer answered with nothing to check the widget by."
 )
-SAVED_CHART_MESSAGE = (
-    "A saved chart's rows come from the chart's own query, which this preview "
-    "doesn't run, so it was not checked visually; don't report it as verified. "
-    "Preview the chart itself by its chartId."
+SAVED_CHART_REASON = (
+    "A saved chart's rows come from its own query, which this preview doesn't "
+    "run. Preview the chart itself by its chartId."
+)
+SAVED_CHART_ID_REASON = (
+    "A saved chart's rows come from its own query, which this preview doesn't "
+    "run. Preview chart {chart_id} itself."
 )
 # How a renderer says it doesn't draw a widget type.
 UNSUPPORTED_STATUSES = frozenset({404, 501})
-UNSUPPORTED_MESSAGE = (
-    "The renderer doesn't draw {widget_type} widgets, so this one was not checked "
-    "visually; don't report it as verified."
-)
-NO_RENDERER_MESSAGE = (
-    "No outline: this server has no widget renderer, so the widget was not seen. "
-    "The answer comes from its query and props."
-)
+UNSUPPORTED_REASON = "The renderer doesn't draw {widget_type} widgets."
+NO_RENDERER_MESSAGE = "No outline: this server has no widget renderer."
 # What a caller that names no layers asks for, and all a renderer that
 # doesn't read ``layers`` draws.
 LEGACY_LAYERS: tuple[Layer, ...] = ("image",)
@@ -240,7 +240,7 @@ def _with_render(
         )
     except UnsupportedWidgetTypeError as ex:
         # A wrong base URL also answers 404, for every type, and the caller's
-        # warning can't tell it apart from a type the renderer doesn't draw.
+        # reason can't tell it apart from a type the renderer doesn't draw.
         logger.warning(
             "Canvas widget renderer %s answered %s for widget type %r, so the "
             "widget was not drawn. If every widget type gets a 404, check "
@@ -249,21 +249,23 @@ def _with_render(
             ex.status,
             widget_type,
         )
-        result["rendered"] = False
-        warnings.append(UNSUPPORTED_MESSAGE.format(widget_type=widget_type))
+        _not_rendered(result, UNSUPPORTED_REASON.format(widget_type=widget_type))
         return None
     except (requests.RequestException, ValueError, TypeError, RecursionError) as ex:
-        # TypeError: rows the JSON encoder can't write. RecursionError: an
-        # answer nested too deep to decode. Renderer URLs, response bodies and
-        # exception strings are not public.
+        # TypeError: rows the JSON encoder can't write, before any request.
+        # RecursionError: an answer nested too deep to decode. Renderer URLs,
+        # response bodies and exception strings are not public.
         logger.warning("Canvas widget renderer failed (%s)", type(ex).__name__)
-        result["rendered"] = False
-        warnings.append(RENDERER_FAILURE_MESSAGE)
+        _not_rendered(
+            result,
+            ROWS_NOT_SENT_REASON
+            if isinstance(ex, TypeError)
+            else RENDERER_FAILED_REASON,
+        )
         return None
     if not isinstance(rendered, dict):
         logger.warning("Canvas widget renderer returned an unsuccessful result")
-        result["rendered"] = False
-        warnings.append(RENDERER_FAILURE_MESSAGE)
+        _not_rendered(result, RENDERER_FAILED_REASON)
         return None
     if error := rendered.get("error"):
         result["rendered"] = False
@@ -276,7 +278,7 @@ def _with_render(
                 result["option"] = rendered["option"]
         else:
             logger.warning("Canvas widget renderer returned a malformed error")
-            warnings.append(RENDERER_FAILURE_MESSAGE)
+            _not_rendered(result, RENDERER_FAILED_REASON)
         return None
     result["rendered"] = True
     if isinstance(rendered.get("option"), dict):
@@ -312,20 +314,31 @@ def _with_layers(
         result["image"] = f"attached, {size}PNG"
         return image
     if not {"outline", "checks", "option"} & result.keys():
-        # An answer with nothing the caller can check the widget by.
         logger.warning("Canvas widget renderer answered with no layer asked for")
-        result["rendered"] = False
-        # First, so the cap on warnings can't drop it after the renderer's.
-        result["warnings"].insert(0, RENDERER_FAILURE_MESSAGE)
+        _not_rendered(result, RENDERER_ANSWERED_NOTHING_REASON)
     return None
 
 
-def _not_drawn(result: dict[str, Any], renderer: bool, outline: bool) -> None:
+def _not_rendered(result: dict[str, Any], reason: str) -> None:
+    """Record that the widget wasn't drawn, and why."""
+    result["rendered"] = False
+    result["not_rendered_reason"] = reason
+
+
+def _saved_chart_reason(chart_id: Any) -> str:
+    """Why a saved chart isn't drawn, naming it when its id is usable."""
+    if isinstance(chart_id, int) and not isinstance(chart_id, bool) and chart_id > 0:
+        return SAVED_CHART_ID_REASON.format(chart_id=chart_id)
+    return SAVED_CHART_REASON
+
+
+def _not_drawn(result: dict[str, Any], props: dict[str, Any], outline: bool) -> None:
     """Say why the widget wasn't sent to the renderer."""
-    if renderer and result.get("widget_type") == "chart":
-        # Sent without its rows, it would be drawn empty and pass as checked.
-        result["rendered"] = False
-        result.setdefault("warnings", []).insert(0, SAVED_CHART_MESSAGE)
+    if result.get("widget_type") == "chart":
+        # Its rows come from the chart's own query, which the preview doesn't
+        # run: without this, an answer with no rows and no renderer reads as
+        # that query having run.
+        _not_rendered(result, _saved_chart_reason(props.get("chartId")))
     elif outline:
         result.setdefault("warnings", []).append(NO_RENDERER_MESSAGE)
 
@@ -484,7 +497,7 @@ def _preview_widget_unbounded(
         )
     url = current_app.config.get("CANVAS_WIDGET_RENDERER_URL")
     if not url or not widget_type or widget_type == "chart":
-        _not_drawn(result, bool(url), include_outline)
+        _not_drawn(result, props, include_outline)
         return result, None, advisory
     size = _pixel_size(definition, placement_id)
     image = _with_render(
@@ -523,8 +536,7 @@ def _preview_widget_impl(
         include_image=include_image,
     )
     # The format warnings are advisory, so they come last: what the query and
-    # the renderer report (no rows, no series, a chart that was not verified)
-    # must survive the cap.
+    # the renderer report (no rows, no series) must survive the cap.
     if warnings := [*result.get("warnings", []), *advisory]:
         result["warnings"] = [
             warning[:MAX_RENDER_WARNING_LENGTH]
@@ -555,11 +567,13 @@ def preview_widget(
     """Check a widget the way a viewer will see it, after adding or changing it.
 
     Runs the placement's query as you and returns the row count and sample
-    rows. When the deployment has a widget renderer, it also draws the widget:
-    a PNG at the placement's size (skip it with ``include_image=False``),
-    ``checks`` of what it shows and, with ``include_outline``, the widget as
-    text. A ``chart`` widget, which places a saved chart, isn't drawn: its rows
-    come from the chart, so preview the chart itself. For ``echarts`` widgets
+    rows. ``rendered: false`` means the widget wasn't drawn, for the reason in
+    ``not_rendered_reason`` or ``error``: don't present it as checked. When the
+    deployment has a widget renderer, it also draws the widget: a PNG at the
+    placement's size (skip it with ``include_image=False``), ``checks`` of what
+    it shows and, with ``include_outline``, the widget as text. A ``chart``
+    widget, which places a saved chart, is never drawn and its query doesn't
+    run here: preview the chart itself by its chartId. For ``echarts`` widgets
     it also returns the option as rendered and warnings (unbound fields,
     empty data, raw objects in tooltips or labels).
     ``dark`` renders with the dark theme. Fix what it reports with

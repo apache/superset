@@ -73,7 +73,7 @@ beforeEach(() => {
     { name: savedQueriesEndpoint },
   );
   fetchMock.get(savedQueriesInfoEndpoint, {
-    permissions: ['can_read', 'can_write', 'can_edit'],
+    permissions: ['can_read', 'can_write'],
   });
 });
 
@@ -174,4 +174,40 @@ test('offers the SQL Query and Edit actions to a user with SQL Lab access', asyn
     screen.getAllByRole('button', { name: 'More Options' })[0],
   );
   expect(await screen.findByText('Edit')).toBeInTheDocument();
+});
+
+test('deletes a saved query from its card and refreshes the list', async () => {
+  fetchMock.delete('glob:*/api/v1/saved_query/2', {});
+  await renderSavedQueries(mockedProps);
+
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More Options' })[2],
+  );
+  await userEvent.click(await screen.findByText('Delete'));
+  fetchMock.clearHistory();
+  fireEvent.change(await screen.findByTestId('delete-modal-input'), {
+    target: { value: 'DELETE' },
+  });
+  await userEvent.click(screen.getByTestId('modal-confirm-button'));
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(savedQueriesEndpoint)).toHaveLength(1),
+  );
+  expect(
+    fetchMock.callHistory.calls('glob:*/api/v1/saved_query/2'),
+  ).toHaveLength(1);
+});
+
+test('hides Edit and Delete from a user who cannot write saved queries', async () => {
+  fetchMock.removeRoutes();
+  fetchMock.get(savedQueriesEndpoint, { result: mockQueries });
+  fetchMock.get(savedQueriesInfoEndpoint, { permissions: ['can_read'] });
+  await renderSavedQueries(mockedProps);
+
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More Options' })[0],
+  );
+  expect(await screen.findByText('Share')).toBeInTheDocument();
+  expect(screen.queryByText('Edit')).not.toBeInTheDocument();
+  expect(screen.queryByText('Delete')).not.toBeInTheDocument();
 });
