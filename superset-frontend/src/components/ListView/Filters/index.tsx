@@ -37,6 +37,7 @@ import type {
   SelectOption,
 } from '../types';
 import type { FilterHandler } from './types';
+import { hasBound } from '../utils';
 import { NO_TIME_RANGE } from '@superset-ui/core';
 import SearchFilter from './Search';
 import NumericalRangeFilter from './NumericalRange';
@@ -116,14 +117,15 @@ function UIFilters(
     filters.forEach((filter, index) => {
       if (filter.input !== 'datetime_range') return;
       const val = internalFilters?.[index]?.value;
-      if (Array.isArray(val) && val.length === 2) {
-        const fmt = (v: unknown) => {
+      if (Array.isArray(val) && val.length === 2 && val.some(hasBound)) {
+        const fmt = (v: unknown, isStart: boolean) => {
+          if (!hasBound(v)) return isStart ? '-∞' : '∞';
           const d = new Date(v as string | number);
           return isNaN(d.getTime())
             ? String(v)
             : d.toISOString().replace('T', ' ').slice(0, 19);
         };
-        const tooltip = `${fmt(val[0])} – ${fmt(val[1])}`;
+        const tooltip = `${fmt(val[0], true)} – ${fmt(val[1], false)}`;
         setTimeRangeTooltips(prev =>
           prev[index] === tooltip ? prev : { ...prev, [index]: tooltip },
         );
@@ -332,18 +334,29 @@ function UIFilters(
       // 'iso': column stores ISO date strings (e.g. UsersList created_on, ActionLog dttm).
       const isUnixType = !dateFilterValueType || dateFilterValueType === 'unix';
 
-      // initialValue may be [ms, ms] (unix), ["iso","iso"] (iso), or legacy string.
-      // Always reconstruct panelValue as "ISO : ISO" so the TimeRange panel
-      // can parse it as a Custom date range regardless of storage type.
+      // initialValue may be [ms | null, ms | null] (unix), [iso | null, iso | null] (iso), or legacy string.
+      // Reconstruct panelValue as "ISO : ISO" (blank for open bounds) so the TimeRange panel
+      // can parse it regardless of storage type.
+      const formatBound = (bound: unknown): string | null => {
+        if (typeof bound === 'number') {
+          // A number from the URL can be outside the range a Date supports. It is
+          // still sent to the API, so keep it visible and clearable.
+          const date = new Date(bound);
+          return Number.isNaN(date.getTime())
+            ? String(bound)
+            : date.toISOString();
+        }
+        if (typeof bound === 'string' && bound !== '') {
+          return bound;
+        }
+        return null;
+      };
       let resolvedIsoRange: [string, string] | null = null;
       if (Array.isArray(initialValue) && initialValue.length === 2) {
-        if (typeof initialValue[0] === 'number') {
-          resolvedIsoRange = [
-            new Date(initialValue[0]).toISOString(),
-            new Date(initialValue[1] as number).toISOString(),
-          ];
-        } else if (typeof initialValue[0] === 'string') {
-          resolvedIsoRange = initialValue as [string, string];
+        const start = formatBound(initialValue[0]);
+        const end = formatBound(initialValue[1]);
+        if (start !== null || end !== null) {
+          resolvedIsoRange = [start ?? '', end ?? ''];
         }
       }
       const legacyStringVal =
@@ -376,14 +389,19 @@ function UIFilters(
               onSubmit={value => {
                 if (!value) {
                   updateFilterValue(index, undefined);
+                  return;
+                }
+                const start = value[0] || null;
+                const end = value[1] || null;
+                if (start === null && end === null) {
+                  updateFilterValue(index, undefined);
                 } else if (isUnixType) {
-                  // Convert ISO strings to unix ms for numeric columns
-                  updateFilterValue(index, [
-                    new Date(value[0]).getTime(),
-                    new Date(value[1]).getTime(),
-                  ]);
+                  // Empty bounds stay null so absent comparisons are omitted.
+                  const toMs = (iso: string | null) =>
+                    iso === null ? null : new Date(iso).getTime();
+                  updateFilterValue(index, [toMs(start), toMs(end)]);
                 } else {
-                  updateFilterValue(index, value);
+                  updateFilterValue(index, [start, end]);
                 }
               }}
             />
