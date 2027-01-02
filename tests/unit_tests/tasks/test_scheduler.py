@@ -25,6 +25,7 @@ import pytest
 from freezegun import freeze_time
 
 from superset.reports.models import ReportScheduleType
+from superset.tasks import scheduler as scheduler_tasks
 from superset.tasks.scheduler import scheduler
 
 
@@ -109,3 +110,56 @@ def test_scheduler_skips_a_schedule_whose_window_fails(
     assert _queued(apply_async) == [(2, datetime(2026, 1, 1, 9, 0))]
     logger.exception.assert_called_once()
     assert logger.exception.call_args.args[1] == 1
+
+
+@pytest.mark.parametrize(
+    ("task_name", "command_name"),
+    [
+        ("prune_query", "QueryPruneCommand"),
+        ("prune_logs", "LogPruneCommand"),
+        ("prune_tasks", "TaskPruneCommand"),
+    ],
+)
+def test_prune_task_skips_without_retention_period(
+    task_name: str, command_name: str
+) -> None:
+    """
+    Prune tasks: without a retention_period_days kwarg (for example when it is
+    still passed through the beat schedule ``options``), the task logs a
+    warning and does not run its command
+    """
+    with (
+        patch("superset.tasks.scheduler.current_app"),
+        patch(f"superset.tasks.scheduler.{command_name}") as command,
+        patch("superset.tasks.scheduler.logger") as logger,
+    ):
+        getattr(scheduler_tasks, task_name)()
+
+    command.assert_not_called()
+    logger.warning.assert_called_once()
+    assert "skipping" in logger.warning.call_args.args[0]
+
+
+@pytest.mark.parametrize(
+    ("task_name", "command_name"),
+    [
+        ("prune_query", "QueryPruneCommand"),
+        ("prune_logs", "LogPruneCommand"),
+        ("prune_tasks", "TaskPruneCommand"),
+    ],
+)
+def test_prune_task_runs_with_kwargs_retention_period(
+    task_name: str, command_name: str
+) -> None:
+    """
+    Prune tasks: a retention_period_days kwarg runs the prune command with it
+    """
+    with (
+        patch("superset.tasks.scheduler.current_app"),
+        patch(f"superset.tasks.scheduler.{command_name}") as command,
+    ):
+        getattr(scheduler_tasks, task_name)(retention_period_days=30)
+
+    command.assert_called_once()
+    assert command.call_args.args[0] == 30
+    command.return_value.run.assert_called_once()

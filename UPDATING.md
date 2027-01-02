@@ -24,6 +24,21 @@ assists people when migrating to a new version.
 
 ## Next
 
+- The `prune_query`, `prune_logs` and `prune_tasks` Celery tasks no longer
+  read `retention_period_days` from a beat schedule entry's `options`, a
+  fallback that was deprecated for removal in 6.0. A schedule that still
+  passes it there now logs a warning and skips pruning on every run, so the
+  table is never pruned. Move `retention_period_days` into the entry's
+  `kwargs`, as in the commented-out examples in `superset/config.py`:
+
+  ```python
+  "prune_query": {
+      "task": "prune_query",
+      "schedule": crontab(minute=0, hour=0, day_of_month=1),
+      "kwargs": {"retention_period_days": 180},
+  },
+  ```
+
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or
