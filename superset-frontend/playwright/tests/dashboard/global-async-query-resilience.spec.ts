@@ -130,7 +130,7 @@ testWithAssets(
     }).toPass({ timeout: TIMEOUT.CHART_RENDER });
 
     await expect(errorAlert).toBeVisible();
-    await expect(errorAlert).toContainText('Data error');
+    await expect(errorAlert).toContainText('PostgreSQL Error');
     await expect(errorAlert).toContainText(BAD_COLUMN);
 
     // Fix the config and confirm the chart recovers, rather than staying stuck.

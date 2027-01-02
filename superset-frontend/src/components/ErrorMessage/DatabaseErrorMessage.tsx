@@ -17,6 +17,7 @@
  * under the License.
  */
 import { ReactNode } from 'react';
+import { ErrorTypeEnum } from '@superset-ui/core';
 import { t, tn } from '@apache-superset/core/translation';
 
 import type { ErrorMessageComponentProps } from './types';
@@ -61,6 +62,9 @@ export function DatabaseErrorMessage({
     );
   }
 
+  const isMissingColumn =
+    error.error_type === ErrorTypeEnum.COLUMN_DOES_NOT_EXIST_ERROR;
+
   const body = extra && extra.show_issue_info !== false && (
     <>
       <p>
@@ -71,6 +75,14 @@ export function DatabaseErrorMessage({
           idx < arr.length - 1 ? <br key={`br-${issueCode.code}`} /> : null,
         ])}
       </p>
+      {isVisualization && isMissingColumn && (
+        <p data-test="dataset-out-of-sync-hint">
+          {t(
+            'The dataset may be out of sync with its source table. Open the ' +
+              'dataset and use "Sync columns from source" to review what changed.',
+          )}
+        </p>
+      )}
       {isVisualization && extra.editors && (
         <>
           <br />
