@@ -50,6 +50,10 @@ Learn how to build powerful extensions that enhance Superset's capabilities. Thi
 
 Comprehensive testing strategies for Superset development. This section covers frontend testing with Jest and React Testing Library, backend testing with pytest, end-to-end testing with Playwright, and CI/CD pipeline best practices.
 
+### Architectural Knowledge
+
+Pages that record how parts of Superset work across module boundaries and why: invariants, boundaries, and their rationale, each backed by the code and tests that support it. Start at the [Architectural Knowledge index](./knowledge/index.md).
+
 ### Contributing to Superset
 
 Everything you need to contribute to the Apache Superset project. This section includes community guidelines, development environment setup, pull request processes, code review workflows, issue reporting guidelines, and Apache release procedures. You'll also find style guidelines for both frontend and backend development.
