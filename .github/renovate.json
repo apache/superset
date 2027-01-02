@@ -22,7 +22,7 @@
       "enabled": false
     },
     {
-      "description": "uv is a build tool the Python stages install from PyPI (the Dockerfile's UV_VERSION ARG), not a base image, so keep its release current too.",
+      "description": "uv is a build tool the Python stages install from PyPI (the Dockerfile's UV_VERSION ARG), not a base image, so keep its release current too. Keep this rule after the custom.regex disable rule above: later rules win, so moving it earlier silently stops uv bumps.",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["uv"],
       "matchUpdateTypes": ["minor", "patch"],
