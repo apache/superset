@@ -177,6 +177,9 @@ config = current_app.config  # Backward compatibility for tests
 metadata = Model.metadata  # pylint: disable=no-member
 logger = logging.getLogger(__name__)
 VIRTUAL_TABLE_ALIAS = "virtual_table"
+# Chart cache key marker for results whose query embedded the query-time form
+# of a fetch values predicate. Change the version when that form changes.
+FETCH_VALUES_PREDICATE_QUERY_TIME_CACHE_KEY = "fetch_values_predicate_query_time:1"
 
 # a non-exhaustive set of additive metrics
 ADDITIVE_METRIC_TYPES = {
@@ -2602,6 +2605,13 @@ class SqlaTable(
             validate_stored_expression(
                 self.database, self.catalog, self.schema, fetch_values_predicate
             )
+            if fetch_values_predicate:
+                # Embed the query-time form of the predicate, the same one
+                # column and metric expressions are embedded in, parsed as
+                # the condition it is.
+                fetch_values_predicate = self._validate_stored_expression(
+                    fetch_values_predicate, predicate=True
+                )
             return self.text(fetch_values_predicate)
         except (SupersetSecurityException, QueryClauseValidationException) as ex:
             message = (
@@ -2945,7 +2955,7 @@ class SqlaTable(
                 # A small number of drivers (Druid, Pinot) instead build
                 # cursor.description by inspecting the first returned row;
                 # for those we fall back to LIMIT 1.
-                tbl, _unused_cte = self.get_from_clause(template_processor)
+                tbl, cte = self.get_from_clause(template_processor)
                 if self.db_engine_spec.type_probe_needs_row:
                     qry = sa.select(sqla_column).limit(1).select_from(tbl)
                 else:
@@ -2955,6 +2965,7 @@ class SqlaTable(
                     catalog=self.catalog,
                     schema=self.schema,
                 )
+                sql = self._apply_cte(sql, cte)
                 # A real DB/connectivity failure during the probe surfaces as a
                 # SupersetGenericDBErrorException from get_columns_description and
                 # is allowed to propagate unchanged; only a genuine empty result
@@ -3073,17 +3084,21 @@ class SqlaTable(
 
         :return: Tuple with lists of added, removed and modified column names.
         """
-        new_columns = self.external_metadata()
-        metrics = [
-            SqlMetric(**metric)
-            for metric in self.database.get_metrics(
-                Table(
-                    self.table_name,
-                    self.schema or None,
-                    self.catalog,
+        # Source connection setup can read metadata (for example impersonation
+        # users). Keep those reads from flushing pending dataset changes before
+        # an OAuth2 refresh can commit its rotating credentials independently.
+        with db.session.no_autoflush:
+            new_columns = self.external_metadata()
+            metrics = [
+                SqlMetric(**metric)
+                for metric in self.database.get_metrics(
+                    Table(
+                        self.table_name,
+                        self.schema or None,
+                        self.catalog,
+                    )
                 )
-            )
-        ]
+            ]
         any_date_col = None
         db_engine_spec = self.db_engine_spec
 
@@ -3559,6 +3574,35 @@ class SqlaTable(
             )
 
         return list(set(extra_cache_keys))
+
+    @reuse_discovered_default_schema()
+    def get_fetch_values_predicate_cache_key(
+        self, query_obj: QueryObjectDict
+    ) -> str | None:
+        """Mark a chart result whose query embeds a rewritten fetch values predicate.
+
+        A query that applies the predicate embeds its query-time form, which
+        differs from the stored text only when a sub-query in it reads a table
+        with row filters. The marker keys exactly those results apart from ones
+        computed from the stored text, whose key carried the same row filters.
+        The row filters are collected for the predicate alone, rendered the way
+        the chart query renders it, so every other key keeps its bytes.
+
+        :param query_obj: the chart query
+        :return: the marker, or ``None`` when the query embeds the stored text
+        """
+        if not (
+            query_obj.get("apply_fetch_values_predicate")
+            and self.fetch_values_predicate
+            and self._get_query_rls_cache_keys(
+                {"apply_fetch_values_predicate": True},
+                template_processor=self._get_cache_key_template_processor(
+                    query_obj, []
+                ),
+            )
+        ):
+            return None
+        return FETCH_VALUES_PREDICATE_QUERY_TIME_CACHE_KEY
 
     def get_rendered_rls_cache_key(self) -> list[str]:
         """Fingerprint own RLS when templates can depend on viewer context.

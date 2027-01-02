@@ -521,7 +521,10 @@ def test_preview_returns_the_query_to_users_who_can_view_queries() -> None:
 def test_preview_says_when_the_renderer_failed() -> None:
     import requests
 
-    from superset.mcp_service.canvas.tool.preview_widget import _preview_widget_impl
+    from superset.mcp_service.canvas.tool.preview_widget import (
+        _preview_widget_impl,
+        RENDERER_FAILED_REASON,
+    )
 
     node = {
         "widgetType": "echarts",
@@ -542,9 +545,9 @@ def test_preview_says_when_the_renderer_failed() -> None:
 
     assert image is None
     assert result["rendered"] is False
+    assert result["not_rendered_reason"] == RENDERER_FAILED_REASON
     assert "error_type" not in result
     assert "error" not in result
-    assert "not checked visually" in result["warnings"][0]
 
 
 DRAFT_TOOL = "superset.mcp_service.canvas.tool.apply_canvas_draft_ops"

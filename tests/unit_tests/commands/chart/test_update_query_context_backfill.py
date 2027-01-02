@@ -231,21 +231,22 @@ def test_backfill_does_not_overwrite_a_context_saved_after_validation(
     if with_basis:
         changed_on = session.query(Slice).filter_by(id=chart_id).one().changed_on
         body["query_context_basis_changed_on"] = changed_on.isoformat()
-    validate = UpdateChartCommand.validate
+    validate = UpdateChartCommand._validated_model_and_properties
     table = Slice.__table__
 
-    def validate_then_editor_saves(command: UpdateChartCommand) -> None:
-        validate(command)
+    def validate_then_editor_saves(command: UpdateChartCommand) -> tuple[Any, ...]:
+        validated = validate(command)
         session.execute(
             table.update()
             .where(table.c.id == chart_id)
             .values(query_context=saved_by_editor, changed_on=table.c.changed_on)
         )
         session.commit()
+        return validated
 
     mocker.patch.object(
         UpdateChartCommand,
-        "validate",
+        "_validated_model_and_properties",
         autospec=True,
         side_effect=validate_then_editor_saves,
     )

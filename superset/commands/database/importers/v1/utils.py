@@ -49,12 +49,14 @@ from superset.databases.utils import (
 from superset.db_engine_specs.base import BaseEngineSpec
 from superset.db_engine_specs.exceptions import SupersetDBAPIError
 from superset.exceptions import (
+    OAuth2Error,
     OAuth2RedirectError,
     SupersetSecurityException,
 )
 from superset.models.core import Database
 from superset.security.analytics_db_safety import check_sqlalchemy_uri
 from superset.utils import json
+from superset.utils.oauth2 import defer_oauth2_dance
 
 logger = logging.getLogger(__name__)
 
@@ -295,7 +297,17 @@ def _sync_permissions_best_effort(database: Database) -> None:
     or OAuth2 failure rather than letting it fail the import.
     """
     try:
-        add_permissions(database, commit=False)
+        # The import is a single transaction that is committed once at the end,
+        # so nothing here may commit or roll back the whole session:
+        # - ``add_permissions`` scopes each permission write to a savepoint;
+        # - starting the OAuth2 dance would commit the import, so it is deferred
+        #   (the sign-in requirement is tolerated below);
+        # - an OAuth2 refresh-token rotation made during discovery stays in the
+        #   session and is committed with the import.
+        with defer_oauth2_dance():
+            add_permissions(database, commit=False)
+    except OAuth2Error as ex:
+        logger.warning("Skipped permission sync: %s", ex.error.message)
     except (SupersetDBAPIError, OAuth2RedirectError) as ex:
         # ``add_permissions()`` calls ``get_all_catalog_names()`` outside of
         # its own per-catalog error handling, so any DBAPI error mapped from
@@ -311,6 +323,12 @@ def _sync_permissions_best_effort(database: Database) -> None:
         # to translate. Treat these the same as a mapped connection error:
         # the credentials just imported are a user problem to fix later, not
         # a reason to fail -- and alert on -- the whole import.
+        #
+        # A ``DBAPIError`` (eg an ``IntegrityError`` from a duplicate
+        # ``ab_view_menu``/``ab_permission`` row) is rolled back to the
+        # savepoint of the failing write, so the session -- and the database
+        # row flushed before it -- stay usable for the log line below and for
+        # the rest of the import.
         logger.warning(
             "Error syncing catalog/schema permissions for database '%s'; "
             "the database was imported but permissions may be incomplete "
