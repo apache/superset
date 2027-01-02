@@ -412,6 +412,7 @@ def test_guest_token_minting_checks_only_datasources_the_token_grants(
     chart: Slice = Slice(id=10, datasource_id=7, datasource_type=kind)
     dashboard: Dashboard = Dashboard(id=20, slices=[chart])
     mocker.patch.object(manager, "is_admin", return_value=False)
+    mocker.patch.object(manager, "has_promiscuous_dashboard_access", return_value=False)
     mocker.patch.object(
         Slice, "resolved_datasource", new_callable=PropertyMock, return_value=source
     )
