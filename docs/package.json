@@ -31,6 +31,7 @@
     "update:readme-db-logos": "node scripts/generate-database-docs.mjs --update-readme",
     "lint": "oxlint --config oxlint.json",
     "lint:docs-links": "node scripts/lint-docs-links.mjs",
+    "test:e2e": "playwright test",
     "version:add": "node scripts/manage-versions.mjs add",
     "version:remove": "node scripts/manage-versions.mjs remove",
     "version:add:user_docs": "node scripts/manage-versions.mjs add user_docs",
@@ -79,6 +80,7 @@
   },
   "devDependencies": {
     "@docusaurus/module-type-aliases": "^3.10.2",
+    "@playwright/test": "^1.65.2",
     "@types/js-yaml": "^4.0.9",
     "@types/react": "^19.1.8",
     "oxfmt": "^0.82.0",

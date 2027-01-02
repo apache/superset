@@ -73,6 +73,36 @@ const companiesWithLogos = Object.values(typedDataSet.categories)
   .flat()
   .filter(org => org.logo?.trim());
 
+// Logos per view in the "Trusted by" strip, widest viewport first. The
+// Carousel's own `responsive` prop only reacts to viewport *changes*, so a
+// page first loaded on a phone kept all 6 slides (unreadable specks); pick
+// the count ourselves from matchMedia instead.
+const LOGO_SLIDE_BREAKPOINTS: [maxWidth: number, slides: number][] = [
+  [480, 2],
+  [768, 3],
+  [1024, 4],
+];
+const LOGO_SLIDES_DEFAULT = 6;
+
+function useLogoSlidesToShow(): number {
+  const [slides, setSlides] = useState(LOGO_SLIDES_DEFAULT);
+  useEffect(() => {
+    const queries = LOGO_SLIDE_BREAKPOINTS.map(
+      ([maxWidth, count]) =>
+        [window.matchMedia(`(max-width: ${maxWidth}px)`), count] as const,
+    );
+    const update = () =>
+      setSlides(
+        queries.find(([mql]) => mql.matches)?.[1] ?? LOGO_SLIDES_DEFAULT,
+      );
+    update();
+    queries.forEach(([mql]) => mql.addEventListener('change', update));
+    return () =>
+      queries.forEach(([mql]) => mql.removeEventListener('change', update));
+  }, []);
+  return slides;
+}
+
 // Fisher-Yates shuffle for fair randomization
 function shuffleArray<T>(array: T[]): T[] {
   const shuffled = [...array];
@@ -604,6 +634,7 @@ export default function Home(): JSX.Element {
   const [slideIndex, setSlideIndex] = useState(0);
   const [shuffledCompanies, setShuffledCompanies] =
     useState(companiesWithLogos);
+  const logoSlidesToShow = useLogoSlidesToShow();
 
   const onChange = (current, next) => {
     setSlideIndex(next);
@@ -941,14 +972,9 @@ export default function Home(): JSX.Element {
                 <Carousel
                   autoplay
                   autoplaySpeed={2000}
-                  slidesToShow={6}
+                  slidesToShow={logoSlidesToShow}
                   slidesToScroll={1}
                   dots={false}
-                  responsive={[
-                    { breakpoint: 1024, settings: { slidesToShow: 4 } },
-                    { breakpoint: 768, settings: { slidesToShow: 3 } },
-                    { breakpoint: 480, settings: { slidesToShow: 2 } },
-                  ]}
                 >
                   {shuffledCompanies.map(({ name, url, logo }) => (
                     <div key={name}>
