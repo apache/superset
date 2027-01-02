@@ -18,10 +18,12 @@
 
 import logging
 import secrets
-from collections.abc import Callable
-from typing import Any, Dict, Optional, Sequence, TYPE_CHECKING
+import sys
+from collections.abc import Callable, Sequence
+from typing import Any, Optional, TYPE_CHECKING
 
 from fastmcp.server.auth.providers.jwt import JWTVerifier
+from fastmcp.utilities.auth import parse_scopes
 from flask import Flask
 
 from superset.constants import CHANGE_ME_GUEST_TOKEN_JWT_SECRET
@@ -70,6 +72,11 @@ WEBDRIVER_BASEURL_USER_FRIENDLY = WEBDRIVER_BASEURL
 # When unset, the tool falls back to a neutral default that points at the
 # user's Superset administrator and the Apache Superset issue tracker.
 MCP_BUG_REPORT_CONTACT: str | None = None
+
+# Instructions the MCP server sends to clients when they connect. When None, the
+# built-in instructions are used. A custom text replaces them completely, so it
+# must not mention tools removed with MCP_DISABLED_TOOLS.
+MCP_INSTRUCTIONS: str | None = None
 
 # Optional dataset routing mode, narrowing MCP tools to a set of registered
 # dataset UUIDs (see SCOPED_TOOLS in dataset_scope.py). None preserves the
@@ -126,6 +133,10 @@ MCP_PNG_PREVIEW_MAX_CONCURRENT: int = 2
 # must be positive and finite. Malformed limits return ConfigurationError.
 MCP_PNG_PREVIEW_RATE_LIMIT_PER_USER: int = 10
 MCP_PNG_PREVIEW_RATE_LIMIT_WINDOW_SECONDS: float = 60
+
+# Server-side deadline for query_dataset and get_chart_data, in seconds.
+# None keeps the SQLLAB_TIMEOUT used by other tools without a request timeout.
+MCP_ANALYTICS_TIMEOUT_SECONDS: int | None = None
 
 # Maximum admitted warehouse-capable tool calls per application/process. There
 # is no waiting queue: a saturated pool returns a server-busy error. Timed-out
@@ -190,9 +201,11 @@ MCP_RBAC_ENABLED = True
 #   MCP_DISABLED_TOOLS = {"extensions.myorg.myext.some_tool"}
 MCP_DISABLED_TOOLS: set[str] = set()
 
-# Whether agents may publish canvas drafts with commit_canvas_draft. With
-# False the tool is removed and agents hand drafts to people to publish from
-# the canvas page.
+# Whether agents may publish canvases: commit_canvas_draft,
+# convert_dashboard_to_canvas and duplicate_canvas, whose canvases are
+# published as they are created, and restore_canvas_version, which
+# publishes an earlier definition. With False those tools are removed and
+# agents hand drafts to people to publish from the canvas page.
 MCP_CANVAS_AGENT_PUBLISH = True
 
 # Structured MCP tool output is opt-in because some clients and transport
@@ -230,9 +243,8 @@ MCP_STRUCTURED_OUTPUT_ENABLED = False
 # the MCP response.
 MCP_ERROR_HOOK: Callable[[Exception, dict[str, Any]], None] | None = None
 
-# MCP ignored scopes - a set of scopes ignored from the user token.  This allows
-# to enable RBAC-only behaviour for security providers which force to provide
-# a scope when requesting a token
+# Ignore provider-mandated scopes in per-tool checks only. This does not
+# change transport requirements or enable role checks.
 #
 # Example:
 #   MCP_IGNORED_SCOPES = {"openid", "profile", "email", "offline_access"}
@@ -456,7 +468,14 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
     "read_resource_ttl": 60 * 60,  # 1 hour
     "get_prompt_ttl": 60 * 60,  # 1 hour
     "call_tool_ttl": 60 * 60,  # 1 hour
+    # Responses larger than this many bytes are not cached.
     "max_item_size": 1024 * 1024,  # 1MB
+    # Optional keys, unset by default:
+    # - "<operation>_enabled" (list_tools, list_resources, list_prompts,
+    #   read_resource, get_prompt, call_tool): False skips caching for that
+    #   operation.
+    # - "included_tools": cache only these tools. An empty list turns
+    #   tool-call caching off. "excluded_tools" still takes precedence.
     # Every tool whose ToolAnnotations set readOnlyHint=False, i.e. every tool
     # with a side effect. A cache hit is served ahead of per-request
     # auth/RBAC, so caching a mutating tool can replay a stale create/update/
@@ -469,11 +488,14 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "add_chart_to_existing_dashboard",
         "apply_canvas_draft_ops",
         "commit_canvas_draft",
+        "convert_dashboard_to_canvas",
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",
+        "duplicate_canvas",
         # Changes with every draft write; a cached read would be stale.
         "get_canvas_draft",
+        "restore_canvas_version",
         "update_canvas",
         "apply_dashboard_filters",
         "create_dataset",
@@ -506,6 +528,7 @@ MCP_CACHE_CONFIG: dict[str, Any] = {
         "restore_dataset",
         # Version history is edit-gated per object and changes on every save,
         # so a principal-blind cache must never serve it.
+        "list_canvas_versions",
         "list_chart_versions",
         "list_dashboard_versions",
         "save_sql_query",
@@ -875,6 +898,64 @@ def _validate_guest_config(app: Flask) -> None:
         )
 
 
+def _get_required_scopes(app: Flask) -> list[str]:
+    """Return ``MCP_REQUIRED_SCOPES`` as a list, parsed as the JWT verifier does.
+
+    ``parse_scopes`` is what FastMCP's ``JWTVerifier`` applies to the same
+    setting, so a string value (comma- or space-separated, or a JSON array)
+    means the same scopes with and without JWT auth. A value that is not a
+    string or a collection of scopes refuses startup rather than leaving the
+    transport without the scopes the operator asked for.
+    """
+    parsed = parse_scopes(app.config.get("MCP_REQUIRED_SCOPES"))
+    if parsed is None:
+        return []
+    if isinstance(parsed, (set, frozenset)):
+        parsed = sorted(parsed, key=str)
+    if not isinstance(parsed, (list, tuple)):
+        # MCPAuthConfigError specifically: the bootstrap re-raises this type
+        # to refuse startup but swallows others. See _create_auth_provider.
+        raise MCPAuthConfigError(
+            "MCP_REQUIRED_SCOPES must be a list of scope strings (or a comma- "
+            f"or space-separated string), not {type(parsed).__name__}."
+        )
+    return [scope for item in parsed if (scope := str(item).strip())]
+
+
+def _warn_required_scopes(
+    required_scopes: list[str],
+    *,
+    api_key_enabled: bool,
+    guest_enabled: bool,
+) -> None:
+    """Log how ``MCP_REQUIRED_SCOPES`` applies to API keys and guest tokens.
+
+    ``required_scopes`` is what ``CompositeTokenVerifier`` enforces: the JWT
+    verifier's required scopes, or the configured ones when there is no JWT
+    verifier. FastMCP's transport refuses (HTTP 403) every accepted token that
+    lacks one of them, whichever verifier admitted it. An API key is checked
+    against the scopes stored on it, so a key without the required scopes
+    (including a key with no scopes) is refused. A guest token carries no
+    scopes, so every guest token is refused.
+    """
+    if not required_scopes:
+        return
+    if api_key_enabled:
+        logger.warning(
+            "MCP_REQUIRED_SCOPES=%r is enforced on API keys: an API key whose "
+            "stored scopes don't include all of them, including a key with no "
+            "scopes, is refused with HTTP 403.",
+            required_scopes,
+        )
+    if guest_enabled:
+        logger.warning(
+            "MCP_REQUIRED_SCOPES=%r is set and embedded guest tokens carry no "
+            "scopes, so every guest token is refused with HTTP 403. Leave "
+            "MCP_REQUIRED_SCOPES empty to accept embedded guest tokens.",
+            required_scopes,
+        )
+
+
 def _build_composite_verifier(
     app: Flask,
     jwt_verifier: Any,
@@ -886,16 +967,25 @@ def _build_composite_verifier(
 
     ``api_key_prefixes`` is left empty when API-key auth is disabled (e.g. a
     guest-only deployment) so API-key tokens are not silently accepted.
+
+    With a JWT verifier the composite enforces that verifier's required
+    scopes. Without one (``MCP_AUTH_ENABLED`` off) it takes
+    ``MCP_REQUIRED_SCOPES`` from config, so the setting applies to API keys
+    and guest tokens in both modes.
     """
+    required_scopes = (
+        _get_required_scopes(app)
+        if jwt_verifier is None
+        else list(getattr(jwt_verifier, "required_scopes", None) or [])
+    )
+    _warn_required_scopes(
+        required_scopes,
+        api_key_enabled=api_key_enabled,
+        guest_enabled=guest_enabled,
+    )
+
     api_key_prefixes: list[str] = []
     if api_key_enabled:
-        if required_scopes := app.config.get("MCP_REQUIRED_SCOPES", []):
-            logger.warning(
-                "MCP_REQUIRED_SCOPES=%r is configured, but API key tokens use "
-                "the scopes stored on each key instead. Unscoped API keys "
-                "retain legacy RBAC-only behavior.",
-                required_scopes,
-            )
         raw_prefixes: str | Sequence[str] = app.config.get(
             "FAB_API_KEY_PREFIXES", ["sst_"]
         )
@@ -926,6 +1016,7 @@ def _build_composite_verifier(
         api_key_prefixes=api_key_prefixes,
         app=app,
         guest_verifier=guest_verifier,
+        required_scopes=required_scopes,
     )
 
 
@@ -938,7 +1029,7 @@ def _build_jwt_verifier(
     """Construct the JWT verifier from configured keys/secret."""
     debug_errors = app.config.get("MCP_JWT_DEBUG_ERRORS", False)
 
-    common_kwargs: Dict[str, Any] = {
+    common_kwargs: dict[str, Any] = {
         "issuer": app.config.get("MCP_JWT_ISSUER"),
         "audience": app.config.get("MCP_JWT_AUDIENCE"),
         "required_scopes": app.config.get("MCP_REQUIRED_SCOPES", []),
@@ -1038,6 +1129,24 @@ def generate_secret_key() -> str:
     return secrets.token_urlsafe(42)
 
 
+def get_mcp_analytics_timeout(config: dict[str, Any]) -> int | None:
+    """Validate the optional override for standalone and embedded MCP servers."""
+    value = config.get("MCP_ANALYTICS_TIMEOUT_SECONDS", MCP_ANALYTICS_TIMEOUT_SECONDS)
+    if value is None:
+        return None
+    # WorkerCall adds seconds to a floating-point monotonic clock.
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not 0 < value <= sys.float_info.max
+    ):
+        raise ValueError(
+            "MCP_ANALYTICS_TIMEOUT_SECONDS must be None or a positive integer "
+            "in floating-point range"
+        )
+    return value
+
+
 def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
     """
     Get complete MCP configuration dictionary.
@@ -1058,6 +1167,7 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
         "MCP_STATELESS_HTTP": MCP_STATELESS_HTTP,
         "MCP_RBAC_ENABLED": MCP_RBAC_ENABLED,
         "MCP_DISABLED_TOOLS": set(MCP_DISABLED_TOOLS),
+        "MCP_INSTRUCTIONS": MCP_INSTRUCTIONS,
         "MCP_PNG_PREVIEW_ENABLED": MCP_PNG_PREVIEW_ENABLED,
         "MCP_PNG_PREVIEW_TIMEOUT_SECONDS": MCP_PNG_PREVIEW_TIMEOUT_SECONDS,
         "MCP_PNG_PREVIEW_MAX_CONCURRENT": MCP_PNG_PREVIEW_MAX_CONCURRENT,
@@ -1079,7 +1189,11 @@ def get_mcp_config(app_config: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
     # Merge app_config over defaults - app_config takes precedence
-    return {**defaults, **{k: v for k, v in app_config.items() if k in defaults}}
+    return {
+        **defaults,
+        **{k: v for k, v in app_config.items() if k in defaults},
+        "MCP_ANALYTICS_TIMEOUT_SECONDS": get_mcp_analytics_timeout(app_config),
+    }
 
 
 def get_mcp_config_with_overrides(
@@ -1092,7 +1206,7 @@ def get_mcp_config_with_overrides(
     that aren't predefined in the defaults.
     """
     app_config = app_config or {}
-    defaults = get_mcp_config()
+    defaults = get_mcp_config(app_config)
 
     # Start with defaults, then overlay any app_config values
     return {**defaults, **app_config}

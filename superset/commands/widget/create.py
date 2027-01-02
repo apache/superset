@@ -20,13 +20,13 @@ from typing import Any
 
 from marshmallow import ValidationError
 
-from superset.canvas.definition.ops import entity_props, WidgetContentError
 from superset.commands.base import BaseCommand, CreateMixin
 from superset.commands.utils import populate_subjects
 from superset.commands.widget.exceptions import (
     WidgetCreateFailedError,
     WidgetInvalidError,
 )
+from superset.commands.widget.utils import validate_props
 from superset.daos.widget import WidgetDAO
 from superset.utils.decorators import on_error, transaction
 from superset.widgets.models import Widget
@@ -40,26 +40,25 @@ class CreateWidgetCommand(CreateMixin, BaseCommand):
 
     @transaction(on_error=partial(on_error, reraise=WidgetCreateFailedError))
     def run(self) -> Widget:
-        self.validate()
-        return WidgetDAO.create(attributes=self._properties)
+        return WidgetDAO.create(attributes=self._validated_properties())
 
     def validate(self) -> None:
+        self._validated_properties()
+
+    def _validated_properties(self) -> dict[str, Any]:
+        """Check the create payload on a copy of what the command was given.
+
+        ``populate_subjects`` and the resolved props land on that copy.
+        ``self._properties`` stays the payload the command was constructed with.
+        """
+        properties = dict(self._properties)
         exceptions: list[ValidationError] = []
 
         # Resolve the ``editors`` and ``viewers`` payloads into Subjects,
         # defaulting editors to the requesting user and preventing self-lockout.
-        populate_subjects(self._properties, exceptions)
-        try:
-            props, version = entity_props(
-                self._properties.get("widget_type", ""),
-                self._properties.get("props") or {},
-                self._properties.get("schema_version"),
-            )
-        except WidgetContentError as ex:
-            exceptions.append(ValidationError(ex.messages, field_name=ex.field_name))
-        else:
-            self._properties["props"] = props
-            self._properties["schema_version"] = version
+        populate_subjects(properties, exceptions)
+        validate_props(properties, exceptions)
 
         if exceptions:
             raise WidgetInvalidError(exceptions=exceptions)
+        return properties

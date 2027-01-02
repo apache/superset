@@ -90,7 +90,7 @@ test('should render dimension selector with default label', () => {
   expect(screen.getByText('Dimension')).toBeInTheDocument();
   expect(screen.getAllByText('Select a dimension')).toHaveLength(2); // Header description + placeholder
   expect(
-    screen.getByRole('combobox', { name: 'Select dimension' }),
+    screen.getByRole('combobox', { name: /^Select dimension(: |$)/ }),
   ).toBeInTheDocument();
 });
 
@@ -110,7 +110,9 @@ test('should render with custom label and description', () => {
 test('should display dimension options from datasource columns', async () => {
   render(<MatrixifyDimensionControl {...defaultProps} />);
 
-  const select = screen.getByRole('combobox', { name: 'Select dimension' });
+  const select = screen.getByRole('combobox', {
+    name: /^Select dimension(: |$)/,
+  });
   await userEvent.click(select);
 
   await waitFor(() => {
@@ -124,7 +126,9 @@ test('should call onChange when dimension is selected', async () => {
   const onChange = jest.fn();
   render(<MatrixifyDimensionControl {...defaultProps} onChange={onChange} />);
 
-  const select = screen.getByRole('combobox', { name: 'Select dimension' });
+  const select = screen.getByRole('combobox', {
+    name: /^Select dimension(: |$)/,
+  });
   await userEvent.click(select);
   await userEvent.click(screen.getByText('country'));
 
@@ -144,7 +148,7 @@ test('should display selected dimension value', () => {
 
   // Check that the component renders with the selected dimension
   expect(
-    screen.getByRole('combobox', { name: 'Select dimension' }),
+    screen.getByRole('combobox', { name: /^Select dimension(: |$)/ }),
   ).toBeInTheDocument();
   // In members mode, the value selector should also appear
   expect(
@@ -379,7 +383,7 @@ test('should handle undefined value prop', () => {
   render(<MatrixifyDimensionControl {...defaultProps} value={undefined} />);
 
   expect(
-    screen.getByRole('combobox', { name: 'Select dimension' }),
+    screen.getByRole('combobox', { name: /^Select dimension(: |$)/ }),
   ).toBeInTheDocument();
   expect(
     screen.queryByRole('combobox', { name: 'Select dimension values' }),
@@ -400,7 +404,7 @@ test('should handle datasources without columns', () => {
   );
 
   expect(
-    screen.getByRole('combobox', { name: 'Select dimension' }),
+    screen.getByRole('combobox', { name: /^Select dimension(: |$)/ }),
   ).toBeInTheDocument();
 });
 

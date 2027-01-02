@@ -172,6 +172,132 @@ def test_build_caching_settings_empty_config():
     assert result == {"call_tool_settings": {"excluded_tools": ["get_catalog"]}}
 
 
+@pytest.mark.parametrize("config", [{}, {"max_item_size": None}, {"max_item_size": 0}])
+def test_build_caching_settings_max_item_size(config: dict[str, int | None]) -> None:
+    """Only an explicit size overrides FastMCP's default."""
+    settings = _build_caching_settings(config)
+    if config.get("max_item_size") is None:
+        assert "max_item_size" not in settings
+    else:
+        assert settings["max_item_size"] == config["max_item_size"]
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "list_tools",
+        "list_resources",
+        "list_prompts",
+        "read_resource",
+        "get_prompt",
+        "call_tool",
+    ],
+)
+@pytest.mark.parametrize("with_ttl", [False, True])
+def test_build_caching_settings_operation_enabled(
+    operation: str, with_ttl: bool
+) -> None:
+    """Each operation accepts an enable switch independently of its TTL."""
+    config = {f"{operation}_enabled": int(with_ttl)}
+    if with_ttl:
+        config[f"{operation}_ttl"] = 60
+    settings = _build_caching_settings(config)[f"{operation}_settings"]
+    assert settings["enabled"] is with_ttl
+    if with_ttl:
+        assert settings["ttl"] == 60
+    else:
+        assert "ttl" not in settings
+
+
+def test_build_caching_settings_included_tools() -> None:
+    """The allowlist is copied and preserves overlapping exclusions."""
+    included = ["get_chart_info", "execute_sql", "get_catalog"]
+    settings = _build_caching_settings(
+        {"included_tools": included, "excluded_tools": ["execute_sql"]}
+    )["call_tool_settings"]
+    assert settings == {
+        "included_tools": included,
+        "excluded_tools": ["execute_sql", "get_catalog"],
+    }
+    assert settings["included_tools"] is not included
+
+
+@pytest.mark.parametrize(
+    "included",
+    [("get_chart_info",), {"get_chart_info"}, "get_chart_info"],
+)
+def test_build_caching_settings_included_tools_accepts_other_collections(
+    included: Any,
+) -> None:
+    """A tuple, set or single name still restricts caching to those tools."""
+    settings = _build_caching_settings({"included_tools": included})
+    assert settings["call_tool_settings"]["included_tools"] == ["get_chart_info"]
+
+
+def test_build_caching_settings_none_values_use_defaults() -> None:
+    """None for an optional key behaves like leaving the key out."""
+    config = {"list_tools_enabled": None, "included_tools": None}
+    assert _build_caching_settings(config) == _build_caching_settings({})
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "list_tools",
+        "list_resources",
+        "list_prompts",
+        "read_resource",
+        "get_prompt",
+        "call_tool",
+    ],
+)
+def test_build_caching_settings_none_ttl_uses_default(operation: str) -> None:
+    """A None TTL is left out, so FastMCP falls back to its own default."""
+    settings = _build_caching_settings(
+        {f"{operation}_ttl": None, f"{operation}_enabled": True}
+    )[f"{operation}_settings"]
+    assert "ttl" not in settings
+    assert settings["enabled"] is True
+
+
+def test_build_caching_settings_empty_included_tools() -> None:
+    """An empty allowlist disables even explicitly enabled tool-call caching."""
+    settings = _build_caching_settings(
+        {"included_tools": [], "call_tool_enabled": True}
+    )
+    assert settings["call_tool_settings"] == {
+        "enabled": False,
+        "excluded_tools": ["get_catalog"],
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("size", "expected_calls"), [(8, 1), (4096, 2)])
+async def test_tool_result_cache_size_limit(size: int, expected_calls: int) -> None:
+    """Only responses that fit the configured byte limit are reused."""
+    from fastmcp import Client, FastMCP
+    from fastmcp.server.middleware.caching import ResponseCachingMiddleware
+
+    settings = _build_caching_settings({"max_item_size": 1024})
+    server = FastMCP(
+        "size-limit-test", middleware=[ResponseCachingMiddleware(**settings)]
+    )
+    calls = 0
+
+    @server.tool
+    def payload() -> str:
+        """Return a string of the requested size."""
+        nonlocal calls
+        calls += 1
+        return "x" * size
+
+    async with Client(server) as client:
+        for _ in range(2):
+            result = await client.call_tool("payload", {})
+            assert result.data == "x" * size
+    assert calls == expected_calls
+
+
 def test_build_caching_settings_list_ttls():
     """List operation TTLs are mapped to settings."""
     config = {
@@ -274,6 +400,7 @@ def test_create_response_caching_middleware_falls_back_to_memory_when_no_prefix(
                 mock_middleware_class.assert_called_once()
                 call_kwargs = mock_middleware_class.call_args[1]
                 assert call_kwargs["cache_storage"] is None
+                assert "max_item_size" not in call_kwargs
 
 
 def test_create_response_caching_middleware_uses_memory_store_when_store_disabled():
@@ -322,6 +449,7 @@ def test_create_response_caching_middleware_creates_middleware():
         "enabled": True,
         "dangerously_share_cache_across_principals": True,
         "CACHE_KEY_PREFIX": "mcp_cache_v1_",
+        "max_item_size": 4096,
         "list_tools_ttl": 300,
     }
 
@@ -353,8 +481,30 @@ def test_create_response_caching_middleware_creates_middleware():
                     # Verify middleware was created with store and settings
                     mock_middleware_class.assert_called_once()
                     call_kwargs = mock_middleware_class.call_args[1]
+                    assert call_kwargs["max_item_size"] == 4096
                     assert call_kwargs["cache_storage"] is mock_store
                     assert call_kwargs["list_tools_settings"] == {"ttl": 300}
+
+
+def test_cache_options_require_principal_optin() -> None:
+    """Per-operation settings cannot enable caching without the sharing opt-in."""
+    from superset.mcp_service.caching import create_response_caching_middleware
+
+    app = MagicMock()
+    app.config = {
+        "MCP_CACHE_CONFIG": {
+            "enabled": True,
+            "max_item_size": 1024,
+            "call_tool_enabled": True,
+            "included_tools": ["get_chart_info"],
+        }
+    }
+    with (
+        patch("superset.mcp_service.flask_singleton.get_flask_app", return_value=app),
+        patch("fastmcp.server.middleware.caching.ResponseCachingMiddleware") as factory,
+    ):
+        assert create_response_caching_middleware() is None
+        factory.assert_not_called()
 
 
 def test_create_response_caching_middleware_fails_closed_without_principal_optin():

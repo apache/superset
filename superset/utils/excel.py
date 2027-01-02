@@ -16,9 +16,14 @@
 # under the License.
 import io
 import math
+import numbers
+import re
+import sys
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Mapping, Optional
+from functools import partial
+from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
@@ -197,6 +202,169 @@ def _sheet_layout(df: pd.DataFrame, kwargs: Mapping[str, Any]) -> tuple[int, int
     return first_data_column, first_data_row, last_data_row
 
 
+def _is_excel_date(value: Any) -> bool:
+    """True for a date or datetime pandas wrote with its own cell format."""
+    return (
+        isinstance(value, date) and not isinstance(value, bool) and value is not pd.NaT
+    )
+
+
+def without_empty_decimals(number_format: str, value: Any) -> str:
+    """Drop optional decimals for a whole value, so Excel shows no bare point."""
+    match = re.search(r"\.(#+)", number_format)
+    if not match or isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return number_format
+    scaled = value * 100 if "%" in number_format else value
+    if round(scaled, len(match.group(1))) % 1:
+        return number_format
+    return re.sub(r"\.#+", "", number_format)
+
+
+def _temporal_num_format(value: date, num_fmt: Optional[str]) -> str:
+    """Excel date format for one cell: the column format, else the pandas default."""
+    if num_fmt:
+        return num_fmt
+    if type(value) is date:
+        return "YYYY-MM-DD"
+    return "YYYY-MM-DD HH:MM:SS"
+
+
+def _rewrite_whole_number_cells(
+    writer: Any,
+    worksheet: Any,
+    series: pd.Series,
+    column: int,
+    first_data_row: int,
+    num_fmt: Optional[str],
+    align: Optional[str],
+) -> None:
+    """Restamp whole numbers with a format that has no empty decimals.
+
+    The column format reaches every cell, so a whole value in an optional-digit
+    column would show a trailing decimal point otherwise.
+    """
+    if not num_fmt or ".#" not in num_fmt:
+        return
+    formats: dict[str, Any] = {}
+    for row_offset, value in enumerate(series):
+        chosen = without_empty_decimals(num_fmt, value)
+        if chosen == num_fmt:
+            continue
+        cell_format = formats.get(chosen)
+        if cell_format is None:
+            props: dict[str, str] = {"num_format": chosen}
+            if align:
+                props["align"] = align
+            cell_format = writer.book.add_format(props)
+            formats[chosen] = cell_format
+        number = value.item() if hasattr(value, "item") else value
+        worksheet.write_number(first_data_row + row_offset, column, number, cell_format)
+
+
+def _rewrite_temporal_cells(
+    writer: Any,
+    worksheet: Any,
+    series: pd.Series,
+    column: int,
+    first_data_row: int,
+    num_fmt: Optional[str],
+    align: Optional[str],
+) -> None:
+    """Restamp date cells. Their cell format hides a column format from xlsxwriter."""
+    formats: dict[tuple[str, Optional[str]], Any] = {}
+    for row_offset, value in enumerate(series):
+        if not _is_excel_date(value):
+            continue
+        excel_value = (
+            value.to_pydatetime() if isinstance(value, pd.Timestamp) else value
+        )
+        chosen = _temporal_num_format(excel_value, num_fmt)
+        key = (chosen, align)
+        cell_format = formats.get(key)
+        if cell_format is None:
+            props: dict[str, str] = {"num_format": chosen}
+            if align:
+                props["align"] = align
+            cell_format = writer.book.add_format(props)
+            formats[key] = cell_format
+        worksheet.write_datetime(
+            first_data_row + row_offset, column, excel_value, cell_format
+        )
+
+
+def _written_frame(
+    df: pd.DataFrame, kwargs: Mapping[str, Any]
+) -> tuple[pd.DataFrame, dict[int, int]]:
+    """Return the frame pandas wrote and the ``df`` offset to sheet offset map.
+
+    ``to_excel(columns=...)`` writes a subset, and possibly a reordering, of the
+    frame, so an offset in ``df`` is not the offset it lands on. Rewriting a cell
+    by the ``df`` offset would put one column's values under another's header.
+    """
+    columns = kwargs.get("columns")
+    if columns is None:
+        return df, {offset: offset for offset in range(len(df.columns))}
+    written = df.loc[:, list(columns)]
+    written_labels = list(written.columns)
+    offsets = {
+        offset: written_labels.index(label)
+        for offset, label in enumerate(df.columns)
+        if label in written_labels
+    }
+    return written, offsets
+
+
+def _apply_column_format(
+    writer: Any,
+    worksheet: Any,
+    series: pd.Series,
+    column: int,
+    first_data_row: int,
+    num_fmt: Optional[str],
+    align: Optional[str],
+    fallback_num_fmt: Optional[str],
+) -> None:
+    """Format a column and restamp the cells whose format has to differ."""
+    chosen = num_fmt or fallback_num_fmt
+    props: dict[str, str] = {}
+    if chosen:
+        props["num_format"] = chosen
+    if align:
+        props["align"] = align
+    if not props:
+        return
+    worksheet.set_column(column, column, None, writer.book.add_format(props))
+    _rewrite_temporal_cells(
+        writer, worksheet, series, column, first_data_row, chosen, align
+    )
+    _rewrite_whole_number_cells(
+        writer, worksheet, series, column, first_data_row, chosen, align
+    )
+
+
+def _apply_data_bars(
+    worksheet: Any,
+    data_bars: Mapping[int, str],
+    offsets: Mapping[int, int],
+    first_data_column: int,
+    first_data_row: int,
+    last_data_row: int,
+) -> None:
+    for offset, color in data_bars.items():
+        sheet_offset = offsets.get(int(offset))
+        if sheet_offset is None:
+            continue
+        column = first_data_column + sheet_offset
+        bar_color = color if str(color).startswith("#") else f"#{color}"
+        worksheet.conditional_format(
+            first_data_row,
+            column,
+            last_data_row,
+            column,
+            {"type": "data_bar", "bar_color": bar_color},
+        )
+
+
 def _apply_writer_formats(
     writer: Any,
     worksheet: Any,
@@ -207,39 +375,50 @@ def _apply_writer_formats(
     data_bars: Optional[Mapping[int, str]],
 ) -> None:
     """Apply column number formats and data bars on the sheet just written."""
-    first_data_column, first_data_row, last_data_row = _sheet_layout(df, kwargs)
-    styled_columns = set(column_formats or ())
-    if number_format and len(df.columns):
-        plain = [
-            offset for offset in range(len(df.columns)) if offset not in styled_columns
-        ]
-        if plain:
-            number_fmt = writer.book.add_format({"num_format": number_format})
-            for offset in plain:
-                column = first_data_column + offset
-                worksheet.set_column(column, column, None, number_fmt)
-    for offset, (num_fmt, align) in (column_formats or {}).items():
-        props: dict[str, str] = {}
-        chosen = num_fmt or number_format
-        if chosen:
-            props["num_format"] = chosen
-        if align:
-            props["align"] = align
-        if not props:
-            continue
-        column = first_data_column + int(offset)
-        worksheet.set_column(column, column, None, writer.book.add_format(props))
-    if data_bars and len(df):
-        for offset, color in data_bars.items():
-            column = first_data_column + int(offset)
-            bar_color = color if str(color).startswith("#") else f"#{color}"
-            worksheet.conditional_format(
-                first_data_row,
-                column,
-                last_data_row,
-                column,
-                {"type": "data_bar", "bar_color": bar_color},
+    written, offsets = _written_frame(df, kwargs)
+    if float_format := kwargs.get("float_format"):
+        # pandas rounds floats as it writes them, so restamp the rounded values
+        written = written.map(
+            lambda value: (
+                float(float_format % value)
+                if pd.api.types.is_float(value) and math.isfinite(value)
+                else value
             )
+        )
+    first_data_column, first_data_row, last_data_row = _sheet_layout(written, kwargs)
+    styled_columns = {
+        offsets[offset] for offset in (column_formats or {}) if offset in offsets
+    }
+    if number_format:
+        number_fmt = writer.book.add_format({"num_format": number_format})
+        for offset in range(len(written.columns)):
+            if offset in styled_columns:
+                continue
+            column = first_data_column + offset
+            worksheet.set_column(column, column, None, number_fmt)
+    for offset, (num_fmt, align) in (column_formats or {}).items():
+        sheet_offset = offsets.get(int(offset))
+        if sheet_offset is None:
+            continue
+        _apply_column_format(
+            writer,
+            worksheet,
+            written.iloc[:, sheet_offset],
+            first_data_column + sheet_offset,
+            first_data_row,
+            num_fmt,
+            align,
+            number_format,
+        )
+    if data_bars and len(written):
+        _apply_data_bars(
+            worksheet,
+            data_bars,
+            offsets,
+            first_data_column,
+            first_data_row,
+            last_data_row,
+        )
 
 
 # ``DataFrame.to_excel`` arguments the direct body writer reproduces. Any other
@@ -471,7 +650,105 @@ def df_to_excel(
     return output.getvalue()
 
 
-def _large_number_as_text(value: Any) -> Any:
+# Excel truncates a cell's text at 32,767 characters without an error, so a
+# longer rendering would silently lose its trailing digits and become a
+# different number.
+_EXCEL_MAX_CELL_CHARS = 32767
+
+# Smallest positive normal float64. Nonzero magnitudes below it are subnormal
+# as floats and lose significant digits even when a 15-digit rendering of the
+# float happens to match the Decimal (``Decimal("1E-308")`` would otherwise
+# reach the worksheet as ``9.999999999999999E-309``).
+_MIN_NORMAL_FLOAT = Decimal(str(sys.float_info.min))
+
+
+def _compact_decimal(value: Decimal) -> Decimal:
+    """*value* with insignificant trailing zeros folded into the exponent.
+
+    Built from the digit tuple directly: ``Decimal.normalize`` and unary
+    minus are context-sensitive and would round a coefficient longer than
+    the context precision (28 digits by default) instead of keeping it
+    exact. The result is equal to *value*; only its rendering is shorter,
+    so ``Decimal("1" + "0" * 32767)`` and ``Decimal("1E+32767")`` both
+    render as ``"1E+32767"`` rather than the first keeping all 32,768
+    digits for the writer to truncate to a tenfold-smaller number.
+    """
+    sign, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):
+        return value  # non-finite values have no coefficient to compact
+    if not any(digits):
+        return Decimal((sign, (0,), 0))
+    trailing_zeros = 0
+    for digit in reversed(digits):
+        if digit != 0:
+            break
+        trailing_zeros += 1
+    if trailing_zeros:
+        digits = digits[:-trailing_zeros]
+        exponent += trailing_zeros
+    return Decimal((sign, digits, exponent))
+
+
+def _decimal_fixed_length(value: Decimal, *, reserve_quote: bool) -> int:
+    """Length of *value*'s fixed-point rendering, sign included.
+
+    Worked out from the tuple so a huge exponent never materializes a
+    huge string just to be rejected. ``reserve_quote`` adds the
+    apostrophe the chart export's formula quoting prefixes to negative
+    text; the dashboard streaming writer adds no apostrophe, so it does
+    not reserve the character.
+    """
+    sign, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):
+        raise ValueError("fixed-point length is only defined for finite values")
+    if exponent > 0 and not any(digits):
+        length = 1  # zero renders as "0", whatever its exponent
+    elif exponent >= 0:
+        length = len(digits) + exponent
+    elif len(digits) + exponent > 0:
+        length = len(digits) + 1  # digits plus the decimal point
+    else:
+        length = 2 - exponent  # "0." plus leading zeros and digits
+    if sign:
+        length += 2 if reserve_quote else 1  # "-" and any reserved "'"
+    return length
+
+
+def _exact_decimal_text(value: Decimal, *, reserve_quote: bool) -> str:
+    """Exact digits of *value* as text that fits in one Excel cell.
+
+    Fixed-point while it fits. When only insignificant trailing zeros
+    push it past the cell limit, the compact fixed-point form (trailing
+    zeros folded into the exponent) can still fit: ``Decimal("1" * 32767
+    + ".0")`` exports as its 32,767 digits rather than blank. Beyond
+    that the compact scientific form carries the same value in far fewer
+    characters. A coefficient with more significant digits than one cell
+    can hold has no exact rendering that fits, so it exports blank
+    rather than truncated to a different number.
+
+    ``reserve_quote`` is writer-specific: the chart export quotes
+    negative text with a leading apostrophe, so a negative rendering
+    must leave room for it, while the dashboard streaming writer writes
+    negative text as-is and can use the full cell.
+    """
+    sign, _, exponent = value.as_tuple()
+    if not isinstance(exponent, int):
+        return format(value, "f")  # non-finite values render as-is
+    if _decimal_fixed_length(value, reserve_quote=reserve_quote) <= (
+        _EXCEL_MAX_CELL_CHARS
+    ):
+        return format(value, "f")
+    compact = _compact_decimal(value)
+    if _decimal_fixed_length(compact, reserve_quote=reserve_quote) <= (
+        _EXCEL_MAX_CELL_CHARS
+    ):
+        return format(compact, "f")
+    text = format(compact, "E")
+    quote_chars = 1 if sign and reserve_quote else 0
+    return text if len(text) + quote_chars <= _EXCEL_MAX_CELL_CHARS else ""
+
+
+def _large_number_as_text(value: Any, *, reserve_quote: bool) -> Any:
     """
     Return numbers Excel cannot hold exactly as text, everything else unchanged.
 
@@ -479,7 +756,11 @@ def _large_number_as_text(value: Any) -> Any:
     minimum would overflow and ``str`` of a rounded float would lose digits.
     Decimals are rendered from their exact digits for the same reason:
     ``str`` of the float64 rounding of a Decimal is already corrupted
-    (9007199254740993 becomes "9007199254740992.0").
+    (9007199254740993 becomes "9007199254740992.0"). ``reserve_quote``
+    tells the Decimal rendering whether the calling writer prefixes
+    negative text with a formula-quoting apostrophe (the chart export
+    does; the dashboard streaming writer does not), so only that writer
+    gives up a character of the cell limit for it.
     """
     if isinstance(value, np.integer):
         value = int(value)
@@ -494,16 +775,29 @@ def _large_number_as_text(value: Any) -> Any:
         # Count normalized digits so insignificant trailing zeros added
         # by a column's scale (e.g. DECIMAL(18, 6)) do not tip an exactly
         # representable value into text.
-        if abs(value) > 10**15 or len(value.normalize().as_tuple().digits) > 15:
-            return format(value, "f")
+        # ``copy_abs`` and the tuple-based compaction are context-free:
+        # ``abs``/``normalize`` apply the default context and raise
+        # ``decimal.Overflow`` once the exponent passes 999999 (e.g.
+        # ``Decimal("1E+1000000")``), failing the whole export.
+        if (
+            value.copy_abs() > 10**15
+            or len(_compact_decimal(value).as_tuple().digits) > 15
+        ):
+            return _exact_decimal_text(value, reserve_quote=reserve_quote)
         as_float = float(value)
         # Magnitudes below the float64 normal range underflow to 0.0 or
         # lose significant digits as subnormals; a numeric cell would
         # silently change the value, so keep those exact as text too.
+        # The magnitude check comes first and does not rely on the
+        # 15-digit comparison: a subnormal such as 1E-308 renders back
+        # as itself at 15 digits, yet the writer stores the float's
+        # exact binary value (9.999999999999999E-309) in the worksheet.
         if value != 0 and (
-            as_float == 0.0 or Decimal(format(as_float, ".15g")) != value
+            value.copy_abs() < _MIN_NORMAL_FLOAT
+            or as_float == 0.0
+            or Decimal(format(as_float, ".15g")) != value
         ):
-            return format(value, "f")
+            return _exact_decimal_text(value, reserve_quote=reserve_quote)
         return as_float
     if isinstance(value, (int, float)) and abs(value) > 10**15:
         return str(value)
@@ -554,7 +848,12 @@ def apply_column_types(
                     ).astype(object)
                 # if the number is too large, convert it to a string
                 # Excel does not support numbers larger than 10^15
-                series = series.apply(_large_number_as_text)
+                # Chart exports go through ``df_to_excel``, whose formula
+                # quoting prefixes negative text with an apostrophe, so
+                # Decimal text must reserve a character for it.
+                series = series.apply(
+                    partial(_large_number_as_text, reserve_quote=True)
+                )
             except (TypeError, ValueError):
                 # ``to_numeric`` raises TypeError for values it cannot
                 # interpret at all (e.g. lists); fall back to text either way.

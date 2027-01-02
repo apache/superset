@@ -26,16 +26,22 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 
 # list of unsafe SQLAlchemy dialects
-BLOCKLIST = {
-    # sqlite creates a local DB, which allows mapping server's filesystem
-    re.compile(r"sqlite(?:\+[^\s]*)?$"),
-    # shillelagh allows opening local files (eg, 'SELECT * FROM "csv:///etc/passwd"')
-    re.compile(r"shillelagh(?:\+[^\s]*)?$"),
-    # duckdb exposes filesystem table-valued functions (read_csv_auto, read_text,
-    # read_parquet, glob, etc.) that grant arbitrary local file access. The
-    # motherduck cloud variant rides on the same dialect and is covered too.
-    re.compile(r"duckdb(?:\+[^\s]*)?$"),
-}
+BLOCKLIST = frozenset(
+    {
+        # sqlite creates a local DB, which allows mapping server's filesystem
+        re.compile(r"sqlite(?:\+[^\s]*)?$", re.IGNORECASE),
+        # shillelagh allows opening local files (eg, 'SELECT * FROM "csv:///etc/passwd"')
+        re.compile(r"shillelagh(?:\+[^\s]*)?$", re.IGNORECASE),
+        # duckdb exposes filesystem table-valued functions (read_csv_auto, read_text,
+        # read_parquet, glob, etc.) that grant arbitrary local file access. The
+        # motherduck cloud variant rides on the same dialect and is covered too.
+        re.compile(r"duckdb(?:\+[^\s]*)?$", re.IGNORECASE),
+    }
+)
+
+# Gated by ENABLE_SUPERSET_META_DB; checked dynamically rather than mutating
+# BLOCKLIST so toggling the feature flag does not permanently block the dialect.
+_SUPERSET_META_DB_PATTERN = re.compile(r"superset(?:\+[^\s]*)?$", re.IGNORECASE)
 
 # Base dialects an operator may re-enable via ALLOWED_UNSAFE_DB_DIALECTS. These
 # are the filesystem-access dialects above; the setting exists to relax exactly
@@ -85,8 +91,9 @@ def is_safe_mode_required(backend: str, driver: str | None = None) -> bool:
 
 
 def check_sqlalchemy_uri(uri: URL) -> None:
+    patterns = list(BLOCKLIST)
     if not feature_flag_manager.is_feature_enabled("ENABLE_SUPERSET_META_DB"):
-        BLOCKLIST.add(re.compile(r"superset$"))
+        patterns.append(_SUPERSET_META_DB_PATTERN)
 
     # Match on the lowercased base dialect, ignoring any "+driver" suffix.
     if uri.get_backend_name().lower() in _allowed_unsafe_backends():
@@ -95,8 +102,9 @@ def check_sqlalchemy_uri(uri: URL) -> None:
     if is_safe_mode_dialect(uri.get_backend_name(), uri.get_driver_name()):
         return
 
-    for blocklist_regex in BLOCKLIST:
-        if not re.match(blocklist_regex, uri.drivername):
+    drivername = uri.drivername.strip()
+    for blocklist_regex in patterns:
+        if not re.match(blocklist_regex, drivername):
             continue
         try:
             dialect = uri.get_dialect().__name__

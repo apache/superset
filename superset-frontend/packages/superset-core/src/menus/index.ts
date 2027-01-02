@@ -49,6 +49,13 @@ export interface MenuItem {
   command: string;
   /** Optional description of the menu item, for display in contribution manifests. */
   description?: string;
+  /**
+   * A context key the item's target must hold for the item to show. Only a
+   * location whose menu repeats per target reads it: at
+   * `canvas.WIDGET_MENU_LOCATION`, a key the widget's renderer sets with
+   * `setMenuContext`. Elsewhere, and when unset, the item always shows.
+   */
+  when?: string;
 }
 
 /**

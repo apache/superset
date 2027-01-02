@@ -479,6 +479,74 @@ test('edit mode dispatches editReport via PUT on save', async () => {
   expect(body.recipients[0].type).toBe('Email');
 });
 
+test('editing a paused report keeps it paused', async () => {
+  const existingReport = {
+    id: 42,
+    name: 'Paused Report',
+    description: 'Old description',
+    crontab: '0 12 * * 1',
+    creation_method: 'dashboards',
+    report_format: 'PNG',
+    timezone: 'America/New_York',
+    active: false,
+    type: 'Report',
+    dashboard: 1,
+    editors: [1],
+    recipients: [
+      {
+        recipient_config_json: { target: 'test@test.com' },
+        type: 'Email',
+      },
+    ],
+  };
+  const store = createStore(
+    {
+      reports: {
+        dashboards: { 1: existingReport },
+      },
+    },
+    reducerIndex,
+  );
+
+  fetchMock.put(
+    'glob:*/api/v1/report/42',
+    {
+      id: 42,
+      result: {
+        type: 'Report',
+        dashboard: 1,
+        creation_method: 'dashboards',
+        name: 'Paused Report',
+        description: 'Updated description',
+        active: false,
+      },
+    },
+    { name: 'put-report-42' },
+  );
+
+  render(<ReportModal {...defaultProps} />, { useRedux: true, store });
+
+  const descriptionInput = screen.getByTestId('report-description-test');
+  await userEvent.clear(descriptionInput);
+  await userEvent.type(descriptionInput, 'Updated description');
+  await userEvent.click(screen.getByRole('button', { name: /save/i }));
+
+  await waitFor(() => {
+    const state = store.getState() as unknown as { reports: ReportsState };
+    expect(state.reports.dashboards?.[1]?.description).toBe(
+      'Updated description',
+    );
+  });
+
+  const body = JSON.parse(
+    fetchMock.callHistory.calls('put-report-42')[0].options.body as string,
+  );
+  expect(body.description).toBe('Updated description');
+  expect(body.active).toBe(false);
+  const state = store.getState() as unknown as { reports: ReportsState };
+  expect(state.reports.dashboards?.[1]?.active).toBe(false);
+});
+
 test('edit mode preserves the fetched report_format on save', async () => {
   // XLSX is never the visualization default, so this fails if the stored
   // format is dropped and the save falls back to defaultNotificationFormat.

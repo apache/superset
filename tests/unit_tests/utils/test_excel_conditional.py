@@ -16,6 +16,7 @@
 # under the License.
 
 import io
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
@@ -26,6 +27,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from superset.utils import excel_conditional
 from superset.utils.excel import df_to_excel
 from superset.utils.excel_conditional import (
+    _column_config_for_header,
     _value_matches_rule,
     apply_conditional_formatting,
     polish_explore_xlsx,
@@ -529,6 +531,55 @@ def test_rule_matches_verbose_column_header() -> None:
     assert rules[0][0] == "A2"
 
 
+def test_rule_verbose_label_does_not_steal_another_raw_column() -> None:
+    """A label equal to another column's raw name keeps that column's rule."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet["A1"] = "count"
+    sheet["B1"] = "Order count"
+    sheet["A2"] = 1
+    sheet["B2"] = 9
+    raw = io.BytesIO()
+    workbook.save(raw)
+    styled = apply_conditional_formatting(
+        raw.getvalue(),
+        [
+            {
+                "column": "count",
+                "operator": ">",
+                "targetValue": 5,
+                "colorScheme": "#FF0000",
+            }
+        ],
+        verbose_map={"sales": "count", "count": "Order count"},
+    )
+    ranges = [ref for ref, _rule in _cf_rules(load_workbook(io.BytesIO(styled)).active)]
+    assert ranges == ["B2"]
+
+
+def test_column_config_keeps_verbose_pivot_header_and_collision() -> None:
+    """SUM(verbose) still finds the raw config, and a colliding label does not."""
+    verbose_map = {"sales": "count", "count": "Order count"}
+    sales = _column_config_for_header(
+        "count",
+        {"sales": {"showCellBars": False}, "count": {"showCellBars": True}},
+        verbose_map,
+    )
+    assert sales == {"showCellBars": False}
+    count = _column_config_for_header(
+        "Order count",
+        {"count": {"showCellBars": True}},
+        verbose_map,
+    )
+    assert count == {"showCellBars": True}
+    pivot = _column_config_for_header(
+        "SUM(Revenue)",
+        {"sales": {"showCellBars": False}},
+        {"sales": "Revenue"},
+    )
+    assert pivot == {"showCellBars": False}
+
+
 @pytest.mark.parametrize(
     ("value", "rule", "expected"),
     [
@@ -746,6 +797,105 @@ def test_color_scale_invalid_bound_does_not_emit_num_none() -> None:
     assert float(scale.colorScale.cfvo[0].val) == 0
     assert scale.colorScale.cfvo[1].type == "max"
     assert scale.colorScale.cfvo[1].val is None
+
+
+def test_write_explore_xlsx_dates_default_left_like_the_chart() -> None:
+    """Temporal columns align left when Text align is left only as the UI default."""
+    frame = pd.DataFrame({"order_date": pd.to_datetime(["2024-01-02", "2024-01-03"])})
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {"order_date": {"d3TimeFormat": "smart_date"}},
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].alignment.horizontal == "left"
+    assert sheet["A3"].alignment.horizontal == "left"
+
+
+def test_write_explore_xlsx_dates_with_nulls_keep_blank_cells() -> None:
+    """A null in a date column stays blank instead of failing the export."""
+    frame = pd.DataFrame({"order_date": pd.to_datetime(["2024-01-02", None])})
+    payload = write_explore_xlsx(
+        frame,
+        {"viz_type": "table", "show_cell_bars": False, "conditional_formatting": []},
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].alignment.horizontal == "left"
+    assert sheet["A3"].value is None
+
+
+def test_write_explore_xlsx_duplicate_headers() -> None:
+    """Two columns sharing a label still export."""
+    frame = pd.DataFrame([[1, 2]], columns=["total", "total"])
+    payload = write_explore_xlsx(
+        frame,
+        {"viz_type": "table", "show_cell_bars": False, "conditional_formatting": []},
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert [cell.value for cell in sheet[2]] == [1, 2]
+
+
+def test_write_explore_xlsx_dates_keep_explicit_right_align() -> None:
+    """An explicit Text align on a date column overrides the left default."""
+    frame = pd.DataFrame({"order_date": pd.to_datetime(["2024-01-02"])})
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {"order_date": {"horizontalAlign": "right"}},
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].alignment.horizontal == "right"
+
+
+def test_write_explore_xlsx_stamps_date_alignment_without_rules() -> None:
+    """Date cells keep Text align and d3TimeFormat when openpyxl is not reloaded."""
+    frame = pd.DataFrame(
+        {
+            "when": [datetime(2024, 1, 15, 8, 30), datetime(2024, 2, 1, 9, 0)],
+            "region": ["west", "east"],
+        }
+    )
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "table",
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {
+                "when": {"d3TimeFormat": "%Y-%m-%d", "horizontalAlign": "center"},
+            },
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].alignment.horizontal == "center"
+    assert sheet["A3"].alignment.horizontal == "center"
+    assert "yyyy-mm-dd" in sheet["A2"].number_format.lower()
+    assert "hh" not in sheet["A2"].number_format.lower()
+    assert sheet["A2"].value == datetime(2024, 1, 15, 8, 30)
+    assert sheet["B2"].alignment.horizontal is None
 
 
 def test_polish_explore_xlsx_table_cf_on_xlsxwriter_workbook() -> None:
@@ -978,6 +1128,89 @@ def test_write_explore_xlsx_applies_column_format_without_rules() -> None:
     assert _cf_rules(sheet) == []
 
 
+@pytest.mark.parametrize("with_rule", [False, True])
+def test_write_explore_xlsx_pivot_value_format_skips_dimensions(
+    with_rule: bool,
+) -> None:
+    """The value format is for metrics, not for the row and column dimensions."""
+    rule = {
+        "column": "sales",
+        "operator": ">",
+        "targetValue": 1,
+        "colorScheme": "#ACE1C4",
+    }
+    frame = pd.DataFrame(
+        {
+            "Order Date": pd.to_datetime(["2024-01-01"]),
+            "year": [2024],
+            "Zone": [7],
+            "sales": [1234.5],
+        }
+    )
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "pivot_table_v2",
+            "groupbyRows": [
+                "ds",
+                {"label": "year", "sqlExpression": "y", "expressionType": "SQL"},
+            ],
+            "groupbyColumns": [
+                {"label": "zone", "sqlExpression": "z", "expressionType": "SQL"}
+            ],
+            "metrics": ["sales"],
+            "valueFormat": ",.2f",
+            "conditional_formatting": [rule] if with_rule else [],
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+        verbose_map={"ds": "Order Date", "zone": "Zone"},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].number_format == "YYYY-MM-DD HH:MM:SS"
+    assert sheet["B2"].number_format == "General"
+    assert sheet["C2"].number_format == "General"
+    assert sheet["D2"].number_format == "#,##0.00"
+
+
+@pytest.mark.parametrize(
+    "frame,form_data,verbose_map",
+    [
+        # raw rows: a dimension's verbose name is also the metric's label
+        (
+            pd.DataFrame([["a", 1234.5]], columns=["Sales", "Sales"]),
+            {"groupbyRows": ["category"], "metrics": ["Sales"]},
+            {"category": "Sales"},
+        ),
+        # pivoted, metrics on rows: a column value is also a dimension's name
+        (
+            pd.DataFrame({"year": [1234.5]}, index=["sales"]),
+            {"groupbyRows": ["year"], "groupbyColumns": ["attr"], "metrics": ["sales"]},
+            None,
+        ),
+    ],
+)
+def test_write_explore_xlsx_pivot_metric_sharing_a_dimension_name_keeps_format(
+    frame: pd.DataFrame,
+    form_data: dict[str, Any],
+    verbose_map: dict[str, str] | None,
+) -> None:
+    """A metric column keeps the value format when its header matches a dimension."""
+    include_index = not isinstance(frame.index, pd.RangeIndex)
+    payload = write_explore_xlsx(
+        frame,
+        {"viz_type": "pivot_table_v2", "valueFormat": ",.2f", **form_data},
+        include_index=include_index,
+        number_format=None,
+        export_kwargs={"index": include_index},
+        verbose_map=verbose_map,
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["B2"].value == 1234.5
+    assert sheet["B2"].number_format == "#,##0.00"
+
+
 def test_write_explore_xlsx_skips_rules_above_row_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1084,3 +1317,108 @@ def test_polish_explore_xlsx_falls_back_when_openpyxl_fails(
         },
     )
     assert polished is raw
+
+
+TABLE_VIZ_TYPES = ["table", "ag-grid-table"]
+
+
+@pytest.mark.parametrize("viz_type", TABLE_VIZ_TYPES)
+def test_write_explore_xlsx_table_display_styles(viz_type: str) -> None:
+    """Both table charts export column number formats and alignment."""
+    frame = pd.DataFrame({"sales": [1234.5, 10.0], "region": ["west", "east"]})
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": viz_type,
+            "show_cell_bars": False,
+            "conditional_formatting": [],
+            "column_config": {
+                "sales": {"d3NumberFormat": ",.1f", "horizontalAlign": "center"}
+            },
+        },
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert sheet["A2"].number_format == "#,##0.0"
+    assert sheet["A2"].alignment.horizontal == "center"
+
+
+@pytest.mark.parametrize("viz_type", TABLE_VIZ_TYPES)
+def test_write_explore_xlsx_table_default_cell_bars(viz_type: str) -> None:
+    """Omitted show_cell_bars / color_pn keep the table defaults (on)."""
+    frame = pd.DataFrame({"sales": [10, 20], "region": ["west", "east"]})
+    payload = write_explore_xlsx(
+        frame,
+        {"viz_type": viz_type, "conditional_formatting": []},
+        include_index=False,
+        number_format=None,
+        export_kwargs={"index": False},
+    )
+    bars = [
+        (rng, rule)
+        for rng, rule in _cf_rules(load_workbook(io.BytesIO(payload)).active)
+        if rule.type == "dataBar"
+    ]
+    assert [rng for rng, _ in bars] == ["A2:A3"]
+    assert str(bars[0][1].dataBar.color.rgb).endswith(
+        excel_conditional._DATA_BAR_POSITIVE  # noqa: SLF001
+    )
+
+
+@pytest.mark.parametrize("viz_type", TABLE_VIZ_TYPES)
+def test_polish_explore_xlsx_table_rules_and_default_bars(viz_type: str) -> None:
+    """The openpyxl pass applies rules and default bars for both table charts."""
+    df = pd.DataFrame({"sales": [10, 50, 5], "region": ["west", "east", "north"]})
+    polished = polish_explore_xlsx(
+        df_to_excel(df, index=False),
+        df,
+        {
+            "viz_type": viz_type,
+            "conditional_formatting": [
+                {
+                    "column": "region",
+                    "operator": "==",
+                    "targetValue": "west",
+                    "colorScheme": "#FF0000",
+                }
+            ],
+        },
+    )
+    rules = _cf_rules(load_workbook(io.BytesIO(polished)).active)
+    assert [rng for rng, rule in rules if rule.type == "dataBar"] == ["A2:A4"]
+    assert any(rng == "B2:B4" for rng, rule in rules if rule.type != "dataBar")
+
+
+@pytest.mark.parametrize("dimension", ["year", "sales"])
+def test_write_explore_xlsx_formats_with_several_row_dimensions(dimension: str) -> None:
+    """Each row dimension is an index column, not another header row."""
+    frame = pd.DataFrame(
+        {"sales": [10.0, 50.0, 5.0]},
+        index=pd.MultiIndex.from_tuples(
+            [(2023, "a"), (2023, "b"), (2024, "a")], names=[dimension, "shop"]
+        ),
+    )
+    payload = write_explore_xlsx(
+        frame,
+        {
+            "viz_type": "pivot_table_v2",
+            "valueFormat": ",.2f",
+            "show_cell_bars": True,
+            "conditional_formatting": [
+                {"column": name, "operator": "None", "colorScheme": "#ACE1C4"}
+                for name in ("sales", "shop")
+            ],
+        },
+        include_index=True,
+        number_format=None,
+        export_kwargs={"index": True},
+    )
+    sheet = load_workbook(io.BytesIO(payload)).active
+    assert [cell.number_format for cell in sheet["A"][1:]] == ["General"] * 3
+    assert [cell.number_format for cell in sheet["C"][1:]] == ["#,##0.00"] * 3
+    rules = _cf_rules(sheet)
+    colors = sorted(rng for rng, rule in rules if rule.type != "dataBar")
+    assert colors == ["B2:B4", "C2:C4"]
+    assert "C2:C4" not in [rng for rng, rule in rules if rule.type == "dataBar"]

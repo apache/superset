@@ -19,17 +19,23 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import datetime
 from re import Pattern
-from typing import Any, Callable, Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 
 import sqlalchemy as sa
 from flask_babel import gettext as __
 from marshmallow import fields, pre_load
 from marshmallow.validate import Range
 from sqlalchemy import text, types
-from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION, ENUM, INTERVAL, JSON
+from sqlalchemy.dialects.postgresql import (
+    DOMAIN,
+    DOUBLE_PRECISION,
+    ENUM,
+    INTERVAL,
+    JSON,
+)
 from sqlalchemy.dialects.postgresql.base import PGInspector
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.engine.url import URL
@@ -51,7 +57,8 @@ from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException, SupersetSecurityException
 from superset.models.sql_lab import Query
 from superset.sql.dialects.postgres import normalize_date_trunc_units
-from superset.sql.parse import SQLScript
+from superset.sql.parse import SQLScript, Table
+from superset.superset_typing import ResultSetColumnType
 from superset.utils import core as utils, json
 from superset.utils.core import GenericDataType, QuerySource
 
@@ -443,7 +450,12 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         """
         expr = super().get_timestamp_expr(col, pdf, time_grain)
         col_type = getattr(col, "type", None)
-        if time_grain and isinstance(col_type, String) and pdf not in EPOCH_FORMATS:
+        # ``year_to_dttm`` has already converted a bare-year (``%Y``) column
+        if (
+            time_grain
+            and cls._is_temporal_string(col, pdf)
+            and not (pdf == "%Y" and cls.supports_year_to_dttm())
+        ):
             expr = TimestampExpression(
                 expr.name.replace("{col}", cls._string_to_timestamp(pdf)),
                 col,
@@ -454,6 +466,31 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         if time_grain and isinstance(col_type, Date):
             return TimestampExpression(f"CAST({expr.name} AS DATE)", col, type_=Date())
         return expr
+
+    @staticmethod
+    def _is_temporal_string(col: ColumnClause, pdf: str | None) -> bool:
+        """Whether ``col`` holds dates as text, which a time grain has to parse."""
+        return isinstance(getattr(col, "type", None), String) and (
+            pdf not in EPOCH_FORMATS
+        )
+
+    @classmethod
+    def get_parsed_temporal_column_expr(
+        cls,
+        col: ColumnClause,
+        pdf: str | None,
+    ) -> ColumnClause:
+        """
+        Parse a temporal string column the way `get_timestamp_expr` does under a
+        time grain. PostgreSQL has no ``text + interval`` operator, so the dataset
+        offset is added to the parsed timestamp, never to the text. Epoch columns
+        are converted by the base spec.
+        """
+        if cls._is_temporal_string(col, pdf):
+            return TimestampExpression(
+                cls._string_to_timestamp(pdf), col, type_=DateTime()
+            )
+        return super().get_parsed_temporal_column_expr(col, pdf)
 
     @classmethod
     def _string_to_timestamp(cls, pdf: str | None) -> str:
@@ -470,17 +507,30 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
         goes first because ``TO_TIMESTAMP`` ignores input past the end of the
         template, so text the format doesn't describe is never read as an offset.
         """
+        if pdf not in cls.temporal_literal_formats and (
+            template := cls.get_string_to_timestamp_template(pdf)
+        ):
+            return template
+        return "CAST({col} AS TIMESTAMP)"
+
+    @classmethod
+    def get_string_to_timestamp_template(cls, pdf: str | None) -> str | None:
+        """
+        ``TO_TIMESTAMP`` with the template for ``pdf``, parsed as UTC (see
+        `_string_to_timestamp`), where the engine has PostgreSQL's
+        ``TO_TIMESTAMP(text, text)`` and ``pdf`` translates to a template.
+        """
         if (
             pdf
+            and pdf not in EPOCH_FORMATS
             and cls.supports_to_timestamp_template
-            and pdf not in cls.temporal_literal_formats
             and (template := python_date_format_to_postgres(pdf)) is not None
         ):
             return (
                 "(TO_TIMESTAMP('+00 ' || ({col}), "
                 f"'TZH {template}') AT TIME ZONE 'UTC')"
             )
-        return "CAST({col} AS TIMESTAMP)"
+        return None
 
     @classmethod
     def convert_dttm(
@@ -494,6 +544,25 @@ class PostgresBaseEngineSpec(BaseEngineSpec):
             dttm_formatted = dttm.isoformat(sep=" ", timespec="microseconds")
             return f"""TO_TIMESTAMP('{dttm_formatted}', 'YYYY-MM-DD HH24:MI:SS.US')"""
         return None
+
+    @classmethod
+    def get_columns(
+        cls,
+        inspector: Inspector,
+        table: Table,
+        options: dict[str, Any] | None = None,
+    ) -> list[ResultSetColumnType]:
+        """
+        Get all columns, with the underlying type for columns that use a domain.
+
+        SQLAlchemy 2.0 reflects these as ``DOMAIN``, which compiles to the name of the
+        domain and hides whether the column is numeric or temporal.
+        """
+        columns = super().get_columns(inspector, table, options)
+        for column in columns:
+            while isinstance(column["type"], DOMAIN):
+                column["type"] = column["type"].data_type
+        return columns
 
 
 class PostgresParametersSchema(BasicParametersSchema):
@@ -573,8 +642,30 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             " * interval '1 microsecond')"
         )
 
+    @classmethod
+    def year_to_dttm(cls) -> str:
+        # ``DATE_TRUNC``/``EXTRACT`` have no overload taking a bare integer,
+        # float or text year, so a ``%Y`` column (e.g. ``year`` on the
+        # ``video_game_sales`` example dataset) failed every grained query.
+        # ``MAKE_TIMESTAMP`` is strict, so a NULL year stays NULL, and it
+        # keeps the value a plain timestamp: ``MAKE_DATE`` returns a date,
+        # for which Postgres picks the ``timestamptz`` ``DATE_TRUNC`` and
+        # the buckets shift with the session time zone. This lives on the
+        # Postgres spec rather than the shared base for the same reason as
+        # the epoch overrides above. Only the first four characters are
+        # read, so every storage type works the same way: integer, float
+        # and text years (including a float stored as text, ``2024.0``,
+        # and season-style text like ``2014-15``), and an untyped
+        # calculated column that already returns a date, which Postgres
+        # will not cast to INTEGER directly.
+        return (
+            "MAKE_TIMESTAMP(CAST(LEFT(CAST({col} AS TEXT), 4) AS INTEGER), "
+            "1, 1, 0, 0, 0)"
+        )
+
     temporal_literal_formats = POSTGRES_TEMPORAL_LITERAL_FORMATS
     supports_to_timestamp_template = True
+    supports_round_numeric_retry = True
 
     supports_dynamic_schema = True
     supports_catalog = True
@@ -612,7 +703,12 @@ class PostgresEngineSpec(BasicParametersMixin, PostgresBaseEngineSpec):
             "port": "Default 5432",
             "database": "Database name",
         },
-        "notes": "The psycopg2 library comes bundled with Superset Docker images.",
+        "notes": (
+            "The psycopg2 library comes bundled with Superset Docker images. "
+            "Leave Allow changing catalogs unchecked in the advanced connection "
+            "settings to register permissions only for the database in the URI. "
+            "Enable it to enumerate other PostgreSQL databases as catalogs."
+        ),
         "connection_examples": [
             {
                 "description": "Basic connection",

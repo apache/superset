@@ -85,6 +85,7 @@ def make_dataset(
     sql: str | None = "SELECT a, b FROM t",
     columns: list[str] | None = None,
     main_dttm_col: str | None = None,
+    currency_code_column: str | None = None,
 ) -> MagicMock:
     """Build a stand-in SqlaTable exposing the attributes the tool reads."""
     dataset = MagicMock()
@@ -92,6 +93,7 @@ def make_dataset(
     dataset.table_name = table_name
     dataset.sql = sql
     dataset.main_dttm_col = main_dttm_col
+    dataset.currency_code_column = currency_code_column
     dataset.columns = [
         SimpleNamespace(column_name=name) for name in (columns or ["a", "b"])
     ]
@@ -566,6 +568,89 @@ async def test_update_dataset_warns_when_sync_drops_main_dttm_col(
 
     assert data["removed_columns"] == ["ds"]
     assert "no longer a column" in data["warnings"][0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["b", None])
+async def test_update_dataset_sets_or_clears_currency_code_column(
+    mcp_server: FastMCP, value: str | None
+) -> None:
+    dataset = make_dataset(columns=["a", "b"], currency_code_column="a")
+    with (
+        patch(_FIND, return_value=dataset),
+        patch(_UPDATE, return_value=command_returning(dataset)) as update_cls,
+        patch(_REFRESH) as refresh_cls,
+    ):
+        data = await call_update(mcp_server, dataset_id=1, currency_code_column=value)
+
+    assert update_cls.call_args.args == (1, {"currency_code_column": value})
+    refresh_cls.assert_not_called()
+    assert data["updated_properties"] == ["currency_code_column"]
+
+
+@pytest.mark.asyncio
+async def test_update_dataset_rejects_unknown_currency_code_column(
+    mcp_server: FastMCP,
+) -> None:
+    with (
+        patch(_FIND, return_value=make_dataset(columns=["a", "b"])),
+        patch(_UPDATE) as update_cls,
+    ):
+        data = await call_update(
+            mcp_server, dataset_id=1, currency_code_column="missing"
+        )
+
+    assert "currency_code_column 'missing' is not a column" in data["error"]
+    update_cls.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_update_dataset_column_references_applied_after_sync(
+    mcp_server: FastMCP,
+) -> None:
+    """Both references are resolved against the re-synced columns, each on its
+    own: an unknown one doesn't stop the other."""
+    refreshed = make_dataset(columns=["a", "currency"])
+    with (
+        patch(_FIND, return_value=make_dataset(columns=["a"])),
+        patch(_UPDATE, return_value=command_returning(refreshed)) as update_cls,
+        patch(_REFRESH, return_value=command_returning(refreshed)),
+    ):
+        data = await call_update(
+            mcp_server,
+            dataset_id=1,
+            sql="SELECT a, currency FROM t",
+            main_dttm_col="ds",
+            currency_code_column="currency",
+        )
+
+    assert update_cls.call_args_list[0].args == (
+        1,
+        {"sql": "SELECT a, currency FROM t"},
+    )
+    assert update_cls.call_args_list[1].args == (
+        1,
+        {"currency_code_column": "currency"},
+    )
+    assert data["updated_properties"] == ["currency_code_column", "sql"]
+    assert len(data["warnings"]) == 1
+    assert "main_dttm_col was not changed" in data["warnings"][0]
+
+
+@pytest.mark.asyncio
+async def test_update_dataset_warns_when_sync_drops_currency_code_column(
+    mcp_server: FastMCP,
+) -> None:
+    dataset = make_dataset(columns=["a", "currency"], currency_code_column="currency")
+    refreshed = make_dataset(columns=["a"], currency_code_column="currency")
+    with (
+        patch(_FIND, return_value=dataset),
+        patch(_UPDATE, return_value=command_returning(refreshed)),
+        patch(_REFRESH, return_value=command_returning(refreshed)),
+    ):
+        data = await call_update(mcp_server, dataset_id=1, sql="SELECT a FROM t")
+
+    assert "currency_code_column 'currency' is no longer" in data["warnings"][0]
 
 
 @pytest.mark.asyncio

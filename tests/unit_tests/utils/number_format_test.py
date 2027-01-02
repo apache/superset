@@ -45,6 +45,11 @@ from superset.utils.number_format import (
         ("SMART_NUMBER", 4725, "4.73k"),
         ("SMART_NUMBER", 80679663, "80.7M"),
         ("SMART_NUMBER", 1234567890, "1.23B"),
+        ("SMART_NUMBER", 999.994, "999.99"),
+        ("SMART_NUMBER", -999.994, "-999.99"),
+        ("SMART_NUMBER", 999.999, "1k"),
+        ("SMART_NUMBER", -999.999, "-1k"),
+        ("SMART_NUMBER", 1000, "1k"),
         ("SMART_NUMBER", 0, "0"),
         (".2~f", 1200.0, "1200"),
         (None, 42, "42"),
@@ -592,6 +597,22 @@ def test_significant_digit_types_match_d3(
 @pytest.mark.parametrize(
     "d3_format,value,expected",
     [
+        (".3R", 1234.5678, "1.23e+3"),
+        (".3P", 0.123456, "0.123"),
+        (".1E", -1234.5678, "-1e+3"),
+        ("S", 1234.5678, "1234.5678"),
+        (".3a", 1234.5678, "1.23e+3"),
+    ],
+)
+def test_unknown_types_format_like_no_type(
+    d3_format: str, value: float, expected: str
+) -> None:
+    assert format_number_with_config(d3_format, None, value) == expected
+
+
+@pytest.mark.parametrize(
+    "d3_format,value,expected",
+    [
         ("~g", 0.00005, "0.00005"),
         ("~g", 0.000005, "0.000005"),
         (".0s", 4725, "5k"),
@@ -599,6 +620,15 @@ def test_significant_digit_types_match_d3(
         (".2~e", 1000, "1e+3"),
         (",.2f", 1e21, "1e+21"),
         (",.1%", 1e20, "1e+22%"),
+        (".30f", 1.25, "1.25000000000000000000"),
+        (".30%", 0.125, "12.50000000000000000000%"),
+        (".30e", 1.25, "1.25000000000000000000e+0"),
+        (".30g", 1.25, "1.25000000000000000000"),
+        (".30s", 1250, "1.25000000000000000000k"),
+        (".30r", 1.25, "1.25000000000000000000"),
+        (".30p", 0.125, "12.5000000000000000000%"),
+        (".30n", 1.25, "1.25000000000000000000"),
+        (",.10f", 1e19, "10,000,000,000,000,000,000.0000000000"),
     ],
 )
 def test_additional_d3_parity_cases(

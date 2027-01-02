@@ -16,14 +16,15 @@
 # under the License.
 # pylint: disable=too-many-lines
 import logging
+from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import datetime
 from io import BytesIO
-from typing import Any, Callable, cast, ClassVar, Optional
+from typing import Any, cast, ClassVar, Optional
 from zipfile import is_zipfile, ZipFile
 
 from flask import current_app, redirect, request, Response, url_for
-from flask_appbuilder import permission_name
+from flask_appbuilder import Model, permission_name
 from flask_appbuilder.api import (
     expose,
     merge_response_func,
@@ -41,6 +42,7 @@ from flask_appbuilder.const import (
     API_SELECT_SEL_COLUMNS_RIS_KEY,
 )
 from flask_appbuilder.hooks import before_request
+from flask_appbuilder.models.filters import Filters
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from flask_babel import ngettext
 from marshmallow import Schema, ValidationError
@@ -86,9 +88,11 @@ from superset.commands.chart.exceptions import (
     ChartAccessDeniedError,
     ChartCreateFailedError,
     ChartDeleteFailedError,
+    ChartDeleteFailedReportsExistError,
     ChartForbiddenError,
     ChartInvalidError,
     ChartNotFoundError,
+    ChartQueryContextBasisChangedError,
     ChartRestoreFailedError,
     ChartUpdateFailedError,
     DashboardsForbiddenError,
@@ -140,6 +144,7 @@ from superset.subjects.filters import (
 )
 from superset.tasks.thumbnails import cache_chart_thumbnail
 from superset.tasks.utils import get_current_user
+from superset.thumbnails.digest import prefetch_chart_digest_rls
 from superset.utils import json
 from superset.utils.core import (
     parse_boolean_string,
@@ -202,6 +207,12 @@ _include_archived_dashboards: ContextVar[frozenset[str] | None] = ContextVar(
 )
 _ARCHIVED_DASHBOARD_FIELDS = ("id", "dashboard_title")
 
+# Whether the list request being served serializes ``thumbnail_url``. Set by
+# ``ChartRestApi.get_list_headless``; false for any other use of the datamodel.
+_serializes_thumbnail_url: ContextVar[bool] = ContextVar(
+    "chart_serializes_thumbnail_url", default=False
+)
+
 
 class ChartSQLAInterface(SQLAInterface):
     """Chart model interface with request-scoped display viz type ordering."""
@@ -237,6 +248,36 @@ class ChartSQLAInterface(SQLAInterface):
         if add_pk and primary_key is not None:
             order_by_columns.append(direction(primary_key))
         return query.order_by(*order_by_columns)
+
+    def query(
+        self,
+        filters: Filters | None = None,
+        order_column: str = "",
+        order_direction: str = "",
+        page: int | None = None,
+        page_size: int | None = None,
+        select_columns: list[str] | None = None,
+        outer_default_load: bool = False,
+    ) -> tuple[int, list[Model]]:
+        count, charts = super().query(
+            filters,
+            order_column,
+            order_direction,
+            page=page,
+            page_size=page_size,
+            select_columns=select_columns,
+            outer_default_load=outer_default_load,
+        )
+        # ``thumbnail_url`` computes a digest per chart, which reads the RLS
+        # filters of the chart's dataset: fetch them for the whole page at once.
+        # ``select_columns`` cannot tell whether the response carries it: a
+        # request that narrows the response with ``columns`` leaves it at the
+        # default, which includes ``thumbnail_url``.
+        if _serializes_thumbnail_url.get():
+            prefetch_chart_digest_rls(
+                chart for chart in charts if isinstance(chart, Slice)
+            )
+        return count, charts
 
 
 class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
@@ -360,7 +401,14 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         "tags.type",
         "uuid",
     ]
-    list_select_columns = list_columns + ["changed_by_fk", "changed_on"]
+    list_select_columns = list_columns + [
+        "changed_by_fk",
+        "changed_on",
+        "created_on",
+        "table.schema",
+        "table.database_id",
+        "table.catalog",
+    ]
     order_columns = [
         "changed_by.first_name",
         "changed_on_delta_humanized",
@@ -541,8 +589,8 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         if fields and is_feature_enabled("SOFT_DELETE"):
             self._append_archived_dashboards(data, fields)
 
-    def _requested_dashboard_fields(self, args: dict[str, Any]) -> frozenset[str]:
-        """Nested ``dashboards`` fields FAB will serialize for this request.
+    def _response_columns(self, args: dict[str, Any]) -> list[str]:
+        """List columns FAB will serialize for this request.
 
         Mirrors FAB's ``_handle_columns_args`` + ``get_list_headless``: the
         explicit selection (``select_columns`` or ``columns``; both nonempty
@@ -555,9 +603,13 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             or []
         )
         pruned = [column for column in requested if column in self.list_columns]
+        return pruned or self.list_columns
+
+    def _requested_dashboard_fields(self, args: dict[str, Any]) -> frozenset[str]:
+        """Nested ``dashboards`` fields FAB will serialize for this request."""
         return frozenset(
             column.split(".", 1)[1]
-            for column in pruned or self.list_columns
+            for column in self._response_columns(args)
             if column.startswith("dashboards.")
         )
 
@@ -706,13 +758,17 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         return self.get_list_headless(**kwargs)
 
     def get_list_headless(self, **kwargs: Any) -> Response:
-        """Scope dashboard expansion and display ordering to this list request."""
+        """Scope dashboard expansion, digest prefetch and display ordering to
+        this list request."""
         args = kwargs.get("rison", {})
-        archived_token = _include_archived_dashboards.set(
+        archived_fields = (
             self._requested_dashboard_fields(args)
             if args.get("include_archived_dashboards", False)
             else None
         )
+        serializes_thumbnail_url = "thumbnail_url" in self._response_columns(args)
+        archived_token = _include_archived_dashboards.set(archived_fields)
+        thumbnail_token = _serializes_thumbnail_url.set(serializes_thumbnail_url)
         try:
             viz_types = args.get("viz_type_order")
             if args.get("order_column") != "viz_type" or not viz_types:
@@ -726,6 +782,7 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             finally:
                 _viz_type_order.reset(token)
         finally:
+            _serializes_thumbnail_url.reset(thumbnail_token)
             _include_archived_dashboards.reset(archived_token)
 
     @expose("/<pk>/deck_layers/", methods=("GET",))
@@ -1042,6 +1099,13 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             response = self.response(403, message=str(ex))
         except ChartInvalidError as ex:
             response = self.response_422(message=ex.normalized_messages())
+        except ChartQueryContextBasisChangedError as ex:
+            # Expected when sessions race to save a chart's query context, so it
+            # isn't logged as an error. ``reason`` tells the client which 422 it is.
+            logger.info("Refused a query context built from an older chart %s", pk)
+            response = self.response(
+                422, message=str(ex), reason="query_context_basis_changed"
+            )
         except ChartUpdateFailedError as ex:
             logger.error(
                 "Error updating model %s: %s",
@@ -1107,6 +1171,11 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             return self.response_404()
         except ChartForbiddenError:
             return self.response_403()
+        except ChartDeleteFailedReportsExistError as ex:
+            # Expected when a user tries to delete a chart that's still attached
+            # to an alert/report, so it isn't logged as an error.
+            logger.info("Refused to delete chart %s: alerts or reports exist", pk)
+            return self.response_422(message=str(ex))
         except ChartDeleteFailedError as ex:
             logger.error(
                 "Error deleting model %s: %s",
@@ -1344,6 +1413,18 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
         image_url = get_url_path(
             "ChartRestApi.screenshot", pk=chart.id, digest=cache_key
         )
+
+        # The screenshot endpoint only serves an entry whose stored digest
+        # matches the chart's current digest, and entries written before the
+        # digest was recorded have none. Re-render such a finished entry instead
+        # of returning an image_url that cannot be served. In-progress entries
+        # are not forced, so polling does not restart a render that is already
+        # running; the worker stamps the current digest when it renders.
+        if (
+            not cache_payload.is_in_progress()
+            and cache_payload.get_digest() != screenshot_obj.digest
+        ):
+            force = True
 
         def build_response(status_code: int) -> WerkzeugResponse:
             return self.response(
@@ -1763,15 +1844,6 @@ class ChartRestApi(SoftDeleteApiMixin, BaseSupersetModelRestApi):
             return self.response_403()
 
         return self.response(200, result="OK")
-
-    def _pre_related_check(self, column_name: str) -> Optional[Response]:
-        """Restrict the editors related field to users with write access."""
-        if (
-            column_name == "editors"
-            and not security_manager.can_access_all_datasources()
-        ):
-            return self.response_403()
-        return None
 
     @expose("/warm_up_cache", methods=("PUT",))
     @protect()

@@ -19,6 +19,7 @@ from typing import Optional
 
 import pytest
 from pytest_mock import MockerFixture
+from sqlalchemy.engine.url import make_url
 
 from tests.unit_tests.db_engine_specs.utils import assert_convert_dttm
 from tests.unit_tests.fixtures.common import dttm  # noqa: F401
@@ -66,3 +67,38 @@ def test_epoch_to_dttm() -> None:
     # TO_DATE(<epoch seconds>) returns a DATE and loses the time of day
     assert spec.epoch_to_dttm().format(col="ts") == "TO_TIMESTAMP(ts)"
     assert spec.epoch_ms_to_dttm().format(col="ts") == "TO_TIMESTAMP(((ts)/1000))"
+
+
+def test_supports_backend() -> None:
+    from superset.db_engine_specs.dremio import DremioEngineSpec
+
+    assert DremioEngineSpec.supports_backend("dremio") is True
+    assert DremioEngineSpec.supports_backend("dremio", "flight") is True
+    # sqlalchemy-dremio 3.x only registers the Arrow Flight dialect
+    assert DremioEngineSpec.supports_backend("dremio", "pyodbc") is False
+
+
+def test_driver_connection_strings_use_encryption() -> None:
+    from superset.db_engine_specs.dremio import DremioEngineSpec
+
+    for driver in DremioEngineSpec.metadata["drivers"]:
+        assert "UseEncryption=true" in driver["connection_string"]
+
+
+def test_uri_placeholder_matches_documented_connection_string() -> None:
+    """
+    The placeholder shown in the connection form is the documented Dremio
+    Cloud connection string, with the same query parameters.
+    """
+    from superset.db_engine_specs.dremio import DremioEngineSpec
+
+    documented = DremioEngineSpec.metadata["connection_string"]
+
+    assert (
+        DremioEngineSpec.sqlalchemy_uri_placeholder.replace("<TOKEN>", "{token}")
+        == documented
+    )
+    assert make_url(DremioEngineSpec.sqlalchemy_uri_placeholder).query == {
+        "Token": "<TOKEN>",
+        "UseEncryption": "true",
+    }

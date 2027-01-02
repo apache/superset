@@ -2152,10 +2152,20 @@ def test_mirrored_predicates_reach_the_series_limit_subquery(app: Flask) -> None
 
 
 def _split_series_limit(sql: str) -> tuple[str, str]:
-    """The ranking subquery and the outer query, as separate text."""
+    """The ranking subqueries and the outer query, as separate text.
+
+    The ranking subquery is joined twice (once on plain equality, once
+    restricted to NULL-containing series), so both copies count as
+    subquery text and neither as outer query.
+    """
     _, marker, rest = sql.partition("JOIN (SELECT")
     assert marker, "expected a series-limit subquery"
     subquery, _, outer = rest.partition(") AS series_limit")
+    head, marker, rest = outer.partition("JOIN (SELECT")
+    if marker:
+        null_subquery, _, tail = rest.partition(") AS series_limit_null")
+        subquery += null_subquery
+        outer = head + tail
     return subquery, outer
 
 
@@ -4595,3 +4605,76 @@ def test_a_date_format_reaches_the_probe_only_as_a_literal(
 
     assert len(canaries) == (8 if asked else 6)
     assert all(partition_mapping.value_round_trips(database, text) for text in canaries)
+
+
+def test_a_string_column_the_engine_parses_for_the_filter_is_not_mirrored(
+    app: Flask,
+) -> None:
+    """
+    A ``%d/%m/%Y`` string column on an engine that parses it is filtered as a
+    timestamp, so the bound in the column's own text no longer describes the
+    predicate. Mirroring it would prune on text order; it declines instead.
+    """
+    table = _table(mapped_column="event_day", main_dttm_col="event_day")
+    table.columns.append(
+        TableColumn(
+            column_name="event_day",
+            is_dttm=True,
+            type="VARCHAR(10)",
+            python_date_format="%d/%m/%Y",
+        )
+    )
+    table.columns[-1].partition_value_transform = "to_date(:value)"
+    table.columns[-1].partition_transform_is_monotonic = True
+
+    with app.app_context():
+        with (
+            patch.object(
+                table.database.db_engine_spec,
+                "get_string_to_timestamp_template",
+                classmethod(lambda cls, pdf: "PARSE({col})"),
+            ),
+            patch(PROBE, return_value=[1, 2]) as probe,
+        ):
+            sql = _query(
+                table,
+                granularity="event_day",
+                from_dttm=datetime(2026, 1, 1),
+                to_dttm=datetime(2026, 2, 1),
+            )
+
+    probe.assert_not_called()
+    assert "dt_epoch" not in sql
+    assert "PARSE(event_day) >= CAST('2026-01-01 00:00:00.000000' AS TIMESTAMP)" in sql
+
+
+@pytest.mark.parametrize(
+    "dttm,python_date_format,expected",
+    [
+        # 123.456ms ceils to 124 at millisecond resolution and is
+        # exact at microsecond resolution.
+        (datetime(2023, 11, 14, 22, 13, 20, 123456), "epoch_ms", 1700000000124),
+        (datetime(2023, 11, 14, 22, 13, 20, 123456), "epoch_us", 1700000000123456),
+        (datetime(2023, 11, 14, 22, 13, 20, 123456), "epoch_s", 1700000001),
+        # Exact bounds are unchanged by the ceiling.
+        (datetime(2023, 11, 14, 22, 13, 20), "epoch_ms", 1700000000000),
+        (datetime(1969, 12, 31, 23, 59, 59, 500000), "epoch_ms", -500),
+        (datetime(1969, 12, 31, 23, 59, 59, 500000), "epoch_s", 0),
+    ],
+)
+def test_mirror_probe_value_keeps_subsecond_epoch_bounds(
+    dttm: datetime, python_date_format: str, expected: int
+) -> None:
+    """
+    The probe has to be handed the same value the real predicate compares,
+    so a fractional epoch bound keeps its sub-second part here too --
+    ceiled at the column's resolution, exactly as the predicate bound
+    is -- rather than truncating to whole seconds.
+    """
+    table = SqlaTable(database=Database(sqlalchemy_uri="sqlite://"))
+    col = TableColumn(
+        column_name="event_time", type="BIGINT", python_date_format=python_date_format
+    )
+
+    assert table._mirror_probe_value(dttm, col) == expected
+    assert table.dttm_sql_literal(dttm, col) == str(expected)

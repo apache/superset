@@ -101,7 +101,8 @@ export type InnerFilterValue =
   | number[]
   | { label: ReactNode; value: string | number }
   | { label: ReactNode; value: string | number }[]
-  | [number | null, number | null];
+  | [number | null, number | null]
+  | [string | null, string | null];
 
 export interface ListViewFilterValue {
   id: string;

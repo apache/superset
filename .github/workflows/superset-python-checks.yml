@@ -28,7 +28,9 @@ on:
       - "master"
       - "[0-9].[0-9]*"
   pull_request:
-    types: [synchronize, opened, reopened, ready_for_review]
+    # Not on ready_for_review: no job here skips drafts, and results stay
+    # on the commit, so marking a draft ready has nothing to re-check.
+    types: [synchronize, opened, reopened]
 
 permissions:
   contents: read
@@ -191,7 +193,7 @@ jobs:
           pytest --cov=superset_extensions_cli --cov-report=xml --cov-report=term-missing --cov-report=html -v --tb=short
       - name: "Extensions CLI: upload coverage reports to Codecov"
         if: ${{ !cancelled() && steps.setup-dev.outcome == 'success' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           file: ./superset-extensions-cli/coverage.xml
           flags: superset-extensions-cli

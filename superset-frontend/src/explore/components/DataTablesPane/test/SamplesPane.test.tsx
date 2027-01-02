@@ -17,7 +17,7 @@
  * under the License.
  */
 import fetchMock from 'fetch-mock';
-import { render, waitFor } from 'spec/helpers/testing-library';
+import { render, userEvent, waitFor } from 'spec/helpers/testing-library';
 import { setupAGGridModules } from '@superset-ui/core/components/ThemedAgGridReact';
 import { SamplesPane } from '../components';
 import { createSamplesPaneProps } from './fixture';
@@ -210,4 +210,59 @@ test('labels the row count as a lower bound when the total is not exact', async 
   expect(await findByText('Action')).toBeVisible();
   expect(queryByText('2+ rows')).toBeVisible();
   expect(queryByText('2 rows')).not.toBeInTheDocument();
+});
+
+const SAMPLES_41 = 'glob:*/datasource/samples?*datasource_id=41*';
+const NO_ROWS = { result: { data: [], colnames: [], coltypes: [] } };
+
+const samplesUrl = async (dashboardId?: number) => {
+  fetchMock.post(SAMPLES_41, NO_ROWS, { name: 'samples-41' });
+  try {
+    const props = createSamplesPaneProps({ datasourceId: 41 });
+    render(<SamplesPane {...props} dashboardId={dashboardId} />, {
+      useRedux: true,
+    });
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls('samples-41')).toHaveLength(1),
+    );
+    return fetchMock.callHistory.calls('samples-41')[0].url;
+  } finally {
+    fetchMock.removeRoute('samples-41');
+    fetchMock.clearHistory();
+  }
+};
+
+test('the samples request names the dashboard when given one', async () => {
+  expect(await samplesUrl(7)).toContain('dashboard_id=7');
+});
+
+test('the samples request names no dashboard without one', async () => {
+  expect(await samplesUrl()).not.toContain('dashboard_id');
+});
+
+test('finds samples by the date in a time column', async () => {
+  fetchMock.post('glob:*/datasource/samples?*datasource_id=42*', {
+    result: {
+      data: [
+        { ds: Date.UTC(2003, 10, 15), genre: 'Action' },
+        { ds: Date.UTC(2004, 0, 15), genre: 'Horror' },
+      ],
+      colnames: ['ds', 'genre'],
+      coltypes: [2, 1],
+      rowcount: 2,
+    },
+  });
+  const props = createSamplesPaneProps({ datasourceId: 42 });
+  const { findByText, getByPlaceholderText, getByText, queryByText } = render(
+    <SamplesPane {...props} />,
+    { useRedux: true },
+  );
+  expect(await findByText('Action')).toBeVisible();
+
+  await userEvent.type(getByPlaceholderText('Search'), '2004');
+
+  await waitFor(() => expect(queryByText('Action')).not.toBeInTheDocument(), {
+    timeout: 5000,
+  });
+  expect(getByText('Horror')).toBeVisible();
 });

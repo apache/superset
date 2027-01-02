@@ -230,6 +230,8 @@ def test_cte_query_parsing(original: types.TypeEngine, expected: str) -> None:
         ("SMALLINT", types.SmallInteger, None, GenericDataType.NUMERIC, False),
         ("TINYINT", types.SmallInteger, None, GenericDataType.NUMERIC, False),
         ("INTEGER", types.Integer, None, GenericDataType.NUMERIC, False),
+        ("INT", types.Integer, None, GenericDataType.NUMERIC, False),
+        ("INT64", types.Integer, None, GenericDataType.NUMERIC, False),
         ("BIGINT", types.BigInteger, None, GenericDataType.NUMERIC, False),
         ("DECIMAL", types.Numeric, None, GenericDataType.NUMERIC, False),
         ("NUMERIC", types.Numeric, None, GenericDataType.NUMERIC, False),
@@ -244,6 +246,17 @@ def test_cte_query_parsing(original: types.TypeEngine, expected: str) -> None:
         ("DATE", types.Date, None, GenericDataType.TEMPORAL, True),
         ("TIMESTAMP", types.TIMESTAMP, None, GenericDataType.TEMPORAL, True),
         ("DATETIME", types.DateTime, None, GenericDataType.TEMPORAL, True),
+        # INTERVAL starts with "int", so it must not be claimed by the
+        # integer pattern above. Like TIME, it is not temporal: a duration
+        # cannot be a dataset's time column.
+        ("INTERVAL", types.Interval, None, GenericDataType.STRING, False),
+        (
+            "INTERVAL DAY TO SECOND",
+            types.Interval,
+            None,
+            GenericDataType.STRING,
+            False,
+        ),
         # Time of day only: no date part, so not usable as a time column
         ("TIME", types.Time, None, GenericDataType.STRING, False),
         ("TIME WITH TIME ZONE", types.Time, None, GenericDataType.STRING, False),
@@ -379,6 +392,33 @@ def test_select_star(mocker: MockerFixture) -> None:
         cols=cols,
     )
     assert sql == "SELECT\n  a\nFROM my_schema.my_table\nLIMIT ?\nOFFSET ?"
+
+
+def test_select_star_unparseable(mocker: MockerFixture) -> None:
+    """
+    ``select_star`` returns the compiled query unformatted when sqlglot can't
+    parse it, instead of failing.
+
+    Indenting is cosmetic, but the dataset API builds the preview query after
+    the dataset is saved, so an error here used to leave a half-created dataset
+    behind a "Fatal error".
+    """
+    database = mocker.MagicMock()
+    database.compile_sqla_query = lambda query, catalog, schema: (
+        "SELECT * FROM my_table ROWS 1 TO 100"
+    )
+
+    sql = BaseEngineSpec.select_star(
+        database=database,
+        table=Table("my_table"),
+        dialect=sqlite.dialect(),
+        limit=100,
+        show_cols=False,
+        indent=True,
+        latest_partition=False,
+    )
+
+    assert sql == "SELECT * FROM my_table ROWS 1 TO 100"
 
 
 def test_extra_table_metadata(mocker: MockerFixture) -> None:
@@ -974,6 +1014,81 @@ def test_extract_errors(mocker: MockerFixture) -> None:
         engine_name=None,
     )
     assert result == [expected]
+
+
+@pytest.mark.parametrize(
+    "context,expected_message",
+    [
+        pytest.param(
+            None,
+            "Connection refused on the wire",
+            id="no_context",
+        ),
+        pytest.param(
+            {"hostname": "db.example.com"},
+            "Connection refused on the wire",
+            id="partial_context",
+        ),
+        pytest.param(
+            {"hostname": "db.example.com", "port": 5432},
+            'Port 5432 on hostname "db.example.com" refused the connection.',
+            id="full_context",
+        ),
+    ],
+)
+def test_extract_errors_missing_placeholder_falls_back_to_raw_message(
+    mocker: MockerFixture,
+    context: dict[str, Any] | None,
+    expected_message: str,
+) -> None:
+    """
+    A matched template whose placeholders the context and regex groups don't
+    cover keeps its typed error but shows the driver's own message, rather
+    than raising ``KeyError``.
+    """
+    mocker.patch("flask.current_app.config", {})
+
+    class TestEngineSpec(BaseEngineSpec):
+        engine_name = "ExampleEngine"
+        custom_errors = {
+            re.compile("Connection refused"): (
+                'Port %(port)s on hostname "%(hostname)s" refused the connection.',
+                SupersetErrorType.CONNECTION_PORT_CLOSED_ERROR,
+                {},
+            )
+        }
+
+    result = TestEngineSpec.extract_errors(
+        Exception("Connection refused on the wire"), context
+    )
+
+    assert len(result) == 1
+    assert result[0].error_type == SupersetErrorType.CONNECTION_PORT_CLOSED_ERROR
+    assert result[0].message == expected_message
+    assert (result[0].extra or {}).get("engine_name") == "ExampleEngine"
+
+
+def test_extract_errors_regex_groups_fill_placeholders(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Named regex groups still satisfy placeholders when the context is empty.
+    """
+    mocker.patch("flask.current_app.config", {})
+
+    class TestEngineSpec(BaseEngineSpec):
+        engine_name = "ExampleEngine"
+        custom_errors = {
+            re.compile(r"role (?P<role>\w+) is missing"): (
+                'Role "%(role)s" does not exist.',
+                SupersetErrorType.GENERIC_DB_ENGINE_ERROR,
+                {},
+            )
+        }
+
+    result = TestEngineSpec.extract_errors(Exception("role admin is missing"))
+
+    assert result[0].message == 'Role "admin" does not exist.'
 
 
 @with_config(
@@ -1836,6 +1951,28 @@ def test_get_oauth2_fresh_token_does_not_follow_redirects(
 
     mock_get_requester.assert_called_once_with(allow_unsafe_hosts=False)
     assert mock_post.call_args.kwargs["allow_redirects"] is False
+
+
+def test_start_oauth2_dance_deferred_raises_without_committing(
+    mocker: MockerFixture,
+) -> None:
+    """
+    While the dance is deferred, it must fail without committing the caller's
+    session or storing anything.
+    """
+    from superset.exceptions import OAuth2Error
+    from superset.utils.oauth2 import defer_oauth2_dance
+
+    key_value_dao = mocker.patch("superset.daos.key_value.KeyValueDAO")
+    db = mocker.patch("superset.db_engine_specs.base.db")
+    g = mocker.patch("superset.db_engine_specs.base.g")
+    g.user.id = 1
+
+    with defer_oauth2_dance(), pytest.raises(OAuth2Error):
+        BaseEngineSpec.start_oauth2_dance(mocker.MagicMock())
+
+    db.session.commit.assert_not_called()
+    key_value_dao.create_entry.assert_not_called()
 
 
 def test_start_oauth2_dance_uses_config_redirect_uri(mocker: MockerFixture) -> None:

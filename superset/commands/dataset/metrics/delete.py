@@ -16,7 +16,6 @@
 # under the License.
 import logging
 from functools import partial
-from typing import Optional
 
 from superset import security_manager
 from superset.commands.base import BaseCommand
@@ -25,6 +24,7 @@ from superset.commands.dataset.metrics.exceptions import (
     DatasetMetricForbiddenError,
     DatasetMetricNotFoundError,
 )
+from superset.commands.utils import raise_if_managed_externally
 from superset.connectors.sqla.models import SqlMetric
 from superset.daos.dataset import DatasetDAO, DatasetMetricDAO
 from superset.exceptions import SupersetSecurityException
@@ -37,21 +37,26 @@ class DeleteDatasetMetricCommand(BaseCommand):
     def __init__(self, dataset_id: int, model_id: int):
         self._dataset_id = dataset_id
         self._model_id = model_id
-        self._model: Optional[SqlMetric] = None
 
     @transaction(on_error=partial(on_error, reraise=DatasetMetricDeleteFailedError))
     def run(self) -> None:
-        self.validate()
-        assert self._model
-        DatasetMetricDAO.delete([self._model])
+        model = self._load_model()
+        self._validate_model(model)
+        DatasetMetricDAO.delete([model])
 
     def validate(self) -> None:
-        # Validate/populate model exists
-        self._model = DatasetDAO.find_dataset_metric(self._dataset_id, self._model_id)
-        if not self._model:
+        self._validate_model(self._load_model())
+
+    def _load_model(self) -> SqlMetric:
+        model = DatasetDAO.find_dataset_metric(self._dataset_id, self._model_id)
+        if not model:
             raise DatasetMetricNotFoundError()
+        return model
+
+    def _validate_model(self, model: SqlMetric) -> None:
         # Check editorship
         try:
-            security_manager.raise_for_editorship(self._model)
+            security_manager.raise_for_editorship(model.table)
         except SupersetSecurityException as ex:
             raise DatasetMetricForbiddenError() from ex
+        raise_if_managed_externally(model.table, DatasetMetricForbiddenError)

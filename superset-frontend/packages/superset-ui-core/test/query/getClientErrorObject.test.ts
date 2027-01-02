@@ -158,6 +158,35 @@ test('Settles with a generic error when the body cannot be read and the status h
   });
 });
 
+test('Includes the status code when the body is already used and there is no message', async () => {
+  const response = new Response('', { status: 520 });
+  await response.text();
+  const consoleErrorSpy = jest
+    .spyOn(console, 'error')
+    .mockImplementation(() => {});
+
+  const errorObj = await getClientErrorObject(response);
+
+  expect(errorObj).toEqual({ error: 'An error occurred (status 520)' });
+  expect(consoleErrorSpy).toHaveBeenCalledWith('non-standard error:', {
+    status: 520,
+    response,
+  });
+  consoleErrorSpy.mockRestore();
+});
+
+test('Settles with a status error when the response body was already consumed', async () => {
+  // nothing left to read and no status text to fall back to, so the status
+  // code is the only description of the failure available
+  const consumedResponse = new Response('', { status: 520 });
+  Object.defineProperty(consumedResponse, 'bodyUsed', { value: true });
+
+  const errorObj = await getClientErrorObject({ response: consumedResponse });
+  expect(errorObj).toMatchObject({
+    error: 'An error occurred (status 520)',
+  });
+});
+
 test('Handles TypeError Response', async () => {
   const error = new TypeError('Failed to fetch');
 

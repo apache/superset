@@ -452,11 +452,11 @@ class TestSqlLabApi(SupersetTestCase):
                 assert resp_data["errors"][0]["error_type"] == "INVALID_SQL_ERROR"
 
     @mock.patch(
-        "tests.integration_tests.superset_test_custom_template_processors.datetime"
+        "tests.integration_tests.superset_test_custom_template_processors.naive_utcnow"
     )
     @mock.patch("superset.sqllab.api.get_sql_results")
-    def test_execute_custom_templated(self, sql_lab_mock, mock_dt) -> None:
-        mock_dt.utcnow = mock.Mock(return_value=datetime.datetime(1970, 1, 1))
+    def test_execute_custom_templated(self, sql_lab_mock, mock_now) -> None:
+        mock_now.return_value = datetime.datetime(1970, 1, 1)
         self.login(ADMIN_USERNAME)
         sql = "SELECT '$DATE()' as test"
         resp = {

@@ -18,8 +18,8 @@
  */
 import getRowBasicColorFormatter, {
   RowFormatters,
+  setRowBasicColorFormatter,
 } from '../../src/utils/getRowBasicColorFormatter';
-import { BASIC_COLOR_FORMATTERS_ROW_KEY } from '../../src/consts';
 
 const red: RowFormatters = {
   sales: { backgroundColor: 'red', mainArrow: '↓', arrowColor: 'red' },
@@ -31,12 +31,11 @@ const green: RowFormatters = {
 // Positional array in the original (unsorted) query order: row 0 -> green, row 1 -> red.
 const positional: RowFormatters[] = [green, red];
 
-test('uses the formatter attached to the row, not the displayed rowIndex (#105973)', () => {
+test('uses the formatter stored for the row, not the displayed rowIndex', () => {
   // After sorting, the row whose original formatter is `red` is displayed first
   // (rowIndex 0). The positional lookup would wrongly return `green`.
-  const rowData: Record<string | symbol, unknown> = { sales: 5 };
-  rowData[BASIC_COLOR_FORMATTERS_ROW_KEY] = red;
-  const node = { data: rowData };
+  const node = { data: { sales: 5 } };
+  setRowBasicColorFormatter(node.data, red);
 
   expect(getRowBasicColorFormatter(node, 0, positional)).toBe(red);
   expect(
@@ -44,7 +43,7 @@ test('uses the formatter attached to the row, not the displayed rowIndex (#10597
   ).toBe('red');
 });
 
-test('falls back to positional lookup when no formatter is attached', () => {
+test('falls back to positional lookup when no formatter is stored', () => {
   const node = { data: { sales: 5 } };
   expect(getRowBasicColorFormatter(node, 1, positional)).toBe(red);
 });
@@ -58,24 +57,20 @@ test('returns undefined when nothing matches', () => {
   ).toBeUndefined();
 });
 
-test('attached formatter is a Symbol so it does not leak into the row', () => {
-  const rowData: Record<string | symbol, unknown> = { sales: 5 };
-  rowData[BASIC_COLOR_FORMATTERS_ROW_KEY] = green;
-  // Symbol keys are excluded from Object.keys, JSON serialization and spreads.
-  expect(Object.keys(rowData)).toEqual(['sales']);
-  expect(JSON.stringify(rowData)).toBe('{"sales":5}');
+test('leaves the row itself untouched', () => {
+  // Nothing on the row can leak into exports or cross-filters, or collide with
+  // a real column such as "__basicColorFormatters__".
+  const row = { sales: 5, __basicColorFormatters__: 'user data' };
+  setRowBasicColorFormatter(row, green);
+
+  expect(Reflect.ownKeys(row)).toEqual(['sales', '__basicColorFormatters__']);
+  expect(row.__basicColorFormatters__).toBe('user data');
 });
 
-test('does not collide with a real column named "__basicColorFormatters__"', () => {
-  // The old string key would have overwritten this user column; the Symbol key
-  // leaves it untouched while still resolving the attached formatter (#105973).
-  const rowData: Record<string | symbol, unknown> = {
-    sales: 5,
-    __basicColorFormatters__: 'user data',
-  };
-  rowData[BASIC_COLOR_FORMATTERS_ROW_KEY] = red;
-  const node = { data: rowData };
+test('replaces the formatter of a frozen row', () => {
+  const node = { data: Object.freeze({ sales: 5 }) };
+  setRowBasicColorFormatter(node.data, red);
+  setRowBasicColorFormatter(node.data, green);
 
-  expect(node.data.__basicColorFormatters__).toBe('user data');
-  expect(getRowBasicColorFormatter(node, 0, positional)).toBe(red);
+  expect(getRowBasicColorFormatter(node, 1, positional)).toBe(green);
 });

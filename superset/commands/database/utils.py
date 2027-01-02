@@ -38,7 +38,7 @@ from superset.constants import PASSWORD_MASK
 from superset.databases.ssh_tunnel.models import SSHTunnel
 from superset.databases.utils import make_url_safe
 from superset.db_engine_specs.base import GenericDBException
-from superset.exceptions import OAuth2RedirectError
+from superset.exceptions import OAuth2DanceDeferredError, OAuth2RedirectError
 from superset.models.core import Database
 from superset.security.manager import SupersetSecurityManager
 from superset.utils import json
@@ -142,11 +142,26 @@ def engine_params_changed(
     return _engine_params(submitted_extra) != _engine_params(existing_extra)
 
 
-def import_connection_identity_changed(
-    existing: Database, config: dict[str, Any]
+def connection_identity_changed(
+    existing_uri: str | None,
+    existing_extra: str | None,
+    submitted_uri: Any,
+    submitted_extra: Any,
 ) -> bool:
-    """Whether an import config points ``existing`` at a different endpoint."""
-    if uri_identity_changed(existing.sqlalchemy_uri, config.get("sqlalchemy_uri")):
+    """
+    Whether a submitted URI and ``extra`` point a stored connection at a
+    different endpoint.
+
+    The comparison import paths use before they carry the stored database
+    password or Secure Extra over onto a submitted config. SSH tunnel secrets
+    and the OAuth2 endpoint rule have their own checks. ``submitted_uri`` and
+    ``submitted_extra`` may come straight from a YAML file, so neither is
+    assumed to have the right type; ``submitted_extra`` may be a mapping or
+    its serialized form.
+    """
+    if not isinstance(submitted_uri, str) or uri_identity_changed(
+        existing_uri, submitted_uri
+    ):
         return True
 
     # The URI's host/port aren't the whole story: `extra.engine_params`
@@ -155,10 +170,27 @@ def import_connection_identity_changed(
     # connection (`add_permissions` -> `get_all_catalog_names`) with a
     # rehydrated stored password must not do so against a destination this
     # field silently redirected.
-    submitted_extra = config.get("extra")
     if isinstance(submitted_extra, dict):
-        submitted_extra = json.dumps(submitted_extra)
-    return engine_params_changed(existing.extra, submitted_extra)
+        try:
+            submitted_extra = json.dumps(submitted_extra)
+        except (TypeError, ValueError):
+            # An `extra` that cannot be serialized cannot be compared.
+            return True
+    elif submitted_extra is not None and not isinstance(submitted_extra, str):
+        return True
+    return engine_params_changed(existing_extra, submitted_extra)
+
+
+def import_connection_identity_changed(
+    existing: Database, config: dict[str, Any]
+) -> bool:
+    """Whether an import config points ``existing`` at a different endpoint."""
+    return connection_identity_changed(
+        existing.sqlalchemy_uri,
+        existing.extra,
+        config.get("sqlalchemy_uri"),
+        config.get("extra"),
+    )
 
 
 def ssh_tunnel_endpoint_changed(
@@ -333,23 +365,48 @@ def _get_all_schema_names_with_retry(
     """
     try:
         return database.get_all_schema_names(catalog=catalog, cache=False)
-    except OAuth2RedirectError:
+    except (OAuth2RedirectError, OAuth2DanceDeferredError):
         # Not transient: retrying would just kick off a second, redundant
-        # OAuth2 authorization redirect for the same request.
+        # OAuth2 authorization redirect (or hit the same deferral again).
         raise
     except GenericDBException:  # pylint: disable=broad-except
         return database.get_all_schema_names(catalog=catalog, cache=False)
+
+
+def _add_pvm_in_savepoint(
+    session: Session,
+    security_manager: SupersetSecurityManager,
+    permission_name: str | None,
+    view_menu_name: str | None,
+) -> PermissionView | None:
+    """``add_pvm`` whose failure rolls back only its own writes."""
+    connection = session.connection()
+    if (
+        connection.dialect.name == "sqlite"
+        and not connection.connection.dbapi_connection.in_transaction
+    ):
+        # Pysqlite's legacy mode does not BEGIN for SELECT or SAVEPOINT;
+        # releasing a first-write savepoint must not commit the caller's work.
+        connection.exec_driver_sql("BEGIN")
+    with session.begin_nested():
+        pv = add_pvm(session, security_manager, permission_name, view_menu_name)
+        # Flush inside the savepoint so an integrity failure is rolled back to it.
+        session.flush()
+        return pv
 
 
 def add_permissions(database: Database, *, commit: bool = True) -> None:
     """
     Add DAR for catalogs and schemas.
     """
-    # Imports must keep permissions and assets in the same transaction.
+    # Imports must keep permissions and assets in the same transaction. Each
+    # write gets its own savepoint so a failed flush discards only that
+    # permission row. Catalog discovery stays outside any savepoint, so state it
+    # produces in the session (eg a rotated OAuth2 refresh token) is not lost.
     add_permission = (
         security_manager.add_permission_view_menu
         if commit
-        else partial(add_pvm, db.session, security_manager)
+        else partial(_add_pvm_in_savepoint, db.session, security_manager)
     )
     if database.db_engine_spec.supports_catalog:
         # Adding permissions to all catalogs (and all their schemas) can take a long

@@ -15,9 +15,9 @@
 # specific language governing permissions and limitations
 # under the License.
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import partial, wraps
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -55,9 +55,13 @@ NUMPY_FUNCTIONS: dict[str, Callable[..., Any]] = {
 
 # Operators that pandas GroupBy.agg accepts as string names. Passing the string
 # avoids a FutureWarning raised when pandas receives a numpy callable it internally
-# maps to its own method (e.g. np.mean → SeriesGroupBy.mean).
+# maps to its own method (e.g. np.mean → SeriesGroupBy.mean). Only operators whose
+# pandas and numpy results agree belong here: "std" and "var" are excluded because
+# pandas defaults to ddof=1 (sample statistics, NaN for a single observation) while
+# np.std/np.var default to ddof=0, and "count" is excluded because pandas excludes
+# NaN where np.ma.count includes it.
 _PANDAS_STRING_AGGREGATORS: frozenset[str] = frozenset(
-    {"max", "mean", "median", "min", "prod", "std", "sum", "var"}
+    {"max", "mean", "median", "min", "prod", "sum"}
 )
 
 # Reverse lookup from the numpy callables above to their pandas string name, so a
@@ -69,10 +73,13 @@ _STRING_AGGREGATOR_BY_CALLABLE: dict[Callable[..., Any], str] = {
     if name in _PANDAS_STRING_AGGREGATORS
 }
 
-DENYLIST_ROLLING_FUNCTIONS = (
+# The rolling types `rolling` accepts. Every entry reduces each column
+# independently to one value per row, which is what the source-to-target
+# column mapping can express. The pairwise reductions pandas also offers
+# (`corr`, `cov`) return a frame indexed by (row, column) pairs instead, so
+# they cannot be appended column-wise and are not accepted.
+ALLOWLIST_ROLLING_FUNCTIONS = (
     "count",
-    "corr",
-    "cov",
     "kurt",
     "max",
     "mean",
@@ -93,10 +100,12 @@ ALLOWLIST_CUMULATIVE_FUNCTIONS = (
 )
 
 # Month, quarter and year buckets are truncated to the start of the period, so
-# forecasts use start-anchored frequencies; the forecast keeps the history's
-# offset from the nearest period start (see `prophet._future_dates`). P1W is
-# truncated to Monday by some engines and to Sunday by others, so it steps a
-# fixed seven days from whatever weekday the history is aligned to.
+# forecasts use start-anchored frequencies. History labelled just ahead of the
+# next period start keeps its offset from each following period start; any other
+# history steps whole calendar months and keeps its day of the month (see
+# `prophet._future_dates`). P1W is truncated to Monday by some engines and to
+# Sunday by others, so it steps a fixed seven days from whatever weekday the
+# history is aligned to.
 PROPHET_TIME_GRAIN_MAP: dict[str, str] = {
     TimeGrain.SECOND: "s",
     TimeGrain.FIVE_SECONDS: "5s",

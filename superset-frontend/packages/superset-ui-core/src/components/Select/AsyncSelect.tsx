@@ -49,6 +49,8 @@ import {
 import { debounce, isEqual, uniq } from 'lodash-es';
 import { Constants, Icons } from '@superset-ui/core/components';
 import {
+  getAccessibleName,
+  getSelectedLabel,
   getValue,
   hasOption,
   hasSingleValueChanged,
@@ -64,6 +66,7 @@ import {
   handleFilterOptionHelper,
   makeQuoteAwareTokenizer,
   mapOptions,
+  renderOption,
   getOption,
   isObject,
   splitWithQuoteEscaping,
@@ -85,7 +88,6 @@ import {
   StyledError,
   StyledErrorMessage,
   StyledHeader,
-  StyledNewOptionBadge,
   StyledSelect,
   StyledStopOutlined,
 } from './styles';
@@ -145,6 +147,7 @@ const AsyncSelect = forwardRef(
       allowNewOptions = false,
       caseSensitiveNewOptionMatching = true,
       ariaLabel,
+      'aria-label': ariaLabelProp,
       autoClearSearchValue = true,
       fetchOnlyOnSearch,
       filterOption = true,
@@ -1025,6 +1028,15 @@ const AsyncSelect = forwardRef(
       }
     };
 
+    // The selected label is appended to the name so that assistive technology
+    // announces "Name: Label" for a single selection.
+    const accessibleName = getAccessibleName(
+      ariaLabel || ariaLabelProp || name,
+      isSingleMode
+        ? getSelectedLabel(selectValue, fullSelectOptions)
+        : undefined,
+    );
+
     return (
       <StyledContainer ref={selectContainerRef} headerPosition={headerPosition}>
         {header && (
@@ -1032,13 +1044,7 @@ const AsyncSelect = forwardRef(
         )}
         <StyledSelect
           allowClear={!isLoading && allowClear}
-          aria-label={
-            isSingleMode &&
-            isLabeledValue(selectValue) &&
-            typeof selectValue.label === 'string'
-              ? `${ariaLabel || name}: ${selectValue.label}`
-              : ariaLabel || name
-          }
+          aria-label={accessibleName}
           data-test={ariaLabel || name}
           autoClearSearchValue={autoClearSearchValue}
           popupRender={popupRender}
@@ -1101,18 +1107,7 @@ const AsyncSelect = forwardRef(
           // paste path, that lets an option with a React label match on the
           // plain text its caller put in `title`.
           optionFilterProp="title"
-          optionRender={option =>
-            isNewOption(option.data) || isNewOption(option) ? (
-              <>
-                {option.label || option.value}
-                <StyledNewOptionBadge data-test="new-option-badge">
-                  {t('New')}
-                </StyledNewOptionBadge>
-              </>
-            ) : (
-              option.label || option.value
-            )
-          }
+          optionRender={renderOption}
           placeholder={placeholder}
           showSearch={shouldShowSearch}
           tokenSeparators={quoteAwareTokenSeparators}

@@ -89,10 +89,10 @@ test('renders currency section in metrics tab', async () => {
 
   // Verify currency selectors exist
   expect(
-    screen.getByRole('combobox', { name: 'Currency prefix or suffix' }),
+    screen.getByRole('combobox', { name: /^Currency prefix or suffix/ }),
   ).toBeInTheDocument();
   expect(
-    screen.getByRole('combobox', { name: 'Currency symbol' }),
+    screen.getByRole('combobox', { name: /^Currency symbol/ }),
   ).toBeInTheDocument();
 });
 

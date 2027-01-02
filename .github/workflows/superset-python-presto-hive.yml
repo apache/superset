@@ -54,6 +54,8 @@ jobs:
   # "db-engines" group in scripts/change_detector.py); a skipped job still
   # reports success to the required check. Pushes run them on any Python
   # change, so a regression from outside the group still shows up on master.
+  # When a PR skips these legs, or they fail on a break the PR didn't make,
+  # check the latest master run of this workflow.
   test-postgres-presto:
     needs: changes
     if: >-
@@ -127,7 +129,7 @@ jobs:
         run: |
           ./scripts/python_tests.sh -m 'chart_data_flow or sql_json_flow'
       - name: Upload code coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           flags: python,presto
           verbose: true
@@ -257,7 +259,7 @@ jobs:
           uv pip install --system -e .[hive]
           ./scripts/python_tests.sh -m 'chart_data_flow or sql_json_flow or hive_engine_spec'
       - name: Upload code coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           flags: python,hive
           verbose: true

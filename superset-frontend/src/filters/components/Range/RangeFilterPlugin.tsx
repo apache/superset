@@ -673,13 +673,14 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
         />
       </Tooltip>
     );
-  }, [getMessageAndStatus]);
+  }, [getMessageAndStatus, theme.colorError, theme.colorIcon]);
 
   const previousSingleValue = useRef(enableSingleValue);
   useEffect(() => {
-    if (manualBounds && previousSingleValue.current === enableSingleValue)
-      return;
+    const modeChanged = previousSingleValue.current !== enableSingleValue;
     previousSingleValue.current = enableSingleValue;
+    if (manualBounds && !modeChanged) return;
+    // Also on mount: a restored range can carry a bound this mode does not use.
     if (enableSingleValue !== undefined) {
       switch (enableSingleValue) {
         case SingleValueType.Minimum:
@@ -699,6 +700,7 @@ export default function RangeFilterPlugin(props: PluginFilterRangeProps) {
     }
 
     // Reset data mask when single value mode changes
+    if (!modeChanged) return;
     setDataMask({
       extraFormData: {},
       filterState: {

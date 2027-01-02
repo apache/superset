@@ -19,8 +19,9 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable, TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 from flask import (
     current_app as app,
@@ -44,7 +45,10 @@ from superset.charts.data.dashboard_filter_context import (
     DashboardFilterContext,
     get_dashboard_filter_context,
 )
-from superset.charts.data.form_data import set_form_data
+from superset.charts.data.form_data import (
+    set_form_data,
+    set_query_context_form_data,
+)
 from superset.charts.data.tree_export import (
     apply_tree_export,
     resolve_tree_export_parents,
@@ -60,6 +64,7 @@ from superset.commands.chart.exceptions import (
     ChartDataQueryFailedError,
 )
 from superset.commands.streaming_export.base import encode_csv_stream
+from superset.commands.tasks.exceptions import TaskCreateFailedError
 from superset.common.chart_data import ChartDataResultFormat, ChartDataResultType
 from superset.common.chart_data_timing import (
     cache_age_seconds,
@@ -75,6 +80,8 @@ from superset.daos.exceptions import DatasourceNotFound
 from superset.databases.error_provenance import is_database_engine_error
 from superset.errors import SupersetErrorType
 from superset.exceptions import (
+    AcquireDistributedLockFailedException,
+    LockAlreadyHeldException,
     QueryObjectValidationError,
     SemanticViewGuestRLSUnsupportedError,
     SupersetSecurityException,
@@ -90,6 +97,7 @@ from superset.semantic_layers.exceptions import SemanticLayerQueryRejectedError
 from superset.tasks.async_queries import submit_chart_data_query_tasks
 from superset.tasks.guest import get_current_guest_subscriber_key
 from superset.tasks.query_cancel import cancel_chart_query_for_user
+from superset.time_range_limits.policy import FEATURE_FLAG
 from superset.utils import json
 from superset.utils.core import (
     create_zip,
@@ -159,6 +167,44 @@ class ChartDataRestApi(ChartRestApi):
             503,
             message=_("A database error occurred. Please try again shortly."),
         )
+
+    def _execution_operational_error_response(self, ex: OperationalError) -> Response:
+        """
+        Map a metadata-DB ``OperationalError`` raised while executing the chart
+        query (permission lookups, async task creation) to the same 503 as one
+        raised while building the query context. An error the analytics
+        database's engine raised is not a metadata-DB outage, so it propagates
+        unchanged.
+        """
+        if is_database_engine_error(ex):
+            raise ex
+        return self._metadata_db_unavailable_response(ex)
+
+    def _task_create_failed_response(
+        self, ex: TaskCreateFailedError | AcquireDistributedLockFailedException
+    ) -> Response:
+        """
+        Map a failed async task creation to the 503 when a metadata-DB
+        ``OperationalError`` caused it.
+
+        ``SubmitTaskCommand`` runs the Task lookup and insert in its own
+        transaction, which re-raises any SQLAlchemy error as
+        ``TaskCreateFailedError``, so a timeout there never reaches the
+        ``OperationalError`` handler. It takes the task lock first, and without
+        a coordination backend that lock lives in the metadata DB's key-value
+        table, where a timeout is re-raised as
+        ``AcquireDistributedLockFailedException``. Any other cause propagates
+        unchanged, as do a Redis lock failure and ``LockAlreadyHeldException``
+        (lock contention, not an outage).
+        """
+        cause = ex.__cause__
+        if (
+            not isinstance(ex, LockAlreadyHeldException)
+            and isinstance(cause, OperationalError)
+            and not is_database_engine_error(cause)
+        ):
+            return self._metadata_db_unavailable_response(cause)
+        raise ex
 
     @expose("/<int:pk>/data/", methods=("GET",))
     @start_pre_handler_timer
@@ -331,6 +377,16 @@ class ChartDataRestApi(ChartRestApi):
                         json_body,
                         dashboard_filter_context=dashboard_filter_context,
                     )
+            if is_feature_enabled(FEATURE_FLAG):
+                set_query_context_form_data(
+                    query_context,
+                    query_context.datasource.id,
+                    query_context.datasource.type,
+                )
+            query_context.limit_slice_id = chart.id
+            if dashboard_filter_context is not None:
+                # get_dashboard_filter_context checked the chart is on it.
+                query_context.limit_dashboard_id = filters_dashboard_id
             if query_context.datasource.type == "semantic_view":
                 query_context.slice_ = chart
             command = ChartDataCommand(query_context)
@@ -360,10 +416,6 @@ class ChartDataRestApi(ChartRestApi):
         except OperationalError as ex:
             return self._metadata_db_unavailable_response(ex)
 
-        # TODO: support CSV, SQL query and other non-JSON types
-        if self._should_run_async(json_body, query_context):
-            return self._run_async(json_body, command, add_extra_log_payload)
-
         try:
             form_data = json.loads(chart.params)
         except (TypeError, json.JSONDecodeError):
@@ -371,14 +423,23 @@ class ChartDataRestApi(ChartRestApi):
         if not isinstance(form_data, dict):
             form_data = {}
 
-        return self._get_data_response(
-            command=command,
-            form_data=form_data,
-            datasource=query_context.datasource,
-            add_extra_log_payload=add_extra_log_payload,
-            dashboard_filter_context=dashboard_filter_context,
-            slice_=chart,
-        )
+        try:
+            # TODO: support CSV, SQL query and other non-JSON types
+            if self._should_run_async(json_body, query_context):
+                return self._run_async(json_body, command, add_extra_log_payload)
+
+            return self._get_data_response(
+                command=command,
+                form_data=form_data,
+                datasource=query_context.datasource,
+                add_extra_log_payload=add_extra_log_payload,
+                dashboard_filter_context=dashboard_filter_context,
+                slice_=chart,
+            )
+        except OperationalError as ex:
+            return self._execution_operational_error_response(ex)
+        except (TaskCreateFailedError, AcquireDistributedLockFailedException) as ex:
+            return self._task_create_failed_response(ex)
 
     @expose("/data", methods=("POST",))
     @start_pre_handler_timer
@@ -503,20 +564,25 @@ class ChartDataRestApi(ChartRestApi):
         except OperationalError as ex:
             return self._metadata_db_unavailable_response(ex)
 
-        # TODO: support CSV, SQL query and other non-JSON types
-        if self._should_run_async(json_body, query_context):
-            return self._run_async(json_body, command, add_extra_log_payload)
-
         form_data = json_body.get("form_data")
 
-        return self._get_data_response(
-            command,
-            form_data=form_data,
-            datasource=query_context.datasource,
-            add_extra_log_payload=add_extra_log_payload,
-            filename=filename,
-            expected_rows=expected_rows,
-        )
+        try:
+            # TODO: support CSV, SQL query and other non-JSON types
+            if self._should_run_async(json_body, query_context):
+                return self._run_async(json_body, command, add_extra_log_payload)
+
+            return self._get_data_response(
+                command,
+                form_data=form_data,
+                datasource=query_context.datasource,
+                add_extra_log_payload=add_extra_log_payload,
+                filename=filename,
+                expected_rows=expected_rows,
+            )
+        except OperationalError as ex:
+            return self._execution_operational_error_response(ex)
+        except (TaskCreateFailedError, AcquireDistributedLockFailedException) as ex:
+            return self._task_create_failed_response(ex)
 
     @expose("/data/stop", methods=("POST",))
     @protect()
@@ -617,9 +683,15 @@ class ChartDataRestApi(ChartRestApi):
         ``CACHE_DISABLED_TIMEOUT`` should refuse async, whereas the floored
         :meth:`QueryContextProcessor.get_cache_timeout` also folds in config
         fallbacks and the async minimum TTL that the scheduled task later applies.
+
+        A value list the time range limits gave a window of its own runs
+        synchronously too. Its window depends on the clock, so the task and the
+        client's read-back could pick different windows and cache keys, and the
+        read-back would run the query again.
         """
         return (
-            bool(json_body.get("async_mode"))
+            not query_context.limit_value_list_window
+            and bool(json_body.get("async_mode"))
             and is_feature_enabled("GLOBAL_ASYNC_QUERIES")
             and query_context.result_format == ChartDataResultFormat.JSON
             and query_context.result_type == ChartDataResultType.FULL
@@ -1021,7 +1093,8 @@ class ChartDataRestApi(ChartRestApi):
             # path). secure_filename may reduce a name consisting entirely of
             # unsupported characters to an empty string, in which case fall back
             # to the generated default downstream.
-            filename = secure_filename(filename) or None
+            stem = re.sub(r"\.(csv|xlsx|zip)$", "", filename, flags=re.IGNORECASE)
+            filename = secure_filename(filename) if secure_filename(stem) else None
         if filename:
             logger.info("FRONTEND PROVIDED FILENAME: %s", filename)
 
@@ -1080,7 +1153,11 @@ class ChartDataRestApi(ChartRestApi):
         try:
             schema: ChartDataQueryContextSchema = ChartDataQueryContextSchema()
             schema.query_context_factory = QueryContextFactory(
-                authorize_semantic_before_metadata=True
+                authorize_semantic_before_metadata=True,
+                # Dashboard chart requests carry the dashboard id in the query
+                # string; Explore's never do, even for a chart opened from one.
+                dashboard_render=has_request_context()
+                and "dashboard_id" in request.args,
             )
             extra_form_data = (
                 dashboard_filter_context.extra_form_data
@@ -1128,8 +1205,10 @@ class ChartDataRestApi(ChartRestApi):
 
         The frontend only sends ``expected_rows`` when it has decided to stream,
         comparing its row count against the same ``CSV_STREAMING_ROW_THRESHOLD``.
-        Only raw data (``FULL``) qualifies: post-processed results such as pivot
-        tables need the regular execution path. Multi-query contexts also stay
+        Only raw data (``FULL``) qualifies, on the context and on the query
+        itself: post-processed results such as pivot tables, and queries typed
+        as anything else (column or time grain options, samples), need the
+        regular execution path. Multi-query contexts also stay
         on the regular path: the streaming command exports a single query,
         while the regular path bundles every query into a zip.
 
@@ -1151,6 +1230,15 @@ class ChartDataRestApi(ChartRestApi):
         if query_context.result_format != ChartDataResultFormat.CSV:
             return False
         if query_context.result_type != ChartDataResultType.FULL:
+            return False
+        # A query can carry a result type of its own. The streaming command
+        # compiles the query as a row query whatever its type, so only a query
+        # that is itself ``FULL`` qualifies; any other type keeps the regular
+        # path, which dispatches on it.
+        if any(
+            (query.result_type or query_context.result_type) != ChartDataResultType.FULL
+            for query in query_context.queries
+        ):
             return False
         if not ChartDataRestApi._supports_streaming_csv(query_context):
             return False
@@ -1180,7 +1268,8 @@ class ChartDataRestApi(ChartRestApi):
         else:
             # Sanitize the client-provided filename before placing it in the
             # Content-Disposition header to avoid header/path injection.
-            filename = secure_filename(filename) or "export.csv"
+            stem = secure_filename(re.sub(r"\.csv$", "", filename, flags=re.IGNORECASE))
+            filename = f"{stem or 'export'}.csv"
 
         logger.info("Creating streaming CSV response: %s", filename)
         if expected_rows:

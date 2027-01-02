@@ -41,7 +41,7 @@ mako>=1.4.3,<2.0.0
 # IPC/Parquet readers; CVE-2026-25087 (HIGH) - Use-after-free in IPC file
 # reader with pre-buffering (GHSA-rgxp-2hwp-jwgg) (#45087);
 # above 26.0.1 for brotli CVE-2026-111497
-pyarrow>=26.0.1,<27.0.0
+pyarrow>=27.0.0,<28.0.0
 # Security: CVE-2026-27459 - pyopenssl certificate validation
 pyopenssl>=26.0.0,<27.0.0
 # Security: CVE-2026-25645 (MEDIUM) - Insecure Temporary File
@@ -66,7 +66,7 @@ openapi-schema-validator>=0.6.3
 # Pin setuptools <85 until all dependencies migrate from pkg_resources to importlib.metadata
 # pkg_resources is deprecated and will be removed in setuptools 81+ (around 2025-11-30)
 # Known affected packages: Preset's 'clients' package
-# See docs/docs/contributing/pkg-resources-migration.md for details
+# See docs/developer_docs/contributing/pkg-resources-migration.md for details
 setuptools<85
 
 # google-auth 2.53+ dropped its transitive dependency on cachetools, which is

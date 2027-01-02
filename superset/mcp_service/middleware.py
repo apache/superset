@@ -20,8 +20,9 @@ import re
 import secrets
 import time
 import warnings
+from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
-from typing import Any, Awaitable, Callable, Sequence
+from typing import Any
 
 import mcp.types as mt
 from fastmcp.exceptions import (
@@ -64,6 +65,7 @@ from superset.mcp_service.auth import (
     MCPPermissionDeniedError,
 )
 from superset.mcp_service.canvas.telemetry import (
+    as_int,
     canvas_id_from_params,
     canvas_id_from_result,
     is_canvas_tool,
@@ -572,6 +574,25 @@ class LoggingMiddleware(Middleware):
             return name
         return MCP_TOOL_SEARCH_CONFIG["call_tool_name"]
 
+    @staticmethod
+    def _response_object(result: ToolResult, *keys: str) -> dict[str, Any]:
+        """Skip decoding a whole table when none of the audit keys can occur."""
+        from superset.utils.json import loads as json_loads
+
+        try:
+            block = result.content[0]
+            if not isinstance(block, mt.TextContent):
+                return {}
+            text = block.text
+            # A key can contain Unicode escapes. Always parse possible matches
+            # so nested keys, values and malformed JSON cannot set audit fields.
+            if "\\u" not in text and not any(f'"{key}"' in text for key in keys):
+                return {}
+            data = json_loads(text)
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
     def _is_error_response(self, result: ToolResult) -> bool:
         """Check if a tool result contains an error schema response.
 
@@ -582,38 +603,14 @@ class LoggingMiddleware(Middleware):
         response shape, so its mere presence in the serialized JSON isn't
         a reliable signal -- only a truthy value is.
         """
-        from superset.utils.json import loads as json_loads
-
-        try:
-            payload = json_loads(result.content[0].text)
-        except (AttributeError, IndexError, TypeError, ValueError):
-            return False
-        return bool(isinstance(payload, dict) and payload.get("error_type"))
+        return bool(self._response_object(result, "error_type").get("error_type"))
 
     @staticmethod
     def _extract_error_type_from_response(result: ToolResult) -> str | None:
-        """Extract the ``error_type`` field from a serialized error response.
-
-        Structured MCP error schemas (ChartError, DashboardError, etc.) embed
-        an ``error_type`` string. Parsing it here — instead of discarding it
-        after the substring sniff in ``_is_error_response`` — lets it flow
-        into the log line, curated payload, and metric tag.
-        """
-        from superset.utils.json import loads as json_loads
-
-        try:
-            text = result.content[0].text
-        except (AttributeError, IndexError):
-            return None
-        try:
-            payload = json_loads(text)
-        except (ValueError, TypeError):
-            return None
-        if isinstance(payload, dict):
-            error_type = payload.get("error_type")
-            if isinstance(error_type, str):
-                return error_type
-        return None
+        """Only string error types belong in the audit payload."""
+        data = LoggingMiddleware._response_object(result, "error_type")
+        error_type = data.get("error_type")
+        return error_type if isinstance(error_type, str) else None
 
     def _extract_context_info(
         self, context: MiddlewareContext
@@ -636,8 +633,11 @@ class LoggingMiddleware(Middleware):
         except (RuntimeError, AttributeError):
             user_id = None
         if isinstance(params, dict):
-            dashboard_id = params.get("dashboard_id")
-            slice_id = params.get("chart_id") or params.get("slice_id")
+            # The logs table's dashboard_id and slice_id are integer columns: a
+            # slug or uuid there fails the insert, and the rollback loses the
+            # call's audit row. The slug stays in the logged params.
+            dashboard_id = as_int(params.get("dashboard_id"))
+            slice_id = as_int(params.get("chart_id") or params.get("slice_id"))
             dataset_id = params.get("dataset_id")
         return agent_id, user_id, dashboard_id, slice_id, dataset_id, params
 
@@ -652,14 +652,9 @@ class LoggingMiddleware(Middleware):
         Supports both flat ("chart_id"/"dashboard_id") and nested
         ("chart"/"dashboard" objects with an "id" field) response shapes.
         """
-        from superset.utils.json import loads as json_loads
-
-        try:
-            data = json_loads(result.content[0].text)
-        except (AttributeError, IndexError, ValueError, TypeError):
-            return None, None
-        if not isinstance(data, dict):
-            return None, None
+        data = self._response_object(
+            result, "chart_id", "dashboard_id", "chart", "dashboard"
+        )
 
         slice_id = None
         chart = data.get("chart")
@@ -703,15 +698,11 @@ class LoggingMiddleware(Middleware):
         self, tool_name: str | None, result: ToolResult
     ) -> int | None:
         """The canvas id in a canvas tool's response, if it carries one."""
-        from superset.utils.json import loads as json_loads
-
         if not is_canvas_tool(tool_name):
             return None
-        try:
-            data = json_loads(result.content[0].text)
-        except (AttributeError, IndexError, ValueError, TypeError):
-            return None
-        return canvas_id_from_result(data)
+        return canvas_id_from_result(
+            self._response_object(result, "canvas_id", "id", "object_id")
+        )
 
     def _backfill_output_ids(
         self,
@@ -953,7 +944,7 @@ class LoggingMiddleware(Middleware):
         # Only the tools that take a canvas id as an argument are covered here;
         # the draft tools are named by a token alone and are resolved from the
         # response instead (see _backfill_output_ids).
-        canvas_id = canvas_id_from_params(params)
+        canvas_id = canvas_id_from_params(params, mcp_tool or tool_name)
 
         mcp_call_id = secrets.token_hex(16)
         _mcp_call_id_var.set(mcp_call_id)
@@ -974,13 +965,10 @@ class LoggingMiddleware(Middleware):
             if not success and isinstance(result, ToolResult):
                 error_type = self._extract_error_type_from_response(result)
             if isinstance(result, ToolResult):
-                existing_meta = result.meta or {}
-                result = ToolResult(
-                    content=result.content,
-                    meta={**existing_meta, "mcp_call_id": mcp_call_id},
-                    structured_content=result.structured_content,
-                    is_error=result.is_error,
-                )
+                # Rebuilding ToolResult serializes structured content again.
+                # Keep call-specific metadata off the original (possibly cached) result.
+                meta = {**(result.meta or {}), "mcp_call_id": mcp_call_id}
+                result = result.model_copy(update={"meta": meta})
             return result
         except Exception as exc:
             # Tool exceptions arrive wrapped in ToolError with the original
@@ -1418,7 +1406,7 @@ class GlobalErrorHandlerMiddleware(Middleware):
         # cannot be joined back to the call that produced it.
         failed_call_id = _mcp_call_id_var.get(None)
         failed_canvas_id = canvas_id_from_params(
-            getattr(context.message, "arguments", None)
+            getattr(context.message, "arguments", None), tool_name
         )
         try:
             await run_in_metadata_thread(
@@ -1666,10 +1654,16 @@ class ResponseSizeGuardMiddleware(Middleware):
 
         from superset.utils.json import dumps as json_dumps
 
-        text = json_dumps(payload)
+        source = original if isinstance(original, ToolResult) else None
         return ToolResult(
-            content=[TextContent(type="text", text=text)],
-            meta=original.meta if isinstance(original, ToolResult) else None,
+            content=[TextContent(type="text", text=json_dumps(payload))],
+            structured_content=(
+                payload
+                if source is not None and source.structured_content is not None
+                else None
+            ),
+            meta=source.meta if source is not None else None,
+            is_error=source.is_error if source is not None else False,
         )
 
     def _try_truncate_info_response(
@@ -1731,12 +1725,19 @@ class ResponseSizeGuardMiddleware(Middleware):
             )
             return None
 
-        if not was_truncated:
+        if not was_truncated or not isinstance(truncated, dict):
             return None
 
+        truncated["_response_truncated"] = True
+        truncated["_truncation_notes"] = notes
         truncated_bytes = get_response_size_bytes(truncated)
         if truncated_bytes > self.max_bytes:
-            return None
+            # Keep the detailed notes in the audit log. A shorter warning can
+            # preserve the selected fields when the notes alone tip the balance.
+            truncated["_truncation_notes"] = ["Partial result. Narrow the request."]
+            truncated_bytes = get_response_size_bytes(truncated)
+            if truncated_bytes > self.max_bytes:
+                return None
 
         logger.warning(
             "Response for %s truncated from %d to %d bytes (limit: %d). Fields: %s",
@@ -1769,12 +1770,8 @@ class ResponseSizeGuardMiddleware(Middleware):
                 "Failed to log truncation event: %s", type(log_error).__name__
             )
 
-        if isinstance(truncated, dict):
-            truncated["_response_truncated"] = True
-            truncated["_truncation_notes"] = notes
-
         # Re-wrap into ToolResult if we unwrapped one
-        if extracted is not None and isinstance(truncated, dict):
+        if extracted is not None:
             return self._rewrap_as_tool_result(truncated, response)
 
         return truncated
