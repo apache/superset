@@ -19,7 +19,7 @@
 import { AppSection, type ChartProps } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import userEvent from '@testing-library/user-event';
-import { supersetTheme } from '@apache-superset/core/theme';
+import { supersetTheme, ThemeProvider } from '@apache-superset/core/theme';
 import {
   render,
   screen,
@@ -31,6 +31,7 @@ import RangeFilterPlugin, { calculateStep } from './RangeFilterPlugin';
 import { RangeDisplayMode, type PluginFilterRangeProps } from './types';
 import { SingleValueType } from './SingleValueType';
 import transformProps from './transformProps';
+import { FilterBarOrientation } from 'src/dashboard/types';
 import {
   injectRisonFiltersIntelligently,
   parseRisonFilters,
@@ -148,6 +149,40 @@ test("should keep a theme's own colorSplit on the min/max separator", () => {
 
   expect(screen.getByText('-')).toHaveStyle({ color: '#ff0000' });
 });
+
+test.each([
+  { token: 'colorIcon', filterState: { value: [10, 70] } },
+  {
+    token: 'colorError',
+    filterState: { value: [10, 200], validateStatus: 'error' },
+  },
+])(
+  'should update the info icon to the new $token when the theme changes',
+  ({ token, filterState }) => {
+    const pluginProps = transformProps({
+      ...rangeProps,
+      filterState,
+      displaySettings: {
+        filterBarOrientation: FilterBarOrientation.Horizontal,
+      },
+    } as unknown as ChartProps) as PluginFilterRangeProps;
+    const renderWithColor = (color: string) => (
+      <ThemeProvider theme={{ ...supersetTheme, [token]: color }}>
+        <RangeFilterPlugin {...pluginProps} setDataMask={setDataMask} />
+      </ThemeProvider>
+    );
+
+    const { rerender } = render(renderWithColor('#111111'));
+    expect(screen.getByRole('img', { name: 'info-circle' })).toHaveStyle({
+      color: '#111111',
+    });
+
+    rerender(renderWithColor('#eeeeee'));
+    expect(screen.getByRole('img', { name: 'info-circle' })).toHaveStyle({
+      color: '#eeeeee',
+    });
+  },
+);
 
 test('should set the data mask to error when the range is incorrect', async () => {
   getWrapper({ filterState: { value: [null, null] } });

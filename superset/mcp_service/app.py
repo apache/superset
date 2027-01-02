@@ -281,6 +281,7 @@ Chart Management:
 - get_chart_preview: Get a visual preview of a chart as formatted content or URL
 - get_chart_data: Get underlying chart data in text-friendly format, by chart ID or from the chart state behind an Explore permalink (permalink_key)
 - get_chart_sql: Get the rendered SQL query for a chart (without executing it)
+- list_chart_types: List the chart types you can create, with the question each answers, the data it needs and when to avoid it (call it before choosing a chart_type)
 - get_chart_type_schema: Get the JSON Schema and examples for a chart_type before calling generate_chart/update_chart
 - duplicate_chart: Copy a saved chart with native settings and optional update-style overrides; preview by default, save_chart=True creates a standalone copy (requires write access)
 - generate_chart: Create a chart preview, optionally saving it permanently with save_chart=True (requires write access)
@@ -315,6 +316,7 @@ Canvases and widgets (requires CANVAS feature flag):
 - create_canvas: Create an empty canvas; initial ops go into a draft of it
 - update_canvas: Change a canvas' title, slug or description
 - convert_dashboard_to_canvas: Copy a dashboard into a new canvas, with a report of what was left out
+- duplicate_canvas: Duplicate a canvas into a new canvas you own
 - create_canvas_draft: Start a private draft of a canvas and get its token and link
 - get_canvas_draft: Read a draft
 - apply_canvas_draft_ops: Change a draft through operations
@@ -515,6 +517,8 @@ generate_explore_link vs generate_chart:
 - Use generate_chart with save_chart=True only when user wants to save permanently
 
 Chart Types You Can CREATE with generate_chart/generate_explore_link:
+Unless the user names a type, call list_chart_types and match the question and the
+data to a type. Do not default to line, bar, pie and table.
 - chart_type="xy", kind="line": Line chart for time series and trends
 - chart_type="xy", kind="bar": Bar chart for category comparison
 - chart_type="xy", kind="area": Area chart for volume visualization
@@ -535,7 +539,7 @@ Chart Types You Can CREATE with generate_chart/generate_explore_link:
 - chart_type="table": Data table for detailed views
 - chart_type="table", viz_type="ag-grid-table": Interactive AG Grid table
 - chart_type="pie": Pie chart for proportional data (set donut=True for donut)
-- chart_type="gauge": Dial display for a metric (optional grouping creates multiple dials)
+- chart_type="gauge": Dial display for a metric (optional grouping adds pointers to the dial)
 - chart_type="sunburst": Hierarchical part-to-whole chart (hierarchy + metric
   required; optional secondary_metric makes its ratio to the primary drive a
   sequential color scale; omitting it uses categorical colors)
@@ -565,6 +569,21 @@ Chart Types You Can CREATE with generate_chart/generate_explore_link:
    dimension colors the bubbles by group)
 - chart_type="bullet": Bullet Chart for comparing one numeric measure per row
   against qualitative ranges, point markers, and marker lines
+- chart_type="treemap_v2": Treemap of many or nested parts of a total
+  (groupby hierarchy + metric required)
+- chart_type="funnel": Funnel of drop-off through ordered stages
+  (dimension + metric required)
+- chart_type="heatmap_v2": Heatmap of one metric across two dimensions
+  (x_axis + y_axis + metric required)
+- chart_type="radar": Radar profile of a few entities over several same-scale metrics
+  (metrics required; optional groupby)
+- chart_type="sankey_v2": Sankey diagram of flows between nodes
+  (source + target + metric required; no cycles)
+- chart_type="country_map": Region map of one country
+  (country, region_format, entity and metric required)
+- chart_type="world_map": Country map with optional bubbles
+  (country_format, entity and metric required)
+- chart_type="deck_scatter": Points on a map (latitude + longitude required)
 
 Time grain for temporal x-axis (time_grain parameter):
 - PT1H (hourly), P1D (daily), P1W (weekly), P1M (monthly), P1Y (yearly)
@@ -998,6 +1017,7 @@ from superset.mcp_service.canvas.tool import (  # noqa: F401, E402
     create_canvas,
     create_canvas_draft,
     delete_canvas_draft,
+    duplicate_canvas,
     get_canvas,
     get_canvas_data,
     get_canvas_draft,
@@ -1024,6 +1044,7 @@ from superset.mcp_service.chart.tool import (  # noqa: F401, E402
     get_chart_preview,
     get_chart_sql,
     get_chart_type_schema,
+    list_chart_types,
     list_chart_versions,
     list_charts,
     restore_chart,
@@ -1225,12 +1246,13 @@ def _remove_disabled_tools(disabled_tools: dict[str, str]) -> None:
                 )
 
 
-# Restoring a version publishes that definition directly, so it is gated
-# with the other canvas publishing tools.
+# Restoring a version publishes that definition directly, and duplicating
+# publishes the copy, so both are gated with the other canvas publishing tools.
 CANVAS_PUBLISH_TOOLS = (
     "commit_canvas_draft",
     "convert_dashboard_to_canvas",
     "restore_canvas_version",
+    "duplicate_canvas",
 )
 
 # Removed while the CANVAS feature flag is off.
@@ -1265,9 +1287,9 @@ def get_disabled_tool_reasons(flask_app: Any) -> dict[str, str]:
       IS_FEATURE_ENABLED_FUNC, etc.) are respected.
     - Canvas and widget tools: removed while the CANVAS feature flag is off,
       as the canvas and widget APIs answer 404 then.
-    - ``commit_canvas_draft`` and ``convert_dashboard_to_canvas``: removed
-      while ``MCP_CANVAS_AGENT_PUBLISH`` is off, so agents leave publishing to
-      people in the UI; a conversion publishes the canvas it creates.
+    - The canvas publish tools: removed while ``MCP_CANVAS_AGENT_PUBLISH``
+      is off, so agents leave publishing to people in the UI; a conversion
+      and a duplicate publish the canvas they create.
     """
     from superset.extensions import feature_flag_manager  # noqa: PLC0415
 

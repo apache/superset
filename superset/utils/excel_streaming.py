@@ -39,11 +39,17 @@ from typing import Any
 
 import xlsxwriter
 
-from superset.utils.excel import looks_like_formula, NEUTRAL_DOCUMENT_PROPERTIES
+from superset.utils.excel import (
+    _large_number_as_text,
+    looks_like_formula,
+    NEUTRAL_DOCUMENT_PROPERTIES,
+)
 
 # Excel limits a sheet name to 31 characters and forbids these characters.
 MAX_SHEET_NAME_LEN = 31
 _INVALID_SHEET_CHARS_RE = re.compile(r"[\[\]:*?/\\]")
+# XML 1.0 forbids C0 control characters other than tab, LF, and CR.
+_XML_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 # Excel reserves the sheet name "History" (case-insensitive).
 _RESERVED_SHEET_NAME = "history"
 _STRIP_SHEET_NAME_CHARS = string.whitespace + "'"
@@ -128,7 +134,8 @@ def sanitize_sheet_name(raw: str, used: set[str]) -> str:
     :param used: Lower-cased names already taken; mutated with the result
     :returns: A sanitized, unique sheet name no longer than 31 UTF-16 code units
     """
-    name = _INVALID_SHEET_CHARS_RE.sub("_", raw or "")
+    name = _XML_CONTROL_CHARS_RE.sub("", raw or "")
+    name = _INVALID_SHEET_CHARS_RE.sub("_", name)
     name = name.strip(_STRIP_SHEET_NAME_CHARS)
     if not name:
         name = "Sheet"
@@ -177,7 +184,18 @@ def _sanitize_cell(value: Any) -> Any:
     if isinstance(value, (datetime, date)):
         return value.isoformat()
     if isinstance(value, Decimal):
-        return _coerce_float_cell(value)
+        # Decimals are exact database values (NUMERIC/DECIMAL columns).
+        # Routing them through float() rounds anything past Excel's 15
+        # significant digits, underflows tiny magnitudes to 0.0, and blanks
+        # magnitudes too large for a float. Keep the exact digits as text
+        # where Excel cannot hold them, matching the chart Excel export;
+        # non-finite values stay blank, as they are for floats.
+        if not value.is_finite():
+            return ""
+        # This writer stores negative Decimal text as-is, without the
+        # formula-quoting apostrophe the chart export adds, so it does
+        # not reserve a character of the cell limit for one.
+        return _large_number_as_text(value, reserve_quote=False)
     if isinstance(value, numbers.Integral):
         number = int(value)
         return str(number) if abs(number) > _MAX_EXCEL_INT else number

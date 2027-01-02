@@ -17,6 +17,7 @@
 # isort:skip_file
 """Unit tests for Superset"""
 
+import logging
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
@@ -49,6 +50,7 @@ from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.orm.exc import StaleDataError
 from superset import db, security_manager  # noqa: F401
 from superset.extensions import feature_flag_manager
+from superset.commands.dashboard.exceptions import DashboardDeleteFailedError
 from superset.commands.dashboard.permalink.create import CreateDashboardPermalinkCommand
 from superset.daos.dashboard import (
     DashboardDAO,
@@ -653,7 +655,9 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
     ) -> Callable[[], Any]:
         """Return a world_health datasets request with a real guest token."""
         dashboard = db.session.query(Dashboard).filter_by(slug="world_health").one()
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, ["superset.example"])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(
+            dashboard, ["superset.example"]
+        )
         db.session.commit()
         token = security_manager.create_guest_access_token(
             {"username": "labels_guest"},
@@ -2575,13 +2579,37 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
             .one_or_none()
         )
         uri = f"api/v1/dashboard/{dashboard.id}"
-        rv = self.client.delete(uri)
+        with patch("superset.dashboards.api.logger") as mock_logger:
+            rv = self.client.delete(uri)
         response = json.loads(rv.data.decode("utf-8"))
         assert rv.status_code == 422
         expected_response = {
             "message": "There are associated alerts or reports: report_with_dashboard"
         }
         assert response == expected_response
+        # An expected, user-caused refusal: logged at INFO, not as an ERROR
+        # with a traceback.
+        mock_logger.error.assert_not_called()
+        mock_logger.info.assert_called_once()
+
+    @patch("superset.dashboards.api.DeleteDashboardCommand.run")
+    def test_delete_dashboard_failed(self, mock_run):
+        """
+        Dashboard API: Test delete failing for a reason other than reports
+        """
+        mock_run.side_effect = DashboardDeleteFailedError()
+        admin_id = self.get_user("admin").id
+        dashboard = self.insert_dashboard("title", "slug_delete_failed", [admin_id])
+        self.login(ADMIN_USERNAME)
+        uri = f"api/v1/dashboard/{dashboard.id}"
+        with patch("superset.dashboards.api.logger") as mock_logger:
+            rv = self.client.delete(uri)
+        response = json.loads(rv.data.decode("utf-8"))
+        assert rv.status_code == 422
+        assert response == {"message": "Dashboard could not be deleted."}
+        mock_logger.error.assert_called_once()
+        db.session.delete(dashboard)
+        db.session.commit()
 
     def test_delete_bulk_dashboards_not_found(self):
         """
@@ -4949,6 +4977,77 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         db.session.commit()
 
     @patch("superset.commands.database.importers.v1.utils.add_permissions")
+    def test_import_dashboard_overwrite_rejection_logs_at_debug(
+        self, mock_add_permissions
+    ):
+        """
+        Dashboard API: re-importing an existing dashboard without
+        ``overwrite=true`` is an expected, user-recoverable outcome (the API
+        correctly returns a 422), so it must be logged at DEBUG, not at
+        WARNING or above -- it was once emitted above DEBUG, which raised
+        spurious alerts in production.
+        """
+        self.login(ADMIN_USERNAME)
+        uri = "api/v1/dashboard/import/"
+
+        buf = self.create_import_v1_zip_file("dashboard")
+        form_data = {
+            "formData": (buf, "dashboard_export.zip"),
+        }
+        rv = self.client.post(uri, data=form_data, content_type="multipart/form-data")
+        response = json.loads(rv.data.decode("utf-8"))
+        assert rv.status_code == 200
+        assert response == {"message": "OK", "warnings": []}
+
+        # import again without overwrite flag: this must raise
+        # CommandInvalidError / return a 422, and any log record about the
+        # rejection must be at DEBUG, never WARNING or above.
+        buf = self.create_import_v1_zip_file("dashboard")
+        form_data = {
+            "formData": (buf, "dashboard_export.zip"),
+        }
+        with self.assertLogs(level=logging.DEBUG) as log_capture:
+            rv = self.client.post(
+                uri, data=form_data, content_type="multipart/form-data"
+            )
+        response = json.loads(rv.data.decode("utf-8"))
+
+        assert rv.status_code == 422
+        error = response["errors"][0]
+        assert "Dashboard already exists and `overwrite=true` was not passed" in str(
+            error["extra"]
+        )
+
+        overwrite_rejection_records = [
+            record
+            for record in log_capture.records
+            if "already exists" in record.getMessage()
+            and "overwrite=true" in record.getMessage()
+        ]
+        # The rejection may or may not be logged at all; what matters is that
+        # it is never logged above DEBUG.
+        assert all(
+            record.levelno == logging.DEBUG for record in overwrite_rejection_records
+        ), (
+            "overwrite-rejection log records must be at DEBUG, got levels: "
+            f"{[record.levelname for record in overwrite_rejection_records]}"
+        )
+
+        # cleanup
+        dashboard = (
+            db.session.query(Dashboard).filter_by(uuid=dashboard_config["uuid"]).one()
+        )
+        chart = dashboard.slices[0]
+        dataset = chart.table
+        database = dataset.database
+
+        db.session.delete(dashboard)
+        db.session.delete(chart)
+        db.session.delete(dataset)
+        db.session.delete(database)
+        db.session.commit()
+
+    @patch("superset.commands.database.importers.v1.utils.add_permissions")
     def test_import_dashboard_unknown_field(self, mock_add_permissions):
         """
         Dashboard API: an unknown field in an export is reported together with
@@ -5908,7 +6007,9 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         RLS rules apply."""
         mock_build.side_effect = self._write_stub_workbook
         dashboard = db.session.query(Dashboard).filter_by(slug="world_health").first()
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, ["superset.example"])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(
+            dashboard, ["superset.example"]
+        )
         db.session.commit()
         public_role = security_manager.get_public_role()
         export_permission = security_manager.find_permission_view_menu(
@@ -5965,7 +6066,9 @@ class TestDashboardApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCa
         outcome depends on the Public role (the guest role in this config), so
         the test pins the identity rather than a status code."""
         dashboard = db.session.query(Dashboard).filter_by(slug="world_health").first()
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, ["superset.example"])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(
+            dashboard, ["superset.example"]
+        )
         db.session.commit()
         public_role = security_manager.get_public_role()
         export_permission = security_manager.find_permission_view_menu(

@@ -3570,6 +3570,195 @@ def test_adhoc_column_to_sqla_wraps_undefined_error_in_metadata_lookup(
         )
 
 
+@pytest.mark.parametrize("type_probe_needs_row", [False, True])
+@pytest.mark.parametrize("cte_alias", ["__cte", "cte__"])
+def test_adhoc_column_to_sqla_applies_cte_when_probing(
+    mocker: MockerFixture,
+    type_probe_needs_row: bool,
+    cte_alias: str,
+) -> None:
+    """
+    Type probing an adhoc column on a CTE-backed virtual dataset when
+    ``allows_cte_in_subquery`` is ``False`` must prepend the hoisted CTE
+    definition so the probe executes without failing on an undefined table.
+    """
+    from superset.connectors.sqla.utils import get_columns_description
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+
+    database = Database(database_name="cte_db", sqlalchemy_uri="sqlite://")
+    sqla_table = SqlaTable(
+        table_name="cte_virtual_table",
+        schema="main",
+        sql=(
+            "WITH base AS (SELECT 1 AS id, 'East' AS region) "
+            "SELECT id, region FROM base"
+        ),
+        database=database,
+    )
+
+    mocker.patch.object(SqliteEngineSpec, "allows_cte_in_subquery", False)
+    mocker.patch.object(SqliteEngineSpec, "cte_alias", cte_alias)
+    mocker.patch.object(SqliteEngineSpec, "type_probe_needs_row", type_probe_needs_row)
+    probe_spy = mocker.patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        wraps=get_columns_description,
+    )
+
+    col, _ = sqla_table.adhoc_column_to_sqla(
+        {"label": "reg_u", "sqlExpression": "UPPER(region)"},
+        force_type_check=True,
+    )
+
+    assert col.name == "reg_u"
+    probe_spy.assert_called_once()
+    call_args = probe_spy.call_args
+    probed_sql = (
+        call_args.kwargs["query"] if "query" in call_args.kwargs else call_args.args[3]
+    )
+    assert probed_sql.startswith("WITH ")
+    assert f"{cte_alias} AS (" in probed_sql
+    assert f"FROM {cte_alias}" in probed_sql
+    if type_probe_needs_row:
+        assert "LIMIT 1" in probed_sql
+    else:
+        assert "WHERE 0 = 1" in probed_sql
+
+
+def test_adhoc_column_to_sqla_applies_cte_for_timegrain_probe(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Probing a ``BASE_AXIS`` adhoc column with a ``timeGrain`` on a Jinja-templated
+    CTE virtual dataset renders the template and prepends the CTE before probing.
+    """
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.jinja_context import JinjaTemplateProcessor
+    from superset.utils.core import GenericDataType
+
+    database = Database(database_name="cte_db", sqlalchemy_uri="sqlite://")
+    sqla_table = SqlaTable(
+        table_name="cte_virtual_table",
+        schema="main",
+        sql=(
+            "WITH base AS (SELECT '2024-01-01' AS ds, {{ 10 }} AS val) "
+            "SELECT ds, val FROM base"
+        ),
+        database=database,
+    )
+    template_processor = JinjaTemplateProcessor(database, None, sqla_table)
+
+    mocker.patch.object(SqliteEngineSpec, "allows_cte_in_subquery", False)
+    captured_sql: list[str] = []
+
+    def fake_get_columns_description(
+        _database: Database,
+        _catalog: str | None,
+        _schema: str | None,
+        sql: str,
+    ) -> list[dict[str, object]]:
+        captured_sql.append(sql)
+        return [
+            {
+                "column_name": "ds",
+                "name": "ds",
+                "is_dttm": True,
+                "type": "DATETIME",
+                "type_generic": GenericDataType.TEMPORAL,
+            }
+        ]
+
+    mocker.patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        side_effect=fake_get_columns_description,
+    )
+
+    col, generic_type = sqla_table.adhoc_column_to_sqla(
+        {
+            "label": "day_col",
+            "sqlExpression": "ds",
+            "columnType": "BASE_AXIS",
+            "timeGrain": "P1D",
+        },
+        template_processor=template_processor,
+    )
+
+    assert len(captured_sql) == 1
+    assert captured_sql[0].startswith("WITH ")
+    assert "10 AS val" in captured_sql[0]
+    assert "__cte AS (" in captured_sql[0]
+    assert "FROM __cte" in captured_sql[0]
+    assert col.name == "day_col"
+    assert generic_type == GenericDataType.TEMPORAL
+    assert "DATETIME" in str(col) or "DATE" in str(col)
+
+
+def test_adhoc_column_to_sqla_cte_probe_reports_invalid_column_not_missing_cte(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An invalid adhoc expression on a CTE virtual dataset with
+    ``allows_cte_in_subquery = False`` must fail on the missing column rather
+    than reporting an undefined ``__cte`` table.
+    """
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.exceptions import SupersetGenericDBErrorException
+
+    database = Database(database_name="cte_db", sqlalchemy_uri="sqlite://")
+    sqla_table = SqlaTable(
+        table_name="cte_virtual_table",
+        schema="main",
+        sql="WITH base AS (SELECT 'East' AS region) SELECT region FROM base",
+        database=database,
+    )
+
+    mocker.patch.object(SqliteEngineSpec, "allows_cte_in_subquery", False)
+
+    with pytest.raises(SupersetGenericDBErrorException) as exc_info:
+        sqla_table.adhoc_column_to_sqla(
+            {"label": "bad", "sqlExpression": "UPPER(missing_col)"},
+            force_type_check=True,
+        )
+
+    assert "no such column: missing_col" in exc_info.value.error.message
+    assert "no such table: __cte" not in exc_info.value.error.message
+
+
+def test_adhoc_column_to_sqla_skips_cte_prefix_when_subquery_cte_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    When ``allows_cte_in_subquery`` is ``True``, the virtual CTE stays inside the
+    subquery without prepending ``WITH __cte``.
+    """
+    from superset.connectors.sqla.utils import get_columns_description
+
+    database = Database(database_name="cte_db", sqlalchemy_uri="sqlite://")
+    sqla_table = SqlaTable(
+        table_name="cte_virtual_table",
+        schema="main",
+        sql="WITH base AS (SELECT 'East' AS region) SELECT region FROM base",
+        database=database,
+    )
+
+    probe_spy = mocker.patch(
+        "superset.connectors.sqla.models.get_columns_description",
+        wraps=get_columns_description,
+    )
+
+    col, _ = sqla_table.adhoc_column_to_sqla(
+        {"label": "reg_u", "sqlExpression": "UPPER(region)"},
+        force_type_check=True,
+    )
+
+    assert col.name == "reg_u"
+    call_args = probe_spy.call_args
+    probed_sql = (
+        call_args.kwargs["query"] if "query" in call_args.kwargs else call_args.args[3]
+    )
+    assert not probed_sql.startswith("WITH __cte")
+    assert "AS virtual_table" in probed_sql
+
+
 def test_get_rendered_sql_wraps_type_error(mocker: MockerFixture) -> None:
     """A ``TypeError`` raised by a Python builtin invoked from within the
     template (e.g. ``"','".join(filter_values(...))`` when ``filter_values()``
@@ -3855,3 +4044,23 @@ def test_data_for_slices_builds_verbose_map_once(mocker: MockerFixture) -> None:
 
     assert reads.call_count == 1
     assert [metric["metric_name"] for metric in result["metrics"]] == ["cnt", "total"]
+
+
+def test_interval_is_not_the_default_time_column(
+    mocker: MockerFixture, session: Session
+) -> None:
+    SqlaTable.metadata.create_all(session.get_bind())
+    table = SqlaTable(
+        table_name="t",
+        database=Database(database_name="db", sqlalchemy_uri="duckdb://"),
+    )
+    mocker.patch.object(
+        table,
+        "external_metadata",
+        return_value=[
+            {"column_name": "duration", "type": "INTERVAL"},
+            {"column_name": "ts", "type": "TIMESTAMP"},
+        ],
+    )
+    table.fetch_metadata()
+    assert table.main_dttm_col == "ts"

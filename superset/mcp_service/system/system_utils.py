@@ -34,6 +34,7 @@ from superset.mcp_service.system.schemas import (
     InstanceSummary,
     PopularContent,
     RecentActivity,
+    ReplacedTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -139,15 +140,22 @@ def calculate_instance_summary(
         from flask_appbuilder.security.sqla.models import Role
 
         from superset.extensions import db
+        from superset.models.dashboard import Dashboard
+        from superset.models.slice import Slice
 
         # Add roles count (no DAO available)
         total_roles = db.session.query(Role).count()
 
-        # Calculate average charts per dashboard
         total_dashboards = base_counts.get("total_dashboards", 0)
         total_charts = base_counts.get("total_charts", 0)
+
+        # Average over the charts placed on the dashboards in ``total_dashboards``
+        dashboard_dao = dao_classes["dashboards"]
+        placed_charts = dashboard_dao._apply_base_filter(  # pylint: disable=protected-access
+            db.session.query(Dashboard.id, Slice.id).join(Dashboard.slices)
+        ).count()
         avg_charts_per_dashboard = (
-            (total_charts / total_dashboards) if total_dashboards > 0 else 0
+            (placed_charts / total_dashboards) if total_dashboards > 0 else 0
         )
 
         return InstanceSummary(
@@ -230,6 +238,27 @@ def calculate_feature_availability(
     )
 
 
+def calculate_replaced_tools(
+    base_counts: dict[str, int],
+    time_metrics: dict[str, dict[str, int]],
+    dao_classes: dict[str, Any],
+) -> list[ReplacedTool] | None:
+    """List the built-in tools that extensions have replaced.
+
+    Returns None for users without access to the Extensions page, since the
+    result names installed extensions.
+    """
+    from superset import security_manager
+    from superset.core.mcp.core_mcp_injection import get_replaced_tools
+
+    if not security_manager.can_access("can_read", "Extensions"):
+        return None
+    return [
+        ReplacedTool(name=tool_name, extension_id=extension_id)
+        for tool_name, extension_id in get_replaced_tools().items()
+    ]
+
+
 def redact_data_model_metadata(result: InstanceInfo) -> InstanceInfo:
     """Remove dataset/database counts and activity from instance overview."""
     data = result.model_copy(deep=True)
@@ -251,6 +280,7 @@ INSTANCE_INFO_METRIC_CALCULATORS: dict[str, Callable[..., Any]] = {
     "database_breakdown": calculate_database_breakdown,
     "popular_content": calculate_popular_content,
     "feature_availability": calculate_feature_availability,
+    "replaced_tools": calculate_replaced_tools,
 }
 
 INSTANCE_INFO_TIME_WINDOWS: dict[str, int] = {

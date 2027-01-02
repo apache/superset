@@ -22,12 +22,22 @@ from typing import Any, Optional
 import pytest
 from sqlalchemy import column, table
 from sqlalchemy.dialects import mssql
-from sqlalchemy.dialects.mssql import DATE, NTEXT, NVARCHAR, TEXT, VARCHAR
+from sqlalchemy.dialects.mssql import (
+    DATE,
+    NTEXT,
+    NVARCHAR,
+    pymssql,
+    pyodbc,
+    TEXT,
+    VARCHAR,
+)
+from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.sql import select
-from sqlalchemy.types import String, TypeEngine, UnicodeText
+from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.types import DateTime, String, TypeEngine, UnicodeText
 
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.models.sql_types.mssql_sql_types import GUID
+from superset.models.sql_types.mssql_sql_types import GenericString, GUID
 from superset.utils.core import GenericDataType
 from tests.unit_tests.db_engine_specs.utils import (
     assert_column_spec,
@@ -48,6 +58,17 @@ from tests.unit_tests.fixtures.common import dttm  # noqa: F401
         ("NVARCHAR(10)", UnicodeText, None, GenericDataType.STRING, False),
         ("NTEXT", UnicodeText, None, GenericDataType.STRING, False),
         ("uniqueidentifier", GUID, None, GenericDataType.STRING, False),
+        # T-SQL `timestamp` is a deprecated synonym for `rowversion`, an
+        # auto-generated binary(8) version stamp, not a date or time. Both
+        # spellings must classify the same way and neither is temporal.
+        ("TIMESTAMP", String, None, GenericDataType.STRING, False),
+        ("timestamp", String, None, GenericDataType.STRING, False),
+        ("ROWVERSION", String, None, GenericDataType.STRING, False),
+        ("rowversion", String, None, GenericDataType.STRING, False),
+        # The real T-SQL datetime types stay temporal.
+        ("DATETIME2", DateTime, None, GenericDataType.TEMPORAL, True),
+        ("DATETIMEOFFSET", DateTime, None, GenericDataType.TEMPORAL, True),
+        ("STRING", GenericString, None, GenericDataType.STRING, False),
     ],
 )
 def test_get_column_spec(
@@ -60,6 +81,27 @@ def test_get_column_spec(
     from superset.db_engine_specs.mssql import MssqlEngineSpec as spec  # noqa: N813
 
     assert_column_spec(spec, native_type, sqla_type, attrs, generic_type, is_dttm)
+
+
+def test_azure_synapse_rowversion_is_not_temporal() -> None:
+    # Azure Synapse speaks T-SQL too, so its `timestamp`/`rowversion`
+    # columns are the same binary version stamps as SQL Server's.
+    from superset.db_engine_specs.mssql import AzureSynapseSpec as spec  # noqa: N813
+
+    assert_column_spec(spec, "TIMESTAMP", String, None, GenericDataType.STRING, False)
+    assert_column_spec(spec, "ROWVERSION", String, None, GenericDataType.STRING, False)
+
+
+@pytest.mark.parametrize("native_type", ["timestamp", "rowversion"])
+def test_rowversion_text_filter_compiles(native_type: str) -> None:
+    from superset.db_engine_specs.mssql import MssqlEngineSpec as spec  # noqa: N813
+
+    col = column("version", spec.get_sqla_column_type(native_type))
+    query = select(col).select_from(table("t")).where(col.like("%a%"))
+    sql = str(
+        query.compile(dialect=mssql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert "version LIKE '%a%'" in sql
 
 
 def test_where_clause_n_prefix() -> None:
@@ -96,6 +138,28 @@ def test_where_clause_n_prefix() -> None:
     assert query == query_expected
 
 
+@pytest.mark.parametrize("dialect", [pymssql.dialect(), pyodbc.dialect()])
+def test_where_clause_n_prefix_generic_string(dialect: Dialect) -> None:
+    """
+    The string columns of a virtual dataset can be VARCHAR or NVARCHAR
+    """
+    from superset.db_engine_specs.mssql import MssqlEngineSpec
+
+    sqla_column_type = MssqlEngineSpec.get_column_types("STRING")
+    assert sqla_column_type is not None
+    col = column("col", type_=sqla_column_type[0])
+
+    def compile_(clause: ColumnElement[bool]) -> str:
+        return str(
+            clause.compile(dialect=dialect, compile_kwargs={"literal_binds": True})
+        )
+
+    assert compile_(col == "Paris") == "col = 'Paris'"
+    assert compile_(col == "東京") == "col = N'東京'"
+    assert compile_(col.in_(["O'Hare", "東'京"])) == "col IN ('O''Hare', N'東''京')"
+    assert compile_(col.like("%東京%")) == "col LIKE N'%東京%'"
+
+
 def test_time_exp_mixed_case_col_1y() -> None:
     from superset.db_engine_specs.mssql import MssqlEngineSpec
 
@@ -121,6 +185,10 @@ def test_time_exp_mixed_case_col_1y() -> None:
             "CONVERT(SMALLDATETIME, '2019-01-02 03:04:05', 20)",
         ),
         ("Other", None),
+        # `timestamp`/`rowversion` hold a binary version stamp, so there is
+        # no datetime literal to convert a bound into.
+        ("timestamp", None),
+        ("rowversion", None),
     ],
 )
 def test_convert_dttm(
@@ -1322,3 +1390,52 @@ def test_azure_synapse_metadata() -> None:
     assert "Azure Synapse Analytics" in metadata["description"]
     assert metadata["logo"] == "azure.svg"
     assert "pymssql" in metadata["pypi_packages"]
+
+
+def test_epoch_subsecond_templates_keep_remainder() -> None:
+    """DB Eng Specs (mssql): epoch_ms/epoch_us keep sub-second resolution.
+
+    The generic template divides by 1000 before converting, and T-SQL
+    integer division truncates toward zero, dropping the millisecond /
+    microsecond part of every row and rounding pre-1970 values up into
+    the next second. Whole seconds plus the signed remainder (``%``
+    keeps the dividend's sign) reconstruct the value exactly, and the
+    DATETIME2 base keeps milliseconds off the ``datetime`` 1/300-second
+    grid. The BIGINT cast matters for FLOAT/REAL epoch columns: T-SQL
+    has no ``%`` for float types, so the uncast template would error
+    on them. Azure Synapse speaks the same T-SQL and inherits both.
+    """
+    from superset.db_engine_specs.mssql import AzureSynapseSpec, MssqlEngineSpec
+
+    for spec in (MssqlEngineSpec, AzureSynapseSpec):
+        assert spec.epoch_ms_to_dttm() == (
+            "DATEADD(MILLISECOND, CAST({col} AS BIGINT) % 1000, "
+            "DATEADD(SECOND, CAST({col} AS BIGINT) / 1000, "
+            "CAST('1970-01-01' AS DATETIME2(3))))"
+        )
+        assert spec.epoch_us_to_dttm() == (
+            "DATEADD(MICROSECOND, CAST({col} AS BIGINT) % 1000000, "
+            "DATEADD(SECOND, CAST({col} AS BIGINT) / 1000000, "
+            "CAST('1970-01-01' AS DATETIME2(6))))"
+        )
+
+
+@pytest.mark.parametrize("pdf", ["epoch_ms", "epoch_us"])
+def test_epoch_templates_keep_calculated_column_precedence(pdf: str) -> None:
+    """DB Eng Specs (mssql): a calculated epoch column stays one operand.
+
+    The column is referenced twice (quotient and remainder), so each
+    reference has to stay one operand or ``start_ms + offset_ms`` would
+    bind only its last term to the division and modulo. The BIGINT
+    cast (needed because T-SQL has no ``%`` for FLOAT) is what groups
+    it, so both casts have to wrap the whole expression.
+    """
+    from sqlalchemy import literal_column
+
+    from superset.db_engine_specs.mssql import MssqlEngineSpec
+
+    expr = MssqlEngineSpec.get_timestamp_expr(
+        literal_column("start_ms + offset_ms"), pdf, None
+    )
+    compiled = str(expr.compile(None, dialect=mssql.dialect()))
+    assert compiled.count("CAST(start_ms + offset_ms AS BIGINT)") == 2

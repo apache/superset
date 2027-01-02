@@ -14681,6 +14681,9 @@ msgstr "Automatische Aktualisierung pausieren wenn Registerkarte inaktiv ist"
 msgid "Pause auto-refresh"
 msgstr "Automatische Aktualisierung pausieren"
 
+msgid "Paused: unit no longer available"
+msgstr ""
+
 msgid "Pending"
 msgstr "Ausstehend"
 

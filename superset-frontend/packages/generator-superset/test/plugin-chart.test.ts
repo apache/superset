@@ -20,7 +20,7 @@
 import { dirname, join } from 'path';
 // @ts-ignore -- yeoman-test type resolution differs between local and Docker environments
 import helpers from 'yeoman-test';
-import { cpSync } from 'fs';
+import { cpSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import pluginChartModule from '../generators/plugin-chart';
 
@@ -47,7 +47,6 @@ test('generator-superset:plugin-chart:creates files', async () => {
   result.assertFile([
     '.gitignore',
     'babel.config.js',
-    'jest.config.js',
     'package.json',
     'README.md',
     'src/plugin/buildQuery.ts',
@@ -63,4 +62,20 @@ test('generator-superset:plugin-chart:creates files', async () => {
     'types/external.d.ts',
     'src/images/thumbnail.png',
   ]);
+
+  // The generated plugin must accept the React version Superset itself uses,
+  // otherwise `npm install` in the plugin fails with ERESOLVE.
+  const frontendPackageJson = JSON.parse(
+    readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '../../../package.json'),
+      'utf8',
+    ),
+  );
+  result.assertJsonFileContent('package.json', {
+    peerDependencies: { react: frontendPackageJson.dependencies.react },
+  });
+  result.assertNoJsonFileContent('package.json', {
+    peerDependencies: { '@airbnb/config-babel': '^2.0.1' },
+  });
+  result.assertNoFile('package-lock.json');
 });

@@ -34,9 +34,10 @@ from superset.mcp_service.canvas.tool.preview_widget import (
     _loggable_url,
     _preview_widget_impl,
     NO_RENDERER_MESSAGE,
-    RENDERER_FAILURE_MESSAGE,
-    SAVED_CHART_MESSAGE,
-    UNSUPPORTED_MESSAGE,
+    RENDERER_ANSWERED_NOTHING_REASON,
+    SAVED_CHART_ID_REASON,
+    SAVED_CHART_REASON,
+    UNSUPPORTED_REASON,
 )
 from superset.mcp_service.constants import DEFAULT_MAX_RESPONSE_BYTES
 from superset.mcp_service.utils.response_size_utils import get_response_size_bytes
@@ -115,7 +116,7 @@ def test_any_widget_type_is_drawn_with_the_layers_asked_for() -> None:
     assert "outline" not in result
 
 
-def test_a_saved_chart_is_left_unchecked_instead_of_drawn_empty() -> None:
+def test_a_saved_chart_is_left_undrawn_instead_of_drawn_empty() -> None:
     """Its rows come from the saved chart's own query, which the preview
     doesn't run: drawn without them, it would pass as checked."""
     result, image, post = preview(
@@ -125,21 +126,78 @@ def test_a_saved_chart_is_left_unchecked_instead_of_drawn_empty() -> None:
 
     post.assert_not_called()
     assert image is None
+    response = PreviewWidgetResponse.model_validate(result)
+    assert response.rendered is False
+    assert response.not_rendered_reason == SAVED_CHART_ID_REASON.format(chart_id=3)
+    assert response.warnings == []
+
+
+@pytest.mark.parametrize("include_outline", [False, True])
+def test_a_saved_chart_is_left_undrawn_without_a_renderer_too(
+    app: SupersetApp, include_outline: bool
+) -> None:
+    """Without a renderer, an answer with no rows and nothing else would read
+    as the saved chart's query having run."""
+    app.config["CANVAS_WIDGET_RENDERER_URL"] = None
+
+    result, image, post = preview(
+        {"widgetType": "chart", "props": {"chartId": 3}},
+        answer(),
+        include_outline=include_outline,
+    )
+
+    post.assert_not_called()
+    assert image is None
     assert result["rendered"] is False
-    assert result["warnings"][0] == SAVED_CHART_MESSAGE
-    assert PreviewWidgetResponse.model_validate(result).rendered is False
+    assert result["not_rendered_reason"] == SAVED_CHART_ID_REASON.format(chart_id=3)
+    # Not the outline note, which would say the answer came from its query.
+    assert NO_RENDERER_MESSAGE not in result.get("warnings", [])
+    assert "row_count" not in result
 
 
-def test_the_not_checked_warning_survives_the_cap_on_renderer_hints() -> None:
-    """Ten hints and nothing to check the widget by: the warning that it wasn't
-    checked comes first, so capping the warnings can't drop it."""
+@pytest.mark.parametrize("chart_id", [None, "3", True, 0])
+def test_a_saved_chart_without_a_usable_id_points_at_its_chart_id(
+    chart_id: object,
+) -> None:
+    props = {} if chart_id is None else {"chartId": chart_id}
+
+    result, _, _ = preview({"widgetType": "chart", "props": props}, answer())
+
+    assert result["rendered"] is False
+    assert result["not_rendered_reason"] == SAVED_CHART_REASON
+
+
+@pytest.mark.asyncio
+async def test_the_description_says_what_an_undrawn_widget_means() -> None:
+    """Answers give only the reason: what it means for the caller is said once,
+    in the description, early enough for tool search's shortened one too."""
+    from superset.mcp_service.app import mcp
+    from superset.mcp_service.mcp_config import MCP_TOOL_SEARCH_CONFIG
+    from superset.mcp_service.server import _create_search_result_serializer
+
+    tool = await mcp.get_tool("preview_widget")
+
+    assert tool is not None
+    searched = _create_search_result_serializer(MCP_TOOL_SEARCH_CONFIG)([tool])[0]
+    rule = (
+        "``rendered: false`` means the widget wasn't drawn, for the reason in "
+        "``not_rendered_reason`` or ``error``: don't present it as checked."
+    )
+    for description in (tool.description or "", searched["description"]):
+        assert rule in " ".join(description.split())
+
+
+def test_renderer_hints_with_nothing_to_check_by_leave_the_widget_undrawn() -> None:
+    """Ten hints and nothing to check the widget by: the reason has its own
+    field, so the hints keep all ten places under the cap."""
     hints = [f"Hint {number}" for number in range(10)]
 
     result, image, _ = preview(TABLE, answer(body={"warnings": hints}))
 
     assert image is None
     assert result["rendered"] is False
-    assert result["warnings"] == [RENDERER_FAILURE_MESSAGE, *hints[:9]]
+    assert result["not_rendered_reason"] == RENDERER_ANSWERED_NOTHING_REASON
+    assert result["warnings"] == hints
 
 
 def test_include_outline_asks_for_the_widget_as_text() -> None:
@@ -177,17 +235,21 @@ def test_an_answer_with_no_layer_asked_for_is_not_a_check() -> None:
 
     assert image is None
     assert result["rendered"] is False
-    assert result["warnings"] == [RENDERER_FAILURE_MESSAGE]
+    assert result["not_rendered_reason"] == RENDERER_ANSWERED_NOTHING_REASON
+    assert result["warnings"] == []
 
 
 @pytest.mark.parametrize("status", [404, 501])
-def test_a_type_the_renderer_does_not_draw_gives_one_warning(status: int) -> None:
+def test_a_type_the_renderer_does_not_draw_gives_a_reason(status: int) -> None:
     result, image, _ = preview(TABLE, answer(status=status), include_outline=True)
 
     assert image is None
     assert result["row_count"] == 1
     assert result["rendered"] is False
-    assert result["warnings"] == [UNSUPPORTED_MESSAGE.format(widget_type="table")]
+    assert result["not_rendered_reason"] == UNSUPPORTED_REASON.format(
+        widget_type="table"
+    )
+    assert result["warnings"] == []
     assert "error" not in result
     assert "error_type" not in result
 
@@ -204,7 +266,9 @@ def test_a_type_the_renderer_does_not_draw_is_logged_for_the_operator(
     with caplog.at_level(logging.WARNING, logger=PREVIEW):
         result, _, _ = preview(TABLE, answer(status=status))
 
-    assert result["warnings"] == [UNSUPPORTED_MESSAGE.format(widget_type="table")]
+    assert result["not_rendered_reason"] == UNSUPPORTED_REASON.format(
+        widget_type="table"
+    )
     [record] = [record for record in caplog.records if record.name == PREVIEW]
     assert record.levelno == logging.WARNING
     message = record.getMessage()

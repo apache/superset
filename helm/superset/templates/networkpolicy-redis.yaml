@@ -1,0 +1,61 @@
+{{/*
+
+ Licensed to the Apache Software Foundation (ASF) under one or more
+ contributor license agreements.  See the NOTICE file distributed with
+ this work for additional information regarding copyright ownership.
+ The ASF licenses this file to You under the Apache License, Version 2.0
+ (the "License"); you may not use this file except in compliance with
+ the License.  You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+
+*/}}
+{{- /*
+Skipped when the Redis subchart renders its own NetworkPolicy
+(redis.networkPolicy.enabled) so the Redis pods have a single policy owner.
+*/}}
+{{- if and .Values.redis.enabled (.Values.networkPolicies).enabled (not (.Values.redis.networkPolicy).enabled) }}
+{{- $redisLabels := include "common.labels.matchLabels" .Subcharts.redis }}
+{{- $ports := list (((.Values.redis.master).containerPorts).redis | default 6379 | int) }}
+{{- if eq (.Values.redis.architecture | default "") "replication" }}
+{{- $ports = append $ports (((.Values.redis.replica).containerPorts).redis | default 6379 | int) }}
+{{- end }}
+{{- if (.Values.redis.sentinel).enabled }}
+{{- $ports = append $ports (((.Values.redis.sentinel).containerPorts).sentinel | default 26379 | int) }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-redis-ingress" (include "superset.fullname" .) | trunc 63 | trimSuffix "-" }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "superset.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $redisLabels | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    # Redis-to-Redis traffic (replication / sentinel architectures).
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- $redisLabels | nindent 14 }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "superset.selectorLabels" . | nindent 14 }}
+      ports:
+        # NetworkPolicy matches the destination pod port, not the Service port.
+        {{- range uniq $ports }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+{{- end }}

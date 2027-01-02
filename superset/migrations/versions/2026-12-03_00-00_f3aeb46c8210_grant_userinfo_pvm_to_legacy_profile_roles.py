@@ -34,14 +34,14 @@ case-sensitive backends a role reading ``User`` already holds more than the
 profile page grants.
 
 Revision ID: f3aeb46c8210
-Revises: 2b6281b2a760
+Revises: 5cbb7533c185
 Create Date: 2026-12-03 00:00:00.000000
 
 """
 
 # revision identifiers, used by Alembic.
 revision = "f3aeb46c8210"
-down_revision = "2b6281b2a760"
+down_revision = "5cbb7533c185"
 
 import logging  # noqa: E402
 
