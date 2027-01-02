@@ -37,7 +37,9 @@ export const useDashboardMetadataBar = (dashboardInfo: DashboardInfo) => {
         createdBy: getUserName(dashboardInfo.created_by) || t('Not available'),
         editors:
           dashboardInfo.editors.length > 0
-            ? dashboardInfo.editors.map(getUserName)
+            ? dashboardInfo.editors.map(
+                editor => editor.label || String(editor.id),
+              )
             : t('None'),
         createdOn: dashboardInfo.created_on_delta_humanized,
       },
