@@ -887,7 +887,7 @@ def test_window_pages_accept_only_window_totals(
         return_value=cache,
     )
     page = mocker.MagicMock()
-    page.metric_names = ["revenue", "other"]
+    page.result_metric_names = ["revenue", "other"]
     page.post_processing = [
         {
             "operation": "contribution",
@@ -903,6 +903,40 @@ def test_window_pages_accept_only_window_totals(
     else:
         with pytest.raises(SupersetException, match="Window totals"):
             _inject_contribution_totals(page, "window-key")
+
+
+def test_window_page_accepts_the_totals_of_a_metric_with_a_label(
+    mocker: MockerFixture,
+) -> None:
+    """The totals name a saved metric by its name, not by its label."""
+    from superset.common.query_object import QueryObject
+    from superset.tasks.async_queries import _inject_contribution_totals
+
+    cache = mocker.MagicMock()
+    cache.is_loaded = True
+    cache.df = pd.DataFrame({"revenue": [130]})
+    mocker.patch(
+        "superset.common.utils.query_cache_manager.QueryCacheManager.get",
+        return_value=cache,
+    )
+    datasource = mocker.MagicMock()
+    datasource.verbose_map = {"revenue": "Total revenue"}
+    page = QueryObject(
+        datasource=datasource,
+        columns=["region"],
+        metrics=["revenue"],
+        post_processing=[
+            {
+                "operation": "contribution",
+                "options": {"columns": ["revenue"], "window_row_limit": 6},
+            }
+        ],
+    )
+
+    _inject_contribution_totals(page, "window-key")
+
+    options = page.post_processing[0]["options"]
+    assert options["contribution_totals"] == {"revenue": 130}
 
 
 def test_window_page_refuses_a_percentage_the_window_left_out(
@@ -922,7 +956,7 @@ def test_window_page_refuses_a_percentage_the_window_left_out(
         return_value=cache,
     )
     page = mocker.MagicMock()
-    page.metric_names = ["revenue", "other"]
+    page.result_metric_names = ["revenue", "other"]
     page.post_processing = [
         {
             "operation": "contribution",

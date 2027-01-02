@@ -65,7 +65,7 @@ def full_outer_join_df(
 
 def df_metrics_to_num(df: pd.DataFrame, query_object: QueryObject) -> None:
     """Converting metrics to numeric when pandas.read_sql cannot"""
-    df_columns_to_num(df, query_object.metric_names)
+    df_columns_to_num(df, query_object.result_metric_names)
 
 
 def df_columns_to_num(df: pd.DataFrame, columns: Collection[str]) -> None:

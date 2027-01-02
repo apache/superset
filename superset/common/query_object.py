@@ -456,6 +456,16 @@ class QueryObject:  # pylint: disable=too-many-instance-attributes
         )
 
     @property
+    def result_metric_names(self) -> list[str]:
+        """
+        Return the metrics' column names in the query result.
+
+        A saved metric is selected by its name. ``metric_names`` gives its label
+        instead when it has one, so it does not match the columns of a result.
+        """
+        return get_metric_names(self.metrics or [])
+
+    @property
     def is_datasource_metadata_request(self) -> bool:
         """Whether this query asks only for datasource metadata and selects nothing.
 

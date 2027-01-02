@@ -58,7 +58,7 @@ def test_is_datetime_series():
 def test_df_metrics_to_num_converts_string_numerics():
     """Test that string-encoded numeric columns (e.g. from ClickHouse) are converted."""
     query_object = MagicMock()
-    query_object.metric_names = ["sum_col", "mixed_col", "text_col"]
+    query_object.result_metric_names = ["sum_col", "mixed_col", "text_col"]
     df = pd.DataFrame(
         {
             "sum_col": pd.Series(["100", "200", "300"], dtype=object),
@@ -93,7 +93,7 @@ def test_df_metrics_to_num_converts_string_dtype_numerics(dtype: Any) -> None:
     hands back ClickHouse's string ``SUM()`` results.
     """
     query_object = MagicMock()
-    query_object.metric_names = ["sum_col", "text_col"]
+    query_object.result_metric_names = ["sum_col", "text_col"]
     df = pd.DataFrame(
         {
             "sum_col": pd.Series(["100", "200", None], dtype=dtype),
@@ -107,6 +107,21 @@ def test_df_metrics_to_num_converts_string_dtype_numerics(dtype: Any) -> None:
     assert pd.isna(df["sum_col"].iloc[2])
     assert not pd.api.types.is_numeric_dtype(df["text_col"])
     assert not pd.api.types.is_numeric_dtype(df["dim_col"])
+
+
+def test_df_metrics_to_num_converts_a_saved_metric_with_a_label() -> None:
+    """The result names a saved metric's column by its name, not by its label."""
+    datasource = MagicMock()
+    datasource.verbose_map = {"sum_col": "Total sales"}
+    query_object = QueryObject(
+        datasource=datasource, columns=["dim_col"], metrics=["sum_col"]
+    )
+    df = pd.DataFrame({"dim_col": ["1", "2"], "sum_col": ["100", "200"]}, dtype=object)
+
+    dataframe_utils.df_metrics_to_num(df, query_object)
+
+    assert df["sum_col"].tolist() == [100, 200]
+    assert df["dim_col"].tolist() == ["1", "2"]
 
 
 @pytest.mark.parametrize(
