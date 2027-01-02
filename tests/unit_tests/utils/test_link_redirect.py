@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import pytest
 from flask import Flask
@@ -113,6 +113,157 @@ def test_html_without_links(app: Flask) -> None:
     assert process_html_links(html) == html
 
 
+@pytest.mark.parametrize(
+    "href, target",
+    [
+        # Protocol-relative: no scheme for urlparse to read, but the
+        # recipient's mail client resolves it against https.
+        ("//evil.example/page", "https://evil.example/page"),
+        # Backslash spellings of the same protocol-relative URL; browsers
+        # treat backslashes as forward slashes in special schemes.
+        ("\\\\evil.example/page", "https://evil.example/page"),
+        ("/\\evil.example/page", "https://evil.example/page"),
+        # Absolute URL whose path merely contains a redirect segment. Only
+        # a link that already points at this deployment's own redirect
+        # page may skip the rewrite.
+        (
+            "https://evil.example/redirect/page",
+            "https://evil.example/redirect/page",
+        ),
+        # Special-scheme URLs with missing or backslash slashes still name
+        # a host when a browser parses them.
+        ("https:evil.example/page", "https://evil.example/page"),
+        ("https:/evil.example/page", "https://evil.example/page"),
+        ("https:\\\\evil.example/page", "https://evil.example/page"),
+        # Leading C0 controls: the WHATWG URL parser removes them (and any
+        # leading space) before parsing, so these navigate exactly like
+        # the spellings without them. Keeping the control character would
+        # either miss the protocol-relative form entirely or build a
+        # malformed ``https://://`` target from the absolute form.
+        ("\x01//evil.example/page", "https://evil.example/page"),
+        ("\x01https://evil.example/page", "https://evil.example/page"),
+        (" \x01\x02https://evil.example/page", "https://evil.example/page"),
+        ("&#x01;//evil.example/page", "https://evil.example/page"),
+    ],
+)
+def test_external_link_spellings_are_rewritten(
+    app: Flask, href: str, target: str
+) -> None:
+    """Every spelling a browser resolves to an external host must go
+    through the redirect warning page, with the target canonicalised to
+    an absolute http(s) URL the warning page will follow."""
+    html = f'<a href="{href}">Click</a>'
+    result = process_html_links(html)
+    assert f"/redirect/?url={quote(target, safe='')}" in result
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "//superset.example.com/dashboard/1",
+        "\\\\superset.example.com/dashboard/1",
+        "https:superset.example.com/dashboard/1",
+        # Leading C0 controls do not make an internal link external.
+        "\x01https://superset.example.com/dashboard/1",
+        "\x01//superset.example.com/dashboard/1",
+        "\x01/dashboard/1",
+        # Already pointing at this deployment's redirect page.
+        "https://superset.example.com/redirect/?url=https%3A%2F%2Fevil.example",
+        "/redirect/?url=https%3A%2F%2Fevil.example",
+    ],
+)
+def test_internal_link_spellings_are_not_rewritten(app: Flask, href: str) -> None:
+    html = f'<a href="{href}">Dashboard</a>'
+    assert process_html_links(html) == html
+
+
+def test_unparseable_href_does_not_block_other_links(app: Flask) -> None:
+    """One href whose authority ``urlparse`` rejects (an unterminated IPv6
+    literal) is left as written; it must not stop the ordinary external
+    link next to it from being rewritten."""
+    bad = '<a href="https://[::1/page">Bad</a>'
+    html = bad + '<a href="https://evil.example/page">Click</a>'
+    result = process_html_links(html)
+    assert bad in result
+    target = "https://evil.example/page"
+    assert f"/redirect/?url={quote(target, safe='')}" in result
+
+
+@pytest.mark.parametrize(
+    "href, target",
+    [
+        # Percent-encoded TAB/LF/CR in the query is data the recipient's
+        # browser sends to the external site (a prefilled issue body, say),
+        # not a browser-stripped control character, so the target keeps it
+        # exactly as written.
+        (
+            "https://external.example/issues/new?body=line1%0Aline2",
+            "https://external.example/issues/new?body=line1%0Aline2",
+        ),
+        (
+            "https://external.example/search?q=a%09b%0Dc",
+            "https://external.example/search?q=a%09b%0Dc",
+        ),
+        # Backslashes in the query and fragment are literal characters
+        # there, unlike in the path where a browser reads them as
+        # slashes. They are percent-encoded in the target: the data
+        # reaches the receiving site unchanged once decoded, and the
+        # warning page, which refuses any target carrying a literal
+        # backslash, still offers its Continue flow.
+        (
+            "https://external.example/page?q=a\\b#frag\\c",
+            "https://external.example/page?q=a%5Cb#frag%5Cc",
+        ),
+        (
+            "https://external.example\\page?q=a\\b",
+            "https://external.example/page?q=a%5Cb",
+        ),
+        # Spellings that need a scheme and authority supplied still keep
+        # the remainder as written.
+        (
+            "\\\\evil.example/page?body=line1%0Aline2&q=a\\b",
+            "https://evil.example/page?body=line1%0Aline2&q=a%5Cb",
+        ),
+        (
+            "https:evil.example/page?body=line1%0Aline2",
+            "https://evil.example/page?body=line1%0Aline2",
+        ),
+    ],
+)
+def test_rewritten_target_keeps_remainder_as_written(
+    app: Flask, href: str, target: str
+) -> None:
+    """Only the scheme and host are canonicalised for classification; the
+    path, query and fragment reach the warning page as written."""
+    html = f'<a href="{href}">Click</a>'
+    result = process_html_links(html)
+    assert f"/redirect/?url={quote(target, safe='')}" in result
+
+
+def test_query_backslash_target_is_accepted_by_warning_page(app: Flask) -> None:
+    """A rewritten link whose query carries a backslash must not strand
+    the recipient: the warning page refuses any target with a literal
+    backslash, so the target percent-encodes it, and decoding the
+    query value at the receiving site restores the original data."""
+    html = '<a href="//evil.example/page?q=a\\b#frag\\c">Click</a>'
+    result = process_html_links(html)
+    encoded = result.split("/redirect/?url=")[1].split('"')[0]
+    target = unquote(encoded)
+    assert "\\" not in target
+    assert parse_qs(urlparse(target).query) == {"q": ["a\\b"]}
+    assert unquote(urlparse(target).fragment) == "frag\\c"
+
+
+def test_rewritten_target_decodes_html_entities(app: Flask) -> None:
+    """The href as written in HTML carries ``&amp;`` for a query separator;
+    the redirect target must be the URL the browser would have followed,
+    with a plain ``&``."""
+    html = '<a href="https://evil.example/?a=1&amp;b=2">Click</a>'
+    result = process_html_links(html)
+    target = "https://evil.example/?a=1&b=2"
+    assert f"/redirect/?url={quote(target, safe='')}" in result
+
+
 # --------------------------------------------------------------------------- #
 # is_safe_redirect_url
 # --------------------------------------------------------------------------- #
@@ -207,6 +358,28 @@ def test_normalize_rewrites_backslashes(app: Flask) -> None:
 
 def test_normalize_strips_control_chars(app: Flask) -> None:
     assert normalize_redirect_url("/a%09b\tc") == "/abc"
+
+
+def test_normalize_strips_leading_and_trailing_c0_controls(app: Flask) -> None:
+    """The WHATWG URL parser removes leading/trailing C0 controls and
+    space before parsing, so normalization must too; a C0 control inside
+    the URL is not removed and stays."""
+    assert normalize_redirect_url("\x01//evil.example/page") == "//evil.example/page"
+    assert (
+        normalize_redirect_url(" \x01\x1fhttps://evil.example/page\x02")
+        == "https://evil.example/page"
+    )
+    assert normalize_redirect_url("%09\x01//evil.example") == "//evil.example"
+    assert (
+        normalize_redirect_url("https://evil.example/pa\x01th")
+        == "https://evil.example/pa\x01th"
+    )
+
+
+def test_leading_c0_controls_do_not_change_safety(app: Flask) -> None:
+    assert not is_safe_redirect_url("\x01//evil.example/x")
+    assert not is_safe_redirect_url("\x01https://evil.example/x")
+    assert is_safe_redirect_url("\x01https://superset.example.com/dashboard/1")
 
 
 def test_validated_and_normalized_target_share_host(app: Flask) -> None:
