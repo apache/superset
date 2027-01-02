@@ -104,11 +104,16 @@ class TestDashboard(SupersetTestCase):
             positions[id] = d
         return positions
 
+    @pytest.mark.usefixtures("load_birth_names_dashboard_with_slices")
     def test_get_dashboard(self):
-        for dash in db.session.query(Dashboard):
-            assert escape(dash.dashboard_title) in self.client.get(dash.url).get_data(
-                as_text=True
-            )
+        # Check a dashboard this test owns, as a user who can see it. Iterating
+        # every dashboard anonymously only passed when none were left over
+        # from earlier files (unpublished ones redirect to the login page).
+        self.login(ADMIN_USERNAME)
+        dash = db.session.query(Dashboard).filter_by(slug="births").one()
+        assert escape(dash.dashboard_title) in self.client.get(dash.url).get_data(
+            as_text=True
+        )
 
     def test_superset_dashboard_url(self):
         url_for("Superset.dashboard", dashboard_id_or_slug=1)

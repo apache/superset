@@ -78,6 +78,11 @@ REPORTS_GAMMA_USER = "reports_gamma"
 
 
 class TestReportSchedulesApi(SupersetTestCase):
+    @staticmethod
+    def _delete_dashboard(dashboard: Dashboard) -> None:
+        db.session.delete(dashboard)
+        db.session.commit()
+
     @pytest.fixture
     def sip_schedule_cleanup(self) -> Iterator[None]:
         """Remove schedules created by dynamic-executor API scenarios."""
@@ -2968,7 +2973,10 @@ class TestReportSchedulesApi(SupersetTestCase):
         """
         ReportSchedule API: POST with nativeFilters containing garbage data returns 422
         """
-        dashboard = db.session.query(Dashboard).first()
+        # A dashboard of its own, rather than whichever one an earlier test
+        # file happened to leave behind.
+        dashboard = self.insert_dashboard("native filters report", None, [])
+        self.addCleanup(self._delete_dashboard, dashboard)
         self.login(ADMIN_USERNAME)
         report_schedule_data = {
             "type": ReportScheduleType.REPORT,
@@ -2992,7 +3000,10 @@ class TestReportSchedulesApi(SupersetTestCase):
         """
         ReportSchedule API: POST with nativeFilters missing required keys returns 422
         """
-        dashboard = db.session.query(Dashboard).first()
+        # A dashboard of its own, rather than whichever one an earlier test
+        # file happened to leave behind.
+        dashboard = self.insert_dashboard("native filters report", None, [])
+        self.addCleanup(self._delete_dashboard, dashboard)
         self.login(ADMIN_USERNAME)
         report_schedule_data = {
             "type": ReportScheduleType.REPORT,
@@ -3020,7 +3031,10 @@ class TestReportSchedulesApi(SupersetTestCase):
         """
         ReportSchedule API: POST with nativeFilterId not on dashboard returns 422
         """
-        dashboard = db.session.query(Dashboard).first()
+        # A dashboard of its own, rather than whichever one an earlier test
+        # file happened to leave behind.
+        dashboard = self.insert_dashboard("native filters report", None, [])
+        self.addCleanup(self._delete_dashboard, dashboard)
         self.login(ADMIN_USERNAME)
         report_schedule_data = {
             "type": ReportScheduleType.REPORT,
