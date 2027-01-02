@@ -57,6 +57,13 @@ def schema_allows_file_upload(
     if not database.allow_file_upload:
         return False
     if schemas := database.get_schema_access_for_file_upload():
+        # The schema allow-list narrows where uploads may land; it does not by
+        # itself grant write access to the connection. Require the same
+        # ``can_access_database`` check as the no-allow-list branch below, so
+        # the allow-list acts as an additional restriction on top of it rather
+        # than a replacement for it.
+        if not security_manager.can_access_database(database):
+            return False
         if schema is None:
             return False
         if engine_resolved:

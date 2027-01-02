@@ -25,7 +25,7 @@ from flask_babel import lazy_gettext as _
 from sqlalchemy import or_
 from werkzeug.datastructures import FileStorage
 
-from superset import db
+from superset import db, security_manager
 from superset.commands.base import BaseCommand
 from superset.commands.database.exceptions import (
     DatabaseNotFoundError,
@@ -166,21 +166,7 @@ class UploadCommand(BaseCommand):
 
         catalog = model.get_default_catalog()
 
-        catalog_filter = (
-            or_(SqlaTable.catalog == catalog, SqlaTable.catalog.is_(None))
-            if catalog is not None
-            else SqlaTable.catalog.is_(None)
-        )
-        sqla_table = (
-            db.session.query(SqlaTable)
-            .filter(
-                SqlaTable.table_name == table_name,
-                SqlaTable.schema == schema,
-                SqlaTable.database_id == self._model_id,
-                catalog_filter,
-            )
-            .one_or_none()
-        )
+        sqla_table = self._existing_dataset_for_upload(table_name, schema, catalog)
         if not sqla_table:
             from superset.subjects.utils import get_user_subject
 
@@ -248,6 +234,37 @@ class UploadCommand(BaseCommand):
 
         if reuploaded:
             self._repair_partition_mapping(sqla_table, before=False)
+
+    def _existing_dataset_for_upload(
+        self, table_name: str, schema: Optional[str], catalog: Optional[str]
+    ) -> Optional[SqlaTable]:
+        """Return the visible dataset over the upload target, if any.
+
+        When one exists the upload re-uploads onto it: ``reader.read`` replaces
+        the physical table's contents and ``fetch_metadata`` rewrites the
+        dataset's columns. Require edit rights first, mirroring
+        ``UpdateDatasetCommand``. The check is made here because the physical
+        write lands in the analytics database outside this command's metadata
+        transaction and would not roll back.
+        """
+        catalog_filter = (
+            or_(SqlaTable.catalog == catalog, SqlaTable.catalog.is_(None))
+            if catalog is not None
+            else SqlaTable.catalog.is_(None)
+        )
+        sqla_table = (
+            db.session.query(SqlaTable)
+            .filter(
+                SqlaTable.table_name == table_name,
+                SqlaTable.schema == schema,
+                SqlaTable.database_id == self._model_id,
+                catalog_filter,
+            )
+            .one_or_none()
+        )
+        if sqla_table:
+            security_manager.raise_for_editorship(sqla_table)
+        return sqla_table
 
     @staticmethod
     def _repair_partition_mapping(sqla_table: SqlaTable, *, before: bool) -> None:

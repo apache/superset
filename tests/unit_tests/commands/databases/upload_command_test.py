@@ -269,6 +269,10 @@ def test_schema_allows_file_upload_explicit_schema_exact_match(
 ) -> None:
     from superset.views.database.validators import schema_allows_file_upload
 
+    mocker.patch(
+        "superset.views.database.validators.security_manager.can_access_database",
+        return_value=True,
+    )
     database = mocker.MagicMock()
     database.allow_file_upload = True
     database.get_schema_access_for_file_upload.return_value = allowed
@@ -296,10 +300,45 @@ def test_schema_allows_file_upload_engine_resolved_case_insensitive(
 ) -> None:
     from superset.views.database.validators import schema_allows_file_upload
 
+    mocker.patch(
+        "superset.views.database.validators.security_manager.can_access_database",
+        return_value=True,
+    )
     database = mocker.MagicMock()
     database.allow_file_upload = True
     database.get_schema_access_for_file_upload.return_value = allowed
     assert schema_allows_file_upload(database, schema, engine_resolved=True) is expected
+
+
+@pytest.mark.parametrize("engine_resolved", [False, True])
+def test_schema_allows_file_upload_requires_database_access_with_allowlist(
+    engine_resolved: bool,
+    mocker: MockerFixture,
+) -> None:
+    """With a configured schema allow-list, a matching schema is not enough:
+    the caller must also be able to access the database connection. The
+    allow-list narrows where uploads land, it does not grant access to the
+    connection on its own."""
+    from superset.views.database.validators import schema_allows_file_upload
+
+    can_access = mocker.patch(
+        "superset.views.database.validators.security_manager.can_access_database",
+    )
+    database = mocker.MagicMock()
+    database.allow_file_upload = True
+    database.get_schema_access_for_file_upload.return_value = {"public"}
+
+    can_access.return_value = False
+    assert (
+        schema_allows_file_upload(database, "public", engine_resolved=engine_resolved)
+        is False
+    )
+
+    can_access.return_value = True
+    assert (
+        schema_allows_file_upload(database, "public", engine_resolved=engine_resolved)
+        is True
+    )
 
 
 def _stub_run_environment(mocker: MockerFixture) -> MagicMock:
@@ -404,6 +443,75 @@ def test_run_proceeds_when_no_soft_deleted_twin(
     reader.read.assert_called_once()
 
 
+def test_run_blocks_reupload_without_edit_rights(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """Re-uploading onto an existing dataset requires edit rights on that
+    dataset. A user without them is refused BEFORE any file contents are
+    written, mirroring ``UpdateDatasetCommand``.
+
+    Without the gate the physical table would be dropped/recreated by
+    ``reader.read`` — outside the metadata transaction, so it would not roll
+    back — before the dataset's columns were rewritten.
+    """
+    from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+    from superset.exceptions import SupersetSecurityException
+
+    _stub_run_environment(mocker)
+    existing = MagicMock()
+    db_mock = mocker.patch("superset.commands.database.uploaders.base.db")
+    db_mock.session.query.return_value.filter.return_value.one_or_none.return_value = (
+        existing
+    )
+    editorship = mocker.patch(
+        "superset.commands.database.uploaders.base.security_manager.raise_for_editorship",  # noqa: E501
+        side_effect=SupersetSecurityException(
+            SupersetError(
+                error_type=SupersetErrorType.MISSING_OWNERSHIP_ERROR,
+                message="no edit rights",
+                level=ErrorLevel.ERROR,
+            )
+        ),
+    )
+
+    reader = MagicMock()
+    command = UploadCommand(
+        model_id=1, table_name="t", file=_file(b"x"), schema=None, reader=reader
+    )
+    with pytest.raises(SupersetSecurityException):
+        command.run()
+
+    editorship.assert_called_once_with(existing)
+    # The gate must fire before the file contents are written.
+    reader.read.assert_not_called()
+
+
+def test_run_allows_reupload_with_edit_rights(
+    app_context: None, mocker: MockerFixture
+) -> None:
+    """Control: an editor of the existing dataset may re-upload, and the file
+    contents are written as before."""
+    _stub_run_environment(mocker)
+    existing = MagicMock()
+    db_mock = mocker.patch("superset.commands.database.uploaders.base.db")
+    db_mock.session.query.return_value.filter.return_value.one_or_none.return_value = (
+        existing
+    )
+    editorship = mocker.patch(
+        "superset.commands.database.uploaders.base.security_manager.raise_for_editorship",  # noqa: E501
+    )
+    mocker.patch.object(UploadCommand, "_repair_partition_mapping")
+
+    reader = MagicMock()
+    command = UploadCommand(
+        model_id=1, table_name="t", file=_file(b"x"), schema=None, reader=reader
+    )
+    command.run()
+
+    editorship.assert_called_once_with(existing)
+    reader.read.assert_called_once()
+
+
 def test_run_sets_default_catalog_on_dataset_creation(
     app_context: None, mocker: MockerFixture
 ) -> None:
@@ -446,6 +554,9 @@ def test_run_updates_catalog_on_existing_dataset_with_none_catalog(
     db_mock = mocker.patch("superset.commands.database.uploaders.base.db")
     db_mock.session.query.return_value.filter.return_value.one_or_none.return_value = (
         existing_table
+    )
+    mocker.patch(
+        "superset.commands.database.uploaders.base.security_manager.raise_for_editorship",  # noqa: E501
     )
 
     reader = MagicMock()
