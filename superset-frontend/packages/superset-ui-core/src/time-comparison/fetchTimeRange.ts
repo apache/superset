@@ -23,6 +23,7 @@ import {
   getClientErrorObject,
   ensureIsArray,
   getTimeFormatter,
+  type RequestConfig,
 } from '@superset-ui/core';
 import { extendedDayjs } from '@superset-ui/core/utils/dates';
 
@@ -146,3 +147,23 @@ export const fetchTimeRange = async (
     };
   }
 };
+
+export type ResolvedTimeRange = {
+  since: string | null;
+  until: string | null;
+};
+
+export type TimeRangeRequestOptions = Pick<
+  RequestConfig,
+  'timeout' | 'fetchRetryOptions'
+>;
+
+export const formatResolvedTimeRange = (
+  { since, until }: ResolvedTimeRange,
+  dateFormat?: string,
+): string =>
+  formatTimeRange(
+    buildTimeRangeString(since ?? '', until ?? ''),
+    'col',
+    dateFormat,
+  );

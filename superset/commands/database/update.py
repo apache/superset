@@ -22,6 +22,7 @@ from functools import partial
 from typing import Any
 
 from flask_appbuilder.models.sqla import Model
+from sqlalchemy.exc import IntegrityError
 
 from superset import db, security_manager
 from superset.commands.base import BaseCommand
@@ -93,6 +94,7 @@ class UpdateDatabaseCommand(BaseCommand):
         # `get_default_catalog` would raise an exception. We need to
         # gracefully handle that so that the connection can be fixed.
         original_database_name = self._model.database_name
+        original_allow_multi_catalog = self._original_allow_multi_catalog()
         force_update: bool = False
         try:
             original_catalog = self._model.get_default_catalog()
@@ -103,6 +105,22 @@ class UpdateDatabaseCommand(BaseCommand):
         # build new DB
         database = DatabaseDAO.update(self._model, self._properties)
         database.set_sqlalchemy_uri(database.sqlalchemy_uri)
+        try:
+            # Surface the UPDATE here rather than at the transaction decorator's
+            # commit, so a duplicate name can be reported as a validation error.
+            db.session.flush()
+        except IntegrityError as ex:
+            # Only a name collision becomes the validation error; anything else
+            # (e.g. a client-supplied ``uuid`` already in use) keeps its own path.
+            db.session.rollback()  # pylint: disable=consider-using-transaction
+            name = self._properties.get("database_name")
+            if name and not DatabaseDAO.validate_update_uniqueness(
+                self._model_id, name
+            ):
+                raise DatabaseInvalidError(
+                    exceptions=[DatabaseExistsValidationError()]
+                ) from ex
+            raise
 
         new_catalog = database.get_default_catalog()
 
@@ -111,7 +129,7 @@ class UpdateDatabaseCommand(BaseCommand):
         # update we don't update the assets
         if (
             (force_update or new_catalog != original_catalog)
-            and not self._model.allow_multi_catalog
+            and not original_allow_multi_catalog
             and not database.allow_multi_catalog
         ):
             self._update_catalog_attribute(self._model.id, new_catalog)
@@ -249,6 +267,20 @@ class UpdateDatabaseCommand(BaseCommand):
         except OAuth2Error:
             return client_info
 
+    def _original_allow_multi_catalog(self) -> bool:
+        """
+        Read the setting before the update: the DAO applies the update to this same
+        object. The property needs the engine spec and so the password, which may be
+        what this update repairs, so read the stored value. An unreadable ``extra``
+        must not block fixing the connection either.
+        """
+        assert self._model
+        try:
+            extra = json.loads(self._model.extra or "{}")
+            return bool(extra.get("allow_multi_catalog", False))
+        except Exception:
+            return False
+
     def _update_catalog_attribute(
         self,
         database_id: int,
@@ -280,13 +312,6 @@ class UpdateDatabaseCommand(BaseCommand):
             )
 
     def validate(self) -> None:
-        if database_name := self._properties.get("database_name"):
-            if not DatabaseDAO.validate_update_uniqueness(
-                self._model_id,
-                database_name,
-            ):
-                raise DatabaseInvalidError(exceptions=[DatabaseExistsValidationError()])
-
         if self._model:
             self._check_no_unsafe_secret_rebind()
 
@@ -306,12 +331,12 @@ class UpdateDatabaseCommand(BaseCommand):
         model = self._model
         assert model is not None
 
-        connection_identity_changed = False
+        destination_changed = False
         submitted_password: str | None = None
 
         if "sqlalchemy_uri" in self._properties:
             submitted_uri = self._properties["sqlalchemy_uri"] or ""
-            connection_identity_changed = uri_identity_changed(
+            destination_changed = uri_identity_changed(
                 model.sqlalchemy_uri,
                 submitted_uri,
                 model.extra,
@@ -325,9 +350,9 @@ class UpdateDatabaseCommand(BaseCommand):
         if "extra" in self._properties and engine_params_changed(
             model.extra, self._properties["extra"]
         ):
-            connection_identity_changed = True
+            destination_changed = True
 
-        if connection_identity_changed:
+        if destination_changed:
             # The URI password is only one of the secrets that can silently
             # carry over onto a changed destination. `encrypted_extra` (e.g.
             # a service-account key or OAuth2 client secret) is reattached

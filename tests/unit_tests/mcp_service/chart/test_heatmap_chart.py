@@ -28,7 +28,10 @@ from typing import Any
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from superset.mcp_service.chart.chart_utils import map_heatmap_config
+from superset.mcp_service.chart.chart_utils import (
+    map_heatmap_config,
+    merge_form_data_for_update,
+)
 from superset.mcp_service.chart.schemas import ChartConfig, HeatmapChartConfig
 
 
@@ -344,3 +347,45 @@ class TestHeatmapRecommendationCategory:
         )
 
         assert "heatmap_v2" in _CHART_TYPE_ADAPTERS
+
+
+class TestHeatmapPartialUpdate:
+    """update_chart keeps saved heatmap controls the update leaves out."""
+
+    _AXES = {
+        "chart_type": "heatmap_v2",
+        "x_axis": {"name": "day"},
+        "y_axis": {"name": "hour"},
+    }
+
+    def _merge(self, update: dict[str, Any]) -> dict[str, Any]:
+        saved = {
+            **self._AXES,
+            "metric": {"name": "visits", "aggregate": "SUM"},
+            "normalize_across": "x",
+            "normalized": True,
+            "row_limit": 77,
+        }
+        existing = map_heatmap_config(HeatmapChartConfig.model_validate(saved))
+        config = HeatmapChartConfig.model_validate({**self._AXES, **update})
+        return merge_form_data_for_update(existing, map_heatmap_config(config), config)
+
+    def test_metric_only_update_keeps_omitted_controls(self) -> None:
+        merged = self._merge({"metric": {"name": "visits", "aggregate": "COUNT"}})
+        assert merged["metric"]["label"] == "COUNT(visits)"
+        assert merged["normalize_across"] == "x"
+        assert merged["normalized"] is True
+        assert merged["row_limit"] == 77
+
+    def test_explicit_values_replace_saved_controls(self) -> None:
+        merged = self._merge(
+            {
+                "metric": {"name": "visits", "aggregate": "COUNT"},
+                "normalize_across": "heatmap",
+                "normalized": False,
+                "row_limit": 10000,
+            }
+        )
+        assert merged["normalize_across"] == "heatmap"
+        assert merged["normalized"] is False
+        assert merged["row_limit"] == 10000

@@ -19,8 +19,9 @@
 
 import json  # noqa: TID251
 import logging
+from functools import partial
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import Any, cast, Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -54,9 +55,15 @@ from superset.common.chart_data import ChartDataResultType
 from superset.common.query_context import QueryContext
 from superset.common.query_object import QueryObject
 from superset.connectors.sqla.models import Database, SqlaTable
+from superset.constants import EMPTY_FILTER_SQL_EXPRESSION
 from superset.errors import SupersetErrorType
-from superset.exceptions import SupersetSecurityException
+from superset.exceptions import (
+    OAuth2Error,
+    OAuth2RedirectError,
+    SupersetSecurityException,
+)
 from superset.extensions import appbuilder
+from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
 from superset.security import manager as security_manager_module
 from superset.security.manager import (
@@ -67,7 +74,8 @@ from superset.security.manager import (
 )
 from superset.sql.parse import Table
 from superset.superset_typing import AdhocColumn, AdhocMetric
-from superset.utils.core import DatasourceName, override_user
+from superset.utils.core import DatasourceName, DatasourceType, override_user
+from tests.integration_tests.conftest import with_feature_flags
 
 
 def test_security_manager(app_context: None) -> None:
@@ -368,6 +376,7 @@ def test_raise_for_access_guest_user_deck_multi_child_requires_child_datasource(
     )
 
     child_datasource: MagicMock = mocker.MagicMock(id=7, type="table")
+    child_datasource.column_names = ["LON", "LAT"]
     other_datasource: MagicMock = mocker.MagicMock(id=8, type="table")
 
     parent_slc = mocker.MagicMock()
@@ -405,6 +414,70 @@ def test_raise_for_access_guest_user_deck_multi_child_requires_child_datasource(
     query_context.datasource = other_datasource
     with pytest.raises(SupersetSecurityException):
         sm.raise_for_access(query_context=query_context)
+
+
+@pytest.mark.parametrize("result_type", ["samples", "drill_detail"])
+def test_raise_for_access_guest_user_deck_multi_child_row_expanding_rejected(
+    mocker: MockerFixture,
+    app_context: None,
+    result_type: str,
+) -> None:
+    """
+    A layer request reached through a valid container is still limited to the
+    result types the layer renders: asking the layer for ``samples`` or
+    ``drill_detail`` is rejected before any datasource lookup, while the
+    ``results`` request ``Multi.tsx`` sends keeps working.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "is_guest_user", return_value=True)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "can_access_schema", return_value=False)
+    mocker.patch.object(sm, "is_editor", return_value=False)
+    mocker.patch.object(sm, "can_access_dashboard", return_value=True)
+    mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=None)
+    mocker.patch(
+        "superset.is_feature_enabled",
+        side_effect=lambda feature: feature == "EMBEDDED_SUPERSET",
+    )
+
+    child_datasource: MagicMock = mocker.MagicMock(id=7, type="table")
+    child_datasource.column_names = ["LON", "LAT"]
+    parent_slc = mocker.MagicMock()
+    parent_slc.params = json.dumps({"viz_type": "deck_multi", "deck_slices": [42]})
+    child_slc = mocker.MagicMock(datasource_id=7, datasource_type="table")
+    dashboard = mocker.MagicMock()
+    dashboard.slices = [parent_slc]
+
+    query_mock = mocker.patch.object(sm.session, "query")
+    query_mock.return_value.filter.return_value.one_or_none.side_effect = [
+        dashboard,
+        parent_slc,
+        child_slc,
+    ]
+
+    query_context = mocker.MagicMock()
+    query_context.slice_ = None
+    query_context.datasource = child_datasource
+    query_context.result_type = "results"
+    query_context.form_data = {
+        "dashboardId": 10,
+        "slice_id": 42,
+        "parent_slice_id": 41,
+    }
+    query_context.queries = [
+        SimpleNamespace(columns=["LON", "LAT"], metrics=[], result_type=None)
+    ]
+
+    # The request Multi.tsx sends for the layer is granted.
+    sm.raise_for_access(query_context=query_context)
+
+    query_context.queries[0].result_type = result_type
+    with pytest.raises(SupersetSecurityException) as excinfo:
+        sm.raise_for_access(query_context=query_context)
+    assert (
+        excinfo.value.error.error_type
+        == SupersetErrorType.DASHBOARD_SECURITY_ACCESS_ERROR
+    )
 
 
 def test_raise_for_access_guest_user_tampered_id(
@@ -1277,6 +1350,417 @@ def test_raise_for_access_jinja_sql(mocker: MockerFixture, app_context: None) ->
     get_table_access_error_object.assert_called_with({Table("ab_user", "public", None)})
 
 
+@pytest.mark.parametrize(
+    "sql, expected",
+    [
+        pytest.param(
+            "SELECT * FROM t0, LATERAL (VALUES ((SELECT a FROM t1))) v(x)",
+            {Table("t0", "public", None), Table("t1", "public", None)},
+            id="lateral",
+        ),
+        pytest.param(
+            "INSERT INTO t0 VALUES ((SELECT a FROM t1))",
+            {Table("t1", "public", None)},
+            id="insert",
+        ),
+        pytest.param(
+            "CREATE TABLE x AS VALUES ((SELECT a FROM t1))",
+            {Table("t1", "public", None)},
+            id="ctas",
+        ),
+        pytest.param(
+            "VALUES ((SELECT a FROM t1))",
+            {Table("t1", "public", None)},
+            id="values",
+        ),
+    ],
+)
+def test_raise_for_access_query_values_subquery(
+    mocker: MockerFixture,
+    app_context: None,
+    sql: str,
+    expected: set[Table],
+) -> None:
+    """
+    Test that the tables read by a sub-query in a row of a ``VALUES`` list are
+    among the tables a query is checked for.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.db_engine_spec.engine = "postgresql"
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = sql
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(
+            database=None,
+            datasource=None,
+            query=query,
+            query_context=None,
+            table=None,
+        )
+
+    get_table_access_error_object.assert_called_with(expected)
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_checks_executed_sql_as_is(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    A query's ``executed_sql`` is already rendered, so it is checked exactly as
+    it runs: Jinja syntax left in it by the render is not rendered again.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "postgresql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT 1"
+    query.executed_sql = (
+        "SELECT * FROM ab_user /* {% if 0 %} */ "
+        "UNION SELECT * FROM ab_role /* {% endif %} */"
+    )
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with(
+        {Table("ab_user", "public", None), Table("ab_role", "public", None)}
+    )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_checks_every_statement_of_stored_script(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """Re-validation covers every statement of a stored multi-statement script."""
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[MySQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "mysql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT 1"
+    query.executed_sql = "SELECT * FROM ab_user WHERE id = @v"
+    query.extra = {
+        "executed_script": (
+            "SELECT @v := MAX(id) FROM ab_role;\nSELECT * FROM ab_user WHERE id = @v"
+        ),
+    }
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with(
+        {Table("ab_user", "public", None), Table("ab_role", "public", None)}
+    )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_ignores_mutator_added_statement_of_stored_script(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """A statement SQL_QUERY_MUTATOR prepends is not parsed as the user's SQL."""
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[MySQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "mysql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT a FROM t1; SELECT c FROM t"
+    query.executed_sql = "SELECT c FROM t"
+    query.extra = {
+        "executed_script": "SET ROLE analyst\n;\nSELECT a FROM t1\n;\nSELECT c FROM t",
+        "executed_script_submitted": "SELECT a FROM t1\n;\nSELECT c FROM t",
+    }
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with(
+        {Table("t1", "public", None), Table("t", "public", None)}
+    )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_ignores_stored_script_keys_on_saved_query(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """A saved query's user-set extra_json cannot replace the SQL that is checked."""
+    from superset.models.sql_lab import SavedQuery
+
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[MySQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "mysql"
+    query = mocker.MagicMock(spec=SavedQuery)
+    query.catalog = None
+    query.database = database
+    query.schema = "public"
+    query.sql = "SELECT * FROM ab_user"
+    query.extra = {"executed_script": "SELECT 1"}
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with({Table("ab_user", "public", None)})
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+@pytest.mark.parametrize("force_dataset_match", [False, True])
+def test_executed_sql_requires_partition_macro_table_access(
+    mocker: MockerFixture, app_context: None, force_dataset_match: bool
+) -> None:
+    """A partition value in executed SQL hides the table read by the macro."""
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    grants = {"sales.orders"}
+    mocker.patch.object(
+        sm,
+        "can_access",
+        side_effect=lambda permission, name: (
+            permission == "datasource_access" and name in grants
+        ),
+    )
+    mocker.patch.object(
+        SqlaTable,
+        "query_datasources_by_name",
+        side_effect=lambda db, name, schema, catalog: [
+            _name_match_datasource(mocker, is_virtual=False, perm=f"{schema}.{name}")
+        ],
+    )
+    database = mocker.MagicMock(backend="trino", database_name="warehouse")
+    database.db_engine_spec.engine = "trino"
+    database.db_engine_spec.case_insensitive_catalogs = False
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "sales"
+    query = mocker.MagicMock(database=database, catalog=None, schema="sales")
+    query.sql = (
+        "SELECT * FROM orders WHERE ds = "
+        "'{{ trino.latest_partition('private.partitions') }}'"
+    )
+    query.executed_sql = "SELECT * FROM orders WHERE ds = '2024-01-01'"
+
+    def check_access() -> None:
+        """Use the chart-data or strict SQL Lab access check."""
+        sm.raise_for_access(
+            query=query, force_dataset_match=force_dataset_match, allow_editorship=False
+        )
+
+    with pytest.raises(SupersetSecurityException, match=r"private\.partitions"):
+        check_access()
+
+    grants.add("private.partitions")
+    check_access()
+
+    grants.remove("sales.orders")
+    with pytest.raises(SupersetSecurityException, match=r"sales\.orders"):
+        check_access()
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_executed_sql_denies_unauthorized_non_jinja_source(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    A source that is invalid Jinja still requires access to the tables in
+    the stored SQL when fetching or exporting results.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    get_table_access_error_object = mocker.patch.object(
+        sm, "get_table_access_error_object"
+    )
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "postgresql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT '{{1,2},{3,4}}'::int[] FROM ab_user"
+    query.executed_sql = query.sql
+
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(query=query)
+
+    get_table_access_error_object.assert_called_with({Table("ab_user", "public", None)})
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_executed_sql_allows_authorized_non_jinja_source(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    An authorized user re-validating a stored query whose ``query.sql`` is not
+    valid Jinja (it ran with templating off) is allowed through without a
+    ``TemplateError``.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[PostgreSQL].[public]")
+    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+
+    database = mocker.MagicMock()
+    database.get_default_catalog.return_value = None
+    database.get_default_schema_for_query.return_value = "public"
+    database.db_engine_spec.engine = "postgresql"
+    query = mocker.MagicMock()
+    query.catalog = None
+    query.database = database
+    query.sql = "SELECT '{{1,2},{3,4}}'::int[] FROM ab_user"
+    query.executed_sql = query.sql
+
+    sm.raise_for_access(query=query)
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_schema_gate_reads_rendered_sql_as_is(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    The engine's per-query schema gate reads the caller's ``rendered_sql`` as
+    it runs. Rendering it again would drop the ``{% if 0 %}`` span the render
+    left in it, so the gate would not see the ``SET``.
+    """
+    from superset.models.core import Database
+
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[pg].[public]")
+    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    mocker.patch.object(sm, "get_table_access_error_object")
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+    database = Database(
+        id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@h/analytics"
+    )
+
+    with pytest.raises(SupersetSecurityException, match="search path"):
+        sm.raise_for_access(
+            database=database,
+            sql=(
+                "{% raw %}SELECT 1; /* {% if 0 %} */ SET search_path TO s; "
+                "/* {% endif %} */{% endraw %} SELECT * FROM t"
+            ),
+            schema="public",
+            force_dataset_match=True,
+            rendered_sql=(
+                "SELECT 1; /* {% if 0 %} */ SET search_path TO s; "
+                "/* {% endif %} */ SELECT * FROM t"
+            ),
+        )
+
+
+@with_feature_flags(ENABLE_TEMPLATE_PROCESSING=True)
+def test_raise_for_access_postgres_rendered_sql_with_jinja_delimiters(
+    mocker: MockerFixture, app_context: None
+) -> None:
+    """
+    Rendered SQL that still contains Jinja delimiters (from ``{% raw %}``) is
+    read as-is on Postgres: the schema resolution does not render it again,
+    so it neither errors nor reads different text from the text that runs.
+    """
+    from superset.models.core import Database
+
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "get_schema_perm", return_value="[pg].[public]")
+    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
+    SqlaTable.query_datasources_by_name.return_value = []
+    render = mocker.patch(
+        "superset.models.core.process_jinja_sql",
+        side_effect=AssertionError("rendered again"),
+    )
+    database = Database(
+        id=1, database_name="pg", sqlalchemy_uri="postgresql://u:p@h/analytics"
+    )
+
+    sm.raise_for_access(
+        database=database,
+        sql="SELECT '{% raw %}{{1,2},{3,4}}{% endraw %}'::int[][]",
+        schema="public",
+        rendered_sql="SELECT '{{1,2},{3,4}}'::int[][]",
+    )
+    render.assert_not_called()
+
+
 def _name_match_datasource(
     mocker: MockerFixture, *, is_virtual: bool, perm: str = "[db].[public].[sales]"
 ) -> MagicMock:
@@ -1357,7 +1841,9 @@ def test_non_strict_table_match_still_accepts_virtual_dataset(
     sm = SupersetSecurityManager(appbuilder)
     mocker.patch.object(sm, "can_access_database", return_value=False)
     mocker.patch.object(sm, "is_guest_user", return_value=False)
-    mocker.patch.object(sm, "can_access", return_value=True)
+    mocker.patch.object(
+        sm, "can_access", side_effect=lambda perm, _vm: perm == "datasource_access"
+    )
     SqlaTable = mocker.patch("superset.connectors.sqla.models.SqlaTable")  # noqa: N806
     SqlaTable.query_datasources_by_name.return_value = [
         _name_match_datasource(mocker, is_virtual=True),
@@ -1672,6 +2158,7 @@ def test_query_context_modified_tampered(
 def test_query_context_modified_malformed_stored_query_context(
     mocker: MockerFixture,
     stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """
     A stored ``query_context`` that is not valid JSON (which the query-context-only
@@ -1691,7 +2178,143 @@ def test_query_context_modified_malformed_stored_query_context(
         "metrics": stored_metrics,
     }
     query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
-    assert query_context_modified(query_context)
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored query_context is not valid JSON" in caplog.text
+
+
+def test_query_context_modified_stored_query_context_wrong_type(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    A stored ``query_context`` that is not a string (``json.loads`` raises
+    ``TypeError``) is treated as modified, like malformed JSON.
+    """
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.query_context = 123
+    query_context.slice_.params_dict = {"metrics": stored_metrics}
+    query_context.form_data = {"slice_id": 42, "metrics": stored_metrics}
+    query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored query_context is not valid JSON" in caplog.text
+
+
+@pytest.mark.parametrize("stored", ["[1, 2, 3]", "123", "true", "null", '"text"'])
+def test_query_context_modified_stored_query_context_not_object(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+    stored: str,
+) -> None:
+    """
+    A stored ``query_context`` that parses but is not a JSON object cannot be
+    compared against the payload, so it is treated as modified instead of
+    raising ``AttributeError`` in the comparators.
+    """
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.query_context = stored
+    query_context.slice_.params_dict = {"metrics": stored_metrics}
+    query_context.form_data = {"slice_id": 42, "metrics": stored_metrics}
+    query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored query_context is not a JSON object" in caplog.text
+
+
+@pytest.mark.parametrize("params", ["{not valid json", "[1, 2, 3]", "123"])
+def test_query_context_modified_stored_params_invalid(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+    params: str,
+) -> None:
+    """
+    Stored chart ``params`` that are malformed JSON or not a JSON object are
+    treated as modified instead of raising out of the comparators.
+    """
+    query_context = mocker.MagicMock()
+    query_context.slice_ = Slice(
+        id=42,
+        viz_type="table",
+        params=params,
+        query_context=None,
+    )
+    query_context.form_data = {"slice_id": 42, "metrics": stored_metrics}
+    query_context.queries = [QueryObject(metrics=stored_metrics)]  # type: ignore
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored params are not a valid JSON object" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "target, key, value",
+    [
+        ("query", "columns", 5),
+        ("query", "orderby", 5),
+        ("query", "metrics", 5),
+        ("query", "groupby", 5),
+        ("query", "extras", "where"),
+        ("query_context", "queries", 5),
+        ("params", "orderby", 5),
+        ("params", "adhoc_filters", 5),
+    ],
+)
+def test_query_context_modified_stored_values_wrong_shape(
+    mocker: MockerFixture,
+    stored_metrics: list[AdhocMetric],
+    caplog: pytest.LogCaptureFixture,
+    target: str,
+    key: str,
+    value: Any,
+) -> None:
+    """
+    A stored query_context or params value with the wrong shape (a number where
+    a list is expected, a string where an object is expected) is treated as
+    modified instead of raising ``TypeError``/``AttributeError`` out of the
+    comparators. The chart API accepts these shapes on save.
+    """
+    params: dict[str, Any] = {"metrics": stored_metrics, "groupby": ["a"]}
+    stored_query: dict[str, Any] = {
+        "metrics": stored_metrics,
+        "columns": ["a"],
+        "orderby": [[stored_metrics[0], False]],
+        "extras": {},
+    }
+    stored_query_context: dict[str, Any] = {"queries": [stored_query]}
+    {"query": stored_query, "query_context": stored_query_context, "params": params}[
+        target
+    ][key] = value
+
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "table"
+    query_context.slice_.query_context = json.dumps(stored_query_context)
+    query_context.slice_.params_dict = params
+    query_context.result_type = None
+    query_context.form_data = {
+        "slice_id": 42,
+        "metrics": stored_metrics,
+        "groupby": ["a"],
+        "adhoc_filters": [],
+        "annotation_layers": [],
+    }
+    query_context.queries = [
+        QueryObject(
+            metrics=stored_metrics,  # type: ignore[arg-type]
+            columns=["a"],
+            orderby=[(stored_metrics[0], False)],
+            extras={"where": ""},
+            annotation_layers=[],
+        )
+    ]
+    with caplog.at_level(logging.WARNING, logger=security_manager_module.__name__):
+        assert query_context_modified(query_context)
+    assert "stored chart has an unexpected shape" in caplog.text
 
 
 def test_query_context_modified_injected_annotation_layer(
@@ -1969,6 +2592,246 @@ def test_query_context_modified_control_specific_column_params(
     assert not query_context_modified(query_context)
 
 
+@pytest.mark.parametrize(
+    ("groupby_rows", "groupby_columns", "requested_columns"),
+    [
+        (["region", "city"], ["year"], ["region", "city", "year"]),
+        (["region", "city"], [], ["region", "city"]),
+        ([], ["year"], ["year"]),
+    ],
+)
+def test_query_context_modified_pivot_columns_without_stored_query(
+    mocker: MockerFixture,
+    groupby_rows: list[str],
+    groupby_columns: list[str],
+    requested_columns: list[AdhocColumn | str],
+) -> None:
+    """
+    A pivot table stores its dimensions under ``groupbyRows`` and
+    ``groupbyColumns``. With no saved query context, a guest replaying those
+    dimensions (and the chart's own metric, which the pivot query sorts by)
+    is not tampering. Covers rows and columns, rows only, and columns only.
+    """
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "aggregate": "SUM",
+        "column": {"column_name": "n"},
+        "label": "SUM(n)",
+    }
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": groupby_rows,
+        "groupbyColumns": groupby_columns,
+        "metrics": [metric],
+        "order_desc": True,
+    }
+    query_context.form_data = {
+        "slice_id": 42,
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": groupby_rows,
+        "groupbyColumns": groupby_columns,
+        "metrics": [metric],
+        "order_desc": True,
+    }
+    query_context.queries = [
+        QueryObject(
+            columns=requested_columns,
+            metrics=[metric],
+            orderby=[(metric, False)],
+        )
+    ]
+    query_context.result_type = None
+    assert not query_context_modified(query_context)
+
+
+def test_query_context_modified_pivot_novel_column_still_tampered(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Recognizing pivot row and column controls does not authorize a column the
+    chart does not store, including an adhoc column that reuses a saved label
+    with different SQL.
+    """
+    metric: AdhocMetric = {
+        "expressionType": "SIMPLE",
+        "aggregate": "SUM",
+        "column": {"column_name": "n"},
+        "label": "SUM(n)",
+    }
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.queries = [
+        QueryObject(columns=["region", "year", "secret"], metrics=[metric])
+    ]
+    query_context.result_type = None
+    assert query_context_modified(query_context)
+
+    # Same label as a saved adhoc dimension, different SQL.
+    saved_region: AdhocColumn = {"label": "region", "sqlExpression": "region"}
+    spoofed_region: AdhocColumn = {
+        "label": "region",
+        "sqlExpression": "secret_col",
+    }
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": [saved_region],
+        "groupbyColumns": [],
+        "metrics": [metric],
+    }
+    query_context.queries = [QueryObject(columns=[spoofed_region], metrics=[metric])]
+    assert query_context_modified(query_context)
+
+
+@pytest.mark.parametrize("dimension_key", ["groupbyRows", "groupbyColumns"])
+def test_query_context_modified_pivot_adhoc_dimension_structured_filter(
+    mocker: MockerFixture,
+    dimension_key: str,
+) -> None:
+    """
+    A saved adhoc pivot dimension's ``sqlExpression`` is an allowed structured
+    filter column. ``groupbyRows`` and ``groupbyColumns`` both feed
+    ``_add_column_sql_expressions``, so replaying that expression as
+    ``filter[].col`` is not tampering. A different expression is still
+    rejected. The dimension is stored under each key in turn.
+    """
+    metric = "SUM(n)"
+    region: AdhocColumn = {
+        "label": "region",
+        "sqlExpression": "UPPER(region)",
+    }
+    other_key = "groupbyColumns" if dimension_key == "groupbyRows" else "groupbyRows"
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        dimension_key: [region],
+        other_key: [],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.result_type = None
+    query_context.queries = [
+        QueryObject(
+            columns=[region],
+            metrics=[metric],
+            filters=[
+                {
+                    "col": region,
+                    "op": "==",
+                    "val": "WEST",
+                }
+            ],
+        )
+    ]
+    assert not query_context_modified(query_context)
+
+    query_context.queries = [
+        QueryObject(
+            columns=[region],
+            metrics=[metric],
+            filters=[
+                {
+                    "col": {
+                        "label": "region",
+                        "sqlExpression": "secret_col",
+                    },
+                    "op": "==",
+                    "val": "WEST",
+                }
+            ],
+        )
+    ]
+    assert query_context_modified(query_context)
+
+
+def test_query_context_modified_pivot_base_axis_column_reference(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A temporal pivot dimension sent as a ``BASE_AXIS`` column reference
+    matches the physical column saved under ``groupbyColumns``.
+
+    The pivot query sets ``isColumnReference`` only for a semantic view.
+    ``_base_axis_physical_column`` always sets that flag, so this covers
+    that shape only. A regular dataset pivot with a time grain omits it
+    and is still rejected; that chart still needs a saved query context.
+    """
+    metric = "SUM(n)"
+    year_axis = _base_axis_physical_column("year", "P1Y")
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.queries = [
+        QueryObject(
+            columns=["region", cast(AdhocColumn, year_axis)],
+            metrics=[metric],
+        )
+    ]
+    query_context.result_type = None
+    assert not query_context_modified(query_context)
+
+
+def test_query_context_modified_pivot_dataset_time_grain_still_rejected(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A regular-dataset pivot with a time grain sends the temporal dimension
+    as a ``BASE_AXIS`` column and does not set ``isColumnReference``. That
+    dict does not match the string saved in ``groupbyColumns``, so a guest
+    is still rejected when the chart has no saved query context.
+    """
+    metric = "SUM(n)"
+    year_axis = cast(
+        AdhocColumn,
+        {
+            "timeGrain": "P1Y",
+            "columnType": "BASE_AXIS",
+            "sqlExpression": "year",
+            "label": "year",
+            "expressionType": "SQL",
+        },
+    )
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 42
+    query_context.slice_.viz_type = "pivot_table_v2"
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = {
+        "viz_type": "pivot_table_v2",
+        "groupbyRows": ["region"],
+        "groupbyColumns": ["year"],
+        "metrics": [metric],
+    }
+    query_context.form_data = {"slice_id": 42, "metrics": [metric]}
+    query_context.queries = [
+        QueryObject(columns=["region", year_axis], metrics=[metric])
+    ]
+    query_context.result_type = None
+    assert query_context_modified(query_context)
+
+
 def test_query_context_modified_novel_values_still_tampered(
     mocker: MockerFixture,
 ) -> None:
@@ -2099,6 +2962,7 @@ def _native_filter_ctx(
     }
     qc.datasource.id = dataset_id
     qc.datasource.type = "table"
+    qc.datasource.column_names = _DATASET_COLUMNS
     qc.queries = queries
     dash = mocker.MagicMock()
     dash.json_metadata = json.dumps(
@@ -2132,6 +2996,19 @@ def test_query_context_modified_native_filter_arbitrary_column_blocked(
     """A native-filter request reading a non-target column is modified."""
     query = SimpleNamespace(columns=["ssn"], metrics=[], groupby=[])
     qc = _native_filter_ctx(mocker, [query])
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_null_native_filters_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """A null filter list matches no filter, so the request is modified."""
+    query = SimpleNamespace(columns=["region"], metrics=[], groupby=[])
+    qc = _native_filter_ctx(mocker, [query])
+    dash = mocker.MagicMock()
+    dash.json_metadata = json.dumps({"native_filter_configuration": None})
+    query_chain = mocker.patch("superset.db.session.query")
+    query_chain.return_value.filter.return_value.one_or_none.return_value = dash
     assert query_context_modified(qc)
 
 
@@ -2302,6 +3179,507 @@ def test_query_context_modified_drill_by_row_expanding_result_type_blocked(
     assert query_context_modified(qc)
 
 
+_DRILLABLE_COLUMNS: set[str] = {"gender", "state", "ds"}
+
+#: The physical columns of the dataset these chartless requests read.
+_DATASET_COLUMNS: list[str] = [
+    *sorted(_DRILLABLE_COLUMNS),
+    "name",
+    "num",
+    "order_date",
+    "region",
+    "LON",
+    "LAT",
+]
+
+_SUM_NUM: dict[str, Any] = {
+    "expressionType": "SIMPLE",
+    "column": {"column_name": "num"},
+    "aggregate": "SUM",
+    "label": "SUM(num)",
+}
+
+
+def _drill_by_ctx(
+    mocker: MockerFixture,
+    queries: list[Any],
+    *,
+    source_params: dict[str, Any] | None,
+    source_query_context: dict[str, Any] | str | None = None,
+) -> MagicMock:
+    """
+    Build a Drill By query context (``slice_id`` 0 plus the source ``chart_id``)
+    whose source chart lookup returns a chart with ``source_params``, or no
+    chart when ``source_params`` is ``None``. A string ``source_query_context``
+    is stored verbatim.
+    """
+    qc: MagicMock = mocker.MagicMock()
+    qc.slice_ = None
+    qc.form_data = {"dashboardId": 10, "slice_id": 0, "chart_id": 5}
+    qc.queries = queries
+    qc.datasource.has_drill_by_columns.side_effect = lambda names: (
+        bool(names) and set(names).issubset(_DRILLABLE_COLUMNS)
+    )
+    source_chart: Optional[Slice] = None
+    if source_params is not None:
+        source_chart = Slice(
+            id=5,
+            params=json.dumps(source_params),
+            query_context=(
+                source_query_context
+                if isinstance(source_query_context, str)
+                else json.dumps(source_query_context)
+                if source_query_context
+                else None
+            ),
+        )
+    # The source chart sits on the dashboard the request names, as it does for
+    # every Drill By the modal sends; the dataset has the columns referenced.
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.slices = [source_chart] if source_chart else []
+    dashboard.json_metadata = "{}"
+
+    def _session_query(model: Any) -> MagicMock:
+        chain: MagicMock = mocker.MagicMock()
+        chain.filter.return_value.one_or_none.return_value = (
+            dashboard if model is Dashboard else source_chart
+        )
+        chain.filter.return_value.all.return_value = []
+        return chain
+
+    mocker.patch("superset.db.session.query", side_effect=_session_query)
+    mocker.patch.object(SupersetSecurityManager, "has_guest_access", return_value=True)
+    qc.datasource.column_names = [*_DRILLABLE_COLUMNS, "name", "num", "order_date"]
+    return qc
+
+
+def test_query_context_modified_drill_by_table_request_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The Drill By modal on a table chart replaces ``groupby`` with the drilled
+    column and keeps the chart's metrics, which is accepted.
+    """
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert not query_context_modified(qc)
+    qc.datasource.has_drill_by_columns.assert_called_once_with(["gender"])
+
+
+def test_query_context_modified_drill_by_table_without_metrics_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A table in aggregate mode may group by dimensions only; its Drill By
+    request sends an empty metric list (still a grouped query) and is accepted.
+    """
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["state"], metrics=[])],
+        source_params={"viz_type": "table", "groupby": ["name"]},
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_table_temporal_column_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Drilling a table by a temporal column with a time grain sends the column
+    as a ``BASE_AXIS`` column reference, which counts as the drilled column.
+    """
+    temporal: dict[str, Any] = {
+        "columnType": "BASE_AXIS",
+        "sqlExpression": "ds",
+        "label": "ds",
+        "expressionType": "SQL",
+        "isColumnReference": True,
+        "timeGrain": "P1M",
+    }
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=[temporal], metrics=[_SUM_NUM])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert not query_context_modified(qc)
+    qc.datasource.has_drill_by_columns.assert_called_once_with(["ds"])
+
+
+@pytest.mark.parametrize(
+    "x_axis",
+    [
+        "order_date",
+        {
+            "label": "order_month",
+            "sqlExpression": "DATE_TRUNC('month', order_date)",
+            "expressionType": "SQL",
+        },
+    ],
+)
+def test_query_context_modified_drill_by_timeseries_request_allowed(
+    mocker: MockerFixture,
+    x_axis: Any,
+) -> None:
+    """
+    The Drill By modal on a timeseries chart keeps the chart's own x-axis, sent
+    as a ``BASE_AXIS`` column, next to the drilled column. The x-axis comes from
+    the source chart, so it is accepted even though it is not a drillable
+    dimension; only the drilled column is checked against the dataset.
+    """
+    if isinstance(x_axis, str):
+        base_axis: dict[str, Any] = {
+            "columnType": "BASE_AXIS",
+            "sqlExpression": x_axis,
+            "label": x_axis,
+            "expressionType": "SQL",
+            "isColumnReference": True,
+            "timeGrain": "P1D",
+        }
+    else:
+        base_axis = {**x_axis, "columnType": "BASE_AXIS", "timeGrain": "P1D"}
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=[base_axis, "gender"], metrics=[_SUM_NUM])],
+        source_params={
+            "viz_type": "echarts_timeseries_bar",
+            "x_axis": x_axis,
+            "groupby": ["name"],
+            "metrics": [_SUM_NUM],
+        },
+    )
+    assert not query_context_modified(qc)
+    qc.datasource.has_drill_by_columns.assert_called_once_with(["gender"])
+
+
+def test_query_context_modified_drill_by_stored_query_context_values_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Columns and metrics that only appear in the source chart's stored query
+    context (e.g. the second query of a mixed chart) are the chart's own and
+    are accepted, the same way the chart's own requests are.
+    """
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [
+            SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM]),
+            SimpleNamespace(columns=["name_b"], metrics=["count"]),
+        ],
+        source_params={"viz_type": "mixed_timeseries", "metrics": [_SUM_NUM]},
+        source_query_context={
+            "queries": [
+                {"columns": ["name"], "metrics": [_SUM_NUM]},
+                {"columns": ["name_b"], "metrics": ["count"]},
+            ]
+        },
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_non_drillable_columns_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Drill By columns must be drillable dimensions or the source chart's own
+    columns; a request listing other dataset columns is not a Drill By query.
+    """
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender", "full_name", "id"], metrics=[_SUM_NUM])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_ungrouped_query_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Drill By always runs a grouped (aggregate) query; a query without a metric
+    list returns ungrouped rows and is not something the modal sends.
+    """
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=None)],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_adhoc_column_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """A free-form SQL column that is not on the source chart is rejected."""
+    adhoc: dict[str, Any] = {
+        "label": "x",
+        "sqlExpression": "UPPER(full_name)",
+        "expressionType": "SQL",
+    }
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=[adhoc], metrics=[_SUM_NUM])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert query_context_modified(qc)
+
+    # Tagging it as the x-axis does not make it the source chart's x-axis.
+    qc.queries = [
+        SimpleNamespace(
+            columns=[{**adhoc, "columnType": "BASE_AXIS"}], metrics=[_SUM_NUM]
+        )
+    ]
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_metric_not_on_source_chart_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """Drill By keeps the source chart's metrics; other metrics are rejected."""
+    other_metric: dict[str, Any] = {
+        "expressionType": "SQL",
+        "sqlExpression": "MAX(full_name)",
+        "label": "m",
+    }
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[other_metric])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+    )
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_missing_source_chart_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """Without the source chart there is nothing to compare the query with."""
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM])],
+        source_params=None,
+    )
+    assert query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "stored", ["not json", "[]", '{"queries": 42}', '{"queries": ["x"]}']
+)
+def test_query_context_modified_drill_by_unreadable_source_query_context_blocked(
+    mocker: MockerFixture,
+    stored: str,
+) -> None:
+    """A source chart whose stored query context cannot be read is rejected."""
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM])],
+        source_params={"viz_type": "table", "groupby": ["name"], "metrics": [_SUM_NUM]},
+        source_query_context=stored,
+    )
+    assert query_context_modified(qc)
+
+
+_TABLE_SOURCE: dict[str, Any] = {
+    "viz_type": "table",
+    "groupby": ["name"],
+    "metrics": [_SUM_NUM, "count"],
+}
+
+
+@pytest.mark.parametrize(
+    "orderby",
+    [
+        [[_SUM_NUM, False]],
+        [["count", True]],
+        [["SUM(num)", False]],
+        [["gender", True]],
+        [],
+    ],
+)
+def test_query_context_modified_drill_by_orderby_allowed(
+    mocker: MockerFixture,
+    orderby: list[Any],
+) -> None:
+    """
+    Sorting by the query's own metric (by value or label), a saved metric of
+    the source chart, or the drilled column is accepted.
+    """
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM], orderby=orderby)],
+        source_params=_TABLE_SOURCE,
+    )
+    assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "orderby",
+    [
+        [[{"expressionType": "SQL", "sqlExpression": "MAX(full_name)"}, True]],
+        [["full_name", True]],
+        [["gender"]],
+        "gender",
+    ],
+)
+def test_query_context_modified_drill_by_orderby_blocked(
+    mocker: MockerFixture,
+    orderby: Any,
+) -> None:
+    """
+    Sorting by an expression or column that is neither on the source chart nor
+    drillable, or a malformed order-by, is rejected.
+    """
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM], orderby=orderby)],
+        source_params=_TABLE_SOURCE,
+    )
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_orderby_base_axis_label_not_trusted(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A ``BASE_AXIS`` column reference is checked by the column it references,
+    so a different label on it does not make that label a sortable term.
+    """
+    relabeled: dict[str, Any] = {
+        "columnType": "BASE_AXIS",
+        "sqlExpression": "ds",
+        "label": "revenue",
+        "expressionType": "SQL",
+        "isColumnReference": True,
+    }
+    query: SimpleNamespace = SimpleNamespace(
+        columns=[relabeled], metrics=[_SUM_NUM], orderby=[["revenue", False]]
+    )
+    qc: MagicMock = _drill_by_ctx(mocker, [query], source_params=_TABLE_SOURCE)
+    assert query_context_modified(qc)
+
+    query.orderby = [["ds", False]]
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_series_limit_metric(
+    mocker: MockerFixture,
+) -> None:
+    """A series-limit metric must be one of the source chart's metrics."""
+    query: SimpleNamespace = SimpleNamespace(
+        columns=["gender"], metrics=[_SUM_NUM], series_limit_metric="count"
+    )
+    qc: MagicMock = _drill_by_ctx(mocker, [query], source_params=_TABLE_SOURCE)
+    assert not query_context_modified(qc)
+
+    query.series_limit_metric = {
+        "expressionType": "SQL",
+        "sqlExpression": "MAX(full_name)",
+        "label": "m",
+    }
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_mixed_chart_series_limit_metric_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A mixed chart's second query ranks series by its own series-limit metric,
+    which is stored only in the chart's saved query context; Drill By keeps it.
+    """
+    count_b: dict[str, Any] = {
+        "expressionType": "SIMPLE",
+        "column": {"column_name": "num_b"},
+        "aggregate": "COUNT",
+        "label": "COUNT(num_b)",
+    }
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [
+            SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM]),
+            SimpleNamespace(
+                columns=["name_b"],
+                metrics=["count"],
+                series_limit_metric=count_b,
+                orderby=[[count_b, False]],
+            ),
+        ],
+        source_params={"viz_type": "mixed_timeseries", "metrics": [_SUM_NUM]},
+        source_query_context={
+            "queries": [
+                {"columns": ["name"], "metrics": [_SUM_NUM]},
+                {
+                    "columns": ["name_b"],
+                    "metrics": ["count"],
+                    "series_limit_metric": count_b,
+                },
+            ]
+        },
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_rejection_logged(
+    mocker: MockerFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A rejected Drill By request logs the source chart id and a fixed reason."""
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [SimpleNamespace(columns=["gender"], metrics=None)],
+        source_params=_TABLE_SOURCE,
+    )
+    with caplog.at_level(logging.WARNING):
+        assert query_context_modified(qc)
+    assert "source chart 5: query is not grouped" in caplog.text
+
+
+def test_query_context_modified_drill_by_timeseries_granularity(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A timeseries query selects its granularity column, so it must be the
+    source chart's own time column or a drillable column.
+    """
+    query: SimpleNamespace = SimpleNamespace(
+        columns=["gender"],
+        metrics=[_SUM_NUM],
+        is_timeseries=True,
+        granularity="order_date",
+    )
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [query],
+        source_params={**_TABLE_SOURCE, "granularity_sqla": "order_date"},
+    )
+    assert not query_context_modified(qc)
+
+    query.granularity = "ds"
+    assert not query_context_modified(qc)
+
+    query.granularity = "private_ts"
+    assert query_context_modified(qc)
+
+    # Without is_timeseries the granularity column only filters the time range.
+    query.is_timeseries = False
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_later_query_checked(
+    mocker: MockerFixture,
+) -> None:
+    """Every query of the request is checked, not only the first."""
+    qc: MagicMock = _drill_by_ctx(
+        mocker,
+        [
+            SimpleNamespace(columns=["gender"], metrics=[_SUM_NUM]),
+            SimpleNamespace(columns=["gender", "full_name"], metrics=[_SUM_NUM]),
+        ],
+        source_params=_TABLE_SOURCE,
+    )
+    assert query_context_modified(qc)
+
+
 def test_query_context_modified_drill_to_detail_row_expanding_result_type_allowed(
     mocker: MockerFixture,
 ) -> None:
@@ -2317,6 +3695,168 @@ def test_query_context_modified_drill_to_detail_row_expanding_result_type_allowe
     qc.slice_ = None
     qc.form_data = {"dashboardId": 10}
     qc.queries = [query]
+    assert not query_context_modified(qc)
+
+
+def _layer_chart_ctx(
+    mocker: MockerFixture,
+    query: SimpleNamespace,
+    *,
+    saved_sql: Optional[str] = None,
+) -> MagicMock:
+    """
+    A deck.gl Multiple Layers layer request as ``Multi.tsx`` builds it: the
+    layer chart's ``slice_id`` plus the container's ``parent_slice_id``, with
+    no stored chart resolved for the layer.
+
+    ``saved_sql`` is Custom SQL the layer chart was saved with, which the
+    request then carries in ``extras.where``; it stands the requesting
+    dashboard up so the clause can be recognized as saved. Without it, the
+    container is on the guest's dashboard and saved with a ``num > 0`` SQL
+    filter, which ``Multi.tsx`` merges into each layer's request.
+    """
+    if saved_sql is not None:
+        return _deck_layer_extras_ctx(
+            mocker,
+            query.extras["where"],
+            layer_sql=saved_sql,
+            query=query,
+        )
+    sql_filter = {
+        "expressionType": "SQL",
+        "clause": "WHERE",
+        "sqlExpression": "num > 0",
+    }
+    charts = {
+        41: Slice(
+            id=41,
+            params=json.dumps(
+                {
+                    "viz_type": "deck_multi",
+                    "deck_slices": [42],
+                    "adhoc_filters": [sql_filter],
+                }
+            ),
+        ),
+        42: Slice(id=42, datasource_id=20, datasource_type="table", params="{}"),
+    }
+    dashboard = Dashboard(id=10, slices=[charts[41]])
+
+    def session_query(model: type) -> MagicMock:
+        def filtered(criterion: Any) -> MagicMock:
+            key: Any = criterion.right.value
+            if isinstance(key, (list, tuple)):
+                # ``Slice.id.in_(...)``: the dashboard's deck.gl layer charts.
+                return MagicMock(
+                    all=MagicMock(return_value=[charts[k] for k in key if k in charts])
+                )
+            row: Any = dashboard if key == 10 else None
+            return MagicMock(
+                one_or_none=MagicMock(
+                    return_value=row if model is Dashboard else charts.get(key)
+                )
+            )
+
+        return MagicMock(filter=MagicMock(side_effect=filtered))
+
+    mocker.patch("superset.db.session.query", side_effect=session_query)
+    security_manager = MagicMock()
+    security_manager.has_guest_access.return_value = True
+    security_manager._validate_child_in_parent_multilayer.side_effect = (
+        lambda child_slice_id, parent_slice: (
+            SupersetSecurityManager._validate_child_in_parent_multilayer(
+                security_manager, child_slice_id, parent_slice
+            )
+        )
+    )
+    mocker.patch("superset.security_manager", new=security_manager)
+    qc = mocker.MagicMock()
+    qc.slice_ = None
+    qc.result_type = None
+    qc._from_cache_replay = False
+    qc.datasource.id = 20
+    qc.datasource.type = "table"
+    # The layer's dataset columns, which its request selects by name.
+    qc.datasource.column_names = ["LON", "LAT"]
+    qc.form_data = {
+        "dashboardId": 10,
+        "slice_id": 42,
+        "parent_slice_id": 41,
+        "viz_type": "deck_scatter",
+    }
+    qc.queries = [query]
+    return qc
+
+
+@pytest.mark.parametrize("result_type", ["samples", "drill_detail"])
+def test_query_context_modified_layer_chart_row_expanding_result_type_blocked(
+    mocker: MockerFixture,
+    result_type: str,
+) -> None:
+    """
+    A request naming a chart that did not resolve to a stored chart (a deck.gl
+    layer chart reached through its container) may not ask for a result type
+    that replaces the query's columns with every datasource column.
+    """
+    query = SimpleNamespace(
+        columns=["LON", "LAT"], metrics=[], groupby=[], result_type=result_type
+    )
+    assert query_context_modified(_layer_chart_ctx(mocker, query))
+
+
+@pytest.mark.parametrize("result_type", ["samples", "drill_detail"])
+def test_query_context_modified_layer_chart_context_row_expanding_blocked(
+    mocker: MockerFixture,
+    result_type: str,
+) -> None:
+    """The context-level result type is checked as well as the per-query one."""
+    query = SimpleNamespace(
+        columns=["LON", "LAT"], metrics=[], groupby=[], result_type=None
+    )
+    qc = _layer_chart_ctx(mocker, query)
+    qc.result_type = result_type
+    assert query_context_modified(qc)
+
+
+@pytest.mark.parametrize("result_type", ["results", "full", None])
+def test_query_context_modified_layer_chart_results_request_allowed(
+    mocker: MockerFixture,
+    result_type: Optional[str],
+) -> None:
+    """
+    The request ``Multi.tsx`` sends for each layer (``result_type: results``,
+    the layer's own columns, the container's filters merged in) is unchanged.
+    """
+    query = SimpleNamespace(
+        columns=["LON", "LAT"],
+        metrics=[],
+        groupby=[],
+        result_type=None,
+        extras={"where": "(num > 0)"},
+    )
+    qc = _layer_chart_ctx(mocker, query, saved_sql="num > 0")
+    qc.result_type = result_type
+    assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize("result_type", ["results", "full", None])
+def test_query_context_modified_layer_chart_container_filter_allowed(
+    mocker: MockerFixture,
+    result_type: Optional[str],
+) -> None:
+    """
+    The same layer request when the ``(num > 0)`` clause is the container's
+    saved SQL filter, which ``Multi.tsx`` merges into each layer's request.
+    """
+    query = SimpleNamespace(
+        columns=["LON", "LAT"],
+        metrics=[],
+        groupby=[],
+        result_type=None,
+        extras={"where": "(num > 0)"},
+    )
+    qc = _layer_chart_ctx(mocker, query)
+    qc.result_type = result_type
     assert not query_context_modified(qc)
 
 
@@ -2352,6 +3892,722 @@ def test_query_context_modified_native_filter_without_type_marker_blocked(
     query = SimpleNamespace(columns=["ssn"], metrics=[], groupby=[])
     qc = _native_filter_ctx(mocker, [query])
     del qc.form_data["type"]
+    assert query_context_modified(qc)
+
+
+#: Custom SQL an editor saved on a chart's adhoc filter.
+_SAVED_CHART_SQL = "num > 100"
+
+#: Custom SQL an editor saved as a native filter's "Pre-filter available values".
+_SAVED_PRE_FILTER_SQL = "region <> 'internal'"
+
+#: SQL no chart or filter on the dashboard carries.
+_INJECTED_SQL = "ssn IS NOT NULL"
+
+
+def _sql_adhoc_filter(expression: str) -> dict[str, Any]:
+    """An adhoc filter as the Custom SQL tab saves it."""
+    return {
+        "expressionType": "SQL",
+        "clause": "WHERE",
+        "sqlExpression": expression,
+    }
+
+
+def _composed_where(*expressions: str) -> str:
+    """Mirror ``processFilters.ts``/``_sanitize_clause``: ``(a) AND (b)``."""
+    return " AND ".join(f"({expression})" for expression in expressions)
+
+
+def _saved_chart(
+    chart_id: int,
+    *,
+    params: Optional[dict[str, Any]] = None,
+    query_context: Optional[dict[str, Any]] = None,
+    datasource_id: int = 20,
+) -> Slice:
+    """
+    A chart saved on the dashboard the chartless request was made from, on the
+    request's datasource (id 20) unless ``datasource_id`` says otherwise.
+    """
+    return Slice(
+        id=chart_id,
+        datasource_id=datasource_id,
+        datasource_type="table",
+        params=json.dumps(params or {}),
+        query_context=json.dumps(query_context) if query_context else None,
+    )
+
+
+def _dashboard_stub(
+    mocker: MockerFixture,
+    *,
+    charts: Optional[list[Slice]] = None,
+    native_filters: Optional[list[dict[str, Any]]] = None,
+) -> MagicMock:
+    """A dashboard carrying the SQL its charts and native filters saved."""
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.id = 10
+    dashboard.slices = charts or []
+    dashboard.json_metadata = json.dumps(
+        {"native_filter_configuration": native_filters or []}
+    )
+    return dashboard
+
+
+def _chartless_extras_ctx(
+    mocker: MockerFixture,
+    queries: list[Any],
+    *,
+    form_data: dict[str, Any],
+    dashboard: Optional[MagicMock] = None,
+    source_chart: Optional[Slice] = None,
+    layer_charts: Optional[list[Slice]] = None,
+    guest_access: bool = True,
+) -> MagicMock:
+    """
+    A chartless guest request made from a dashboard, with the dashboard lookup,
+    any Drill By source-chart lookup and any deck.gl layer-chart lookup patched.
+    """
+    qc: MagicMock = mocker.MagicMock()
+    qc.slice_ = None
+    qc.result_type = None
+    qc._from_cache_replay = False
+    qc.form_data = form_data
+    qc.queries = queries
+    qc.datasource.id = 20
+    qc.datasource.type = "table"
+    qc.datasource.column_names = _DATASET_COLUMNS
+    qc.datasource.has_drill_by_columns.side_effect = lambda names: (
+        bool(names) and set(names).issubset(_DRILLABLE_COLUMNS)
+    )
+
+    # A chart lookup by id finds that chart among the ones the request can
+    # reach (the source chart, the dashboard's charts and the deck.gl layer
+    # charts), else the source chart, as before.
+    charts_by_id: dict[Any, Slice] = {
+        chart.id: chart
+        for chart in [
+            *(layer_charts or []),
+            *(list(dashboard.slices) if dashboard is not None else []),
+            *([source_chart] if source_chart is not None else []),
+        ]
+    }
+
+    def _chart_lookup(criterion: Any) -> MagicMock:
+        found: MagicMock = mocker.MagicMock()
+        key: Any = getattr(getattr(criterion, "right", None), "value", None)
+        if isinstance(key, (list, tuple)):  # ``Slice.id.in_(ids)``: the layer charts
+            found.all.return_value = [
+                chart for chart in layer_charts or [] if chart.id in set(key)
+            ]
+        else:
+            found.one_or_none.return_value = charts_by_id.get(key, source_chart)
+        return found
+
+    def _session_query(model: Any) -> MagicMock:
+        chain: MagicMock = mocker.MagicMock()
+        if model is Dashboard:
+            chain.filter.return_value.one_or_none.return_value = dashboard
+        else:
+            chain.filter.side_effect = _chart_lookup
+        return chain
+
+    mocker.patch("superset.db.session.query", side_effect=_session_query)
+    mocker.patch.object(
+        SupersetSecurityManager, "has_guest_access", return_value=guest_access
+    )
+    return qc
+
+
+def test_query_context_modified_chartless_saved_chart_sql_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Drill to Detail forwards the source chart's own ``extras`` (see
+    ``getDrillPayload``) on a samples request that names no chart, only the
+    dashboard. The chart saved that SQL, so the request is accepted.
+    """
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        extras={"where": _composed_where(_SAVED_CHART_SQL)},
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(
+                    7,
+                    params={"adhoc_filters": [_sql_adhoc_filter(_SAVED_CHART_SQL)]},
+                )
+            ],
+        ),
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_chartless_stored_query_context_sql_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A dashboard chart's stored query context counts as saved SQL too, matching
+    what ``_collect_allowed_sql`` allows on the chart path.
+    """
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        extras={"where": _composed_where(_SAVED_CHART_SQL)},
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(
+                    7,
+                    query_context={
+                        "queries": [
+                            {"extras": {"where": _composed_where(_SAVED_CHART_SQL)}}
+                        ]
+                    },
+                )
+            ],
+        ),
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_chartless_injected_sql_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A chartless request may not carry a predicate no chart or filter on the
+    requesting dashboard saved.
+    """
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        extras={"where": _composed_where(_INJECTED_SQL)},
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(
+                    7,
+                    params={"adhoc_filters": [_sql_adhoc_filter(_SAVED_CHART_SQL)]},
+                )
+            ],
+        ),
+    )
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_chartless_injected_having_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """``extras.having`` is checked alongside ``extras.where``."""
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        extras={"having": _composed_where(_INJECTED_SQL)},
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(mocker, charts=[_saved_chart(7)]),
+    )
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_chartless_injected_jinja_is_not_rendered(
+    mocker: MockerFixture,
+) -> None:
+    """
+    An injected predicate carrying Jinja is rejected on its raw text, with no
+    template processor consulted: the payload check runs before
+    ``QueryObject.validate`` renders ``extras`` (see
+    ``QueryContextProcessor.raise_for_access``), so guest-supplied template
+    code is never evaluated.
+    """
+    get_template_processor = mocker.patch(
+        "superset.jinja_context.get_template_processor"
+    )
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        extras={"where": _composed_where("num > {{ 1 + 1 }}")},
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(
+                    7,
+                    params={"adhoc_filters": [_sql_adhoc_filter(_SAVED_CHART_SQL)]},
+                )
+            ],
+        ),
+    )
+    assert query_context_modified(qc)
+    get_template_processor.assert_not_called()
+
+
+def test_query_context_modified_chartless_saved_jinja_sql_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A chart whose Custom SQL filter contains Jinja is forwarded verbatim by
+    Drill to Detail, so the comparison is on the unrendered text the chart
+    saved and the request is accepted.
+    """
+    saved = "username = '{{ current_username() }}'"
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        extras={"where": _composed_where(saved)},
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(7, params={"adhoc_filters": [_sql_adhoc_filter(saved)]})
+            ],
+        ),
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_chartless_without_dashboard_id_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A chartless request that names no dashboard has nothing to validate its
+    SQL against, so it fails closed.
+    """
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        extras={"where": _composed_where(_SAVED_CHART_SQL)},
+    )
+    qc = _chartless_extras_ctx(
+        mocker, [query], form_data={"viz_type": "table"}, dashboard=None
+    )
+    assert query_context_modified(qc)
+
+
+def test_query_context_modified_chartless_empty_filter_sentinel_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The ``1 = 0`` predicate a required-but-empty Select filter injects is
+    always allowed, even with no dashboard to compare against - and it is
+    recognized without loading one, since it is the commonest clause an
+    embedded dashboard sends.
+    """
+    allowed_sql = mocker.patch(
+        "superset.security.manager._dashboard_allowed_extras_sql"
+    )
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        extras={"where": _composed_where(EMPTY_FILTER_SQL_EXPRESSION)},
+    )
+    qc = _chartless_extras_ctx(
+        mocker, [query], form_data={"viz_type": "table"}, dashboard=None
+    )
+    assert not query_context_modified(qc)
+    allowed_sql.assert_not_called()
+
+
+def test_query_context_modified_chartless_without_guest_access_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A dashboard the guest token does not grant contributes no allowed SQL,
+    even when the dashboard itself carries the predicate.
+    """
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        extras={"where": _composed_where(_SAVED_CHART_SQL)},
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(
+                    7,
+                    params={"adhoc_filters": [_sql_adhoc_filter(_SAVED_CHART_SQL)]},
+                )
+            ],
+        ),
+        guest_access=False,
+    )
+    assert query_context_modified(qc)
+
+
+@pytest.mark.parametrize("result_type", ["columns", "timegrains"])
+def test_query_context_modified_chartless_metadata_request_sql_blocked(
+    mocker: MockerFixture,
+    result_type: str,
+) -> None:
+    """
+    Column and time-grain options are answered from the datasource and select
+    no rows, so a row-restricting clause on one is rejected outright - even
+    when the dashboard does carry that SQL.
+    """
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        result_type=result_type,
+        extras={"where": _composed_where(_SAVED_CHART_SQL)},
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(
+                    7,
+                    params={"adhoc_filters": [_sql_adhoc_filter(_SAVED_CHART_SQL)]},
+                )
+            ],
+        ),
+    )
+    assert query_context_modified(qc)
+
+
+def _native_filter_extras_ctx(
+    mocker: MockerFixture,
+    where: str,
+    *,
+    pre_filter: str = _SAVED_PRE_FILTER_SQL,
+) -> MagicMock:
+    """
+    A native-filter value request carrying ``where``, on a filter saved with
+    ``pre_filter`` as its "Pre-filter available values" SQL.
+    """
+    query = SimpleNamespace(
+        columns=["region"],
+        metrics=[],
+        groupby=[],
+        extras={"where": where},
+    )
+    return _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={
+            "type": "NATIVE_FILTER",
+            "native_filter_id": "F1",
+            "dashboardId": 10,
+        },
+        dashboard=_dashboard_stub(
+            mocker,
+            native_filters=[
+                {
+                    "id": "F1",
+                    "targets": [{"datasetId": 20, "column": {"name": "region"}}],
+                    "controlValues": {},
+                    "adhoc_filters": [_sql_adhoc_filter(pre_filter)],
+                }
+            ],
+        ),
+    )
+
+
+def test_query_context_modified_native_filter_saved_pre_filter_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A native filter configured with "Pre-filter available values" sends that
+    Custom SQL as ``extras.where`` on its value request, which is accepted.
+    """
+    qc = _native_filter_extras_ctx(mocker, _composed_where(_SAVED_PRE_FILTER_SQL))
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_native_filter_injected_pre_filter_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """A native-filter value request may not substitute its own predicate."""
+    qc = _native_filter_extras_ctx(mocker, _composed_where(_INJECTED_SQL))
+    assert query_context_modified(qc)
+
+
+def _drill_by_extras_ctx(
+    mocker: MockerFixture,
+    where: str,
+    *,
+    saved_sql: str = _SAVED_CHART_SQL,
+) -> MagicMock:
+    """
+    A Drill By request carrying ``where``, drilled from a chart saved with
+    ``saved_sql`` as its Custom SQL filter.
+    """
+    source_chart = _saved_chart(
+        5,
+        params={
+            "viz_type": "table",
+            "groupby": ["name"],
+            "metrics": [_SUM_NUM],
+            "adhoc_filters": [_sql_adhoc_filter(saved_sql)],
+        },
+    )
+    query = SimpleNamespace(
+        columns=["gender"],
+        metrics=[_SUM_NUM],
+        extras={"where": where},
+    )
+    return _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "slice_id": 0, "chart_id": 5},
+        dashboard=_dashboard_stub(mocker, charts=[source_chart]),
+        source_chart=source_chart,
+    )
+
+
+def test_query_context_modified_drill_by_source_chart_sql_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Drill By re-runs the source chart's own query, Custom SQL filter included,
+    so that predicate is accepted.
+    """
+    qc = _drill_by_extras_ctx(mocker, _composed_where(_SAVED_CHART_SQL))
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_drill_by_injected_sql_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """A Drill By request may not add a predicate of its own."""
+    qc = _drill_by_extras_ctx(mocker, _composed_where(_INJECTED_SQL))
+    assert query_context_modified(qc)
+
+
+def _deck_layer_extras_ctx(
+    mocker: MockerFixture,
+    where: str,
+    *,
+    layer_sql: str = _SAVED_CHART_SQL,
+    query: Optional[SimpleNamespace] = None,
+) -> MagicMock:
+    """
+    A deck.gl Multiple Layers layer request carrying ``where``, where the
+    layer chart (reached only through its container's ``deck_slices``, so not
+    placed on the dashboard itself) saved ``layer_sql``.
+    """
+    container = _saved_chart(41, params={"viz_type": "deck_multi", "deck_slices": [42]})
+    layer = _saved_chart(42, params={"adhoc_filters": [_sql_adhoc_filter(layer_sql)]})
+    query = query or SimpleNamespace(
+        columns=["LON", "LAT"],
+        metrics=[],
+        groupby=[],
+        result_type=None,
+        extras={"where": where},
+    )
+    return _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={
+            "dashboardId": 10,
+            "slice_id": 42,
+            "parent_slice_id": 41,
+            "viz_type": "deck_scatter",
+        },
+        dashboard=_dashboard_stub(mocker, charts=[container]),
+        layer_charts=[layer],
+    )
+
+
+def test_query_context_modified_layer_chart_saved_sql_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A deck.gl layer chart's own Custom SQL filter is allowed: the dashboard
+    renders that layer through its container, even though the layer chart is
+    not placed on the dashboard (see ``_validate_child_in_parent_multilayer``).
+    """
+    qc = _deck_layer_extras_ctx(mocker, _composed_where(_SAVED_CHART_SQL))
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_layer_chart_injected_sql_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """A layer request may not carry a predicate the layer chart never saved."""
+    qc = _deck_layer_extras_ctx(mocker, _composed_where(_INJECTED_SQL))
+    assert query_context_modified(qc)
+
+
+@pytest.mark.parametrize(
+    "pre_filter",
+    [
+        "label = 'A) AND (B'",
+        "label = '('",
+        "num > 1\n",
+    ],
+)
+def test_query_context_modified_native_filter_awkward_pre_filter_allowed(
+    mocker: MockerFixture,
+    pre_filter: str,
+) -> None:
+    """
+    A saved expression whose own text defeats the ``) AND (`` split, or that
+    ends in a newline, is still recognized: the allowed set carries every
+    expression in the wrapped form a lone saved filter is sent as.
+    """
+    qc = _native_filter_extras_ctx(
+        mocker, _composed_where(pre_filter), pre_filter=pre_filter
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_chartless_sentinel_with_saved_sql_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    The Drill to Detail payload a dashboard with a required-but-empty Select
+    filter actually sends: the chart's own Custom SQL filter composed with the
+    empty-filter sentinel. Both halves are allowed.
+    """
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        extras={
+            "where": _composed_where(_SAVED_CHART_SQL, EMPTY_FILTER_SQL_EXPRESSION)
+        },
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                _saved_chart(
+                    7,
+                    params={"adhoc_filters": [_sql_adhoc_filter(_SAVED_CHART_SQL)]},
+                )
+            ],
+        ),
+    )
+    assert not query_context_modified(qc)
+
+
+@pytest.mark.parametrize("result_type", ["columns", "timegrains"])
+def test_query_context_modified_chartless_metadata_sentinel_allowed(
+    mocker: MockerFixture,
+    result_type: str,
+) -> None:
+    """
+    The empty-filter sentinel selects no rows, so a column or time-grain
+    options request carrying only it is accepted, and needs no dashboard.
+    """
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        result_type=result_type,
+        extras={"where": _composed_where(EMPTY_FILTER_SQL_EXPRESSION)},
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(mocker),
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_chartless_unreadable_chart_skipped(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A chart whose ``params`` cannot be parsed contributes nothing, and the
+    rest of the dashboard is still read: the sibling chart's saved SQL is
+    accepted rather than the whole request failing closed.
+    """
+    query = SimpleNamespace(
+        columns=[],
+        metrics=[],
+        groupby=[],
+        extras={"where": _composed_where(_SAVED_CHART_SQL)},
+    )
+    unreadable = Slice(id=6, params="{", query_context=None)
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=_dashboard_stub(
+            mocker,
+            charts=[
+                unreadable,
+                _saved_chart(
+                    7,
+                    params={"adhoc_filters": [_sql_adhoc_filter(_SAVED_CHART_SQL)]},
+                ),
+            ],
+        ),
+    )
+    assert not query_context_modified(qc)
+
+
+def test_query_context_modified_chartless_malformed_json_metadata_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Unparseable ``json_metadata`` yields no native-filter SQL rather than
+    raising out of the access check, so a pre-filter request fails closed.
+    """
+    dashboard = _dashboard_stub(mocker)
+    dashboard.json_metadata = "{"
+    query = SimpleNamespace(
+        columns=["region"],
+        metrics=[],
+        groupby=[],
+        extras={"where": _composed_where(_SAVED_PRE_FILTER_SQL)},
+    )
+    qc = _chartless_extras_ctx(
+        mocker,
+        [query],
+        form_data={"dashboardId": 10, "viz_type": "table"},
+        dashboard=dashboard,
+    )
     assert query_context_modified(qc)
 
 
@@ -3404,6 +5660,236 @@ def test_query_context_modified_orderby_hidden_stored_orderby_direction_blocked(
             orderby=[("secret_column", False)],
         ),
     ]
+
+    assert query_context_modified(query_context)
+
+
+_SAVED_SORT_METRIC: AdhocMetric = {
+    "expressionType": "SQL",
+    "sqlExpression": "MIN(n)",
+    "label": "MIN(n)",
+}
+
+
+def _saved_sort_metric_query_context(
+    mocker: MockerFixture,
+    orderby: list[Any],
+    *,
+    sort_metric_key: str = "timeseries_limit_metric",
+    order_desc: Optional[bool] = False,
+    viz_type: str = "handlebars",
+) -> Any:
+    """
+    Build a guest query context for a chart with no saved query_context whose
+    Sort-by metric is not one of its displayed metrics.
+    """
+    count_metric: AdhocMetric = {
+        "expressionType": "SQL",
+        "sqlExpression": "COUNT(*)",
+        "label": "cnt",
+    }
+    params: dict[str, Any] = {
+        "viz_type": viz_type,
+        "query_mode": "aggregate",
+        "groupby": ["status"],
+        "metrics": [count_metric],
+        sort_metric_key: _SAVED_SORT_METRIC,
+    }
+    if order_desc is not None:
+        params["order_desc"] = order_desc
+    query_context = mocker.MagicMock()
+    query_context.slice_.id = 1
+    query_context.slice_.viz_type = viz_type
+    query_context.slice_.query_context = None
+    query_context.slice_.params_dict = params
+    query_context.form_data = {
+        "slice_id": 1,
+        "groupby": ["status"],
+        "metrics": [count_metric],
+    }
+    query_context.queries = [
+        QueryObject(columns=["status"], metrics=[count_metric], orderby=orderby),
+    ]
+    return query_context
+
+
+@pytest.mark.parametrize(
+    "sort_metric_key", ["timeseries_limit_metric", "series_limit_metric"]
+)
+def test_query_context_modified_orderby_saved_sort_metric_allowed(
+    mocker: MockerFixture,
+    sort_metric_key: str,
+) -> None:
+    """
+    Test that a chart's own Sort-by metric with its saved direction is allowed.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, True)],
+        sort_metric_key=sort_metric_key,
+    )
+
+    assert not query_context_modified(query_context)
+
+
+_UNSET_DIRECTION_VIZ_TYPES = [
+    "handlebars",
+    "pie",
+    "pivot_table_v2",
+    "echarts_timeseries_bar",
+    "table",
+    "ag-grid-table",
+    "partition",
+    "para",
+]
+
+
+@pytest.mark.parametrize("viz_type", _UNSET_DIRECTION_VIZ_TYPES)
+def test_query_context_modified_orderby_saved_sort_metric_unset_direction_allowed(
+    mocker: MockerFixture,
+    viz_type: str,
+) -> None:
+    """
+    Test that descending is allowed for every chart when order_desc is not saved.
+
+    The frontend fills an unset order_desc with its control default (descending)
+    before building the query, so that is the direction a saved chart sends.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, False)],
+        order_desc=None,
+        viz_type=viz_type,
+    )
+
+    assert not query_context_modified(query_context)
+
+
+@pytest.mark.parametrize("viz_type", _UNSET_DIRECTION_VIZ_TYPES)
+def test_query_context_modified_orderby_saved_sort_metric_unset_direction_blocked(
+    mocker: MockerFixture,
+    viz_type: str,
+) -> None:
+    """
+    Test that ascending is blocked for every chart when order_desc is not saved.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, True)],
+        order_desc=None,
+        viz_type=viz_type,
+    )
+
+    assert query_context_modified(query_context)
+
+
+def test_query_context_modified_orderby_table_unset_direction_descending_allowed(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that a table saved without order_desc may sort its Sort-by descending.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, False)],
+        order_desc=None,
+        viz_type="table",
+    )
+    assert "order_desc" not in query_context.slice_.params_dict
+
+    assert not query_context_modified(query_context)
+
+
+@pytest.mark.parametrize("viz_type", ["handlebars", "table"])
+@pytest.mark.parametrize(
+    "ascending,modified",
+    [
+        (True, False),
+        (False, True),
+    ],
+)
+def test_query_context_modified_orderby_saved_sort_metric_null_direction_ascending(
+    mocker: MockerFixture,
+    viz_type: str,
+    ascending: bool,
+    modified: bool,
+) -> None:
+    """
+    Test that a saved null order_desc sorts ascending, unlike an unsaved one.
+
+    The frontend only fills a missing order_desc, so a saved null reaches the
+    query builder as is and negates to ascending.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, ascending)],
+        order_desc=None,
+        viz_type=viz_type,
+    )
+    query_context.slice_.params_dict["order_desc"] = None
+
+    assert query_context_modified(query_context) is modified
+
+
+@pytest.mark.parametrize("order_desc", [0, ""])
+@pytest.mark.parametrize(
+    "ascending,modified",
+    [
+        (True, False),
+        (False, True),
+    ],
+)
+def test_query_context_modified_orderby_saved_sort_metric_falsy_direction_ascending(
+    mocker: MockerFixture,
+    order_desc: Any,
+    ascending: bool,
+    modified: bool,
+) -> None:
+    """
+    Test that a saved falsy, non-boolean order_desc sorts ascending.
+
+    The query builders negate order_desc by truthiness, so a saved ``0`` or
+    ``""`` sorts ascending just as ``false`` does.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, ascending)],
+        order_desc=None,
+    )
+    query_context.slice_.params_dict["order_desc"] = order_desc
+
+    assert query_context_modified(query_context) is modified
+
+
+def test_query_context_modified_orderby_saved_sort_metric_direction_blocked(
+    mocker: MockerFixture,
+) -> None:
+    """
+    Test that guests cannot flip the direction of a saved non-visible Sort-by.
+    """
+    query_context = _saved_sort_metric_query_context(
+        mocker,
+        [(_SAVED_SORT_METRIC, False)],
+    )
+
+    assert query_context_modified(query_context)
+
+
+@pytest.mark.parametrize(
+    "term",
+    [
+        {"expressionType": "SQL", "sqlExpression": "MAX(secret)", "label": "MIN(n)"},
+        "MIN(n)",
+    ],
+)
+def test_query_context_modified_orderby_saved_sort_metric_reused_label_blocked(
+    mocker: MockerFixture,
+    term: Any,
+) -> None:
+    """
+    Test that only the exact saved Sort-by metric is allowed, not its label.
+    """
+    query_context = _saved_sort_metric_query_context(mocker, [(term, True)])
 
     assert query_context_modified(query_context)
 
@@ -4792,6 +7278,152 @@ def test_get_catalogs_accessible_by_user_hierarchical_cached_list(
     assert isinstance(result, set)
 
 
+@pytest.mark.parametrize(
+    "database_name, catalog, schema_perm, expected",
+    [
+        pytest.param(
+            "example.mycompany.local",
+            None,
+            "[example.mycompany.local].[main]",
+            {"main"},
+            id="database",
+        ),
+        pytest.param(
+            "prod",
+            None,
+            "[prod].[sales.main]",
+            {"sales.main"},
+            id="schema",
+        ),
+        pytest.param(
+            "prod.eu",
+            "my.sales",
+            "[prod.eu].[my.sales].[sales.main]",
+            {"sales.main"},
+            id="database, catalog and schema",
+        ),
+        pytest.param(
+            "warehouse [prod].eu",
+            None,
+            "[warehouse [prod].eu].[main]",
+            {"main"},
+            id="dot after a bracket",
+        ),
+        pytest.param(
+            "prod",
+            None,
+            "[prod.eu].[main]",
+            set(),
+            id="access to another database",
+        ),
+    ],
+)
+def test_get_schemas_accessible_by_user_names_with_dots(
+    mocker: MockerFixture,
+    app_context: None,
+    database_name: str,
+    catalog: str | None,
+    schema_perm: str,
+    expected: set[str],
+) -> None:
+    """
+    Test that `get_schemas_accessible_by_user` finds the schema when the names in the
+    permission contain dots. DuckDB, for example, lists its schemas as `sales.main`.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "can_access_catalog", return_value=False)
+    mocker.patch.object(
+        sm,
+        "user_view_menu_names",
+        side_effect=[
+            {schema_perm},  # schema_access
+            set(),  # datasource_access
+        ],
+    )
+
+    database = mocker.MagicMock()
+    database.database_name = database_name
+    database.get_default_catalog.return_value = catalog
+
+    schemas = {"main", "sales.main", "other"}
+
+    assert sm.get_schemas_accessible_by_user(database, catalog, schemas) == expected
+
+
+@pytest.mark.parametrize(
+    "database_name, catalog_perms, schema_perms, expected",
+    [
+        pytest.param(
+            "prod.eu",
+            {"[prod.eu].[sales]"},
+            set(),
+            {"sales"},
+            id="catalog access, database",
+        ),
+        pytest.param(
+            "prod",
+            {"[prod].[my.sales]"},
+            set(),
+            {"my.sales"},
+            id="catalog access, catalog",
+        ),
+        pytest.param(
+            "prod.eu",
+            set(),
+            {"[prod.eu].[my.sales].[main]"},
+            {"my.sales"},
+            id="schema access, database and catalog",
+        ),
+        pytest.param(
+            "prod.eu",
+            set(),
+            {"[prod.eu].[main]"},
+            {"default"},
+            id="schema access, default catalog",
+        ),
+        pytest.param(
+            "prod",
+            {"[prod.eu].[sales]"},
+            {"[prod.eu].[sales].[main]"},
+            set(),
+            id="access to another database",
+        ),
+    ],
+)
+def test_get_catalogs_accessible_by_user_names_with_dots(
+    mocker: MockerFixture,
+    app_context: None,
+    database_name: str,
+    catalog_perms: set[str],
+    schema_perms: set[str],
+    expected: set[str],
+) -> None:
+    """
+    Test that `get_catalogs_accessible_by_user` finds the catalog when the names in
+    the permissions contain dots.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(
+        sm,
+        "user_view_menu_names",
+        side_effect=[
+            catalog_perms,  # catalog_access
+            schema_perms,  # schema_access
+            set(),  # datasource_access
+        ],
+    )
+
+    database = mocker.MagicMock()
+    database.database_name = database_name
+    database.get_default_catalog.return_value = "default"
+
+    catalogs = {"default", "sales", "my.sales"}
+
+    assert sm.get_catalogs_accessible_by_user(database, catalogs) == expected
+
+
 def test_get_rls_filters_uses_table_id_directly(
     mocker: MockerFixture,
     app_context: None,
@@ -4828,6 +7460,32 @@ def test_get_rls_filters_uses_table_id_directly(
     # If it uses table.id directly (correct behavior), it will complete successfully
     result = sm.get_rls_filters(table)
     assert isinstance(result, list)
+
+
+def test_get_guest_rls_filters_uses_dataset_id_directly(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    Matching guest rules to a dataset reads ``dataset.id``, never ``dataset.data``.
+
+    ``data`` serializes every column and metric, so building it once per rule
+    made guest queries on wide datasets slow.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+
+    dataset = mocker.MagicMock()
+    dataset.id = 42
+    type(dataset).data = mocker.PropertyMock(
+        side_effect=AssertionError("dataset.data should not be accessed")
+    )
+    scoped = {"dataset": 42, "clause": "a = 1"}
+    other = {"dataset": 7, "clause": "b = 1"}
+    unscoped = {"clause": "c = 1"}
+    guest_user = mocker.MagicMock(rls=[scoped, other, unscoped])
+    mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=guest_user)
+
+    assert sm.get_guest_rls_filters(dataset) == [scoped, unscoped]
 
 
 def test_get_rls_filters_returns_cached_result(
@@ -4893,6 +7551,7 @@ def test_prefetch_rls_filters_populates_cache(
     mock_query = mocker.MagicMock()
     mock_query.join.return_value = mock_query
     mock_query.filter.return_value = mock_query
+    mock_query.order_by.return_value = mock_query
     mock_query.all.return_value = [
         (1, 100, "group_a", "id > 0"),  # table_id=1
         (1, 101, None, "active = 1"),  # table_id=1
@@ -5916,6 +8575,35 @@ def test_gamma_receives_no_semantic_write_pvm() -> None:
     assert sm._is_gamma_pvm(_pvm("can_read", "SemanticView"))
 
 
+def test_gamma_receives_datasource_read_pvms() -> None:
+    """Explore read operations on a datasource reach Gamma.
+
+    Column-value suggestions, SQL expression validation and compatible
+    member discovery are read operations a Gamma user needs to build a
+    chart on a granted dataset, and each endpoint still checks access to
+    the specific datasource. ``Datasource`` is in
+    ``GAMMA_READ_ONLY_MODEL_VIEWS``, so without a ``READ_ONLY_PERMISSION``
+    entry ``_is_alpha_only`` withholds these permissions from Gamma while
+    Alpha receives them. Writes on ``Datasource`` stay Alpha-tier.
+    """
+    sm = _classifier()
+    for permission in (
+        "can_get_column_values",
+        "can_validate_expression",
+        "can_compatible",
+    ):
+        pvm = _pvm(permission, "Datasource")
+        assert permission in sm.READ_ONLY_PERMISSION
+        assert not sm._is_admin_only(pvm)
+        assert not sm._is_alpha_only(pvm)
+        assert sm._is_alpha_pvm(pvm)
+        assert sm._is_gamma_pvm(pvm)
+
+    write = _pvm("can_write", "Datasource")
+    assert sm._is_alpha_only(write)
+    assert not sm._is_gamma_pvm(write)
+
+
 def test_export_as_example_is_admin_only() -> None:
     """``can_export_as_example on Dashboard`` stays off Alpha and Gamma.
 
@@ -5934,6 +8622,26 @@ def test_export_as_example_is_admin_only() -> None:
     assert not sm._is_admin_only(plain_export)
     assert sm._is_alpha_pvm(plain_export)
     assert sm._is_gamma_pvm(plain_export)
+
+
+def test_cache_invalidate_is_admin_only() -> None:
+    """``can_invalidate on CacheRestApi`` stays off Alpha and Gamma.
+
+    The cachekey invalidate endpoint deletes cached query results and their
+    ``CacheKey`` rows for arbitrary datasource uids, with no per-datasource
+    access check. ``sync_role_definitions`` builds Alpha and Gamma from the
+    ``_is_alpha_pvm`` / ``_is_gamma_pvm`` denylists, so without an
+    admin-only classification the stock viewer roles receive it -- unlike
+    the sibling cache operation ``can_warm_up_cache``, which is admin-only.
+    """
+    sm = _classifier()
+    assert "CacheRestApi" in sm.ADMIN_ONLY_VIEW_MENUS
+    invalidate = _pvm("can_invalidate", "CacheRestApi")
+    assert sm._is_admin_only(invalidate)
+    assert not sm._is_alpha_pvm(invalidate)
+    assert not sm._is_gamma_pvm(invalidate)
+    # Parity with the sibling cache operation:
+    assert sm._is_admin_only(_pvm("can_warm_up_cache", "Chart"))
 
 
 def test_skip_legacy_fab_password_view_registration_refuses_reset_views(
@@ -6346,7 +9054,14 @@ def test_raise_for_access_dashboard_final_check_never_reads_queries_for_non_gues
 
     sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
     mocker.patch.object(sm, "is_guest_user", return_value=False)
-    mocker.patch.object(sm, "can_access", return_value=False)
+    # ``can_samples``/``Datasource`` is the permission ``/datasource/samples``
+    # requires for the chartless drill-to-detail rows; grant only that so the
+    # drill-to-detail branch is reached while every other grant stays denied.
+    mocker.patch.object(
+        sm,
+        "can_access",
+        side_effect=lambda perm, view: (perm, view) == ("can_samples", "Datasource"),
+    )
     mocker.patch.object(sm, "can_access_schema", return_value=False)
     mocker.patch.object(sm, "_semantic_layer_grant_allows", return_value=False)
     mocker.patch.object(sm, "is_editor", return_value=False)
@@ -6424,6 +9139,264 @@ def test_raise_for_access_dashboard_final_check_never_reads_queries_for_non_gues
     else:
         dashboard.has_member_datasource.assert_called_once_with(datasource)
     final_check.assert_called_once_with(dashboard)
+
+
+@pytest.mark.parametrize("has_samples_permission", [True, False])
+def test_has_drill_access_chartless_requires_samples_permission(
+    mocker: MockerFixture,
+    app_context: None,
+    has_samples_permission: bool,
+) -> None:
+    """
+    The chartless drill-to-detail branch returns the member datasource's rows
+    only to a principal that also holds ``can_samples`` on ``Datasource`` -- the
+    permission ``/datasource/samples`` enforces for the same data (its
+    ``@has_access_api`` decorator). A dashboard member datasource alone is not
+    sufficient: the chartless ``/api/v1/chart/data`` path requires the same
+    ``can_samples`` permission ``/datasource/samples`` enforces.
+
+    A principal without the permission is refused; one with it keeps working.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    can_access: MagicMock = mocker.patch.object(
+        sm,
+        "can_access",
+        side_effect=lambda perm, view: (
+            (perm, view) == ("can_samples", "Datasource") and has_samples_permission
+        ),
+    )
+
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+    datasource: MagicMock = mocker.MagicMock()
+
+    # Chartless drill-to-detail: no slice_id / chart_id, only the dashboard id.
+    form_data: dict[str, Any] = {"dashboardId": _DASHBOARD_ID}
+
+    assert (
+        sm.has_drill_access(form_data, dashboard, datasource) is has_samples_permission
+    )
+    dashboard.has_member_datasource.assert_called_once_with(datasource)
+    can_access.assert_any_call("can_samples", "Datasource")
+
+
+@pytest.mark.parametrize(
+    ("queries", "default_result_type", "expected"),
+    [
+        # Dashboard display controls (dynamic group by, time column, time grain)
+        # only ask for the datasource's column or time grain options, with
+        # empty columns/metrics/orderby.
+        ([{"result_type": "columns"}], None, True),
+        ([{"result_type": "timegrains"}], None, True),
+        ([{"result_type": "columns"}, {"result_type": "timegrains"}], None, True),
+        ([{"result_type": "columns"}], "full", True),
+        # A query typed as metadata that also selects something is a selection.
+        ([{"result_type": "columns", "columns": ["name"]}], None, False),
+        ([{"result_type": "columns", "metrics": ["count"]}], None, False),
+        ([{"result_type": "timegrains", "orderby": [("name", True)]}], None, False),
+        (
+            [
+                {
+                    "result_type": "columns",
+                    "filters": [{"col": "name", "op": "==", "val": "a"}],
+                }
+            ],
+            None,
+            False,
+        ),
+        ([{"result_type": "columns", "granularity": "ds"}], None, False),
+        ([{"result_type": "columns", "series_columns": ["name"]}], None, False),
+        (
+            [{"result_type": "columns"}, {"result_type": "columns", "columns": ["a"]}],
+            None,
+            False,
+        ),
+        # A query that leaves its own result type unset is not metadata-only,
+        # whatever its context asks for.
+        ([{"result_type": None}], "columns", False),
+        # Anything that returns rows still needs ``can_samples``.
+        ([{"result_type": "drill_detail"}], None, False),
+        ([{"result_type": "samples"}], None, False),
+        ([{"result_type": "full"}], None, False),
+        ([{"result_type": None}], "full", False),
+        ([{"result_type": "columns"}, {"result_type": "drill_detail"}], None, False),
+        ([], "columns", False),
+    ],
+)
+def test_has_drill_access_chartless_metadata_request_skips_samples_permission(
+    mocker: MockerFixture,
+    app_context: None,
+    queries: list[dict[str, Any]],
+    default_result_type: str | None,
+    expected: bool,
+) -> None:
+    """
+    A guest's chartless request whose every query asks only for datasource
+    metadata and selects nothing (``QueryObject.is_datasource_metadata_request``)
+    does not need ``can_samples`` on ``Datasource``; any other chartless request
+    on a member datasource still does, including a query typed as metadata
+    that names columns, metrics, filters, ordering or a time column.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=True)
+
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+    datasource: MagicMock = mocker.MagicMock()
+    query_context: SimpleNamespace = SimpleNamespace(
+        result_type=default_result_type,
+        queries=[
+            QueryObject(
+                **{
+                    **query,
+                    "result_type": query["result_type"]
+                    and ChartDataResultType(query["result_type"]),
+                }
+            )
+            for query in queries
+        ],
+    )
+    form_data: dict[str, Any] = {
+        "dashboardId": _DASHBOARD_ID,
+        "type": "CHART_CUSTOMIZATION",
+    }
+
+    assert (
+        sm.has_drill_access(
+            form_data,
+            dashboard,
+            datasource,
+            query_context=query_context,  # type: ignore[arg-type]
+        )
+        is expected
+    )
+
+
+def test_has_drill_access_chartless_without_query_context_needs_samples(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    Without a query context there is nothing to show the request is
+    metadata-only, so a guest's chartless request needs ``can_samples``.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=True)
+
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+
+    assert not sm.has_drill_access(
+        {"dashboardId": _DASHBOARD_ID, "type": "CHART_CUSTOMIZATION"},
+        dashboard,
+        mocker.MagicMock(),
+    )
+
+
+def test_has_datasource_access_passes_query_context_to_drill_access(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    The dashboard leg of ``has_datasource_access`` hands the request's query
+    context to ``has_drill_access``, so the display-control case is decided
+    from the request's own queries; without one it passes ``None``.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_schema", return_value=False)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "_semantic_layer_grant_allows", return_value=False)
+    mocker.patch.object(sm, "is_editor", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=True)
+    mocker.patch.object(sm, "can_access_dashboard", return_value=True)
+    mocker.patch.object(sm, "_promiscuous_mode_applies", return_value=False)
+    mocker.patch("superset.is_feature_enabled", return_value=True)
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.json_metadata = None
+    session: MagicMock = mocker.MagicMock()
+    session.query.return_value.filter.return_value.one_or_none.return_value = dashboard
+    mocker.patch.object(
+        type(sm), "session", new_callable=mocker.PropertyMock, return_value=session
+    )
+    has_drill_access: MagicMock = mocker.patch.object(
+        sm, "has_drill_access", return_value=True
+    )
+    datasource: MagicMock = mocker.MagicMock()
+    form_data: dict[str, Any] = {
+        "dashboardId": _DASHBOARD_ID,
+        "type": "CHART_CUSTOMIZATION",
+    }
+    query_context: MagicMock = mocker.MagicMock()
+
+    assert sm.has_datasource_access(datasource, form_data, query_context=query_context)
+    has_drill_access.assert_called_once_with(
+        form_data, dashboard, datasource, query_context=query_context
+    )
+
+    has_drill_access.reset_mock()
+    assert sm.has_datasource_access(datasource, form_data)
+    has_drill_access.assert_called_once_with(
+        form_data, dashboard, datasource, query_context=None
+    )
+
+
+def test_raise_for_access_passes_query_context_to_has_datasource_access(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    ``raise_for_access`` hands the query context it was given to
+    ``has_datasource_access``, along with the context's datasource and form
+    data.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=None)
+    mocker.patch.object(sm, "raise_for_unsupported_guest_rls")
+    has_datasource_access: MagicMock = mocker.patch.object(
+        sm, "has_datasource_access", return_value=True
+    )
+    query_context: MagicMock = mocker.MagicMock()
+    query_context.form_data = {"dashboardId": _DASHBOARD_ID}
+
+    sm.raise_for_access(query_context=query_context)
+
+    has_datasource_access.assert_called_once_with(
+        query_context.datasource,
+        query_context.form_data,
+        allow_editorship=True,
+        query_context=query_context,
+    )
+
+
+def test_has_drill_access_chartless_metadata_request_non_guest_needs_samples(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    For a non-guest caller the chartless leg is decided from the datasource and
+    form data alone: a metadata-only request still needs ``can_samples`` and the
+    request's queries are never read.
+    """
+    sm: SupersetSecurityManager = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+
+    dashboard: MagicMock = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+    query_context: MagicMock = mocker.MagicMock()
+    type(query_context).queries = mocker.PropertyMock(
+        side_effect=AssertionError("has_drill_access read query_context.queries")
+    )
+
+    assert not sm.has_drill_access(
+        {"dashboardId": _DASHBOARD_ID},
+        dashboard,
+        mocker.MagicMock(),
+        query_context=query_context,
+    )
 
 
 def test_dataset_delete_uses_stored_permission_identity(
@@ -6751,3 +9724,430 @@ def test_add_user_preserves_caller_supplied_password(
     # Password stays empty; the pre-hashed value is honored by FAB.
     assert base_add_user.call_args.args[5] == ""
     assert base_add_user.call_args.args[6] == "pre-hashed"
+
+
+def _catalog_reference_database(
+    mocker: MockerFixture,
+    sqlalchemy_uri: str,
+    default_schema: str,
+    schemas: set[str] | Exception,
+) -> Database:
+    """
+    A real ``Database`` (so the real engine spec and SQL dialect are used) whose
+    connection runs in ``default_schema`` and whose catalogs list ``schemas``.
+    """
+    database = Database(sqlalchemy_uri=sqlalchemy_uri, database_name="db")
+    mocker.patch.object(
+        database, "get_default_schema_for_query", return_value=default_schema
+    )
+    mocker.patch.object(database, "get_default_schema", return_value=default_schema)
+    mocker.patch.object(database, "get_default_catalog", return_value="CURRENTDB")
+    if isinstance(schemas, Exception):
+        mocker.patch.object(database, "get_all_schema_names", side_effect=schemas)
+    else:
+        mocker.patch.object(database, "get_all_schema_names", return_value=schemas)
+    return database
+
+
+def _catalog_reference_security_manager(
+    mocker: MockerFixture, granted: set[str]
+) -> SupersetSecurityManager:
+    """Build a security manager with explicit data-access grants only."""
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch.object(sm, "can_access_database", return_value=False)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    mocker.patch.object(
+        sm, "can_access", side_effect=lambda permission, view_menu: view_menu in granted
+    )
+    return sm
+
+
+@pytest.mark.parametrize("raw_sql", [False, True])
+def test_raise_for_access_catalog_reference_checks_engine_named_schema(
+    mocker: MockerFixture,
+    app_context: None,
+    raw_sql: bool,
+) -> None:
+    """
+    ``OTHERDB..SALES`` on Snowflake reads ``OTHERDB.PUBLIC.SALES``, whatever schema
+    the session is in, so access to the connection's default schema of that
+    catalog does not authorise it.
+    """
+    mocker.patch(
+        "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
+        return_value=[],
+    )
+    database = _catalog_reference_database(
+        mocker, "snowflake://u:p@acct/CURRENTDB/ANALYTICS", "ANALYTICS", {"X"}
+    )
+    query = SimpleNamespace(
+        extra={},
+        database=database,
+        schema="ANALYTICS",
+        catalog="CURRENTDB",
+        sql="SELECT * FROM OTHERDB..SALES",
+    )
+
+    # a grant on the default schema of that catalog is not the schema read
+    sm = _catalog_reference_security_manager(mocker, {"[db].[OTHERDB].[ANALYTICS]"})
+    check_access = (
+        partial(
+            sm.raise_for_access,
+            database=database,
+            sql="SELECT 1",
+            rendered_sql=query.sql,
+            catalog=query.catalog,
+            schema=query.schema,
+            allow_editorship=False,
+        )
+        if raw_sql
+        else partial(sm.raise_for_access, query=query)
+    )
+    with pytest.raises(SupersetSecurityException) as excinfo:
+        check_access()
+    assert "OTHERDB.PUBLIC.SALES" in str(excinfo.value)
+
+    # a grant on the schema the engine reads is
+    sm = _catalog_reference_security_manager(mocker, {"[db].[OTHERDB].[PUBLIC]"})
+    if raw_sql:
+        sm.raise_for_access(
+            database=database,
+            sql="SELECT 1",
+            rendered_sql=query.sql,
+            catalog=query.catalog,
+            schema=query.schema,
+            allow_editorship=False,
+        )
+    else:
+        sm.raise_for_access(query=query)
+
+
+@pytest.mark.parametrize("table_entry", [False, True])
+def test_raise_for_access_catalog_reference_strict_matches_engine_named_schema(
+    mocker: MockerFixture,
+    app_context: None,
+    table_entry: bool,
+) -> None:
+    """
+    Under strict scoping, ``OTHERDB..SALES`` matches the dataset on
+    ``OTHERDB.PUBLIC.SALES``, not one on the default schema of that catalog.
+    """
+    lookup = mocker.patch(
+        "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
+        side_effect=lambda db, name, schema=None, catalog=None: (
+            [SimpleNamespace(is_virtual=False, perm="[db].[SALES](id:1)")]
+            if schema == "PUBLIC"
+            else []
+        ),
+    )
+    database = _catalog_reference_database(
+        mocker, "snowflake://u:p@acct/CURRENTDB/ANALYTICS", "ANALYTICS", {"X"}
+    )
+    query = SimpleNamespace(
+        extra={},
+        database=database,
+        schema="ANALYTICS",
+        catalog="CURRENTDB",
+        sql="SELECT * FROM OTHERDB..SALES",
+    )
+    sm = _catalog_reference_security_manager(mocker, {"[db].[SALES](id:1)"})
+
+    if table_entry:
+        sm.raise_for_access(
+            database=database,
+            table=Table("SALES", None, "OTHERDB"),
+            force_dataset_match=True,
+        )
+    else:
+        sm.raise_for_access(query=query, force_dataset_match=True)
+    lookup.assert_called_once_with(
+        database, "SALES", schema="PUBLIC", catalog="OTHERDB"
+    )
+
+
+def test_raise_for_access_catalog_only_table_uses_engine_named_schema(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    A catalog-only ``Table`` is qualified with the schema the engine reads, not
+    the connection's default schema.
+    """
+    mocker.patch(
+        "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
+        return_value=[],
+    )
+    database = _catalog_reference_database(
+        mocker, "snowflake://u:p@acct/CURRENTDB/ANALYTICS", "ANALYTICS", {"X"}
+    )
+    table = Table("SALES", None, "OTHERDB")
+
+    sm = _catalog_reference_security_manager(mocker, {"[db].[OTHERDB].[ANALYTICS]"})
+    with pytest.raises(SupersetSecurityException):
+        sm.raise_for_access(database=database, table=table)
+
+    assert not sm.can_access_table(database, table)
+
+    sm = _catalog_reference_security_manager(mocker, {"[db].[OTHERDB].[PUBLIC]"})
+    sm.raise_for_access(database=database, table=table)
+
+    assert sm.can_access_table(database, table)
+
+
+@pytest.mark.parametrize("table_entry", [False, True])
+def test_raise_for_access_catalog_reference_unknown_schema_needs_every_schema(
+    mocker: MockerFixture,
+    app_context: None,
+    table_entry: bool,
+) -> None:
+    """
+    When the engine does not say which schema ``OTHERDB..SALES`` is read from, the
+    table is checked in every schema of the catalog: a grant on one of two
+    schemas is not enough.
+    """
+    mocker.patch(
+        "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
+        return_value=[],
+    )
+    database = _catalog_reference_database(
+        mocker, "postgresql://u:p@host/currentdb", "public", {"one", "two"}
+    )
+    query = SimpleNamespace(
+        extra={},
+        database=database,
+        schema="public",
+        catalog="currentdb",
+        sql="SELECT * FROM otherdb..sales",
+    )
+
+    sm = _catalog_reference_security_manager(mocker, {"[db].[otherdb].[one]"})
+    check_access = (
+        partial(
+            sm.raise_for_access,
+            database=database,
+            table=Table("sales", None, "otherdb"),
+        )
+        if table_entry
+        else partial(sm.raise_for_access, query=query)
+    )
+    with pytest.raises(SupersetSecurityException) as excinfo:
+        check_access()
+    assert "otherdb.two.sales" in str(excinfo.value)
+    assert "otherdb.one.sales" not in str(excinfo.value)
+
+    sm = _catalog_reference_security_manager(
+        mocker, {"[db].[otherdb].[one]", "[db].[otherdb].[two]"}
+    )
+    if table_entry:
+        sm.raise_for_access(database=database, table=Table("sales", None, "otherdb"))
+    else:
+        sm.raise_for_access(query=query)
+
+    sm = _catalog_reference_security_manager(mocker, {"[db].[otherdb]"})
+    mocker.patch.object(sm, "can_access_catalog_scoped", return_value=True)
+    if table_entry:
+        sm.raise_for_access(database=database, table=Table("sales", None, "otherdb"))
+    else:
+        sm.raise_for_access(query=query)
+
+
+@pytest.mark.parametrize("schemas", [set(), RuntimeError("down")])
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("table_entry", [False, True])
+def test_raise_for_access_catalog_reference_unlistable_schemas_fail_closed(
+    mocker: MockerFixture,
+    app_context: None,
+    table_entry: bool,
+    schemas: set[str] | Exception,
+    strict: bool,
+) -> None:
+    """
+    When the schemas of the catalog can't be listed, the table is not matched to a
+    dataset of its name in some schema, nor to a schema grant.
+    """
+    mocker.patch(
+        "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
+        return_value=[SimpleNamespace(is_virtual=False, perm="[db].[sales](id:1)")],
+    )
+    database = _catalog_reference_database(
+        mocker, "postgresql://u:p@host/currentdb", "public", schemas
+    )
+    query = SimpleNamespace(
+        extra={},
+        database=database,
+        schema="public",
+        catalog="currentdb",
+        sql="SELECT * FROM otherdb..sales",
+    )
+    sm = _catalog_reference_security_manager(
+        mocker, {"[db].[otherdb].[public]", "[db].[sales](id:1)"}
+    )
+    check_access = (
+        partial(
+            sm.raise_for_access,
+            database=database,
+            table=Table("sales", None, "otherdb"),
+            force_dataset_match=strict,
+        )
+        if table_entry
+        else partial(sm.raise_for_access, query=query, force_dataset_match=strict)
+    )
+    with pytest.raises(SupersetSecurityException):
+        check_access()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OAuth2Error("provider unavailable"),
+        OAuth2RedirectError(
+            "https://example.com/authorize", "test-tab", "https://example.com/callback"
+        ),
+    ],
+)
+def test_catalog_reference_preserves_oauth_errors(
+    mocker: MockerFixture,
+    app_context: None,
+    error: Exception,
+) -> None:
+    """Schema discovery must preserve authentication errors rather than deny access."""
+    mocker.patch(
+        "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
+        return_value=[],
+    )
+    database = _catalog_reference_database(
+        mocker, "postgresql://u:p@host/currentdb", "public", error
+    )
+    sm = _catalog_reference_security_manager(mocker, set())
+    with pytest.raises(type(error)) as excinfo:
+        sm.raise_for_access(database=database, table=Table("sales", None, "otherdb"))
+    assert excinfo.value is error
+
+
+@pytest.mark.parametrize("table_entry", [False, True])
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize(
+    "mismatch", [None, "missing", "case", "catalog", "virtual", "grant"]
+)
+def test_catalog_reference_batches_dataset_lookup(
+    mocker: MockerFixture,
+    app_context: None,
+    table_entry: bool,
+    strict: bool,
+    mismatch: str | None,
+) -> None:
+    """Batch catalog candidates without weakening exact-schema dataset checks."""
+    schemas = {f"schema_{index}" for index in range(100)}
+    database = _catalog_reference_database(
+        mocker, "postgresql://u:p@host/currentdb", "public", schemas
+    )
+    datasets = [
+        SimpleNamespace(
+            schema=schema,
+            catalog="otherdb",
+            is_virtual=False,
+            perm=f"dataset_{schema}",
+        )
+        for schema in sorted(schemas)
+    ]
+    granted = {dataset.perm for dataset in datasets}
+    if mismatch == "missing":
+        datasets.pop()
+    elif mismatch == "case":
+        datasets[-1].schema = datasets[-1].schema.upper()
+    elif mismatch == "catalog":
+        datasets[-1].catalog = "anotherdb"
+    elif mismatch == "virtual":
+        datasets[-1].is_virtual = True
+    elif mismatch == "grant":
+        granted.remove(datasets[-1].perm)
+    lookup = mocker.patch(
+        "superset.connectors.sqla.models.SqlaTable.query_datasources_by_name",
+        side_effect=lambda db, name, schema=None, catalog=None: [
+            dataset
+            for dataset in datasets
+            if (schema is None or dataset.schema == schema)
+            and dataset.catalog == catalog
+        ],
+    )
+    sm = _catalog_reference_security_manager(mocker, granted)
+    query = SimpleNamespace(
+        extra={},
+        database=database,
+        schema="public",
+        catalog="currentdb",
+        sql="SELECT * FROM otherdb..sales",
+    )
+    check_access = (
+        partial(
+            sm.raise_for_access,
+            database=database,
+            table=Table("sales", None, "otherdb"),
+        )
+        if table_entry
+        else partial(sm.raise_for_access, query=query)
+    )
+    if mismatch is not None and (mismatch != "virtual" or strict):
+        with pytest.raises(SupersetSecurityException):
+            check_access(force_dataset_match=strict, allow_editorship=False)
+    else:
+        check_access(force_dataset_match=strict, allow_editorship=False)
+    lookup.assert_called_once_with(database, "sales", catalog="otherdb")
+
+
+def _drill_datasource(mocker: MockerFixture, datasource_id: int) -> Any:
+    """Build a table-typed datasource stub for drill access checks."""
+    datasource = mocker.MagicMock()
+    datasource.id = datasource_id
+    datasource.type = DatasourceType.TABLE
+    return datasource
+
+
+def test_drill_via_dashboard_access_guest_respects_token_dataset_scope(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    A guest whose token lists ``datasets`` may drill a dashboard member only
+    when that dataset id is on the list. A member outside the list is refused,
+    matching the scope enforced on the chart-data path.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch("superset.is_feature_enabled", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=True)
+    mocker.patch.object(sm, "has_guest_access", return_value=True)
+
+    guest_user = mocker.MagicMock(guest_token={"datasets": [10]})
+    mocker.patch.object(sm, "get_current_guest_user_if_guest", return_value=guest_user)
+
+    dashboard = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+
+    allowed = _drill_datasource(mocker, 10)
+    denied = _drill_datasource(mocker, 11)
+
+    assert sm.can_drill_dataset_via_dashboard_access(allowed, dashboard) is True
+    assert sm.can_drill_dataset_via_dashboard_access(denied, dashboard) is False
+
+
+def test_drill_via_dashboard_access_non_guest_unchanged(
+    mocker: MockerFixture,
+    app_context: None,
+) -> None:
+    """
+    A non-guest dashboard viewer with promiscuous access keeps drill access to
+    any member datasource; the token scope only applies to guests.
+    """
+    sm = SupersetSecurityManager(appbuilder)
+    mocker.patch("superset.is_feature_enabled", return_value=True)
+    mocker.patch.object(sm, "is_guest_user", return_value=False)
+    mocker.patch.object(sm, "has_promiscuous_dashboard_access", return_value=True)
+    allowlist = mocker.patch.object(sm, "_guest_token_allows_dataset")
+
+    dashboard = mocker.MagicMock()
+    dashboard.has_member_datasource.return_value = True
+
+    datasource = _drill_datasource(mocker, 99)
+
+    assert sm.can_drill_dataset_via_dashboard_access(datasource, dashboard) is True
+    allowlist.assert_not_called()

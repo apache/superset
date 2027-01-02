@@ -51,6 +51,7 @@ export type EchartsGaugeFormData = QueryFormData & {
   showProgress: boolean;
   overlap: boolean;
   roundCap: boolean;
+  showAxisLabel: boolean;
   showAxisTick: boolean;
   showSplitLine: boolean;
   splitNumber: number;
@@ -90,6 +91,7 @@ export const DEFAULT_FORM_DATA: Partial<EchartsGaugeFormData> = {
   showProgress: true,
   overlap: true,
   roundCap: false,
+  showAxisLabel: true,
   showAxisTick: false,
   showSplitLine: false,
   splitNumber: 10,

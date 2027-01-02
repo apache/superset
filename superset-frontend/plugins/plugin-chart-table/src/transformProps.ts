@@ -16,7 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import memoizeOne from 'memoize-one';
+import { memoizeOne } from 'memoize-one';
 import { t } from '@apache-superset/core/translation';
 import {
   ComparisonType,
@@ -46,6 +46,7 @@ import {
   ConditionalFormattingConfig,
   getColorFormatters,
   ColorSchemeEnum,
+  getBasicColorStyle,
   normalizeColumnConfigKeys,
   getKnownColumnConfigKeys,
   resolveHeaderGroups,
@@ -115,7 +116,9 @@ const calculateDifferences = (
   if (!originalValue && !comparisonValue) {
     percentDifferenceNum = 0;
   } else if (!originalValue || !comparisonValue) {
-    percentDifferenceNum = originalValue ? 1 : -1;
+    // A whole step in the direction of the change: going from 0 to a loss
+    // is a decrease, and from a loss to 0 an increase
+    percentDifferenceNum = valueDifference > 0 ? 1 : -1;
   } else {
     percentDifferenceNum =
       (originalValue - comparisonValue) / Math.abs(comparisonValue);
@@ -531,6 +534,7 @@ const transformProps = (
     hooks: {
       onAddFilter: onChangeFilter,
       setDataMask = () => {},
+      onChartStateChange,
       onContextMenu,
     },
     emitCrossFilters,
@@ -586,32 +590,7 @@ const transformProps = (
   const calculateBasicStyle = (
     percentDifferenceNum: number,
     colorOption: ColorSchemeEnum,
-  ) => {
-    if (percentDifferenceNum === 0) {
-      return {
-        arrow: '',
-        arrowColor: '',
-        // eslint-disable-next-line theme-colors/no-literal-colors
-        backgroundColor: 'rgba(0,0,0,0.2)',
-      };
-    }
-    const isPositive = percentDifferenceNum > 0;
-    const arrow = isPositive ? '↑' : '↓';
-    const arrowColor =
-      colorOption === ColorSchemeEnum.Green
-        ? isPositive
-          ? ColorSchemeEnum.Green
-          : ColorSchemeEnum.Red
-        : isPositive
-          ? ColorSchemeEnum.Red
-          : ColorSchemeEnum.Green;
-    const backgroundColor =
-      colorOption === ColorSchemeEnum.Green
-        ? `rgba(${isPositive ? '0,150,0' : '150,0,0'},0.2)`
-        : `rgba(${isPositive ? '150,0,0' : '0,150,0'},0.2)`;
-
-    return { arrow, arrowColor, backgroundColor };
-  };
+  ) => getBasicColorStyle(percentDifferenceNum, colorOption, theme);
 
   const nonCustomNorInheritShifts = ensureIsArray(formData.time_compare).filter(
     (shift: string) => shift !== 'custom' && shift !== 'inherit',
@@ -858,6 +837,8 @@ const transformProps = (
       ? serverPaginationData
       : defaultServerPaginationData,
     setDataMask,
+    chartState: serverPaginationData?.chartState,
+    onChartStateChange,
     alignPositiveNegative,
     colorPositiveNegative,
     showCellBars,

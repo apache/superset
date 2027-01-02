@@ -94,8 +94,9 @@ class TestExportChartsCommand(SupersetTestCase):
         expected = [
             "metadata.yaml",
             f"charts/Energy_Sankey_{example_chart.id}.yaml",
-            f"datasets/examples/energy_usage_{example_chart.table.id}.yaml",
-            "databases/examples.yaml",
+            f"datasets/examples_{example_chart.table.database_id}"
+            f"/energy_usage_{example_chart.table.id}.yaml",
+            f"databases/examples_{example_chart.table.database_id}.yaml",
             "tags.yaml",
         ]
         assert expected == list(contents.keys())
@@ -688,9 +689,10 @@ class TestChartsUpdateCommand(SupersetTestCase):
     @pytest.mark.usefixtures("load_energy_table_with_slice")
     def test_query_context_update_command(self, mock_sm_g, mock_g):
         """
-        A query-context-only update requires chart access, not editorship, so a
-        non-editor who has access to the chart's datasource can refresh the
-        stored query context. The editor list is left untouched.
+        A query-context-only update requires chart access, not editorship, to
+        fill in a chart's missing query context, so a non-editor who has access
+        to the chart's datasource can backfill it. Replacing a stored context
+        needs editorship. The editor list is left untouched.
         """
         chart = db.session.query(Slice).all()[0]
         pk = chart.id
@@ -710,6 +712,9 @@ class TestChartsUpdateCommand(SupersetTestCase):
 
         try:
             chart.editors = subjects_from_users([admin])
+            # The chart has no stored query context yet, as when Explore or a
+            # report backfills one.
+            chart.query_context = None
             db.session.commit()
             query_context = json.dumps({"foo": "bar"})
             json_obj = {
@@ -722,6 +727,18 @@ class TestChartsUpdateCommand(SupersetTestCase):
             assert chart.query_context == query_context
             assert len(chart.editors) == 1
             assert user_is_editor(admin, chart)
+
+            # Now that it has one, the same non-editor cannot replace it.
+            with pytest.raises(ChartForbiddenError):
+                UpdateChartCommand(
+                    pk,
+                    {
+                        "query_context_generation": True,
+                        "query_context": json.dumps({"foo": "baz"}),
+                    },
+                ).run()
+            db.session.rollback()
+            assert db.session.query(Slice).get(pk).query_context == query_context
         finally:
             chart = db.session.query(Slice).get(pk)
             chart.query_context = original_query_context
@@ -788,7 +805,7 @@ class TestChartsUpdateCommand(SupersetTestCase):
         # dashboard is already embedded: only a row this test inserted may be
         # deleted below.
         dashboard_was_embedded = bool(dashboard.embedded)
-        embedded = EmbeddedDashboardDAO.upsert(dashboard, [])
+        embedded = EmbeddedDashboardDAO.upsert_for_dashboard(dashboard, [])
         db.session.flush()  # the uuid is only populated on flush
         embedded_uuid = embedded.uuid
 
@@ -1061,19 +1078,16 @@ class TestFavoriteChartCommand(SupersetTestCase):
         with self.client.application.test_request_context():
             example_chart = db.session.query(Slice).all()[0]
 
-            # Assert that the chart exists
             assert example_chart is not None
 
             with override_user(security_manager.find_user("admin")):
                 AddFavoriteChartCommand(example_chart.id).run()
 
-                # Assert that the dashboard was faved
                 ids = ChartDAO.favorited_ids([example_chart])
                 assert example_chart.id in ids
 
                 DelFavoriteChartCommand(example_chart.id).run()
 
-                # Assert that the chart was unfaved
                 ids = ChartDAO.favorited_ids([example_chart])
                 assert example_chart.id not in ids
 
@@ -1098,7 +1112,6 @@ class TestFavoriteChartCommand(SupersetTestCase):
             example_chart = db.session.query(Slice).all()[0]
             mock_find_by_id.return_value = example_chart
 
-            # Assert that the chart exists
             assert example_chart is not None
 
             # Grant gamma read access to the datasource so the access check passes.

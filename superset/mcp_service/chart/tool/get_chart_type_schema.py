@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 from copy import deepcopy
 from functools import lru_cache
-from typing import Any, Dict
+from typing import Any
 
 from pydantic import TypeAdapter
 from superset_core.mcp.decorators import tool, ToolAnnotations
@@ -38,6 +38,7 @@ from superset.mcp_service.chart.schemas import (
     BulletChartConfig,
     CountryMapChartConfig,
     DeckScatterChartConfig,
+    FunnelChartConfig,
     GanttChartConfig,
     GaugeChartConfig,
     HandlebarsChartConfig,
@@ -48,6 +49,7 @@ from superset.mcp_service.chart.schemas import (
     PieChartConfig,
     PivotTableChartConfig,
     RadarChartConfig,
+    SankeyChartConfig,
     SunburstChartConfig,
     TableChartConfig,
     TreemapChartConfig,
@@ -65,12 +67,13 @@ class ChartTypeSchemaResponse(TypedDict, total=False):
     chart_type: str
     schema: dict[str, Any]
     examples: list[dict[str, Any]]
+    guidance: dict[str, Any]
     error: dict[str, Any]
     valid_chart_types: list[str]
 
 
 # Module-level TypeAdapters — one per chart type, compiled once.
-_CHART_TYPE_ADAPTERS: Dict[str, TypeAdapter[Any]] = {
+_CHART_TYPE_ADAPTERS: dict[str, TypeAdapter[Any]] = {
     "country_map": TypeAdapter(CountryMapChartConfig),
     "world_map": TypeAdapter(WorldMapChartConfig),
     "deck_scatter": TypeAdapter(DeckScatterChartConfig),
@@ -81,7 +84,9 @@ _CHART_TYPE_ADAPTERS: Dict[str, TypeAdapter[Any]] = {
     "sunburst": TypeAdapter(SunburstChartConfig),
     "gauge": TypeAdapter(GaugeChartConfig),
     "treemap_v2": TypeAdapter(TreemapChartConfig),
+    "funnel": TypeAdapter(FunnelChartConfig),
     "radar": TypeAdapter(RadarChartConfig),
+    "sankey_v2": TypeAdapter(SankeyChartConfig),
     "pivot_table": TypeAdapter(PivotTableChartConfig),
     "interactive_pivot": TypeAdapter(InteractivePivotChartConfig),
     "mixed_timeseries": TypeAdapter(MixedTimeseriesChartConfig),
@@ -98,7 +103,7 @@ _CHART_TYPE_ADAPTERS: Dict[str, TypeAdapter[Any]] = {
 VALID_CHART_TYPES = sorted(_CHART_TYPE_ADAPTERS.keys())
 
 # Per-type examples — lightweight inline examples for each chart type.
-_CHART_EXAMPLES: Dict[str, list[Dict[str, Any]]] = {
+_CHART_EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "country_map": [
         {
             "chart_type": "country_map",
@@ -298,6 +303,13 @@ _CHART_EXAMPLES: Dict[str, list[Dict[str, Any]]] = {
             "size": {"name": "population", "aggregate": "SUM"},
         },
     ],
+    "funnel": [
+        {
+            "chart_type": "funnel",
+            "dimension": {"name": "stage"},
+            "metric": {"name": "users", "aggregate": "SUM"},
+        },
+    ],
     "heatmap_v2": [
         {
             "chart_type": "heatmap_v2",
@@ -314,6 +326,14 @@ _CHART_EXAMPLES: Dict[str, list[Dict[str, Any]]] = {
                 {"name": "power", "aggregate": "AVG"},
                 {"name": "range", "aggregate": "AVG"},
             ],
+        },
+    ],
+    "sankey_v2": [
+        {
+            "chart_type": "sankey_v2",
+            "source": {"name": "from_stage"},
+            "target": {"name": "to_stage"},
+            "metric": {"name": "users", "aggregate": "SUM"},
         },
     ],
     "waterfall": [
@@ -409,7 +429,8 @@ def _get_chart_type_schema_impl(
             "valid_chart_types": enabled_types,
         }
 
-    if get_registry().get(chart_type) is None:
+    plugin = get_registry().get(chart_type)
+    if plugin is None:
         valid_types_str = ", ".join(enabled_types)
         return {
             "error": {
@@ -433,6 +454,9 @@ def _get_chart_type_schema_impl(
         "chart_type": chart_type,
         "schema": schema,
     }
+
+    if plugin.guidance is not None:
+        result["guidance"] = plugin.guidance.details()
 
     if include_examples:
         result["examples"] = _CHART_EXAMPLES.get(chart_type, [])
@@ -462,13 +486,14 @@ def get_chart_type_schema(
     Valid chart_type values depend on the host deployment. Core types are xy,
     country_map, world_map, deck_scatter, table, pie, sunburst, bullet, gauge,
     treemap_v2,
-    bubble_v2, heatmap_v2, radar, pivot_table, mixed_timeseries, handlebars,
-    big_number, histogram, box_plot, waterfall, and gantt. Deployments that enable
-    an AG Grid pivot
+    bubble_v2, funnel, heatmap_v2, radar, sankey_v2, pivot_table, mixed_timeseries,
+    handlebars, big_number, histogram, box_plot, waterfall, and gantt. Deployments
+    that enable an AG Grid pivot
     extension also expose interactive_pivot.
 
-    Returns the JSON Schema for the requested chart type, optionally
-    with working examples.
+    Returns the JSON Schema for the requested chart type and guidance on when
+    to use it and how to read it, optionally with working examples. Call
+    list_chart_types first when the type is not decided yet.
     """
     with event_logger.log_context(action="mcp.get_chart_type_schema.lookup"):
         return _get_chart_type_schema_impl(chart_type, include_examples)

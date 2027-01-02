@@ -538,6 +538,38 @@ test('a tick with every chart loading refreshes nothing and the next tick still 
   expect(refreshedChartIds(props.onRefresh)).toEqual([[1, 2]]);
 });
 
+const renderWithSlowRefresh = (fetchMs: number) => {
+  const startTimes: number[] = [];
+  const mountedAt = Date.now();
+  renderWithChartsStore([], {
+    refreshFrequency: 3,
+    autoRefreshMode: 'fetch',
+    onRefresh: jest.fn(() => {
+      startTimes.push(Date.now() - mountedAt);
+      return new Promise<void>(resolve => setTimeout(resolve, fetchMs));
+    }),
+  });
+  return startTimes;
+};
+
+test('periodic refreshes start every interval when a refresh takes less than the interval', async () => {
+  jest.useFakeTimers();
+  const startTimes = renderWithSlowRefresh(2000);
+
+  await advance(9500);
+
+  expect(startTimes).toEqual([3000, 6000, 9000]);
+});
+
+test('a periodic tick that lands while a refresh is still running is skipped, not delayed', async () => {
+  jest.useFakeTimers();
+  const startTimes = renderWithSlowRefresh(4000);
+
+  await advance(12500);
+
+  expect(startTimes).toEqual([3000, 9000]);
+});
+
 test('the browser-tab visibility refresh skips a loading chart and refreshes the others', async () => {
   mockUseAutoRefreshTabPause.mockClear();
   const { props } = renderWithChartsStore([2]);

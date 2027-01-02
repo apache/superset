@@ -18,13 +18,36 @@
  */
 import buildQuery from '../../src/Bubble/buildQuery';
 
-describe('Bubble buildQuery', () => {
-  const formData = {
-    datasource: '1__table',
-    viz_type: 'echarts_bubble',
-    entity: 'customer_name',
-    x: 'count',
-    y: {
+const formData = {
+  datasource: '1__table',
+  viz_type: 'echarts_bubble',
+  entity: 'customer_name',
+  x: 'count',
+  y: {
+    aggregate: 'sum',
+    column: {
+      column_name: 'price_each',
+    },
+    expressionType: 'simple',
+    label: 'SUM(price_each)',
+  },
+  size: {
+    aggregate: 'sum',
+    column: {
+      column_name: 'sales',
+    },
+    expressionType: 'simple',
+    label: 'SUM(sales)',
+  },
+};
+
+test('Bubble buildQuery Should build query without dimension', () => {
+  const queryContext = buildQuery(formData);
+  const [query] = queryContext.queries;
+  expect(query.columns).toEqual(['customer_name']);
+  expect(query.metrics).toEqual([
+    'count',
+    {
       aggregate: 'sum',
       column: {
         column_name: 'price_each',
@@ -32,7 +55,7 @@ describe('Bubble buildQuery', () => {
       expressionType: 'simple',
       label: 'SUM(price_each)',
     },
-    size: {
+    {
       aggregate: 'sum',
       column: {
         column_name: 'sales',
@@ -40,54 +63,100 @@ describe('Bubble buildQuery', () => {
       expressionType: 'simple',
       label: 'SUM(sales)',
     },
-  };
+  ]);
+});
+test('Bubble buildQuery Should build query with dimension', () => {
+  const queryContext = buildQuery({ ...formData, series: 'state' });
+  const [query] = queryContext.queries;
+  expect(query.columns).toEqual(['customer_name', 'state']);
+  expect(query.metrics).toEqual([
+    'count',
+    {
+      aggregate: 'sum',
+      column: {
+        column_name: 'price_each',
+      },
+      expressionType: 'simple',
+      label: 'SUM(price_each)',
+    },
+    {
+      aggregate: 'sum',
+      column: {
+        column_name: 'sales',
+      },
+      expressionType: 'simple',
+      label: 'SUM(sales)',
+    },
+  ]);
+});
 
-  test('Should build query without dimension', () => {
-    const queryContext = buildQuery(formData);
-    const [query] = queryContext.queries;
-    expect(query.columns).toEqual(['customer_name']);
-    expect(query.metrics).toEqual([
-      'count',
-      {
-        aggregate: 'sum',
-        column: {
-          column_name: 'price_each',
-        },
-        expressionType: 'simple',
-        label: 'SUM(price_each)',
-      },
-      {
-        aggregate: 'sum',
-        column: {
-          column_name: 'sales',
-        },
-        expressionType: 'simple',
-        label: 'SUM(sales)',
-      },
-    ]);
-  });
-  test('Should build query with dimension', () => {
-    const queryContext = buildQuery({ ...formData, series: 'state' });
-    const [query] = queryContext.queries;
-    expect(query.columns).toEqual(['customer_name', 'state']);
-    expect(query.metrics).toEqual([
-      'count',
-      {
-        aggregate: 'sum',
-        column: {
-          column_name: 'price_each',
-        },
-        expressionType: 'simple',
-        label: 'SUM(price_each)',
-      },
-      {
-        aggregate: 'sum',
-        column: {
-          column_name: 'sales',
-        },
-        expressionType: 'simple',
-        label: 'SUM(sales)',
-      },
-    ]);
-  });
+test('Bubble buildQuery Should sort by a saved metric', () => {
+  const [query] = buildQuery({
+    ...formData,
+    orderby: 'count',
+    order_desc: true,
+  }).queries;
+  expect(query.orderby).toEqual([['count', false]]);
+  expect(query.metrics).toHaveLength(3);
+});
+
+test('Bubble buildQuery Should sort ascending by a saved metric', () => {
+  const [query] = buildQuery({
+    ...formData,
+    orderby: 'count',
+    order_desc: false,
+  }).queries;
+  expect(query.orderby).toEqual([['count', true]]);
+});
+
+test('Bubble buildQuery Should sort by a saved metric on a semantic view', () => {
+  const [query] = buildQuery({
+    ...formData,
+    datasource: '1__semantic_view',
+    x: 'revenue',
+    y: 'orders',
+    size: 'customers',
+    orderby: 'revenue',
+    order_desc: true,
+  }).queries;
+  expect(query.metrics).toEqual(['revenue', 'orders', 'customers']);
+  expect(query.orderby).toEqual([['revenue', false]]);
+});
+
+test('Bubble buildQuery Should sort by a saved metric whose name starts with a bracket', () => {
+  const [query] = buildQuery({
+    ...formData,
+    x: '[KPI] Revenue',
+    orderby: '[KPI] Revenue',
+    order_desc: true,
+  }).queries;
+  expect(query.orderby).toEqual([['[KPI] Revenue', false]]);
+});
+
+test('Bubble buildQuery Should not add an unselected saved sort metric', () => {
+  const [query] = buildQuery({
+    ...formData,
+    datasource: '1__semantic_view',
+    x: 'revenue',
+    y: 'orders',
+    size: 'customers',
+    orderby: 'margin',
+    order_desc: true,
+  }).queries;
+  expect(query.metrics).toEqual(['revenue', 'orders', 'customers']);
+  expect(query.orderby).toEqual([['margin', false]]);
+});
+
+test('Bubble buildQuery Should leave the order unset when no sort is chosen', () => {
+  const [query] = buildQuery({ ...formData, order_desc: true }).queries;
+  expect(query.orderby).toBeUndefined();
+});
+
+test('Bubble buildQuery Should still sort by an ad-hoc metric', () => {
+  const [query] = buildQuery({
+    ...formData,
+    orderby: formData.size,
+    order_desc: true,
+  }).queries;
+  expect(query.orderby).toEqual([[formData.size, false]]);
 });

@@ -74,9 +74,20 @@ export interface EmptyStateProps {
   tableName: WelcomeTable;
   tab?: string;
   otherTabTitle?: string;
+  /** Whether the user may open SQL Lab; without it the saved queries
+   * empty state has no "SQL query" action to offer. */
+  canSqlLab?: boolean;
+  /** Whether the user may create the listed charts or dashboards; without
+   * it their empty state has no create action to offer. */
+  canCreate?: boolean;
 }
 
-export default function EmptyState({ tableName, tab }: EmptyStateProps) {
+export default function EmptyState({
+  tableName,
+  tab,
+  canSqlLab = true,
+  canCreate = true,
+}: EmptyStateProps) {
   const isMobile = useIsMobile();
   const getActionButton = () => {
     if (tableName === WelcomeTable.Recents) {
@@ -84,6 +95,14 @@ export default function EmptyState({ tableName, tab }: EmptyStateProps) {
     }
 
     const isFavorite = tab === TableTab.Favorite;
+
+    if (!isFavorite && tableName === WelcomeTable.SavedQueries && !canSqlLab) {
+      return null;
+    }
+
+    if (!isFavorite && !canCreate) {
+      return null;
+    }
 
     // Creation flows aren't part of the mobile consumption experience;
     // only offer the "See all ..." navigation there

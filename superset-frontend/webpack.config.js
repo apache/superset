@@ -19,12 +19,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import webpack from 'webpack';
 import * as webpackBundleAnalyzer from 'webpack-bundle-analyzer';
-import HtmlWebpackPlugin from 'html-webpack-plugin';
-import MiniCssExtractPlugin from 'mini-css-extract-plugin';
 import MinimizerPlugin from 'minimizer-webpack-plugin';
 import * as LightningCSS from 'lightningcss';
 import SpeedMeasurePlugin from 'speed-measure-webpack-plugin';
@@ -43,8 +40,6 @@ const { BundleAnalyzerPlugin } = webpackBundleAnalyzer;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const resolveEsmModule = specifier =>
-  fileURLToPath(import.meta.resolve(specifier));
 
 const packageConfig = JSON.parse(
   fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
@@ -57,11 +52,6 @@ const APP_DIR = path.resolve(__dirname, './');
 // output dir
 const BUILD_DIR = path.resolve(__dirname, '../superset/static/assets');
 const ROOT_DIR = path.resolve(__dirname, '..');
-// Public path for extracted css src:urls. All assets are compiled into the same
-// folder. This forces the src:url in the extracted css to only contain the filename
-// and will therefore be relative to the .css file itself and not have to worry about
-// any url prefix.
-const MINI_CSS_EXTRACT_PUBLICPATH = './';
 
 const {
   mode = 'development',
@@ -117,6 +107,14 @@ const output = {
       from: 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs',
     },
   ],
+  // Set for both modes: webpack falls back to an unhashed `[id].css` when
+  // `filename` is a function.
+  cssFilename: isDevMode
+    ? '[name].[contenthash:8].entry.css'
+    : '[name].[chunkhash].entry.css',
+  cssChunkFilename: isDevMode
+    ? '[name].[contenthash:8].chunk.css'
+    : '[name].[chunkhash].chunk.css',
 };
 
 if (!isDevMode) {
@@ -126,7 +124,6 @@ if (!isDevMode) {
 const plugins = [
   new webpack.ProvidePlugin({
     process: 'process/browser.js',
-    ...(isDevMode ? { Buffer: ['buffer', 'Buffer'] } : {}), // Fix plugin-chart-paired-t-test broken Story
   }),
 
   // creates a manifest.json mapping of name to hashed output used in template files
@@ -171,19 +168,6 @@ const plugins = [
     'process.env.SCARF_ANALYTICS': JSON.stringify(process.env.SCARF_ANALYTICS),
   }),
 
-  // static pages
-  new HtmlWebpackPlugin({
-    template: './src/assets/staticPages/404.html',
-    inject: true,
-    chunks: [],
-    filename: '404.html',
-  }),
-  new HtmlWebpackPlugin({
-    template: './src/assets/staticPages/500.html',
-    inject: true,
-    chunks: [],
-    filename: '500.html',
-  }),
   new ModuleFederationPlugin({
     name: 'superset',
     filename: 'remoteEntry.js',
@@ -251,16 +235,6 @@ if (isDevMode) {
   );
 }
 
-if (!isDevMode) {
-  // CSS extraction for production builds
-  plugins.push(
-    new MiniCssExtractPlugin({
-      filename: '[name].[chunkhash].entry.css',
-      chunkFilename: '[name].[chunkhash].chunk.css',
-    }),
-  );
-}
-
 // Type checking does not run inside webpack: SWC only transpiles, and the
 // native TypeScript compiler is fast enough to run on its own. Use
 // `npm run type` (or `npm run type -- --watch`) for type errors, and
@@ -313,11 +287,6 @@ function createSwcLoader(syntax = 'typescript', tsx = true) {
             [
               '@swc/plugin-transform-imports',
               {
-                lodash: {
-                  transform: 'lodash/{{member}}',
-                  preventFullImport: true,
-                  skipDefaultConversion: false,
-                },
                 'lodash-es': {
                   transform: 'lodash-es/{{member}}',
                   preventFullImport: true,
@@ -336,6 +305,7 @@ function createSwcLoader(syntax = 'typescript', tsx = true) {
 }
 
 const config = {
+  experiments: { css: true, html: true },
   entry: {
     preamble: PREAMBLE,
     // In dev mode, theme is included in preamble to avoid separate chunk HMR issues
@@ -344,6 +314,9 @@ const config = {
     spa: addPreamble('src/views/index.tsx'),
     embedded: addPreamble('src/embedded/index.tsx'),
     'service-worker': path.join(APP_DIR, 'src/service-worker.ts'),
+    // static pages
+    404: './src/assets/staticPages/404.html',
+    500: './src/assets/staticPages/500.html',
   },
   cache: {
     type: 'filesystem',
@@ -364,22 +337,7 @@ const config = {
   },
   output,
   stats: 'minimal',
-  /*
-   Silence warning for missing export in @data-ui's internal structure. This
-   issue arises from an internal implementation detail of @data-ui. As it's
-   non-critical, we suppress it to prevent unnecessary clutter in the build
-   output. For more context, refer to:
-   https://github.com/williaster/data-ui/issues/208#issuecomment-946966712
-   */
-  ignoreWarnings: [
-    {
-      message:
-        /export 'withTooltipPropTypes' \(imported as 'vxTooltipPropTypes'\) was not found/,
-    },
-    {
-      message: /Can't resolve.*superset_text/,
-    },
-  ],
+  ignoreWarnings: [{ message: /Can't resolve.*superset_text/ }],
   performance: {
     assetFilter(assetFilename) {
       // don't throw size limit warning on geojson and font files
@@ -397,6 +355,14 @@ const config = {
       minChunks: 2,
       cacheGroups: {
         automaticNamePrefix: 'chunk',
+        default: {
+          // Webpack renders inline CSS separately for each HTML entry's runtime.
+          test: module => !module.resource?.startsWith('data:text/css;'),
+          idHint: '',
+          reuseExistingChunk: true,
+          minChunks: 2,
+          priority: -20,
+        },
         // basic stable dependencies
         vendors: {
           priority: 50,
@@ -467,8 +433,6 @@ const config = {
       path.resolve(APP_DIR, 'plugins'),
     ],
     alias: {
-      '@storybook-shared': path.resolve(APP_DIR, '.storybook/shared'),
-      react: path.resolve(path.join(APP_DIR, './node_modules/react')),
       // TODO: remove Handlebars alias once Handlebars NPM package has been updated to
       // correctly support webpack import (https://github.com/handlebars-lang/handlebars.js/issues/953)
       handlebars: 'handlebars/dist/handlebars.js',
@@ -484,27 +448,11 @@ const config = {
       fs: false,
       vm: false,
       path: false,
-      stream: resolveEsmModule('stream-browserify'),
-      ...(isDevMode ? { buffer: resolveEsmModule('buffer/') } : {}), // Fix plugin-chart-paired-t-test broken Story
     },
   },
   context: APP_DIR, // to automatically find tsconfig.json
   module: {
     rules: [
-      {
-        test: /datatables\.net.*/,
-        loader: 'imports-loader',
-        options: {
-          additionalCode: 'var define = false;',
-        },
-      },
-      {
-        test: /node_modules\/(@deck\.gl|@luma\.gl).*\.js$/,
-        loader: 'imports-loader',
-        options: {
-          additionalCode: 'var module = module || {exports: {}};',
-        },
-      },
       {
         test: /node_modules\/(geostyler|geostyler-openlayers-parser|geostyler-mapbox-parser|geostyler-sld-parser)\/.*\.js$/,
         resolve: {
@@ -525,33 +473,12 @@ const config = {
           ...['./src', './.storybook', './plugins', './packages'].map(p =>
             path.resolve(__dirname, p),
           ), // redundant but required for windows
-          /@encodable/,
         ],
         use: [createSwcLoader('ecmascript')],
       },
       {
         test: /ace-builds.*\/worker-.*$/,
         type: 'asset/resource',
-      },
-      {
-        test: /\.css$/,
-        include: [APP_DIR, /superset-ui.+\/src/],
-        use: [
-          isDevMode
-            ? 'style-loader'
-            : {
-                loader: MiniCssExtractPlugin.loader,
-                options: {
-                  publicPath: MINI_CSS_EXTRACT_PUBLICPATH,
-                },
-              },
-          {
-            loader: 'css-loader',
-            options: {
-              sourceMap: !isDevMode,
-            },
-          },
-        ],
       },
       /* for css linking images (and viz plugin thumbnails) */
       {
@@ -606,10 +533,16 @@ const config = {
         test: /\.geojson$/,
         type: 'asset/resource',
       },
+      {
+        // Extracted stylesheets and their assets share an output directory.
+        // Relative URLs inherit the stylesheet's deployment prefix.
+        issuer: /\.css$/i,
+        dependency: 'url',
+        generator: { publicPath: './' },
+      },
     ],
   },
   externals: {
-    cheerio: 'window',
     'react/lib/ExecutionEnvironment': true,
     'react/lib/ReactContext': true,
   },

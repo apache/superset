@@ -14,7 +14,7 @@
 # KIND, either express or implied.  See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""sc-120955: an activity read must not poison the session for later
+"""An activity read must not poison the session for later
 writes. ``fetch_change_records`` used to flip the session connection
 into server-side-cursor mode in place; on PostgreSQL every subsequent
 INSERT/SAVEPOINT on the request then failed with a syntax error
@@ -60,7 +60,7 @@ class TestActivityReadThenWrite(SupersetTestCase):
         the SAME session. With the connection mutated into stream_results
         mode this failed on PostgreSQL before any assertion ran."""
         slc: Slice = Slice(
-            slice_name="sc120955_read_then_write",
+            slice_name="write_after_read_read_then_write",
             datasource_type="table",
             datasource_id=1,
             params="{}",
@@ -70,7 +70,7 @@ class TestActivityReadThenWrite(SupersetTestCase):
         try:
             # The read that used to poison the connection. The entity has
             # history (its own INSERT), so the streaming fetch executes.
-            slc.slice_name = "sc120955_read_then_write_edited"
+            slc.slice_name = "write_after_read_read_then_write_edited"
             db.session.commit()
             streamed_cursors: list[str | None] = []
 
@@ -110,7 +110,7 @@ class TestActivityReadThenWrite(SupersetTestCase):
                 record["kind"] != "__creation__"
                 and record["entity_uuid"] == str(slc.uuid)
                 and record["path"] == ["slice_name"]
-                and record["to_value"] == "sc120955_read_then_write_edited"
+                and record["to_value"] == "write_after_read_read_then_write_edited"
                 for record in records
             )
 
@@ -118,7 +118,7 @@ class TestActivityReadThenWrite(SupersetTestCase):
             # what Continuum's transaction INSERT, SAVEPOINTs, and the
             # DBEventLogger all do after the endpoint's read.
             follower: Slice = Slice(
-                slice_name="sc120955_follow_up_write",
+                slice_name="write_after_read_follow_up_write",
                 datasource_type="table",
                 datasource_id=1,
                 params="{}",

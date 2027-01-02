@@ -18,7 +18,7 @@
  */
 
 import { ChartProps, DatasourceType } from '@superset-ui/core';
-import transformProps from './transformProps';
+import transformProps, { addWidthRatios } from './transformProps';
 import { NULL_CATEGORY_KEY } from '../../utils';
 
 interface ArcFeature {
@@ -180,4 +180,132 @@ test('Arc transformProps should not let a source column named cat_color override
 
   expect(features).toHaveLength(1);
   expect(features[0]?.cat_color).toBe(NULL_CATEGORY_KEY);
+});
+
+test('Arc transformProps should set width from the width metric', () => {
+  const props = {
+    ...mockChartProps,
+    rawFormData: { ...mockChartProps.rawFormData, width_metric: 'count' },
+    queriesData: [
+      {
+        data: [
+          { START_LAT: 1, START_LON: 2, END_LAT: 3, END_LON: 4, count: 7 },
+          { START_LAT: 5, START_LON: 6, END_LAT: 7, END_LON: 8, count: null },
+        ],
+      },
+    ],
+  };
+  const result = transformProps(props as ChartProps);
+  const features = result.payload.data.features as (ArcFeature & {
+    width?: number;
+    widthRatio?: number;
+  })[];
+  expect(features[0]?.width).toBe(7);
+  expect(features[0]?.widthRatio).toBe(1);
+  expect(features[1]?.width).toBeUndefined();
+  expect(features[1]?.widthRatio).toBeUndefined();
+});
+
+test('Arc transformProps should not take the width from a column named width when the metric is NULL', () => {
+  const props = {
+    ...mockChartProps,
+    rawFormData: { ...mockChartProps.rawFormData, width_metric: 'count' },
+    queriesData: [
+      {
+        data: [
+          {
+            START_LAT: 1,
+            START_LON: 2,
+            END_LAT: 3,
+            END_LON: 4,
+            count: null,
+            width: 99,
+          },
+        ],
+      },
+    ],
+  };
+  const result = transformProps(props as ChartProps);
+  const features = result.payload.data.features as (ArcFeature & {
+    width?: number;
+  })[];
+  expect(features[0]?.width).toBeUndefined();
+});
+
+test('Arc transformProps should scale width ratios over the full result', () => {
+  const props = {
+    ...mockChartProps,
+    rawFormData: {
+      ...mockChartProps.rawFormData,
+      width_metric: 'count',
+      dimension: 'category',
+    },
+    queriesData: [
+      {
+        data: [
+          {
+            START_LAT: 1,
+            START_LON: 2,
+            END_LAT: 3,
+            END_LON: 4,
+            category: 'A',
+            count: 10,
+          },
+          {
+            START_LAT: 5,
+            START_LON: 6,
+            END_LAT: 7,
+            END_LON: 8,
+            category: 'B',
+            count: 20,
+          },
+          {
+            START_LAT: 9,
+            START_LON: 10,
+            END_LAT: 11,
+            END_LON: 12,
+            category: 'C',
+            count: 30,
+            widthRatio: 99,
+          },
+        ],
+      },
+    ],
+  };
+  const result = transformProps(props as ChartProps);
+  const features = result.payload.data.features as (ArcFeature & {
+    widthRatio?: number;
+  })[];
+  expect(features.map(f => f.widthRatio)).toEqual([0, 0.5, 1]);
+});
+
+test('Arc transformProps should not add width ratios without a width metric', () => {
+  const result = transformProps(mockChartProps as ChartProps);
+  const features = result.payload.data.features as (ArcFeature & {
+    widthRatio?: number;
+  })[];
+  expect(features.every(f => !('widthRatio' in f))).toBe(true);
+});
+
+test('addWidthRatios gives every arc the full ratio when all values are equal', () => {
+  expect(
+    addWidthRatios([{ width: 5 }, { width: 5 }, { width: undefined }]).map(
+      p => p.widthRatio,
+    ),
+  ).toEqual([1, 1, undefined]);
+});
+
+test('addWidthRatios leaves the ratio unset when every value is NULL', () => {
+  expect(
+    addWidthRatios([{ width: undefined }, { width: undefined }]).map(
+      p => p.widthRatio,
+    ),
+  ).toEqual([undefined, undefined]);
+});
+
+test('addWidthRatios handles result sets too large to spread into Math.min', () => {
+  const points = Array.from({ length: 500_000 }, (_, i) => ({ width: i }));
+  const ratios = addWidthRatios(points);
+  expect(ratios[0]?.widthRatio).toBe(0);
+  expect(ratios[ratios.length - 1]?.widthRatio).toBe(1);
 });

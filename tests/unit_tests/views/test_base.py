@@ -295,7 +295,12 @@ def test_api_query_returns_json_content_type() -> None:
 
     api_view = Api()
 
-    with patch.object(api_view, "get_query_context_factory", return_value=factory):
+    with (
+        patch.object(api_view, "get_query_context_factory", return_value=factory),
+        patch(
+            "superset.views.api.redact_sensitive_query_fields",
+        ),
+    ):
         with current_app.test_request_context(
             data={"query_context": _VALID_QUERY_CONTEXT}
         ):
@@ -305,11 +310,13 @@ def test_api_query_returns_json_content_type() -> None:
     assert response.content_type.startswith("application/json")
 
 
-def _run_api_query(*, is_guest: bool) -> list[dict[str, Any]]:
+def _run_api_query(
+    *, is_guest: bool, can_view_query: bool = False
+) -> list[dict[str, Any]]:
     """Run the ``Api.query`` handler body for a payload that carries the
     generated SQL, a stacktrace and a raw driver error, and return the parsed
-    response as a guest without "can view query on Dashboard" or as a regular
-    user."""
+    response as a guest or a regular user, with or without "can view query on
+    Dashboard"."""
     from flask import current_app
 
     from superset.utils import json
@@ -342,7 +349,7 @@ def _run_api_query(*, is_guest: bool) -> list[dict[str, Any]]:
         ),
         patch(
             "superset.security.SupersetSecurityManager.can_access",
-            return_value=False,
+            return_value=can_view_query,
         ),
         current_app.test_request_context(data={"query_context": _VALID_QUERY_CONTEXT}),
     ):
@@ -366,13 +373,24 @@ def test_api_query_redacts_generated_sql_for_guests() -> None:
     assert result["data"] == [{"a": 1}]
 
 
-def test_api_query_keeps_payload_for_regular_users() -> None:
-    """The redaction is scoped to guests: a regular user keeps the generated
+def test_api_query_keeps_payload_for_regular_users_who_may_view_query() -> None:
+    """A regular user with "can view query on Dashboard" keeps the generated
     SQL and the driver error."""
-    (result,) = _run_api_query(is_guest=False)
+    (result,) = _run_api_query(is_guest=False, can_view_query=True)
 
     assert result["query"] == "SELECT secret_col FROM private_table"
     assert result["error"] == "relation private_table does not exist"
+
+
+def test_api_query_drops_sql_for_regular_users_without_view_query() -> None:
+    """A regular user without "can view query on Dashboard" gets the data
+    without the generated SQL; the driver error is kept since error
+    sanitization applies to guests only."""
+    (result,) = _run_api_query(is_guest=False, can_view_query=False)
+
+    assert "query" not in result
+    assert result["error"] == "relation private_table does not exist"
+    assert result["data"] == [{"a": 1}]
 
 
 @pytest.mark.parametrize(

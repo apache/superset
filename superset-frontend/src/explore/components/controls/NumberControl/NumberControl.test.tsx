@@ -110,3 +110,75 @@ test('updates local value when prop changes', () => {
   rerender(<NumberControl {...props} value={8} />);
   expect(input).toHaveValue('8');
 });
+
+test('blur commits restored value after external prop change', async () => {
+  const props = {
+    ...mockedProps,
+    value: 5,
+    onChange: jest.fn(),
+  };
+  const { rerender } = render(<NumberControl {...props} />);
+  const input = screen.getByRole('spinbutton');
+
+  rerender(<NumberControl {...props} value={8} />);
+  expect(input).toHaveValue('8');
+  await userEvent.click(input);
+  await userEvent.tab();
+  expect(props.onChange).toHaveBeenLastCalledWith(8);
+
+  rerender(<NumberControl {...props} value={0} />);
+  expect(input).toHaveValue('0');
+  await userEvent.click(input);
+  await userEvent.tab();
+  expect(props.onChange).toHaveBeenLastCalledWith(0);
+
+  rerender(<NumberControl {...props} value={undefined} />);
+  expect(input).toHaveValue('');
+  await userEvent.click(input);
+  await userEvent.tab();
+  expect(props.onChange).toHaveBeenLastCalledWith(undefined);
+});
+
+test('keeps in-progress draft across re-renders with unchanged value', async () => {
+  const props = {
+    ...mockedProps,
+    value: 5,
+    onChange: jest.fn(),
+  };
+  const { rerender } = render(<NumberControl {...props} />);
+  const input = screen.getByRole('spinbutton');
+
+  await userEvent.clear(input);
+  await userEvent.type(input, '9');
+  rerender(<NumberControl {...props} value={5} placeholder="Updated" />);
+  await userEvent.tab();
+  expect(props.onChange).toHaveBeenLastCalledWith(9);
+});
+
+test('identifies validation errors on the input for assistive technology', () => {
+  render(
+    <NumberControl
+      {...mockedProps}
+      name="row_limit"
+      label="Row limit"
+      validationErrors={['must be a number']}
+    />,
+  );
+  const input = screen.getByRole('spinbutton');
+  expect(input).toHaveAttribute('aria-invalid', 'true');
+  const errorId = input.getAttribute('aria-describedby');
+  expect(errorId).toBeTruthy();
+  const error = document.getElementById(errorId as string);
+  expect(error).toHaveTextContent('must be a number');
+  expect(error).not.toHaveAttribute('role');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getAllByText('must be a number')).toHaveLength(1);
+});
+
+test('does not mark the input invalid without validation errors', () => {
+  render(<NumberControl {...mockedProps} name="row_limit" label="Row limit" />);
+  const input = screen.getByRole('spinbutton');
+  expect(input).not.toHaveAttribute('aria-invalid');
+  expect(input).not.toHaveAttribute('aria-describedby');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});

@@ -19,19 +19,25 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 
 from superset.commands.dashboard.exceptions import (
     DashboardForbiddenError,
+    DashboardInvalidError,
     DashboardNotFoundError,
+    DashboardSlugConflictError,
     DashboardUpdateFailedError,
 )
 from superset.commands.version_restore import BaseRestoreVersionCommand
+from superset.daos.dashboard import DashboardDAO
 from superset.extensions import db
 from superset.models.dashboard import Dashboard
 from superset.models.slice import Slice
+from superset.time_range_limits.policy import check_restored_limits
+from superset.utils import json
 from superset.versioning.restore import ChartPurgedDuringRestoreError, RestoreResult
 
 logger: logging.Logger = logging.getLogger(__name__)
@@ -53,6 +59,57 @@ class RestoreDashboardVersionCommand(BaseRestoreVersionCommand):
     not_found_exc = DashboardNotFoundError
     forbidden_exc = DashboardForbiddenError
     failed_exc = DashboardUpdateFailedError
+    conflict_exc = DashboardSlugConflictError
+    invalid_exc = DashboardInvalidError
+
+    def _validate_snapshot(self, entity: Dashboard, snapshot: Any) -> None:
+        self._validate_slug(entity, snapshot)
+        self._validate_native_filter_targets(entity, snapshot)
+
+    @staticmethod
+    def _validate_slug(entity: Dashboard, snapshot: Any) -> None:
+        # The snapshot carries the slug, and another dashboard may have
+        # claimed it since. The update path and soft-delete restore both
+        # refuse that twin; a version restore must too, rather than
+        # landing two active dashboards on one slug. On the partial-index
+        # dialects this is what stands between the user and an opaque
+        # IntegrityError at flush; on the full-constraint dialects a
+        # soft-deleted claimant can still surface that way (see
+        # ``DashboardDAO.validate_update_slug_uniqueness``).
+        if snapshot.slug == entity.slug:
+            # The restore does not move the dashboard, so it cannot
+            # reclaim anything.
+            return
+        if not DashboardDAO.validate_update_slug_uniqueness(entity.id, snapshot.slug):
+            raise DashboardSlugConflictError(snapshot.slug)
+
+    @staticmethod
+    def _validate_native_filter_targets(entity: Dashboard, snapshot: Any) -> None:
+        # The snapshot carries the native filter configuration, so a restore
+        # gets the validation an update of ``json_metadata`` gets: targets the
+        # live dashboard lacks go through
+        # ``DashboardDAO.validate_native_filter_targets``, and targets it
+        # already has are accepted as is.
+        try:
+            metadata: object = json.loads(snapshot.json_metadata or "{}")
+        except (TypeError, ValueError):
+            return
+        if isinstance(metadata, dict) and "native_filter_configuration" in metadata:
+            DashboardDAO.validate_native_filter_targets(
+                entity, metadata["native_filter_configuration"]
+            )
+
+    def _before_revert(self, entity: Dashboard) -> str | None:
+        return entity.json_metadata
+
+    def _after_revert(self, entity: Dashboard, live: str | None) -> None:
+        check_restored_limits(
+            entity.json_metadata,
+            live,
+            "dashboard",
+            "json_metadata.time_range_limits",
+            keep_unchanged_units=True,
+        )
 
     def run(self) -> RestoreResult:
         """Restore, confirming a reported chart-purge race before surfacing it.

@@ -61,7 +61,7 @@ export type Row = ColumnRow | MetricRow;
 
 export interface TimeTableData {
   [timestamp: string]: {
-    [metric: string]: number;
+    [metric: string]: number | null;
   };
 }
 

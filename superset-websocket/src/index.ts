@@ -135,7 +135,7 @@ const validateConfiguredJwtSecret = (
 ) => {
   if (!secret && !required) return;
   if (secret.length < 32) {
-    logger.error(`Please provide a ${name} at least 32 bytes long`);
+    logger.error(`Please provide a ${name} at least 32 characters long`);
     process.exit(1);
   }
   if (secret.startsWith('CHANGE-ME')) {

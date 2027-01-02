@@ -708,7 +708,10 @@ const baseAggregatorTemplates = {
       return function () {
         return {
           vals: [] as number[],
-          strMap: {} as Record<string, number>,
+          // Keyed by each non-numeric data value, so use a null-prototype
+          // object: a value such as "__proto__" is then an ordinary counted
+          // key rather than one of the map's inherited members.
+          strMap: Object.create(null) as Record<string, number>,
           currencySet: new Set<string>(),
           push(record: PivotRecord) {
             const val = record[attr];
@@ -1377,6 +1380,9 @@ class PivotData {
           const innerPush = inner.push.bind(inner);
           const tracker = makeMixedMetricTracker();
           let mixed = false;
+          // The dates of a "List Unique Values" total, as text. Only for
+          // display: `sortValue` below keeps using the values themselves.
+          const listItems = new Set<string>();
           return {
             ...inner,
             // The summary templates bake in a fixed US formatter; use the
@@ -1387,9 +1393,15 @@ class PivotData {
             push(record: PivotRecord) {
               mixed = tracker.sawMixedMetric(record);
               innerPush(record);
+              if (record.__listItem !== undefined) {
+                listItems.add(record.__listItem as string);
+              }
             },
             value() {
-              return mixed ? null : innerValue();
+              if (mixed) return null;
+              return listItems.size > 0
+                ? Array.from(listItems).join(', ')
+                : innerValue();
             },
             sortValue() {
               return innerValue();
@@ -1451,6 +1463,9 @@ class PivotData {
         format: fmtNonString(formatter),
       });
     };
+    const customTotalFormatters = this.props.customTotalFormatters as
+      | Record<string, Record<string, Formatter>>
+      | undefined;
     this.formattedAggregators =
       !fractionType && this.props.customFormatters
         ? Object.entries(
@@ -1468,8 +1483,11 @@ class PivotData {
             ) => {
               acc[key] = {};
               Object.entries(columnFormatter).forEach(([column, formatter]) => {
+                // Totals can need another format than the cells: the count of
+                // a date metric is not a date.
                 acc[key][column] = buildCustomFormattedAggregator(
-                  formatter as Formatter,
+                  customTotalFormatters?.[key]?.[column] ??
+                    (formatter as Formatter),
                 );
               });
               return acc;

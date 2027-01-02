@@ -59,6 +59,13 @@ Notes on the generated workbook:
 - Row counts per sheet are capped the same way as the chart-level CSV/Excel
   export (`ROW_LIMIT`, bounded by `SQL_MAX_ROW`), and never exceed Excel's
   per-sheet maximum.
+- Exact decimal values that Excel cannot hold as numbers — more than 15
+  significant digits, or magnitudes outside the range Excel represents
+  precisely — are written as text so no digits are lost, matching the
+  chart-level Excel export. That includes long averages such as
+  `3.3333333333333333`. Excel formulas such as `SUM` skip text cells, so
+  convert those cells back to numbers first if you need to calculate with
+  them.
 
 ## Prerequisites
 

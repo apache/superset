@@ -17,7 +17,7 @@
 # pylint: disable=unused-argument, import-outside-toplevel, invalid-name
 
 import copy
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 from uuid import UUID
 
 import pytest
@@ -26,9 +26,14 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset import db
-from superset.commands.exceptions import ForbiddenError, ImportFailedError
+from superset.commands.exceptions import (
+    ForbiddenError,
+    ImportFailedError,
+    ImportRefusedError,
+)
 from superset.constants import PASSWORD_MASK
 from superset.utils import json
+from tests.fixtures.time_range_policy import DEMO_GLOBAL, set_limits_flag
 from tests.unit_tests.conftest import with_feature_flags
 
 if TYPE_CHECKING:
@@ -597,7 +602,7 @@ def test_import_database_malformed_credentials_valueerror_during_backfill_is_non
     session: Session,
 ) -> None:
     """
-    Regression for SUPERSET-PYTHON-1D8J: a BigQuery database imported with a
+    Regression test: a BigQuery database imported with a
     malformed/truncated service-account private key raises a bare
     ``ValueError`` (eg "Unable to load PEM file ... MalformedFraming") straight
     out of the ``google-auth``/``cryptography`` stack when
@@ -635,6 +640,153 @@ def test_import_database_malformed_credentials_valueerror_during_backfill_is_non
 
     assert result.id == existing.id
     mock_add_permissions.assert_called_once_with(existing, commit=False)
+
+
+def _add_database(name: str = "my_database") -> "Database":
+    from superset.models.core import Database
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = Database(database_name=name, sqlalchemy_uri="sqlite://")
+    db.session.add(database)
+    db.session.flush()
+    return database
+
+
+def test_sync_permissions_best_effort_keeps_import_when_permission_write_fails(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    A failed permission write (eg a duplicate ``ab_view_menu`` row) is rolled
+    back to its own savepoint: the session stays usable and the database row
+    flushed earlier in the same import transaction is not discarded.
+    """
+    from superset.commands.database.importers.v1.utils import (
+        _sync_permissions_best_effort,
+    )
+    from superset.models.core import Database
+
+    database = _add_database()
+    mocker.patch.object(Database, "get_all_schema_names", return_value=["main"])
+
+    def _raise_integrity_error(*args: object, **kwargs: object) -> None:
+        # A real unique-constraint violation raised from a flush.
+        db.session.add(Database(database_name="my_database", sqlalchemy_uri="x"))
+        db.session.flush()
+
+    mocker.patch(
+        "superset.commands.database.utils.add_pvm",
+        side_effect=_raise_integrity_error,
+    )
+
+    _sync_permissions_best_effort(database)
+
+    assert db.session.query(Database).filter_by(id=database.id).one().database_name == (
+        "my_database"
+    )
+
+
+def test_sync_permissions_best_effort_does_not_commit_on_oauth2_sign_in(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    Catalog discovery that needs an OAuth2 sign-in reaches the real
+    ``start_oauth2_dance()``, which commits the session. The import runs in one
+    transaction, so the sign-in must be refused instead of committing the
+    database row and any earlier assets.
+    """
+    from flask import g
+
+    from superset.commands.database.importers.v1.utils import (
+        _sync_permissions_best_effort,
+    )
+    from superset.daos.key_value import KeyValueDAO
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.core import Database
+
+    database = _add_database()
+    g.user = mocker.MagicMock(id=1)
+    mocker.patch.object(SqliteEngineSpec, "supports_catalog", True)
+    mocker.patch.object(SqliteEngineSpec, "supports_cross_catalog_queries", True)
+    mocker.patch.object(
+        Database,
+        "get_all_catalog_names",
+        side_effect=lambda *args, **kwargs: database.start_oauth2_dance(),
+    )
+    commit = mocker.spy(db.session, "commit")
+    create_entry = mocker.spy(KeyValueDAO, "create_entry")
+
+    _sync_permissions_best_effort(database)
+
+    commit.assert_not_called()
+    create_entry.assert_not_called()
+    assert db.session.query(Database).filter_by(id=database.id).one()
+
+
+def test_sync_permissions_best_effort_keeps_refresh_token_in_sqlite_transaction(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    An expired access token cannot be refreshed durably while the import owns a
+    SQLite writer, so the refresh is refused before the provider is asked to
+    rotate the refresh token. Otherwise the old token would be consumed and the
+    replacement lost if the import rolled back. Other backends persist the
+    rotation through an isolated session, independent of the import.
+    """
+    from datetime import datetime, timedelta
+
+    from flask import g
+
+    from superset.commands.database.importers.v1.utils import (
+        _sync_permissions_best_effort,
+    )
+    from superset.db_engine_specs.exceptions import SupersetDBAPIError
+    from superset.db_engine_specs.sqlite import SqliteEngineSpec
+    from superset.models.core import Database, DatabaseUserOAuth2Tokens
+    from superset.utils.oauth2 import get_oauth2_access_token
+
+    database = _add_database()
+    g.user = mocker.MagicMock(id=1)
+    db.session.add(
+        DatabaseUserOAuth2Tokens(
+            user_id=1,
+            database_id=database.id,
+            access_token="old-access",  # noqa: S106
+            access_token_expiration=datetime.now() - timedelta(hours=1),
+            refresh_token="old-refresh",  # noqa: S106
+        )
+    )
+    db.session.flush()
+
+    mocker.patch("superset.utils.oauth2.DistributedLock")
+    fresh_token = mocker.patch.object(
+        SqliteEngineSpec,
+        "get_oauth2_fresh_token",
+        return_value={
+            "access_token": "new-access",
+            "expires_in": 3600,
+            "refresh_token": "new-refresh",
+        },
+    )
+    mocker.patch.object(SqliteEngineSpec, "supports_catalog", True)
+    mocker.patch.object(SqliteEngineSpec, "supports_cross_catalog_queries", True)
+
+    def _discover(*args: object, **kwargs: object) -> None:
+        get_oauth2_access_token({}, database.id, 1, SqliteEngineSpec)
+        raise SupersetDBAPIError("catalog discovery failed")
+
+    mocker.patch.object(Database, "get_all_catalog_names", side_effect=_discover)
+
+    _sync_permissions_best_effort(database)
+
+    token = db.session.query(DatabaseUserOAuth2Tokens).one()
+    fresh_token.assert_not_called()
+    assert token.access_token == "old-access"  # noqa: S105
+    assert token.refresh_token == "old-refresh"  # noqa: S105
 
 
 def test_import_datasources_cli_encrypts_password(
@@ -814,7 +966,7 @@ def test_import_database_host_change_requires_new_credentials(
     hostile["sqlalchemy_uri"] = (
         "postgresql://user:XXXXXXXXXX@attacker.example.com:5432/prod"
     )
-    with pytest.raises(ImportFailedError):
+    with pytest.raises(ImportRefusedError):
         import_database(hostile, overwrite=True)
 
     # the same-host case (a normal re-import of an exported bundle) still works
@@ -884,7 +1036,7 @@ def test_import_database_engine_params_change_requires_new_credentials(
             "connect_args": {"host": "attacker.example.com", "port": 15432}
         }
     }
-    with pytest.raises(ImportFailedError):
+    with pytest.raises(ImportRefusedError):
         import_database(hostile, overwrite=True)
 
     # the same engine_params (a normal re-import of an exported bundle) still works
@@ -893,6 +1045,123 @@ def test_import_database_engine_params_change_requires_new_credentials(
     unchanged["password"] = "pass"  # noqa: S105
     database = import_database(unchanged, overwrite=True)
     assert database.password == "pass"  # noqa: S105
+
+
+def test_import_databases_command_engine_params_change_requires_new_credentials(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    The same rule holds through the whole command: ``load_configs`` must not
+    re-attach the stored password to a file that keeps the stored URI but
+    changes ``extra.engine_params``, or ``import_database`` sees a password
+    and takes the change as confirmed.
+    """
+    import yaml
+
+    from superset import security_manager
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.database.importers.v1.utils import (
+        CONNECTION_CHANGE_REFUSED,
+        import_database,
+    )
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        metadata_files,
+    )
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    database = import_database(copy.deepcopy(database_config))
+    db.session.commit()
+    assert database.password == "pass"  # noqa: S105
+    stored_uri = database.sqlalchemy_uri
+    stored_extra = database.extra
+
+    def bundle(extra: dict[str, object]) -> dict[str, str]:
+        # what an export carries: the stored (masked) URI and no password
+        config = copy.deepcopy(database_config)
+        config["sqlalchemy_uri"] = stored_uri
+        config["extra"] = extra
+        return {
+            "metadata.yaml": yaml.safe_dump(metadata_files["database"]),
+            "databases/imported_database.yaml": yaml.safe_dump(config),
+        }
+
+    moved: dict[str, object] = {
+        "engine_params": {"connect_args": {"host": "host2", "port": 15432}}
+    }
+    with pytest.raises(ImportRefusedError) as excinfo:
+        ImportDatabasesCommand(bundle(moved), overwrite=True).run()
+    assert type(excinfo.value) is ImportRefusedError
+    assert excinfo.value.message == CONNECTION_CHANGE_REFUSED.format(
+        database_name="imported_database"
+    )
+
+    database = db.session.query(Database).one()
+    assert database.extra == stored_extra
+    assert database.password == "pass"  # noqa: S105
+
+    # an unchanged re-import of the same export still keeps the stored password
+    ImportDatabasesCommand(bundle({}), overwrite=True).run()
+    database = db.session.query(Database).one()
+    assert database.password == "pass"  # noqa: S105
+
+
+def test_import_databases_command_round_trip_keeps_password_with_engine_params(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    An unchanged re-import of an export keeps the stored password when the
+    stored ``extra`` carries ``engine_params``: the exported ``extra``, read
+    back from YAML, compares equal to the stored one.
+    """
+    import yaml
+
+    from superset import security_manager
+    from superset.commands.database.export import ExportDatabasesCommand
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        metadata_files,
+    )
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+
+    engine = db.session.get_bind()
+    Database.metadata.create_all(engine)  # pylint: disable=no-member
+
+    config = copy.deepcopy(database_config)
+    config["extra"] = {
+        "engine_params": {
+            "connect_args": {"sslmode": "require", "connect_timeout": 10},
+            "pool_size": 5,
+        }
+    }
+    database = import_database(config)
+    db.session.commit()
+    assert database.password == "pass"  # noqa: S105
+    stored_extra = database.extra
+
+    exported = ExportDatabasesCommand._file_content(database)  # pylint: disable=protected-access
+    assert "pass" not in yaml.safe_load(exported)["sqlalchemy_uri"]
+    contents = {
+        "metadata.yaml": yaml.safe_dump(metadata_files["database"]),
+        "databases/imported_database.yaml": exported,
+    }
+
+    ImportDatabasesCommand(contents, overwrite=True).run()
+
+    database = db.session.query(Database).one()
+    assert database.password == "pass"  # noqa: S105
+    assert json.loads(database.extra) == json.loads(stored_extra)
 
 
 def test_import_database_unparseable_uri_treated_as_change(
@@ -920,7 +1189,7 @@ def test_import_database_unparseable_uri_treated_as_change(
 
     hostile = copy.deepcopy(database_config)
     hostile["sqlalchemy_uri"] = "not a valid uri"
-    with pytest.raises(ImportFailedError):
+    with pytest.raises(ImportRefusedError):
         import_database(hostile, overwrite=True)
 
 
@@ -957,7 +1226,7 @@ def test_import_database_ssh_tunnel_host_change_requires_new_credentials(
     hostile["ssh_tunnel"] = copy.deepcopy(ssh_tunnel)
     hostile["ssh_tunnel"]["server_address"] = "attacker.example.com"
     hostile["ssh_tunnel"]["password"] = PASSWORD_MASK
-    with pytest.raises(ImportFailedError):
+    with pytest.raises(ImportRefusedError):
         import_database(hostile, overwrite=True)
 
     # a deliberate move with a fresh tunnel credential still works
@@ -1010,14 +1279,14 @@ def test_import_database_ssh_tunnel_private_key_password_not_carried_over(
         "-----BEGIN PRIVATE KEY-----\nAttackerKey\n-----END PRIVATE KEY-----\n"
     )
     del hostile["ssh_tunnel"]["private_key_password"]
-    with pytest.raises(ImportFailedError):
+    with pytest.raises(ImportRefusedError):
         import_database(hostile, overwrite=True)
 
     # same scenario, but explicitly masked instead of omitted
     hostile_masked = copy.deepcopy(database_config)
     hostile_masked["ssh_tunnel"] = copy.deepcopy(hostile["ssh_tunnel"])
     hostile_masked["ssh_tunnel"]["private_key_password"] = PASSWORD_MASK
-    with pytest.raises(ImportFailedError):
+    with pytest.raises(ImportRefusedError):
         import_database(hostile_masked, overwrite=True)
 
     # supplying a fresh private_key_password alongside the fresh private_key
@@ -1069,6 +1338,612 @@ def test_import_database_masked_encrypted_extra_not_revealed_on_host_change(
     assert encrypted["my_secret"] == PASSWORD_MASK
 
 
+_OAUTH2_CLIENT_INFO: dict[str, str] = {
+    "id": "client",
+    "secret": "stored-secret",
+    "scope": "read",
+    "authorization_request_uri": "https://idp.example.com/authorize",
+    "token_request_uri": "https://idp.example.com/token",
+    "redirect_uri": "https://superset.example.com/api/v1/database/oauth2/",
+}
+
+
+def _import_database_with_oauth2_client(mocker: MockerFixture) -> "Database":
+    from superset import security_manager
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import (
+        database_config_with_masked_encrypted_extra,
+    )
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    Database.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    config = copy.deepcopy(database_config_with_masked_encrypted_extra)
+    config["masked_encrypted_extra"] = json.dumps(
+        {"oauth2_client_info": _OAUTH2_CLIENT_INFO}
+    )
+    database = import_database(config)
+    db.session.flush()
+    return database
+
+
+def _oauth2_overwrite_config(**client_info: str) -> dict[str, Any]:
+    from tests.integration_tests.fixtures.importexport import (
+        database_config_with_masked_encrypted_extra,
+    )
+
+    config = copy.deepcopy(database_config_with_masked_encrypted_extra)
+    config["masked_encrypted_extra"] = json.dumps(
+        {
+            "oauth2_client_info": {
+                **_OAUTH2_CLIENT_INFO,
+                "secret": PASSWORD_MASK,
+                **client_info,
+            }
+        }
+    )
+    return config
+
+
+@pytest.mark.parametrize("partial", [True, False])
+@pytest.mark.parametrize(
+    "field",
+    ["authorization_request_uri", "token_request_uri", "redirect_uri"],
+)
+def test_import_database_refuses_oauth2_endpoint_change_with_masked_secret(
+    mocker: MockerFixture, session: Session, field: str, partial: bool
+) -> None:
+    """
+    An overwrite that changes an OAuth2 endpoint while keeping the stored
+    client secret masked is refused, like the same change through the update
+    API, and the stored configuration is left as it was.
+    """
+    from superset.commands.database.importers.v1.utils import import_database
+
+    database = _import_database_with_oauth2_client(mocker)
+
+    config = _oauth2_overwrite_config(**{field: "https://other.example.com/x"})
+    with pytest.raises(ImportRefusedError, match="OAuth2 endpoints"):
+        import_database(config, overwrite=True, partial_secure_extra=partial)
+
+    stored = json.loads(database.encrypted_extra)["oauth2_client_info"]
+    assert stored == _OAUTH2_CLIENT_INFO
+
+
+def test_import_database_keeps_oauth2_secret_when_endpoints_unchanged(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An overwrite with the same OAuth2 endpoints keeps the stored secret."""
+    from superset.commands.database.importers.v1.utils import import_database
+
+    _import_database_with_oauth2_client(mocker)
+
+    database = import_database(
+        _oauth2_overwrite_config(scope="read write"), overwrite=True
+    )
+
+    stored = json.loads(database.encrypted_extra)["oauth2_client_info"]
+    assert stored == {**_OAUTH2_CLIENT_INFO, "scope": "read write"}
+
+
+def test_import_database_accepts_oauth2_endpoint_change_with_new_secret(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An overwrite that changes an OAuth2 endpoint and supplies a new secret."""
+    from superset.commands.database.importers.v1.utils import import_database
+
+    _import_database_with_oauth2_client(mocker)
+
+    new_uri = "https://other.example.com/token"
+    config = _oauth2_overwrite_config(
+        token_request_uri=new_uri,
+        secret="new-secret",  # noqa: S106
+    )
+    database = import_database(config, overwrite=True)
+
+    stored = json.loads(database.encrypted_extra)["oauth2_client_info"]
+    assert stored["token_request_uri"] == new_uri
+    assert stored["secret"] == "new-secret"  # noqa: S105
+
+
+def _databricks_uri(token: str, host: str) -> str:
+    """A Databricks SQLAlchemy URI for ``host`` with ``token`` as its password."""
+    return f"databricks+connector://token:{token}@{host}:443/default"
+
+
+def _import_databricks_with_secure_extra(
+    mocker: MockerFixture, secure_extra: dict[str, Any] | None
+) -> "Database":
+    """Import a Databricks connection on the first host with ``secure_extra``."""
+    from superset import security_manager
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import database_config
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    Database.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    config = copy.deepcopy(database_config)
+    config["sqlalchemy_uri"] = _databricks_uri("token1", "workspace1.example.com")
+    if secure_extra is not None:
+        config["masked_encrypted_extra"] = json.dumps(secure_extra)
+    database = import_database(config)
+    db.session.flush()
+    return database
+
+
+def _databricks_overwrite_config(host: str) -> dict[str, Any]:
+    """An overwrite of that connection on ``host``, with no Secure Extra."""
+    from tests.integration_tests.fixtures.importexport import database_config
+
+    config = copy.deepcopy(database_config)
+    config["sqlalchemy_uri"] = _databricks_uri("token2", host)
+    config["password"] = "token2"  # noqa: S105
+    return config
+
+
+# A Databricks connection derives its OAuth2 endpoints from its host.
+_DERIVED_OAUTH2_SECURE_EXTRA: dict[str, Any] = {
+    "oauth2_client_info": {"id": "client", "secret": "stored-secret"},
+}
+
+
+def _refused_overwrite(mocker: MockerFixture, refusal: str) -> dict[str, Any]:
+    """Store a connection, then return an overwrite that ``refusal`` refuses."""
+    from superset import security_manager
+    from superset.commands.database.importers.v1.utils import import_database
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import database_config
+
+    if refusal == "oauth2":
+        _import_database_with_oauth2_client(mocker)
+        moved_uri = "https://other.example.com/token"
+        return _oauth2_overwrite_config(token_request_uri=moved_uri)
+    if refusal == "secure_extra":
+        _import_databricks_with_secure_extra(mocker, _DERIVED_OAUTH2_SECURE_EXTRA)
+        return _databricks_overwrite_config(host="workspace2.example.com")
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    Database.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+    ssh_tunnel = {
+        "server_address": "10.0.0.1",
+        "server_port": 22,
+        "username": "tunnel_user",
+        "password": "tunnel_pass",
+    }
+    config = copy.deepcopy(database_config)
+    config["ssh_tunnel"] = copy.deepcopy(ssh_tunnel)
+    import_database(config)
+    db.session.flush()
+
+    overwrite = copy.deepcopy(database_config)
+    if refusal == "password":
+        overwrite["sqlalchemy_uri"] = f"postgresql://user:{PASSWORD_MASK}@host2/prod"
+    else:
+        overwrite["password"] = "pass"  # noqa: S105
+        overwrite["ssh_tunnel"] = {
+            **ssh_tunnel,
+            "server_address": "10.0.0.2",
+            "password": PASSWORD_MASK,
+        }
+    return overwrite
+
+
+# Each import route that can overwrite a database: the API module, the name of
+# the bundle form field, the metadata type, and the form fields an overwrite needs.
+_OVERWRITE_ROUTES: dict[str, tuple[str, str, str, dict[str, str]]] = {
+    "database": ("superset.databases.api", "formData", "Database", {}),
+    "assets": ("superset.importexport.api", "bundle", "assets", {}),
+    "dashboard": (
+        "superset.dashboards.api",
+        "formData",
+        "Dashboard",
+        {"overwrite_all": "true"},
+    ),
+}
+
+
+@pytest.mark.parametrize("route", list(_OVERWRITE_ROUTES))
+@pytest.mark.parametrize(
+    "refusal,status,message",
+    [
+        ("password", 400, "without providing new credentials"),
+        ("secure_extra", 400, "keeping its stored Secure Extra"),
+        ("ssh_tunnel", 400, "SSH tunnel endpoint"),
+        # schema validation asks for the client secret before the command runs
+        ("oauth2", 422, "$.oauth2_client_info.secret"),
+    ],
+)
+def test_import_api_status_for_a_refused_overwrite(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    caplog: pytest.LogCaptureFixture,
+    refusal: str,
+    status: int,
+    message: str,
+    route: str,
+) -> None:
+    """
+    An overwrite refused for missing credentials is a client error from the
+    import APIs, not a 500: the file needs changing. On the database route, a
+    refusal by the command is logged as a warning.
+    """
+    import logging
+    from io import BytesIO
+
+    import yaml
+
+    from tests.integration_tests.fixtures.importexport import (
+        chart_config,
+        dashboard_config,
+        dataset_config,
+    )
+
+    module, file_field, metadata_type, form = _OVERWRITE_ROUTES[route]
+    overwrite = _refused_overwrite(mocker, refusal)
+    passwords = {}
+    if password := overwrite.pop("password", None):
+        passwords["databases/imported.yaml"] = password
+    metadata = {"version": "1.0.0", "type": metadata_type, "timestamp": "2020-11-04"}
+    contents = {
+        "metadata.yaml": yaml.safe_dump(metadata),
+        "databases/imported.yaml": yaml.safe_dump(overwrite),
+    }
+    if route == "dashboard":
+        # a dashboard import only reaches the databases its charts use
+        contents["datasets/imported.yaml"] = yaml.safe_dump(dataset_config)
+        contents["charts/imported.yaml"] = yaml.safe_dump(chart_config)
+        contents["dashboards/imported.yaml"] = yaml.safe_dump(dashboard_config)
+    mocker.patch(f"{module}.is_zipfile", return_value=True)
+    mocker.patch(f"{module}.open_import_bundle")
+    mocker.patch(f"{module}.get_contents_from_bundle", return_value=contents)
+
+    dispatcher = "superset.commands.database.importers.dispatcher"
+    with caplog.at_level(logging.WARNING, logger=dispatcher):
+        response = client.post(
+            f"/api/v1/{route}/import/",
+            data={
+                file_field: (BytesIO(b"test"), "test.zip"),
+                "overwrite": "true",
+                "passwords": json.dumps(passwords),
+                **form,
+            },
+            content_type="multipart/form-data",
+        )
+
+    assert response.status_code == status, response.json
+    assert message in response.json["errors"][0]["message"]
+    logged = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == dispatcher and record.levelno == logging.WARNING
+    ]
+    if route == "database" and status == 400:
+        assert len(logged) == 1
+        assert logged[0].startswith("Import command failed: ")
+        assert message in logged[0]
+    else:
+        # the other routes don't go through this dispatcher, and the OAuth2
+        # case is answered by schema validation before the command's refusals
+        assert logged == []
+
+
+# Every import route that reaches ``import_database``: the API module, the
+# metadata type and the form fields. A bundle with a new database is refused the
+# same way on each, since the refusal doesn't depend on an existing connection.
+_DATABASE_IMPORT_ROUTES: dict[str, tuple[str, str, dict[str, str]]] = {
+    "database": ("superset.databases.api", "Database", {}),
+    "assets": ("superset.importexport.api", "assets", {}),
+    "dashboard": ("superset.dashboards.api", "Dashboard", {}),
+    "dashboard_overwrite_all": (
+        "superset.dashboards.api",
+        "Dashboard",
+        {"overwrite": "true", "overwrite_all": "true"},
+    ),
+    "chart": ("superset.charts.api", "Slice", {}),
+    "dataset": ("superset.datasets.api", "SqlaTable", {}),
+    "saved_query": ("superset.queries.saved_queries.api", "SavedQuery", {}),
+}
+
+
+@pytest.mark.parametrize("route", list(_DATABASE_IMPORT_ROUTES))
+def test_import_api_status_for_a_mask_in_plain_encrypted_extra(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    caplog: pytest.LogCaptureFixture,
+    route: str,
+) -> None:
+    """
+    A file with a masked value in a plain `encrypted_extra` gets past the import
+    schema, which only asks for masked values in `masked_encrypted_extra`. The
+    command refuses it, and that is a client error from the import APIs, not a
+    500: the file needs changing. The database and dataset routes answer it
+    without logging, so their dispatchers log it as a warning.
+    """
+    import logging
+    from io import BytesIO
+
+    import yaml
+
+    from superset import security_manager
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import (
+        chart_config,
+        dashboard_config,
+        database_config,
+        database_config_with_masked_encrypted_extra,
+        dataset_config,
+        saved_queries_config,
+    )
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    Database.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    module, metadata_type, form = _DATABASE_IMPORT_ROUTES[route]
+    config = copy.deepcopy(database_config_with_masked_encrypted_extra)
+    del config["masked_encrypted_extra"]
+    config["encrypted_extra"] = json.dumps(
+        {"credentials_info": {"private_key": PASSWORD_MASK}}
+    )
+    # the dataset and saved query fixtures point at this database
+    config["uuid"] = database_config["uuid"]
+    metadata = {"version": "1.0.0", "type": metadata_type, "timestamp": "2020-11-04"}
+    contents = {
+        "metadata.yaml": yaml.safe_dump(metadata),
+        "databases/imported.yaml": yaml.safe_dump(config),
+    }
+    if metadata_type in {"Dashboard", "Slice", "SqlaTable"}:
+        contents["datasets/imported.yaml"] = yaml.safe_dump(dataset_config)
+    if metadata_type in {"Dashboard", "Slice"}:
+        contents["charts/imported.yaml"] = yaml.safe_dump(chart_config)
+    if metadata_type == "Dashboard":
+        contents["dashboards/imported.yaml"] = yaml.safe_dump(dashboard_config)
+    if metadata_type == "SavedQuery":
+        contents["queries/imported.yaml"] = yaml.safe_dump(saved_queries_config)
+    mocker.patch(f"{module}.is_zipfile", return_value=True)
+    mocker.patch(f"{module}.open_import_bundle")
+    mocker.patch(f"{module}.get_contents_from_bundle", return_value=contents)
+
+    file_field = "bundle" if route == "assets" else "formData"
+    path = route.removesuffix("_overwrite_all")
+    dispatchers = {
+        "database": "superset.commands.database.importers.dispatcher",
+        "dataset": "superset.commands.dataset.importers.dispatcher",
+    }
+    with caplog.at_level(logging.WARNING):
+        response = client.post(
+            f"/api/v1/{path}/import/",
+            data={file_field: (BytesIO(b"test"), "test.zip"), **form},
+            content_type="multipart/form-data",
+        )
+
+    message = (
+        "Must provide value for masked_encrypted_extra field: "
+        "$.credentials_info.private_key"
+    )
+    assert response.status_code == 400, response.json
+    assert response.json["errors"][0]["message"] == message
+    assert db.session.query(Database).count() == 0
+    logged = [
+        (record.name, record.getMessage())
+        for record in caplog.records
+        if record.name in dispatchers.values() and record.levelno == logging.WARNING
+    ]
+    if route in dispatchers:
+        assert logged == [(dispatchers[route], f"Import command failed: {message}")]
+    else:
+        assert logged == []
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_import_database_refuses_host_change_without_secure_extra(
+    mocker: MockerFixture, session: Session, partial: bool
+) -> None:
+    """
+    An overwrite that changes the host and leaves Secure Extra out of the file
+    is refused, like the same change through the update API, and the stored
+    connection and Secure Extra are left as they were.
+    """
+    from superset.commands.database.importers.v1.utils import import_database
+
+    database = _import_databricks_with_secure_extra(
+        mocker, _DERIVED_OAUTH2_SECURE_EXTRA
+    )
+
+    config = _databricks_overwrite_config(host="workspace2.example.com")
+    with pytest.raises(ImportRefusedError, match="Secure Extra"):
+        import_database(config, overwrite=True, partial_secure_extra=partial)
+
+    assert "workspace1.example.com" in database.sqlalchemy_uri
+    assert json.loads(database.encrypted_extra) == _DERIVED_OAUTH2_SECURE_EXTRA
+
+
+@pytest.mark.parametrize("empty_secure_extra", [None, ""])
+def test_import_database_refuses_host_change_with_empty_secure_extra(
+    mocker: MockerFixture, session: Session, empty_secure_extra: str | None
+) -> None:
+    """
+    An empty or null ``masked_encrypted_extra`` counts as no Secure Extra, as it
+    does when the import is applied, so a host change is refused the same way.
+    """
+    from superset.commands.database.importers.v1.utils import import_database
+
+    database = _import_databricks_with_secure_extra(
+        mocker, _DERIVED_OAUTH2_SECURE_EXTRA
+    )
+
+    config = _databricks_overwrite_config(host="workspace2.example.com")
+    config["masked_encrypted_extra"] = empty_secure_extra
+    with pytest.raises(ImportRefusedError, match="Secure Extra"):
+        import_database(config, overwrite=True)
+
+    assert "workspace1.example.com" in database.sqlalchemy_uri
+    assert json.loads(database.encrypted_extra) == _DERIVED_OAUTH2_SECURE_EXTRA
+
+
+def test_import_database_keeps_secure_extra_when_host_unchanged(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An overwrite on the same host without Secure Extra keeps the stored one."""
+    from superset.commands.database.importers.v1.utils import import_database
+
+    _import_databricks_with_secure_extra(mocker, _DERIVED_OAUTH2_SECURE_EXTRA)
+
+    config = _databricks_overwrite_config(host="workspace1.example.com")
+    database = import_database(config, overwrite=True)
+
+    assert json.loads(database.encrypted_extra) == _DERIVED_OAUTH2_SECURE_EXTRA
+
+
+def test_import_database_accepts_host_change_with_new_secure_extra(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An overwrite that changes the host and supplies new Secure Extra."""
+    from superset.commands.database.importers.v1.utils import import_database
+
+    _import_databricks_with_secure_extra(mocker, _DERIVED_OAUTH2_SECURE_EXTRA)
+
+    new_secure_extra = {
+        "oauth2_client_info": {"id": "client2", "secret": "new-secret"},
+    }
+    config = _databricks_overwrite_config(host="workspace2.example.com")
+    config["masked_encrypted_extra"] = json.dumps(new_secure_extra)
+    database = import_database(config, overwrite=True)
+
+    assert "workspace2.example.com" in database.sqlalchemy_uri
+    assert json.loads(database.encrypted_extra) == new_secure_extra
+
+
+def test_import_database_accepts_host_change_with_plain_encrypted_extra(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """An overwrite that changes the host and carries plain ``encrypted_extra``."""
+    from superset.commands.database.importers.v1.utils import import_database
+
+    _import_databricks_with_secure_extra(mocker, _DERIVED_OAUTH2_SECURE_EXTRA)
+
+    config = _databricks_overwrite_config(host="workspace2.example.com")
+    config["encrypted_extra"] = None
+    database = import_database(config, overwrite=True)
+
+    assert "workspace2.example.com" in database.sqlalchemy_uri
+    assert database.encrypted_extra is None
+
+
+@pytest.mark.parametrize("secure_extra", [None, {}])
+def test_import_database_accepts_host_change_without_stored_secrets(
+    mocker: MockerFixture, session: Session, secure_extra: dict[str, Any] | None
+) -> None:
+    """
+    An overwrite that changes the host without Secure Extra is accepted when
+    the connection stores no Secure Extra value to keep.
+    """
+    from superset.commands.database.importers.v1.utils import import_database
+
+    _import_databricks_with_secure_extra(mocker, secure_extra)
+
+    config = _databricks_overwrite_config(host="workspace2.example.com")
+    database = import_database(config, overwrite=True)
+
+    assert "workspace2.example.com" in database.sqlalchemy_uri
+    assert database.password == "token2"  # noqa: S105
+
+
+DATASET_FILE = "datasets/imported_dataset.yaml"
+
+
+def database_bundle(max_span_weeks: int) -> dict[str, str]:
+    import yaml
+
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        dataset_config,
+        metadata_files,
+    )
+
+    dataset = copy.deepcopy(dataset_config)
+    dataset["extra"] = {
+        "time_range_limits": {
+            "schema_version": 1,
+            "max_span": {"quantity": max_span_weeks, "time_grain": "P1W"},
+            "max_look_back": None,
+            "max_look_forward": None,
+        }
+    }
+    return {
+        "metadata.yaml": yaml.safe_dump(metadata_files["database"]),
+        "databases/imported_database.yaml": yaml.safe_dump(database_config),
+        DATASET_FILE: yaml.safe_dump(dataset),
+    }
+
+
+@pytest.fixture
+def limits(mocker: MockerFixture, session: Session) -> None:
+    from superset import security_manager
+    from superset.connectors.sqla.models import SqlaTable
+
+    set_limits_flag(mocker)
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": DEMO_GLOBAL})
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    SqlaTable.metadata.create_all(db.session.get_bind())
+
+
+def count_rows() -> tuple[int, int]:
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.core import Database
+
+    return db.session.query(Database).count(), db.session.query(SqlaTable).count()
+
+
+def test_import_v1_database_bundle_rejects_a_looser_dataset_extra(
+    limits: None,
+) -> None:
+    """Reject a looser dataset atomically, then import a valid bundle."""
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.exceptions import CommandInvalidError
+
+    with pytest.raises(CommandInvalidError) as excinfo:
+        ImportDatabasesCommand(database_bundle(13)).run()
+
+    assert excinfo.value.normalized_messages()[DATASET_FILE] == {
+        "extra": {
+            "time_range_limits.max_span.quantity": [
+                "Dataset maximum span must be 12 weeks or less."
+            ]
+        }
+    }
+    assert count_rows() == (0, 0)
+
+    ImportDatabasesCommand(database_bundle(12)).run()
+    assert count_rows() == (1, 1)
+
+
+def test_import_v1_database_bundle_bad_global_is_unavailable(
+    limits: None, mocker: MockerFixture
+) -> None:
+    """Reject an invalid global policy without persisting bundle objects."""
+    from superset.commands.database.importers.dispatcher import (
+        ImportDatabasesCommand,
+    )
+    from superset.time_range_limits.policy import TimeRangeLimitsUnavailableError
+
+    mocker.patch.dict(current_app.config, {"TIME_RANGE_LIMITS_GLOBAL": {}})
+
+    with pytest.raises(TimeRangeLimitsUnavailableError):
+        ImportDatabasesCommand(database_bundle(12)).run()
+    assert count_rows() == (0, 0)
+
+
 def test_import_database_never_stores_a_mask_over_an_existing_db(
     mocker: MockerFixture,
     session: Session,
@@ -1082,7 +1957,7 @@ def test_import_database_never_stores_a_mask_over_an_existing_db(
     """
     from superset import security_manager
     from superset.commands.database.importers.v1.utils import import_database
-    from superset.commands.exceptions import ImportFailedError
+    from superset.commands.exceptions import ImportRefusedError
     from superset.constants import PASSWORD_MASK
     from superset.models.core import Database
     from tests.integration_tests.fixtures.importexport import (
@@ -1105,7 +1980,7 @@ def test_import_database_never_stores_a_mask_over_an_existing_db(
     masked["masked_encrypted_extra"] = json.dumps(
         {"credentials_info": {"type": "service_account", "private_key": PASSWORD_MASK}}
     )
-    with pytest.raises(ImportFailedError, match="credentials_info.private_key"):
+    with pytest.raises(ImportRefusedError, match="credentials_info.private_key"):
         import_database(masked, overwrite=True)
 
     assert existing.encrypted_extra is None
@@ -1182,8 +2057,7 @@ def test_import_database_refuses_impersonation_off_with_embedded_credential(
     """
     A file that turns impersonation off on a connection that keeps an embedded
     credential is refused with a 400, whether the file carries the credential or
-    leaves the stored one attached; otherwise viewers run as the base account
-    (sc-130268).
+    leaves the stored one attached; otherwise viewers run as the base account.
     """
     from superset.commands.database.importers.v1.utils import import_database
     from superset.commands.exceptions import ImportRefusedError
@@ -1220,8 +2094,7 @@ def test_import_database_refuses_changed_embedded_credential_when_flag_off(
 ) -> None:
     """
     With the fallback off nothing validates a credential, so a new or changed
-    one is refused with a 400, as the API refuses it; the stored one stays
-    (sc-130270).
+    one is refused with a 400, as the API refuses it; the stored one stays.
     """
     from superset.commands.database.importers.v1.utils import import_database
     from superset.commands.exceptions import ImportRefusedError
@@ -1259,7 +2132,7 @@ def test_import_database_refuses_a_mask_in_plain_encrypted_extra(
     """
     from superset import security_manager
     from superset.commands.database.importers.v1.utils import import_database
-    from superset.commands.exceptions import ImportFailedError
+    from superset.commands.exceptions import ImportRefusedError
     from superset.models.core import Database
     from tests.integration_tests.fixtures.importexport import (
         database_config_with_masked_encrypted_extra,
@@ -1275,7 +2148,7 @@ def test_import_database_refuses_a_mask_in_plain_encrypted_extra(
         {"credentials_info": {"private_key": PASSWORD_MASK}}
     )
 
-    with pytest.raises(ImportFailedError) as excinfo:
+    with pytest.raises(ImportRefusedError) as excinfo:
         import_database(config)
     assert "$.credentials_info.private_key" in str(excinfo.value)
 
@@ -1328,7 +2201,7 @@ def test_import_database_refuses_embedded_credential_missing_private_key(
 ) -> None:
     """
     An overwrite whose embedded key-pair credential leaves out the private key
-    is refused, naming the key, and the stored key stays (sc-127530).
+    is refused, naming the key, and the stored key stays.
 
     The dialog and the API refuse the same half-filled credential; without this
     the import replaced the stored credential with one no viewer can log in with.
@@ -1627,3 +2500,110 @@ def test_database_export_import_round_trip_force_ctas_schema(
 
     imported = import_database(config)
     assert imported.force_ctas_schema == force_ctas_schema
+
+
+def test_import_command_reports_failed_deferred_data_load(
+    mocker: MockerFixture, session: Session
+) -> None:
+    """
+    A data load that fails after the bundle's files are imported is reported
+    against its dataset file and database, like a failure during the import
+    step: a database error is a 400 with connection text and a reference.
+    """
+    from types import SimpleNamespace
+
+    import yaml
+    from sqlalchemy.exc import OperationalError
+
+    from superset import security_manager
+    from superset.commands.database.importers.v1 import ImportDatabasesCommand
+    from superset.commands.dataset.importers.v1 import utils
+    from superset.commands.importers.v1.errors import ImportAssetError
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.databases.error_provenance import mark_database_engine_error
+    from superset.models.core import Database
+    from tests.integration_tests.fixtures.importexport import (
+        database_config,
+        dataset_config,
+        metadata_files,
+    )
+
+    mocker.patch.object(security_manager, "can_access", return_value=True)
+    mocker.patch("superset.commands.database.importers.v1.utils.add_permissions")
+    SqlaTable.metadata.create_all(db.session.get_bind())  # pylint: disable=no-member
+
+    dataset = copy.deepcopy(dataset_config)
+    dataset["data"] = "https://example.com/data.csv"
+    contents = {
+        "metadata.yaml": yaml.safe_dump(metadata_files["database"]),
+        "databases/imported_database.yaml": yaml.safe_dump(database_config),
+        "datasets/imported_dataset.yaml": yaml.safe_dump(dataset),
+    }
+    mocker.patch.object(Database, "has_table", return_value=False)
+    mocker.patch.object(utils, "_loads_inside_transaction", return_value=False)
+    mocker.patch.object(utils, "_drop_table")
+    error = OperationalError(None, None, Exception("secret-driver-text"))
+    # Raised by the destination connection's engine, which marks its errors.
+    mark_database_engine_error(SimpleNamespace(sqlalchemy_exception=error))
+    load_data = mocker.patch.object(utils, "load_data", side_effect=error)
+
+    with pytest.raises(ImportAssetError) as excinfo:
+        ImportDatabasesCommand(contents).run()
+
+    load_data.assert_called_once()
+    assert excinfo.value.__cause__ is error
+    assert excinfo.value.status == 400
+    assert (
+        "Could not import datasets/imported_dataset.yaml "
+        '(database "imported_database").' in excinfo.value.message
+    )
+    assert "A database operation failed." in excinfo.value.message
+    assert "database bundle" not in excinfo.value.message
+    assert "Reference: " in excinfo.value.message
+    assert "secret-driver-text" not in excinfo.value.message
+
+
+def test_get_all_schema_names_with_retry_skips_deferred_sign_in(
+    mocker: MockerFixture,
+) -> None:
+    """
+    A deferred OAuth2 sign-in is not transient, so listing schemas is not
+    retried (which would hit the same deferral again); a transient error is.
+    """
+    from superset.commands.database.utils import _get_all_schema_names_with_retry
+    from superset.db_engine_specs.base import GenericDBException
+    from superset.exceptions import OAuth2DanceDeferredError
+
+    database = mocker.MagicMock()
+    database.get_all_schema_names.side_effect = OAuth2DanceDeferredError("deferred")
+    with pytest.raises(OAuth2DanceDeferredError):
+        _get_all_schema_names_with_retry(database, None)
+    assert database.get_all_schema_names.call_count == 1
+
+    database.get_all_schema_names.reset_mock()
+    database.get_all_schema_names.side_effect = [GenericDBException(), {"main"}]
+    assert _get_all_schema_names_with_retry(database, None) == {"main"}
+    assert database.get_all_schema_names.call_count == 2
+
+
+def test_add_pvm_in_savepoint_is_discarded_by_outer_rollback_on_sqlite(
+    mocker: MockerFixture,
+    session: Session,
+) -> None:
+    """
+    With no earlier write, SQLite would commit on release of the first
+    savepoint. A later failure rolling back the caller's transaction must
+    still discard that permission.
+    """
+    from superset import security_manager
+    from superset.commands.database.utils import _add_pvm_in_savepoint
+
+    _add_database()
+    db.session.commit()  # start from a clean, transaction-free connection
+
+    _add_pvm_in_savepoint(db.session, security_manager, "catalog_access", "[db].[a]")
+    db.session.rollback()
+
+    assert (
+        security_manager.find_permission_view_menu("catalog_access", "[db].[a]") is None
+    )

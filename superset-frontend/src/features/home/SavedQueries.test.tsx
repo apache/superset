@@ -48,6 +48,7 @@ const mockedProps: ComponentProps<typeof ToastedSavedQueries> = {
     isActive: true,
     isAnonymous: false,
   },
+  canSqlLab: true,
   queryFilter: 'Mine',
   mine: mockQueries,
   showThumbnails: false,
@@ -143,4 +144,70 @@ test('navigates only via the card wrapper, without a competing link', async () =
 
   await screen.findByText('no sql query');
   expect(document.querySelectorAll('a[href*="savedQueryId"]')).toHaveLength(0);
+});
+
+test('renders saved queries as plain cards without SQL Lab actions for a user without SQL Lab access', async () => {
+  await renderSavedQueries({ ...mockedProps, canSqlLab: false });
+
+  const title = await screen.findByText('cool query 0');
+  expect(
+    screen.queryByRole('button', { name: 'cool query 0' }),
+  ).not.toBeInTheDocument();
+  expect(title.closest('a')).toBeNull();
+  expect(screen.queryByText('SQL Query')).not.toBeInTheDocument();
+
+  await userEvent.click(title);
+  expect(window.location.pathname).toBe('/');
+
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More Options' })[0],
+  );
+  expect(await screen.findByText('Share')).toBeInTheDocument();
+  expect(screen.queryByText('Edit')).not.toBeInTheDocument();
+});
+
+test('offers the SQL Query and Edit actions to a user with SQL Lab access', async () => {
+  await renderSavedQueries(mockedProps);
+
+  expect(await screen.findByText('SQL Query')).toBeInTheDocument();
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More Options' })[0],
+  );
+  expect(await screen.findByText('Edit')).toBeInTheDocument();
+});
+
+test('deletes a saved query from its card and refreshes the list', async () => {
+  fetchMock.delete('glob:*/api/v1/saved_query/2', {});
+  await renderSavedQueries(mockedProps);
+
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More Options' })[2],
+  );
+  await userEvent.click(await screen.findByText('Delete'));
+  fetchMock.clearHistory();
+  fireEvent.change(await screen.findByTestId('delete-modal-input'), {
+    target: { value: 'DELETE' },
+  });
+  await userEvent.click(screen.getByTestId('modal-confirm-button'));
+
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(savedQueriesEndpoint)).toHaveLength(1),
+  );
+  expect(
+    fetchMock.callHistory.calls('glob:*/api/v1/saved_query/2'),
+  ).toHaveLength(1);
+});
+
+test('hides Edit and Delete from a user who cannot write saved queries', async () => {
+  fetchMock.removeRoutes();
+  fetchMock.get(savedQueriesEndpoint, { result: mockQueries });
+  fetchMock.get(savedQueriesInfoEndpoint, { permissions: ['can_read'] });
+  await renderSavedQueries(mockedProps);
+
+  await userEvent.click(
+    screen.getAllByRole('button', { name: 'More Options' })[0],
+  );
+  expect(await screen.findByText('Share')).toBeInTheDocument();
+  expect(screen.queryByText('Edit')).not.toBeInTheDocument();
+  expect(screen.queryByText('Delete')).not.toBeInTheDocument();
 });

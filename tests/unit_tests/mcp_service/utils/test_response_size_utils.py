@@ -19,7 +19,7 @@
 Unit tests for MCP service response size utilities.
 """
 
-from typing import Any, List
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -285,7 +285,7 @@ class TestGetResponseSizeBytes:
 
         name: str
         value: int
-        items: List[Any]
+        items: list[Any]
 
     def test_size_dict(self) -> None:
         """Should return size in bytes for dict."""
@@ -489,6 +489,27 @@ class TestGenerateSizeReductionSuggestions:
         assert any(
             "params" in s.lower() or "query_context" in s.lower() for s in suggestions
         )
+        assert any("'dashboards'" in s for s in suggestions)
+
+    def test_tool_specific_suggestions_get_chart_data(self) -> None:
+        """Should suggest a row limit or CSV output for get_chart_data."""
+        suggestions = generate_size_reduction_suggestions(
+            tool_name="get_chart_data",
+            params={},
+            actual_bytes=50000,
+            max_bytes=25000,
+        )
+        assert any("For get_chart_data" in s and "format=csv" in s for s in suggestions)
+
+    def test_tool_specific_suggestions_list_datasets(self) -> None:
+        """Should suggest leaving columns and metrics out of list_datasets."""
+        suggestions = generate_size_reduction_suggestions(
+            tool_name="list_datasets",
+            params={},
+            actual_bytes=50000,
+            max_bytes=25000,
+        )
+        assert any("For list_datasets" in s and "'metrics'" in s for s in suggestions)
 
     def test_suggests_search_parameter(self) -> None:
         """Should suggest using search parameter."""
@@ -1455,3 +1476,42 @@ def test_multi_query_zero_row_note_has_column_advice() -> None:
     assert truncated
     assert result["query_results"][0]["data"] == []
     assert "No single row fits; select fewer columns." in notes[0]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    "scope",
+    [{}, {"tab": "TAB-1"}, {"untabbed_only": True}],
+)
+def test_layout_component_size_advice_prioritizes_opt_in_flag(
+    nested: bool, scope: dict[str, Any]
+) -> None:
+    """Flag recovery remains available without a parsed response in every scope."""
+    params = {"include_components": True, **scope}
+    message = format_size_limit_error(
+        "get_dashboard_layout",
+        {"request": params} if nested else params,
+        60_000,
+        50_000,
+    )
+    assert "1. Set include_components=false" in message
+    assert "components_limit" in message
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"include_components": False},
+        {"include_components": True, "tabs_only": True},
+    ],
+)
+def test_layout_component_size_advice_omits_inactive_flag(
+    params: dict[str, Any],
+) -> None:
+    """Dropping an ignored or disabled flag cannot reduce the response."""
+    message = format_size_limit_error(
+        "get_dashboard_layout", {"request": params}, 60_000, 50_000
+    )
+    assert "include_components=false" not in message
+    assert "components_limit" not in message

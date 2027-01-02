@@ -17,10 +17,15 @@
 from typing import Any
 
 from superset.canvas.definition.grid import (
+    compact_grid,
+    drop_into_row,
+    equalized,
+    grown_grid,
     Rect,
     replay_places,
     resolve_grid,
     span_errors,
+    SpanLimits,
     swap_places,
 )
 
@@ -145,6 +150,7 @@ def test_the_shared_fixture_is_what_the_generator_would_write() -> None:
 
     for key, by in (
         ("cases", "stored"),
+        ("compactCases", "stored"),
         ("previewCases", "order"),
         ("swapCases", "exchanged"),
     ):
@@ -199,6 +205,10 @@ def test_shared_preview_cases_match_this_implementation() -> None:
             {node: dict(layout) for node, layout in case["layouts"].items()},
             [(case["moving"], dict(case["target"]))],
             case["columns"],
+            {
+                node: SpanLimits(span.get("minRowSpan"), span.get("maxRowSpan"))
+                for node, span in case.get("limits", {}).items()
+            },
         )
 
         placements = {
@@ -207,6 +217,97 @@ def test_shared_preview_cases_match_this_implementation() -> None:
 
         assert order == case["order"], case["name"]
         assert placements == case["expected"], case["name"]
+
+
+def test_shared_compact_cases_match_this_implementation() -> None:
+    cases = _shared_fixture()["compactCases"]
+    assert len(cases) > 3, "the fixture must not be empty or this passes vacuously"
+
+    for case in cases:
+        rects, stored = compact_grid(
+            [dict(layout) for layout in case["layouts"]], case["columns"]
+        )
+        assert [_dump(r) for r in rects] == case["expected"], case["name"]
+        assert stored == case["stored"], case["name"]
+
+
+def test_compaction_pins_only_the_children_it_moved() -> None:
+    rects, stored = compact_grid(
+        [
+            {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 2},
+            {"col": 13, "row": 4, "colSpan": 12, "rowSpan": 2},
+            {"colSpan": 12},
+        ],
+        24,
+    )
+
+    # The auto-placed child takes the free slot beside the first, so the
+    # second closes up under it and is the only one pinned.
+    assert rects == [Rect(1, 1, 12, 2), Rect(13, 2, 12, 2), Rect(13, 1, 12, 1)]
+    assert stored == [
+        {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 2},
+        {"col": 13, "row": 2, "colSpan": 12, "rowSpan": 2},
+        {"colSpan": 12},
+    ]
+    assert resolve_grid(stored, 24)[0] == rects
+
+
+def test_equalized_gives_a_row_its_tallest_height_within_limits() -> None:
+    rects = [Rect(1, 1, 8, 2), Rect(9, 1, 8, 5), Rect(17, 1, 8, 3), Rect(1, 6, 8, 1)]
+
+    assert equalized(
+        rects, [SpanLimits(), SpanLimits(), SpanLimits(max_row_span=4), SpanLimits()]
+    ) == [5, 5, 4, 1]
+
+
+def test_equalized_leaves_a_stack_beside_a_tall_widget_alone() -> None:
+    # A short tile with a chart under it, beside one tall chart.
+    rects = [Rect(1, 1, 6, 2), Rect(1, 3, 12, 9), Rect(13, 1, 12, 12)]
+
+    assert equalized(rects, [SpanLimits()] * 3) == [2, 9, 12]
+
+
+def test_drop_into_row_only_on_a_drop() -> None:
+    siblings = [{"col": 1, "row": 1, "colSpan": 12, "rowSpan": 6}]
+    before = {"col": 1, "row": 7, "colSpan": 8, "rowSpan": 2}
+    drop = {"col": 13, "row": 1, "colSpan": 8, "rowSpan": 2}
+
+    assert drop_into_row(siblings, before, drop, 24, SpanLimits())["rowSpan"] == 6
+    # From another grid there is no size to compare: still a drop.
+    assert drop_into_row(siblings, None, drop, 24, SpanLimits())["rowSpan"] == 6
+    # A resize keeps what it asked for.
+    resized = {**drop, "colSpan": 10}
+    assert drop_into_row(siblings, before, resized, 24, SpanLimits()) == resized
+    # Staying put is no drop.
+    assert drop_into_row(siblings, drop, drop, 24, SpanLimits()) == drop
+    # Clamped to the widget's own limits.
+    assert (
+        drop_into_row(siblings, before, drop, 24, SpanLimits(max_row_span=3))["rowSpan"]
+        == 3
+    )
+    # No row starts there.
+    lower = {**drop, "row": 2}
+    assert drop_into_row(siblings, before, lower, 24, SpanLimits()) == lower
+
+
+def test_drop_into_row_keeps_the_rows_tallest_moving_along_it() -> None:
+    siblings = [{"col": 13, "row": 1, "colSpan": 8, "rowSpan": 2}]
+    tall = {"col": 1, "row": 1, "colSpan": 12, "rowSpan": 6}
+    nudged = {**tall, "col": 2}
+
+    assert drop_into_row(siblings, tall, nudged, 24, SpanLimits()) == nudged
+
+
+def test_drop_into_row_only_into_a_gap() -> None:
+    siblings = [
+        {"col": 1, "row": 1, "colSpan": 4, "rowSpan": 6},
+        {"col": 9, "row": 1, "colSpan": 4, "rowSpan": 6},
+    ]
+    onto_a = {"col": 3, "row": 1, "colSpan": 4, "rowSpan": 2}
+    into_gap = {**onto_a, "col": 5}
+
+    assert drop_into_row(siblings, None, onto_a, 12, SpanLimits()) == onto_a
+    assert drop_into_row(siblings, None, into_gap, 12, SpanLimits())["rowSpan"] == 6
 
 
 def test_shared_swap_cases_match_this_implementation() -> None:
@@ -262,3 +363,30 @@ def test_auto_placed_tall_widgets_resolve_without_stepping_row_by_row() -> None:
 
     assert rects[-1] == Rect(1, 99 * 200 + 1, 25, 200)
     assert time.monotonic() - started < 10
+
+
+def test_a_grown_child_pushes_what_it_overlaps_straight_down() -> None:
+    # Not aside as a drop would, and no gap closes: the chart under the
+    # filter goes down a row and stays at its column, the one far below keeps
+    # its place, and an auto-placed child that didn't move stays auto-placed.
+    layouts = [
+        {"col": 1, "row": 1, "colSpan": 6, "rowSpan": 1},
+        {"col": 1, "row": 2, "colSpan": 12, "rowSpan": 4},
+        {"colSpan": 12, "rowSpan": 1},
+        {"col": 1, "row": 20, "colSpan": 24, "rowSpan": 2},
+    ]
+
+    rects, stored = grown_grid(layouts, 24, {0: 2})
+
+    assert rects == [
+        Rect(1, 1, 6, 2),
+        Rect(1, 3, 12, 4),
+        Rect(7, 1, 12, 1),
+        Rect(1, 20, 24, 2),
+    ]
+    assert stored == [
+        {**layouts[0], "rowSpan": 2},
+        {**layouts[1], "row": 3},
+        layouts[2],
+        layouts[3],
+    ]

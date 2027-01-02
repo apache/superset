@@ -56,3 +56,86 @@ test('a custom icon without aria-hidden keeps its image role and name', () => {
 
   expect(screen.getByRole('img', { name: 'redo' })).toBeInTheDocument();
 });
+
+test('a custom icon names its image role with an explicit aria-label', () => {
+  render(
+    <ThemeProvider theme={mockTheme}>
+      <button type="button">
+        <BaseIconComponent
+          customIcons
+          component={StubSvg}
+          fileName="import"
+          aria-label="Import charts"
+        />
+      </button>
+    </ThemeProvider>,
+  );
+
+  expect(
+    screen.getByRole('img', { name: 'Import charts' }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('button')).toHaveAccessibleName('Import charts');
+});
+
+test('a custom icon puts its aria-label on the image span, not the inner svg', () => {
+  render(
+    <ThemeProvider theme={mockTheme}>
+      <BaseIconComponent
+        customIcons
+        component={StubSvg}
+        fileName="redo"
+        aria-label="Redo last change"
+      />
+    </ThemeProvider>,
+  );
+
+  const icon = screen.getByRole('img', { name: 'Redo last change' });
+  expect(icon.tagName).toBe('SPAN');
+  expect(icon.querySelector('svg')).not.toHaveAttribute('aria-label');
+});
+
+test('a custom icon exposes aria-labelledby and aria-describedby on its image role', () => {
+  render(
+    <ThemeProvider theme={mockTheme}>
+      <span id="icon-name">Import dashboards</span>
+      <span id="icon-description">Upload a ZIP export</span>
+      <BaseIconComponent
+        customIcons
+        component={StubSvg}
+        fileName="import"
+        aria-labelledby="icon-name"
+        aria-describedby="icon-description"
+      />
+    </ThemeProvider>,
+  );
+
+  const icon = screen.getByRole('img', { name: 'Import dashboards' });
+  expect(icon).toHaveAttribute('aria-labelledby', 'icon-name');
+  expect(icon).toHaveAttribute('aria-describedby', 'icon-description');
+  expect(icon).toHaveAccessibleDescription('Upload a ZIP export');
+  const svg = icon.querySelector('svg');
+  expect(svg).not.toHaveAttribute('aria-labelledby');
+  expect(svg).not.toHaveAttribute('aria-describedby');
+});
+
+test('a decorative custom icon drops aria-labelledby and aria-describedby', () => {
+  const { container } = render(
+    <ThemeProvider theme={mockTheme}>
+      <span id="icon-name">Import dashboards</span>
+      <span id="icon-description">Upload a ZIP export</span>
+      <BaseIconComponent
+        customIcons
+        component={StubSvg}
+        fileName="import"
+        aria-hidden="true"
+        aria-labelledby="icon-name"
+        aria-describedby="icon-description"
+      />
+    </ThemeProvider>,
+  );
+
+  expect(screen.queryByRole('img')).not.toBeInTheDocument();
+  expect(
+    container.querySelector('[aria-labelledby], [aria-describedby]'),
+  ).not.toBeInTheDocument();
+});

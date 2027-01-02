@@ -20,8 +20,9 @@ import re
 import secrets
 import time
 import warnings
+from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
-from typing import Any, Awaitable, Callable, Sequence
+from typing import Any
 
 import mcp.types as mt
 from fastmcp.exceptions import (
@@ -59,10 +60,12 @@ from superset.mcp_service.auth import (
     _mcp_user_id_var,
     get_user_from_request,
     is_tool_visible_to_current_user,
+    is_tool_visible_without_user,
     MCPNoAuthSourceError,
     MCPPermissionDeniedError,
 )
 from superset.mcp_service.canvas.telemetry import (
+    as_int,
     canvas_id_from_params,
     canvas_id_from_result,
     is_canvas_tool,
@@ -99,6 +102,7 @@ from superset.mcp_service.worker import (
     run_in_metadata_thread,
     run_in_transport_thread,
 )
+from superset.utils.log import redact_request_payload
 
 logger = logging.getLogger(__name__)
 _mcp_call_id_var: ContextVar[str | None] = ContextVar("mcp_call_id", default=None)
@@ -528,47 +532,6 @@ def _is_user_error_for_reporting(error: Exception) -> bool:
     return _is_user_error(error)
 
 
-_SENSITIVE_PARAM_KEYS = frozenset(
-    {
-        "password",
-        "token",
-        "api_key",
-        "secret",
-        "credentials",
-        "authorization",
-        "cookie",
-        "draft_token",
-    }
-)
-
-
-def _sanitize_value(value: Any) -> Any:
-    """Apply ``_sanitize_params`` recursively to any dict/list container."""
-    if isinstance(value, dict):
-        return _sanitize_params(value)
-    if isinstance(value, list):
-        return [_sanitize_value(item) for item in value]
-    return value
-
-
-def _sanitize_params(params: dict[str, Any]) -> dict[str, Any]:
-    """Remove sensitive fields from params before logging.
-
-    Recurses into nested containers, including lists of lists, so sensitive
-    keys are redacted no matter which wrapper they arrive under
-    (``arguments``, ``request``, etc.).
-    """
-    if not isinstance(params, dict):
-        return params
-    result: dict[str, Any] = {}
-    for k, v in params.items():
-        if k.lower() in _SENSITIVE_PARAM_KEYS:
-            result[k] = "[REDACTED]"
-        else:
-            result[k] = _sanitize_value(v)
-    return result
-
-
 class LoggingMiddleware(Middleware):
     """
     Middleware that logs every MCP message (request and response) using the
@@ -611,6 +574,25 @@ class LoggingMiddleware(Middleware):
             return name
         return MCP_TOOL_SEARCH_CONFIG["call_tool_name"]
 
+    @staticmethod
+    def _response_object(result: ToolResult, *keys: str) -> dict[str, Any]:
+        """Skip decoding a whole table when none of the audit keys can occur."""
+        from superset.utils.json import loads as json_loads
+
+        try:
+            block = result.content[0]
+            if not isinstance(block, mt.TextContent):
+                return {}
+            text = block.text
+            # A key can contain Unicode escapes. Always parse possible matches
+            # so nested keys, values and malformed JSON cannot set audit fields.
+            if "\\u" not in text and not any(f'"{key}"' in text for key in keys):
+                return {}
+            data = json_loads(text)
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
     def _is_error_response(self, result: ToolResult) -> bool:
         """Check if a tool result contains an error schema response.
 
@@ -621,38 +603,14 @@ class LoggingMiddleware(Middleware):
         response shape, so its mere presence in the serialized JSON isn't
         a reliable signal -- only a truthy value is.
         """
-        from superset.utils.json import loads as json_loads
-
-        try:
-            payload = json_loads(result.content[0].text)
-        except (AttributeError, IndexError, TypeError, ValueError):
-            return False
-        return bool(isinstance(payload, dict) and payload.get("error_type"))
+        return bool(self._response_object(result, "error_type").get("error_type"))
 
     @staticmethod
     def _extract_error_type_from_response(result: ToolResult) -> str | None:
-        """Extract the ``error_type`` field from a serialized error response.
-
-        Structured MCP error schemas (ChartError, DashboardError, etc.) embed
-        an ``error_type`` string. Parsing it here — instead of discarding it
-        after the substring sniff in ``_is_error_response`` — lets it flow
-        into the log line, curated payload, and metric tag.
-        """
-        from superset.utils.json import loads as json_loads
-
-        try:
-            text = result.content[0].text
-        except (AttributeError, IndexError):
-            return None
-        try:
-            payload = json_loads(text)
-        except (ValueError, TypeError):
-            return None
-        if isinstance(payload, dict):
-            error_type = payload.get("error_type")
-            if isinstance(error_type, str):
-                return error_type
-        return None
+        """Only string error types belong in the audit payload."""
+        data = LoggingMiddleware._response_object(result, "error_type")
+        error_type = data.get("error_type")
+        return error_type if isinstance(error_type, str) else None
 
     def _extract_context_info(
         self, context: MiddlewareContext
@@ -675,8 +633,11 @@ class LoggingMiddleware(Middleware):
         except (RuntimeError, AttributeError):
             user_id = None
         if isinstance(params, dict):
-            dashboard_id = params.get("dashboard_id")
-            slice_id = params.get("chart_id") or params.get("slice_id")
+            # The logs table's dashboard_id and slice_id are integer columns: a
+            # slug or uuid there fails the insert, and the rollback loses the
+            # call's audit row. The slug stays in the logged params.
+            dashboard_id = as_int(params.get("dashboard_id"))
+            slice_id = as_int(params.get("chart_id") or params.get("slice_id"))
             dataset_id = params.get("dataset_id")
         return agent_id, user_id, dashboard_id, slice_id, dataset_id, params
 
@@ -691,14 +652,9 @@ class LoggingMiddleware(Middleware):
         Supports both flat ("chart_id"/"dashboard_id") and nested
         ("chart"/"dashboard" objects with an "id" field) response shapes.
         """
-        from superset.utils.json import loads as json_loads
-
-        try:
-            data = json_loads(result.content[0].text)
-        except (AttributeError, IndexError, ValueError, TypeError):
-            return None, None
-        if not isinstance(data, dict):
-            return None, None
+        data = self._response_object(
+            result, "chart_id", "dashboard_id", "chart", "dashboard"
+        )
 
         slice_id = None
         chart = data.get("chart")
@@ -742,15 +698,11 @@ class LoggingMiddleware(Middleware):
         self, tool_name: str | None, result: ToolResult
     ) -> int | None:
         """The canvas id in a canvas tool's response, if it carries one."""
-        from superset.utils.json import loads as json_loads
-
         if not is_canvas_tool(tool_name):
             return None
-        try:
-            data = json_loads(result.content[0].text)
-        except (AttributeError, IndexError, ValueError, TypeError):
-            return None
-        return canvas_id_from_result(data)
+        return canvas_id_from_result(
+            self._response_object(result, "canvas_id", "id", "object_id")
+        )
 
     def _backfill_output_ids(
         self,
@@ -803,7 +755,7 @@ class LoggingMiddleware(Middleware):
             "mcp_call_id": mcp_call_id,
             "tool": tool_name,
             "agent_id": agent_id,
-            "params": _sanitize_params(params),
+            "params": redact_request_payload(params),
             "method": method,
             "dashboard_id": dashboard_id,
             "slice_id": slice_id,
@@ -874,7 +826,9 @@ class LoggingMiddleware(Middleware):
         except Exception as log_error:  # noqa: BLE001
             # A failing event logger or app-context setup must not mask the
             # tool result or prevent metrics and structured logs below.
-            logger.warning("Failed to log mcp_tool_call event: %s", log_error)
+            logger.warning(
+                "Failed to log mcp_tool_call event: %s", type(log_error).__name__
+            )
         extra_parts = []
         if mcp_tool is not None:
             extra_parts.append(f"mcp_tool={mcp_tool}")
@@ -990,7 +944,7 @@ class LoggingMiddleware(Middleware):
         # Only the tools that take a canvas id as an argument are covered here;
         # the draft tools are named by a token alone and are resolved from the
         # response instead (see _backfill_output_ids).
-        canvas_id = canvas_id_from_params(params)
+        canvas_id = canvas_id_from_params(params, mcp_tool or tool_name)
 
         mcp_call_id = secrets.token_hex(16)
         _mcp_call_id_var.set(mcp_call_id)
@@ -1011,13 +965,10 @@ class LoggingMiddleware(Middleware):
             if not success and isinstance(result, ToolResult):
                 error_type = self._extract_error_type_from_response(result)
             if isinstance(result, ToolResult):
-                existing_meta = result.meta or {}
-                result = ToolResult(
-                    content=result.content,
-                    meta={**existing_meta, "mcp_call_id": mcp_call_id},
-                    structured_content=result.structured_content,
-                    is_error=result.is_error,
-                )
+                # Rebuilding ToolResult serializes structured content again.
+                # Keep call-specific metadata off the original (possibly cached) result.
+                meta = {**(result.meta or {}), "mcp_call_id": mcp_call_id}
+                result = result.model_copy(update={"meta": meta})
             return result
         except Exception as exc:
             # Tool exceptions arrive wrapped in ToolError with the original
@@ -1073,7 +1024,9 @@ class LoggingMiddleware(Middleware):
                     start_time=start_time,
                 )
             except Exception as log_error:  # noqa: BLE001
-                logger.warning("Failed to log mcp_tool_call event: %s", log_error)
+                logger.warning(
+                    "Failed to log mcp_tool_call event: %s", type(log_error).__name__
+                )
             try:
                 await self._emit_call_metrics(
                     context,
@@ -1122,7 +1075,9 @@ class LoggingMiddleware(Middleware):
                     params=params,
                 )
             except Exception as log_error:  # noqa: BLE001
-                logger.warning("Failed to log mcp_message event: %s", log_error)
+                logger.warning(
+                    "Failed to log mcp_message event: %s", type(log_error).__name__
+                )
 
     @staticmethod
     def _log_message(
@@ -1148,7 +1103,7 @@ class LoggingMiddleware(Middleware):
                     curated_payload={
                         "tool": getattr(context.message, "name", None),
                         "agent_id": agent_id,
-                        "params": _sanitize_params(params),
+                        "params": redact_request_payload(params),
                         "method": context.method,
                         "dashboard_id": dashboard_id,
                         "slice_id": slice_id,
@@ -1156,7 +1111,9 @@ class LoggingMiddleware(Middleware):
                     },
                 )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log mcp_message event: %s", log_error)
+            logger.warning(
+                "Failed to log mcp_message event: %s", type(log_error).__name__
+            )
         logger.info(
             "MCP message: tool=%s, agent_id=%s, user_id=%s, method=%s",
             getattr(context.message, "name", None),
@@ -1336,16 +1293,8 @@ class StructuredContentStripperMiddleware(ToolResultCompatibilityMiddleware):
 class RBACToolVisibilityMiddleware(Middleware):
     """Filter tools/list response based on current user's RBAC permissions.
 
-    Intercepts every ``tools/list`` request and removes tools the calling user
-    is not permitted to execute. Public tools (no ``class_permission_name``) and
-    tools whose permission check passes are included; all others are hidden.
-
-    Fail-open vs fail-closed behaviour:
-    - No auth context at all (no Flask context, no auth header, no dev user
-      configured) → fail open (return all tools). Call-time RBAC enforces.
-    - Auth was attempted but credentials are invalid (bad API key, dev
-      username not in DB, etc.) → fail closed (return empty list).
-    - Unexpected errors → fail open. Call-time RBAC still enforces.
+    Without an authentication source, only public tools are visible.
+    If credentials are rejected or the filter fails, return an empty list.
     """
 
     async def on_list_tools(
@@ -1357,57 +1306,35 @@ class RBACToolVisibilityMiddleware(Middleware):
         # User and permission lookups need a metadata connection. Tool workers
         # can hold every pooled connection while they wait on this loop, so the
         # loop must never wait for one itself.
-        try:
-            return await run_in_metadata_thread(self._visible_tools, tools)
-        except Exception:  # noqa: BLE001
-            # A failure setting up the metadata thread itself (e.g. the
-            # metadata pool is exhausted) happens before _visible_tools's own
-            # try/except ever runs. Fail open the same way that branch does;
-            # call-time RBAC still enforces permissions.
-            logger.warning(
-                "MCP tool list: failed to filter tools, showing all", exc_info=True
-            )
-            return tools
+        for attempt in range(2):
+            try:
+                return await run_in_metadata_thread(self._visible_tools, tools)
+            except Exception as exc:  # noqa: BLE001
+                if isinstance(exc, OperationalError) and attempt == 0:
+                    # Re-enter the metadata worker with a fresh session.
+                    continue
+                logger.warning("MCP tool list: failed to filter tools", exc_info=True)
+                break
+        return []
 
     @staticmethod
     def _visible_tools(tools: list[Tool]) -> list[Tool]:
         """Return the tools the calling user may execute."""
-        try:
-            with _get_app_context_manager():
-                # Use get_user_from_request directly rather than
-                # _setup_user_context, which carries per-call execution
-                # overhead (retry loop, session management, error logging)
-                # that is unnecessary and noisy during tools/list.
-                try:
-                    user = get_user_from_request()
-                except ValueError as exc:
-                    if isinstance(exc, MCPNoAuthSourceError):
-                        # No auth source configured at all → fail open.
-                        # No log: this is expected in dev/internal deployments.
-                        return tools
-                    # Auth was attempted (e.g. MCP_DEV_USERNAME set) but the
-                    # user was not found in the DB → fail closed
-                    logger.warning(
-                        "MCP tool list: credential failure, hiding all tools: %s",
-                        exc,
-                    )
-                    return []
-                except PermissionError as exc:
-                    # API key present but invalid/expired → fail closed
-                    logger.warning(
-                        "MCP tool list: credential failure, hiding all tools: %s",
-                        exc,
-                    )
-                    return []
+        with _get_app_context_manager():
+            try:
+                user = get_user_from_request()
+            except MCPNoAuthSourceError:
+                return [t for t in tools if is_tool_visible_without_user(t)]
+            except (PermissionError, ValueError) as exc:
+                logger.warning(
+                    "MCP tool list: credential failure, hiding all tools: %s", exc
+                )
+                return []
 
-                if user is None:
-                    return tools  # no Flask app context → fail open
-                g.user = user
-                return [t for t in tools if is_tool_visible_to_current_user(t)]
-        except Exception:  # noqa: BLE001
-            # Unexpected setup errors (ImportError, etc.) → fail open.
-            # Call-time RBAC still enforces permissions.
-            return tools
+            if user is None:
+                return []
+            g.user = user
+            return [t for t in tools if is_tool_visible_to_current_user(t)]
 
 
 class GlobalErrorHandlerMiddleware(Middleware):
@@ -1479,7 +1406,7 @@ class GlobalErrorHandlerMiddleware(Middleware):
         # cannot be joined back to the call that produced it.
         failed_call_id = _mcp_call_id_var.get(None)
         failed_canvas_id = canvas_id_from_params(
-            getattr(context.message, "arguments", None)
+            getattr(context.message, "arguments", None), tool_name
         )
         try:
             await run_in_metadata_thread(
@@ -1502,7 +1429,7 @@ class GlobalErrorHandlerMiddleware(Middleware):
                 },
             )
         except Exception as log_error:
-            logger.warning("Failed to log error event: %s", log_error)
+            logger.warning("Failed to log error event: %s", type(log_error).__name__)
 
         # No stats emission here: this handler re-raises every failure as
         # ToolError, which the outer LoggingMiddleware catches and counts
@@ -1727,10 +1654,16 @@ class ResponseSizeGuardMiddleware(Middleware):
 
         from superset.utils.json import dumps as json_dumps
 
-        text = json_dumps(payload)
+        source = original if isinstance(original, ToolResult) else None
         return ToolResult(
-            content=[TextContent(type="text", text=text)],
-            meta=original.meta if isinstance(original, ToolResult) else None,
+            content=[TextContent(type="text", text=json_dumps(payload))],
+            structured_content=(
+                payload
+                if source is not None and source.structured_content is not None
+                else None
+            ),
+            meta=source.meta if source is not None else None,
+            is_error=source.is_error if source is not None else False,
         )
 
     def _try_truncate_info_response(
@@ -1792,12 +1725,19 @@ class ResponseSizeGuardMiddleware(Middleware):
             )
             return None
 
-        if not was_truncated:
+        if not was_truncated or not isinstance(truncated, dict):
             return None
 
+        truncated["_response_truncated"] = True
+        truncated["_truncation_notes"] = notes
         truncated_bytes = get_response_size_bytes(truncated)
         if truncated_bytes > self.max_bytes:
-            return None
+            # Keep the detailed notes in the audit log. A shorter warning can
+            # preserve the selected fields when the notes alone tip the balance.
+            truncated["_truncation_notes"] = ["Partial result. Narrow the request."]
+            truncated_bytes = get_response_size_bytes(truncated)
+            if truncated_bytes > self.max_bytes:
+                return None
 
         logger.warning(
             "Response for %s truncated from %d to %d bytes (limit: %d). Fields: %s",
@@ -1826,14 +1766,12 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
-
-        if isinstance(truncated, dict):
-            truncated["_response_truncated"] = True
-            truncated["_truncation_notes"] = notes
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         # Re-wrap into ToolResult if we unwrapped one
-        if extracted is not None and isinstance(truncated, dict):
+        if extracted is not None:
             return self._rewrap_as_tool_result(truncated, response)
 
         return truncated
@@ -1913,7 +1851,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         if extracted is not None and isinstance(truncated, dict):
             return self._rewrap_as_tool_result(truncated, response)
@@ -1992,7 +1932,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         if extracted is not None and isinstance(truncated, dict):
             return self._rewrap_as_tool_result(truncated, response)
@@ -2057,7 +1999,9 @@ class ResponseSizeGuardMiddleware(Middleware):
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log truncation event: %s", log_error)
+            logger.warning(
+                "Failed to log truncation event: %s", type(log_error).__name__
+            )
 
         # Rewrap whenever the tool returned a ToolResult, including the case
         # where its payload could not be parsed: returning a bare dict there
@@ -2279,11 +2223,13 @@ class ResponseSizeGuardMiddleware(Middleware):
                     "tool": tool_name,
                     "actual_bytes": actual_bytes,
                     "max_bytes": self.max_bytes,
-                    "params": _sanitize_params(params),
+                    "params": redact_request_payload(params),
                 },
             )
         except Exception as log_error:  # noqa: BLE001
-            logger.warning("Failed to log size exceeded event: %s", log_error)
+            logger.warning(
+                "Failed to log size exceeded event: %s", type(log_error).__name__
+            )
 
         raise ToolError(
             format_size_limit_error(
@@ -2428,7 +2374,10 @@ class ResponseSizeGuardMiddleware(Middleware):
                         },
                     )
                 except Exception as log_error:  # noqa: BLE001
-                    logger.warning("Failed to log size exceeded event: %s", log_error)
+                    logger.warning(
+                        "Failed to log size exceeded event: %s",
+                        type(log_error).__name__,
+                    )
                 raise ToolError(
                     f"PNG preview is {actual_bytes} bytes, exceeding the "
                     f"{self.png_max_bytes}-byte limit. Request smaller width and "

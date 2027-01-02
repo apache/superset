@@ -126,7 +126,10 @@ let editableDashboardsResponder: () => unknown;
 let editedDashboards: ReturnType<typeof editedDashboard>[] = [];
 
 beforeAll(() => {
-  SupersetClient.configure().init();
+  // These tests reject requests on purpose. The default client retries a
+  // failed request a second later, and on a slow runner that retry lands in
+  // the next test and adds an unexpected pending response.
+  SupersetClient.configure({ fetchRetryOptions: { retries: 0 } }).init();
 });
 
 beforeEach(() => {
@@ -161,6 +164,58 @@ const renderHome = async () => {
   });
   return { deleteButton, store };
 };
+
+test.each([
+  [
+    'dashboards',
+    dashboardsEndpoint,
+    [
+      'There was an issue fetching your dashboards: Access is denied',
+      'There was an error fetching the filtered charts and dashboards: Access is denied',
+    ],
+  ],
+  [
+    'charts',
+    chartsEndpoint,
+    [
+      'There was an issue fetching your chart: Access is denied',
+      'There was an error fetching the filtered charts and dashboards: Access is denied',
+    ],
+  ],
+  [
+    'saved queries',
+    savedQueryEndpoint,
+    ['There was an issue fetching your saved queries: Access is denied'],
+  ],
+])(
+  'shows the reason when the %s fail to load',
+  async (_name, failingEndpoint, expectedToasts) => {
+    fetchMock.removeRoutes();
+    [
+      chartsEndpoint,
+      dashboardsEndpoint,
+      savedQueryEndpoint,
+      recentActivityEndpoint,
+    ].forEach(endpoint =>
+      fetchMock.get(
+        endpoint,
+        endpoint === failingEndpoint
+          ? { status: 403, body: { message: 'Access is denied' } }
+          : { result: [] },
+      ),
+    );
+    const { store } = await renderHome();
+
+    await waitFor(() => {
+      const { messageToasts } = store.getState() as unknown as {
+        messageToasts: { text: string }[];
+      };
+      expect(messageToasts.map(toast => toast.text).sort()).toEqual(
+        [...expectedToasts].sort(),
+      );
+    });
+  },
+);
 
 test('delete refetches recents without resetting the selected tab', async () => {
   recentResponder = () => ({ result: [recentItem('Viewed dash', 1)] });

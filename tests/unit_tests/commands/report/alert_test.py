@@ -26,6 +26,7 @@ from pytest_mock import MockerFixture
 from superset.commands.report.alert import AlertCommand
 from superset.commands.report.exceptions import (
     AlertQueryError,
+    AlertQueryInvalidTypeError,
     AlertValidatorConfigError,
     ReportScheduleExecutorNotFoundError,
 )
@@ -59,7 +60,7 @@ def test_empty_query_result_with_operator_validator_returns_false_with_message(
     triggered, message = command.run()
 
     assert triggered is False
-    assert command._result is None
+    assert report_schedule_mock.last_value is None
     assert message == "Query returned no rows (empty result set)"
 
 
@@ -199,7 +200,7 @@ def test_query_returning_null_value_returns_false_with_message(
     triggered, message = command.run()
 
     assert triggered is False
-    assert command._result is None, "Query returning NULL should set result to None"
+    assert report_schedule_mock.last_value is None
     assert message == "Query returned NULL value"
 
 
@@ -228,7 +229,7 @@ def test_query_returning_zero_value_sets_result_to_zero(
 
     triggered, message = command.run()
 
-    assert command._result == 0.0, "Query returning 0 should set result to 0.0"
+    assert report_schedule_mock.last_value == 0.0
     assert triggered is True, "0 < 0.75 should trigger alert"
     assert message is None
     assert report_schedule_mock.last_value == 0.0
@@ -260,7 +261,7 @@ def test_query_returning_nan_value_returns_false_with_message(
     triggered, message = command.run()
 
     assert triggered is False
-    assert command._result is None, "Query returning NaN should set result to None"
+    assert report_schedule_mock.last_value is None
     assert message == "Query returned NULL value"
 
 
@@ -304,8 +305,9 @@ def test_value_handling_with_valid_numbers(
     )
 
     triggered, message = command.run()
-    assert command._result == expected_result, (
-        f"Value {value} should result in {expected_result}, got {command._result}"
+    assert report_schedule_mock.last_value == expected_result, (
+        f"Value {value} should result in {expected_result}, "
+        f"got {report_schedule_mock.last_value}"
     )
     assert triggered is should_trigger, (
         f"Value {value} with {operator} {threshold} should "
@@ -354,7 +356,7 @@ def test_value_handling_with_null_and_nan(
 
     assert triggered is False
     assert message == expected_message
-    assert command._result is None
+    assert report_schedule_mock.last_value is None
 
 
 def test_not_null_validator_with_valid_value_triggers_alert(
@@ -382,7 +384,6 @@ def test_not_null_validator_with_valid_value_triggers_alert(
     triggered, message = command.run()
 
     assert triggered is True, "NOT_NULL with valid value should trigger alert"
-    assert command._result == 42
     assert message is None
     assert report_schedule_mock.last_value_row_json == "42"
 
@@ -412,7 +413,7 @@ def test_not_null_validator_with_null_value_does_not_trigger(
     triggered, message = command.run()
 
     assert triggered is False, "NOT_NULL with NULL value should not trigger"
-    assert command._result is None
+    assert report_schedule_mock.last_value_row_json == "None"
     assert message == "Query returned NULL value"
 
 
@@ -441,7 +442,7 @@ def test_not_null_validator_with_nan_value_does_not_trigger(
     triggered, message = command.run()
 
     assert triggered is False, "NOT_NULL with NaN value should not trigger"
-    assert command._result is None
+    assert report_schedule_mock.last_value_row_json == "None"
     assert message == "Query returned NULL value"
 
 
@@ -470,7 +471,7 @@ def test_not_null_validator_with_zero_value_does_not_trigger(
     triggered, message = command.run()
 
     assert triggered is False, "NOT_NULL with 0 value should not trigger"
-    assert command._result == 0
+    assert report_schedule_mock.last_value_row_json == "0"
 
 
 def test_not_null_validator_with_empty_result_does_not_trigger(
@@ -498,7 +499,7 @@ def test_not_null_validator_with_empty_result_does_not_trigger(
     triggered, message = command.run()
 
     assert triggered is False, "NOT_NULL with empty result should not trigger"
-    assert command._result is None
+    assert report_schedule_mock.last_value_row_json == "None"
 
 
 def test_execute_query_raises_when_executor_user_missing(
@@ -625,3 +626,75 @@ def test_validate_rendered_sql_client_file_transfer_gate(
 
     with pytest.raises(AlertQueryError, match=rejected_head):
         command._validate_rendered_sql(sql)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [[1, 2], np.array([1, 2]), {"a": 1}, []],
+    ids=["list", "ndarray", "dict", "empty-list"],
+)
+def test_not_null_validator_with_container_value_triggers_alert(
+    mocker: MockerFixture,
+    value: object,
+) -> None:
+    """Array/JSON columns (e.g. Postgres ARRAY, JSONB) come back as Python
+    containers. They are present values, so NOT_NULL must trigger instead of
+    crashing on the element-wise result of ``pd.isna``."""
+    mocker.patch(
+        "superset.commands.report.alert.retry_call",
+        side_effect=lambda func, *args, **kwargs: func(*args, **kwargs),
+    )
+    mocker.patch(
+        "superset.commands.report.alert.AlertCommand._execute_query",
+        return_value=pd.DataFrame({"value": [value]}),
+    )
+
+    report_schedule_mock = mocker.Mock()
+    report_schedule_mock.validator_type = ReportScheduleValidatorType.NOT_NULL
+    report_schedule_mock.id = 1
+
+    command = AlertCommand(
+        report_schedule=report_schedule_mock,
+        execution_id=uuid4(),
+    )
+
+    triggered, message = command.run()
+
+    assert triggered is True
+    assert message is None
+    assert report_schedule_mock.last_value_row_json == str(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [[1, 2], np.array([1, 2]), {"a": 1}],
+    ids=["list", "ndarray", "dict"],
+)
+def test_operator_validator_with_container_value_raises_invalid_type(
+    mocker: MockerFixture,
+    value: object,
+) -> None:
+    """A container cannot be compared against a numeric threshold, so the
+    operator validator must report it as an invalid type rather than crash
+    on the element-wise result of ``pd.isna``."""
+    mocker.patch(
+        "superset.commands.report.alert.retry_call",
+        side_effect=lambda func, *args, **kwargs: func(*args, **kwargs),
+    )
+    mocker.patch(
+        "superset.commands.report.alert.AlertCommand._execute_query",
+        return_value=pd.DataFrame({"value": [value]}),
+    )
+
+    report_schedule_mock = mocker.Mock()
+    report_schedule_mock.validator_type = ReportScheduleValidatorType.OPERATOR
+    report_schedule_mock.validator_config_json = '{"op": ">", "threshold": 0}'
+    report_schedule_mock.id = 1
+
+    command = AlertCommand(
+        report_schedule=report_schedule_mock,
+        execution_id=uuid4(),
+    )
+
+    with pytest.raises(AlertQueryInvalidTypeError):
+        command.run()

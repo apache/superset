@@ -21,8 +21,22 @@ import { ensureIsArray } from '@superset-ui/core';
 import { ReactElement, RefObject } from 'react';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { LabeledValue as AntdLabeledValue, SELECT_ALL_VALUE } from '.';
-import { StyledHelperText, StyledLoadingText, StyledSpin } from './styles';
-import { CustomLabeledValue, RawValue, SelectOptionsType, V } from './types';
+import {
+  StyledBulkActionsContainer,
+  StyledHelperText,
+  StyledLoadingText,
+  StyledNewOptionBadge,
+  StyledSpin,
+} from './styles';
+import { Button } from '../Button';
+import {
+  AntdProps,
+  CustomLabeledValue,
+  RawValue,
+  SelectOptionsType,
+  SelectValue,
+  V,
+} from './types';
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return (
@@ -140,6 +154,77 @@ export function hasOption(
 }
 
 /**
+ * Finds the leaf option whose value is strictly equal to the given value,
+ * descending into grouped options. Unlike `getOption`, a number never matches
+ * its string form, as in the selection the Select renders.
+ */
+const findOptionByStrictValue = (
+  value: RawValue | null,
+  options: unknown,
+): CustomLabeledValue | undefined => {
+  for (const option of ensureIsArray(options)) {
+    if (isObject(option)) {
+      if (Array.isArray(option.options)) {
+        const nested = findOptionByStrictValue(value, option.options);
+        if (nested) {
+          return nested;
+        }
+      } else if (option.value === value) {
+        return option as CustomLabeledValue;
+      }
+    }
+  }
+  return undefined;
+};
+
+/**
+ * Plain-text label of the selected value of a single-mode Select, used to
+ * announce the selection in its accessible name. It follows the text the
+ * Select renders: the label of the value when it is a labeled value, else the
+ * label of the option with the same value (nested options of grouped lists
+ * included), else the value itself. A null value is shown only when an option
+ * with a null value has a label. Labels that are not plain strings, such as
+ * React nodes, are not announced.
+ */
+export function getSelectedLabel(
+  value: SelectValue,
+  options?: V | CustomLabeledValue | (V | CustomLabeledValue)[],
+): string | undefined {
+  if (value === undefined || Array.isArray(value)) {
+    return undefined;
+  }
+  const rawValue = isLabeledValue(value) ? value.value : value;
+  if (rawValue === undefined) {
+    return undefined;
+  }
+  let label: unknown = isLabeledValue(value) ? value.label : undefined;
+  if (label === undefined) {
+    label = findOptionByStrictValue(rawValue, options)?.label;
+  }
+  if (label === undefined || label === null) {
+    label = rawValue === null ? undefined : String(rawValue);
+  }
+  return typeof label === 'string' && label !== '' ? label : undefined;
+}
+
+/**
+ * Accessible name of a Select: the name followed by the selected label, e.g.
+ * "Color scheme: Superset Colors". A trailing colon on the name is not
+ * doubled. A Select without a name is left unnamed here, so that a form
+ * `<label>` or `aria-labelledby` keeps naming it instead of an `aria-label`
+ * that would hide the field name behind the selected label.
+ */
+export function getAccessibleName(
+  name?: string,
+  selectedLabel?: string,
+): string | undefined {
+  if (!selectedLabel || !name) {
+    return name;
+  }
+  return `${name.replace(/:\s*$/, '')}: ${selectedLabel}`;
+}
+
+/**
  * It creates a comparator to check for a specific property.
  * Can be used with string, number, and bigint property values.
  * */
@@ -231,6 +316,19 @@ export const getSuffixIcon = (
   return <Icons.DownOutlined iconSize="s" aria-label="down" />;
 };
 
+/** Renders a dropdown option, with a badge on the ones typed in by the user. */
+export const renderOption: NonNullable<AntdProps['optionRender']> = option =>
+  isNewOption(option.data) || isNewOption(option) ? (
+    <>
+      {option.label || option.value}
+      <StyledNewOptionBadge data-test="new-option-badge">
+        {t('New')}
+      </StyledNewOptionBadge>
+    </>
+  ) : (
+    option.label || option.value
+  );
+
 export const dropDownRenderHelper = (
   originNode: ReactElement & { ref?: RefObject<HTMLElement> },
   isDropdownVisible: boolean,
@@ -239,6 +337,7 @@ export const dropDownRenderHelper = (
   helperText: string | undefined,
   errorComponent?: JSX.Element,
   bulkSelectComponents?: JSX.Element,
+  onDone?: () => void,
 ) => {
   if (!isDropdownVisible) {
     originNode.ref?.current?.scrollTo({ top: 0 });
@@ -274,7 +373,26 @@ export const dropDownRenderHelper = (
         <StyledHelperText role="note">{helperText}</StyledHelperText>
       )}
       {accessibilityNode}
-      {bulkSelectComponents}
+      {(bulkSelectComponents || onDone) && (
+        <StyledBulkActionsContainer justify="center" gap="small" wrap>
+          {bulkSelectComponents}
+          {onDone && (
+            <Button
+              type="link"
+              buttonStyle="link"
+              buttonSize="xsmall"
+              // Keep focus on the select input while clicking.
+              onMouseDown={e => e.preventDefault()}
+              onClick={e => {
+                e.stopPropagation();
+                onDone();
+              }}
+            >
+              {t('Done')}
+            </Button>
+          )}
+        </StyledBulkActionsContainer>
+      )}
     </>
   );
 };

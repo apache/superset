@@ -27,9 +27,11 @@ with the migration's table set.
 """
 
 from importlib import import_module
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
+from pytest_mock import MockerFixture
 from sqlalchemy.exc import IntegrityError
 
 _migration = import_module(
@@ -168,3 +170,62 @@ def test_assert_fks_present_passes_when_fks_exist() -> None:
         "dashboard_slices",
         "downgrade",
     )
+
+
+def test_mysql_upgrade_drops_fks_on_every_table(mocker: MockerFixture) -> None:
+    """On MySQL every junction table has its FKs dropped and is rebuilt with
+    them, not just the two with a redundant UNIQUE. Promoting the nullable FK
+    columns into the PK fails with ``ERROR 1832`` while the FKs exist."""
+    conn = mocker.MagicMock()
+    conn.dialect.name = "mysql"
+    op = mocker.patch.object(_migration, "op")
+    op.get_bind.return_value = conn
+
+    columns_by_table: dict[str, list[str]] = {
+        t.name: [t.fk1, t.fk2] for t in _migration.AFFECTED_TABLES
+    }
+    fks_by_table: dict[str, list[dict[str, Any]]] = {
+        name: [
+            {
+                "name": f"fk_{name}_{fk}",
+                "constrained_columns": [fk],
+                "referred_table": "parent",
+                "referred_columns": ["id"],
+                "options": {"ondelete": "CASCADE"},
+            }
+            for fk in fk_columns
+        ]
+        for name, fk_columns in columns_by_table.items()
+    }
+    insp = mocker.MagicMock()
+    insp.get_table_names.return_value = []
+    insp.get_columns.side_effect = lambda name: [
+        {"name": "id", "type": sa.Integer(), "nullable": False},
+        *({"name": fk, "type": sa.Integer()} for fk in columns_by_table[name]),
+    ]
+    insp.get_foreign_keys.side_effect = lambda name: fks_by_table[name]
+    mocker.patch.object(_migration, "inspect", return_value=insp)
+    mocker.patch.object(_migration, "_delete_null_fk_rows")
+    mocker.patch.object(_migration, "_dedupe_by_min_id")
+    mocker.patch.object(_migration, "_assert_no_duplicates")
+
+    _migration.upgrade()
+
+    dropped = {
+        (call.args[1], call.args[0])
+        for call in op.drop_constraint.call_args_list
+        if call.kwargs.get("type_") == "foreignkey"
+    }
+    assert dropped == {
+        (table, fk["name"]) for table, fks in fks_by_table.items() for fk in fks
+    }
+    rebuilt = {
+        call.args[0]: call.kwargs for call in op.batch_alter_table.call_args_list
+    }
+    assert set(rebuilt) == set(fks_by_table)
+    for table, kwargs in rebuilt.items():
+        assert kwargs["recreate"] == "always"
+        copy_from = kwargs["copy_from"]
+        assert {fk.name for fk in copy_from.foreign_keys} == {
+            fk["name"] for fk in fks_by_table[table]
+        }

@@ -20,8 +20,9 @@ import logging
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from contextlib import nullcontext
-from typing import Any, Callable, cast, TYPE_CHECKING, TypeVar
+from typing import Any, cast, TYPE_CHECKING, TypeVar
 
 from flask import current_app, has_app_context
 from superset_core.tasks.types import (
@@ -398,8 +399,9 @@ class TaskContext(CoreTaskContext):
 
         Merges the executor's authoritative in-memory property cache (runtime
         state, private handles written during execution) with error detail, so a
-        zero-read FAILURE transition preserves existing fields instead of replacing
-        the properties column with only an error message. ``exception`` adds the
+        FAILURE transition that doesn't read the row's properties preserves
+        existing fields instead of replacing the properties column with only an
+        error message. ``exception`` adds the
         structured debug detail (class + traceback via ``error_update``);
         ``error_message`` sets a plain message when there is no exception (e.g. a
         self-fence or incomplete abort).

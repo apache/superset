@@ -66,6 +66,12 @@ export interface StorageAccessor {
 }
 
 /**
+ * How much of a shared entry the storage REST API serves. See the
+ * extension storage docs ("Shared Storage from the Frontend").
+ */
+export type FrontendAccess = 'none' | 'read' | 'readwrite';
+
+/**
  * Options required when setting ephemeral (server-cached) state.
  */
 export interface EphemeralSetOptions {
@@ -74,6 +80,14 @@ export interface EphemeralSetOptions {
   codec?: string;
   /** Whether `value` is binary data. */
   isBinary?: boolean;
+  /**
+   * For shared entries: how much of the entry the storage REST API serves
+   * afterwards (`'read'` or `'readwrite'`). It can keep or narrow the
+   * entry's current level, never widen it, and defaults to the current
+   * level, or to `'readwrite'` for a new entry. `'none'` is set only by the
+   * extension's backend. Not sent for user-scoped entries.
+   */
+  frontendAccess?: Exclude<FrontendAccess, 'none'>;
 }
 
 /**
@@ -85,6 +99,14 @@ export interface PersistentSetOptions {
   codec?: string;
   /** Whether `value` is binary data. */
   isBinary?: boolean;
+  /**
+   * For shared entries: how much of the entry the storage REST API serves
+   * afterwards (`'read'` or `'readwrite'`). It can keep or narrow the
+   * entry's current level, never widen it, and defaults to the current
+   * level, or to `'readwrite'` for a new entry. `'none'` is set only by the
+   * extension's backend. Not sent for user-scoped entries.
+   */
+  frontendAccess?: Exclude<FrontendAccess, 'none'>;
 }
 
 /**
@@ -210,14 +232,18 @@ export interface ExtensionStorage {
   /**
    * Server-side cache (Redis/Memcached) with TTL.
    * Data is scoped to the current extension and user.
-   * Use `.shared` for data visible to all users.
+   * Use `.shared` for data visible to all users. It serves only the entries
+   * the extension's backend marked frontend-readable or frontend-writable
+   * (each entry's own access level); see the storage docs.
    */
   ephemeral: EphemeralStorageTier;
 
   /**
    * Durable database-backed storage (Tier 3).
    * Data survives server restarts and cache evictions.
-   * Use `.shared` for data visible to all users.
+   * Use `.shared` for data visible to all users. It serves only the entries
+   * the extension's backend marked frontend-readable or frontend-writable
+   * (each entry's own access level); see the storage docs.
    */
   persistent: PersistentStorageTier;
 }

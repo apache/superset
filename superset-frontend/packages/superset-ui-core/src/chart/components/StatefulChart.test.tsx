@@ -27,12 +27,10 @@ import getChartBuildQueryRegistry from '../registries/ChartBuildQueryRegistrySin
 // Configure testing library to use data-test attribute
 configure({ testIdAttribute: 'data-test' });
 
-// Mock the registries
 jest.mock('../registries/ChartControlPanelRegistrySingleton');
 jest.mock('../registries/ChartBuildQueryRegistrySingleton');
 jest.mock('../clients/ChartClient');
 
-// Mock SuperChart component
 jest.mock('./SuperChart', () => ({
   __esModule: true,
   // eslint-disable-next-line react/display-name
@@ -41,7 +39,6 @@ jest.mock('./SuperChart', () => ({
   ),
 }));
 
-// Mock Loading component
 jest.mock('../../components/Loading', () => ({
   // eslint-disable-next-line react/display-name
   Loading: () => <div data-test="loading">Loading...</div>,
@@ -396,7 +393,6 @@ test('should not refetch when formData has not changed', async () => {
 });
 
 test('should handle errors gracefully when accessing registry', async () => {
-  // Mock registry to throw an error
   jest.mocked(getChartControlPanelRegistry).mockReturnValue({
     get: jest.fn().mockImplementation(() => {
       throw new Error('Registry error');
