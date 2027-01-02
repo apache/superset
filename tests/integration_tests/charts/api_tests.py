@@ -690,9 +690,9 @@ class TestChartApi(ApiEditorsTestCaseMixin, InsertChartMixin, SupersetTestCase):
             "datasource_type": "table",
         }
         rv = self.post_assert_metric("/api/v1/chart/", chart_data, "post")
-        assert rv.status_code == 422
+        assert rv.status_code == 403
         response = json.loads(rv.data.decode("utf-8"))
-        assert response == {"message": {"datasource_id": ["Datasource does not exist"]}}
+        assert response == {"message": "Forbidden"}
 
     def test_create_chart_from_saved_query(self):
         """

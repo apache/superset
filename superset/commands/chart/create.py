@@ -39,6 +39,7 @@ from superset.commands.chart.utils import (
     validate_chart_datasource_type,
     validate_query_context_datasource,
 )
+from superset.commands.exceptions import DatasourceNotFoundValidationError
 from superset.commands.utils import get_datasource_by_id, populate_subjects
 from superset.daos.chart import ChartDAO
 from superset.daos.dashboard import DashboardDAO
@@ -105,6 +106,10 @@ class CreateChartCommand(CreateMixin, BaseCommand):
             raise_for_saved_query_ownership(datasource)
             raise_for_chart_datasource_access(datasource)
         except SupersetSecurityException as ex:
+            raise ChartForbiddenError() from ex
+        except DatasourceNotFoundValidationError as ex:
+            # Mirror the no-access response for an unknown datasource so both
+            # resolve to one consistent result for non-editors.
             raise ChartForbiddenError() from ex
         except ValidationError as ex:
             exceptions.append(ex)

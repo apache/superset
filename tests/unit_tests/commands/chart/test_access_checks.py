@@ -22,7 +22,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from superset import security_manager
-from superset.commands.chart.exceptions import ChartForbiddenError, ChartInvalidError
+from superset.commands.chart.exceptions import ChartForbiddenError
 from superset.commands.exceptions import DatasourceNotFoundValidationError
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
@@ -152,9 +152,10 @@ def test_create_chart_command_rejects_saved_query_without_database() -> None:
     """A saved query with no associated database (``db_id`` is nullable)
     can't back a chart: its ``perm``/``schema_perm``/``data`` properties all
     dereference ``self.database``. ``CreateChartCommand.validate()`` must
-    surface this as a controlled ``ChartInvalidError`` -- via
-    ``DatasourceDAO.get_datasource`` raising ``DatasourceNotFound`` -- rather
-    than an ``AttributeError`` later on.
+    surface this as a controlled ``ChartForbiddenError`` (the same response
+    as any unknown datasource) -- via ``DatasourceDAO.get_datasource``
+    raising ``DatasourceNotFound`` -- rather than an ``AttributeError``
+    later on.
     """
     from superset.commands.chart.create import CreateChartCommand
 
@@ -170,7 +171,7 @@ def test_create_chart_command_rejects_saved_query_without_database() -> None:
                 "datasource_type": "saved_query",
             }
         )
-        with pytest.raises(ChartInvalidError):
+        with pytest.raises(ChartForbiddenError):
             command.validate()
 
 

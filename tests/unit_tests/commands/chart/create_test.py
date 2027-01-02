@@ -35,7 +35,10 @@ from superset.commands.chart.exceptions import (
     ChartInvalidError,
     ChartQueryContextDatasourceMismatchValidationError,
 )
-from superset.commands.exceptions import DatasourceTypeInvalidError
+from superset.commands.exceptions import (
+    DatasourceNotFoundValidationError,
+    DatasourceTypeInvalidError,
+)
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
 from superset.semantic_layers.models import SemanticView
@@ -177,6 +180,33 @@ def test_create_chart_datasource_access_denied_still_raises_forbidden(
                 level=ErrorLevel.ERROR,
             )
         ),
+    )
+
+    with pytest.raises(ChartForbiddenError):
+        CreateChartCommand(
+            {
+                "datasource_id": 11,
+                "datasource_type": "table",
+                "slice_name": "some_name",
+                "viz_type": "table",
+            }
+        ).validate()
+
+
+def test_create_chart_missing_datasource_matches_access_denied_response(
+    mocker: MockerFixture,
+) -> None:
+    """An unknown datasource resolves to the same response as one the user
+    cannot reach, keeping the create outcome uniform across datasource ids.
+
+    The access-denied path raises ``ChartForbiddenError``; a missing
+    datasource must converge on that instead of surfacing a distinct
+    ``ChartInvalidError``.
+    """
+    _base_mocks(mocker)
+    mocker.patch(
+        "superset.commands.chart.create.get_datasource_by_id",
+        side_effect=DatasourceNotFoundValidationError(),
     )
 
     with pytest.raises(ChartForbiddenError):
