@@ -867,9 +867,13 @@ def init(
         "version": version,
     }
 
-    # Create base directory
-    target_dir.mkdir()
     extension_json = env.get_template("extension.json.j2").render(ctx)
+    try:
+        ExtensionConfig.model_validate_json(extension_json)
+    except ValueError as exc:
+        raise click.ClickException(f"Invalid extension metadata: {exc}") from exc
+
+    target_dir.mkdir()
     (target_dir / "extension.json").write_text(extension_json)
     click.secho("✅ Created extension.json", fg="green")
 

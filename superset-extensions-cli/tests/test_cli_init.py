@@ -576,3 +576,31 @@ def test_init_non_interactive_validates_technical_name(cli_runner, isolated_file
 
     assert result.exit_code == 1
     assert "must start with a letter" in result.output.lower()
+
+
+@pytest.mark.cli
+def test_init_rejects_invalid_version_before_creating_directory(
+    cli_runner, isolated_filesystem
+):
+    result = cli_runner.invoke(
+        app,
+        [
+            "init",
+            "--publisher",
+            "acme",
+            "--name",
+            "demo",
+            "--display-name",
+            "Demo",
+            "--version",
+            "1.0",
+            "--license",
+            "MIT",
+            "--frontend",
+            "--backend",
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert "version" in result.output
+    assert not (isolated_filesystem / "demo").exists()
