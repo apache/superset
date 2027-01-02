@@ -30,6 +30,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from superset import security_manager
 from superset.utils import json
 
 # The widget API is registered with the canvas, behind its feature flag.
@@ -226,3 +227,45 @@ def test_typed_display_format_errors_match_the_shared_boundary(
     )
     assert resp.status_code == 200
     assert resp.get_json()["result"]["errors"][0]["loc"] == location
+
+
+# The control endpoints reuse the "Chart" read permission, which embedded guest
+# principals also hold for rendering. Canvases and widgets are an
+# interactive-only surface, so these endpoints are scoped to non-embedded
+# principals even though the shared permission would otherwise admit a guest.
+
+CONTROL_ENDPOINTS = [
+    ("get", "/api/v1/widgets/types", None),
+    ("get", "/api/v1/widgets/type/metric-tile/control-schema", None),
+    (
+        "post",
+        "/api/v1/widgets/type/metric-tile/validate",
+        {"control_values": {"dataBinding": {"datasetId": 1, "metrics": ["count"]}}},
+    ),
+]
+
+
+@pytest.mark.parametrize("method, path, body", CONTROL_ENDPOINTS)
+def test_embedded_principal_is_rejected(
+    client: Any,
+    full_api_access: None,
+    mocker: Any,
+    method: str,
+    path: str,
+    body: dict[str, Any] | None,
+) -> None:
+    mocker.patch.object(security_manager, "is_guest_user", return_value=True)
+    resp = getattr(client, method)(path, json=body)
+    assert resp.status_code == 403
+
+
+@pytest.mark.parametrize("method, path, body", CONTROL_ENDPOINTS)
+def test_interactive_principal_is_allowed(
+    client: Any,
+    full_api_access: None,
+    method: str,
+    path: str,
+    body: dict[str, Any] | None,
+) -> None:
+    resp = getattr(client, method)(path, json=body)
+    assert resp.status_code == 200

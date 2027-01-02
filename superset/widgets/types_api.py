@@ -24,7 +24,7 @@ from flask_appbuilder.api import expose, protect, safe
 from flask_appbuilder.hooks import before_request
 from flask_babel import gettext as _
 
-from superset import is_feature_enabled
+from superset import is_feature_enabled, security_manager
 from superset.extensions import event_logger
 from superset.utils import json
 from superset.views.base_api import BaseSupersetApi, statsd_metrics
@@ -49,6 +49,16 @@ class WidgetControlsRestApi(BaseSupersetApi):
     def ensure_canvas_enabled(self) -> Response | None:
         if not is_feature_enabled("CANVAS"):
             return self.response_404()
+        return None
+
+    @before_request
+    def ensure_interactive_principal(self) -> Response | None:
+        # These endpoints reuse the "Chart" read permission, which embedded
+        # guest principals also hold for rendering. Canvases and widgets are an
+        # interactive-only surface, so scope the controls here to non-embedded
+        # principals, consistent with the sibling canvas and widget APIs.
+        if security_manager.is_guest_user():
+            return self.response_403()
         return None
 
     resource_name = "widgets"
