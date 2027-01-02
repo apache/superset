@@ -18,7 +18,8 @@
  */
 import { ComponentType } from 'react';
 import { CustomControlItem } from '@superset-ui/chart-controls';
-import { render } from 'spec/helpers/testing-library';
+import { getExtensionsRegistry } from '@superset-ui/core';
+import { render, screen, userEvent } from 'spec/helpers/testing-library';
 import { useThemeMode } from '@apache-superset/core/theme';
 import { handlebarsTemplateControlSetItem } from '../../src/plugin/controls/handlebarTemplate';
 import { styleControlSetItem } from '../../src/plugin/controls/style';
@@ -74,4 +75,34 @@ test('CSS Styles editor uses the dark Ace theme in a dark UI', () => {
   expect(mockCodeEditor).toHaveBeenCalledWith(
     expect.objectContaining({ theme: 'dark' }),
   );
+});
+
+test('the template tooltip names the helpers the deployment added', async () => {
+  mockedUseThemeMode.mockReturnValue(false);
+  getExtensionsRegistry().set('chart.handlebars.helpers', {
+    shout: () => '',
+    brand: () => '',
+  });
+  render(<HandlebarsTemplateControl value="x" onChange={jest.fn()} />);
+  await userEvent.hover(screen.getByRole('img'));
+
+  expect(
+    await screen.findByText(
+      /This deployment adds these helpers: brand, shout\./,
+    ),
+  ).toBeInTheDocument();
+  getExtensionsRegistry().set('chart.handlebars.helpers', undefined);
+});
+
+test('the template tooltip says nothing about helpers when none were added', async () => {
+  mockedUseThemeMode.mockReturnValue(false);
+  render(<HandlebarsTemplateControl value="x" onChange={jest.fn()} />);
+  await userEvent.hover(screen.getByRole('img'));
+
+  expect(
+    await screen.findByText('the Handlebars chart documentation'),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText(/This deployment adds these helpers/),
+  ).not.toBeInTheDocument();
 });

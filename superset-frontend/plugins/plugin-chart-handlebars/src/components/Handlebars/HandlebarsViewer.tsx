@@ -26,6 +26,7 @@ import { useMemo, useState } from 'react';
 import { isPlainObject } from 'lodash-es';
 import Helpers from 'just-handlebars-helpers';
 import HandlebarsGroupBy from 'handlebars-group-by';
+import { getDeploymentHelpers } from './deploymentHelpers';
 
 export interface HandlebarsViewerProps {
   templateSource: string;
@@ -68,8 +69,15 @@ export const HandlebarsViewer = ({
       // The two sources are compiled separately so that Handlebars whitespace
       // control (`~`) in one cannot strip text from the other, while
       // expressions in the CSS field still expand.
-      const template = Handlebars.compile(templateSource)(data);
-      const style = styleSource ? Handlebars.compile(styleSource)(data) : '';
+      // Helpers of the deployment go to this render only. Handlebars looks a
+      // name up in them before its own, so they also win over built-in ones,
+      // and it looks for a helper before a field of the context, so `{{name}}`
+      // is the helper `name` even when the row has a column called `name`.
+      const runtimeOptions = { helpers: getDeploymentHelpers() };
+      const template = Handlebars.compile(templateSource)(data, runtimeOptions);
+      const style = styleSource
+        ? Handlebars.compile(styleSource)(data, runtimeOptions)
+        : '';
       setRendered({ template, style });
       setError('');
     } catch (error) {
@@ -79,7 +87,10 @@ export const HandlebarsViewer = ({
           ? t(
               "This chart can't render because the Content Security Policy blocks the code Handlebars generates from templates. Ask your administrator about allowing 'unsafe-eval' in script-src.",
             )
-          : error.message,
+          : // A helper can throw anything, and only an Error has a message.
+            error instanceof Error
+            ? error.message
+            : String(error),
       );
     }
   }, [templateSource, styleSource, data]);

@@ -23,6 +23,7 @@ import {
   ComponentType,
 } from 'react';
 import type { Editor } from 'brace';
+import type { HelperDelegate } from 'handlebars';
 import type { QueryData } from '../chart/types/QueryResponse';
 import type {
   BaseFormData,
@@ -253,6 +254,13 @@ export interface VersionHistoryFooterProps {
   entityType: 'chart' | 'dashboard';
 }
 
+/**
+ * A helper for Handlebars chart templates. Handlebars calls it with the
+ * arguments written in the template, followed by its own options object, and
+ * with the current template context as `this`.
+ */
+export type HandlebarsHelper = HelperDelegate;
+
 export type Extensions = Partial<{
   'alertsreports.header.icon': ComponentType;
   'load.drillby.options': LoadDrillByOptions;
@@ -291,4 +299,6 @@ export type Extensions = Partial<{
   'filter.dateFilterControl': ComponentType<DateFilterControlProps>;
   'versionHistory.panel.footer': ComponentType<VersionHistoryFooterProps>;
   'explore.chart.header': ComponentType<ExploreChartHeaderProps>;
+  /* Helpers the deployment adds to Handlebars chart templates, by name */
+  'chart.handlebars.helpers': Record<string, HandlebarsHelper>;
 }>;
