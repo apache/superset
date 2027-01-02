@@ -47,6 +47,10 @@ import buildGroupbyCombinations, {
 
 const { DATABASE_DATETIME } = TimeFormats;
 
+// A saved metric has one free-text field for its format, whether the metric is
+// a number or a date. Every time format has a directive such as `%Y` or `%-d`.
+const TIME_DIRECTIVE = /%[-_0]?[a-z]/i;
+
 function isNumeric(key: string, data: DataRecord[] = []) {
   return data.every(
     record =>
@@ -225,6 +229,7 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
   const { selectedFilters } = filterState;
   const granularity = extractTimegrain(rawFormData);
 
+  const metricLabels = new Set(metricsArr.map(getMetricLabel));
   const dateFormatters = colnames
     .filter(
       (colname: string, index: number) =>
@@ -236,8 +241,18 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
         temporalColname: string,
       ) => {
         let formatter: DateFormatter | undefined;
-        if (dateFormat === SMART_DATE_ID) {
-          if (granularity) {
+        const isMetric = metricLabels.has(temporalColname);
+        const savedFormat = columnFormats[temporalColname];
+        let format = dateFormat;
+        if (isMetric) {
+          format = TIME_DIRECTIVE.test(savedFormat ?? '')
+            ? savedFormat
+            : dateFormat || SMART_DATE_ID;
+        }
+        if (format === SMART_DATE_ID) {
+          // The time grain only rounds dimensions. A metric such as
+          // MAX(order_date) keeps its exact date, so show all of it.
+          if (granularity && !isMetric) {
             // time column use formats based on granularity
             formatter = getTimeFormatterForGranularity(granularity);
           } else if (isNumeric(temporalColname, mainQuery.data)) {
@@ -246,15 +261,16 @@ export default function transformProps(chartProps: ChartProps<QueryFormData>) {
             // if no column-specific format, print cell as is
             formatter = String;
           }
-        } else if (dateFormat) {
-          formatter = getTimeFormatter(dateFormat);
+        } else if (format) {
+          formatter = getTimeFormatter(format);
         }
         if (formatter) {
           acc[temporalColname] = formatter;
         }
         return acc;
       },
-      {},
+      // No prototype: a metric can be named "constructor"
+      Object.create(null),
     );
   // The "Green"/"Red" trend-color tokens are resolved by the Table chart's
   // own comparison-aware formatter, which this renderer does not implement.
