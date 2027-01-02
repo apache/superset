@@ -24,6 +24,13 @@ assists people when migrating to a new version.
 
 ## Next
 
+- Pivot Table exports and reports for a chart saved with a legacy
+  "... as Fraction of Total/Rows/Columns" aggregate function and more than
+  one metric now divide each cell by its own metric's total, matching the
+  chart. Previously the server-side denominator added every metric together,
+  so exported percentages for such charts were shares of a combined total
+  and did not match Explore.
+
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or

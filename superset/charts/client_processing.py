@@ -702,18 +702,52 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     # Compute fractions, if needed. `showValuesAs` supersedes the pre-SIP-216
     # "... as Fraction of ..." aggregate functions, and is applied after the
     # totals below so each total divides by its own rollup, as the chart does.
-    if not percent_mode:
-        if aggfunc.endswith(" as Fraction of Total"):
-            # The grand total is a single number, so there are no per-column
-            # dtypes to cast to; dividing already gives fractions
-            total = df.sum().sum()
-            df = df / total
-        elif aggfunc.endswith(" as Fraction of Columns"):
-            total = df.sum(axis=axis["rows"])
-            df = df.astype(total.dtypes).div(total, axis=axis["columns"])
-        elif aggfunc.endswith(" as Fraction of Rows"):
-            total = df.sum(axis=axis["columns"])
-            df = df.astype(total.dtypes).div(total, axis=axis["rows"])
+    if not percent_mode and " as Fraction of " in aggfunc:
+        # A denominator that spans the metric axis must stay within one
+        # metric, as the client's `fractionOf` does: adding unlike metrics
+        # together (a SUM and a MAX, say) makes every cell a share of a
+        # combined total that exists in neither metric. Summing down the
+        # rows is already per column, hence per metric, so only the total
+        # and the across-columns scopes need the split.
+        metric_level = (
+            df.columns.nlevels - 1
+            if combine_metrics and isinstance(df.columns, pd.MultiIndex)
+            else 0
+        )
+        metric_names = set(metrics)
+        metric_of_column = [
+            key if key in metric_names else None
+            for key in df.columns.get_level_values(metric_level)
+        ]
+        summed_axis = (
+            axis["rows"] if aggfunc.endswith("Fraction of Columns") else axis["columns"]
+        )
+        result = (
+            df.astype(float)
+            if all(metric is not None for metric in metric_of_column)
+            else df.copy().astype(object)
+        )
+        for metric in dict.fromkeys(metric_of_column):
+            selection = [column == metric for column in metric_of_column]
+            block = df.loc[:, selection]
+            # Signed values can cancel to a zero denominator. Mask it to
+            # NaN so those cells stay blank, as the chart shows, instead
+            # of exporting infinities; this mirrors the zero-denominator
+            # handling in `_apply_show_values_as` above.
+            if aggfunc.endswith("Fraction of Total"):
+                total = block.sum().sum()
+                result.loc[:, selection] = block / (np.nan if total == 0 else total)
+            elif summed_axis == 1:
+                total = block.sum(axis=1)
+                result.loc[:, selection] = block.astype(total.dtype).div(
+                    total.replace(0, np.nan), axis=0
+                )
+            else:
+                total = block.sum(axis=0)
+                result.loc[:, selection] = block.astype(total.dtypes).div(
+                    total.replace(0, np.nan), axis=1
+                )
+        df = result
 
     # convert to a MultiIndex to simplify logic
     if not isinstance(df.index, pd.MultiIndex):
@@ -1052,6 +1086,11 @@ _SERIES_ONLY_SUMMARY_REDUCERS: dict[str, Callable[[pd.Series], Any]] = {
 
 def summarize_frame(aggfunc: str, data: pd.DataFrame, axis: int) -> pd.Series:
     """Reduce a DataFrame along ``axis`` with the named pivot aggregation."""
+    if aggfunc.startswith("Sum as Fraction of "):
+        # A fraction with a zero denominator is blank, and summing blanks
+        # must keep the total blank: pandas otherwise defaults an all-NaN
+        # sum to 0, turning an undefined fraction into a measured zero.
+        return _reduce(data, "sum", axis=axis)
     reducer = _SERIES_ONLY_SUMMARY_REDUCERS.get(aggfunc)
     if reducer is None:
         return pivot_v2_aggfunc_map[aggfunc](data, axis=axis)

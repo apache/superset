@@ -8466,3 +8466,162 @@ def test_pivot_table_v2_fraction_of_total_without_show_values_as(
     assert result.loc[("US",), ("SUM(num)", "boy")] == (
         "0.125" if aggregate_function.startswith("Sum") else "0.3333"
     )
+
+
+@pytest.mark.parametrize("combine_metrics", [False, True])
+@pytest.mark.parametrize(
+    "aggfunc",
+    ["Sum as Fraction of Total", "Sum as Fraction of Rows"],
+)
+def test_pivot_df_fraction_denominator_stays_within_metric(
+    aggfunc: str, combine_metrics: bool
+) -> None:
+    """A legacy fraction denominator must not add unlike metrics together.
+
+    ``m1`` totals 100 and ``m2`` totals 1000, so the ``m1`` cell of 10 is
+    10% of its own metric (and 25% of its row's ``m1``), never a share of
+    the combined 1100.
+    """
+    df = pd.DataFrame(
+        {
+            "r": ["a", "a", "b", "b"],
+            "c": ["x", "y", "x", "y"],
+            "m1": [10, 30, 60, 0],
+            "m2": [1000, 0, 0, 0],
+        }
+    )
+
+    result = pivot_df(
+        df,
+        rows=["r"],
+        columns=["c"],
+        metrics=["m1", "m2"],
+        aggfunc=aggfunc,
+        combine_metrics=combine_metrics,
+    )
+
+    column = ("x", "m1") if combine_metrics else ("m1", "x")
+    expected = 0.1 if aggfunc.endswith("Total") else 0.25
+    assert result.loc[("a",), column] == pytest.approx(expected)
+    # Each metric's fractions sum to one over the scope they divide by.
+    metric_columns = [col for col in result.columns if "m1" in col or "m2" in col]
+    if aggfunc.endswith("Total"):
+        for metric in ("m1", "m2"):
+            cols = [col for col in metric_columns if metric in col]
+            assert result[cols].sum().sum() == pytest.approx(1.0)
+
+
+def test_pivot_df_fraction_of_columns_with_metrics_on_rows() -> None:
+    """With metrics on rows, a column fraction still divides by one metric.
+
+    The displayed ``m1`` column for ``x`` holds 10 and 60, so the ``a`` cell
+    is 10/70 of its column; the ``m2`` value of 1000 in the same displayed
+    column must not enter the denominator.
+    """
+    df = pd.DataFrame(
+        {
+            "r": ["a", "a", "b", "b"],
+            "c": ["x", "y", "x", "y"],
+            "m1": [10, 30, 60, 0],
+            "m2": [1000, 0, 0, 0],
+        }
+    )
+
+    result = pivot_df(
+        df,
+        rows=["r"],
+        columns=["c"],
+        metrics=["m1", "m2"],
+        aggfunc="Sum as Fraction of Columns",
+        apply_metrics_on_rows=True,
+    )
+
+    assert result.loc[("m1", "a"), ("x",)] == pytest.approx(10 / 70)
+
+
+@pytest.mark.parametrize("combine_metrics", [False, True])
+@pytest.mark.parametrize(
+    "aggfunc,df",
+    [
+        (
+            "Sum as Fraction of Total",
+            pd.DataFrame(
+                {"r": ["a", "a"], "c": ["x", "y"], "m1": [10, -10], "m2": [100, 100]}
+            ),
+        ),
+        (
+            "Sum as Fraction of Rows",
+            pd.DataFrame(
+                {"r": ["a", "a"], "c": ["x", "y"], "m1": [10, -10], "m2": [100, 100]}
+            ),
+        ),
+        (
+            "Sum as Fraction of Columns",
+            pd.DataFrame(
+                {"r": ["a", "b"], "c": ["x", "x"], "m1": [10, -10], "m2": [100, 100]}
+            ),
+        ),
+    ],
+)
+def test_pivot_df_fraction_zero_denominator_is_blank_not_infinite(
+    aggfunc: str, df: pd.DataFrame, combine_metrics: bool
+) -> None:
+    """Signed values can cancel to a zero denominator.
+
+    ``m1`` is 10 and -10, so the total, row, or column it divides by is
+    zero and its cells must be blank, as the chart shows, rather than
+    infinite. ``m2`` still divides by its own 200.
+    """
+    result = pivot_df(
+        df,
+        rows=["r"],
+        columns=["c"],
+        metrics=["m1", "m2"],
+        aggfunc=aggfunc,
+        combine_metrics=combine_metrics,
+    )
+
+    m1_columns = [col for col in result.columns if "m1" in col]
+    m2_columns = [col for col in result.columns if "m2" in col]
+    assert result[m1_columns].isna().all().all()
+    assert (result[m2_columns] == 0.5).all().all()
+
+
+def test_pivot_df_fraction_zero_denominator_total_row_is_blank() -> None:
+    """An all-blank fraction column must stay blank in the total row.
+
+    ``m1`` cancels to a zero denominator, so its detail cells are blank;
+    summing those blanks for the column total must not turn them into a
+    measured ``0``. ``m2`` divides by its own 200, so its total is 1.
+    """
+    result = pivot_df(
+        pd.DataFrame({"r": ["a", "b"], "m1": [10, -10], "m2": [100, 100]}),
+        rows=["r"],
+        columns=[],
+        metrics=["m1", "m2"],
+        aggfunc="Sum as Fraction of Total",
+        show_columns_total=True,
+    )
+
+    assert result[("m1",)].iloc[:-1].isna().all()
+    assert pd.isna(result[("m1",)].iloc[-1])
+    assert result[("m2",)].iloc[-1] == pytest.approx(1)
+
+
+def test_pivot_df_fraction_zero_denominator_row_total_is_blank() -> None:
+    """The row total of an all-blank fraction row likewise stays blank."""
+    result = pivot_df(
+        pd.DataFrame(
+            {"r": ["a", "a"], "c": ["x", "y"], "m1": [10, -10], "m2": [100, 100]}
+        ),
+        rows=["r"],
+        columns=["c"],
+        metrics=["m1", "m2"],
+        aggfunc="Sum as Fraction of Total",
+        show_rows_total=True,
+    )
+
+    m1_total = [col for col in result.columns if col[0] == "m1"][-1]
+    m2_total = [col for col in result.columns if col[0] == "m2"][-1]
+    assert pd.isna(result[m1_total].iloc[0])
+    assert result[m2_total].iloc[0] == pytest.approx(1)
