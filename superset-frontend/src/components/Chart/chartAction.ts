@@ -464,7 +464,11 @@ export const dynamicPluginControlsReady =
     });
   };
 
-/** Charts that can show an hour twice, on the days that clocks go back. */
+/**
+ * Charts that can show an hour twice, on the days that clocks go back. Keep in sync
+ * with `SEPARATES_REPEATED_HOURS` in `superset/commands/chart/warm_up_cache.py`, or
+ * these charts do not find the results that the warm-up cached.
+ */
 const SEPARATES_REPEATED_HOURS = new Set<string>([
   VizType.Area,
   VizType.Bar,

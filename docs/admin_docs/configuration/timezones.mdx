@@ -119,7 +119,7 @@ With a time grain of an hour or less:
 - Line, area, bar, scatter, step and mixed charts show both hours, as `01:00 -04:00` and `01:00 -05:00`. Other hours
   have no offset. The title of the time axis names the hour and both offsets too, because narrow charts leave out
   some labels. A click on one of the two filters by both, because a time range has no offset.
-- CSV and Excel exports have one row for each of the two. Every time in an export has its UTC offset.
+- CSV and Excel exports have one row for each of the two, each with its UTC offset.
 - Other charts, such as tables and pivot tables, fail with an error instead of counting two hours as one. So do time
   comparisons, forecasts, and time zones whose repeated time does not fill whole buckets, such as
   `Australia/Lord_Howe`, where clocks go back by half an hour. Choose a longer time grain, or a time range without
