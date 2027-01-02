@@ -22,7 +22,6 @@ import re
 from datetime import datetime
 from re import Pattern
 from typing import Any, TYPE_CHECKING, TypedDict
-from urllib import parse
 
 from apispec import APISpec
 from apispec.ext.marshmallow import MarshmallowPlugin
@@ -38,7 +37,10 @@ from sqlalchemy.sql import sqltypes
 
 from superset.constants import TimeGrain
 from superset.databases.schemas import encrypted_field_properties, EncryptedString
-from superset.databases.utils import make_url_safe
+from superset.databases.utils import (
+    build_service_account_sqlalchemy_uri,
+    make_url_safe,
+)
 from superset.db_engine_specs.base import (
     BaseEngineSpec,
     BasicPropertiesType,
@@ -50,7 +52,6 @@ from superset.exceptions import SupersetException
 from superset.models.core import Database
 from superset.sql.parse import LimitMethod, Table
 from superset.superset_typing import ResultSetColumnType
-from superset.utils import json
 from superset.utils.hashing import hash_from_str
 
 logger = logging.getLogger(__name__)
@@ -411,20 +412,11 @@ class DatastoreEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-me
         parameters: DatastoreParametersType,
         encrypted_extra: dict[str, Any] | None = None,
     ) -> str:
-        query = parameters.get("query", {})
-        query_params = parse.urlencode(query)
-
-        if not encrypted_extra:
-            raise ValidationError("Missing service credentials")
-
-        credentials_info = encrypted_extra.get("credentials_info", {})
-        if isinstance(credentials_info, str):
-            credentials_info = json.loads(credentials_info)
-
-        if project_id := credentials_info.get("project_id"):
-            return f"{cls.default_driver}://{project_id}/?{query_params}"
-
-        raise ValidationError("Invalid service credentials")
+        return build_service_account_sqlalchemy_uri(
+            cls.default_driver,
+            parameters,
+            encrypted_extra,
+        )
 
     @classmethod
     def get_parameters_from_uri(

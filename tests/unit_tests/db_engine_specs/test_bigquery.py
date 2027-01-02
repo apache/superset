@@ -2393,3 +2393,92 @@ def test_sub_hour_time_grain_floors_pre_1970_timestamps(
         f"{epoch_seconds} - MOD(MOD({epoch_seconds}, {seconds}) + {seconds}, {seconds})"
         ") AS TIMESTAMP)"
     )
+
+
+def test_build_sqlalchemy_uri_valid() -> None:
+    """Build a BigQuery URI from dict or JSON-string credentials and query params."""
+    from superset.db_engine_specs.bigquery import (
+        BigQueryEngineSpec,
+        BigQueryParametersType,
+    )
+
+    parameters: BigQueryParametersType = {
+        "credentials_info": {},
+        "query": {"location": "US"},
+    }
+    encrypted_extra: dict[str, Any] = {
+        "credentials_info": {"project_id": "my-project", "private_key": "SECRET"}
+    }
+    assert (
+        BigQueryEngineSpec.build_sqlalchemy_uri(parameters, encrypted_extra)
+        == "bigquery://my-project/?location=US"
+    )
+
+    string_extra: dict[str, Any] = {
+        "credentials_info": json.dumps({"project_id": "str-project"})
+    }
+    assert (
+        BigQueryEngineSpec.build_sqlalchemy_uri(
+            {"credentials_info": {}, "query": {}}, string_extra
+        )
+        == "bigquery://str-project/?"
+    )
+
+
+@pytest.mark.parametrize(
+    ("encrypted_extra", "expected_message"),
+    [
+        (None, "Missing service credentials"),
+        ({}, "Missing service credentials"),
+        ({"access_token": "tok"}, "Invalid service credentials"),
+        ({"credentials_info": None}, "Invalid service credentials"),
+        ({"credentials_info": "{not-json"}, "Invalid service credentials"),
+        ({"credentials_info": "null"}, "Invalid service credentials"),
+        ({"credentials_info": "[]"}, "Invalid service credentials"),
+        ({"credentials_info": ["not", "a", "dict"]}, "Invalid service credentials"),
+        (
+            {"credentials_info": {"private_key": "SECRET"}},
+            "Invalid service credentials",
+        ),
+        ({"credentials_info": {"project_id": ""}}, "Invalid service credentials"),
+        ({"credentials_info": {"project_id": "   "}}, "Invalid service credentials"),
+        (
+            {"credentials_info": {"project_id": "bad/project"}},
+            "Invalid service credentials",
+        ),
+        (
+            {"credentials_info": {"project_id": "bad@project"}},
+            "Invalid service credentials",
+        ),
+        ({"credentials_info": {"project_id": 123}}, "Invalid service credentials"),
+        ([], "Invalid service credentials"),
+        (["not", "a", "dict"], "Invalid service credentials"),
+    ],
+)
+def test_build_sqlalchemy_uri_invalid_credentials(
+    encrypted_extra: Any,
+    expected_message: str,
+) -> None:
+    """Invalid or incomplete BigQuery credentials raise ValidationError cleanly."""
+    from marshmallow.exceptions import ValidationError
+
+    from superset.db_engine_specs.bigquery import (
+        BigQueryEngineSpec,
+        BigQueryParametersType,
+    )
+
+    parameters: BigQueryParametersType = {"credentials_info": {}, "query": {}}
+    with pytest.raises(ValidationError, match=expected_message):
+        BigQueryEngineSpec.build_sqlalchemy_uri(parameters, encrypted_extra)
+
+
+def test_build_sqlalchemy_uri_invalid_query_parameters() -> None:
+    """Non-dict or falsy non-dict query parameters raise ValidationError."""
+    from marshmallow.exceptions import ValidationError
+
+    from superset.db_engine_specs.bigquery import BigQueryEngineSpec
+
+    bad_parameters: Any = {"query": []}
+    encrypted_extra = {"credentials_info": {"project_id": "my-project"}}
+    with pytest.raises(ValidationError, match="Invalid query parameters"):
+        BigQueryEngineSpec.build_sqlalchemy_uri(bad_parameters, encrypted_extra)

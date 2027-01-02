@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
@@ -789,6 +790,27 @@ def test_build_sqlalchemy_uri_missing_project_id() -> None:
 
     parameters: DatastoreParametersType = {"credentials_info": {}, "query": {}}
     encrypted_extra = {"credentials_info": {"private_key": "SECRET"}}
+    with pytest.raises(ValidationError, match="Invalid service credentials"):
+        DatastoreEngineSpec.build_sqlalchemy_uri(parameters, encrypted_extra)
+
+
+@pytest.mark.parametrize(
+    "encrypted_extra",
+    [
+        {"credentials_info": None},
+        {"credentials_info": "{not-json"},
+        {"credentials_info": "[]"},
+        {"credentials_info": "null"},
+        {"credentials_info": ["not", "a", "dict"]},
+        {"credentials_info": {"project_id": "   "}},
+        ["not", "a", "dict"],
+    ],
+)
+def test_build_sqlalchemy_uri_malformed_credentials(encrypted_extra: Any) -> None:
+    """Malformed or non-dict Datastore credentials raise ValidationError."""
+    from marshmallow.exceptions import ValidationError
+
+    parameters: DatastoreParametersType = {"credentials_info": {}, "query": {}}
     with pytest.raises(ValidationError, match="Invalid service credentials"):
         DatastoreEngineSpec.build_sqlalchemy_uri(parameters, encrypted_extra)
 

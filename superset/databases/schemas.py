@@ -495,11 +495,9 @@ class DatabaseParametersSchemaMixin:  # pylint: disable=too-few-public-methods
             # validate parameters
             parameters = engine_spec.parameters_schema.load(parameters)
 
-            serialized_encrypted_extra = data.get("masked_encrypted_extra") or "{}"
-            try:
-                encrypted_extra = json.loads(serialized_encrypted_extra)
-            except json.JSONDecodeError:
-                encrypted_extra = {}
+            # Parse as a JSON object only; non-strings, malformed JSON, and
+            # non-object JSON leave validation to the schema fields.
+            encrypted_extra = _json_object(data.get("masked_encrypted_extra"))
 
             if hasattr(engine_spec, "get_extra_from_parameters"):
                 extra = engine_spec.get_extra_from_parameters(
@@ -731,14 +729,15 @@ def embedded_credentials_stranded(
     return not (impersonate_user and has_oauth2_client)
 
 
-def _json_object(value: str | None) -> dict[str, Any]:
+def _json_object(value: Any) -> dict[str, Any]:
     """
     Parse a stored or submitted ``encrypted_extra``; anything else is empty.
 
-    Valid JSON that is not an object (``null``, ``[1]``) carries no credential, and
-    the field validator reports malformed submissions on its own.
+    Non-string values and valid JSON that is not an object (``null``, ``[1]``)
+    carry no credential, and the field validator reports malformed submissions
+    on its own.
     """
-    if not value:
+    if not value or not isinstance(value, str):
         return {}
     try:
         parsed = json.loads(value)

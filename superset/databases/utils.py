@@ -20,7 +20,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from typing import Any, cast, TYPE_CHECKING
+from urllib import parse
 
+from marshmallow.exceptions import ValidationError
 from sqlalchemy.engine.url import make_url, URL
 from sqlalchemy.exc import NoSuchTableError, OperationalError
 
@@ -387,3 +389,70 @@ def embedded_credentials_missing_fields(credentials: Any) -> list[str]:
             missing.append("password")
 
     return [f"$.{EMBEDDED_CREDENTIALS_KEY}.{field}" for field in missing]
+
+
+_INVALID_PROJECT_ID_CHARS = frozenset("/?#@\\:")
+
+
+def _encode_service_account_query(parameters: Any) -> str:
+    if parameters is None:
+        query: Any = {}
+    elif isinstance(parameters, dict):
+        query = parameters.get("query")
+        if query is None:
+            query = {}
+    else:
+        raise ValidationError("Invalid query parameters")
+
+    if not isinstance(query, dict):
+        raise ValidationError("Invalid query parameters")
+    return parse.urlencode(query)
+
+
+def _extract_service_account_project_id(encrypted_extra: Any) -> str:
+    if encrypted_extra is None:
+        raise ValidationError("Missing service credentials")
+    if not isinstance(encrypted_extra, dict):
+        raise ValidationError("Invalid service credentials")
+    if not encrypted_extra:
+        raise ValidationError("Missing service credentials")
+
+    credentials_info = encrypted_extra.get("credentials_info")
+    if isinstance(credentials_info, str):
+        try:
+            credentials_info = json.loads(credentials_info)
+        except (TypeError, json.JSONDecodeError) as ex:
+            raise ValidationError("Invalid service credentials") from ex
+
+    if not isinstance(credentials_info, dict):
+        raise ValidationError("Invalid service credentials")
+
+    project_id = credentials_info.get("project_id")
+    if not isinstance(project_id, str):
+        raise ValidationError("Invalid service credentials")
+
+    project_id = project_id.strip()
+    if not project_id or any(
+        not ch.isprintable() or ch.isspace() or ch in _INVALID_PROJECT_ID_CHARS
+        for ch in project_id
+    ):
+        raise ValidationError("Invalid service credentials")
+
+    return project_id
+
+
+def build_service_account_sqlalchemy_uri(
+    driver: str,
+    parameters: Any,
+    encrypted_extra: dict[str, Any] | None = None,
+) -> str:
+    """
+    Build a SQLAlchemy URI from service-account credentials in ``encrypted_extra``.
+
+    Raises ``ValidationError`` instead of ``AttributeError`` or ``JSONDecodeError``
+    when ``encrypted_extra`` or ``credentials_info`` is missing, malformed JSON, or
+    has an unexpected shape.
+    """
+    query_params = _encode_service_account_query(parameters)
+    project_id = _extract_service_account_project_id(encrypted_extra)
+    return f"{driver}://{project_id}/?{query_params}"
