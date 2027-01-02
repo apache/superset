@@ -889,7 +889,7 @@ class TestResponseSizeGuardMiddleware:
     @pytest.mark.asyncio
     async def test_truncates_get_chart_data_csv_export(self) -> None:
         """CSV exports (data=[], payload in csv_data) should be truncated too."""
-        middleware = ResponseSizeGuardMiddleware(max_bytes=500)
+        middleware = ResponseSizeGuardMiddleware(max_bytes=700)
 
         context = MagicMock()
         context.message.name = "get_chart_data"
@@ -901,7 +901,11 @@ class TestResponseSizeGuardMiddleware:
             "chart_type": "table",
             "columns": [],
             "data": [],
-            "row_count": 200,
+            "row_count": 2000,
+            "total_rows": 2000,
+            "truncated": False,
+            "row_limit": 10000,
+            "limit_reached": False,
             "summary": "",
             "csv_data": "col_0,col_1\n" + ("value,value\n" * 2000),
             "format": "csv",
@@ -917,6 +921,42 @@ class TestResponseSizeGuardMiddleware:
         assert isinstance(result, dict)
         assert result["_response_truncated"] is True
         assert len(result["csv_data"]) < len(large_response["csv_data"])
+
+        assert result["truncated"] is True
+        assert result["row_count"] == len(result["csv_data"].splitlines()) - 1
+        assert result["total_rows"] == 2000
+        assert result["row_limit"] == 10000
+        assert result["limit_reached"] is False
+        assert get_response_size_bytes(result) <= 700
+
+    @pytest.mark.asyncio
+    async def test_csv_large_cell_keeps_fitting_prefix(self) -> None:
+        """A valid oversized CSV cell must not turn truncation into a tool error."""
+        middleware = ResponseSizeGuardMiddleware(max_bytes=1000)
+        context = MagicMock()
+        context.message.name = "get_chart_data"
+        context.message.arguments = {}
+        response = {
+            "data": [],
+            "csv_data": "value\r\nsmall\r\n" + "x" * 131073 + "\r\n",
+            "format": "csv",
+            "row_count": 2,
+            "total_rows": 2,
+            "truncated": False,
+        }
+        with (
+            patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+            patch("superset.mcp_service.middleware.event_logger"),
+        ):
+            result = await middleware.on_call_tool(
+                context, AsyncMock(return_value=response)
+            )
+
+        assert result["csv_data"] == "value\r\nsmall\r\n"
+        assert result["row_count"] == 1
+        assert result["total_rows"] == 2
+        assert result["truncated"] is True
+        assert get_response_size_bytes(result) <= 1000
 
     @pytest.mark.asyncio
     async def test_data_query_blocks_when_metadata_exceeds_limit(self) -> None:
@@ -1976,20 +2016,18 @@ class TestToolResultWrapping:
                 for i in range(120)
             ],
         ).model_dump(mode="json", by_alias=True)
-        # Set the limit to the exact size of the clipped response with the short
-        # note, so the test doesn't depend on how many fields a column has.
-        max_list_items = 100
-        max_bytes = get_response_size_bytes(
-            {
-                **payload,
-                "columns": payload["columns"][:max_list_items],
-                "_response_truncated": True,
-                "_truncation_notes": ["Partial result. Narrow the request."],
-            }
-        )
-        guard = ResponseSizeGuardMiddleware(
-            max_bytes=max_bytes, max_list_items=max_list_items
-        )
+        guard = ResponseSizeGuardMiddleware(max_list_items=100)
+        # Include list-count evidence when choosing the boundary: short notes
+        # must fit without requiring another cut of the selected columns.
+        selected = {
+            **payload,
+            "columns": payload["columns"][: guard.max_list_items],
+            "_response_truncated": True,
+            "_truncation_notes": ["Partial result. Narrow the request."],
+        }
+        guard._report_truncated_lists("get_dataset_info", payload, selected, None)
+        guard = ResponseSizeGuardMiddleware(max_bytes=get_response_size_bytes(selected))
+
         original = ToolResult(structured_content=payload)
         with (
             patch("superset.mcp_service.middleware.get_user_id", return_value=1),
@@ -3936,3 +3974,45 @@ async def test_middleware_worker_error_text_without_flask_context(
         sanitization_warning.assert_called()
     else:
         sanitization_warning.assert_not_called()
+
+
+@pytest.mark.parametrize("max_bytes", range(910, 4000, 23))
+def test_info_truncation_metadata_fits_the_limit(max_bytes: int) -> None:
+    """``_truncation_notes`` and ``_truncated_lists`` count against the limit.
+
+    They are added after the payload is cut, so a cut that only just fits must
+    be cut again rather than shipped over the limit with its metadata.
+    """
+    middleware = ResponseSizeGuardMiddleware(max_bytes=max_bytes, max_list_items=40)
+    payload = {
+        "id": 7,
+        "table_name": "wide_table",
+        "columns": [
+            {"column_name": f"column_{index}", "type": "VARCHAR"}
+            for index in range(120)
+        ],
+        "metrics": [
+            {"metric_name": f"metric_{index}", "expression": "COUNT(*)"}
+            for index in range(60)
+        ],
+        "columns_truncated": False,
+        "metrics_truncated": False,
+    }
+    original = utils_json.loads(utils_json.dumps(payload))
+    with (
+        patch("superset.mcp_service.middleware.get_user_id", return_value=1),
+        patch("superset.mcp_service.middleware.event_logger"),
+    ):
+        result = middleware._try_truncate_info_response(
+            "get_dataset_info",
+            payload,
+            get_response_size_bytes(payload),
+            params={"request": {"identifier": 7}},
+        )
+
+    assert payload == original
+    assert result is not None
+    assert get_response_size_bytes(result) <= max_bytes
+    assert result["_response_truncated"] is True
+    for field, report in result["_truncated_lists"].items():
+        assert report["returned"] == len(result[field])

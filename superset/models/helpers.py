@@ -2234,6 +2234,7 @@ class QueryResult:  # pylint: disable=too-few-public-methods
         to_dttm: Optional[datetime] = None,
         sql_shifted_temporal_labels: set[str] | None = None,
         semantic_cache_status: Optional[str] = None,
+        consumed_time_grains: set[str] | None = None,
     ) -> None:
         self.df = df
         self.query = query
@@ -2241,6 +2242,9 @@ class QueryResult:  # pylint: disable=too-few-public-methods
         self.applied_template_filters = applied_template_filters or []
         self.applied_filter_columns = applied_filter_columns or []
         self.rejected_filter_columns = rejected_filter_columns or []
+        # None means unavailable (including older cached results); an empty
+        # set proves no selected adhoc expression consumed a grain.
+        self.consumed_time_grains = consumed_time_grains
         self.status = status
         self.error_message = error_message
         self.errors = errors or []
@@ -2403,6 +2407,7 @@ class QueryStringExtended(NamedTuple):
     prequeries: list[str]
     sql: str
     sql_shifted_temporal_labels: set[str]
+    consumed_time_grains: set[str] | None = None
 
     @property
     def full_sql(self) -> str:
@@ -2420,6 +2425,7 @@ class SqlaQuery(NamedTuple):
     prequeries: list[str]
     sqla_query: Select
     sql_shifted_temporal_labels: set[str]
+    consumed_time_grains: set[str] | None = None
 
 
 WEEK_GRAINS = (
@@ -2941,6 +2947,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             prequeries=sqlaq.prequeries,
             sql=sql,
             sql_shifted_temporal_labels=sqlaq.sql_shifted_temporal_labels,
+            consumed_time_grains=sqlaq.consumed_time_grains,
         )
 
     def _normalize_prequery_result_type(
@@ -3229,6 +3236,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             errors=errors,
             error_message=error_message,
             sql_shifted_temporal_labels=query_str_ext.sql_shifted_temporal_labels,
+            consumed_time_grains=query_str_ext.consumed_time_grains,
         )
 
     def _run_recovering_partition_mirror(
@@ -6320,6 +6328,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         template_processor: Optional[BaseTemplateProcessor] = None,
         apply_dataset_offset: bool = False,
         sql_shifted_temporal_labels: set[str] | None = None,
+        consumed_time_grains: set[str] | None = None,
     ) -> tuple[ColumnElement, Optional[GenericDataType]]:
         raise NotImplementedError()
 
@@ -7972,6 +7981,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         template_processor = self.get_template_processor(**template_kwargs)
         prequeries: list[str] = []
         sql_shifted_temporal_labels: set[str] = set()
+        consumed_time_grains: set[str] = set()
         orderby = orderby or []
         need_groupby = bool(metrics is not None or groupby)
         metrics = metrics or []
@@ -8083,6 +8093,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     template_processor=template_processor,
                     apply_dataset_offset=True,
                     sql_shifted_temporal_labels=sql_shifted_temporal_labels,
+                    consumed_time_grains=consumed_time_grains,
                 )
                 is_column_ref = True
             elif col in metrics_by_name:
@@ -8172,6 +8183,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         template_processor=template_processor,
                         apply_dataset_offset=True,
                         sql_shifted_temporal_labels=sql_shifted_temporal_labels,
+                        consumed_time_grains=consumed_time_grains,
                     )
                 if joins_only:
                     groupby_series_columns[outer.name] = outer
@@ -8228,6 +8240,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                         template_processor=template_processor,
                         apply_dataset_offset=True,
                         sql_shifted_temporal_labels=sql_shifted_temporal_labels,
+                        consumed_time_grains=consumed_time_grains,
                     )
                     select_exprs.append(outer)
                     continue
@@ -9673,4 +9686,5 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             sqla_query=qry,
             prequeries=prequeries,
             sql_shifted_temporal_labels=sql_shifted_temporal_labels,
+            consumed_time_grains=consumed_time_grains,
         )

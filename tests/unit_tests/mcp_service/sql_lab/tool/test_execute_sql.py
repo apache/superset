@@ -272,7 +272,8 @@ class TestExecuteSql:
             call_args = mock_database.execute.call_args
             assert call_args[0][0] == request["sql"]
             options = call_args[0][1]
-            assert options.limit == 10
+            # One row past the requested limit=10 probes for truncation.
+            assert options.limit == 11
             # Caching is enabled by default (force_refresh=False means cache=None)
             assert options.cache is None
 
@@ -2112,6 +2113,37 @@ class TestPostgresRound:
         assert (
             round_mocks.execute.call_args_list[0].args[1]
             == round_mocks.execute.call_args_list[1].args[1]
+        )
+
+    async def test_round_retry_preserves_row_probe_evidence(
+        self, round_mocks: Mock, mcp_server: FastMCP
+    ) -> None:
+        """A retried query keeps both rewrite disclosure and row-limit evidence."""
+        sql = "SELECT ROUND(sales, 2) AS s FROM t"
+        round_mocks.execute.side_effect = [
+            _create_error_result(
+                "function round(double precision, integer) does not exist"
+            ),
+            _create_select_result(
+                rows=[{"s": 1.5}, {"s": 2.5}, {"s": 3.5}], columns=["s"]
+            ),
+        ]
+        async with Client(mcp_server) as client:
+            result = await client.call_tool(
+                "execute_sql",
+                {"request": {"database_id": 1, "sql": sql, "limit": 2}},
+            )
+        response = result.structured_content
+        assert response["success"] is True
+        assert response["truncated"] is True
+        assert response["row_limit"] == 2
+        assert response["row_count"] == len(response["rows"]) == 2
+        assert response["statements"][0]["truncated"] is True
+        assert "CAST(sales AS DECIMAL)" in response["rewritten_sql"]
+        assert "retry" in response["sql_rewrite_warning"].lower()
+        assert round_mocks.execute.call_count == 2
+        assert all(
+            call.args[1].limit == 3 for call in round_mocks.execute.call_args_list
         )
 
     @pytest.mark.parametrize(

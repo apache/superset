@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
+import pytest
 from flask_caching import Cache
 
 from superset.app import SupersetApp
@@ -158,3 +159,33 @@ def test_cache_hit_written_before_the_timeout_was_stored() -> None:
 
     assert result.is_cached is True
     assert result.cache_timeout is None
+
+
+@pytest.mark.parametrize("grains", [None, set(), {"P1D"}])
+def test_consumed_time_grains_survive_cache_round_trip(
+    app: SupersetApp, tmp_path: Path, grains: set[str] | None
+) -> None:
+    """A cache hit retains both positive and negative compiler evidence."""
+    cache = Cache(
+        config={"CACHE_TYPE": "FileSystemCache", "CACHE_DIR": str(tmp_path / "cache")}
+    )
+    cache.init_app(app)
+    with patch(
+        "superset.common.utils.query_cache_manager._cache",
+        {CacheRegion.DATA: cache},
+    ):
+        written = QueryCacheManager()
+        written.set_query_result(
+            key="axis-grains",
+            query_result=QueryResult(
+                df=pd.DataFrame({"axis": ["EAST"]}),
+                query="SELECT UPPER(region) FROM orders",
+                duration=timedelta(0),
+                consumed_time_grains=grains,
+            ),
+            timeout=300,
+            region=CacheRegion.DATA,
+        )
+        loaded = QueryCacheManager.get(key="axis-grains", region=CacheRegion.DATA)
+    assert loaded.is_cached
+    assert written.consumed_time_grains == loaded.consumed_time_grains == grains

@@ -24,6 +24,52 @@ assists people when migrating to a new version.
 
 ## Next
 
+- MCP data tools report what the query engine did, as `query_dataset` already
+  does. `get_table`, `get_chart_data` and `execute_sql` report the effective
+  `row_limit` and `truncated` (`true`, `false`, or `null` when the tool cannot
+  check for more rows). `get_table` and `get_chart_data` report `total_rows`
+  only when known, rather than using a potentially capped engine row count.
+  `get_chart_data` `row_count` now counts the
+  rows it returns. `execute_sql` runs an explicit `limit` as `limit + 1` (the
+  extra row is never returned), so query history shows that limit. A probed
+  chart or table query is cached under its own key (limit + 1).
+  Warm chart results are reused without a probe, including UI-cached results;
+  a full cached page reports `truncated: null`. A successful forced probe
+  invalidates the original-limit entry after trimming and chart-specific
+  validation. A processor-confirmed persisted probe is retained; otherwise the
+  probe entry is retired so an older probe cannot reappear. If deletion raises
+  or returns false with the key still present, fresh rows are returned with an
+  `insights` warning that later cached reads may be stale.
+- MCP `get_table`, `get_chart_data`, `get_chart_preview` and
+  `get_dashboard_data` report `filter_status` per requested filter from the
+  engine payload and accept `strict_filters`; `get_dashboard_data` applies
+  `strict_filters` per chart, marking a chart with an unconfirmed filter
+  `error_type: "FilterNotApplied"` and still returning the others, and the
+  `url` preview format reports its filters `unresolved` because it runs no
+  query. A `time_grain_sqla` or `granularity_sqla` override is reported as
+  `__time_grain` or `__time_col` and is confirmed by the engine through the
+  query's `applied_time_extras`. `get_dashboard_data` `charts[].filtered` now means the engine applied
+  at least one of the chart's filters instead of echoing the request. `apply_dashboard_filters` reports
+  each filter's per-chart scope (`in_scope`, `out_of_scope`, `excluded`).
+- MCP `get_dataset_info` reports `total_column_count`, `total_metric_count`,
+  `columns_truncated` and `metrics_truncated`; `get_dashboard_info` reports
+  `native_filter_count`. When the response size guard cuts a list it names the
+  list in `_truncated_lists` with its counts and a continuation call when
+  available. An oversized `get_dashboard_layout` is now truncated like the other
+  info tools instead of failing.
+- MCP data tools report `timezone` and `naive_time_bounds` with their time
+  bounds (both null for semantic views); `get_chart_data` and
+  `get_dashboard_data` charts also return
+  `from_dttm`/`to_dttm`. `query_dataset` accepts inclusive `start_date` and
+  `end_date`, and an explicit range ending on the last day of a month warns
+  that the day is excluded.
+- MCP `query_dataset` and `get_table` return `metric_definitions`, and
+  `get_table` its `applied_filters`. `cache_status` carries the query
+  `cache_key` (it binds the caller's security context) and `queried_at`;
+  multi-query charts report cache status per query, and a naive cache
+  timestamp is read as UTC instead of reporting no age. Chart, dataset and
+  dashboard links are omitted for objects in the trash, and dashboard chart
+  links for charts the caller cannot open.
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or

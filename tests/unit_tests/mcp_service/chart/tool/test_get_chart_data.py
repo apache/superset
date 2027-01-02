@@ -24,7 +24,7 @@ import importlib
 import logging
 from collections.abc import Callable
 from contextlib import nullcontext
-from datetime import datetime, time as dt_time, timezone
+from datetime import datetime, time as dt_time, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from types import SimpleNamespace
@@ -2095,7 +2095,8 @@ class TestUnsavedChartDataQueryConstruction:
     @pytest.mark.parametrize(
         ("rows", "sql_rowcount", "request_limit"),
         [
-            (["boy", "girl"], 2, None),
+            # The probe row past row_limit=2 came back.
+            (["boy", "girl", "other"], 3, None),
             # Post-processing grew past the requested slice.
             (["boy", "girl", "other"], 1, 2),
         ],
@@ -2174,6 +2175,8 @@ class TestUnsavedChartDataQueryConstruction:
 
         assert isinstance(response, ChartData)
         assert response.row_limit == 2
+        assert response.row_count == len(response.data) == 2
+        assert response.truncated is True
         assert response.limit_reached is True
         assert response.total_rows is None
 
@@ -3620,9 +3623,12 @@ class TestSavedChartExtraFormDataFilters:
         extra_form_data: dict[str, Any],
         mcp_server: Any,
         rejected_filter_columns: list[str] | None = None,
-        command_result: dict[str, Any] | None = None,
+        command_result: dict[str, Any]
+        | Callable[[dict[str, Any]], dict[str, Any]]
+        | None = None,
         request_overrides: dict[str, Any] | None = None,
         queries: list[dict[str, Any]] | None = None,
+        result_cached: bool | Exception = False,
     ) -> tuple[Any, Any]:
         from unittest.mock import patch
 
@@ -3649,15 +3655,32 @@ class TestSavedChartExtraFormDataFilters:
                 )
                 for query in data.get("queries", [])
             ]
-            return SimpleNamespace(queries=queries, form_data=data.get("form_data", {}))
+
+            def is_result_cached(query: Any) -> bool:
+                captured.setdefault("cache_peeks", []).append(query.row_limit)
+                if isinstance(result_cached, Exception):
+                    raise result_cached
+                return result_cached
+
+            return SimpleNamespace(
+                queries=queries,
+                form_data=data.get("form_data", {}),
+                is_result_cached=is_result_cached,
+            )
 
         class _Command:
-            def __init__(self, query_context: Any) -> None: ...
+            def __init__(self, query_context: Any) -> None:
+                captured["executed_row_limits"] = [
+                    query.row_limit for query in query_context.queries
+                ]
+
             def validate(self) -> None: ...
             def run(self) -> dict[str, Any]:
                 # Mirror the payload ChartDataCommand actually returns:
                 # _materialize_full_payload has already converted
                 # rejected_filter_columns into rejected_filters entries.
+                if callable(command_result):
+                    return command_result(captured["loaded_query_context_json"])
                 if command_result is not None:
                     return command_result
                 result = chart_data_command_result(
@@ -3704,6 +3727,8 @@ class TestSavedChartExtraFormDataFilters:
                     },
                 )
 
+        self.executed_row_limits = captured.get("executed_row_limits")
+        self.cache_peeks = captured.get("cache_peeks")
         return captured["loaded_query_context_json"], tool_result
 
     @pytest.mark.asyncio
@@ -3740,10 +3765,10 @@ class TestSavedChartExtraFormDataFilters:
         assert {"col": "country", "op": "==", "val": "USA", "isExtra": True} in filters
 
     @pytest.mark.asyncio
-    async def test_result_at_row_limit_is_reported_as_possibly_truncated(
+    async def test_result_at_row_limit_without_probe_row_is_complete(
         self, mcp_server: Any, mock_auth: Any
     ) -> None:
-        """Rows == limit may be a cut: say so and do not claim a total."""
+        """The query asks for limit + 1 rows; getting only limit back is complete."""
         rows = [{"country": c} for c in ("A", "B", "C")]
         _, result = await self._run(
             {},
@@ -3755,11 +3780,540 @@ class TestSavedChartExtraFormDataFilters:
         )
         data = json.loads(result.content[0].text)
 
+        assert self.executed_row_limits == [4]
+        assert data["row_count"] == len(data["data"]) == 3
+        assert data["row_limit"] == 3
+        assert data["truncated"] is False
+        assert data["limit_reached"] is False
+        assert data["total_rows"] == 3
+
+    @pytest.mark.asyncio
+    async def test_cached_result_is_read_without_a_probe_row(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """A cached result is read at its own limit, so no fresh query is issued."""
+        rows = [{"country": c} for c in ("A", "B", "C")]
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=chart_data_command_result(
+                rows, columns=["country"], coltypes=[GenericDataType.STRING]
+            ),
+            request_overrides={"limit": 3},
+            result_cached=True,
+        )
+        data = json.loads(result.content[0].text)
+
+        assert self.cache_peeks == [3]
+        assert self.executed_row_limits == [3]
         assert data["row_count"] == 3
         assert data["row_limit"] == 3
+        # A full cached page cannot prove completeness without a probe row.
+        assert data["truncated"] is None
+        assert data["limit_reached"] is True
+
+    @pytest.mark.asyncio
+    async def test_cached_short_result_is_complete_without_a_probe_row(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """Fewer rows than the limit prove completeness with no probe."""
+        rows = [{"country": c} for c in ("A", "B")]
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=chart_data_command_result(
+                rows, columns=["country"], coltypes=[GenericDataType.STRING]
+            ),
+            request_overrides={"limit": 3},
+            result_cached=True,
+        )
+        data = json.loads(result.content[0].text)
+
+        assert self.executed_row_limits == [3]
+        assert data["truncated"] is False
+        assert data["limit_reached"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "result_cached", [False, RuntimeError("cache backend down")]
+    )
+    async def test_uncached_or_unreadable_cache_is_still_probed(
+        self, mcp_server: Any, mock_auth: Any, result_cached: bool | Exception
+    ) -> None:
+        """A miss, or a cache peek that fails, keeps the probe row."""
+        rows = [{"country": c} for c in ("A", "B", "C")]
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=chart_data_command_result(
+                rows, columns=["country"], coltypes=[GenericDataType.STRING]
+            ),
+            request_overrides={"limit": 3},
+            result_cached=result_cached,
+        )
+        data = json.loads(result.content[0].text)
+
+        assert self.cache_peeks == [3]
+        assert self.executed_row_limits == [4]
+        assert data["truncated"] is False
+
+    @pytest.mark.asyncio
+    async def test_probe_row_proves_the_result_was_cut(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """A row past the limit is dropped and proves more rows matched."""
+        rows = [{"country": c} for c in ("A", "B", "C", "D")]
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=chart_data_command_result(
+                rows, columns=["country"], coltypes=[GenericDataType.STRING]
+            ),
+            request_overrides={"limit": 3},
+        )
+        data = json.loads(result.content[0].text)
+
+        assert self.executed_row_limits == [4]
+        assert [row["country"] for row in data["data"]] == ["A", "B", "C"]
+        assert data["row_count"] == 3
+        assert data["truncated"] is True
         assert data["limit_reached"] is True
         assert data["total_rows"] is None
-        assert any("row limit" in insight for insight in data["insights"])
+        assert any("More rows matched" in insight for insight in data["insights"])
+
+    @pytest.mark.asyncio
+    async def test_saved_row_limit_is_probed_without_request_limit(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """row_count counts the returned rows even when no request limit slices."""
+        rows = [{"country": c} for c in ("A", "B", "C")]
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=chart_data_command_result(
+                rows, columns=["country"], coltypes=[GenericDataType.STRING]
+            ),
+            queries=[
+                {
+                    "columns": ["country"],
+                    "metrics": ["count"],
+                    "filters": [],
+                    "row_limit": 2,
+                }
+            ],
+        )
+        data = json.loads(result.content[0].text)
+
+        assert self.executed_row_limits == [3]
+        assert data["row_count"] == len(data["data"]) == 2
+        assert data["row_limit"] == 2
+        assert data["truncated"] is True
+        assert data["total_rows"] is None
+
+    @pytest.mark.asyncio
+    async def test_server_row_cap_without_room_to_probe_is_unknown(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """SQL_MAX_ROW at the limit absorbs the probe row: a full page is unknown."""
+        from flask import current_app
+
+        rows = [{"country": c} for c in ("A", "B", "C")]
+        with patch.dict(current_app.config, {"SQL_MAX_ROW": 3}):
+            _, result = await self._run(
+                {},
+                mcp_server,
+                command_result=chart_data_command_result(
+                    rows, columns=["country"], coltypes=[GenericDataType.STRING]
+                ),
+                request_overrides={"limit": 3},
+            )
+        data = json.loads(result.content[0].text)
+
+        assert self.executed_row_limits == [3]
+        assert data["truncated"] is None
+        assert data["limit_reached"] is True
+        assert data["total_rows"] is None
+
+    @staticmethod
+    def _engine_report(
+        *,
+        applied: tuple[str, ...] = (),
+        rejected: tuple[tuple[str, str], ...] = (),
+        template: tuple[str, ...] = (),
+        bounds: bool = False,
+    ) -> dict[str, Any]:
+        result = chart_data_command_result(
+            [{"country": "USA"}],
+            columns=["country"],
+            coltypes=[GenericDataType.STRING],
+        )
+        query = result["queries"][0]
+        query["applied_filters"] = [{"column": column} for column in applied]
+        query["rejected_filters"] = [
+            {"column": column, "reason": reason} for column, reason in rejected
+        ]
+        query["applied_template_filters"] = list(template)
+        if bounds:
+            query["from_dttm"] = "2024-01-01T00:00:00"
+            query["to_dttm"] = "2024-02-01T00:00:00"
+        return result
+
+    @pytest.mark.asyncio
+    async def test_filter_status_reports_applied_filters(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        _, result = await self._run(
+            {
+                "filters": [{"col": "country", "op": "==", "val": "USA"}],
+                "time_range": "2024-01-01 : 2024-02-01",
+            },
+            mcp_server,
+            command_result=self._engine_report(
+                applied=("country", "__time_range"), bounds=True
+            ),
+        )
+        data = json.loads(result.content[0].text)
+
+        assert data["filter_status"] == [
+            {"col": "country", "op": "==", "status": "applied", "reason": None},
+            {
+                "col": "__time_range",
+                "op": "TEMPORAL_RANGE",
+                "status": "applied",
+                "reason": None,
+            },
+        ]
+        # The chart reports the engine's bounds and the zone they are in.
+        assert data["from_dttm"] == "2024-01-01T00:00:00"
+        assert data["to_dttm"] == "2024-02-01T00:00:00"
+        assert data["naive_time_bounds"] is True
+        assert data["timezone"] == datetime.now().astimezone().tzname()
+
+    @pytest.mark.asyncio
+    async def test_extra_range_ending_on_month_end_warns_the_day_is_excluded(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        _, result = await self._run(
+            {"time_range": "2024-01-01 : 2024-01-31"},
+            mcp_server,
+            command_result=self._engine_report(bounds=True),
+        )
+        data = json.loads(result.content[0].text)
+
+        assert any("excludes its end" in insight for insight in data["insights"])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("axis", ["categorical", "legacy_time", "base_axis"])
+    @pytest.mark.parametrize(
+        "key,column,value",
+        [
+            ("time_grain_sqla", "__time_grain", "P1D"),
+            ("granularity_sqla", "__time_col", "ship_date"),
+        ],
+    )
+    async def test_strict_time_override_requires_effective_engine_report(
+        self,
+        mcp_server: Any,
+        mock_auth: Any,
+        key: str,
+        column: str,
+        value: str,
+        axis: str,
+    ) -> None:
+        """A time grain or column override reaches the engine filter report.
+
+        The engine report is built from the query the tool sent, through the
+        chart-data query schema and ``QueryObject``, so strict mode accepts
+        the override only if the tool propagated it.
+        """
+        from superset.charts.schemas import ChartDataQueryObjectSchema
+        from superset.common.query_actions import _filter_status
+        from superset.common.query_object import QueryObject
+        from superset.connectors.sqla.models import SqlaTable, TableColumn
+
+        dataset = SqlaTable(
+            table_name="sales",
+            columns=[
+                TableColumn(column_name="order_date", is_dttm=1),
+                TableColumn(column_name="ship_date", is_dttm=1),
+                TableColumn(column_name="country"),
+            ],
+        )
+
+        def engine(loaded: dict[str, Any]) -> dict[str, Any]:
+            result = chart_data_command_result(
+                [{"country": "USA"}],
+                columns=["country"],
+                coltypes=[GenericDataType.STRING],
+            )
+            query_object = QueryObject(
+                datasource=dataset,
+                **ChartDataQueryObjectSchema().load(loaded["queries"][0]),
+            )
+            result["queries"][0].update(_filter_status(dataset, query_object, [], []))
+            return result
+
+        query: dict[str, Any] = {
+            "columns": ["country"],
+            "metrics": ["count"],
+            "extras": {"time_grain_sqla": "P1W"},
+            "filters": [],
+            "row_limit": 100,
+        }
+        if axis == "base_axis":
+            query["columns"] = [
+                {
+                    "columnType": "BASE_AXIS",
+                    "sqlExpression": "order_date",
+                    "label": "order_date",
+                    "expressionType": "SQL",
+                    "isColumnReference": True,
+                    "timeGrain": "P1W",
+                }
+            ]
+        else:
+            query.update(granularity="order_date", is_timeseries=axis == "legacy_time")
+
+        _, result = await self._run(
+            {key: value},
+            mcp_server,
+            command_result=engine,
+            request_overrides={"strict_filters": True},
+            queries=[query],
+        )
+        data = json.loads(result.content[0].text)
+
+        if key == "time_grain_sqla" and axis == "categorical":
+            assert data["error_type"] == "FilterNotApplied"
+            assert not data.get("data")
+            return
+        assert data.get("error_type") is None, data.get("error")
+        assert data["filter_status"] == [
+            {"col": column, "op": "==", "status": "applied", "reason": None}
+        ]
+        assert data["data"] == [{"country": "USA"}]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("strict", [False, True])
+    async def test_time_filter_without_temporal_column_is_rejected(
+        self, mcp_server: Any, mock_auth: Any, strict: bool
+    ) -> None:
+        """The engine reports __time_range rejected when no temporal column exists."""
+        _, result = await self._run(
+            {"time_range": "Last year"},
+            mcp_server,
+            command_result=self._engine_report(
+                rejected=(("__time_range", "no_temporal_column"),)
+            ),
+            request_overrides={"strict_filters": strict},
+        )
+        data = json.loads(result.content[0].text)
+
+        if strict:
+            assert data["error_type"] == "FilterNotApplied"
+            assert "data" not in data
+            assert "__time_range" in data["error"]
+        else:
+            assert data["filter_status"] == [
+                {
+                    "col": "__time_range",
+                    "op": "TEMPORAL_RANGE",
+                    "status": "rejected",
+                    "reason": "no_temporal_column",
+                }
+            ]
+            assert data["data"] == [{"country": "USA"}]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("strict", [False, True])
+    async def test_filter_consumed_by_virtual_dataset_template_is_unresolved(
+        self, mcp_server: Any, mock_auth: Any, strict: bool
+    ) -> None:
+        _, result = await self._run(
+            {"filters": [{"col": "country", "op": "==", "val": "USA"}]},
+            mcp_server,
+            command_result=self._engine_report(template=("country",)),
+            request_overrides={"strict_filters": strict},
+        )
+        data = json.loads(result.content[0].text)
+
+        if strict:
+            assert data["error_type"] == "FilterNotApplied"
+            assert "data" not in data
+        else:
+            assert data["filter_status"][0]["status"] == "unresolved"
+            assert "template" in data["filter_status"][0]["reason"]
+
+    @pytest.mark.asyncio
+    async def test_filter_status_is_not_derived_from_the_request(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """A requested filter the engine does not report is never 'applied'."""
+        _, result = await self._run(
+            {"filters": [{"col": "country", "op": "==", "val": "USA"}]},
+            mcp_server,
+            command_result=self._engine_report(),
+        )
+        data = json.loads(result.content[0].text)
+
+        assert data["filter_status"][0]["status"] == "unresolved"
+        assert any("country" in insight for insight in data["insights"])
+
+    @pytest.mark.asyncio
+    async def test_missing_column_filter_is_rejected_with_rows_blocked(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """A filter on a column the chart dataset lacks never returns rows."""
+        _, result = await self._run(
+            {"filters": [{"col": "planet", "op": "==", "val": "Mars"}]},
+            mcp_server,
+            rejected_filter_columns=["planet"],
+        )
+        data = json.loads(result.content[0].text)
+
+        assert data["error_type"] == "ValidationError"
+        assert "planet" in data["error"]
+        assert "data" not in data
+
+    @pytest.mark.asyncio
+    async def test_each_query_reports_its_own_cache_status(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """A multi-query chart reads each query from its own cache entry."""
+        command_result = chart_data_command_result(
+            [{"country": "A"}], columns=["country"], coltypes=[GenericDataType.STRING]
+        )
+        second = dict(command_result["queries"][0])
+        command_result["queries"][0].update(is_cached=False, cache_key="first")
+        # Older cache entries stored a naive UTC timestamp.
+        second.update(
+            is_cached=True,
+            cache_key="second",
+            cached_dttm=(datetime.now(timezone.utc) - timedelta(hours=1))
+            .replace(tzinfo=None)
+            .isoformat(),
+        )
+        command_result["queries"].append(second)
+        query = {"columns": ["country"], "metrics": ["count"], "filters": []}
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=command_result,
+            queries=[{**query, "row_limit": 100}, {**query, "row_limit": 100}],
+        )
+        data = json.loads(result.content[0].text)
+
+        first_cache, second_cache = (
+            layer["cache_status"] for layer in data["query_results"]
+        )
+        assert first_cache["cache_hit"] is False
+        assert first_cache["cache_key"] == "first"
+        assert second_cache["cache_hit"] is True
+        assert second_cache["cache_key"] == "second"
+        assert 3000 <= second_cache["cache_age_seconds"] <= 4200
+
+    @pytest.mark.asyncio
+    async def test_unprobed_result_at_row_limit_is_unknown(
+        self, mcp_server: Any, mock_auth: Any
+    ) -> None:
+        """A pivot cannot take a probe row; raw rows at the limit are unknown."""
+        command_result = chart_data_command_result(
+            [{"country": "A"}, {"country": "B"}],
+            columns=["country"],
+            coltypes=[GenericDataType.STRING],
+        )
+        command_result["queries"][0]["sql_rowcount"] = 3
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=command_result,
+            queries=[
+                {
+                    "columns": ["country"],
+                    "metrics": ["count"],
+                    "filters": [],
+                    "row_limit": 3,
+                    "post_processing": [{"operation": "pivot"}],
+                }
+            ],
+        )
+        data = json.loads(result.content[0].text)
+
+        assert self.executed_row_limits == [3]
+        assert data["truncated"] is None
+        assert data["limit_reached"] is True
+        assert data["total_rows"] is None
+        assert any("more rows may exist" in insight for insight in data["insights"])
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("multiple", [False, True])
+    async def test_unknown_collapsed_coverage_does_not_claim_limit_reached(
+        self, mcp_server: Any, mock_auth: Any, multiple: bool
+    ) -> None:
+        """Missing input counts cannot prove that a collapsed query hit its cap."""
+        command_result = chart_data_command_result(
+            [{"country": "A"}], columns=["country"], coltypes=[GenericDataType.STRING]
+        )
+        command_result["queries"][0].pop("sql_rowcount", None)
+        query = {
+            "columns": ["country"],
+            "metrics": ["count"],
+            "filters": [],
+            "row_limit": 100,
+            "post_processing": [{"operation": "aggregate"}],
+        }
+        if multiple:
+            command_result["queries"].append(dict(command_result["queries"][0]))
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=command_result,
+            queries=[query] * (2 if multiple else 1),
+        )
+        data = json.loads(result.content[0].text)
+        assert data["truncated"] is None
+        assert data["total_rows"] is None
+        assert data["limit_reached"] is False
+        assert not any("reached the row limit" in item for item in data["insights"])
+        assert any("unknown" in item.lower() for item in data["insights"])
+        for layer in data["query_results"] or []:
+            assert layer["truncated"] is None
+            assert layer["limit_reached"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("export_format", ["json", "csv", "excel"])
+    async def test_request_slice_preserves_known_total_and_reports_effective_limit(
+        self, mcp_server: Any, mock_auth: Any, export_format: str
+    ) -> None:
+        """A smaller output slice does not imply the SQL query hit its cap."""
+        command_result = chart_data_command_result(
+            [{"country": str(index)} for index in range(5)],
+            columns=["country"],
+            coltypes=[GenericDataType.STRING],
+        )
+        command_result["queries"][0]["sql_rowcount"] = 2
+        _, result = await self._run(
+            {},
+            mcp_server,
+            command_result=command_result,
+            request_overrides={"limit": 3, "format": export_format},
+            queries=[
+                {
+                    "columns": ["country"],
+                    "metrics": ["count"],
+                    "filters": [],
+                    "row_limit": 100,
+                    "post_processing": [{"operation": "resample"}],
+                }
+            ],
+        )
+        data = json.loads(result.content[0].text)
+        assert data["truncated"] is True
+        assert data["limit_reached"] is True
+        assert data["row_limit"] == 3
+        assert data["total_rows"] == 5
+        assert any("row limit (3)" in item for item in data["insights"])
+        assert not any("row limit (100)" in item for item in data["insights"])
 
     @pytest.mark.asyncio
     async def test_result_under_row_limit_is_complete(
@@ -3832,7 +4386,7 @@ class TestSavedChartExtraFormDataFilters:
         data = json.loads(result.content[0].text)
 
         assert data["limit_reached"] is True
-        assert data["total_rows"] is None
+        assert data["total_rows"] == 5
 
     @pytest.mark.asyncio
     async def test_rows_added_by_post_processing_without_request_limit_are_complete(
@@ -3873,7 +4427,9 @@ class TestSavedChartExtraFormDataFilters:
             [{"country": "A"}], columns=["country"], coltypes=[GenericDataType.STRING]
         )
         second = dict(command_result["queries"][0])
-        second["sql_rowcount"] = second["rowcount"] = 5
+        # The second query asked for 6 rows (limit 5 plus the probe row).
+        second["data"] = [{"country": str(index)} for index in range(6)]
+        second["sql_rowcount"] = second["rowcount"] = 6
         command_result["queries"].append(second)
         query = {"columns": ["country"], "metrics": ["count"], "filters": []}
         _, result = await self._run(
@@ -3884,10 +4440,15 @@ class TestSavedChartExtraFormDataFilters:
         )
         data = json.loads(result.content[0].text)
 
+        assert self.executed_row_limits == [101, 6]
+        assert data["truncated"] is True
         assert data["limit_reached"] is True
         assert data["total_rows"] == 1
         layers = data["query_results"]
+        assert [layer["truncated"] for layer in layers] == [False, True]
         assert [layer["limit_reached"] for layer in layers] == [False, True]
+        assert [layer["row_count"] for layer in layers] == [1, 5]
+        assert len(layers[1]["data"]) == 5
         assert layers[1]["total_rows"] is None
 
     @pytest.mark.asyncio
@@ -3895,7 +4456,7 @@ class TestSavedChartExtraFormDataFilters:
     async def test_export_formats_report_row_limit(
         self, mcp_server: Any, mock_auth: Any, export_format: str
     ) -> None:
-        rows = [{"country": c} for c in ("A", "B", "C")]
+        rows = [{"country": c} for c in ("A", "B", "C", "D")]
         _, result = await self._run(
             {},
             mcp_server,
@@ -3906,6 +4467,8 @@ class TestSavedChartExtraFormDataFilters:
         )
         data = json.loads(result.content[0].text)
 
+        assert data["row_count"] == 3
+        assert data["truncated"] is True
         assert data["limit_reached"] is True
         assert data["total_rows"] is None
 
@@ -4161,9 +4724,10 @@ class TestSavedChartExtraFormDataFilters:
         data = json.loads(result.content[0].text)
         assert "error_type" not in data, data
         assert data["row_count"] == len(rows)
-        assert data["total_rows"] == (
-            source_rowcount if export_format == "json" else len(rows)
-        )
+        # The engine produced more rows than the payload carries, in every
+        # format: the result is cut and the engine count is the known total.
+        assert data["total_rows"] == source_rowcount
+        assert data["truncated"] is True
         expected_groups = [row["team"] for row in rows]
         if export_format == "json":
             assert [row["team"] for row in data["data"]] == expected_groups
@@ -4333,9 +4897,10 @@ class TestSavedChartExtraFormDataFilters:
             assert data["error_type"] == "InvalidTreemapMetric"
             return
         assert data["row_count"] == len(rows)
-        assert data["total_rows"] == (
-            source_rowcount if export_format == "json" else len(rows)
-        )
+        # The engine produced more rows than the payload carries, in every
+        # format: the result is cut and the engine count is the known total.
+        assert data["total_rows"] == source_rowcount
+        assert data["truncated"] is True
         expected_groups = [row["team"] for row in rows]
         if export_format == "json":
             assert [row["team"] for row in data["data"]] == expected_groups
@@ -7905,3 +8470,530 @@ async def test_saved_semantic_query_context_hides_provider_time_range_text(
     assert "warehouse quota" not in data["error"]
     assert str(GENERIC_ERROR_MESSAGE) in data["error"]
     assert data["error_type"] == "DataError"
+
+
+def test_view_chart_bounds_leave_timezone_to_provider() -> None:
+    """A chart must not label a provider's time bounds as server-local."""
+    from types import SimpleNamespace
+
+    from superset.mcp_service.chart.schemas import ChartData
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _with_query_post_processing,
+    )
+
+    response = ChartData.model_construct(data=[], insights=[])
+    context = SimpleNamespace(datasource=SimpleNamespace(type="semantic_view"))
+    _with_query_post_processing(
+        response, context, [{"from_dttm": "2024-01-01T00:00:00", "data": []}]
+    )
+    assert response.from_dttm is not None
+    assert response.timezone is None
+    assert response.naive_time_bounds is None
+
+
+def test_full_page_with_more_engine_rows_is_truncated() -> None:
+    """A full page cannot erase evidence that rows were dropped."""
+    from superset.mcp_service.chart.tool.get_chart_data import _query_coverage
+
+    assert _query_coverage({"data": [{}], "rowcount": 2}, 1, []) == (None, True)
+
+
+@pytest.mark.parametrize(
+    "key,column,value",
+    [
+        ("time_grain_sqla", "__time_grain", "P1D"),
+        ("granularity_sqla", "__time_col", "ds"),
+    ],
+)
+def test_time_override_requires_engine_confirmation(
+    key: str, column: str, value: str
+) -> None:
+    """Strict filters require confirmation from every chart query."""
+    from superset.mcp_service.common.result_evidence import (
+        chart_filter_statuses,
+        strict_filter_error,
+    )
+
+    extra = {key: value}
+    applied = {"applied_filters": [{"column": column}]}
+    statuses = chart_filter_statuses(extra, [applied])
+    assert [(s.col, s.status) for s in statuses] == [(column, "applied")]
+    assert strict_filter_error(chart_filter_statuses(extra, [applied, {}]))
+
+
+def test_exclusive_end_warning_at_max_date() -> None:
+    """No representable next day exists for the suggested range."""
+    from superset.mcp_service.common.result_evidence import exclusive_end_warning
+
+    assert exclusive_end_warning("9999-12-01 : 9999-12-31") is None
+
+
+@pytest.mark.asyncio
+async def test_csv_size_cut_preserves_chart_data_schema(
+    mcp_server: Any, mock_auth: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real CSV exports keep schema-valid, accurate evidence after the guard."""
+    import csv
+    from io import StringIO
+
+    from superset.mcp_service.utils.response_size_utils import (
+        get_response_size_bytes,
+        truncate_query_result,
+    )
+
+    class Command:
+        def __init__(self, _context: Any) -> None:
+            """Accept the query context used by the real tool."""
+
+        def validate(self) -> None:
+            """Allow this isolated query fixture."""
+
+        def run(self) -> dict[str, Any]:
+            """Return fewer rows than the query cap, with large multiline cells."""
+            return chart_data_command_result(
+                [{"value": '雪, "quoted"\n' * 200} for _ in range(20)],
+                columns=["value"],
+                coltypes=[GenericDataType.STRING],
+            )
+
+    _patch_unsaved_get_data(monkeypatch, Command)
+    async with Client(mcp_server) as client:
+        result = await client.call_tool(
+            "get_chart_data",
+            {"request": {"form_data_key": "csv-export", "format": "csv", "limit": 100}},
+        )
+    wire = result.structured_content.get("result", result.structured_content)
+    assert wire["truncated"] is False
+    bounded, cut, _ = truncate_query_result(wire, 15000, "get_chart_data")
+    assert cut
+    assert isinstance(bounded, dict)
+    validated = ChartData.model_validate(bounded)
+    assert validated.truncated is True
+    assert validated.csv_data is not None
+    assert (
+        validated.row_count == len(list(csv.reader(StringIO(validated.csv_data)))) - 1
+    )
+    assert validated.row_count < 20
+    assert validated.total_rows == 20
+    assert validated.row_limit == wire["row_limit"]
+    assert validated.limit_reached is False
+    assert get_response_size_bytes(bounded) <= 15000
+
+
+def test_smaller_output_slice_keeps_query_total() -> None:
+    """Output limits and query limits have independent evidence."""
+    from superset.mcp_service.chart.schemas import ChartData
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _with_query_post_processing,
+    )
+
+    response = ChartData.model_construct(data=[{}] * 3, insights=[])
+    context = SimpleNamespace(queries=[SimpleNamespace(row_limit=100)])
+    _with_query_post_processing(
+        response,
+        context,
+        [{"data": [{}] * 5, "rowcount": 5, "sql_rowcount": 5}],
+        slice_limit=3,
+    )
+    assert response.total_rows == 5
+    assert response.row_limit == 3
+    assert response.truncated is True
+    assert any("row limit (3)" in item for item in response.insights)
+
+
+@pytest.mark.parametrize("output_rows", [1, 2, 3])
+def test_collapsed_query_insight_reports_input_limit_not_output_slice(
+    output_rows: int,
+) -> None:
+    """A smaller unused output cap cannot explain an input query limit hit."""
+    from superset.mcp_service.chart.schemas import ChartData
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _with_query_post_processing,
+    )
+
+    response = ChartData.model_construct(data=[{}] * output_rows, insights=[])
+    context = SimpleNamespace(
+        queries=[
+            SimpleNamespace(row_limit=100, post_processing=[{"operation": "aggregate"}])
+        ]
+    )
+    _with_query_post_processing(
+        response,
+        context,
+        [{"data": [{}] * output_rows, "sql_rowcount": 100}],
+        slice_limit=3,
+    )
+    assert response.row_limit == 3
+    assert response.limit_reached is True
+    assert response.truncated is None
+    assert response.total_rows is None
+    assert any("row limit (100)" in item for item in response.insights)
+    assert not any("row limit (3)" in item for item in response.insights)
+
+
+@pytest.mark.parametrize("force", [True, False])
+def test_probe_refresh_does_not_resurrect_warm_rows(force: bool) -> None:
+    """A warm -> forced probe -> ordinary read never returns the old page."""
+    from unittest.mock import patch
+
+    from superset.common.utils.query_cache_manager import QueryCacheManager
+    from superset.constants import CacheRegion
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _drop_chart_probe_rows,
+        _install_row_probes,
+        _invalidate_refreshed_probe_caches,
+    )
+
+    cache = {"limit-3": [{"value": "old"}] * 3}
+    fresh = [{"value": "new"}] * 4
+    query = SimpleNamespace(row_limit=3)
+    context: SimpleNamespace = SimpleNamespace(
+        queries=[query],
+        force=False,
+        query_cache_key=lambda q: f"limit-{q.row_limit}",
+        is_result_cached=lambda q: (
+            not context.force and context.query_cache_key(q) in cache
+        ),
+    )
+
+    def read() -> list[dict[str, str]]:
+        """Run the probe lifecycle around a keyed result cache."""
+        probes = _install_row_probes(context)
+        key = context.query_cache_key(query)
+        if context.force or key not in cache:
+            cache[key] = fresh[: query.row_limit]
+        result = {"queries": [{"data": list(cache[key])}]}
+        _drop_chart_probe_rows(context, result, probes)
+        _invalidate_refreshed_probe_caches(context, probes)
+        return result["queries"][0]["data"]
+
+    def delete(key: str, region: CacheRegion) -> None:
+        """Delete only from the chart data region."""
+        assert region == CacheRegion.DATA
+        cache.pop(key, None)
+
+    with patch.object(QueryCacheManager, "delete", side_effect=delete):
+        assert read() == [{"value": "old"}] * 3
+        context.force = force
+        expected = [{"value": "new" if force else "old"}] * 3
+        assert read() == expected
+        context.force = False
+        assert read() == expected
+
+
+def test_mixed_coverage_insights_name_only_confirmed_cut() -> None:
+    """A full warm layer is not evidence that it dropped matching rows."""
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _RowProbe,
+        _with_query_post_processing,
+    )
+
+    response = ChartData.model_construct(data=[{}] * 3, insights=[])
+    context = SimpleNamespace(
+        queries=[SimpleNamespace(row_limit=3), SimpleNamespace(row_limit=5)]
+    )
+    _with_query_post_processing(
+        response,
+        context,
+        [{"data": [{}] * 3}, {"data": [{}] * 5}],
+        probes={1: _RowProbe(5, 6, True)},
+    )
+    assert response.truncated is True
+    confirmed = [s for s in response.insights if "More rows matched" in s]
+    assert len(confirmed) == 1
+    assert "row limit (5)" in confirmed[0]
+    assert any("row limit (3); more rows may exist" in s for s in response.insights)
+
+
+@pytest.fixture
+def refresh_reader(
+    app: Any,
+    mock_auth: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> Any:
+    """Exercise either tool path with real cache writes and controllable source rows."""
+    from copy import deepcopy
+    from unittest.mock import AsyncMock
+
+    from flask_caching import Cache
+
+    from superset.common.utils import query_cache_manager
+    from superset.constants import CacheRegion
+
+    cache = Cache(config={"CACHE_TYPE": "SimpleCache"})
+    cache.init_app(app)
+    monkeypatch.setitem(query_cache_manager._cache, CacheRegion.DATA, cache)
+    state = SimpleNamespace(
+        rows=[{"value": "old"}] * 4,
+        writes=[],
+        contexts=[],
+        error=None,
+        semantic_rows=None,
+    )
+    ctx = AsyncMock()
+
+    def build_context(*_args: Any, **kwargs: Any) -> Any:
+        """Use row-limit-dependent keys, as the query context processor does."""
+        limit = kwargs.get("row_limit", 3)
+        if kwargs.get("queries"):
+            limit = kwargs["queries"][0]["row_limit"]
+        context = SimpleNamespace(
+            queries=[SimpleNamespace(row_limit=limit)],
+            form_data={},
+            force=kwargs.get("force", False),
+            query_cache_key=lambda query: f"limit-{query.row_limit}",
+        )
+        context.is_result_cached = lambda query: (
+            not context.force and cache.get(context.query_cache_key(query)) is not None
+        )
+        state.contexts.append(context)
+        return context
+
+    class Command:
+        def __init__(self, context: Any) -> None:
+            """Keep the actual probed query context."""
+            self.context = context
+
+        def validate(self) -> None:
+            """Allow the isolated source fixture."""
+
+        def run(self) -> dict[str, Any]:
+            """Model a cache hit or a query whose cache write can be rejected."""
+            query = self.context.queries[0]
+            key = self.context.query_cache_key(query)
+            cached = cache.get(key)
+            if cached is not None and not self.context.force:
+                return deepcopy(cached["result"])
+            result = chart_data_command_result(
+                (
+                    state.semantic_rows
+                    if state.semantic_rows is not None and not self.context.force
+                    else state.rows
+                )[: query.row_limit],
+                columns=["value"],
+                coltypes=[GenericDataType.STRING],
+            )
+            result.pop("query_context", None)
+            if state.error:
+                result["queries"][0]["error"] = state.error
+            state.writes.append(
+                query_cache_manager.QueryCacheManager.set(
+                    key, {"result": result}, region=CacheRegion.DATA
+                )
+            )
+            result["queries"][0]["result_persisted"] = state.writes[-1]
+            return deepcopy(result)
+
+    module = importlib.import_module("superset.mcp_service.chart.tool.get_chart_data")
+    if request.param == "saved":
+        _patch_saved_chart_data(monkeypatch, Command)
+        monkeypatch.setattr(
+            "superset.common.query_context_factory.QueryContextFactory.create",
+            build_context,
+        )
+        selector = {"identifier": "201"}
+    else:
+        _patch_unsaved_get_data(monkeypatch, Command)
+        monkeypatch.setattr(module, "build_query_context_from_form_data", build_context)
+        selector = {"form_data_key": "refresh-fixture"}
+
+    async def read(*, force: bool = False) -> ChartData | ChartError:
+        """Read through the tool's validation, normalization and response path."""
+        with app.test_request_context():
+            return await module.execute_chart_data(
+                GetChartDataRequest(**selector, limit=3, force_refresh=force), ctx
+            )
+
+    state.read = read
+    state.cache = cache
+    state.ctx = ctx
+    return state
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+async def test_refresh_ignores_oversized_discarded_probe_cell(
+    refresh_reader: Any,
+) -> None:
+    """An invalid discarded row cannot leave a successful refresh's old page alive."""
+    reader = refresh_reader
+    reader.cache.set(
+        "limit-3", {"result": chart_data_command_result([{"value": "old"}] * 3)}
+    )
+    warm = await reader.read()
+    assert isinstance(warm, ChartData)
+    assert warm.data == [{"value": "old"}] * 3
+    reader.rows = [{"value": "fresh"}] * 3 + [{"value": "x" * 65537}]
+    fresh = await reader.read(force=True)
+    ordinary = await reader.read()
+    assert isinstance(fresh, ChartData)
+    assert isinstance(ordinary, ChartData)
+    assert fresh.data == ordinary.data == [{"value": "fresh"}] * 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+async def test_refresh_preserves_table_date_format(refresh_reader: Any) -> None:
+    """Forced and ordinary table reads use the same temporal canonicalization."""
+    reader = refresh_reader
+    reader.rows = [{"value": datetime(2025, 1, 2).date()}] * 4
+    ordinary = await reader.read()
+    fresh = await reader.read(force=True)
+    assert isinstance(ordinary, ChartData)
+    assert isinstance(fresh, ChartData)
+    assert ordinary.data == [{"value": "2025-01-02"}] * 3
+    assert fresh.data == ordinary.data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+async def test_refresh_retires_probe_when_cache_write_exceeds_cap(
+    refresh_reader: Any, app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rejected fresh write cannot expose an older probe after key removal."""
+    reader = refresh_reader
+    for limit, value in ((4, "A"), (3, "B")):
+        reader.cache.set(
+            f"limit-{limit}",
+            {"result": chart_data_command_result([{"value": value}] * limit)},
+        )
+    monkeypatch.setitem(app.config, "DATA_CACHE_MAX_VALUE_SIZE", 1)
+    reader.rows = [{"value": "C"}] * 4
+    fresh = await reader.read(force=True)
+    assert reader.writes == [False]
+    ordinary = await reader.read()
+    assert isinstance(fresh, ChartData)
+    assert isinstance(ordinary, ChartData)
+    assert fresh.data == ordinary.data == [{"value": "C"}] * 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+async def test_refresh_cache_delete_failure_returns_rows_and_warns(
+    refresh_reader: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed invalidation warns in the response even though fresh rows succeed."""
+    from superset.common.utils.query_cache_manager import QueryCacheManager
+
+    reader = refresh_reader
+    reader.cache.set(
+        "limit-3", {"result": chart_data_command_result([{"value": "old"}] * 3)}
+    )
+    attempted: list[str] = []
+
+    def delete(key: str, **_kwargs: Any) -> None:
+        """Make the original key fail without exposing backend exception text."""
+        attempted.append(key)
+        if key == "limit-3":
+            raise RuntimeError("cache unavailable")
+        reader.cache.delete(key)
+
+    monkeypatch.setattr(QueryCacheManager, "delete", delete)
+    reader.rows = [{"value": "fresh"}] * 4
+    fresh = await reader.read(force=True)
+    assert isinstance(fresh, ChartData)
+    assert fresh.data == [{"value": "fresh"}] * 3
+    assert any("cache invalidation was incomplete" in item for item in fresh.insights)
+    assert set(attempted) == {"limit-3"}
+    assert any(
+        "cache invalidation was incomplete" in str(call)
+        for call in reader.ctx.warning.call_args_list
+    )
+    assert reader.contexts[-1].queries[0].row_limit == 3
+    ordinary = await reader.read()
+    assert isinstance(ordinary, ChartData)
+    assert ordinary.data == [{"value": "old"}] * 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+@pytest.mark.parametrize("failure", ["query", "returned-cell"])
+async def test_failed_probe_preserves_original_cache_entry(
+    refresh_reader: Any, failure: str
+) -> None:
+    """Neither a failed query nor invalid returned rows retire the warm page."""
+    reader = refresh_reader
+    original = {"result": chart_data_command_result([{"value": "old"}] * 3)}
+    original["result"].pop("query_context", None)
+    reader.cache.set("limit-3", original)
+    if failure == "query":
+        reader.error = "query failed"
+    else:
+        reader.rows = [{"value": "x" * 65537}] * 4
+    result = await reader.read(force=True)
+    assert isinstance(result, ChartError)
+    assert reader.cache.get("limit-3") == original
+
+
+@pytest.mark.parametrize("failed_key", ["3", "4", "5", "6"])
+def test_probe_invalidation_attempts_every_key(failed_key: str) -> None:
+    """Each key in a multi-query result is attempted even after an earlier failure."""
+    from superset.common.utils.query_cache_manager import QueryCacheManager
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _invalidate_refreshed_probe_caches,
+        _RowProbe,
+    )
+
+    context = SimpleNamespace(
+        queries=[SimpleNamespace(row_limit=3), SimpleNamespace(row_limit=5)],
+        force=True,
+        query_cache_key=lambda query: str(query.row_limit),
+    )
+    attempted: list[str] = []
+
+    def delete(key: str, **_kwargs: Any) -> None:
+        """Raise for just one variant of one query."""
+        attempted.append(key)
+        if key == failed_key:
+            raise RuntimeError("cache unavailable")
+
+    with patch.object(QueryCacheManager, "delete", side_effect=delete):
+        assert not _invalidate_refreshed_probe_caches(
+            context, {0: _RowProbe(3, 4), 1: _RowProbe(5, 6)}
+        )
+    assert attempted == ["3", "4", "5", "6"]
+    assert [query.row_limit for query in context.queries] == [3, 5]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+async def test_refresh_keeps_persisted_probe_after_semantic_store_miss(
+    refresh_reader: Any,
+) -> None:
+    """A skipped semantic store must not undo a persisted chart refresh."""
+    reader = refresh_reader
+    reader.cache.set(
+        "limit-3", {"result": chart_data_command_result([{"value": "old"}] * 3)}
+    )
+    reader.semantic_rows = [{"value": "old"}] * 4
+    reader.rows = [{"value": "fresh"}] * 4
+    fresh = await reader.read(force=True)
+    ordinary = await reader.read()
+    assert isinstance(fresh, ChartData)
+    assert isinstance(ordinary, ChartData)
+    assert fresh.data == ordinary.data == [{"value": "fresh"}] * 3
+    assert reader.writes == [True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refresh_reader", ["saved", "unsaved"], indirect=True)
+@pytest.mark.parametrize("survives", [True, False])
+async def test_refresh_false_delete_warns_only_for_surviving_key(
+    refresh_reader: Any, monkeypatch: pytest.MonkeyPatch, survives: bool
+) -> None:
+    """Backend False can mean either a missing key or failed removal."""
+    reader = refresh_reader
+    if survives:
+        reader.cache.set(
+            "limit-3", {"result": chart_data_command_result([{"value": "old"}] * 3)}
+        )
+    monkeypatch.setattr(reader.cache, "delete", lambda key: False)
+    reader.rows = [{"value": "fresh"}] * 4
+    fresh = await reader.read(force=True)
+    assert isinstance(fresh, ChartData)
+    assert fresh.data == [{"value": "fresh"}] * 3
+    assert (
+        any("cache invalidation was incomplete" in item for item in fresh.insights)
+        is survives
+    )

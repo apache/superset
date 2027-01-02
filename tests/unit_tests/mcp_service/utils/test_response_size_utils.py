@@ -1310,8 +1310,7 @@ class TestTruncateQueryResult:
         assert get_response_size_bytes(result) > 50
         assert notes
 
-    @pytest.mark.parametrize("marker", ["", "\n[CSV truncated]"])
-    def test_truncates_csv_scalar_field_when_rows_empty(self, marker: str) -> None:
+    def test_truncates_csv_scalar_field_when_rows_empty(self) -> None:
         """CSV exports carry their payload in ``csv_data`` with ``data=[]``."""
         response: dict[str, Any] = {
             "chart_id": 1,
@@ -1319,14 +1318,13 @@ class TestTruncateQueryResult:
             "csv_data": "col_0,col_1\n" + ("value,value\n" * 2000),
             "format": "csv",
         }
-        with patch.dict(_STRING_FIELD_TRUNCATION_MARKERS, {"csv_data": marker}):
-            result, was_truncated, notes = truncate_query_result(
-                response, 500, tool_name="get_chart_data"
-            )
+        result, was_truncated, notes = truncate_query_result(
+            response, 500, tool_name="get_chart_data"
+        )
         assert was_truncated is True
         assert isinstance(result, dict)
         assert len(result["csv_data"]) < len(response["csv_data"])
-        assert result["csv_data"].endswith(marker)
+        assert result["csv_data"].endswith("\n")
         assert get_response_size_bytes(result) <= 500
         assert any("CSV" in n for n in notes)
 
@@ -1515,3 +1513,295 @@ def test_layout_component_size_advice_omits_inactive_flag(
     )
     assert "include_components=false" not in message
     assert "components_limit" not in message
+
+
+@pytest.mark.parametrize("limit", [1, 2, 10, 100])
+def test_empty_component_retry_shrinks_or_stops(limit: int) -> None:
+    """An empty page must not loop or skip components."""
+    from superset.mcp_service.utils.response_size_utils import _list_continuation
+
+    request = {"identifier": 1, "components_offset": 7, "components_limit": limit}
+    call = _list_continuation("get_dashboard_layout", "components", 0, {}, request)
+    if limit == 1:
+        assert call is None
+    else:
+        assert call is not None
+        assert call["arguments"]["components_offset"] == 7
+        assert 1 <= call["arguments"]["components_limit"] < limit
+
+
+def test_tabs_only_truncation_has_no_repeat_call() -> None:
+    """The tab tree has no pagination parameters."""
+    from superset.mcp_service.utils.response_size_utils import _list_continuation
+
+    request = {"identifier": 1, "tabs_only": True}
+    for field in ("tabs", "tab_tree"):
+        assert _list_continuation("get_dashboard_layout", field, 1, {}, request) is None
+
+
+@pytest.mark.parametrize("field", ["tabs", "tab_tree"])
+@pytest.mark.parametrize("tab", ["TAB-1", "overview/details"])
+def test_tab_list_continuation_preserves_scope(field: str, tab: str) -> None:
+    """A smaller tab summary must retain the requested subtree."""
+    from superset.mcp_service.dashboard.schemas import GetDashboardLayoutRequest
+    from superset.mcp_service.utils.response_size_utils import describe_truncated_lists
+
+    request = {"identifier": 1, "tab": tab}
+    report = describe_truncated_lists(
+        "get_dashboard_layout",
+        {"id": 1, field: [{"id": "TAB-1"}, {"id": "TAB-2"}]},
+        {"id": 1, field: [{"id": "TAB-1"}]},
+        {"request": request},
+    )
+    continuation = report[field]["continuation"]
+    assert continuation["tool"] == "get_dashboard_layout"
+    retry = GetDashboardLayoutRequest.model_validate(
+        continuation["arguments"]["request"]
+    )
+    assert retry.identifier == 1
+    assert retry.tabs_only is True
+    assert retry.tab == tab
+
+
+@pytest.mark.parametrize("field", ["tabs", "tab_tree"])
+def test_untabbed_list_has_no_tab_tree_continuation(field: str) -> None:
+    """Tab discovery cannot represent an untabbed-only scope."""
+    from superset.mcp_service.utils.response_size_utils import _list_continuation
+
+    assert (
+        _list_continuation(
+            "get_dashboard_layout",
+            field,
+            1,
+            {},
+            {"identifier": 1, "untabbed_only": True},
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "tool", ["get_chart_info", "get_dashboard_info", "get_dataset_info"]
+)
+def test_single_field_truncation_has_no_repeat_call(tool: str) -> None:
+    """Re-selecting the same field would return the same truncated list."""
+    from superset.mcp_service.utils.response_size_utils import _list_continuation
+
+    request = {"identifier": 1, "select_columns": ["tags"]}
+    assert _list_continuation(tool, "tags", 1, {}, request) is None
+    assert _list_continuation(tool, "tags", 1, {"id": 1}, {}) == {
+        "tool": tool,
+        "arguments": request,
+    }
+
+
+def test_size_cut_marks_only_shortened_chart_results() -> None:
+    """The chart aggregates cuts without changing complete sibling results."""
+    result, cut, _ = truncate_query_result(
+        {
+            "data": [],
+            "truncated": False,
+            "query_results": [
+                {"data": [{"value": "x" * 10000}], "truncated": False},
+                {"data": [], "truncated": False},
+            ],
+        },
+        1000,
+        tool_name="get_chart_data",
+    )
+    assert cut
+    assert isinstance(result, dict)
+    assert result["truncated"] is True
+    assert [item["truncated"] for item in result["query_results"]] == [True, False]
+
+
+@pytest.mark.parametrize("prior_truncated", [False, None, True])
+@pytest.mark.parametrize("max_bytes", [600, 1200, 10000])
+def test_csv_size_cut_reports_complete_record_count(
+    prior_truncated: bool | None, max_bytes: int
+) -> None:
+    """CSV size cuts must not retain the original completeness or row count."""
+    import csv
+    from io import StringIO
+
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["value"])
+    rows = [[f'row {index}, "quoted"\r\n雪' * 10] for index in range(10)]
+    writer.writerows(rows)
+    response = {
+        "data": [],
+        "csv_data": output.getvalue(),
+        "format": "csv",
+        "row_count": len(rows),
+        "total_rows": len(rows) if prior_truncated is False else None,
+        "truncated": prior_truncated,
+        "row_limit": 100,
+        "limit_reached": False,
+        "summary": "CSV export with 10 rows",
+    }
+    result, cut, _ = truncate_query_result(response, max_bytes, "get_chart_data")
+    assert isinstance(result, dict)
+    if max_bytes < 10000:
+        assert cut
+        assert result["truncated"] is True
+        assert result["_response_truncated"] is True
+        returned = list(csv.reader(StringIO(result["csv_data"]), strict=True))
+        assert returned[0] == ["value"]
+        assert returned[1:] == rows[: result["row_count"]]
+        assert result["row_count"] < len(rows)
+        assert result["summary"] == (
+            f"{result['row_count']} rows returned (size truncated)."
+        )
+    else:
+        assert not cut
+        assert result == response
+    assert result["total_rows"] == response["total_rows"]
+    assert result["row_limit"] == 100
+    assert result["limit_reached"] is False
+    assert get_response_size_bytes(result) <= max_bytes
+    assert response["truncated"] is prior_truncated
+    assert response["row_count"] == 10
+
+
+@pytest.mark.parametrize("quoted", [False, True])
+@pytest.mark.parametrize("terminator", ["\n", "\r\n", "\r"])
+@pytest.mark.parametrize("final_terminator", [False, True])
+def test_csv_size_cut_accepts_fields_above_reader_limit(
+    quoted: bool, terminator: str, final_terminator: bool
+) -> None:
+    """A large later cell cannot prevent returning the fitting complete prefix."""
+    import csv
+    from io import StringIO
+
+    limit = csv.field_size_limit()
+    output = StringIO(newline="")
+    writer = csv.writer(output, lineterminator=terminator)
+    writer.writerow(["value"])
+    writer.writerow(["small"])
+    large = ('雪, "quoted"\r\n' if quoted else "x") * (limit + 1)
+    writer.writerow([large])
+    writer.writerow(["last"])
+    value = output.getvalue()
+    if not final_terminator:
+        value = value[: -len(terminator)]
+    response = {
+        "data": [],
+        "csv_data": value,
+        "format": "csv",
+        "row_count": 3,
+        "total_rows": 3,
+        "truncated": False,
+    }
+
+    result, cut, notes = truncate_query_result(response, 1000, "get_chart_data")
+
+    assert cut
+    assert isinstance(result, dict)
+    assert result["csv_data"] == f"value{terminator}small{terminator}"
+    assert result["row_count"] == 1
+    assert result["truncated"] is True
+    assert result["total_rows"] == 3
+    assert "1 of 3 rows" in notes[0]
+    assert get_response_size_bytes(result) <= 1000
+    assert csv.field_size_limit() == limit
+    assert response["csv_data"] == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "\r\n\r\n",
+        'a,b\nplain"quote,"quoted,field"\n',
+        'a,b\r\n"",\r\n"escaped""quote","multiline\r\ncell"',
+        'a,b\r"one",two\rthree,',
+    ],
+)
+def test_csv_record_boundaries_match_strict_reader(value: str) -> None:
+    """The boundary scanner must preserve the exporter dialect's record framing."""
+    import csv
+    from io import StringIO
+
+    from superset.mcp_service.utils.response_size_utils import _csv_record_ends
+
+    source = StringIO(value, newline="")
+    ends = [source.tell() for _ in csv.reader(source, strict=True)]
+    assert _csv_record_ends(value) == ends
+
+
+@pytest.mark.parametrize("value", ['value\n"unterminated', 'value\n"closed"x\n'])
+def test_csv_record_boundaries_reject_malformed_quotes(value: str) -> None:
+    """Invalid quoted cells retain the strict reader's failure behavior."""
+    import csv
+
+    from superset.mcp_service.utils.response_size_utils import _csv_record_ends
+
+    with pytest.raises(csv.Error):
+        _csv_record_ends(value)
+
+
+@pytest.mark.parametrize("section", ["columns", "metrics"])
+@pytest.mark.parametrize("returned,page_size", [(3, 10), (0, 10), (0, 1)])
+def test_dataset_items_continuation_preserves_discovery_offset(
+    section: str, returned: int, page_size: int
+) -> None:
+    """A cut discovery page retries its missing suffix, never legacy metadata."""
+    from superset.mcp_service.dataset.schemas import GetDatasetInfoRequest
+    from superset.mcp_service.utils.response_size_utils import describe_truncated_lists
+
+    request = {
+        "identifier": 7,
+        "discovery": {
+            "section": section,
+            "search": "amount",
+            "page": 3,
+            "page_size": page_size,
+        },
+    }
+    payload: dict[str, Any] = {
+        "source": {"id": 7},
+        "section": section,
+        "page": 3,
+        "page_size": page_size,
+        "items": list(range(page_size)),
+    }
+    report = describe_truncated_lists(
+        "get_dataset_info",
+        payload,
+        {**payload, "items": payload["items"][:returned]},
+        {"request": request},
+    )
+    continuation = report["items"]["continuation"]
+    if page_size == 1:
+        assert continuation is None
+        return
+    assert continuation["tool"] == "get_dataset_info"
+    args = continuation["arguments"]["request"]
+    validated = GetDatasetInfoRequest.model_validate(args)
+    assert validated.identifier == 7
+    assert validated.discovery is not None
+    assert validated.discovery.section == section
+    assert validated.discovery.search == "amount"
+    assert validated.discovery.page_size == 1
+    assert validated.discovery.page == 2 * page_size + returned + 1
+
+
+@pytest.mark.parametrize("scope", [{"tab": "TAB-1"}, {"untabbed_only": True}])
+def test_scoped_layout_chart_truncation_has_no_unscoped_continuation(
+    scope: dict[str, str | bool],
+) -> None:
+    """Do not advertise dashboard-wide chart discovery as a scoped remainder."""
+    from superset.mcp_service.utils.response_size_utils import describe_truncated_lists
+
+    report = describe_truncated_lists(
+        "get_dashboard_layout",
+        {"id": 1, "charts": [{"chart_id": 2}, {"chart_id": 3}]},
+        {"id": 1, "charts": [{"chart_id": 2}]},
+        {"request": {"identifier": 1, **scope}},
+    )
+    assert report["charts"] == {
+        "returned": 1,
+        "total": 2,
+        "continuation": None,
+    }

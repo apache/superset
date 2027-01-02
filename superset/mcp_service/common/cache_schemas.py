@@ -23,6 +23,7 @@ existing cache infrastructure including query result cache, metadata cache,
 form data cache, and dashboard cache.
 """
 
+from datetime import datetime
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field, model_validator
@@ -170,12 +171,27 @@ class CacheStatus(BaseModel):
     )
 
     cache_age_seconds: int | None = Field(
-        default=None, description="Age of cached data in seconds, if served from cache"
+        default=None,
+        description=(
+            "Seconds since the cached rows were fetched, if served from cache; "
+            "null when unknown"
+        ),
     )
 
     cache_key: str | None = Field(
         default=None,
-        description="Cache key used (for debugging), truncated if too long",
+        description=(
+            "Query cache key. It binds the query, the datasource version and "
+            "the caller's security context (row level security, user-scoped "
+            "templates): compare two results only when their keys match."
+        ),
+    )
+    queried_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When these rows were fetched from the database (UTC). This is "
+            "query freshness, not how current the source data is."
+        ),
     )
 
     refreshed: bool = Field(

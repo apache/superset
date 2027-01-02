@@ -563,16 +563,21 @@ class Query(
         template_processor: Optional[BaseTemplateProcessor] = None,
         apply_dataset_offset: bool = False,
         sql_shifted_temporal_labels: set[str] | None = None,
+        consumed_time_grains: set[str] | None = None,
     ) -> tuple[ColumnElement, Optional[GenericDataType]]:
         """
         Turn an adhoc column into a sqlalchemy column.
         :param col: Adhoc column definition
         :param template_processor: template_processor instance
+        :param consumed_time_grains: collector for grains applied to temporal SQL
         :returns: A tuple of (SQLAlchemy column, generic column type). The
             generic type is resolved from query result column metadata when
             the adhoc label matches a known column; otherwise ``None``.
         :rtype: tuple[sqlalchemy.sql.ColumnElement, Optional[GenericDataType]]
         """
+        consumed_time_grains = (
+            set() if consumed_time_grains is None else consumed_time_grains
+        )
         label = get_column_name(col)
         sql_expression = col["sqlExpression"]
         time_grain = col.get("timeGrain")
@@ -610,6 +615,7 @@ class Query(
         sqla_column = literal_column(expression, type_=sqla_type)
 
         if is_dttm and has_timegrain:
+            consumed_time_grains.add(str(time_grain))
             sqla_column = self.db_engine_spec.get_timestamp_expr(
                 col=sqla_column,
                 pdf=pdf,

@@ -63,6 +63,14 @@ from superset.mcp_service.common.cache_schemas import (
     QueryCacheControl,
 )
 from superset.mcp_service.common.error_schemas import ChartGenerationError, MCPBaseError
+from superset.mcp_service.common.evidence_schemas import (
+    FilterStatus,
+    FROM_DTTM_DESCRIPTION,
+    NAIVE_TIME_BOUNDS_DESCRIPTION,
+    STRICT_FILTERS_DESCRIPTION,
+    TIMEZONE_DESCRIPTION,
+    TO_DTTM_DESCRIPTION,
+)
 from superset.mcp_service.common.pagination_schemas import (
     PaginatedListRequest,
     PaginatedResponse,
@@ -671,13 +679,12 @@ def serialize_chart_object(
     if not chart:
         return None
 
-    from superset.mcp_service.utils.url_utils import get_superset_base_url
+    from superset.mcp_service.utils.url_utils import chart_explore_url
     from superset.utils import json as utils_json
 
     chart_id = getattr(chart, "id", None)
-    chart_url = None
-    if chart_id:
-        chart_url = f"{get_superset_base_url()}/explore/?slice_id={chart_id}"
+    # A trashed chart (listed with deleted_state) has no Explore page.
+    chart_url = chart_explore_url(chart)
 
     # Parse form_data from the chart's params JSON string
     chart_params = getattr(chart, "params", None)
@@ -7294,10 +7301,9 @@ class GetChartDataRequest(QueryCacheControl):
     limit: int | None = Field(
         default=None,
         description=(
-            "Maximum number of data rows to return. If not specified, uses the "
-            "chart's configured row limit. The response reports row_limit and "
-            "limit_reached: when true, more rows may exist, so re-read with a "
-            "higher limit before ranking (top/bottom N) or narrowing."
+            "Maximum rows; defaults to the chart's row limit. The response reports "
+            "row_limit and limit_reached. If limit_reached, more rows may exist: "
+            "raise the limit before ranking (top/bottom N) or narrowing."
         ),
     )
     extra_form_data: dict[str, Any] | None = Field(
@@ -7352,6 +7358,7 @@ class GetChartDataRequest(QueryCacheControl):
     format: Literal["json", "csv", "excel"] = Field(
         default="json", description="Data export format"
     )
+    strict_filters: bool = Field(default=False, description=STRICT_FILTERS_DESCRIPTION)
 
 
 class DataColumn(BaseModel):
@@ -7395,6 +7402,16 @@ class ChartQueryResult(BaseModel):
     )
     limit_reached: bool = Field(
         False, description="True when this query may have been cut by its row limit"
+    )
+    truncated: bool | None = Field(
+        None,
+        description=(
+            "True: more rows matched than returned. False: every matching row "
+            "is returned. Null: unknown"
+        ),
+    )
+    cache_status: CacheStatus | None = Field(
+        None, description="Cache status of this query"
     )
 
 
@@ -7467,12 +7484,26 @@ class ChartData(BaseModel):
     )
 
     # Data insights
-    row_count: RowCount = Field(description="Rows returned")
+    row_count: RowCount = Field(description="Rows returned in data")
     total_rows: OptionalRowCount = Field(
-        description="Total rows of the first query; null when unknown"
+        description=(
+            "Matching rows of the first query before output slicing when known; "
+            "null when input coverage is unknown"
+        )
     )
     row_limit: int | None = Field(
-        None, description="Row limit the query ran with (saved or requested)"
+        None,
+        description=(
+            "Effective row limit: the smaller of the query and output slice limits"
+        ),
+    )
+    truncated: bool | None = Field(
+        None,
+        description=(
+            "True: more rows matched than any query returned. False: every "
+            "query returned all matching rows. Null: unknown (input counts are "
+            "unavailable or a row cap prevented a completeness check)."
+        ),
     )
     limit_reached: bool = Field(
         False,
@@ -7489,6 +7520,19 @@ class ChartData(BaseModel):
         description=(
             "extra_form_data keys that were accepted but not applied to the query"
         ),
+    )
+    filter_status: list[FilterStatus] = Field(
+        default_factory=list,
+        description=(
+            "Engine status of each extra_form_data filter, in order; time_range "
+            "is reported as __time_range"
+        ),
+    )
+    from_dttm: datetime | None = Field(None, description=FROM_DTTM_DESCRIPTION)
+    to_dttm: datetime | None = Field(None, description=TO_DTTM_DESCRIPTION)
+    timezone: str | None = Field(None, description=TIMEZONE_DESCRIPTION)
+    naive_time_bounds: bool | None = Field(
+        None, description=NAIVE_TIME_BOUNDS_DESCRIPTION
     )
 
     data_freshness: datetime | None = Field(description="When data was last updated")
@@ -7598,6 +7642,7 @@ class GetChartPreviewRequest(QueryCacheControl):
         default=20, description="ASCII chart height in lines (for ascii format)"
     )
 
+    strict_filters: bool = Field(default=False, description=STRICT_FILTERS_DESCRIPTION)
     extra_form_data: dict[str, Any] | None = Field(
         default=None,
         description=(
@@ -7780,6 +7825,10 @@ class ChartPreview(BaseModel):
     # Rich metadata
     chart_description: str = Field(
         description="Human-readable description of the chart"
+    )
+    filter_status: list[FilterStatus] = Field(
+        default_factory=list,
+        description="Engine status of each extra_form_data filter, in order",
     )
     accessibility: AccessibilityMetadata = Field(
         description="Accessibility information"

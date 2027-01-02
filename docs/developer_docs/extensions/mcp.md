@@ -123,6 +123,11 @@ values are never included.
 
 The summary section defaults when omitted and ignores search/pagination.
 Member pages carry both the dataset ID and UUID in `source`.
+If the response size guard cuts `items`, follow
+`_truncated_lists.items.continuation` instead of `next_page`: it preserves
+the discovery section/search and requests single-item pages beginning at the
+first omitted member. A null continuation means even a single-item page was
+cut; narrow the search instead of repeating that request.
 `discovery` cannot be combined with explicit `select_columns` (including its
 `columns` alias) or `column_fields`. Omitting `discovery` retains the existing
 response and field-selection behavior. Dataset routing constraints still apply.
@@ -457,6 +462,21 @@ Use consistent response structures:
 # Error response
 {"status": "error", "error": "Clear error message", "timestamp": "2024-01-01T00:00:00Z"}
 ```
+
+For `execute_sql`, `result_statement_index` identifies the zero-based entry
+in `statements` that owns the top-level rows and columns (null when no statement
+returns rows). A response-size cut sets both the overall `truncated` flag and
+that statement's flag, without changing earlier results or trailing DML.
+Statement `row_count` remains the executor's count; top-level `row_count`
+counts retained rows.
+
+For `get_chart_data` CSV exports, the response size guard removes whole CSV
+records, including records with quoted multiline cells. A size cut sets
+`truncated: true` and updates `row_count` to the number of retained data records
+(excluding the header). `total_rows` retains the known matching total, or null
+when unknown. `row_limit` and `limit_reached` still describe the query's row cap,
+not the response byte budget; `_truncation_notes` identifies the size cut. If the
+header and metadata cannot fit, the guard returns a size-limit error instead.
 
 ### Documentation
 
@@ -1079,6 +1099,16 @@ Warehouse admission failures (busy errors) fail the whole call, so callers must
 retry rather than treat them as an invalid choice or a partial result.
 `query_not_executed` distinguishes failures before execution from `query_failed`.
 OAuth errors return the existing database authentication guidance for the call.
+
+## Chart filter evidence
+
+Custom SQL chart axes report a time-grain override as applied only when the
+query compiler consumes that grain for a temporal expression. A categorical
+expression (for example, `UPPER(region)`) does not confirm a grain merely because
+the dataset also contains a timestamp column. This evidence survives result
+caching; older cache entries without expression evidence remain unconfirmed.
+URL previews cannot apply relative time bounds or a time-column override: these
+are reported unresolved, and `strict_filters` refuses the link.
 
 ## Saved metric display formats
 

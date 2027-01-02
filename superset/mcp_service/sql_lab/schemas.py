@@ -159,7 +159,13 @@ class StatementInfo(BaseModel):
         ),
     )
     row_count: RowCount = Field(..., description="Number of rows returned/affected")
-    truncated: bool = Field(False, description="Rows omitted by the fetch cap")
+    truncated: bool | None = Field(
+        False,
+        description=(
+            "True: rows were omitted by the limit or fetch cap. Null: the "
+            "result filled a server row cap that left no room to check for more"
+        ),
+    )
     execution_time_ms: float | None = Field(
         None, description="Statement execution time in milliseconds"
     )
@@ -201,6 +207,17 @@ class ExecuteSqlResponse(BaseModel):
         ),
     )
     row_count: OptionalRowCount = Field(None, description="Number of rows returned")
+    row_limit: int | None = Field(
+        None, description="Row limit the last statement ran with, after SQL_MAX_ROW"
+    )
+    truncated: bool | None = Field(
+        None,
+        description=(
+            "True: a statement returned fewer rows than matched. False: every "
+            "matching row is returned. Null: unknown (a server row cap left no "
+            "room to check)."
+        ),
+    )
     affected_rows: OptionalRowCount = Field(
         None, description="Number of rows affected (for DML queries)"
     )
@@ -216,6 +233,10 @@ class ExecuteSqlResponse(BaseModel):
             "queries. Data is included only for earlier data-bearing statements; "
             "the last data-bearing result is at the top level."
         ),
+    )
+    result_statement_index: int | None = Field(
+        None,
+        description="Zero-based index of the statement owning top-level rows/columns.",
     )
     multi_statement_warning: str | None = Field(
         None,

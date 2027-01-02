@@ -78,6 +78,7 @@ class QueryCacheManager:
         self.applied_template_filters = applied_template_filters or []
         self.applied_filter_columns = applied_filter_columns or []
         self.rejected_filter_columns = rejected_filter_columns or []
+        self.consumed_time_grains: set[str] | None = None
         self.status = status
         self.error_message = error_message
 
@@ -120,6 +121,7 @@ class QueryCacheManager:
             self.applied_template_filters = query_result.applied_template_filters
             self.applied_filter_columns = query_result.applied_filter_columns
             self.rejected_filter_columns = query_result.rejected_filter_columns
+            self.consumed_time_grains = query_result.consumed_time_grains
             self.error_message = query_result.error_message
             self.df = query_result.df
             self.sql_rowcount = query_result.sql_rowcount
@@ -153,6 +155,7 @@ class QueryCacheManager:
                 "applied_template_filters": self.applied_template_filters,
                 "applied_filter_columns": self.applied_filter_columns,
                 "rejected_filter_columns": self.rejected_filter_columns,
+                "consumed_time_grains": self.consumed_time_grains,
                 "annotation_data": self.annotation_data,
                 "sql_rowcount": self.sql_rowcount,
                 "semantic_cache_status": self.semantic_cache_status,
@@ -234,6 +237,9 @@ class QueryCacheManager:
                 query_cache.rejected_filter_columns = cache_value.get(
                     "rejected_filter_columns", []
                 )
+                query_cache.consumed_time_grains = cache_value.get(
+                    "consumed_time_grains"
+                )
                 query_cache.status = QueryStatus.SUCCESS
                 query_cache.is_loaded = True
                 query_cache.is_cached = True
@@ -301,9 +307,11 @@ class QueryCacheManager:
     def delete(
         key: str | None,
         region: CacheRegion = CacheRegion.DEFAULT,
-    ) -> None:
+    ) -> bool | None:
+        """Delete a key, preserving the backend outcome for callers to verify."""
         if key:
-            _cache[region].delete(key)
+            return _cache[region].delete(key)
+        return None
 
     @staticmethod
     def has(

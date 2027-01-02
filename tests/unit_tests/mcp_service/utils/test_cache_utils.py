@@ -27,6 +27,7 @@ from superset.mcp_service.utils.cache_utils import (
     apply_cache_control_to_query_context,
     get_cache_key_info,
     get_cache_status_from_result,
+    get_query_cache_statuses,
     should_use_metadata_cache,
 )
 
@@ -43,6 +44,16 @@ def test_get_cache_status_from_result_reads_from_queries_list() -> None:
 
     assert status.cache_hit is True
     assert status.cache_type == "query"
+
+
+def test_cache_status_preserves_distinct_long_query_keys() -> None:
+    """Queries sharing a display prefix must still have distinct cache evidence."""
+    prefix = "a" * 63
+    keys = [prefix + "1", prefix + "2"]
+    result = {"queries": [{"cache_key": key} for key in keys]}
+
+    assert get_cache_status_from_result(result).cache_key == keys[0]
+    assert [status.cache_key for status in get_query_cache_statuses(result)] == keys
 
 
 def test_get_cache_status_from_result_falls_back_to_top_level_dict() -> None:

@@ -20,6 +20,8 @@ URL utilities for MCP service
 """
 
 import logging
+from datetime import datetime
+from typing import Any
 from urllib.parse import urlparse
 
 from flask import current_app
@@ -55,6 +57,45 @@ def get_superset_base_url() -> str:
         return default_url
     except Exception:
         return default_url
+
+
+def is_soft_deleted(obj: Any) -> bool:
+    """Whether an object is in the trash: its pages no longer resolve."""
+    deleted_at = getattr(obj, "deleted_at", None)
+    return isinstance(deleted_at, datetime) or (
+        isinstance(deleted_at, str) and bool(deleted_at)
+    )
+
+
+def resolvable_url(obj: Any, url: str | None) -> str | None:
+    """Return ``url`` only if it can resolve; a trashed object's page cannot."""
+    return None if url is None or is_soft_deleted(obj) else url
+
+
+def chart_explore_url(chart: Any, *, check_access: bool = False) -> str | None:
+    """Explore URL for a chart, or None when the link would not resolve.
+
+    A trashed chart has no Explore page. With ``check_access``, a chart the
+    calling user cannot open (for example one reached through a dashboard
+    listing) gets no link either.
+    """
+    chart_id = getattr(chart, "id", None)
+    if not chart_id or is_soft_deleted(chart):
+        return None
+    if check_access and not can_open_chart(chart):
+        return None
+    return f"{get_superset_base_url()}/explore/?slice_id={chart_id}"
+
+
+def can_open_chart(chart: Any) -> bool:
+    """Whether the calling user can open the chart; an unknown answer is no."""
+    from superset import security_manager
+
+    try:
+        return bool(security_manager.can_access_chart(chart))
+    except Exception:  # noqa: BLE001 - an unknown answer is not access
+        logger.debug("Could not check access to chart %s", getattr(chart, "id", None))
+        return False
 
 
 def extract_permalink_key_from_url(url: str | None) -> str | None:

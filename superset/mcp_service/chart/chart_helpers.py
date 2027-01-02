@@ -38,7 +38,7 @@ from superset.mcp_service.dashboard_scope import (
     merge_semantic_selection_sources,
     SEMANTIC_SELECTION_MEMBER_KEYS,
 )
-from superset.utils.core import ExtraFiltersReasonType
+from superset.utils.core import DTTM_ALIAS, ExtraFiltersReasonType
 
 if TYPE_CHECKING:
     from superset.mcp_service.chart.schemas import AppliedDashboardFilter, ChartInfo
@@ -464,6 +464,67 @@ def merge_extra_form_data_filters_into_query(
 
         # Like a dashboard range, it is extra only over unbounded saved ranges.
         mark_dashboard_time_range_filters(query.get("filters") or [])
+    record_applied_time_overrides(query, extra_form_data)
+
+
+# Request-level temporal overrides the engine reports through
+# ``applied_time_extras``, keyed by its pseudo-filter column.
+TIME_OVERRIDE_REPORT_COLUMNS = (
+    ("time_grain_sqla", "__time_grain"),
+    ("granularity_sqla", "__time_col"),
+)
+
+
+def record_applied_time_overrides(
+    query: dict[str, Any], extra_form_data: dict[str, Any] | None
+) -> None:
+    """Report a request's time grain or time column override to the engine.
+
+    The engine builds ``__time_grain`` and ``__time_col`` filter status only
+    from ``applied_time_extras``, which Explore fills from legacy extra filters
+    alone. Legacy queries consume the extras grain through time grouping;
+    modern axes consume their own ``BASE_AXIS.timeGrain`` instead.
+    """
+    if not extra_form_data:
+        return
+    carried = {
+        "time_grain_sqla": (query.get("extras") or {}).get("time_grain_sqla"),
+        "granularity_sqla": query.get("granularity"),
+    }
+    # ChartDataQueryObjectSchema renames legacy groupby to columns before the
+    # engine decides whether metrics require grouping those columns.
+    columns = query.get("groupby") or query.get("columns") or []
+    is_timeseries = query.get("is_timeseries")
+    if is_timeseries is None:
+        is_timeseries = DTTM_ALIAS in columns
+    legacy_grain_is_effective = bool(query.get("granularity")) and (
+        is_timeseries
+        or (query.get("metrics") is not None and query["granularity"] in columns)
+    )
+    applied = dict(query.get("applied_time_extras") or {})
+    for key, column in TIME_OVERRIDE_REPORT_COLUMNS:
+        value = extra_form_data.get(key)
+        if key == "time_grain_sqla":
+            # Match adhoc_column_to_sqla's grain carrier, not a dormant
+            # extras value or an unrelated adhoc column's timeGrain.
+            axis_consumes_grain = any(
+                isinstance(col, dict)
+                and col.get("columnType") == "BASE_AXIS"
+                and col.get("timeGrain") == value
+                for col in columns
+            )
+            if value and (
+                axis_consumes_grain
+                or (legacy_grain_is_effective and carried[key] == value)
+            ):
+                applied[column] = value
+            else:
+                applied.pop(column, None)
+            continue
+        if value and carried[key] == value:
+            applied[column] = value
+    if applied or "applied_time_extras" in query:
+        query["applied_time_extras"] = applied
 
 
 def _deck_gl_spatial_cols(spatial: dict[str, Any] | None) -> list[str]:
@@ -1311,6 +1372,8 @@ def build_query_dicts_from_form_data(
             query.setdefault("extras", {})["semantic_selection_version"] = (
                 selection_version
             )
+    for query in queries:
+        record_applied_time_overrides(query, extra_form_data)
     return queries
 
 

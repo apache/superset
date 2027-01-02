@@ -216,9 +216,11 @@ and a short `completeness_note`; shared guidance appears once on `DashboardData`
 each query layer uses its own executed limit to assess completeness. Example rows
 are not the full population. When an executed query uses post-processing that can collapse or replace input rows
 (aggregate, boxplot, histogram, grouped pivot, prophet, resample, rolling, or an
-unknown/custom operation), output row counts cannot establish input coverage. For these queries,
+unknown/custom operation), output row counts cannot establish input coverage. When the engine's pre-processing row count is missing or reaches the query limit,
 `total_rows` is null and `truncated=true` conservatively signals unverified input
-coverage, not observed truncation. This applies to timeseries pivots with groupby
+coverage, not observed truncation. A pre-processing row count below the query limit
+proves input coverage; in that case `truncated=false` and `total_rows` counts the
+post-processed output. This applies to timeseries pivots with groupby
 dimensions as well as distribution charts, including each layer of mixed charts.
 Pivots without groupby columns and other row-preserving operations retain ordinary
 row-count completeness checks. Check the saved chart configuration, `fetch_row_limit` and source aggregates before making
@@ -2337,6 +2339,100 @@ caching is enabled, these failed results are never cached, so a transient
 failure such as a warehouse timeout is not replayed after it clears. Dashboard
 results where every chart reports an error are also excluded from caching,
 unless every error is `NoData` (the chart's query ran and matched no rows).
+
+### Result evidence in the other data tools
+
+- `get_table` and `get_chart_data` report `truncated`, `row_limit` and
+  `total_rows`. As with `query_dataset`, a null `truncated` means the tool
+  could not determine whether more rows matched. Chart
+  queries take the probe row only when their post-processing cannot be changed
+  by it (no pivot, aggregation, sorting, ranking, contribution or time
+  comparison); otherwise a result that fills its limit reports `truncated:
+  null`. Multi-query charts report `truncated` per query in `query_results` and
+  overall at the top level. Missing input counts after collapsing
+  post-processing also produce `truncated: null`, but do not assert
+  `limit_reached` without evidence that a limit was reached. The response
+  `row_limit` is the smaller of the query limit and any output slice limit;
+  slicing a known-complete result preserves its pre-slice `total_rows`.
+  Warm chart results are reused without a probe, including UI-cached results;
+  a full cached page reports `truncated: null`. On a cache miss, eligible
+  queries use a separate probe cache key (limit + 1). A successful forced probe
+  invalidates the original-limit entry after trimming and chart-specific
+  validation. A processor-confirmed persisted probe is retained; otherwise the
+  probe entry is retired so an older probe cannot reappear. If deletion raises
+  or returns false with the key still present, fresh rows are returned with an
+  `insights` warning that later cached reads may be stale.
+- `get_dashboard_data` reports `fetch_row_limit` and `sample_rows_limit` per
+  chart. Its `truncated` flag is also true when input coverage is unverified.
+  Collapsing operations can still have verified coverage when the engine reports
+  a raw input count below the cap; the completeness note reflects that evidence.
+- `get_chart_preview` does not report `truncated`, `row_limit` or `total_rows`.
+  Use `get_chart_data` to check whether a chart result is complete.
+- `execute_sql` probes past an explicit `limit` and
+  reports `truncated` for the last statement and at the top level.
+- `get_table`, `get_chart_data`, `get_dashboard_data` and `get_chart_preview`
+  report `filter_status`.
+  A `time_grain_sqla` or `granularity_sqla` override in `extra_form_data` is
+  reported as `__time_grain` or `__time_col`. It is `applied` only when the
+  executed query carried the override and the engine found a temporal column
+  for it. Modern chart axes, including Waterfall and ECharts Time-series,
+  carry the consumed grain in `BASE_AXIS.timeGrain`; they do not require
+  legacy `granularity` or `is_timeseries` fields to confirm that override.
+  A categorical dataset column on that axis does not consume the grain,
+  even if another dataset column is temporal; its override remains
+  `unresolved` and strict mode refuses it.
+  A grain retained only in query extras, without a timeseries or
+  grouped temporal column using it, remains `unresolved`; strict mode refuses
+  that dormant override.
+  It lists each requested filter (for charts, each
+  `extra_form_data` filter; an extra `time_range` is reported as
+  `__time_range`) as `applied`, `rejected` or `unresolved` from the engine
+  payload, never from the request. A chart is only as filtered as its worst
+  query reports. The `url` format of `get_chart_preview` runs no query, so its
+  filters are `unresolved`, including a `time_range: "No filter"` reset: the
+  link retains saved chart state rather than carrying `extra_form_data`.
+  With `strict_filters: true`, `get_table`,
+  `get_chart_data` and `get_chart_preview` return a `FilterNotApplied` error
+  instead of rows when any filter is not `applied`. `get_dashboard_data` applies
+  it per chart: a chart with an unconfirmed filter is listed with
+  `error_type: "FilterNotApplied"` and no rows, and the other charts are still
+  returned.
+- `apply_dashboard_filters` lists each filter's `chart_scope`: `in_scope`,
+  `out_of_scope` or `excluded`, from the filter's saved scope. An in-scope
+  chart still filters only if its dataset has the column; `get_dashboard_data`
+  reports what the engine applied.
+- `from_dttm` is inclusive and `to_dttm` exclusive. `timezone` names the zone
+  of the bounds; when `naive_time_bounds` is `true` the bounds carry no offset,
+  relative ranges were resolved on the server clock in that zone, and the
+  bounds are compared with column values as wall-clock literals. For semantic
+  views, both timezone fields are null because the provider determines how to
+  interpret the bounds. For a report
+  period pass `start_date`/`end_date` (both inclusive) to `query_dataset` or
+  `get_table`; an explicit range ending on the last day of a month warns that
+  the day is excluded.
+- `query_dataset` and `get_table` return `metric_definitions` (each requested
+  metric's expression when available: SQL for datasets, or a provider-specific
+  expression that may not be SQL for semantic views). `cache_status.cache_key`
+  is the full query cache key when available. It reflects the query, the
+  datasource version and the caller's security context. Compare keys only
+  when both are non-null. A match does not establish that the underlying
+  data stayed the same. `cache_status.queried_at` is
+  when the rows were fetched, which is query freshness, not source-data
+  freshness. Multi-query charts report `cache_status` per query.
+- CSV size cuts retain only complete records, including quoted multiline
+  cells. A cell larger than the CSV reader's default field limit does not
+  prevent returning an earlier prefix that fits the response budget.
+- When the response size guard cuts a list in an info tool,
+  `_truncated_lists` names it with `returned`, `total` and a `continuation`
+  tool call, or null if no narrower call is available (for example, a truncated
+  tab tree in `tabs_only` mode or a tab-/untabbed-scoped chart list, which
+  `list_charts` cannot page within that layout scope). Pass the continuation's `arguments` directly to
+  the named tool; they already include the `request` wrapper.
+  A tab-list continuation retains the requested `tab` subtree when switching
+  to `tabs_only`; it does not broaden the result to the whole dashboard.
+  `get_dataset_info` also reports `total_column_count`,
+  `total_metric_count`, `columns_truncated` and `metrics_truncated`, and
+  `get_dashboard_info` reports `native_filter_count`.
 
 ### Overriding a saved chart's time grain
 

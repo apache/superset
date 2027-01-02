@@ -577,9 +577,188 @@ INFO_TOOLS = frozenset(
         "get_chart_info",
         "get_dataset_info",
         "get_dashboard_info",
+        "get_dashboard_layout",
         "get_instance_info",
     }
 )
+
+# Info tools that accept ``identifier`` and ``select_columns``: a cut list
+# can be re-read on its own.
+_SELECTABLE_INFO_TOOLS = frozenset(
+    {"get_chart_info", "get_dataset_info", "get_dashboard_info"}
+)
+_CONTINUATION_PAGE_SIZE = 100
+_EMPTY_PAGE_RETRY_LIMIT = 10
+_DASHBOARD_CHART_TOOLS = frozenset({"get_dashboard_info", "get_dashboard_layout"})
+
+
+def _request_arguments(params: dict[str, Any] | None) -> dict[str, Any]:
+    """The tool's own arguments, unwrapping ``{"request": {...}}``."""
+    from superset.utils import json
+
+    request: Any = (params or {}).get("request", params or {})
+    if isinstance(request, str):
+        try:
+            request = json.loads(request)
+        except (TypeError, ValueError):
+            request = {}
+    return request if isinstance(request, dict) else {}
+
+
+def _component_continuation(
+    request: dict[str, Any], returned: int
+) -> dict[str, Any] | None:
+    """Advance by the retained prefix, or shrink an empty page until it fits."""
+    offset = request.get("components_offset")
+    limit = returned
+    if not limit:
+        previous = request.get("components_limit", 100)
+        if not isinstance(previous, int) or previous <= 1:
+            return None
+        limit = min(_EMPTY_PAGE_RETRY_LIMIT, previous // 2)
+    return {
+        "tool": "get_dashboard_layout",
+        "arguments": {
+            **request,
+            "components_offset": (offset if isinstance(offset, int) else 0) + returned,
+            "components_limit": limit,
+        },
+    }
+
+
+def _dataset_items_continuation(
+    request: dict[str, Any], payload: dict[str, Any], returned: int
+) -> dict[str, Any] | None:
+    """Resume discovery at the first omitted member, or stop at one item."""
+    discovery = request.get("discovery")
+    if not isinstance(discovery, dict):
+        return None
+    page_size = payload.get("page_size", 25)
+    page = payload.get("page", 1)
+    if not returned and page_size == 1:
+        return None
+    # Single-item pages can represent any suffix offset without skipping
+    # members when the original page size is not divisible by the cut.
+    return {
+        "tool": "get_dataset_info",
+        "arguments": {
+            **request,
+            "discovery": {
+                **discovery,
+                "page": (page - 1) * page_size + returned + 1,
+                "page_size": 1,
+            },
+        },
+    }
+
+
+def _chart_list_continuation(
+    tool_name: str, request: dict[str, Any], identifier: Any
+) -> dict[str, Any] | None:
+    """Avoid broadening layout scope when chart discovery cannot preserve it."""
+    if tool_name == "get_dashboard_layout" and (
+        request.get("tab") is not None or request.get("untabbed_only")
+    ):
+        # list_charts cannot restrict results to a layout subtree.
+        return None
+    return {
+        "tool": "list_charts",
+        "arguments": {
+            "filters": [{"col": "dashboards", "opr": "eq", "value": identifier}],
+            "page_size": _CONTINUATION_PAGE_SIZE,
+        },
+    }
+
+
+def _tab_list_continuation(
+    request: dict[str, Any], identifier: Any
+) -> dict[str, Any] | None:
+    """Reduce tabs to summaries without broadening the original subtree."""
+    if request.get("tabs_only") or request.get("untabbed_only"):
+        return None
+    arguments = {"identifier": identifier, "tabs_only": True}
+    if request.get("tab") is not None:
+        arguments["tab"] = request["tab"]
+    return {"tool": "get_dashboard_layout", "arguments": arguments}
+
+
+def _list_continuation(
+    tool_name: str,
+    field: str,
+    returned: int,
+    payload: dict[str, Any],
+    params: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """The tool call that returns the rest of a list the size guard cut."""
+    request = _request_arguments(params)
+    identifier = payload.get("id")
+    if identifier is None:
+        identifier = request.get("identifier")
+    if tool_name == "get_dataset_info" and field == "items":
+        return _dataset_items_continuation(request, payload, returned)
+    if tool_name == "get_dataset_info" and field in {"columns", "metrics"}:
+        return {
+            "tool": "get_dataset_info",
+            "arguments": {
+                "identifier": identifier,
+                "discovery": {
+                    "section": field,
+                    "page": 1,
+                    "page_size": _CONTINUATION_PAGE_SIZE,
+                },
+            },
+        }
+    if field == "charts" and tool_name in {
+        "get_dashboard_info",
+        "get_dashboard_layout",
+    }:
+        return _chart_list_continuation(tool_name, request, identifier)
+    if tool_name == "get_dashboard_layout":
+        if field == "components":
+            return _component_continuation(request, returned)
+        if field in {"tabs", "tab_tree"}:
+            return _tab_list_continuation(request, identifier)
+    if (
+        tool_name in _SELECTABLE_INFO_TOOLS
+        and identifier is not None
+        and request.get("select_columns") != [field]
+    ):
+        return {
+            "tool": tool_name,
+            "arguments": {"identifier": identifier, "select_columns": [field]},
+        }
+    return None
+
+
+def describe_truncated_lists(
+    tool_name: str,
+    original: dict[str, Any],
+    truncated: dict[str, Any],
+    params: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Report each top-level list the size guard cut, and how to read the rest.
+
+    ``original`` is the payload before truncation. Each entry gives the items
+    returned, the items the payload had, and a ``continuation`` tool call
+    (``{"tool": ..., "arguments": ...}``) or null when no tool can page it.
+    """
+    report: dict[str, dict[str, Any]] = {}
+    for field, value in original.items():
+        kept = truncated.get(field)
+        if not isinstance(value, list) or not isinstance(kept, list):
+            continue
+        if len(kept) >= len(value):
+            continue
+        continuation = _list_continuation(tool_name, field, len(kept), original, params)
+        if continuation is not None:
+            continuation["arguments"] = {"request": continuation["arguments"]}
+        report[field] = {
+            "returned": len(kept),
+            "total": len(value),
+            "continuation": continuation,
+        }
+    return report
+
 
 # Data-query tools that return tabular results.  When the response exceeds the
 # byte limit, these tools are truncated by dropping tail rows rather than
@@ -1235,6 +1414,21 @@ _DEFAULT_ROW_LIMIT_ADVICE = (
 )
 
 
+def _copy_result_statement(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Copy the promoted SQL statement before changing its completeness flag."""
+    statements = data.get("statements")
+    index = data.get("result_statement_index")
+    if (
+        isinstance(statements, list)
+        and isinstance(index, int)
+        and 0 <= index < len(statements)
+    ):
+        data["statements"] = list(statements)
+        statement = data["statements"][index] = dict(statements[index])
+        return statement
+    return None
+
+
 def _truncate_rows_field(
     data: dict[str, Any],
     row_field: str,
@@ -1242,6 +1436,7 @@ def _truncate_rows_field(
     advice: str,
     *,
     query_dataset: bool = False,
+    execute_sql: bool = False,
 ) -> list[str] | None:
     """Try to bisect ``data[row_field]`` down to fit the limit.
 
@@ -1255,9 +1450,18 @@ def _truncate_rows_field(
 
     original_metadata = {
         key: data[key]
-        for key in ("summary", "warnings", "total_rows", "row_count", "truncated")
+        for key in (
+            "summary",
+            "warnings",
+            "total_rows",
+            "row_count",
+            "truncated",
+            "statements",
+        )
         if key in data
     }
+
+    statement = _copy_result_statement(data) if execute_sql else None
 
     def update_metadata(kept: int) -> None:
         """Measure exactly the metadata that will accompany this row prefix."""
@@ -1278,6 +1482,8 @@ def _truncate_rows_field(
             data["row_count"] = kept
         if "truncated" in data:
             data["truncated"] = True
+        if statement is not None:
+            statement["truncated"] = True
 
     kept = _bisect_row_limit(data, row_field, original_rows, max_bytes, update_metadata)
     if kept < original_count:
@@ -1286,7 +1492,14 @@ def _truncate_rows_field(
     # No rows were dropped, so restore the original metadata.
     del data["_response_truncated"]
     del data["_truncation_notes"]
-    for key in ("summary", "warnings", "total_rows", "row_count", "truncated"):
+    for key in (
+        "summary",
+        "warnings",
+        "total_rows",
+        "row_count",
+        "truncated",
+        "statements",
+    ):
         if key in original_metadata:
             data[key] = original_metadata[key]
         else:
@@ -1317,19 +1530,26 @@ def _truncate_chart_query_results(
 
     original_count = sum(len(rows) for rows in originals[1:])
     counted_results = [data, *results_with_data]
-    original_counts = [
-        {"row_count": result["row_count"]} if "row_count" in result else {}
+    metadata_keys = ("row_count", "truncated")
+    original_metadata = [
+        {key: result[key] for key in metadata_keys if key in result}
         for result in counted_results
     ]
 
     def apply_cap(cap: int) -> int:
         """Update rows and their exact response-wide truncation metadata."""
-        for rows, original in zip(row_lists, originals, strict=False):
+        kept_count = sum(min(cap, len(rows)) for rows in originals[1:])
+        for result, rows, original, metadata in zip(
+            counted_results, row_lists, originals, original_metadata, strict=True
+        ):
             rows[:] = original[:cap]
-        kept_count = sum(len(rows) for rows in row_lists[1:])
-        data["row_count"] = len(row_lists[0])
-        for result in results_with_data:
-            result["row_count"] = len(result["data"])
+            result["row_count"] = len(rows)
+            if "truncated" in metadata:
+                result["truncated"] = (
+                    len(rows) < len(original)
+                    or (result is data and kept_count < original_count)
+                    or metadata["truncated"]
+                )
         data["_response_truncated"] = True
         data["_truncation_notes"] = [
             f"Result truncated: {kept_count} of {original_count} rows returned "
@@ -1351,11 +1571,89 @@ def _truncate_chart_query_results(
     if kept_count >= original_count:
         del data["_response_truncated"]
         del data["_truncation_notes"]
-        for result, counts in zip(counted_results, original_counts, strict=False):
+        for result, counts in zip(counted_results, original_metadata, strict=True):
             result.pop("row_count", None)
             result.update(counts)
         return None
 
+    return data["_truncation_notes"]
+
+
+def _csv_record_ends(value: str) -> list[int]:
+    """Find record boundaries in the default CSV dialect without decoding cells.
+
+    csv.reader enforces a process-global field size limit. Scanning only the
+    framing avoids that limit without changing it for concurrent requests.
+    Quotes at field starts, doubled quotes, and quoted newlines follow the
+    same strict rules as the default reader.
+    """
+    import csv
+
+    ends: list[int] = []
+    state = "start"
+    offset = 0
+    while offset < len(value):
+        char = value[offset]
+        if state == "quoted":
+            state = "after_quote" if char == '"' else "quoted"
+        elif char == '"':
+            state = "quoted" if state in {"start", "after_quote"} else state
+        elif char == ",":
+            state = "start"
+        elif char in "\r\n":
+            if char == "\r" and value[offset + 1 : offset + 2] == "\n":
+                offset += 1
+            ends.append(offset + 1)
+            state = "start"
+        elif state == "after_quote":
+            raise csv.Error("unexpected character after closing quote")
+        else:
+            state = "unquoted"
+        offset += 1
+    if state == "quoted":
+        raise csv.Error("unexpected end of data")
+    if value and (not ends or ends[-1] < len(value)):
+        ends.append(len(value))
+    return ends
+
+
+def _truncate_csv_field(
+    data: dict[str, Any], max_bytes: int, advice: str
+) -> list[str] | None:
+    """Keep complete CSV records and measure their completeness metadata."""
+    value = data.get("csv_data")
+    if not isinstance(value, str) or not value:
+        return None
+
+    # The first boundary ends the header; the others end complete data records.
+    ends = _csv_record_ends(value)
+    original_count = len(ends) - 1
+    if not original_count:
+        return None
+
+    def apply_cap(kept: int) -> None:
+        """Include the final counts and notes in each size measurement."""
+        data["csv_data"] = value[: ends[kept]]
+        data["truncated"] = True
+        data["row_count"] = kept
+        data["summary"] = f"{kept} rows returned (size truncated)."
+        data["_response_truncated"] = True
+        data["_truncation_notes"] = [
+            f"CSV content truncated: {kept} of {original_count} rows returned "
+            f"(limit ~{max_bytes:,} bytes). {advice}"
+        ]
+
+    # The caller has already measured an oversized response. Keep the known
+    # total and the engine's row-limit evidence; this cut is a byte limit.
+    lo, hi = 0, original_count - 1
+    while lo < hi:
+        kept = (lo + hi + 1) // 2
+        apply_cap(kept)
+        if get_response_size_bytes(data) <= max_bytes:
+            lo = kept
+        else:
+            hi = kept - 1
+    apply_cap(lo)
     return data["_truncation_notes"]
 
 
@@ -1370,15 +1668,14 @@ def _truncate_named_string_field(
     """Try to bisect a scalar string field down to fit the limit.
 
     Used when there are no rows to trim and the payload lives in one named
-    string field instead — a CSV export's ``csv_data``, or a rendered-SQL
-    tool's ``sql`` field. Preserves as much of the field as fits rather than
-    cutting it to a fixed length, so a response that is only marginally over
+    string field instead, such as a rendered-SQL tool's ``sql`` field. Preserves
+    as much of the field as fits rather than cutting it to a fixed length, so
+    a response that is only marginally over
     budget keeps nearly all of its content.
 
     Args:
         label: Human-readable name for the field used in the note text
-            (defaults to ``field`` itself, e.g. ``"CSV content"`` reads
-            better than ``"Field 'csv_data'"``).
+            (defaults to ``field`` itself).
         suffix_marker: In-band marker appended to the kept prefix. Needed
             for fields whose truncated form is still *syntactically valid*
             and so could be acted on unnoticed -- a SQL statement cut before
@@ -1480,16 +1777,10 @@ def truncate_query_result(
             max_bytes,
             advice,
             query_dataset=tool_name == "query_dataset",
+            execute_sql=tool_name == "execute_sql",
         )
     if notes is None:
-        notes = _truncate_named_string_field(
-            data,
-            "csv_data",
-            max_bytes,
-            advice,
-            label="CSV content",
-            suffix_marker=_STRING_FIELD_TRUNCATION_MARKERS.get("csv_data", ""),
-        )
+        notes = _truncate_csv_field(data, max_bytes, advice)
 
     return data, notes is not None, notes or []
 

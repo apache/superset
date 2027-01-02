@@ -22,6 +22,7 @@ Tests that serialize_dashboard_object correctly handles slug and other fields.
 """
 
 from copy import deepcopy
+from datetime import datetime
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -262,12 +263,19 @@ class TestSerializeDashboardObject:
         assert result.native_filters[0].targets == []
         assert result.cross_filters_enabled is True
 
+    @patch("superset.mcp_service.utils.url_utils.can_open_chart", return_value=True)
+    @patch(
+        "superset.mcp_service.utils.url_utils.get_superset_base_url",
+        return_value="http://localhost:8088",
+    )
     @patch("superset.mcp_service.dashboard.schemas.user_can_view_data_model_metadata")
     @patch("superset.mcp_service.dashboard.schemas.get_superset_base_url")
     def test_chart_summaries_are_lightweight(
         self,
         mock_base_url,
         mock_can_view_data_model_metadata,
+        mock_chart_base_url,
+        mock_can_open_chart,
     ):
         """Charts in dashboard response should only have core fields."""
         mock_can_view_data_model_metadata.return_value = True
@@ -298,12 +306,19 @@ class TestSerializeDashboardObject:
         assert not hasattr(result.charts[0], "tags")
         assert not hasattr(result.charts[0], "editors")
 
+    @patch("superset.mcp_service.utils.url_utils.can_open_chart", return_value=True)
+    @patch(
+        "superset.mcp_service.utils.url_utils.get_superset_base_url",
+        return_value="http://localhost:8088",
+    )
     @patch("superset.mcp_service.dashboard.schemas.user_can_view_data_model_metadata")
     @patch("superset.mcp_service.dashboard.schemas.get_superset_base_url")
     def test_restricted_user_redacts_chart_datasource_name(
         self,
         mock_base_url,
         mock_can_view_data_model_metadata,
+        mock_chart_base_url,
+        mock_can_open_chart,
     ):
         mock_can_view_data_model_metadata.return_value = False
         mock_base_url.return_value = "http://localhost:8088"
@@ -1819,3 +1834,41 @@ def test_new_native_filter_inapplicable_fields_match_updates(
             ManageNativeFiltersRequest(dashboard_id=1, add=[{**base, field: None}])
         else:
             ManageNativeFiltersRequest(dashboard_id=1, add=[{**base, field: value}])
+
+
+@pytest.mark.parametrize(
+    "deleted_at,can_open",
+    [(datetime(2026, 1, 1), True), (None, False)],
+    ids=["trashed", "inaccessible"],
+)
+@patch("superset.mcp_service.utils.url_utils.get_superset_base_url")
+@patch("superset.mcp_service.dashboard.schemas.user_can_view_data_model_metadata")
+def test_dashboard_chart_link_is_omitted_when_it_cannot_resolve(
+    mock_can_view_data_model_metadata: MagicMock,
+    mock_base_url: MagicMock,
+    deleted_at: datetime | None,
+    can_open: bool,
+) -> None:
+    """A trashed chart, or one the caller cannot open, gets no Explore link."""
+    mock_can_view_data_model_metadata.return_value = True
+    mock_base_url.return_value = "http://localhost:8088"
+    chart_fields = {
+        "viz_type": "table",
+        "datasource_type": "table",
+        "datasource_id": 3,
+        "datasource_name": "sales",
+        "description": None,
+    }
+    live = MagicMock(id=5, slice_name="Live", deleted_at=None, **chart_fields)
+    other = MagicMock(id=6, slice_name="Other", deleted_at=deleted_at, **chart_fields)
+
+    def can_access(chart: MagicMock) -> bool:
+        return chart is live or can_open
+
+    with patch(
+        "superset.mcp_service.utils.url_utils.can_open_chart", side_effect=can_access
+    ):
+        result = serialize_dashboard_object(_mock_dashboard(id=1, slices=[live, other]))
+
+    urls = {chart.id: chart.url for chart in result.charts}
+    assert urls == {5: "http://localhost:8088/explore/?slice_id=5", 6: None}
