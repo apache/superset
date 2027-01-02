@@ -44,6 +44,7 @@ from sqlalchemy_continuum import version_class
 
 from superset import security_manager
 from superset.commands.base import BaseCommand
+from superset.commands.exceptions import CommandInvalidError
 from superset.exceptions import SupersetSecurityException
 from superset.extensions import db
 from superset.utils.decorators import on_error, transaction
@@ -84,6 +85,13 @@ class BaseRestoreVersionCommand(BaseCommand):
     #: handler maps it to HTTP 422 with the exception's own message, the
     #: same answer the soft-delete restore gives for the same collision.
     conflict_exc: ClassVar[type[Exception] | None] = None
+
+    #: Optional subclass override — the validation error raised when the
+    #: snapshot fails a check the entity's update path also runs (a
+    #: dashboard's native filter targets). The API handler maps it to HTTP
+    #: 422 with the error's field-keyed messages, as the update endpoint
+    #: answers the same failure.
+    invalid_exc: ClassVar[type[CommandInvalidError] | None] = None
 
     def __init__(
         self,

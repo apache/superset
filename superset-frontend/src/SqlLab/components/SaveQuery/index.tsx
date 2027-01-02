@@ -121,6 +121,12 @@ const SaveQuery = ({
   // revokes it, so an obsolete request settling later cannot re-enable the
   // buttons while a newer request is still pending.
   const submissionToken = useRef(0);
+  // Fields changed by the user since the modal was opened.
+  const labelEdited = useRef(false);
+  const descriptionEdited = useRef(false);
+  // Keeps the modal open after a save whose request lacks the newest
+  // description. Unlike `generation`, it does not hide an error about the name.
+  const descriptionEditedWhileSaving = useRef(false);
   const [showSave, setShowSave] = useState<boolean>(false);
   const [showSaveDatasetModal, setShowSaveDatasetModal] = useState(false);
   // Saving a dataset runs the SQL to introspect columns, so it needs a
@@ -156,9 +162,16 @@ const SaveQuery = ({
     remoteId: query?.remoteId || undefined,
   });
 
+  // Also covers a save that finishes after the modal was opened again. A field
+  // the user has edited since then keeps its text.
   useEffect(() => {
-    if (!isSaved) setLabel(defaultLabel);
-  }, [defaultLabel]);
+    if (!labelEdited.current) {
+      setLabel(defaultLabel);
+    }
+    if (!descriptionEdited.current) {
+      setDescription(query.description || '');
+    }
+  }, [defaultLabel, query.description]);
 
   const close = () => {
     generation.current += 1;
@@ -168,12 +181,27 @@ const SaveQuery = ({
     setSubmitting(false);
   };
 
+  // Reset from the latest query values on open rather than in close(), because
+  // close() also runs right after a save before Redux reflects the new values.
+  const setModalOpen = (open: boolean) => {
+    if (open) {
+      labelEdited.current = false;
+      descriptionEdited.current = false;
+      setLabel(defaultLabel);
+      setDescription(query.description || '');
+      setShowSave(true);
+    } else {
+      close();
+    }
+  };
+
   // A rejected save keeps the modal open with the user's input so the name
   // can be changed and the save retried.
   const submit = async (action: SaveQueryProps['onSave']) => {
     const submittedGeneration = generation.current;
     submissionToken.current += 1;
     const token = submissionToken.current;
+    descriptionEditedWhileSaving.current = false;
     setLabelError('');
     setSubmitting(true);
     try {
@@ -188,7 +216,10 @@ const SaveQuery = ({
         setSubmitting(false);
       }
     }
-    if (generation.current === submittedGeneration) {
+    if (
+      generation.current === submittedGeneration &&
+      !descriptionEditedWhileSaving.current
+    ) {
       close();
     }
   };
@@ -202,11 +233,14 @@ const SaveQuery = ({
 
   const onLabelChange = (e: ChangeEvent<HTMLInputElement>) => {
     generation.current += 1;
+    labelEdited.current = true;
     setLabel(e.target.value);
     setLabelError('');
   };
 
   const onDescriptionChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
+    descriptionEdited.current = true;
+    descriptionEditedWhileSaving.current = true;
     setDescription(e.target.value);
   };
 
@@ -272,7 +306,7 @@ const SaveQuery = ({
     <Styles className="SaveQuery">
       {shouldShowSaveButton && (
         <SaveDatasetActionButton
-          setShowSave={setShowSave}
+          setShowSave={setModalOpen}
           onSaveAsExplore={canExploreDatabase ? onSaveAsExplore : undefined}
           canSaveDataset={canSaveDataset}
         />

@@ -116,6 +116,18 @@ def test_resolve_auto_currency_prefers_cell_context_and_detects_mixed() -> None:
         )
         is currency
     )
+    # Blank or malformed entries alongside one valid code still resolve to
+    # that code, wherever they sit in the context.
+    for context, expected in (
+        (["", "USD"], "USD"),
+        (["USD", ""], "USD"),
+        ([None, "eur"], "EUR"),
+        (["n/a", "EUR"], "EUR"),
+    ):
+        assert resolve_auto_currency(currency, "GBP", currency_context=context) == {
+            "symbol": expected,
+            "symbolPosition": "prefix",
+        }
     assert resolve_auto_currency(currency, "GBP", currency_context=frozenset()) == {
         "symbol": "GBP",
         "symbolPosition": "prefix",

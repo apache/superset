@@ -180,8 +180,10 @@ def resolve_auto_currency(
         }
         if len(normalized_currencies) > 1:
             return currency
-        if context_values and (cell_currency := normalize_currency(context_values[0])):
-            return {**currency, "symbol": cell_currency}
+        if len(normalized_currencies) == 1:
+            # Blank or malformed entries may come before the one valid code,
+            # so use the normalized set rather than the first raw entry.
+            return {**currency, "symbol": normalized_currencies.pop()}
         if not fallback_to_detected:
             return currency
 

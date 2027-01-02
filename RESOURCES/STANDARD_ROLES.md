@@ -174,11 +174,11 @@ under the License.
 | can get or create dataset on Dataset             |:heavy_check_mark:|:heavy_check_mark:|O|O|O|
 | can get drill info on Dataset                    |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
 | can warm up cache on Dataset                     |:heavy_check_mark:|O|O|O|O|
-| can get column values on Datasource              |:heavy_check_mark:|:heavy_check_mark:|O|O|O|
-| can compatible on Datasource                     |:heavy_check_mark:|:heavy_check_mark:|O|O|O|
+| can get column values on Datasource              |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
+| can compatible on Datasource                     |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
 | can query on Datasource                          |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
 | can read on Datasource                           |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
-| can validate expression on Datasource            |:heavy_check_mark:|:heavy_check_mark:|O|O|O|
+| can validate expression on Datasource            |:heavy_check_mark:|:heavy_check_mark:|:heavy_check_mark:|O|O|
 | can export csv on SQLLab                         |:heavy_check_mark:|O|O|O|:heavy_check_mark:|
 | can get results on SQLLab                        |:heavy_check_mark:|O|O|O|:heavy_check_mark:|
 | can execute sql query on SQLLab                  |:heavy_check_mark:|O|O|O|:heavy_check_mark:|

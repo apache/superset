@@ -24,6 +24,7 @@ from superset.commands.dataset.metrics.exceptions import (
     DatasetMetricForbiddenError,
     DatasetMetricNotFoundError,
 )
+from superset.commands.utils import raise_if_managed_externally
 from superset.connectors.sqla.models import SqlMetric
 from superset.daos.dataset import DatasetDAO, DatasetMetricDAO
 from superset.exceptions import SupersetSecurityException
@@ -55,6 +56,7 @@ class DeleteDatasetMetricCommand(BaseCommand):
     def _validate_model(self, model: SqlMetric) -> None:
         # Check editorship
         try:
-            security_manager.raise_for_editorship(model)
+            security_manager.raise_for_editorship(model.table)
         except SupersetSecurityException as ex:
             raise DatasetMetricForbiddenError() from ex
+        raise_if_managed_externally(model.table, DatasetMetricForbiddenError)
