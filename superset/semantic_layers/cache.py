@@ -301,6 +301,11 @@ class SemanticCacheService:
         result: SemanticResult = provider(query)
         if self._exceeds_size_cap(result):
             self._increment("store_skipped")
+            if force:
+                # The refresh superseded whatever is cached under this
+                # identity; leaving it would serve the stale value on the
+                # next ordinary load.
+                self._invalidate(repository, meta, query)
             return SemanticCacheOutcome(result, cache_hit=False)
         try:
             # A forced refresh must replace whatever is cached; an ordinary
@@ -313,6 +318,18 @@ class SemanticCacheService:
             logger.warning("Semantic cache store failed unexpectedly", exc_info=True)
             self._increment("store_failure")
         return SemanticCacheOutcome(result, cache_hit=False)
+
+    def _invalidate(
+        self,
+        repository: SemanticCacheRepository,
+        meta: ViewMeta,
+        query: SemanticQuery,
+    ) -> None:
+        try:
+            repository.invalidate(meta, query)
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("Semantic cache invalidate failed", exc_info=True)
+            self._increment("store_failure")
 
     def _exceeds_size_cap(self, result: SemanticResult) -> bool:
         if self._max_value_bytes is None or result.results is None:

@@ -605,6 +605,66 @@ def test_oversized_result_is_served_but_never_stored() -> None:
     repository.store.assert_called_once()
 
 
+def test_oversized_forced_refresh_invalidates_the_existing_entry() -> None:
+    """A forced refresh that cannot be stored must not leave the superseded
+    value behind for the next ordinary load to serve."""
+    repository: MagicMock = MagicMock(spec=SemanticCacheRepository)
+    result: SemanticResult = build_semantic_result()
+    service: SemanticCacheService = SemanticCacheService(
+        SemanticCacheState.enabled(),
+        repository,
+        max_value_bytes=result.results.nbytes - 1,
+    )
+    meta = build_view_meta()
+    query = build_semantic_query()
+
+    outcome: SemanticCacheOutcome = service.execute(
+        meta,
+        query,
+        MagicMock(return_value=result),
+        capabilities=ContainmentCapabilities(),
+        force=True,
+    )
+
+    assert outcome.result is result
+    repository.store.assert_not_called()
+    repository.invalidate.assert_called_once_with(meta, query)
+
+    # An ordinary oversized miss has nothing superseded to invalidate.
+    repository.invalidate.reset_mock()
+    repository.lookup.return_value = SemanticCacheLookupResult(
+        candidates=(), missing_value_keys=frozenset()
+    )
+    service.execute(
+        meta,
+        query,
+        MagicMock(return_value=result),
+        capabilities=ContainmentCapabilities(),
+    )
+    repository.invalidate.assert_not_called()
+
+
+def test_oversized_forced_refresh_survives_invalidate_failure() -> None:
+    repository: MagicMock = MagicMock(spec=SemanticCacheRepository)
+    repository.invalidate.side_effect = RuntimeError("backend down")
+    result: SemanticResult = build_semantic_result()
+    service: SemanticCacheService = SemanticCacheService(
+        SemanticCacheState.enabled(),
+        repository,
+        max_value_bytes=result.results.nbytes - 1,
+    )
+
+    outcome: SemanticCacheOutcome = service.execute(
+        build_view_meta(),
+        build_semantic_query(),
+        MagicMock(return_value=result),
+        capabilities=ContainmentCapabilities(),
+        force=True,
+    )
+
+    assert outcome.result is result
+
+
 def test_lookup_backend_failure_executes_provider() -> None:
     backend: MagicMock = MagicMock()
     backend.get.side_effect = SemanticCacheBackendError("lookup unavailable")
