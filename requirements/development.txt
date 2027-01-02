@@ -772,7 +772,7 @@ pluggy==1.5.0
     # via pytest
 polib==1.2.0
     # via apache-superset
-prek==0.6.0
+prek==0.6.2
     # via apache-superset
 prison==0.2.1
     # via
