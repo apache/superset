@@ -35,6 +35,11 @@ from superset.commands.database.exceptions import (
     DatabaseUpdateUnsafeRebindError,
     MissingOAuth2TokenError,
 )
+from superset.commands.database.ssh_tunnel.exceptions import (
+    SSHTunnelDatabasePortError,
+    SSHTunnelHostKeyVerificationError,
+    SSHTunnelingNotEnabledError,
+)
 from superset.commands.database.sync_permissions import SyncPermissionsCommand
 from superset.commands.database.utils import (
     encrypted_extra_secrets_reused,
@@ -89,22 +94,54 @@ class UpdateDatabaseCommand(BaseCommand):
         # The DAO updates the model in place, so compare settings before applying them.
         can_skip_failed_sync = self._can_skip_failed_sync()
 
-        # Some DBs require running a query to get the default catalog.
-        # In these cases, if the current connection is broken then
-        # `get_default_catalog` would raise an exception. We need to
-        # gracefully handle that so that the connection can be fixed.
         original_database_name = self._model.database_name
-        original_allow_multi_catalog = self._original_allow_multi_catalog()
-        force_update: bool = False
-        try:
-            original_catalog = self._model.get_default_catalog()
-        except Exception:
-            original_catalog = None
-            force_update = True
+        original_allow_multi_catalog = self._allow_multi_catalog(self._model)
+        original_catalog, force_update = self._resolve_original_catalog(
+            original_allow_multi_catalog=original_allow_multi_catalog
+        )
 
         # build new DB
         database = DatabaseDAO.update(self._model, self._properties)
         database.set_sqlalchemy_uri(database.sqlalchemy_uri)
+        self._flush_update()
+
+        self._sync_catalog_attributes(
+            database,
+            original_allow_multi_catalog=original_allow_multi_catalog,
+            original_catalog=original_catalog,
+            force_update=force_update,
+            can_skip_failed_sync=can_skip_failed_sync,
+        )
+        self._sync_permissions(
+            database,
+            original_database_name=original_database_name,
+            can_skip_failed_sync=can_skip_failed_sync,
+        )
+
+        return database
+
+    def _resolve_original_catalog(
+        self,
+        *,
+        original_allow_multi_catalog: bool,
+    ) -> tuple[str | None, bool]:
+        """
+        Read the pre-update default catalog so single-catalog moves can migrate assets.
+
+        Some DBs require running a query to get the default catalog. If the current
+        connection is broken, ``force_update`` signals that assets should update
+        once the repaired connection resolves its catalog.
+        """
+        if original_allow_multi_catalog:
+            return None, False
+        assert self._model
+        try:
+            return self._model.get_default_catalog(), False
+        except Exception:
+            return None, True
+
+    def _flush_update(self) -> None:
+        """Flush the updated database row so unique name conflicts raise early."""
         try:
             # Surface the UPDATE here rather than at the transaction decorator's
             # commit, so a duplicate name can be reported as a validation error.
@@ -122,18 +159,36 @@ class UpdateDatabaseCommand(BaseCommand):
                 ) from ex
             raise
 
-        new_catalog = database.get_default_catalog()
-
-        # update assets when the database catalog changes, if the database was not
-        # configured with multi-catalog support; if it was enabled or is enabled in the
-        # update we don't update the assets
-        if (
-            (force_update or new_catalog != original_catalog)
-            and not original_allow_multi_catalog
-            and not database.allow_multi_catalog
-        ):
+    def _sync_catalog_attributes(
+        self,
+        database: Database,
+        *,
+        original_allow_multi_catalog: bool,
+        original_catalog: str | None,
+        force_update: bool,
+        can_skip_failed_sync: bool,
+    ) -> None:
+        """
+        Update asset catalogs when the default catalog changes on single-catalog DBs.
+        """
+        if original_allow_multi_catalog or self._allow_multi_catalog(database):
+            return
+        assert self._model
+        new_catalog, catalog_resolved = self._resolve_updated_catalog(
+            database,
+            can_skip_failed_sync=can_skip_failed_sync,
+        )
+        if catalog_resolved and (force_update or new_catalog != original_catalog):
             self._update_catalog_attribute(self._model.id, new_catalog)
 
+    def _sync_permissions(
+        self,
+        database: Database,
+        *,
+        original_database_name: str,
+        can_skip_failed_sync: bool,
+    ) -> None:
+        """Synchronize catalog and schema permissions for the updated connection."""
         # if the database name changed we need to update any existing permissions,
         # since they're name based
         try:
@@ -154,8 +209,6 @@ class UpdateDatabaseCommand(BaseCommand):
                 "and connection settings unchanged",
                 self._model_id,
             )
-
-        return database
 
     def _can_skip_failed_sync(self) -> bool:
         """Check that the connection and permission identity remain unchanged."""
@@ -267,19 +320,59 @@ class UpdateDatabaseCommand(BaseCommand):
         except OAuth2Error:
             return client_info
 
-    def _original_allow_multi_catalog(self) -> bool:
+    @staticmethod
+    def _allow_multi_catalog(database: Database) -> bool:
         """
-        Read the setting before the update: the DAO applies the update to this same
-        object. The property needs the engine spec and so the password, which may be
-        what this update repairs, so read the stored value. An unreadable ``extra``
-        must not block fixing the connection either.
+        Read ``allow_multi_catalog`` from raw ``extra`` JSON when present so the
+        lookup neither resolves the engine spec (and password) nor fails on
+        malformed stored JSON.
         """
-        assert self._model
+        if isinstance(database.extra, str) or database.extra is None:
+            try:
+                extra = json.loads(database.extra or "{}")
+                return bool(extra.get("allow_multi_catalog", False))
+            except Exception:
+                return False
+        return bool(database.allow_multi_catalog)
+
+    def _resolve_updated_catalog(
+        self,
+        database: Database,
+        *,
+        can_skip_failed_sync: bool,
+    ) -> tuple[str | None, bool]:
+        """
+        Resolve the default catalog after applying the update.
+
+        Returns ``(catalog, resolved)`` so callers skip rewriting asset catalogs
+        when OAuth2 authorization is missing or an unchanged connection is
+        offline, while connection changes whose catalog check fails surface
+        ``DatabaseConnectionFailedError`` and validation/SSH policy errors keep
+        their typed exceptions.
+        """
         try:
-            extra = json.loads(self._model.extra or "{}")
-            return bool(extra.get("allow_multi_catalog", False))
-        except Exception:
-            return False
+            return database.get_default_catalog(), True
+        except (OAuth2RedirectError, MissingOAuth2TokenError):
+            return None, False
+        except (
+            DatabaseInvalidError,
+            SSHTunnelingNotEnabledError,
+            SSHTunnelDatabasePortError,
+            SSHTunnelHostKeyVerificationError,
+        ):
+            raise
+        except DatabaseConnectionFailedError:
+            if not can_skip_failed_sync:
+                raise
+        except Exception as ex:
+            if not can_skip_failed_sync:
+                raise DatabaseConnectionFailedError() from ex
+        logger.warning(
+            "Skipping catalog update for database %s: unable to resolve "
+            "default catalog with unchanged connection settings",
+            self._model_id,
+        )
+        return None, False
 
     def _update_catalog_attribute(
         self,

@@ -31,6 +31,11 @@ from superset.commands.database.exceptions import (
     MissingOAuth2TokenError,
     UserNotFoundInSessionError,
 )
+from superset.commands.database.ssh_tunnel.exceptions import (
+    SSHTunnelDatabasePortError,
+    SSHTunnelHostKeyVerificationError,
+    SSHTunnelingNotEnabledError,
+)
 from superset.commands.database.utils import (
     add_pvm,
     ping,
@@ -114,16 +119,24 @@ class SyncPermissionsCommand(BaseCommand):
         # than re-resolving the (mutable) username at execution time.
         user_id = self._resolve_user_id()
 
-        with db_connection.get_sqla_engine() as engine:
-            try:
+        try:
+            with db_connection.get_sqla_engine() as engine:
                 alive = ping(engine)
-            except Exception as err:
-                if (
-                    db_connection.is_oauth2_enabled()
-                    and db_connection.db_engine_spec.needs_oauth2(err)
-                ):
-                    raise MissingOAuth2TokenError() from err
-                raise DatabaseConnectionFailedError() from err
+        except OAuth2RedirectError:
+            raise
+        except (
+            SSHTunnelingNotEnabledError,
+            SSHTunnelDatabasePortError,
+            SSHTunnelHostKeyVerificationError,
+        ):
+            raise
+        except Exception as err:
+            if (
+                db_connection.is_oauth2_enabled()
+                and db_connection.db_engine_spec.needs_oauth2(err)
+            ):
+                raise MissingOAuth2TokenError() from err
+            raise DatabaseConnectionFailedError() from err
 
         if not alive:
             raise DatabaseConnectionFailedError()

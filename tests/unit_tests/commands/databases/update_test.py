@@ -22,16 +22,22 @@ import pytest
 from flask import current_app
 from pytest_mock import MockerFixture
 from sqlalchemy.engine import URL
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from superset import db
 from superset.commands.database.exceptions import (
     DatabaseConnectionFailedError,
     DatabaseInvalidError,
 )
+from superset.commands.database.ssh_tunnel.exceptions import (
+    SSHTunnelHostKeyVerificationError,
+)
 from superset.commands.database.update import UpdateDatabaseCommand
 from superset.constants import PASSWORD_MASK
 from superset.databases.ssh_tunnel.models import SSHTunnel
+from superset.db_engine_specs.base import BaseEngineSpec
+from superset.db_engine_specs.exceptions import SupersetDBAPIConnectionError
+from superset.exceptions import OAuth2RedirectError
 from superset.extensions import security_manager
 from superset.models.core import Database
 from superset.utils import json
@@ -1655,3 +1661,278 @@ def test_update_converted_databricks_http_path_change_requires_new_token(
             "databricks://token:XXXXXXXXXX@host:443"
             "?catalog=main&http_path=%2Fother&schema=default",
         )
+
+
+@pytest.mark.parametrize(
+    "catalog_error",
+    [
+        OperationalError("SHOW CATALOGS", {}, Exception("connection refused")),
+        SupersetDBAPIConnectionError("The database credentials could not be found."),
+        DatabaseConnectionFailedError(),
+    ],
+    ids=["operational-error", "dbapi-connection-error", "connection-failed-error"],
+)
+@pytest.mark.parametrize("before_fails", [True, False])
+@pytest.mark.parametrize("full_payload", [False, True])
+def test_update_unreachable_database_with_failing_catalog_lookup(
+    mocker: MockerFixture,
+    unreachable_database: Database,
+    caplog: pytest.LogCaptureFixture,
+    catalog_error: Exception,
+    before_fails: bool,
+    full_payload: bool,
+) -> None:
+    """
+    Metadata-only updates succeed without wiping dataset catalogs when post-update
+    ``get_default_catalog`` or ``get_sqla_engine`` fails on an unreachable database.
+    """
+    side_effect: list[Any] = [catalog_error if before_fails else "prod", catalog_error]
+    mocker.patch.object(
+        unreachable_database,
+        "get_default_catalog",
+        side_effect=side_effect,
+    )
+    mocker.patch.object(
+        unreachable_database,
+        "get_sqla_engine",
+        side_effect=SupersetDBAPIConnectionError("credentials missing"),
+    )
+    update_catalog = mocker.patch.object(
+        UpdateDatabaseCommand, "_update_catalog_attribute"
+    )
+    properties: dict[str, Any] = {"expose_in_sqllab": False}
+    if full_payload:
+        properties.update(
+            database_name="Druid",
+            sqlalchemy_uri=unreachable_database.sqlalchemy_uri,
+            masked_encrypted_extra=json.dumps({"connect_args": {"jwt": PASSWORD_MASK}}),
+            extra='{"metadata_params": {}, "engine_params": {}}',
+            impersonate_user=False,
+            server_cert=None,
+            ssh_tunnel=None,
+        )
+
+    result = UpdateDatabaseCommand(1, properties).run()
+
+    assert result is unreachable_database
+    assert result.expose_in_sqllab is False
+    assert "Skipping catalog update for database 1" in caplog.text
+    assert "Skipping permission sync for database 1" in caplog.text
+    assert "original-token" not in caplog.text
+    assert "secret" not in caplog.text
+    assert "connection refused" not in caplog.text
+    assert "credentials" not in caplog.text
+    update_catalog.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "catalog_error",
+    [
+        OperationalError("SHOW CATALOGS", {}, Exception("connection refused")),
+        SupersetDBAPIConnectionError("The database credentials could not be found."),
+    ],
+    ids=["operational-error", "dbapi-connection-error"],
+)
+def test_update_changed_connection_fails_when_catalog_lookup_fails(
+    mocker: MockerFixture,
+    unreachable_database: Database,
+    catalog_error: Exception,
+) -> None:
+    """
+    Changed connection settings fail with ``DatabaseConnectionFailedError`` and roll
+    back cleanly when post-update ``get_default_catalog`` raises.
+    """
+    unreachable_database.encrypted_extra = None
+    mocker.patch.object(
+        unreachable_database,
+        "get_default_catalog",
+        side_effect=["prod", catalog_error],
+    )
+    update_catalog = mocker.patch.object(
+        UpdateDatabaseCommand, "_update_catalog_attribute"
+    )
+    rollback = mocker.patch.object(db.session, "rollback")
+    commit = mocker.patch.object(db.session, "commit")
+
+    with pytest.raises(DatabaseConnectionFailedError):
+        UpdateDatabaseCommand(
+            1,
+            {"sqlalchemy_uri": "druid://user:new-secret@other-host:8082/druid/v2/sql/"},
+        ).run()
+
+    update_catalog.assert_not_called()
+    rollback.assert_called_once()
+    commit.assert_not_called()
+
+
+@pytest.mark.parametrize("sync_mode", ["redirect", "missing-token"])
+@pytest.mark.parametrize("change_oauth2_config", [False, True])
+def test_update_oauth2_database_with_failing_catalog_lookup(
+    mocker: MockerFixture,
+    app_context: None,
+    sync_mode: str,
+    change_oauth2_config: bool,
+) -> None:
+    """
+    Updating a real OAuth2-configured ``Database`` succeeds without clearing asset
+    catalogs even when ``get_default_catalog`` raises ``OAuth2RedirectError``.
+    """
+    database = Database(
+        id=1,
+        database_name="db",
+        expose_in_sqllab=True,
+        extra="{}",
+        encrypted_extra=json.dumps({"oauth2_client_info": oauth2_client_info}),
+    )
+    database.set_sqlalchemy_uri("sqlite://")
+
+    redirect_error = OAuth2RedirectError("url", "tab_id", "redirect_uri")
+    mocker.patch.object(database, "get_default_catalog", side_effect=redirect_error)
+    purge_tokens = mocker.patch.object(database, "purge_oauth2_tokens")
+
+    class CatalogOAuth2Spec(BaseEngineSpec):
+        supports_catalog = True
+        supports_cross_catalog_queries = False
+
+        @classmethod
+        def needs_oauth2(cls, ex: Exception) -> bool:
+            return sync_mode == "missing-token"
+
+    mocker.patch.object(
+        Database,
+        "db_engine_spec",
+        new_callable=mocker.PropertyMock,
+        return_value=CatalogOAuth2Spec,
+    )
+    mocker.patch.object(database, "is_oauth2_enabled", return_value=True)
+    mocker.patch.object(database, "get_sqla_engine")
+    if sync_mode == "missing-token":
+        mocker.patch(
+            "superset.commands.database.sync_permissions.ping",
+            side_effect=Exception("auth failed"),
+        )
+    else:
+        mocker.patch(
+            "superset.commands.database.sync_permissions.ping",
+            return_value=True,
+        )
+
+    database_dao = mocker.patch("superset.commands.database.update.DatabaseDAO")
+    database_dao.find_by_id.return_value = database
+    database_dao.update.side_effect = _update_in_place
+    sync_db_perms_dao = mocker.patch(
+        "superset.commands.database.sync_permissions.DatabaseDAO"
+    )
+    sync_db_perms_dao.find_by_id.return_value = database
+    mocker.patch("superset.commands.database.update.get_username", return_value="admin")
+    mocker.patch.object(security_manager, "get_user_by_username")
+    update_catalog = mocker.patch.object(
+        UpdateDatabaseCommand, "_update_catalog_attribute"
+    )
+
+    if change_oauth2_config:
+        modified_oauth2_client_info = {**oauth2_client_info, "scope": "scope-b"}
+        expected_encrypted_extra = json.dumps(
+            {"oauth2_client_info": modified_oauth2_client_info}
+        )
+        properties: dict[str, Any] = {
+            "masked_encrypted_extra": expected_encrypted_extra
+        }
+        expected_dao_props: dict[str, Any] = {
+            "encrypted_extra": expected_encrypted_extra
+        }
+    else:
+        properties = {
+            "expose_in_sqllab": False,
+            "masked_encrypted_extra": json.dumps(
+                {
+                    "oauth2_client_info": {
+                        **oauth2_client_info,
+                        "secret": PASSWORD_MASK,
+                    }
+                }
+            ),
+        }
+        expected_dao_props = {
+            "expose_in_sqllab": False,
+            "encrypted_extra": json.dumps({"oauth2_client_info": oauth2_client_info}),
+        }
+
+    result = UpdateDatabaseCommand(1, properties).run()
+
+    assert result is database
+    update_catalog.assert_not_called()
+    database_dao.update.assert_called_once_with(database, expected_dao_props)
+    if change_oauth2_config:
+        purge_tokens.assert_called_once()
+    else:
+        purge_tokens.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "multi_catalog_before, multi_catalog_after",
+    [(True, True), (False, True)],
+    ids=["already-enabled", "enabling"],
+)
+def test_update_skips_post_update_catalog_lookup_when_multi_catalog_enabled(
+    mocker: MockerFixture,
+    unreachable_database: Database,
+    multi_catalog_before: bool,
+    multi_catalog_after: bool,
+) -> None:
+    """
+    When ``allow_multi_catalog`` is enabled before or after the update, asset
+    catalogs are never rewritten so post-update ``get_default_catalog`` is skipped.
+    """
+    unreachable_database.extra = json.dumps(
+        {"allow_multi_catalog": multi_catalog_before}
+    )
+    get_default_catalog = mocker.patch.object(
+        unreachable_database,
+        "get_default_catalog",
+        side_effect=["prod", AssertionError("post-update lookup should be skipped")],
+    )
+    update_catalog = mocker.patch.object(
+        UpdateDatabaseCommand, "_update_catalog_attribute"
+    )
+    mocker.patch("superset.commands.database.update.SyncPermissionsCommand")
+
+    UpdateDatabaseCommand(
+        1,
+        {"extra": json.dumps({"allow_multi_catalog": multi_catalog_after})},
+    ).run()
+
+    assert get_default_catalog.call_count == (0 if multi_catalog_before else 1)
+    update_catalog.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "typed_error",
+    [DatabaseInvalidError(), SSHTunnelHostKeyVerificationError()],
+    ids=["invalid-error", "ssh-host-key-error"],
+)
+def test_update_database_propagates_typed_error_from_catalog_lookup(
+    mocker: MockerFixture,
+    unreachable_database: Database,
+    typed_error: Exception,
+) -> None:
+    """
+    Validation and SSH policy errors raised during catalog lookup propagate intact.
+    """
+    mocker.patch.object(
+        unreachable_database,
+        "get_default_catalog",
+        side_effect=["prod", typed_error],
+    )
+    update_catalog = mocker.patch.object(
+        UpdateDatabaseCommand, "_update_catalog_attribute"
+    )
+    rollback = mocker.patch.object(db.session, "rollback")
+    commit = mocker.patch.object(db.session, "commit")
+
+    with pytest.raises(type(typed_error)):
+        UpdateDatabaseCommand(1, {"expose_in_sqllab": False}).run()
+
+    update_catalog.assert_not_called()
+    rollback.assert_called_once()
+    commit.assert_not_called()
