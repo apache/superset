@@ -17,9 +17,8 @@
 """
 Partition filter mirroring inside ``ExploreMixin.get_sqla_query``.
 
-The probe that resolves ``T(v)`` against the engine is stubbed throughout; what
-these tests pin down is *which* predicates get mirrored and with what values,
-which is where the correctness argument lives.
+Most tests stub the probe that resolves ``T(v)`` against the engine. Execution
+tests also check that mirrored predicates preserve the expected rows.
 """
 
 from __future__ import annotations
@@ -2888,18 +2887,23 @@ def test_a_mapping_that_emits_nothing_emits_no_bare_null_check(app: Flask) -> No
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "values,is_literal,expected_int,expected_float",
+    [
+        (["9007199254740993", "1.5"], False, 9007199254740993, 1.5),
+        ([9007199254740993, 1.5], True, 9007199254740993, 1.5),
+        ([True, 2.5], False, 1, 2.5),
+        ([False, 2.5], False, 0, 2.5),
+    ],
+)
 def test_a_mixed_number_in_list_is_probed_as_the_predicate_binds_it(
     app: Flask,
+    values: list[Any],
+    is_literal: bool,
+    expected_int: int,
+    expected_float: float,
 ) -> None:
-    """
-    SQLAlchemy infers an `IN` bind's type from the first element, so a mixed
-    int/float list has to be widened to float before binding or every later
-    float truncates (#33206). That widening used to happen inside the `IN`
-    branch, a hundred lines after the mirror had already copied the unwidened
-    values -- so the probe was asked about `9007199254740993` while the query
-    compared `9007199254740992.0`, and the mirror then pruned away the very
-    partition the filter matched.
-    """
+    """The mirror must probe the same numeric values and types the predicate binds."""
     table = _table(
         transform="lower(:value)",
         monotonic=False,
@@ -2907,54 +2911,14 @@ def test_a_mixed_number_in_list_is_probed_as_the_predicate_binds_it(
         partition_mapped_column="metric_value",
         partition_column="region_key",
     )
-    table.columns.append(TableColumn(column_name="metric_value", type="DOUBLE"))
-    for column in table.columns:
-        if column.column_name == "metric_value":
-            column.partition_value_transform = "lower(:value)"
-            column.partition_transform_is_monotonic = False
-
-    probed: list[list[Any]] = []
-
-    def record(*args: Any, **kwargs: Any) -> list[Any]:
-        probed.append(list(args[-1]))
-        return ["a", "b"]
-
-    with app.app_context():
-        with patch(PROBE, side_effect=record):
-            _query(
-                table,
-                filter=[
-                    {
-                        "col": "metric_value",
-                        "op": FilterOperator.IN.value,
-                        "val": ["9007199254740993", "1.5"],
-                    }
-                ],
-            )
-
-    # Both widened, so the probe sees what the predicate binds.
-    assert probed == [[9007199254740992.0, 1.5]]
-
-
-def test_a_literal_mixed_number_in_list_is_probed_unwidened(app: Flask) -> None:
-    """
-    A literal `IN` binds each member as its own typed literal, so it skips the
-    widening above and keeps an integer beyond 2^53 exact. The mirror has to
-    probe those same unwidened members, or it prunes away the partition holding
-    the exact key the predicate compares.
-    """
-    table = _table(
-        transform="lower(:value)",
-        monotonic=False,
-        mapped_column="metric_value",
-        partition_mapped_column="metric_value",
-        partition_column="region_key",
+    table.columns.append(
+        TableColumn(
+            column_name="metric_value",
+            type="NUMERIC",
+            partition_value_transform="lower(:value)",
+            partition_transform_is_monotonic=False,
+        )
     )
-    table.columns.append(TableColumn(column_name="metric_value", type="DOUBLE"))
-    for column in table.columns:
-        if column.column_name == "metric_value":
-            column.partition_value_transform = "lower(:value)"
-            column.partition_transform_is_monotonic = False
 
     probed: list[list[Any]] = []
 
@@ -2970,14 +2934,16 @@ def test_a_literal_mixed_number_in_list_is_probed_unwidened(app: Flask) -> None:
                     {
                         "col": "metric_value",
                         "op": FilterOperator.IN.value,
-                        "val": [9007199254740993, 1.5],
-                        "is_literal": True,
+                        "val": values,
+                        "is_literal": is_literal,
                     }
                 ],
             )
 
-    assert probed == [[9007199254740993, 1.5]]
-    assert "metric_value IN (9007199254740993, 1.5)" in sql
+    assert probed == [[expected_int, expected_float]]
+    # True == 1 and False == 0, but a transform can distinguish their SQL types.
+    assert [type(value) for value in probed[0]] == [int, float]
+    assert f"metric_value IN ({expected_int}, {expected_float})" in sql
     assert "region_key IN ('a', 'b')" in sql
 
 
@@ -3028,40 +2994,35 @@ def test_a_literal_boolean_is_probed_as_the_engine_literal_it_binds(
     assert "flag IN (true, false)" in literal_sql
 
 
-def test_a_mixed_number_probe_result_is_bound_as_one_type(app: Flask) -> None:
-    """
-    The same inference, one step later and on the other side of the probe. The
-    probe answers per value, so a transform over a mixed-number filter can
-    answer with a mixed-number *partition key*: results of `[33, 29.02]` bound
-    through `in_` emitted `dt_epoch IN (33, 29)` and pruned away the
-    partition holding `29.02`.
-
-    Mapped onto the numeric partition key rather than the text one, because
-    that is the only kind of key a mixed-number result belongs on -- the type
-    gate holds a text key to text results.
-    """
+def test_a_mixed_number_probe_result_preserves_each_value(app: Flask) -> None:
+    """A rounded partition key would prune a matching row from the query."""
     table = _table(
-        transform="lower(:value)",
+        transform="CASE WHEN :value = 'US' THEN 9007199254740993 ELSE 2.5 END",
         monotonic=False,
         mapped_column="country",
         partition_mapped_column="country",
+        partition_column="region_key",
     )
+    partition = table.get_column("region_key")
+    assert partition is not None
+    partition.type = "NUMERIC"
 
-    with app.app_context():
-        with patch(PROBE, return_value=[33, 29.02]):
-            sql = _query(
-                table,
-                filter=[
-                    {
-                        "col": "country",
-                        "op": FilterOperator.IN.value,
-                        "val": ["US", "CA"],
-                    }
-                ],
+    with app.app_context(), table.database.get_sqla_engine() as engine:
+        statement = table.get_sqla_query(
+            **_query_obj(filter=[{"col": "country", "op": "IN", "val": ["US", "CA"]}])
+        ).sqla_query
+        sql = table.database.compile_sqla_query(statement)
+        assert "region_key IN (9007199254740993, 2.5)" in sql
+
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TABLE web_events (country TEXT, region_key NUMERIC)"
             )
-
-    assert "dt_epoch IN (33.0, 29.02)" in sql
-    assert "29)" not in sql
+            connection.exec_driver_sql(
+                "INSERT INTO web_events VALUES ('US', 9007199254740993), ('CA', 2.5)"
+            )
+            assert set(connection.exec_driver_sql(sql).scalars()) == {"US", "CA"}
+            assert set(connection.execute(statement).scalars()) == {"US", "CA"}
 
 
 def test_an_epoch_millisecond_equality_is_probed_as_the_predicate_renders_it(

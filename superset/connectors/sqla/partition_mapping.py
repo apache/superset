@@ -1935,30 +1935,22 @@ def raw_probe_value(database: "Database", element: Any) -> RawProbeValue:
     return RawProbeValue(_compile_literal(element, _dialect_for(database)))
 
 
-def normalize_mixed_numbers(values: Sequence[Any]) -> list[Any]:
+def bind_mixed_numbers(values: list[Any]) -> list[Any]:
     """
-    One numeric type across ``values``, so a bind cannot be inferred wrongly.
+    Give mixed numeric IN members independent SQL types (#33206).
 
-    SQLAlchemy infers an ``IN`` bind's type from the first element it is given.
-    A list mixing an int with a float therefore binds as integer and truncates
-    every later float: ``[33, 29.02]`` emits ``IN (33, 29)`` and drops the row
-    matching ``29.02``.
-
-    Applied on both sides of the probe, which is why it lives here rather than
-    inline at either: the filter values collected for mirroring have to match
-    the ones the real predicate binds (see #33206), and the probe *results*
-    bound against the partition column have the same problem one step later.
-
-    Leaves the list alone when nothing in it is a float, so an exact integer
-    key above 2^53 is not rounded for no reason.
-
-    :param values: the values about to be bound
-    :return: the values, with every number widened to ``float`` if any was
+    An expanding bind uses the first value's type for the whole list. Integer
+    first can truncate fractions in literal SQL, while float first can round
+    integers above 2^53 during bound execution. Keep ordinary expanding binds
+    for homogeneous lists, and wrap values only after collecting probe inputs.
     """
-    if not any(isinstance(value, float) for value in values):
-        return list(values)
+    kinds = {type(value) for value in values}
+    if len(kinds) < 2 or not kinds <= {int, float, Decimal, bool}:
+        return values
+    # Numeric filters treat booleans as 0/1, including on engines where a
+    # boolean literal cannot be compared to a numeric column.
     return [
-        float(value) if isinstance(value, (int, float)) else value for value in values
+        sa.literal(int(value) if isinstance(value, bool) else value) for value in values
     ]
 
 
@@ -4596,12 +4588,7 @@ def _predicates_from_probe(
                 continue
             chunk = rendered
         if operator == FilterOperator.IN:
-            # The probe answers per value, so a transform over a mixed-number
-            # filter can answer with a mixed-number partition key -- and
-            # `in_` infers the bind type from the first element it is handed.
-            # Without this, probe results of `[33, 29.02]` emit
-            # `IN (33, 29)` and prune away the partition holding `29.02`.
-            predicates.append(sqla_col.in_(normalize_mixed_numbers(chunk)))
+            predicates.append(sqla_col.in_(bind_mixed_numbers(chunk)))
         else:
             predicates.append(
                 database.db_engine_spec.handle_comparison_filter(
