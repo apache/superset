@@ -23,6 +23,7 @@ from marshmallow import ValidationError
 from superset.commands.sql_lab.permalink.create import CreateSqlLabPermalinkCommand
 from superset.commands.sql_lab.permalink.get import GetSqlLabPermalinkCommand
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP
+from superset.exceptions import SupersetSecurityException
 from superset.extensions import event_logger
 from superset.key_value.exceptions import KeyValueAccessDeniedError
 from superset.sqllab.permalink.exceptions import (
@@ -130,6 +131,8 @@ class SqlLabPermalinkRestApi(BaseSupersetApi):
               $ref: '#/components/responses/400'
             401:
               $ref: '#/components/responses/401'
+            403:
+              $ref: '#/components/responses/403'
             404:
               $ref: '#/components/responses/404'
             422:
@@ -146,3 +149,5 @@ class SqlLabPermalinkRestApi(BaseSupersetApi):
             return self.response(400, message=str(ex))
         except SqlLabPermalinkInvalidKeyError as ex:
             return self.response(404, message=str(ex))
+        except SupersetSecurityException as ex:
+            return self.response(403, message=str(ex))
