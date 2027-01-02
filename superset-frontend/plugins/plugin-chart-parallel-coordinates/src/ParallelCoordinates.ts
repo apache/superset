@@ -42,6 +42,7 @@ interface ParcoordChart {
   yscale: Record<
     string,
     {
+      domain?: () => unknown[];
       invert?: (y: number) => number | Date;
       rangeExtent?: () => [number, number];
     }
@@ -216,7 +217,15 @@ function ParallelCoordinates(
             return [dimension, extent];
           }
           const ratio = (bottom - top) / oldSpan;
-          return [dimension, extent.map(y => top + (y - oldTop) * ratio)];
+          const scaled = extent.map(y => (y - oldTop) * ratio);
+          const flipped = oldAxis.domain?.()[0] !== newAxis.domain?.()[0];
+
+          return [
+            dimension,
+            flipped
+              ? scaled.map(y => bottom - y).reverse()
+              : scaled.map(y => top + y),
+          ];
         }),
     );
 

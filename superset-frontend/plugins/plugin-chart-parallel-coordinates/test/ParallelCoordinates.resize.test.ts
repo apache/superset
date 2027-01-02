@@ -17,6 +17,7 @@
  * under the License.
  */
 interface RealParcoordChart {
+  flip(dimension: string): void;
   yscale: Record<string, (value: string | number) => number>;
   brushExtents: {
     (): Record<string, number[]>;
@@ -73,9 +74,8 @@ beforeEach(() => {
 
 test('preserves series-axis brush selection when chart height is halved', async () => {
   Object.assign(window, { d3: jest.requireActual('d3v3') });
-  const { default: ParallelCoordinates } = await import(
-    '../src/ParallelCoordinates'
-  );
+  const { default: ParallelCoordinates } =
+    await import('../src/ParallelCoordinates');
 
   const element = document.createElement('div');
   const props: Parameters<typeof ParallelCoordinates>[1] = {
@@ -108,6 +108,22 @@ test('preserves series-axis brush selection when chart height is halved', async 
 
   const [, resizedChart] = mockCreatedCharts;
   expect(resizedChart.state.brushed).toEqual([
+    expect.objectContaining({ series: 'B' }),
+  ]);
+
+  resizedChart.flip('series');
+  const yBFlipped = resizedChart.yscale.series('B');
+  resizedChart.brushExtents({ series: [yBFlipped - 5, yBFlipped + 5] });
+
+  expect(resizedChart.state.brushed).toEqual([
+    expect.objectContaining({ series: 'B' }),
+  ]);
+
+  ParallelCoordinates(element, { ...props, height: 600 });
+  expect(mockCreatedCharts).toHaveLength(3);
+
+  const [, , flippedReRenderedChart] = mockCreatedCharts;
+  expect(flippedReRenderedChart.state.brushed).toEqual([
     expect.objectContaining({ series: 'B' }),
   ]);
 });
