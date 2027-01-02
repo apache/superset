@@ -745,6 +745,31 @@ def _shift_grainless_temporal_source(
     return source.map(shift)
 
 
+def _resolve_temporal_join_column(
+    df: pd.DataFrame,
+    join_keys: list[str] | None = None,
+    x_axis_label: str | None = None,
+) -> str | None:
+    """
+    Return the temporal column a time-comparison join aligns on, by label.
+
+    The date column is not necessarily first: a plain or Custom SQL column
+    can precede the ``BASE_AXIS`` column in the query, and therefore in the
+    result frame and in ``join_keys``. Prefer the query's x-axis label when
+    the frame carries it; charts without a ``BASE_AXIS`` column (for example
+    Rose) carry the temporal column as ``__timestamp`` instead. Only when
+    neither label is present does the first join key stand in, preserving
+    the historical assumption for callers that pass no label at all.
+    """
+    if x_axis_label and x_axis_label in df.columns:
+        return x_axis_label
+    if DTTM_ALIAS in df.columns:
+        return DTTM_ALIAS
+    if join_keys:
+        return join_keys[0]
+    return None
+
+
 #: Returned by `ExploreMixin._as_probe_input` when the engine cannot render a
 #: filter value as a literal. A sentinel rather than `None`, because `None` is a
 #: filter value in its own right.
@@ -4171,14 +4196,13 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
     @staticmethod
     def get_time_grain(query_object: QueryObject) -> Any | None:
-        if (
-            query_object.columns
-            and len(query_object.columns) > 0
-            and isinstance(query_object.columns[0], dict)
-        ):
-            # If the time grain is in the columns it will be the first one
-            # and it will be of AdhocColumn type
-            return query_object.columns[0].get("timeGrain")
+        # Generic Chart Axes charts carry the grain on their BASE_AXIS
+        # column, wherever it sits in the column list; legacy charts carry
+        # it in extras. Only the BASE_AXIS grain is applied in SQL, so a
+        # stray timeGrain on any other column must not win here either.
+        for column in get_base_axis_columns(query_object.columns):
+            if isinstance(column, dict) and (grain := column.get("timeGrain")):
+                return grain
 
         return query_object.extras.get("time_grain_sqla")
 
@@ -4409,11 +4433,16 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         time_grain: str | None,
         join_keys: list[str],
         is_date_range_offset: bool,
+        temporal_column: str | None = None,
     ) -> pd.DataFrame:
         """Apply appropriate cleanup logic based on offset type."""
         if time_grain and not is_date_range_offset:
-            if join_keys:
-                col = df.pop(join_keys[0])
+            # Move the temporal column, wherever it sits, to the front; the
+            # first join key may be a plain or Custom SQL column instead.
+            if not temporal_column or temporal_column not in df.columns:
+                temporal_column = _resolve_temporal_join_column(df, join_keys)
+            if temporal_column and temporal_column in df.columns:
+                col = df.pop(temporal_column)
                 df.insert(0, col.name, col)
 
             df.drop(
@@ -4452,19 +4481,29 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
     ) -> tuple[pd.DataFrame, list[str]]:
         """Determine appropriate join keys and modify DataFrames if needed."""
         if time_grain and not is_date_range_offset:
+            # The temporal column is found by label, not position: a plain
+            # or Custom SQL column can precede the date column, and dropping
+            # or building the join key from that first column would align
+            # the comparison on the wrong values.
+            temporal_column = _resolve_temporal_join_column(df, join_keys, x_axis_label)
             # When there are no join keys (e.g., totals query with columns=[]),
-            # check if the first column is a datetime before attempting to use it
-            # for join column generation. If it's not a datetime (e.g., only metric
-            # columns exist), fall back to empty join keys which will trigger the
-            # __temp_join_key__ mechanism in _perform_join.
+            # check if the temporal column is a datetime before attempting to
+            # use it for join column generation. If it's not a datetime (e.g.,
+            # only metric columns exist), fall back to empty join keys which
+            # will trigger the __temp_join_key__ mechanism in _perform_join.
             if not join_keys and len(df.columns) > 0:
-                first_col_dtype = df.iloc[:, 0].dtype
-                if not pd.api.types.is_datetime64_any_dtype(first_col_dtype):
+                check_column = (
+                    temporal_column if temporal_column in df.columns else df.columns[0]
+                )
+                if not pd.api.types.is_datetime64_any_dtype(df[check_column].dtype):
                     return offset_df, []
 
             column_name = OFFSET_JOIN_COLUMN_SUFFIX + offset
 
-            # Add offset join columns for relative time offsets
+            # Add offset join columns for relative time offsets. The offset
+            # frame carries the same labels, but resolve it separately so a
+            # frame without the x-axis label still falls back to
+            # ``__timestamp`` rather than to its first column.
             self.add_offset_join_column(
                 df,
                 column_name,
@@ -4472,11 +4511,24 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 offset,
                 join_column_producer,
                 resolved_week_offset,
+                temporal_column=temporal_column,
             )
             self.add_offset_join_column(
-                offset_df, column_name, time_grain, None, join_column_producer
+                offset_df,
+                column_name,
+                time_grain,
+                None,
+                join_column_producer,
+                temporal_column=(
+                    temporal_column
+                    if temporal_column in offset_df.columns
+                    else _resolve_temporal_join_column(
+                        offset_df, join_keys, x_axis_label
+                    )
+                ),
             )
-            return offset_df, [column_name, *join_keys[1:]]
+            remaining_keys = [key for key in join_keys if key != temporal_column]
+            return offset_df, [column_name, *remaining_keys]
 
         elif is_date_range_offset:
             return self._process_date_range_offset(
@@ -4686,7 +4738,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             uses an outer join so offset-only rows (e.g. the rest of a prior day when
             the current day is still in progress) are preserved.
         :param x_axis_label: The query's temporal x-axis label, used to pick the
-            temporal join key when no time grain is set.
+            temporal join column by label rather than by position.
         :param x_axis_is_temporal: Whether physical-column metadata declares the
             x-axis temporal.
         :param x_axis_datetime_format: The physical x-axis column's configured
@@ -4728,6 +4780,12 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 "DATE_RANGE_TIMESHIFTS_ENABLED"
             )
 
+            # The temporal column is identified by label, not position, so
+            # a plain or Custom SQL column ahead of the date column does
+            # not become the join axis. Resolved per offset because the
+            # frame is rebuilt by each join.
+            temporal_column = _resolve_temporal_join_column(df, join_keys, x_axis_label)
+
             # Resolved once per offset, from the main series, and reused for
             # both the join column and (if needed) the full-range coalesce
             # below so the two cannot drift apart. Skipped entirely when a
@@ -4738,7 +4796,9 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             resolved_week_offset = (
                 None
                 if join_column_producer
-                else self._resolve_week_grain_offset(df, time_grain, offset)
+                else self._resolve_week_grain_offset(
+                    df, time_grain, offset, temporal_column=temporal_column
+                )
             )
 
             if use_sql_buckets:
@@ -4763,12 +4823,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             # grain-less path keep the existing left-join behavior. An empty offset
             # result is replaced by a one-row all-NaN placeholder in
             # processing_time_offsets, so it is detected by its join key, not .empty.
+            offset_temporal_column = (
+                temporal_column
+                if temporal_column in offset_df.columns
+                else _resolve_temporal_join_column(offset_df, join_keys, x_axis_label)
+            )
             use_outer_join = (
                 full_range
                 and bool(time_grain)
                 and not is_date_range_offset
                 and bool(join_keys)
-                and bool(offset_df[join_keys[0]].notna().any())
+                and offset_temporal_column in offset_df.columns
+                and bool(offset_df[offset_temporal_column].notna().any())
             )
             how: Literal["left", "outer"] = "outer" if use_outer_join else "left"
 
@@ -4776,14 +4842,23 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
 
             if use_outer_join:
                 df = self._coalesce_offset_index(
-                    df, offset, join_keys, resolved_week_offset
+                    df,
+                    offset,
+                    join_keys,
+                    resolved_week_offset,
+                    temporal_column=temporal_column,
                 )
 
             if use_sql_buckets:
                 df = self._restore_inherit_display(df, display_metadata)
 
             df = self._apply_cleanup_logic(
-                df, offset, time_grain, join_keys, is_date_range_offset
+                df,
+                offset,
+                time_grain,
+                join_keys,
+                is_date_range_offset,
+                temporal_column=temporal_column,
             )
 
             if not time_grain or is_date_range_offset:
@@ -4910,6 +4985,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         offset: str,
         join_keys: list[str],
         resolved_week_offset: DateOffset | None = None,
+        temporal_column: str | None = None,
     ) -> pd.DataFrame:
         """
         Rebuild the temporal x-axis after an outer join with an offset DataFrame.
@@ -4926,7 +5002,11 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         it here instead of the raw calendar offset keeps this reconstructed axis
         value aligned to the same weekday the join matched on.
         """
-        x_axis = join_keys[0]
+        # The temporal column by label: the first join key may be a plain
+        # or Custom SQL column ahead of the date column.
+        x_axis = temporal_column or _resolve_temporal_join_column(df, join_keys)
+        if not x_axis:
+            return df
         offset_x_axis = f"{x_axis}{R_SUFFIX}"
         if x_axis not in df.columns or offset_x_axis not in df.columns:
             return df
@@ -4951,6 +5031,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         df: pd.DataFrame,
         time_grain: str | None,
         time_offset: str | None,
+        temporal_column: str | None = None,
     ) -> DateOffset | None:
         """
         Resolve a relative time offset applied under a Week grain to a single
@@ -4981,7 +5062,15 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         ):
             return None
 
-        reference_column = df.iloc[:, 0]
+        # Reference dates come from the temporal column by label; a plain
+        # or Custom SQL column can sit ahead of it in the frame.
+        if not temporal_column or temporal_column not in df.columns:
+            temporal_column = _resolve_temporal_join_column(df)
+        reference_column = (
+            df[temporal_column]
+            if temporal_column and temporal_column in df.columns
+            else df.iloc[:, 0]
+        )
         reference_values = reference_column[
             reference_column.apply(
                 lambda value: hasattr(value, "strftime") and pd.notna(value)
@@ -5030,6 +5119,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
         time_offset: str | None = None,
         join_column_producer: Any = None,
         resolved_week_offset: DateOffset | None = None,
+        temporal_column: str | None = None,
     ) -> None:
         """
         Adds an offset join column to the provided DataFrame.
@@ -5048,17 +5138,34 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
             ``df`` and ``time_offset`` (e.g. to also reuse it in
             ``_coalesce_offset_index``) can pass it through instead of
             recomputing it.
+        :param temporal_column: Label of the temporal column the join key is
+            built from. It is not necessarily the first column: a plain or
+            Custom SQL column can precede the date column. Without a label,
+            ``__timestamp`` is used when present, else the first column.
         """
+        if not temporal_column or temporal_column not in df.columns:
+            temporal_column = _resolve_temporal_join_column(df)
+        column_index = (
+            list(df.columns).index(temporal_column)
+            if temporal_column and temporal_column in df.columns
+            else 0
+        )
         if join_column_producer:
-            df[name] = df.apply(lambda row: join_column_producer(row, 0), axis=1)
+            df[name] = df.apply(
+                lambda row: join_column_producer(row, column_index), axis=1
+            )
         else:
             if resolved_week_offset is None:
                 resolved_week_offset = self._resolve_week_grain_offset(
-                    df, time_grain, time_offset
+                    df, time_grain, time_offset, temporal_column=temporal_column
                 )
             df[name] = df.apply(
                 lambda row: self.generate_join_column(
-                    row, 0, time_grain, time_offset, resolved_week_offset
+                    row,
+                    column_index,
+                    time_grain,
+                    time_offset,
+                    resolved_week_offset,
                 ),
                 axis=1,
             )

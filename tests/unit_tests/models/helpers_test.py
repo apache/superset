@@ -9862,3 +9862,255 @@ def test_get_sqla_query_reads_column_names_at_most_once(
     assert result.rejected_filter_columns == [
         col for col in filter_columns if col == "missing"
     ]
+
+
+def _base_axis_column(time_grain: str | None = "P1M") -> AdhocColumn:
+    column: AdhocColumn = {
+        "sqlExpression": "ds",
+        "label": "ds",
+        "columnType": "BASE_AXIS",
+    }
+    if time_grain is not None:
+        column["timeGrain"] = time_grain
+    return column
+
+
+def _get_time_grain(columns: list[Any], extras: dict[str, Any] | None = None) -> Any:
+    from superset.common.query_object import QueryObject
+    from superset.models.helpers import ExploreMixin
+
+    query_object = QueryObject(
+        datasource=MagicMock(),
+        columns=columns,
+        metrics=[],
+        extras=extras or {},
+    )
+    return ExploreMixin.get_time_grain(query_object)
+
+
+@pytest.mark.parametrize(
+    "columns,extras,expected",
+    [
+        # BASE_AXIS first: the order the old implementation assumed.
+        ([_base_axis_column()], {}, "P1M"),
+        # BASE_AXIS after an adhoc column: the grain must still be found.
+        (
+            [
+                {"sqlExpression": "region", "label": "region"},
+                _base_axis_column(),
+            ],
+            {},
+            "P1M",
+        ),
+        # BASE_AXIS after a plain column name.
+        (["region", _base_axis_column()], {}, "P1M"),
+        # A non-axis adhoc column's stray timeGrain is never applied in SQL
+        # (adhoc_column_to_sqla only honours grain on BASE_AXIS), so it must
+        # not win over the axis grain.
+        (
+            [
+                {
+                    "sqlExpression": "region",
+                    "label": "region",
+                    "timeGrain": "P1D",
+                },
+                _base_axis_column(),
+            ],
+            {},
+            "P1M",
+        ),
+        # Legacy chart: no BASE_AXIS, grain in extras. A leading adhoc
+        # column must not suppress the extras fallback.
+        (
+            [{"sqlExpression": "region", "label": "region"}],
+            {"time_grain_sqla": "P1W"},
+            "P1W",
+        ),
+        # BASE_AXIS without a grain falls back to extras.
+        ([_base_axis_column(None)], {"time_grain_sqla": "P1W"}, "P1W"),
+        # Multiple BASE_AXIS columns: the first grain wins, matching
+        # get_x_axis_label.
+        ([_base_axis_column(), _base_axis_column("P1D")], {}, "P1M"),
+        # An empty grain on the axis does not count as a grain.
+        ([_base_axis_column("")], {"time_grain_sqla": "P1W"}, "P1W"),
+        # No grain anywhere.
+        (["region"], {}, None),
+        ([], {"time_grain_sqla": "P1W"}, "P1W"),
+    ],
+)
+def test_get_time_grain_reads_base_axis_column(
+    columns: list[Any],
+    extras: dict[str, Any],
+    expected: str | None,
+) -> None:
+    assert _get_time_grain(columns, extras) == expected
+
+
+def _join_offset_dfs(
+    df: Any,
+    offset_dfs: dict[str, Any],
+    time_grain: str,
+    join_keys: list[str],
+    **kwargs: Any,
+) -> Any:
+    from superset.models.helpers import ExploreMixin
+
+    class _Datasource(ExploreMixin):
+        pass
+
+    return _Datasource().join_offset_dfs(
+        df, offset_dfs, time_grain, join_keys, **kwargs
+    )
+
+
+@pytest.mark.parametrize("first_column", ["region", "custom_sql"])
+def test_join_offset_dfs_date_column_second(first_column: str) -> None:
+    """
+    The joined comparison values must align when a plain column or a
+    Custom SQL column precedes the date column.
+
+    ``get_time_grain`` reads the grain from the ``BASE_AXIS`` column
+    wherever it sits, so the grain-based join must likewise find the
+    temporal column by label: building the join key from the first column
+    and dropping that column from the join keys leaves the raw date as a
+    join key, and every comparison value joins to null.
+    """
+    import pandas as pd
+
+    df = pd.DataFrame(
+        {
+            first_column: ["north"] * 3 + ["south"] * 3,
+            "ds": pd.to_datetime(["2026-01-01", "2026-02-01", "2026-03-01"] * 2),
+            "value": [10, 20, 30, 40, 50, 60],
+        }
+    )
+    offset_df = pd.DataFrame(
+        {
+            first_column: ["north"] * 3 + ["south"] * 3,
+            "ds": pd.to_datetime(["2025-01-01", "2025-02-01", "2025-03-01"] * 2),
+            "value 1 year ago": [1, 2, 3, 4, 5, 6],
+        }
+    )
+
+    result = _join_offset_dfs(
+        df,
+        {"1 year ago": offset_df},
+        "P1M",
+        join_keys=[first_column, "ds"],
+        x_axis_label="ds",
+    )
+
+    assert list(result.columns) == [
+        first_column,
+        "ds",
+        "value",
+        "value 1 year ago",
+    ]
+    result = result.sort_values([first_column, "ds"]).reset_index(drop=True)
+    assert result["value 1 year ago"].tolist() == [1, 2, 3, 4, 5, 6]
+
+
+def test_join_offset_dfs_week_grain_date_column_second() -> None:
+    """The Week-grain reference dates come from the temporal column."""
+    import pandas as pd
+
+    df = pd.DataFrame(
+        {
+            "region": ["north", "north"],
+            # Mondays, one week apart.
+            "ds": pd.to_datetime(["2026-06-15", "2026-06-22"]),
+            "value": [1, 2],
+        }
+    )
+    offset_df = pd.DataFrame(
+        {
+            "region": ["north", "north"],
+            # The offset query's own Monday week-start buckets a year back.
+            "ds": pd.to_datetime(["2025-06-16", "2025-06-23"]),
+            "value 1 year ago": [5, 6],
+        }
+    )
+
+    result = _join_offset_dfs(
+        df,
+        {"1 year ago": offset_df},
+        "P1W",
+        join_keys=["region", "ds"],
+        x_axis_label="ds",
+    )
+
+    result = result.sort_values("ds").reset_index(drop=True)
+    assert result["value 1 year ago"].tolist() == [5, 6]
+
+
+def test_join_offset_dfs_full_range_date_column_second() -> None:
+    """
+    Full-range rows coalesce onto the temporal column, not the first
+    join key, when the date column is second.
+    """
+    import pandas as pd
+
+    df = pd.DataFrame(
+        {
+            "region": ["north", "north"],
+            "ds": pd.to_datetime(["2026-02-01", "2026-03-01"]),
+            "value": [20, 30],
+        }
+    )
+    offset_df = pd.DataFrame(
+        {
+            "region": ["north", "north", "north"],
+            "ds": pd.to_datetime(["2025-01-01", "2025-02-01", "2025-03-01"]),
+            "value 1 year ago": [1, 2, 3],
+        }
+    )
+
+    result = _join_offset_dfs(
+        df,
+        {"1 year ago": offset_df},
+        "P1M",
+        join_keys=["region", "ds"],
+        full_range=True,
+        x_axis_label="ds",
+    )
+
+    result = result.sort_values("ds").reset_index(drop=True)
+    assert result["region"].tolist() == ["north", "north", "north"]
+    assert result["ds"].tolist() == list(
+        pd.to_datetime(["2026-01-01", "2026-02-01", "2026-03-01"])
+    )
+    assert result["value 1 year ago"].tolist() == [1, 2, 3]
+
+
+def test_join_offset_dfs_timestamp_column_second_without_base_axis() -> None:
+    """
+    Without a ``BASE_AXIS`` column there is no x-axis label, so the join
+    falls back to ``__timestamp`` wherever it sits in the frame.
+    """
+    import pandas as pd
+
+    df = pd.DataFrame(
+        {
+            "region": ["north", "north"],
+            "__timestamp": pd.to_datetime(["2026-01-01", "2026-02-01"]),
+            "value": [10, 20],
+        }
+    )
+    offset_df = pd.DataFrame(
+        {
+            "region": ["north", "north"],
+            "__timestamp": pd.to_datetime(["2025-01-01", "2025-02-01"]),
+            "value 1 year ago": [1, 2],
+        }
+    )
+
+    result = _join_offset_dfs(
+        df,
+        {"1 year ago": offset_df},
+        "P1M",
+        join_keys=["region", "__timestamp"],
+        x_axis_label=None,
+    )
+
+    result = result.sort_values("__timestamp").reset_index(drop=True)
+    assert result["value 1 year ago"].tolist() == [1, 2]
