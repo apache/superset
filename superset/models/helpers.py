@@ -204,6 +204,7 @@ from superset.utils.core import (
     SqlExpressionType,
     TIME_COMPARISON,
 )
+from superset.utils.database import release_metadata_connection
 from superset.utils.date_parser import (
     get_past_or_future,
     is_constant_human_timedelta,
@@ -7612,6 +7613,7 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 with engine.connect() as con:
 
                     def run_query(query_sql: str) -> pd.DataFrame:
+                        release_metadata_connection(self.database)
                         return pd.read_sql_query(sql=self.text(query_sql), con=con)
 
                     if not self.sql:

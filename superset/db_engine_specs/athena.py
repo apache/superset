@@ -38,7 +38,10 @@ from superset.db_engine_specs.base import (
     DatabaseCategory,
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
-from superset.utils.database import warm_and_release_connection
+from superset.utils.database import (
+    release_metadata_connection,
+    warm_and_release_connection,
+)
 
 if TYPE_CHECKING:
     from superset.models.core import Database
@@ -372,6 +375,8 @@ class AthenaEngineSpec(BaseEngineSpec):
             # The sink reads ``cursor.query_id``, which PyAthena sets before
             # calling back, and skips an ID it has already published.
             notify_cursor(cursor, database, CursorPhase.SUBMITTED)
+            # The hook used the metadata database while the query runs.
+            release_metadata_connection(database)
 
         cursor = connection.cursor(on_start_query_execution=on_start)
         return cursor

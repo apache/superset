@@ -21,7 +21,7 @@ from typing import Any, TYPE_CHECKING
 
 from flask import current_app as app, g, has_app_context
 from flask_babel import gettext as __
-from sqlalchemy.exc import PendingRollbackError
+from sqlalchemy.exc import PendingRollbackError, SQLAlchemyError
 from sqlalchemy.sql import compiler
 
 from superset.constants import EXAMPLES_DB_UUID
@@ -125,6 +125,34 @@ def warm_and_release_connection(instance: Any, *relationships: str) -> None:
         session.commit()  # pylint: disable=consider-using-transaction
     finally:
         session.expire_on_commit = True
+
+
+def release_metadata_connection(database: Database) -> None:
+    """
+    Return the metadata connection to the pool before a query on ``database``.
+
+    Otherwise it stays idle in a transaction until the query ends, and a few slow
+    queries can use up the pool. Skipped inside ``@transaction()`` or a savepoint,
+    where committing would persist only part of the caller's change. If the release
+    fails, the session is rolled back, which drops anything pending in it, and the
+    query is still attempted.
+    """
+    # pylint: disable=import-outside-toplevel
+    from superset import db
+    from superset.utils.core import get_username
+
+    if getattr(g, "in_transaction", False) or db.session().in_nested_transaction():
+        return
+
+    try:
+        # An earlier commit may have expired the user and ``database``. Reading them
+        # reloads them, so that using them during the query (e.g. for a query log
+        # comment) doesn't take a connection again.
+        get_username()
+        warm_and_release_connection(database, "db_engine_spec")
+    except SQLAlchemyError:
+        db.session.rollback()  # pylint: disable=consider-using-transaction
+        logger.warning("Could not release the metadata connection", exc_info=True)
 
 
 def find_user_for_impersonation(username: str) -> User | None:

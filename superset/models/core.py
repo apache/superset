@@ -124,7 +124,10 @@ from superset.superset_typing import (
 from superset.utils import cache as cache_util, core as utils, json
 from superset.utils.backports import StrEnum
 from superset.utils.core import get_query_source_from_request, get_username
-from superset.utils.database import find_user_for_impersonation
+from superset.utils.database import (
+    find_user_for_impersonation,
+    release_metadata_connection,
+)
 from superset.utils.dates import naive_utcnow
 from superset.utils.oauth2 import (
     check_for_oauth2,
@@ -1853,10 +1856,17 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
                         object_ref=__name__,
                     ):
                         notify_cursor(cursor, self, CursorPhase.SUBMITTING)
+                        # Connecting and the cursor hooks above can use the
+                        # metadata database, so release only now.
+                        release_metadata_connection(self)
                         with timed(f"database.execute.{engine_suffix}"):
                             self.db_engine_spec.execute(cursor, sql_, self)
                         query_executed()
                         notify_cursor(cursor, self, CursorPhase.SUBMITTED)
+
+                    # Fetching can be slow too, and the event logger and the
+                    # cursor hooks have used the metadata database since.
+                    release_metadata_connection(self)
 
                     # Fetch results from last statement if requested
                     if fetch_last_result and i == len(script.statements) - 1:
@@ -1909,6 +1919,12 @@ class Database(CoreDatabase, AuditMixinNullable, ImportExportMixin):  # pylint: 
         schema: str | None = None,
         mutator: Callable[[pd.DataFrame], None] | None = None,
     ) -> pd.DataFrame:
+        """
+        Run a query and return its rows as a dataframe.
+
+        Outside ``@transaction()`` this commits the metadata session before the
+        query runs, see ``release_metadata_connection``.
+        """
         cursor, rows, description = self._execute_sql_with_mutation_and_logging(
             sql, catalog, schema, fetch_last_result=True
         )
