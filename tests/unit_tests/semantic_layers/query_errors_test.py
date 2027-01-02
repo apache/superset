@@ -282,6 +282,50 @@ def test_metadata_discovery_fault_http(
     assert records[0].exc_info is None
 
 
+@pytest.mark.parametrize("method", ["get_metrics", "get_dimensions"])
+def test_metadata_discovery_backend_fault_is_warning_503(
+    client: FlaskClient,
+    full_api_access: None,
+    date_view: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    method: str,
+) -> None:
+    """A provider-classified backend fault (e.g. a cancelled/timed-out warehouse
+    query, reported as ``SemanticBackendError``) downgrades to a WARNING-level
+    log and a 503, instead of the unhandled 500 an unclassified fault gets."""
+    getattr(date_view, method).side_effect = SemanticBackendError()
+    with caplog.at_level(logging.WARNING, logger="superset.semantic_layers.exceptions"):
+        response: TestResponse = client.post(
+            "/api/v1/chart/data",
+            json={
+                "datasource": {"id": 7, "type": "semantic_view"},
+                "queries": [
+                    {
+                        "columns": ["ORDER_DATE"],
+                        "metrics": ["ORDER_COUNT"],
+                        "filters": [],
+                    }
+                ],
+                "result_format": "json",
+                "result_type": "full",
+                "force": True,
+            },
+        )
+    assert response.status_code == 503
+    date_view.get_table.assert_not_called()
+    records: list[logging.LogRecord] = [
+        record
+        for record in caplog.records
+        if record.name == "superset.semantic_layers.exceptions"
+    ]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    message: str = records[0].getMessage()
+    assert message.startswith("Semantic provider metadata discovery failed:")
+    assert f"requested_operation={method}" in message
+    assert "error=SemanticBackendError" in message
+
+
 @pytest.mark.parametrize(
     "method,read",
     [
