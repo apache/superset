@@ -524,6 +524,15 @@ class OAuth2Error(SupersetErrorException):
         )
 
 
+class OAuth2DanceDeferredError(OAuth2Error):
+    """
+    Raised instead of starting the OAuth2 dance when the caller deferred it.
+
+    It is not transient: retrying the operation would only hit the same
+    deferral again.
+    """
+
+
 class OAuth2ProviderUnreachableError(OAuth2Error):
     """
     Exception for when the OAuth2 provider can't be reached during a token refresh.

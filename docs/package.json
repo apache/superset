@@ -58,7 +58,7 @@
     "@storybook/addon-docs": "^11.1.0",
     "@superset-ui/core": "^0.20.4",
     "@swc/core": "^1.16.32",
-    "antd": "^6.7.4",
+    "antd": "^6.7.5",
     "docusaurus-plugin-openapi-docs": "^5.3.0",
     "docusaurus-theme-openapi-docs": "^5.3.0",
     "js-yaml": "^5.6.2",

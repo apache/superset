@@ -107,8 +107,18 @@ with `local!` to format them in the time zone of the viewer's browser instead:
 | `%Y-%m-%d %H:%M` | `2024-03-01 15:30` |
 | `local!%Y-%m-%d %H:%M` | `2024-03-01 10:30` |
 
-Type the format into the control and select it from the dropdown. `local!` only changes how
-times are shown: queries, filters and time ranges still use the times stored in the database.
+The dropdown lists the formats with a time of day in both versions; the ones marked "(local time)"
+use `local!`. For any other format, type it into the control and select it.
+
+`local!` only changes how times are shown: queries, filters and time ranges still use the times
+stored in the database.
+
+- Days, weeks and months still start at midnight UTC, so a viewer in New York sees the day
+  2024-03-01 start at `2024-02-29 19:00`. Keep the time of day in a local format, because a date on
+  its own can name the wrong day.
+- If the dataset already moves its times with **Hours offset** or a
+  [dataset timezone](./exploring-data.mdx#dataset-timezone), `local!` moves them a second time.
+  Use one or the other.
 
 ## Currency
 

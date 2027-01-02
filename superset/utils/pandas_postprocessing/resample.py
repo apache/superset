@@ -330,6 +330,22 @@ def _validate_projected_rows(start: pd.Timestamp, end: pd.Timestamp, rule: str) 
         )
 
 
+def _nullable_integers_to_float(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Return ``df`` with nullable (masked or Arrow) integer columns as ``Float64``.
+
+    These columns cannot hold the fractions that interpolation writes. NumPy integer
+    columns are left alone: they upcast on their own, and stay exact when there is
+    nothing to fill.
+    """
+    df = df.copy(deep=False)
+    # by position: column labels can be None or repeated
+    for position, dtype in enumerate(df.dtypes):
+        if pd.api.types.is_extension_array_dtype(dtype) and dtype.kind in "iu":
+            df.isetitem(position, df.iloc[:, position].astype("Float64"))
+    return df
+
+
 def resample(  # pylint: disable=too-many-arguments
     df: pd.DataFrame,
     rule: str,
@@ -404,6 +420,7 @@ def resample(  # pylint: disable=too-many-arguments
     elif method == "linear":
         # interpolate() only supports numeric dtypes; leave non-numeric columns
         # as the NaN that resample's upsampling introduced for them.
+        df = _nullable_integers_to_float(df)
         resampled = df.resample(rule).asfreq()
         _df = resampled.copy()
         numeric_cols = resampled.select_dtypes(include="number").columns

@@ -66,7 +66,9 @@ def test_delete_dataset_column_validate_does_not_mutate_state(
 ) -> None:
     mocker.patch(
         "superset.commands.dataset.columns.delete.DatasetDAO.find_dataset_column",
-        return_value=mocker.MagicMock(),
+        return_value=mocker.MagicMock(
+            table=mocker.MagicMock(is_managed_externally=False)
+        ),
     )
     mocker.patch(
         "superset.commands.dataset.columns.delete.security_manager.raise_for_editorship"
@@ -79,7 +81,9 @@ def test_delete_dataset_metric_validate_does_not_mutate_state(
 ) -> None:
     mocker.patch(
         "superset.commands.dataset.metrics.delete.DatasetDAO.find_dataset_metric",
-        return_value=mocker.MagicMock(),
+        return_value=mocker.MagicMock(
+            table=mocker.MagicMock(is_managed_externally=False)
+        ),
     )
     mocker.patch(
         "superset.commands.dataset.metrics.delete.security_manager.raise_for_editorship"

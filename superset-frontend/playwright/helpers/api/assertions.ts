@@ -17,9 +17,9 @@
  * under the License.
  */
 
+import { ZipBuffer } from 'node:zlib';
 import type { Page, Response, APIResponse } from '@playwright/test';
 import { expect } from '@playwright/test';
-import * as unzipper from 'unzipper';
 import { apiGet } from './requests';
 
 /**
@@ -159,8 +159,10 @@ export async function expectValidExportZip(
   expect(body.length).toBeGreaterThan(0);
 
   const entries: string[] = [];
-  const directory = await unzipper.Open.buffer(body);
-  directory.files.forEach(file => entries.push(file.path));
+  const zippedBody = new ZipBuffer(body);
+  for (const [, entry] of zippedBody) {
+    entries.push(entry.name);
+  }
 
   const resourceYamlFiles = entries.filter(
     entry => entry.includes(`${resourceDir}/`) && entry.endsWith('.yaml'),

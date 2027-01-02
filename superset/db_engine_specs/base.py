@@ -81,6 +81,7 @@ from superset.databases.utils import (
 )
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import (
+    OAuth2DanceDeferredError,
     OAuth2Error,
     OAuth2RedirectError,
     OAuth2TokenRefreshError,
@@ -124,6 +125,7 @@ from superset.utils.oauth2 import (
     generate_code_challenge,
     generate_code_verifier,
     get_oauth2_redirect_uri,
+    is_oauth2_dance_deferred,
     is_oauth2_retry_active,
 )
 
@@ -1068,6 +1070,13 @@ class BaseEngineSpec:  # pylint: disable=too-many-public-methods
         """
         # Prevent circular import.
         from superset.daos.key_value import KeyValueDAO
+
+        # The dance commits the session below; a caller inside a transaction it
+        # cannot commit (see ``defer_oauth2_dance``) gets a tolerable error instead.
+        if is_oauth2_dance_deferred():
+            raise OAuth2DanceDeferredError(
+                "OAuth2 sign-in cannot be started from this operation"
+            )
 
         # Every caller is expected to have gone through `needs_oauth2`, which refuses
         # the dance for principals that cannot complete it. This is the backstop: the
