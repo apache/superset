@@ -94,13 +94,11 @@ export function getTimeFormatter(
         granularity,
         ...(endFormatString ? [endFormatString] : []),
       ].join('/'),
+      // Buckets are cut in UTC, so their ends are too. `local!` only changes the
+      // time zone they are shown in.
       formatFunc: (value: Date) =>
         timeRangeFormatter.format(
-          createTimeRangeFromGranularity(
-            value,
-            granularity,
-            timeRangeFormatter.useLocalTime,
-          ),
+          createTimeRangeFromGranularity(value, granularity),
         ),
       useLocalTime: timeRangeFormatter.useLocalTime,
     });

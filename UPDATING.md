@@ -31,6 +31,21 @@ assists people when migrating to a new version.
   so exported percentages for such charts were shares of a combined total
   and did not match Explore.
 
+- [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
+  exports, and theme files bundled with dashboard exports, now include the theme
+  ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or
+  colliding sanitized names are not dropped from export bundles. Existing files
+  still import under their old names. If managing assets as code, rename existing
+  theme YAML files to match (and avoid duplicated files).
+
+- Creating or updating a saved query through `POST /api/v1/saved_query/` or
+  `PUT /api/v1/saved_query/<id>` now requires access to the referenced
+  database (a database, catalog, schema, or datasource grant, matching the
+  databases the related-field endpoint offers). A `db_id` the caller cannot
+  access, or that does not exist, is rejected with 422 instead of being
+  stored. Updates that do not change the database are unaffected, so saved
+  queries whose database access was revoked remain editable.
+
 - Dashboard Excel exports now keep exact `Decimal` values that Excel cannot
   hold as numbers (more than 15 significant digits, magnitudes outside the
   float range, or nonzero magnitudes below the minimum normal float) as
@@ -3612,7 +3627,13 @@ solr; ocient's 2.0 compatibility is unverified). Installing one of
 these extras continues to pull a SQLAlchemy-1.4-line version of that
 dialect; each package's constraint in `pyproject.toml` documents why.
 
-No application-level configuration changes are required for deployments
+**`SQLALCHEMY_POOL_SIZE`, `SQLALCHEMY_MAX_OVERFLOW`, `SQLALCHEMY_POOL_TIMEOUT`
+and `SQLALCHEMY_POOL_RECYCLE` are deprecated.** flask-sqlalchemy 3 no longer
+reads them. Superset still applies them and logs a warning, but they should move
+to `pool_size`, `max_overflow`, `pool_timeout` and `pool_recycle` in
+`SQLALCHEMY_ENGINE_OPTIONS`.
+
+No other application-level configuration changes are required for deployments
 that don't touch SQLAlchemy directly.
 
 ### New metric aggregates: MEDIAN, Sample Standard Deviation, Sample Variance
