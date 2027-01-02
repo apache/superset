@@ -20,6 +20,8 @@ from typing import Optional, Union
 import pandas as pd
 from flask_babel import gettext as _
 from pandas import DataFrame
+from pandas.tseries.frequencies import to_offset
+from pandas.tseries.offsets import MonthBegin, QuarterBegin, YearBegin
 
 from superset.exceptions import InvalidPostProcessingError
 from superset.utils.core import DTTM_ALIAS
@@ -38,6 +40,45 @@ def _prophet_parse_seasonality(
         return int(input_value)
     except ValueError:
         return input_value
+
+
+def _future_dates(last: pd.Timestamp, periods: int, freq: str) -> pd.DatetimeIndex:
+    """
+    Return the ``periods`` dates that follow ``last`` at ``freq``.
+
+    Calendar frequencies are anchored to period boundaries, but history is not
+    always dated exactly on one: buckets can be labelled in a timezone other than
+    the one they were truncated in, or resampled to the period end. History dated
+    within a day and a half before the next period boundary is treated as
+    labelled just ahead of that boundary, so the dates keep that offset from
+    each following boundary (the evening before, or the last day of, each
+    period). Any other history keeps its place within its own period: month,
+    quarter and year grains keep the day of the month (a day that a shorter
+    month lacks lands on its last day), and week grains keep the weekday and
+    time. Either way the first forecast point lands in the next period rather
+    than inside the last period of history.
+    """
+    offset = to_offset(freq)
+    day = last.normalize()
+    after = offset.rollforward(day)
+    # A day and a half covers a period-end label shown west of UTC (the evening
+    # before the last day) without catching any history dated on a whole day
+    # two or more days ahead of the boundary.
+    if after - last <= pd.Timedelta(days=1, hours=12):
+        dates = pd.date_range(after, periods=periods + 1, freq=offset)[1:]
+        return dates + (last - after)
+    before = after - offset
+    if isinstance(offset, (MonthBegin, QuarterBegin, YearBegin)):
+        # Step whole calendar months, which keeps the day of the month and
+        # moves a day a shorter month lacks (the 30th in February) to its end.
+        # Each date is offset from `last` rather than from the previous date,
+        # since chaining would carry a clamp (Feb 28) into the following months.
+        months = (after.year - before.year) * 12 + after.month - before.month
+        return pd.DatetimeIndex(
+            [last + pd.DateOffset(months=months * k) for k in range(1, periods + 1)]
+        )
+    dates = pd.date_range(before, periods=periods + 1, freq=offset)[1:]
+    return dates + (last - before)
 
 
 def _prophet_fit_and_predict(  # pylint: disable=too-many-arguments
@@ -73,7 +114,18 @@ def _prophet_fit_and_predict(  # pylint: disable=too-many-arguments
         df["ds"] = df["ds"].dt.tz_convert(None)
     try:
         model.fit(df)
-        future = model.make_future_dataframe(periods=periods, freq=freq)
+        history = pd.Series(model.history_dates)
+        future = DataFrame(
+            {
+                "ds": pd.concat(
+                    [
+                        history,
+                        pd.Series(_future_dates(history.iloc[-1], periods, freq)),
+                    ],
+                    ignore_index=True,
+                )
+            }
+        )
         forecast = model.predict(future)[["ds", "yhat", "yhat_lower", "yhat_upper"]]
     except Exception as ex:  # noqa: BLE001
         raise InvalidPostProcessingError(
@@ -162,16 +214,34 @@ def prophet(  # pylint: disable=too-many-arguments  # noqa: C901
     if len(df) < 2:
         raise InvalidPostProcessingError(_("Forecast requires at least 2 data points"))
 
+    # A series is forecastable when every present value is numeric; NULL
+    # gaps are fine, since Prophet fits around missing ``y`` values.
+    # Requiring all values to be non-null silently dropped any series with
+    # a single missing point. At least two observed values are still
+    # required: Prophet rejects a frame with fewer than two non-NaN rows,
+    # and that rejection would abort the forecast for every other series.
+    # Non-numeric (dimension) columns are skipped: their present values
+    # coerce to NaN.
+    series: list[tuple[str, pd.Series]] = []
+    for column in df.columns:
+        if column == index:
+            continue
+        numeric = pd.to_numeric(df[column], errors="coerce")
+        if (
+            numeric.notna().sum() >= 2
+            and not (numeric.isna() & df[column].notna()).any()
+        ):
+            series.append((column, numeric))
+    if not series:
+        raise InvalidPostProcessingError(
+            _("DataFrame must include at least one numeric series")
+        )
+
     target_df = DataFrame()
 
-    for column in [
-        column
-        for column in df.columns
-        if column != index
-        and pd.to_numeric(df[column], errors="coerce").notnull().all()
-    ]:
+    for column, numeric in series:
         fit_df = _prophet_fit_and_predict(
-            df=df[[index, column]].rename(columns={index: "ds", column: "y"}),
+            df=DataFrame({"ds": df[index], "y": numeric}),
             confidence_interval=confidence_interval,
             yearly_seasonality=_prophet_parse_seasonality(yearly_seasonality),
             weekly_seasonality=_prophet_parse_seasonality(weekly_seasonality),

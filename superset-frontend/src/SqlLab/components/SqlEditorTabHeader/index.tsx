@@ -240,7 +240,12 @@ const SqlEditorTabHeader: FC<Props> = ({ queryEditor }) => {
           />
         }
       />
-      <TabTitle data-test="sql-editor-tab-title">{qe.name}</TabTitle>{' '}
+      <TabTitle
+        data-test="sql-editor-tab-title"
+        onDoubleClick={openRenameModal}
+      >
+        {qe.name}
+      </TabTitle>{' '}
       <StatusIcon
         className="status-icon"
         iconSize="m"

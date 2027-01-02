@@ -32,6 +32,7 @@ import msgpack
 from celery.exceptions import SoftTimeLimitExceeded
 from flask import current_app as app, has_app_context, has_request_context
 from flask_babel import gettext as __
+from sqlalchemy.exc import InvalidRequestError, PendingRollbackError
 
 from superset import (
     db,
@@ -45,6 +46,9 @@ from superset.constants import (
     QUERY_CANCEL_KEY,
     QUERY_DISPATCHED_KEY,
     QUERY_EARLY_CANCEL_KEY,
+    QUERY_EXECUTED_SCRIPT_KEY,
+    QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY,
+    QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY,
 )
 from superset.dataframe import df_to_records
 from superset.db_engine_specs import BaseEngineSpec
@@ -70,6 +74,7 @@ from superset.sql.execution.utils import (
     _extract_errors,
     commit_query_unless_stopped,
     commit_target_transaction,
+    executed_sql_has_mutation,
 )
 from superset.sql.parse import BaseSQLStatement, CTASMethod, SQLScript, Table
 from superset.sqllab.limiting_factor import LimitingFactor
@@ -110,6 +115,33 @@ class SqlLabQueryStoppedException(SqlLabException):
     pass
 
 
+def refresh_query_recovering_session(
+    query: Query, attribute_names: Optional[list[str]] = None
+) -> None:
+    """
+    Reload ``query`` from the database, recovering a session left unusable by an
+    earlier connection failure.
+
+    A dropped connection (e.g. an SSL error) mid-transaction leaves the ORM
+    session waiting for a rollback, and the next ``refresh()`` raises
+    ``PendingRollbackError``. That would hide the error being handled, so on
+    ``PendingRollbackError`` only, roll back and retry once. A healthy session is
+    never rolled back, which would discard a ``Query`` that is not yet committed.
+    If the rollback itself fails, the original error is raised.
+    """
+    try:
+        db.session.refresh(query, attribute_names=attribute_names)
+    except PendingRollbackError:
+        try:
+            db.session.rollback()
+        except Exception:  # pylint: disable=broad-except
+            logger.warning(
+                "Failed to roll back session while refreshing query", exc_info=True
+            )
+            raise
+        db.session.refresh(query, attribute_names=attribute_names)
+
+
 def handle_query_error(
     ex: Exception,
     query: Query,
@@ -129,7 +161,7 @@ def handle_query_error(
     with db.session.no_autoflush:
         # The initial read avoids processing an error for an observed stop. The
         # conditional terminal write below also covers stops committed after it.
-        db.session.refresh(query, attribute_names=["status"])
+        refresh_query_recovering_session(query, attribute_names=["status"])
         if query.status == QueryStatus.STOPPED:
             db.session.refresh(query)
             _discard_unreferenced_results(
@@ -327,11 +359,31 @@ def apply_limit(query: Query, parsed_statement: BaseSQLStatement[Any]) -> None:
         query.limit = sql_max_row
 
     if query.limit:
-        parsed_statement.set_limit_value(
-            # fetch an extra row to inform user if there are more rows
-            query.limit + 1,
-            query.database.db_engine_spec.get_limit_method(query.database),
-        )
+        # fetch an extra row to inform user if there are more rows
+        cap = query.limit + 1
+        method = query.database.db_engine_spec.get_limit_method(query.database)
+        current_limit = parsed_statement.get_limit_value()
+        if current_limit == query.limit:
+            # The statement's own fixed limit is the binding one
+            # (``query.limit`` is the smaller of it and the dropdown), so
+            # raise it by the probe row instead of capping it away.
+            parsed_statement.set_limit_value(cap, method)
+        elif query.database.db_engine_spec.engine == "mssql" and current_limit is None:
+            # SQL Server cannot wrap a ``TOP ... PERCENT`` / ``WITH TIES``
+            # query in a derived table (unnamed or duplicate output
+            # columns), and its fetch path loads every row before
+            # trimming, so preserving the clause would send the query out
+            # uncapped. Keep the old replacement with the fixed cap here,
+            # as ``Database.apply_limit_to_sql`` does.
+            parsed_statement.set_limit_value(cap, method)
+        else:
+            # Cap, never enlarge: a smaller fixed limit stays as written,
+            # and a non-fixed limit (``WITH TIES``, an expression,
+            # ``LIMIT ALL``) is preserved under the cap rather than
+            # replaced by it, which would silently change the result set
+            # the query asks for. This matches the unified SQL executor
+            # and ``Database.apply_limit_to_sql``.
+            parsed_statement.cap_limit_value(cap, method)
 
 
 def execute_query(  # pylint: disable=too-many-statements, too-many-locals  # noqa: C901
@@ -353,6 +405,8 @@ def _execute_query(
     """Run a statement inside the engine's interruption-safe cursor scope."""
     database = query.database
     db_engine_spec = database.db_engine_spec
+    # Read now: once the row is deleted, even `query.id` can't be loaded.
+    query_id = query.id
     try:
         log_query = app.config["QUERY_LOGGER"]
         if log_query:
@@ -428,7 +482,17 @@ def _execute_query(
     except Exception as ex:
         # query is stopped in another thread/worker
         # stopping raises expected exceptions which we should skip
-        db.session.refresh(query)
+        try:
+            refresh_query_recovering_session(query)
+        except InvalidRequestError:
+            # Removing a running query from SQL Lab stops it, then deletes the
+            # row, so a row that's gone was stopped too.
+            if (
+                db.session.query(Query.id).filter_by(id=query_id).one_or_none()
+                is not None
+            ):
+                raise
+            raise SqlLabQueryStoppedException() from ex
         if query.status == QueryStatus.STOPPED:
             raise SqlLabQueryStoppedException() from ex
 
@@ -554,18 +618,23 @@ def execute_sql_statements(  # noqa: C901
 
     # Resolve the effective per-query schema once and share it between the
     # denylist check and RLS injection, but only when a control below needs it.
-    # Going through the query-aware ``get_default_schema_for_query`` (rather than
-    # the static ``get_default_schema``) resolves an unqualified reference to the
-    # schema the engine actually uses at runtime -- engines without dynamic-schema
-    # support ignore the request's selected schema -- so both controls match the
-    # execution path instead of a schema that may never apply.
-    effective_schema = ""
+    # Going through the query-aware ``resolve_query_default_schema`` (rather
+    # than the static ``get_default_schema``) resolves an unqualified reference
+    # to the schema the engine actually uses at runtime -- engines without
+    # dynamic-schema support ignore the request's selected schema -- so both
+    # controls match the execution path instead of a schema that may never
+    # apply.
+    #
+    # The resolution reads ``rendered_query`` (the text that runs) as-is rather
+    # than the query's Jinja source, so the template is not rendered again here.
+    effective_schema: str | None = ""
     if disallowed_tables or rls_enabled:
-        # ``get_default_schema_for_query`` renders ``query.sql`` without the
-        # request's template parameters, so also check the rendered query,
-        # which is what runs.
-        db_engine_spec.raise_for_default_schema_change(parsed_script)
-        effective_schema = database.get_default_schema_for_query(query)
+        effective_schema = database.resolve_query_default_schema(
+            rendered_query,
+            query.schema,
+            query.catalog,
+            rendered=True,
+        )
 
     # A query without a schema still reads unqualified tables through the
     # connection's search path, so RLS and schema-qualified denylist entries
@@ -633,9 +702,30 @@ def execute_sql_statements(  # noqa: C901
     # `MUTATE_AFTER_SPLIT` (shared with the async path in `celery_task` so the
     # `run_multiple_statements_as_one` × `MUTATE_AFTER_SPLIT` matrix behaves
     # identically in both).
+    # Store the script only when the submitted query has several statements, so a
+    # statement the mutator adds does not turn a single query into a script. With
+    # `MUTATE_AFTER_SPLIT` the export replay applies the mutator to each statement
+    # again, so the statements are stored as submitted; otherwise the replay does
+    # not mutate, so the effective (already mutated) blocks are stored. Joined on
+    # its own line so a trailing `--` comment on a statement cannot swallow the
+    # separator.
+    statements = [
+        statement.format(comments=db_engine_spec.allows_sql_comments)
+        for statement in parsed_script.statements
+    ]
     parsed_script, blocks = build_statement_blocks(
         parsed_script, db_engine_spec, database
     )
+    if len(blocks) > 1 and len(statements) > 1:
+        mutate_after_split = bool(app.config["MUTATE_AFTER_SPLIT"])
+        replay = statements if mutate_after_split else blocks
+        query.set_extra_json_key(QUERY_EXECUTED_SCRIPT_KEY, "\n;\n".join(replay))
+        query.set_extra_json_key(
+            QUERY_EXECUTED_SCRIPT_SUBMITTED_KEY, "\n;\n".join(statements)
+        )
+        query.set_extra_json_key(
+            QUERY_EXECUTED_SCRIPT_MUTATE_AFTER_SPLIT_KEY, mutate_after_split
+        )
 
     with database.get_raw_connection(
         catalog=query.catalog,
@@ -655,9 +745,10 @@ def execute_sql_statements(  # noqa: C901
         db.session.commit()
 
         block_count = len(blocks)
+        executed_blocks: list[str] = []
         for i, block in enumerate(blocks):
             # Check if stopped
-            db.session.refresh(query)
+            refresh_query_recovering_session(query)
             if query.status == QueryStatus.STOPPED:
                 payload.update({"status": query.status})
                 return payload
@@ -681,6 +772,7 @@ def execute_sql_statements(  # noqa: C901
                 block,
                 is_split=not db_engine_spec.run_multiple_statements_as_one,
             )
+            executed_blocks.append(query.executed_sql)
 
             try:
                 result_set = execute_query(query, cursor, log_params)
@@ -703,7 +795,13 @@ def execute_sql_statements(  # noqa: C901
 
         # A recorded Stop discards results even when an autocommit statement
         # has already changed the target database. It cannot undo those effects.
-        if parsed_script.has_mutation() or query.select_as_cta:
+        # The executed text counts too: a per-statement `SQL_QUERY_MUTATOR`
+        # can turn a read into a write after the script was classified.
+        if (
+            parsed_script.has_mutation()
+            or query.select_as_cta
+            or executed_sql_has_mutation(executed_blocks, db_engine_spec.engine)
+        ):
             if not commit_target_transaction(query, conn.commit):
                 payload.update({"status": QueryStatus.STOPPED})
                 return payload

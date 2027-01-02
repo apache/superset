@@ -21,7 +21,8 @@ import logging
 import os
 import sys
 import warnings
-from typing import Any, Callable, ClassVar, TYPE_CHECKING
+from collections.abc import Callable
+from typing import Any, ClassVar, TYPE_CHECKING
 
 import wtforms_json
 from colorama import Fore, Style
@@ -84,6 +85,7 @@ from superset.utils.core import is_test, pessimistic_connection_handling
 from superset.utils.decorators import transaction
 from superset.utils.log import DBEventLogger, get_event_logger_from_cfg_value
 from superset.utils.report_execution import validate_report_execution_config
+from superset.utils.session_store import SessionStoreSQLAlchemy
 
 if TYPE_CHECKING:
     from superset.app import SupersetApp
@@ -95,6 +97,15 @@ if TYPE_CHECKING:
 _celery_task_app: SupersetApp | None = None
 
 logger = logging.getLogger(__name__)
+
+# Pool settings that Flask-SQLAlchemy read before version 3.0, and the engine
+# option each of them stands for.
+DEPRECATED_POOL_SETTINGS = {
+    "SQLALCHEMY_POOL_SIZE": "pool_size",
+    "SQLALCHEMY_MAX_OVERFLOW": "max_overflow",
+    "SQLALCHEMY_POOL_TIMEOUT": "pool_timeout",
+    "SQLALCHEMY_POOL_RECYCLE": "pool_recycle",
+}
 
 
 class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
@@ -237,6 +248,14 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         from superset.subjects.api import SubjectRestApi
         from superset.tags.api import TagRestApi
         from superset.themes.api import ThemeRestApi
+        from superset.time_range_limits.api import (
+            ChartRangesRestApi,
+            EditorNoticeRestApi,
+            TimeRangeCheckRestApi,
+            TimeRangeLimitsRestApi,
+        )
+        from superset.time_range_limits.policy import FEATURE_FLAG
+        from superset.time_range_limits.views import TimeRangeLimitsView
         from superset.views.alerts import AlertView, ReportView
         from superset.views.all_entities import TaggedObjectsModelView
         from superset.views.annotations import AnnotationLayerView
@@ -295,6 +314,10 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         appbuilder.add_api(AnnotationLayerRestApi)
         appbuilder.add_api(AdvancedDataTypeRestApi)
         appbuilder.add_api(AvailableDomainsRestApi)
+        appbuilder.add_api(TimeRangeLimitsRestApi)
+        appbuilder.add_api(ChartRangesRestApi)
+        appbuilder.add_api(EditorNoticeRestApi)
+        appbuilder.add_api(TimeRangeCheckRestApi)
         appbuilder.add_api(CacheRestApi)
         appbuilder.add_api(ChartRestApi)
         appbuilder.add_api(ChartDataRestApi)
@@ -637,6 +660,15 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             category_icon="",
             category="Manage",
             category_label=_("Manage"),
+        )
+
+        appbuilder.add_view(
+            TimeRangeLimitsView,
+            "TimeRangeLimits",
+            label=_("Time range limits"),
+            category="Manage",
+            category_label=_("Manage"),
+            menu_cond=lambda: feature_flag_manager.is_feature_enabled(FEATURE_FLAG),
         )
 
         appbuilder.add_view(
@@ -1176,10 +1208,40 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
 
         self.init_views()
 
+        # The memoized bootstrap payload carries configuration -- feature
+        # flags among it -- and survives in a shared cache backend across a
+        # restart, so a process started with different configuration would
+        # serve its predecessor's for the life of the entry. Drop it here,
+        # after the views that define it are imported.
+        self.clear_cached_bootstrap_data()
+
         self.init_all_dependencies_and_extensions()
 
         # Must run after all versioned models are imported and mappers configured.
         self.init_versioning()
+
+        from superset.time_range_limits.audit import register_audit_listener
+
+        register_audit_listener(db.session)
+
+        from superset.time_range_limits.telemetry import log_global_policy
+
+        log_global_policy()
+
+    @staticmethod
+    def clear_cached_bootstrap_data() -> None:
+        """Drop any bootstrap payload cached by an earlier process."""
+        from superset.views.base import cached_common_bootstrap_data
+
+        try:
+            cache_manager.cache.delete_memoized(cached_common_bootstrap_data)
+        except Exception as ex:  # pylint: disable=broad-except
+            # A cache backend that cannot be reached is not a reason to refuse
+            # to start; the entry expires on its own. The message is rendered
+            # here rather than handed to the logger as an exception, whose
+            # traceback would keep this app's frames -- and so the app --
+            # alive for as long as the log record is held.
+            logger.warning("Failed to clear the cached bootstrap data: %s", str(ex))
 
     @staticmethod
     def _log_config_warning(message: str) -> None:
@@ -1260,7 +1322,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
             return
         self._log_config_warning(
             "WEBSOCKET_ENABLE is on but WEBSOCKET_JWT_SECRET is the default "
-            "placeholder or shorter than 32 bytes.\n"
+            "placeholder or shorter than 32 characters.\n"
             "The default is publicly known; a weak secret lets an attacker forge "
             "channel tokens and subscribe to another user's private channel.\n"
             "Set a strong random value in superset_config.py:\n"
@@ -1334,6 +1396,15 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
 
     def configure_session(self) -> None:
         if self.config["SESSION_SERVER_SIDE"]:
+            if (
+                str(self.config.get("SESSION_TYPE")).lower() == "sqlalchemy"
+                and self.config.get("SESSION_SQLALCHEMY") is None
+            ):
+                # Flask-Session would create its own SQLAlchemy extension, but
+                # Flask-SQLAlchemy 3 allows only one per app
+                self.config["SESSION_SQLALCHEMY"] = SessionStoreSQLAlchemy(
+                    self.superset_app
+                )
             Session(self.superset_app)
 
     def register_request_handlers(self) -> None:
@@ -1455,7 +1526,6 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         """
         self.pre_init()
         self.check_secret_key()
-        self.configure_session()
         # Configuration of logging must be done first to apply the formatter properly
         self.configure_logging()
         # Configuration of feature_flags must be done first to allow init features
@@ -1466,6 +1536,9 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
         self.check_encryption_engine()
         self.configure_db_encrypt()
         self.setup_db()
+        # The SQLAlchemy session backend needs the database to be set up
+        self.configure_session()
+        self.setup_cancellation_listeners()
 
         # Check database connection and warn if unavailable
         self.check_and_warn_database_connection()
@@ -1518,7 +1591,7 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
                 # engine and leaves this one untouched — using it here
                 # silently discarded the isolation default for years,
                 # leaving MySQL deployments on InnoDB's REPEATABLE READ
-                # while this method logged the opposite (sc-120480).
+                # while this method logged the opposite.
                 db.engine.update_execution_options(
                     isolation_level=set_isolation_level_to
                 )
@@ -1807,13 +1880,51 @@ class SupersetAppInitializer:  # pylint: disable=too-many-public-methods
     def configure_db_encrypt(self) -> None:
         encrypted_field_factory.init_app(self.superset_app)
 
+    def apply_deprecated_pool_settings(self) -> None:
+        """
+        Copy the deprecated pool settings into SQLALCHEMY_ENGINE_OPTIONS.
+
+        Flask-SQLAlchemy 3 ignores them, so the metadata database would silently
+        use the default pool. Values in SQLALCHEMY_ENGINE_OPTIONS take precedence.
+        """
+        for setting, option in DEPRECATED_POOL_SETTINGS.items():
+            if (value := self.config.get(setting)) is None:
+                continue
+            logger.warning(
+                "%s is deprecated, set %r in SQLALCHEMY_ENGINE_OPTIONS instead",
+                setting,
+                option,
+            )
+            self.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+                option: value,
+                **(self.config["SQLALCHEMY_ENGINE_OPTIONS"] or {}),
+            }
+
     def setup_db(self) -> None:
+        self.apply_deprecated_pool_settings()
         db.init_app(self.superset_app)
 
         with self.superset_app.app_context():
             pessimistic_connection_handling(db.engine)
 
         migrate.init_app(self.superset_app, db=db, directory=APP_DIR + "/migrations")
+
+    @staticmethod
+    def setup_cancellation_listeners() -> None:
+        """Register the query-cancellation ``Engine`` listeners at startup.
+
+        ``superset.sql.execution.cancellation`` attaches class-level SQLAlchemy
+        listeners to ``Engine`` when imported, and every caller imports it
+        lazily. Left to the first query in each worker, that import appends to
+        the listener deques that concurrent threads are iterating, raising
+        ``RuntimeError: deque mutated during iteration`` in those threads.
+        Registering here, before any request or worker thread exists, means
+        the lazy imports later on find the listeners already in place.
+        Idempotent across repeated app initialization.
+        """
+        from superset.sql.execution.cancellation import register_engine_listeners
+
+        register_engine_listeners()
 
     def setup_soft_delete_listener(self) -> None:
         """Register the global soft-delete filter on the SQLAlchemy Session.

@@ -57,6 +57,30 @@ def strip_jinja_blocks(text: str, placeholder: str = " NULL ") -> str:
     return "".join(out)
 
 
+def strip_delimited(text: str, opener: str, closer: str, placeholder: str) -> str:
+    """
+    Replace each ``opener ... closer`` span with ``placeholder``.
+
+    Returns the same string as ``re.sub(re.escape(opener) + ".*?" +
+    re.escape(closer), placeholder, text, flags=re.DOTALL)`` for one kind of
+    delimiter pair. Once an opener has no closer after it, no later opener can
+    have one either, so the scan stops there.
+    """
+    last = text.rfind(closer)
+    out: list[str] = []
+    pos = 0
+    while True:
+        start = text.find(opener, pos)
+        if start == -1 or last < start + len(opener):
+            break
+        end = text.find(closer, start + len(opener))
+        out.append(text[pos:start])
+        out.append(placeholder)
+        pos = end + len(closer)
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def contains_jinja_block(text: str | None) -> bool:
     """
     Whether ``text`` contains a balanced ``{{ }}`` / ``{% %}`` / ``{# #}`` block.

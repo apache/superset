@@ -111,6 +111,14 @@ test('Renders the dashboard title', () => {
   expect(titleElement).toBeInTheDocument();
 });
 
+test('shows the download icon in the dashboard export menu item', async () => {
+  fireEvent.click(screen.getByTestId('dashboard-card-menu'));
+  const exportButton = await screen.findByTestId(
+    'dashboard-card-option-export-button',
+  );
+  expect(within(exportButton).getByTestId('download')).toBeInTheDocument();
+});
+
 test.each([true, false])(
   'keyboard reaches permission hints before opening the menu (soft delete=%s)',
   async enabled => {

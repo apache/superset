@@ -18,6 +18,7 @@
  */
 import { t } from '@apache-superset/core/translation';
 import {
+  LOCAL_PREFIX,
   SMART_DATE_ID,
   NumberFormats,
   getNumberFormatter,
@@ -83,6 +84,14 @@ export const D3_TIME_FORMAT_DOCS = t(
   'D3 time format syntax: https://github.com/d3/d3-time-format',
 );
 
+// Only formats with a time of day: a day bucket starts at midnight UTC, so a date
+// on its own would name the day before for every viewer west of UTC.
+const localTimeFormatOptions: [string, string][] = [
+  '%Y-%m-%d %H:%M:%S',
+  '%d-%m-%Y %H:%M:%S',
+  '%H:%M:%S',
+].map(format => [`${LOCAL_PREFIX}${format}`, t('%s (local time)', format)]);
+
 export const D3_TIME_FORMAT_OPTIONS: [string, string][] = [
   [SMART_DATE_ID, t('Adaptive formatting')],
   ['%d/%m/%Y', '%d/%m/%Y | 14/01/2019'],
@@ -92,6 +101,7 @@ export const D3_TIME_FORMAT_OPTIONS: [string, string][] = [
   ['%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M:%S | 2019-01-14 01:32:10'],
   ['%d-%m-%Y %H:%M:%S', '%d-%m-%Y %H:%M:%S | 14-01-2019 01:32:10'],
   ['%H:%M:%S', '%H:%M:%S | 01:32:10'],
+  ...localTimeFormatOptions,
 ];
 
 export const [[DEFAULT_NUMBER_FORMAT]] = D3_FORMAT_OPTIONS;

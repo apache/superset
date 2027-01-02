@@ -535,7 +535,10 @@ const SaveModal = ({
         // as an explicit argument.
         const formData = form_data || {};
         delete formData.url_params;
-        actions.setFormData({ ...formData });
+        actions.setFormData({
+          ...formData,
+          ...(dashboardIdProp ? { dashboardId: dashboardIdProp } : {}),
+        });
 
         if (datasource?.type === DatasourceType.Query) {
           const { schema, sql, database } = datasource;
@@ -665,6 +668,7 @@ const SaveModal = ({
     [
       isSaveDisabled,
       form_data,
+      dashboardIdProp,
       slice,
       dispatch,
       datasource,
@@ -686,7 +690,7 @@ const SaveModal = ({
 
   const loadDashboards = useCallback(
     async (search: string, page: number, pageSize: number) => {
-      const queryParams = rison.encode({
+      const queryParams = rison.encode_uri({
         columns: ['id', 'dashboard_title'],
         filters: [
           {

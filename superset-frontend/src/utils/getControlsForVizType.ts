@@ -17,7 +17,7 @@
  * under the License.
  */
 
-import memoizeOne from 'memoize-one';
+import { memoizeOne } from 'memoize-one';
 import React from 'react';
 import { isControlPanelSectionConfig } from '@superset-ui/chart-controls';
 import { getChartControlPanelRegistry, JsonObject } from '@superset-ui/core';

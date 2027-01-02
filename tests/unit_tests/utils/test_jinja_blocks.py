@@ -20,7 +20,11 @@ import time
 
 import pytest
 
-from superset.utils.jinja_blocks import contains_jinja_block, strip_jinja_blocks
+from superset.utils.jinja_blocks import (
+    contains_jinja_block,
+    strip_delimited,
+    strip_jinja_blocks,
+)
 
 # The pattern the helpers replace; kept here as the reference behavior.
 REFERENCE_RE = re.compile(r"\{\{.*?\}\}|\{%.*?%\}|\{#.*?#\}", re.DOTALL)
@@ -111,4 +115,41 @@ def test_long_unbalanced_input_is_fast(text: str) -> None:
     start = time.perf_counter()
     strip_jinja_blocks(text, " NULL ")
     contains_jinja_block(text)
+    assert time.perf_counter() - start < 1.0
+
+
+DELIMITER_PAIRS = [("{{", "}}"), ("{%", "%}"), ("{#", "#}")]
+
+
+def _reference_delimited(text: str, opener: str, closer: str, placeholder: str) -> str:
+    pattern = re.escape(opener) + ".*?" + re.escape(closer)
+    return re.sub(pattern, placeholder, text, flags=re.DOTALL)
+
+
+@pytest.mark.parametrize("text", CASES)
+@pytest.mark.parametrize(("opener", "closer"), DELIMITER_PAIRS)
+@pytest.mark.parametrize("placeholder", [" ", "", "X"])
+def test_strip_delimited_matches_reference(
+    text: str, opener: str, closer: str, placeholder: str
+) -> None:
+    assert strip_delimited(text, opener, closer, placeholder) == _reference_delimited(
+        text, opener, closer, placeholder
+    )
+
+
+def test_strip_delimited_random_strings_match_reference() -> None:
+    rng = random.Random(7)  # noqa: S311
+    alphabet = "{}%#ab \n"
+    for _ in range(5000):
+        text = "".join(rng.choices(alphabet, k=rng.randint(0, 40)))
+        for opener, closer in DELIMITER_PAIRS:
+            assert strip_delimited(text, opener, closer, " ") == _reference_delimited(
+                text, opener, closer, " "
+            )
+
+
+@pytest.mark.parametrize("text", ["{{" * 100_000, "{{" * 100_000 + "}}"])
+def test_strip_delimited_long_input_is_fast(text: str) -> None:
+    start = time.perf_counter()
+    strip_delimited(text, "{{", "}}", " ")
     assert time.perf_counter() - start < 1.0

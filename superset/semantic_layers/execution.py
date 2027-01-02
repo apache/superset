@@ -31,7 +31,6 @@ from sqlalchemy import select
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import object_session, Session
-from sqlalchemy.pool import SingletonThreadPool, StaticPool
 from sqlalchemy.sql import Select
 from superset_core.semantic_layers.context import (
     ExecutionMethod,
@@ -44,6 +43,7 @@ from superset_core.semantic_layers.view import SemanticView as ProviderView
 from superset import db, security_manager
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
 from superset.exceptions import SupersetSecurityException
+from superset.extensions import feature_flag_manager
 from superset.key_value.models import KeyValueEntry
 from superset.key_value.types import (
     JsonKeyValueCodec,
@@ -54,6 +54,7 @@ from superset.semantic_layers.exceptions import provider_code
 from superset.semantic_layers.registry import registry
 from superset.semantic_layers.transport import build_provider_transport
 from superset.utils import json
+from superset.utils.metadata import has_sqlite_transaction, independent_metadata_engine
 
 if TYPE_CHECKING:
     from superset.semantic_layers.models import SemanticLayer
@@ -107,34 +108,15 @@ def metadata_namespace(connection: Connection) -> str:
     value: bytes | None = connection.scalar(_namespace_statement())
     if value is not None:
         return _decode_namespace(value)
-    if connection.dialect.name == "sqlite" and getattr(
-        connection.connection.driver_connection, "in_transaction", False
-    ):
+    if has_sqlite_transaction(connection):
         # A separate writer could wait on this caller's SQLite transaction.
         # Do not commit or roll back caller work to make bootstrap possible.
         raise ValueError(
             "Initialize the semantic execution namespace "
             "before starting a SQLite transaction"
         )
-    engine: Engine = connection.engine
-    if connection.dialect.name == "sqlite" and isinstance(
-        engine.pool, (SingletonThreadPool, StaticPool)
-    ):
-        # These pools share the caller's connection; recreating them loses an
-        # in-memory store. The transaction guard above protects caller writes.
+    with independent_metadata_engine(connection) as engine:
         return _install_namespace(engine)
-    # A separate pool preserves the configured connection creator/on-connect
-    # hooks without waiting for capacity held by this caller in the original pool.
-    bootstrap: Engine = Engine(
-        engine.pool.recreate(),
-        engine.dialect,
-        engine.url,
-        execution_options=engine.get_execution_options(),
-    )
-    try:
-        return _install_namespace(bootstrap)
-    finally:
-        bootstrap.dispose()
 
 
 def _namespace_statement() -> Select:
@@ -222,6 +204,39 @@ def current_host_execution_context() -> SemanticExecutionContext:
         namespace=namespace,
         identity_digest=digest,
     )
+
+
+def user_cache_partition() -> tuple[str, str | None] | None:
+    """Partition cached results by user when ``CACHE_QUERY_BY_USER`` is on.
+
+    Shared by the chart-data result cache, the column-values cache and
+    ``GLOBAL``-scope containment so all three apply the same rule.
+    Semantic views have no ``database``, so the per-user key that
+    ``add_impersonation_cache_key_if_needed`` adds for datasets is never
+    applied to them. The server-authenticated principal
+    stands in for it, as the username does for datasets. The identity
+    digest is not used: it rotates with ``SECRET_KEY``, which must not
+    change semantic result identity, so web and worker processes would
+    disagree during a key rotation.
+
+    Guests share one fixed partition rather than one per guest: a guest
+    principal cannot tell guest tokens apart, semantic views refuse guest
+    row rules, and connection mode runs every guest under the same
+    upstream account. The fixed marker keeps guest keys apart from the
+    unpartitioned keys written while the flag was off, so enabling the
+    flag does not let guests read entries that logged-in users cached
+    before it. Principal IDs are numeric, so the marker cannot collide.
+
+    Anonymous and public-role requests have no principal, so they all
+    share the ``("semantic-user", None)`` partition, which stays distinct
+    from every member and guest partition.
+    """
+    if not feature_flag_manager.is_feature_enabled("CACHE_QUERY_BY_USER"):
+        return None
+    context: SemanticExecutionContext = current_host_execution_context()
+    if context.is_guest:
+        return ("semantic-user", "guest")
+    return ("semantic-user", context.principal_id)
 
 
 @dataclass(frozen=True)

@@ -76,6 +76,35 @@ def test_histogram_preserves_null_groupby_values():
     assert result.loc[result["group"].isna()].iloc[0, 1:].tolist() == [1, 1]
 
 
+def test_histogram_keeps_group_with_all_null_values():
+    df = DataFrame(
+        {
+            "group": ["A", "A", "B", "B"],
+            "value": [1.0, 2.0, None, None],
+        }
+    )
+
+    result = histogram(df, "value", ["group"], bins=2)
+
+    assert result["group"].tolist() == ["A", "B"]
+    assert result.values.tolist() == [["A", 1, 1], ["B", 0, 0]]
+
+
+def test_histogram_keeps_group_with_all_null_values_normalized():
+    df = DataFrame(
+        {
+            "group": ["A", "A", "B", "B"],
+            "value": [1.0, 2.0, None, None],
+        }
+    )
+
+    result = histogram(df, "value", ["group"], bins=2, normalize=True)
+
+    assert result["group"].tolist() == ["A", "B"]
+    assert result.iloc[0, 1:].tolist() == pytest.approx([0.5, 0.5])
+    assert result.iloc[1, 1:].tolist() == pytest.approx([0.0, 0.0])
+
+
 def test_histogram_with_groupby_and_normalize():
     result = histogram(data, "a", ["group"], bins, normalize=True)
     assert result.shape == (2, bins + 1)
@@ -243,3 +272,47 @@ def test_histogram_rejects_bool_bins():
     for bad_bins in (True, False):
         with pytest.raises(InvalidPostProcessingError):
             histogram(data, "a", [], bad_bins)
+
+
+def test_histogram_ignores_infinite_values_with_groupby():
+    """
+    A single infinite value used to fail the whole histogram with numpy's
+    "autodetected range ... is not finite". Infinities are skipped like
+    nulls, and a group holding only infinite values keeps zero counts.
+    """
+    frame = DataFrame(
+        {
+            "group": ["A", "A", "A", "B", "C"],
+            "a": [1.0, 2.0, 3.0, float("inf"), float("-inf")],
+        }
+    )
+
+    result = histogram(frame, "a", ["group"], 2)
+
+    assert result.columns.tolist() == ["group", "1.0 - 2.0", "2.0 - 3.0"]
+    assert result.values.tolist() == [["A", 1, 2], ["B", 0, 0], ["C", 0, 0]]
+
+
+def test_histogram_ignores_infinite_values_without_groupby():
+    frame = DataFrame({"a": [float("-inf"), 1.0, 2.0, 3.0, float("inf")]})
+
+    result = histogram(frame, "a", [], 2)
+
+    assert result.columns.tolist() == ["1.0 - 2.0", "2.0 - 3.0"]
+    assert result.values.tolist() == [[1, 2]]
+
+
+def test_histogram_with_only_infinite_values():
+    frame = DataFrame({"a": [float("inf"), float("-inf")]})
+
+    assert histogram(frame, "a", [], bins).empty
+    assert histogram(frame.assign(group=["A", "B"]), "a", ["group"], bins).empty
+
+
+def test_histogram_normalize_and_cumulative_ignore_infinities():
+    frame = DataFrame({"a": [1.0, 2.0, 3.0, float("inf")]})
+
+    result = histogram(frame, "a", [], 2, cumulative=True, normalize=True)
+
+    # Only the three finite values count towards the total.
+    assert result.values.tolist() == [[1 / 3, 1.0]]

@@ -16,6 +16,8 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { SupersetClient } from '@superset-ui/core';
+import rison from 'rison';
 import { render, screen, userEvent } from 'spec/helpers/testing-library';
 import { SubjectType } from 'src/types/Subject';
 import {
@@ -290,4 +292,54 @@ test('SubjectPicker preserves subject metadata on change', async () => {
       type: SubjectType.Role,
     }),
   ]);
+});
+
+test('SubjectPicker forwards error identification attributes to the select', async () => {
+  const { default: SubjectPicker } = await import('.');
+
+  render(
+    <SubjectPicker
+      relatedUrl="/api/v1/report/related/editors"
+      ariaLabel="Editors"
+      value={[]}
+      onChange={jest.fn()}
+      aria-invalid
+      aria-describedby="editors-error"
+    />,
+  );
+
+  expect(mockAsyncSelect).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      'aria-invalid': true,
+      'aria-describedby': 'editors-error',
+    }),
+  );
+});
+
+test('SubjectPicker keeps special characters in the search', async () => {
+  const { default: SubjectPicker } = await import('.');
+  const getSpy = jest
+    .spyOn(SupersetClient, 'get')
+    .mockResolvedValue({ json: { result: [], count: 0 } } as never);
+
+  render(
+    <SubjectPicker
+      relatedUrl="/api/v1/dashboard/related/editors"
+      ariaLabel="Editors"
+      value={[]}
+      onChange={jest.fn()}
+    />,
+  );
+  await mockAsyncSelect.mock.calls[0][0].options('R&D #1 C++', 0, 25);
+
+  const { searchParams } = new URL(
+    getSpy.mock.calls[0][0].endpoint!,
+    'http://localhost',
+  );
+  expect(rison.decode(searchParams.get('q')!)).toEqual({
+    filter: 'R&D #1 C++',
+    page: 0,
+    page_size: 25,
+  });
+  getSpy.mockRestore();
 });

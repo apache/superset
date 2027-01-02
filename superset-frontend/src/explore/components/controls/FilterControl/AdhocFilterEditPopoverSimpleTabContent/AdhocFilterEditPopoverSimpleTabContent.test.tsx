@@ -163,6 +163,8 @@ const ADVANCED_DATA_TYPE_ENDPOINT_VALID =
   'glob:*/api/v1/advanced_data_type/convert?q=(type:type,values:!(v))';
 const ADVANCED_DATA_TYPE_ENDPOINT_INVALID =
   'glob:*/api/v1/advanced_data_type/convert?q=(type:type,values:!(e))';
+const ADVANCED_DATA_TYPE_ENDPOINT_MULTI =
+  'glob:*/api/v1/advanced_data_type/convert?q=(type:type,values:!(v,w))';
 
 fetchMock.get(ADVANCED_DATA_TYPE_ENDPOINT_VALID, {
   result: {
@@ -178,6 +180,15 @@ fetchMock.get(ADVANCED_DATA_TYPE_ENDPOINT_INVALID, {
     error_message: 'error',
     valid_filter_operators: [],
     values: [],
+  },
+});
+
+fetchMock.get(ADVANCED_DATA_TYPE_ENDPOINT_MULTI, {
+  result: {
+    display_value: 'VALID, VALID',
+    error_message: '',
+    valid_filter_operators: [Operators.In, Operators.NotIn],
+    values: ['VALID', 'VALID'],
   },
 });
 
@@ -233,7 +244,7 @@ test('the simple tab shows an adhoc column by its label', () => {
     }),
   });
 
-  const picker = screen.getByRole('combobox', { name: 'Select subject' });
+  const picker = screen.getByRole('combobox', { name: /^Select subject/ });
   expect(picker.closest('.ant-select')).toHaveTextContent('bucket_date');
   expect(screen.getByDisplayValue('2021-01-01T00:00:00')).toBeInTheDocument();
 });
@@ -972,7 +983,7 @@ test('advanced data type operator list should update after API response', async 
   ).toBe(true);
 
   const operatorValueField = screen.getByRole('combobox', {
-    name: 'Select operator',
+    name: /^Select operator/,
   });
 
   await userEvent.click(operatorValueField);
@@ -990,6 +1001,51 @@ test('advanced data type operator list should update after API response', async 
       selector: '.ant-select-content-has-value, .ant-select-selection-item',
     }),
   ).toBeInTheDocument();
+});
+
+test('multi-value advanced data type comparator is converted value by value', async () => {
+  const props = getAdvancedDataTypeTestProps({
+    adhocFilter: new AdhocFilter({
+      expressionType: ExpressionTypes.Simple,
+      subject: 'advancedDataType',
+      operatorId: Operators.NotIn,
+      operator: OPERATOR_ENUM_TO_OPERATOR_TYPE[Operators.NotIn].operation,
+      comparator: ['v', 'w'],
+      clause: Clauses.Where,
+    }),
+    options: [
+      {
+        type: 'DOUBLE',
+        column_name: 'advancedDataType',
+        id: 5,
+        advanced_data_type: 'type',
+      },
+    ],
+  });
+
+  await act(async () => {
+    render(
+      <AdhocFilterEditPopoverSimpleTabContent
+        {...(props as unknown as Props)}
+      />,
+      {
+        store,
+      },
+    );
+  });
+
+  // The two comparator values must reach the convert endpoint as separate
+  // values, not comma-joined into a single unparseable entry.
+  await waitFor(
+    () =>
+      expect(
+        fetchMock.callHistory.calls(ADVANCED_DATA_TYPE_ENDPOINT_MULTI),
+      ).toHaveLength(1),
+    { timeout: 5000 },
+  );
+  expect(
+    props.validHandler.mock.calls[props.validHandler.mock.calls.length - 1][0],
+  ).toBe(true);
 });
 
 test('dropdown should remain open when clicked after filter is configured', async () => {
@@ -1025,7 +1081,7 @@ test('dropdown should remain open when clicked after filter is configured', asyn
   );
 
   const operatorDropdown = screen.getByRole('combobox', {
-    name: 'Select operator',
+    name: /^Select operator/,
   });
 
   await act(async () => {
@@ -1057,7 +1113,7 @@ test('filters the subject select by column verbose_name as well as column_name',
     ],
   });
 
-  const combobox = screen.getByRole('combobox', { name: 'Select subject' });
+  const combobox = screen.getByRole('combobox', { name: /^Select subject/ });
   await userEvent.click(combobox);
 
   await userEvent.type(combobox, 'total');
@@ -1434,7 +1490,7 @@ test('Filter subject lists and commits an expression-less Cube dimension', async
   });
 
   const subjectSelect = screen.getByRole('combobox', {
-    name: 'Select subject',
+    name: /^Select subject/,
   });
   await userEvent.click(subjectSelect);
 

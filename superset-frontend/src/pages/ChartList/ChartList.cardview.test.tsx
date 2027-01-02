@@ -75,12 +75,16 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => fetchMock.clearHistory().removeRoutes());
+afterEach(() => {
+  fetchMock.clearHistory().removeRoutes();
+  // BrowserRouter keeps the URL between tests; a view toggle writes viewMode
+  // to it, so start each test from a bare URL.
+  window.history.replaceState(null, '', '/');
+});
 
 test('renders ChartList in card view', async () => {
   renderChartList(mockUser);
 
-  // Wait for chart list to load
   await screen.findByTestId('chart-list-view');
 
   // Verify we're in card view by default (no table should be present)
@@ -89,12 +93,10 @@ test('renders ChartList in card view', async () => {
   // Verify basic card view elements are present
   expect(screen.getByTestId('chart-list-view')).toBeInTheDocument();
 
-  // Verify card view toggle is active (appstore icon should have active class)
   const cardViewToggle = screen.getByRole('img', { name: 'appstore' });
   const cardViewButton = cardViewToggle.closest('button');
   expect(cardViewButton).toHaveClass('active');
 
-  // Verify list view toggle is not active
   const listViewToggle = screen.getByRole('img', { name: 'unordered-list' });
   const listViewButton = listViewToggle.closest('button');
   expect(listViewButton).not.toHaveClass('active');
@@ -130,7 +132,6 @@ test('renders ChartList in card view with thumbnails enabled', async () => {
 
   renderChartList(mockUser);
 
-  // Wait for chart list to load
   await screen.findByTestId('chart-list-view');
 
   // Wait for chart metadata section to load
@@ -146,7 +147,6 @@ test('renders ChartList in card view with thumbnails enabled', async () => {
 test('displays chart data correctly', async () => {
   renderChartList(mockUser);
 
-  // Wait for chart list to load
   await screen.findByTestId('chart-list-view');
 
   // Wait for cards to render
@@ -317,7 +317,6 @@ test('can bulk deselect all charts', async () => {
     );
   });
 
-  // Click deselect all
   const deselectAllButton = screen.getByTestId('bulk-select-deselect-all');
   fireEvent.click(deselectAllButton);
 
@@ -342,7 +341,6 @@ test('can bulk export selected charts', async () => {
   const bulkSelectButton = screen.getByTestId('bulk-select');
   fireEvent.click(bulkSelectButton);
 
-  // Wait for bulk select controls
   await waitFor(() => {
     expect(screen.getByTestId('bulk-select-controls')).toBeInTheDocument();
   });
@@ -385,7 +383,6 @@ test('can bulk delete selected charts', async () => {
   const bulkSelectButton = screen.getByTestId('bulk-select');
   fireEvent.click(bulkSelectButton);
 
-  // Wait for bulk select controls
   await waitFor(() => {
     expect(screen.getByTestId('bulk-select-controls')).toBeInTheDocument();
   });
@@ -434,7 +431,6 @@ test('can bulk add tags to selected charts', async () => {
   const bulkSelectButton = screen.getByTestId('bulk-select');
   fireEvent.click(bulkSelectButton);
 
-  // Wait for bulk select controls
   await waitFor(() => {
     expect(screen.getByTestId('bulk-select-controls')).toBeInTheDocument();
   });
@@ -477,7 +473,6 @@ test('exit bulk select by hitting x on bulk select bar', async () => {
   const bulkSelectButton = screen.getByTestId('bulk-select');
   fireEvent.click(bulkSelectButton);
 
-  // Wait for bulk select controls
   await waitFor(() => {
     expect(screen.getByTestId('bulk-select-controls')).toBeInTheDocument();
   });
@@ -514,7 +509,6 @@ test('card click behavior changes in bulk select mode', async () => {
   const bulkSelectButton = screen.getByTestId('bulk-select');
   fireEvent.click(bulkSelectButton);
 
-  // Wait for bulk select controls
   await waitFor(() => {
     expect(screen.getByTestId('bulk-select-controls')).toBeInTheDocument();
   });

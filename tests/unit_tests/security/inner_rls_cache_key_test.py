@@ -452,7 +452,9 @@ def test_semantic_view_column_values_key_partitioned_by_principal(
 ) -> None:
     """Semantic views have no database; the server principal partitions."""
     view = _semantic_view(mocker)
-    context = mocker.patch("superset.datasource.api.current_host_execution_context")
+    context = mocker.patch(
+        "superset.semantic_layers.execution.current_host_execution_context"
+    )
 
     context.return_value = SimpleNamespace(is_guest=False, principal_id="7")
     first_key = _key(view)
@@ -466,9 +468,11 @@ def test_semantic_view_column_values_key_partitioned_by_principal(
 def test_semantic_view_column_values_key_shared_for_guests(
     mocker: MockerFixture,
 ) -> None:
-    """Guests run under one upstream account, so they keep sharing one entry."""
+    """Guests run under one upstream account, so they share one guest entry."""
     view = _semantic_view(mocker)
-    context = mocker.patch("superset.datasource.api.current_host_execution_context")
+    context = mocker.patch(
+        "superset.semantic_layers.execution.current_host_execution_context"
+    )
 
     context.return_value = SimpleNamespace(is_guest=True, principal_id=None)
     first_key = _key(view)
@@ -478,12 +482,35 @@ def test_semantic_view_column_values_key_shared_for_guests(
     assert first_key == second_key
 
 
+def test_semantic_view_column_values_guest_key_differs_from_flag_off_key(
+    mocker: MockerFixture,
+) -> None:
+    """Enabling the flag must not let guests read entries cached while it was off."""
+    from superset.extensions import feature_flag_manager
+
+    view = _semantic_view(mocker)
+    context = mocker.patch(
+        "superset.semantic_layers.execution.current_host_execution_context"
+    )
+    context.return_value = SimpleNamespace(is_guest=True, principal_id=None)
+    flag = mocker.patch.object(feature_flag_manager, "is_feature_enabled")
+
+    flag.side_effect = lambda feature: False
+    flag_off_key = _key(view)
+    flag.side_effect = lambda feature: feature == "CACHE_QUERY_BY_USER"
+    guest_key = _key(view)
+
+    assert guest_key != flag_off_key
+
+
 def test_semantic_view_column_values_key_shared_when_per_user_off(
     mocker: MockerFixture,
 ) -> None:
     """Default flags: semantic views keep sharing one entry across users."""
     view = _semantic_view(mocker)
-    context = mocker.patch("superset.datasource.api.current_host_execution_context")
+    context = mocker.patch(
+        "superset.semantic_layers.execution.current_host_execution_context"
+    )
 
     context.return_value = SimpleNamespace(is_guest=False, principal_id="7")
     first_key = _key(view)
@@ -1070,3 +1097,161 @@ def test_embedded_credential_partitions_column_values_cache_key(
     )
 
     assert _key(datasource) != logged_in
+
+
+@pytest.mark.parametrize("datasource_type", ["virtual", "query"])
+def test_schema_less_keys_differ_by_resolved_schema(
+    virtual_dataset: SqlaTable,
+    viewer: SimpleNamespace,
+    mocker: MockerFixture,
+    datasource_type: str,
+) -> None:
+    """
+    Two queries resolving to different schemas never share a key, even when no
+    rule applies to the table in either, so nothing of the schema is in a predicate.
+    """
+    from superset.models.sql_lab import Query
+
+    virtual_dataset.schema = None
+    virtual_dataset.sql = "SELECT tenant, name FROM u"
+    datasource = (
+        virtual_dataset
+        if datasource_type == "virtual"
+        else Query(
+            database=virtual_dataset.database,
+            sql=virtual_dataset.sql,
+            client_id="client",
+        )
+    )
+    resolve = mocker.patch.object(
+        datasource.database, "resolve_query_default_schema", return_value="one"
+    )
+    first = datasource.get_inner_rls_cache_key()
+    resolve.return_value = "two"
+    second = datasource.get_inner_rls_cache_key()
+    resolve.return_value = "one"
+
+    assert first != second
+    assert datasource.get_inner_rls_cache_key() == first
+
+
+@pytest.mark.parametrize("datasource_type", ["virtual", "query"])
+def test_schema_less_no_rule_key_changes_once_on_upgrade(
+    virtual_dataset: SqlaTable,
+    viewer: SimpleNamespace,
+    mocker: MockerFixture,
+    datasource_type: str,
+) -> None:
+    """A no-rule key gains a schema entry and stays stable on repeated requests."""
+    from superset.models.sql_lab import Query
+    from superset.utils import json
+
+    virtual_dataset.schema = None
+    virtual_dataset.sql = "SELECT tenant, name FROM u"
+    datasource = (
+        virtual_dataset
+        if datasource_type == "virtual"
+        else Query(
+            database=virtual_dataset.database,
+            sql=virtual_dataset.sql,
+            client_id="client",
+        )
+    )
+    mocker.patch.object(
+        datasource.database, "resolve_query_default_schema", return_value="main"
+    )
+
+    key = datasource.get_inner_rls_cache_key()
+
+    # Before schema partitioning, a table without rules contributed no entry.
+    assert key == [json.dumps(["resolved-schema", None, ["main"]])]
+    assert datasource.get_inner_rls_cache_key() == key
+
+
+def test_chart_cache_key_differs_by_resolved_schema(
+    virtual_dataset: SqlaTable,
+    viewer: SimpleNamespace,
+    mocker: MockerFixture,
+) -> None:
+    """
+    A chart on a virtual dataset without a schema is keyed on the schema its SQL
+    resolves to, so a change to the connection's default schema starts a new entry.
+    """
+    from superset.common.query_object import QueryObject
+
+    virtual_dataset.schema = None
+    virtual_dataset.sql = "SELECT tenant, name FROM u"
+    resolve = mocker.patch.object(
+        virtual_dataset.database, "resolve_query_default_schema", return_value="one"
+    )
+
+    def chart_key() -> str:
+        """Build the chart key through the datasource extra-key collector."""
+        query_obj = QueryObject(datasource=virtual_dataset, columns=["name"])
+        return query_obj.cache_key(
+            datasource=virtual_dataset.uid,
+            extra_cache_keys=virtual_dataset.get_extra_cache_keys(query_obj.to_dict()),
+        )
+
+    first = chart_key()
+    resolve.return_value = "two"
+    second = chart_key()
+    resolve.return_value = "one"
+
+    assert first != second
+    assert chart_key() == first
+
+
+def test_resolved_schema_is_not_added_when_a_rule_carries_it(
+    virtual_dataset: SqlaTable,
+    viewer: SimpleNamespace,
+    mocker: MockerFixture,
+) -> None:
+    """A key that already binds a rule to the resolved schema is left as it was."""
+    virtual_dataset.schema = None
+    virtual_dataset.sql = "SELECT tenant, name FROM t"
+    mocker.patch.object(
+        virtual_dataset.database, "resolve_query_default_schema", return_value="main"
+    )
+
+    assert virtual_dataset.get_inner_rls_cache_key() == [_inner_key("(tenant = 1)")]
+
+
+@pytest.mark.parametrize("datasource_type", ["virtual", "query"])
+def test_qualified_rules_do_not_hide_resolved_schema(
+    virtual_dataset: SqlaTable,
+    viewer: SimpleNamespace,
+    session: Session,
+    mocker: MockerFixture,
+    datasource_type: str,
+) -> None:
+    """Rules on qualified tables cannot mask an unqualified table's schema."""
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.models.sql_lab import Query
+
+    for schema in ("one", "two"):
+        session.add(
+            SqlaTable(database=virtual_dataset.database, schema=schema, table_name="t")
+        )
+    session.flush()
+    virtual_dataset.schema = None
+    virtual_dataset.sql = "SELECT * FROM one.t CROSS JOIN two.t CROSS JOIN u"
+    datasource = (
+        virtual_dataset
+        if datasource_type == "virtual"
+        else Query(
+            database=virtual_dataset.database,
+            sql=virtual_dataset.sql,
+            client_id="client",
+        )
+    )
+    resolve = mocker.patch.object(
+        datasource.database, "resolve_query_default_schema", return_value="one"
+    )
+    first = datasource.get_inner_rls_cache_key()
+    resolve.return_value = "two"
+    second = datasource.get_inner_rls_cache_key()
+    resolve.return_value = "one"
+
+    assert first != second
+    assert datasource.get_inner_rls_cache_key() == first

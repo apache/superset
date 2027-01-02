@@ -46,10 +46,16 @@ from tests.unit_tests.extensions.storage.conftest import (
 )
 
 
-def _envelope(value: Any, codec: str = "json") -> dict[str, str]:
+def _envelope(
+    value: Any, codec: str = "json", frontend_access: str = "none"
+) -> dict[str, str]:
     """Build the cache envelope ExtensionEphemeralDAO stores values as."""
     encoded = get_codec(codec).encode(value)
-    return {"codec": codec, "value": base64.b64encode(encoded).decode("ascii")}
+    return {
+        "codec": codec,
+        "value": base64.b64encode(encoded).decode("ascii"),
+        "frontend_access": frontend_access,
+    }
 
 
 def test_ephemeral_state_raises_without_context(app: Flask) -> None:

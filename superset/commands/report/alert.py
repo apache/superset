@@ -56,15 +56,40 @@ logger = logging.getLogger(__name__)
 ALERT_SQL_LIMIT = 2
 # All sql statements have an applied LIMIT,
 # to avoid heavy loads done by a user mistake
+
 OPERATOR_FUNCTIONS = {">=": ge, ">": gt, "<=": le, "<": lt, "==": eq, "!=": ne}
+
+
+def _is_null_value(value: Any) -> bool:
+    """
+    Whether an alert query result counts as NULL.
+
+    ``pd.isna`` answers element-wise for list/array values -- how drivers
+    return ARRAY columns -- so testing its result directly raises
+    ``ValueError``. A container is a present value, never NULL, so only a
+    scalar answer from ``pd.isna`` can mean NULL here.
+    """
+    if value is None:
+        return True
+    result = pd.isna(value)
+    return bool(result) if isinstance(result, (bool, np.bool_)) else False
+
+
+def _is_zero_value(value: Any) -> bool:
+    """Whether an alert query result is the scalar zero.
+
+    Comparing a container against ``0`` can likewise answer element-wise
+    (ndarray) or with ``pd.NA``; neither is the scalar zero the NOT_NULL
+    validator treats as "nothing to report".
+    """
+    result = value == 0
+    return bool(result) if isinstance(result, (bool, np.bool_)) else False
 
 
 class AlertCommand(BaseCommand):
     def __init__(self, report_schedule: ReportSchedule, execution_id: UUID):
         self._report_schedule = report_schedule
         self._execution_id = execution_id
-        self._result: float | None = None
-        self._info_message: str | None = None
 
     def run(self) -> tuple[bool, str | None]:
         """
@@ -83,51 +108,50 @@ class AlertCommand(BaseCommand):
         :raises AlertQueryTimeout: The SQL query received a celery soft timeout
         :raises AlertValidatorConfigError: The validator query data is not valid
         """
-        self.validate()
+        result, info_message = self._evaluate_query()
 
         if self._is_validator_not_null:
-            self._report_schedule.last_value_row_json = str(self._result)
-            is_null_or_nan = self._result is None or pd.isna(self._result)
-            triggered = bool(self._result != 0 and not is_null_or_nan)
+            self._report_schedule.last_value_row_json = str(result)
+            triggered = not _is_null_value(result) and not _is_zero_value(result)
             if not triggered:
                 logger.debug(
                     "Alert not triggered for report_schedule_id=%s, "
                     "execution_id=%s, result=%s, message=%s",
                     self._report_schedule.id,
                     self._execution_id,
-                    self._result,
-                    self._info_message,
+                    result,
+                    info_message,
                 )
-            return (triggered, self._info_message)
-        self._report_schedule.last_value = self._result
+            return (triggered, info_message)
+        self._report_schedule.last_value = result
         try:
             config = json.loads(self._report_schedule.validator_config_json)
             operator = config["op"]
             threshold = config["threshold"]
             # Return False for None results to prevent false alert triggers
-            if self._result is None:
+            if result is None:
                 logger.debug(
                     "Alert not triggered (NULL result) for report_schedule_id=%s, "
                     "execution_id=%s, message=%s",
                     self._report_schedule.id,
                     self._execution_id,
-                    self._info_message,
+                    info_message,
                 )
-                return (False, self._info_message)
-            triggered = OPERATOR_FUNCTIONS[operator](self._result, threshold)
+                return (False, info_message)
+            triggered = OPERATOR_FUNCTIONS[operator](result, threshold)
             return (triggered, None)
         except (KeyError, json.JSONDecodeError) as ex:
             raise AlertValidatorConfigError() from ex
 
-    def _validate_not_null(self, rows: np.recarray[Any, Any]) -> None:
+    def _validate_not_null(
+        self, rows: np.recarray[Any, Any]
+    ) -> tuple[float | None, str | None]:
         self._validate_result(rows)
         value = rows[0][1]
         # Normalize NULL/NaN to None for consistency with _validate_operator
-        if value is None or pd.isna(value):
-            self._result = None
-            self._info_message = "Query returned NULL value"
-            return
-        self._result = value
+        if _is_null_value(value):
+            return None, "Query returned NULL value"
+        return value, None
 
     @staticmethod
     def _validate_result(rows: np.recarray[Any, Any]) -> None:
@@ -150,20 +174,23 @@ class AlertCommand(BaseCommand):
                 )
             )
 
-    def _validate_operator(self, rows: np.recarray[Any, Any]) -> None:
+    def _validate_operator(
+        self, rows: np.recarray[Any, Any]
+    ) -> tuple[float | None, str | None]:
         self._validate_result(rows)
 
-        if rows[0][1] is None or pd.isna(rows[0][1]):
-            self._result = None
-            self._info_message = "Query returned NULL value"
-            return
+        value = rows[0][1]
+        if _is_null_value(value):
+            return None, "Query returned NULL value"
 
-        if rows[0][1] == 0:
-            self._result = 0.0
-            return
+        if _is_zero_value(value):
+            return 0.0, None
+        if isinstance(value, (list, tuple, set, dict, np.ndarray)):
+            # A container has no numeric reading; float() would either raise
+            # or, for a one-element array, quietly unwrap it.
+            raise AlertQueryInvalidTypeError()
         try:
-            self._result = float(rows[0][1])
-            return
+            return float(value), None
         except (AssertionError, TypeError, ValueError) as ex:
             raise AlertQueryInvalidTypeError() from ex
 
@@ -235,7 +262,7 @@ class AlertCommand(BaseCommand):
 
             with override_user(user):
                 sql_template = jinja_context.get_template_processor(
-                    database=self._report_schedule.database
+                    self._report_schedule.database
                 )
                 rendered_sql = sql_template.process_template(self._report_schedule.sql)
                 self._validate_rendered_sql(rendered_sql)
@@ -294,8 +321,15 @@ class AlertCommand(BaseCommand):
             ) from ex
 
     def validate(self) -> None:
+        """Validate the query result as a Pandas DataFrame."""
+        self._evaluate_query()
+
+    def _evaluate_query(self) -> tuple[float | None, str | None]:
         """
-        Validate the query result as a Pandas DataFrame
+        Run the alert query and return its scalar result and an optional note.
+
+        The note explains a result that does not trigger (NULL or an empty
+        set). Nothing is stored on the command.
         """
         # When there are transient errors when executing queries, users will get
         # notified with the error stacktrace which can be avoided by retrying
@@ -306,8 +340,7 @@ class AlertCommand(BaseCommand):
         )
 
         if df.empty and self._is_validator_not_null:
-            self._result = None
-            return
+            return None, None
         if df.empty and self._is_validator_operator:
             logger.debug(
                 "Alert query returned empty result for report_schedule_id=%s, "
@@ -315,11 +348,8 @@ class AlertCommand(BaseCommand):
                 self._report_schedule.id,
                 self._execution_id,
             )
-            self._result = None
-            self._info_message = "Query returned no rows (empty result set)"
-            return
+            return None, "Query returned no rows (empty result set)"
         rows = df.to_records()
         if self._is_validator_not_null:
-            self._validate_not_null(rows)
-            return
-        self._validate_operator(rows)
+            return self._validate_not_null(rows)
+        return self._validate_operator(rows)

@@ -26,6 +26,7 @@ from pydantic import ValidationError
 
 from superset.exceptions import QueryObjectValidationError
 from superset.mcp_service.chart.chart_utils import _summarize_filters, map_gantt_config
+from superset.mcp_service.chart.guidance import ChartGuidance
 from superset.mcp_service.chart.plugin import BaseChartPlugin
 from superset.mcp_service.chart.schemas import (
     ChartError,
@@ -37,7 +38,6 @@ from superset.mcp_service.chart.validation.dataset_validator import (
     AmbiguousDatasetReferenceError,
     DatasetValidator,
     GanttSemanticNormalizationError,
-    resolve_dataset_reference,
 )
 from superset.mcp_service.common.error_schemas import ChartGenerationError
 
@@ -54,6 +54,30 @@ class GanttChartPlugin(BaseChartPlugin):
     }
     chart_type = "gantt"
     display_name = "Gantt Chart"
+    guidance: ClassVar[ChartGuidance | None] = ChartGuidance(
+        goals=("schedule",),
+        question=("When does each task start and end, and which tasks overlap?"),
+        data=(
+            "One row per interval with temporal `start_time` and `end_time` "
+            "columns and a `category` for the row label. Intervals with the same "
+            "`category` share a row and can hide each other, unless "
+            "`subcategories` splits them by `series`. Use `series` for color. "
+            "About 50 rows or fewer stay readable."
+        ),
+        method=(
+            "Bar position and length show start and elapsed time. Elapsed time "
+            "includes nights and weekends, so it is not effort. Dependencies and "
+            "the critical path are not calculated."
+        ),
+        avoid=(
+            "Events without a duration; rows with a missing end or an end before "
+            "the start; total durations by category."
+        ),
+        alternatives={
+            "xy": ("durations are summed or compared (kind='bar')"),
+            "table": ("dates are looked up"),
+        },
+    )
     native_viz_types: ClassVar[Mapping[str, str]] = {
         "gantt_chart": "Gantt Chart",
     }
@@ -120,28 +144,31 @@ class GanttChartPlugin(BaseChartPlugin):
             return None
 
         non_temporal: list[str] = []
-        for ref in (config.start_time, config.end_time):
-            try:
-                resolved_name = resolve_dataset_reference(
-                    ref.name or "",
-                    (column["name"] for column in dataset_context.available_columns),
-                    "physical column",
-                )
-            except AmbiguousDatasetReferenceError as ex:
-                return DatasetValidator._build_ambiguous_reference_error(ex)
-            column = next(
-                (
-                    column
-                    for column in dataset_context.available_columns
-                    if column["name"] == resolved_name
-                ),
-                None,
+        updates: dict[str, Any] = {}
+        for field, ref in (
+            ("start_time", config.start_time),
+            ("end_time", config.end_time),
+        ):
+            name = ref.name or ""
+            column, matches = DatasetValidator._resolve_column_entry(
+                name, dataset_context.available_columns
             )
+            if matches:
+                return DatasetValidator._build_ambiguous_reference_error(
+                    AmbiguousDatasetReferenceError(name, matches, "physical column")
+                )
             # Existence validation owns missing columns; avoid double-reporting.
             if column is not None and not column.get("is_temporal", False):
-                non_temporal.append(ref.name or "")
+                non_temporal.append(name)
+            elif column is not None and column["name"] != name:
+                updates[field] = ref.model_copy(update={"name": column["name"]})
+                if config.temporal_column == name:
+                    updates["temporal_column"] = column["name"]
 
         if not non_temporal:
+            if updates:
+                # Map the generated dashboard time filter with the same physical name.
+                form_data.update(map_gantt_config(config.model_copy(update=updates)))
             return None
         temporal_columns = sorted(
             column["name"]
@@ -171,13 +198,11 @@ class GanttChartPlugin(BaseChartPlugin):
     ) -> Any:
         explicit_fields = set(config.model_fields_set)
         config_dict = config.model_dump()
-        column_names = [column["name"] for column in dataset_context.available_columns]
-        metric_names = [metric["name"] for metric in dataset_context.available_metrics]
 
-        def canonical_column(name: str, _context: Any) -> str:
+        def canonical_column(name: str, context: Any) -> str:
             try:
                 return (
-                    resolve_dataset_reference(name, column_names, "physical column")
+                    DatasetValidator.get_canonical_physical_column_name(name, context)
                     or name
                 )
             except AmbiguousDatasetReferenceError as ex:
@@ -185,10 +210,7 @@ class GanttChartPlugin(BaseChartPlugin):
 
         def canonical_metric(name: str, _context: Any) -> str:
             try:
-                return (
-                    resolve_dataset_reference(name, metric_names, "saved metric")
-                    or name
-                )
+                return DatasetValidator.get_canonical_metric_name(name, dataset_context)
             except AmbiguousDatasetReferenceError as ex:
                 raise GanttSemanticNormalizationError(f"Gantt {ex}") from ex
 

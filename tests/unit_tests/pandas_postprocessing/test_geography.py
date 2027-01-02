@@ -210,3 +210,109 @@ def test_geodetic_parse_after_pivot_keeps_one_row_per_group():
     assert post_df.index.tolist() == pivoted.index.tolist()
     assert post_df["lat"].notna().all()
     assert post_df["lon"].notna().all()
+
+
+def test_geohash_decode_keeps_null_rows():
+    """A missing geohash yields missing coordinates, not a failed chart."""
+    import pandas as pd
+
+    df = pd.DataFrame({"geohash": ["9q8yy", None]})
+    post_df = geohash_decode(df=df, geohash="geohash", latitude="lat", longitude="lon")
+    assert post_df["lat"].notna().tolist() == [True, False]
+    assert post_df["lon"].notna().tolist() == [True, False]
+
+
+def test_geodetic_parse_keeps_null_rows():
+    """A missing geodetic point must not be plotted at latitude/longitude 0."""
+    import pandas as pd
+
+    df = pd.DataFrame({"geodetic": ["37.7749, -122.4194", None]})
+    post_df = geodetic_parse(
+        df=df,
+        geodetic="geodetic",
+        latitude="lat",
+        longitude="lon",
+        altitude="alt",
+    )
+    assert post_df["lat"].tolist()[0] == 37.7749
+    assert post_df["lat"].isna().tolist() == [False, True]
+    assert post_df["lon"].isna().tolist() == [False, True]
+    assert post_df["alt"].isna().tolist() == [False, True]
+
+
+def test_geohash_encode_keeps_null_rows():
+    """Missing coordinates encode to a missing geohash."""
+    import numpy as np
+    import pandas as pd
+
+    df = pd.DataFrame(
+        {
+            "latitude": [37.7749, np.nan, 37.7749],
+            "longitude": [-122.4194, -122.4194, None],
+        }
+    )
+    post_df = geohash_encode(
+        df=df, latitude="latitude", longitude="longitude", geohash="hash"
+    )
+    assert post_df["hash"].notna().tolist() == [True, False, False]
+
+
+def test_geography_operations_accept_empty_frames():
+    """A zero-row result returns an empty frame with the target columns."""
+    import pandas as pd
+
+    decoded = geohash_decode(
+        df=pd.DataFrame({"geohash": pd.Series([], dtype=object)}),
+        geohash="geohash",
+        latitude="lat",
+        longitude="lon",
+    )
+    assert decoded.empty
+    assert decoded.columns.tolist() == ["geohash", "lat", "lon"]
+
+    parsed = geodetic_parse(
+        df=pd.DataFrame({"geodetic": pd.Series([], dtype=object)}),
+        geodetic="geodetic",
+        latitude="lat",
+        longitude="lon",
+    )
+    assert parsed.empty
+    assert parsed.columns.tolist() == ["geodetic", "lat", "lon"]
+
+    encoded = geohash_encode(
+        df=pd.DataFrame({"latitude": [], "longitude": []}),
+        latitude="latitude",
+        longitude="longitude",
+        geohash="hash",
+    )
+    assert encoded.empty
+    assert encoded.columns.tolist() == ["latitude", "longitude", "hash"]
+
+
+def test_geography_operations_still_reject_malformed_values():
+    """Null tolerance must not swallow genuinely malformed values."""
+    import pandas as pd
+
+    from superset.exceptions import InvalidPostProcessingError
+
+    with pytest.raises(InvalidPostProcessingError):
+        geohash_decode(
+            df=pd.DataFrame({"geohash": ["not a geohash!"]}),
+            geohash="geohash",
+            latitude="lat",
+            longitude="lon",
+        )
+    with pytest.raises(InvalidPostProcessingError):
+        geodetic_parse(
+            df=pd.DataFrame({"geodetic": ["not a point"]}),
+            geodetic="geodetic",
+            latitude="lat",
+            longitude="lon",
+        )
+    with pytest.raises(InvalidPostProcessingError):
+        geohash_encode(
+            df=pd.DataFrame({"latitude": [999.0], "longitude": [0.0]}),
+            latitude="latitude",
+            longitude="longitude",
+            geohash="hash",
+        )

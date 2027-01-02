@@ -40,7 +40,6 @@ def test_get_virtual_table_metadata_invalid_sql():
     mock_dataset.sql = "SELECT INVALID SYNTAX FROM"
     mock_database.db_engine_spec.engine = "postgresql"
 
-    # Mock template processor
     mock_template_processor = Mock()
     mock_template_processor.process_template.return_value = "SELECT INVALID SYNTAX FROM"
     mock_dataset.get_template_processor.return_value = mock_template_processor
@@ -72,7 +71,6 @@ def test_get_virtual_table_metadata_mutation_not_allowed():
     mock_dataset.sql = "DELETE FROM users"
     mock_database.db_engine_spec.engine = "postgresql"
 
-    # Mock template processor
     mock_template_processor = Mock()
     mock_template_processor.process_template.return_value = "DELETE FROM users"
     mock_dataset.get_template_processor.return_value = mock_template_processor
@@ -232,7 +230,6 @@ def test_get_virtual_table_metadata_multiple_statements_not_allowed():
     mock_dataset.sql = "SELECT * FROM table1; SELECT * FROM table2"
     mock_database.db_engine_spec.engine = "postgresql"
 
-    # Mock template processor
     mock_template_processor = Mock()
     mock_template_processor.process_template.return_value = (
         "SELECT * FROM table1; SELECT * FROM table2"

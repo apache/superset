@@ -46,7 +46,7 @@ const defaultProps = {
   onClearLocalSettings: jest.fn(),
 };
 
-const renderThemeMenu = (props = defaultProps) =>
+const renderThemeMenu = (props: ThemeSubMenuProps = defaultProps) =>
   render(<TestComponent {...props} />);
 
 const findMenuWithText = async (text: string) => {
@@ -277,4 +277,22 @@ test('renders the down-chevron caret icon, not the caret glyph (regression #4353
 
   expect(caret).toHaveClass('anticon-down');
   expect(caret?.querySelector('svg')).toHaveAttribute('data-icon', 'down');
+});
+
+test('offers only Clear local theme when mode selection is unavailable', async () => {
+  // A deployment with no dark theme has no mode to pick, but a user holding a
+  // local theme still needs the way out of it.
+  renderThemeMenu({
+    ...defaultProps,
+    allowModeSelection: false,
+    hasLocalOverride: true,
+  });
+
+  await userEvent.hover(await screen.findByRole('menuitem'));
+  const menu = await findMenuWithText('Clear local theme');
+
+  expect(within(menu).getByText('Clear local theme')).toBeInTheDocument();
+  expect(within(menu).queryByText('Light')).not.toBeInTheDocument();
+  expect(within(menu).queryByText('Dark')).not.toBeInTheDocument();
+  expect(within(menu).queryByText('Match system')).not.toBeInTheDocument();
 });

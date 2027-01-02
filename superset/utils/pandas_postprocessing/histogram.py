@@ -69,20 +69,27 @@ def histogram(
     if groupby is None:
         groupby = []
 
-    # drop empty values from the target column
-    df = df.dropna(subset=[column])
-    if df.empty:
-        return df
-
-    # convert to numeric, coercing errors to NaN
-    df[column] = to_numeric(df[column], errors="coerce")
-
-    # check if the column contains non-numeric values
-    if df[column].isna().any():
+    # Convert to numeric, coercing errors to NaN. Null values are kept in
+    # the frame so that a group whose values are all null still appears in
+    # the result with zero counts; only non-null values that fail to parse
+    # as numbers are an error.
+    df = df.copy()
+    numeric = to_numeric(df[column], errors="coerce")
+    if (df[column].notna() & numeric.isna()).any():
         raise ValueError(f"Column '{column}' contains non-numeric values")
+    # Infinities cannot be binned: numpy rejects a non-finite bin range, so a
+    # single inf (e.g. from a ratio that divided by zero) would fail the whole
+    # chart. Treat them like nulls instead, keeping their rows so a group with
+    # only infinite values still appears with zero counts.
+    df[column] = numeric.where(np.isfinite(numeric))
 
-    # calculate the histogram bin edges
-    bin_edges = np.histogram_bin_edges(df[column], bins=bins)
+    # Bin edges are computed from the non-null values only. When there are
+    # none, there is nothing to bin.
+    valid = df[column].dropna()
+    if valid.empty:
+        return df.iloc[0:0]
+
+    bin_edges = np.histogram_bin_edges(valid, bins=bins)
 
     # convert the bin edges to strings
     bin_edges_str = [

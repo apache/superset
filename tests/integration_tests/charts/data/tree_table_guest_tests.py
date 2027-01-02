@@ -196,7 +196,7 @@ class TestTreeTableGuestChartData(SupersetTestCase):
             self.chart_c,
         ]
         db.session.commit()
-        self.embedded = EmbeddedDashboardDAO.upsert(self.dash, [])
+        self.embedded = EmbeddedDashboardDAO.upsert_for_dashboard(self.dash, [])
         db.session.commit()
         with self.app.test_request_context():
             self.token = security_manager.create_guest_access_token(
@@ -544,7 +544,8 @@ class TestTreeTableGuestChartData(SupersetTestCase):
                     shown = [
                         row for row in rows_result["data"] if row["state"] == state
                     ]
-                    assert len(shown) == min(total, 100)
+                    # The generated birth_names names can repeat in a state.
+                    assert len({row["name"] for row in shown}) == min(total, 100)
 
     @with_feature_flags(EMBEDDED_SUPERSET=True)
     def test_guest_children_load_more_and_sorted_batch(self) -> None:
@@ -686,7 +687,7 @@ class TestTreeTableGuestChartData(SupersetTestCase):
                     for row in rows_result["data"]
                     if row["state"] == state and row["gender"] == gender
                 ]
-                assert len(shown) == min(total, 100)
+                assert len({row["name"] for row in shown}) == min(total, 100)
 
     @with_feature_flags(EMBEDDED_SUPERSET=True)
     def test_guest_children_keep_rls_with_cleared_sql_filters(self) -> None:

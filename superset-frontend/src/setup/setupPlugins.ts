@@ -32,6 +32,7 @@ export default function setupPlugins() {
 
   // Register chart state converters for stateful charts
   registerChartStateConverter('ag-grid-table', convertAgGridStateToOwnState);
+  registerChartStateConverter('table', convertAgGridStateToOwnState);
 
   setupPluginsExtra();
 }

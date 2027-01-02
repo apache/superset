@@ -23,7 +23,7 @@ import { QueryParamProvider } from 'use-query-params';
 import { ReactRouter5Adapter } from 'use-query-params/adapters/react-router-5';
 import rison from 'rison';
 import { ListViewFilterOperator, type ListViewFilter } from './types';
-import { useListViewState } from './utils';
+import { convertFilters, useListViewState } from './utils';
 
 const initialFilters: ListViewFilter[] = [
   {
@@ -231,4 +231,42 @@ test('history restores sort, page and search as one URL state', async () => {
       }),
     );
   });
+});
+
+test('convertFilters omits absent bounds for open-ended between filters', () => {
+  expect(
+    convertFilters([
+      { id: 'start_time', operator: 'between', value: [10, null] },
+    ]),
+  ).toEqual([{ id: 'start_time', operator: 'gt', value: 10 }]);
+  expect(
+    convertFilters([
+      { id: 'start_time', operator: 'between', value: [null, 20] },
+    ]),
+  ).toEqual([{ id: 'start_time', operator: 'lt', value: 20 }]);
+  expect(
+    convertFilters([
+      { id: 'start_time', operator: 'between', value: [null, null] },
+    ]),
+  ).toEqual([]);
+  expect(
+    convertFilters([
+      { id: 'start_time', operator: 'between', value: [0, null] },
+    ]),
+  ).toEqual([{ id: 'start_time', operator: 'gt', value: 0 }]);
+  expect(
+    convertFilters([
+      {
+        id: 'created_on',
+        operator: 'between',
+        value: ['2020-01-01T00:00:00', ''],
+      },
+    ]),
+  ).toEqual([
+    {
+      id: 'created_on',
+      operator: 'gt',
+      value: '2020-01-01T00:00:00',
+    },
+  ]);
 });

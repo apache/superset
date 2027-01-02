@@ -55,7 +55,7 @@ def test_preview_distinguishes_query_validation_from_dataset_access(
 ) -> None:
     """Keep real command/access/SQL validation; vary only grants and input."""
     app.config["WEBDRIVER_BASEURL_USER_FRIENDLY"] = BASE_URL
-    app.config["CANVAS_WIDGET_RENDERER_URL"] = "http://renderer"
+    mocker.patch.dict(app.config, {"CANVAS_WIDGET_RENDERER_URL": "http://renderer"})
     g.user = User(id=701, username="canvas-reader", roles=[])
     # Inject the caller's grants, not the access check or its exception.
     mocker.patch.object(security_manager, "can_access", return_value=case != "denied")
@@ -158,7 +158,7 @@ def test_renderer_transport_and_malformed_results_keep_fixed_diagnostics(
 
     from superset.mcp_service.canvas.tool.preview_widget import (
         _with_render,
-        RENDERER_FAILURE_MESSAGE,
+        RENDERER_FAILED_REASON,
     )
 
     private = "private-renderer-url-response-or-exception"
@@ -179,15 +179,39 @@ def test_renderer_transport_and_malformed_results_keep_fixed_diagnostics(
         }
     log = mocker.patch(f"{MODULE}.logger.warning")
     result: dict[str, Any] = {}
-    image = _with_render(result, "http://renderer", {}, [], {}, (640, 320), False)
+    image = _with_render(
+        result, "http://renderer", {}, [], {}, (640, 320), False, widget_type="echarts"
+    )
     assert image is None
     assert result["rendered"] is False
-    assert result["warnings"] == [RENDERER_FAILURE_MESSAGE]
+    assert result["not_rendered_reason"] == RENDERER_FAILED_REASON
+    assert result["warnings"] == []
     assert "option" not in result
     assert "image" not in result
     assert private not in str(result)
     assert private not in str(log.call_args_list)
     assert "error_type" not in result
+
+
+def test_rows_that_cannot_be_sent_are_not_called_a_renderer_failure(
+    app: SupersetApp, mocker: MockerFixture
+) -> None:
+    """The JSON encoder refuses the rows before any request: the renderer never
+    saw the widget, so the reason doesn't blame it."""
+    from superset.mcp_service.canvas.tool.preview_widget import (
+        _with_render,
+        ROWS_NOT_SENT_REASON,
+    )
+
+    mocker.patch(f"{MODULE}._render", side_effect=TypeError("private row value"))
+    result: dict[str, Any] = {}
+    image = _with_render(
+        result, "http://renderer", {}, [], {}, (640, 320), False, widget_type="table"
+    )
+    assert image is None
+    assert result["rendered"] is False
+    assert result["not_rendered_reason"] == ROWS_NOT_SENT_REASON
+    assert "private row value" not in str(result)
 
 
 @pytest.mark.parametrize("option", [{"series": [{"type": "invalid"}]}, "bad shape"])
@@ -207,7 +231,9 @@ def test_renderer_error_keeps_bounded_repair_hint_and_resolved_option(
         },
     )
     result: dict[str, Any] = {}
-    image = _with_render(result, "http://renderer", {}, [], {}, (640, 320), False)
+    image = _with_render(
+        result, "http://renderer", {}, [], {}, (640, 320), False, widget_type="echarts"
+    )
     assert image is None
     assert result["rendered"] is False
     assert result["error"] == diagnostic[:500]
@@ -259,7 +285,9 @@ def test_falsey_renderer_error_keeps_successful_image_and_repair_hints(
         },
     )
     result: dict[str, Any] = {}
-    image = _with_render(result, "http://renderer", {}, [], {}, (640, 320), False)
+    image = _with_render(
+        result, "http://renderer", {}, [], {}, (640, 320), False, widget_type="echarts"
+    )
     assert image == "aGk="
     assert result == {
         "rendered": True,
@@ -275,15 +303,29 @@ def test_malformed_renderer_error_is_not_reported_as_visual_success(
 ) -> None:
     from superset.mcp_service.canvas.tool.preview_widget import (
         _with_render,
-        RENDERER_FAILURE_MESSAGE,
+        RENDERER_FAILED_REASON,
     )
 
     mocker.patch(f"{MODULE}._render", return_value={"error": error, "png": "image"})
     result: dict[str, Any] = {}
     assert (
-        _with_render(result, "http://renderer", {}, [], {}, (640, 320), False) is None
+        _with_render(
+            result,
+            "http://renderer",
+            {},
+            [],
+            {},
+            (640, 320),
+            False,
+            widget_type="echarts",
+        )
+        is None
     )
-    assert result == {"rendered": False, "warnings": [RENDERER_FAILURE_MESSAGE]}
+    assert result == {
+        "rendered": False,
+        "not_rendered_reason": RENDERER_FAILED_REASON,
+        "warnings": [],
+    }
 
 
 @pytest.mark.parametrize(
@@ -480,7 +522,9 @@ def test_successful_renderer_warnings_are_bounded_and_keep_image(
         return_value={"warnings": warnings, "png": "aGk=", "option": {"series": []}},
     )
     result: dict[str, Any] = {}
-    image = _with_render(result, "http://renderer", {}, [], {}, (640, 320), False)
+    image = _with_render(
+        result, "http://renderer", {}, [], {}, (640, 320), False, widget_type="echarts"
+    )
     assert image == "aGk="
     assert result["rendered"] is True
     assert result["option"] == {"series": []}
@@ -530,16 +574,24 @@ def test_real_chart_validation_wrapper_keeps_rest_and_preview_repairable(
     render.assert_not_called()
 
 
-def test_a_draft_token_previews_only_the_canvas_it_belongs_to(
+@pytest.mark.parametrize("tool", ["preview_widget", "get_canvas_data"])
+def test_a_draft_token_reads_only_the_canvas_it_belongs_to(
     app: SupersetApp,
     session: Any,
     aggregate_canvas: Canvas,
-    mocker: MockerFixture,
+    tool: str,
 ) -> None:
     """Naming another canvas with this canvas's draft token is refused, as the
-    REST placement-data route refuses it, rather than previewing the draft."""
+    REST placement-data route refuses it, rather than reading the draft.
+
+    The draft still works, so the refusal names its canvas to call again with,
+    not the answer for a token that can't be used.
+    """
     from superset.canvas.definition.schemas import empty_definition
     from superset.commands.canvas.draft import CreateCanvasDraftCommand
+    from superset.mcp_service.canvas.tool.get_canvas_data import (
+        _get_canvas_data_impl,
+    )
     from superset.utils import json
 
     g.user = User(id=701, username="canvas-editor", roles=[])
@@ -554,13 +606,24 @@ def test_a_draft_token_previews_only_the_canvas_it_belongs_to(
     session.commit()
     draft = CreateCanvasDraftCommand(aggregate_canvas.id).run()
 
-    result, image = _preview_widget_impl(
-        other.id, "amounts", False, draft_token=draft.token
-    )
+    if tool == "preview_widget":
+        refused, image = _preview_widget_impl(
+            other.id, "amounts", False, draft_token=draft.token
+        )
+        own, _ = _preview_widget_impl(
+            aggregate_canvas.id, "amounts", False, draft_token=draft.token
+        )
+        assert image is None
+        assert refused.pop("error_type") == "ValidationError"
+    else:
+        refused = _get_canvas_data_impl(other.id, draft.token, None, 15, 10, None)
+        own = _get_canvas_data_impl(
+            aggregate_canvas.id, draft.token, None, 15, 10, None
+        )
 
-    assert image is None
-    assert result["error_type"] == "DraftUnavailable"
-    own, _ = _preview_widget_impl(
-        aggregate_canvas.id, "amounts", False, draft_token=draft.token
-    )
+    assert refused == {
+        "error": f"This is a draft of canvas {aggregate_canvas.id}, not of the"
+        f" canvas named. Call again with canvas_id {aggregate_canvas.id}."
+    }
     assert own["canvas_id"] == aggregate_canvas.id
+    assert "error" not in own

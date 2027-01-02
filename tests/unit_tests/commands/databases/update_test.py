@@ -19,7 +19,10 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from flask import current_app
 from pytest_mock import MockerFixture
+from sqlalchemy.engine import URL
+from sqlalchemy.exc import IntegrityError
 
 from superset import db
 from superset.commands.database.exceptions import (
@@ -408,6 +411,32 @@ def test_rename_without_catalog_with_assets(
     assert chart.schema_perm == f"[{database_without_catalog.name}].[schema1]"
 
 
+def test_update_duplicate_name_raises_validation_error(
+    mocker: MockerFixture,
+    database_without_catalog: MagicMock,
+) -> None:
+    """
+    A duplicate name caught by the unique constraint on flush is reported as the
+    same validation error the pre-check used to raise.
+    """
+    database_dao = mocker.patch("superset.commands.database.update.DatabaseDAO")
+    database_dao.find_by_id.return_value = database_without_catalog
+    database_dao.update.return_value = database_without_catalog
+    database_dao.validate_update_uniqueness.return_value = False
+    mocker.patch(
+        "superset.commands.database.update.db.session.flush",
+        side_effect=IntegrityError("UPDATE", {}, Exception("UNIQUE constraint")),
+    )
+
+    with pytest.raises(DatabaseInvalidError) as excinfo:
+        UpdateDatabaseCommand(1, {"database_name": "duplicate"}).run()
+
+    messages = excinfo.value.normalized_messages()
+    assert str(messages["database_name"]) == (
+        "A database with the same name already exists."
+    )
+
+
 def test_update_with_oauth2(
     mocker: MockerFixture,
     database_needs_oauth2: MockerFixture,
@@ -721,6 +750,121 @@ def test_update_broken_connection_multi_catalog_does_not_overwrite_catalogs(
     update_catalog_attribute.assert_not_called()
 
 
+def _update_in_place(model: Database, properties: dict[str, Any]) -> Database:
+    """Apply an update the way the DAO does: on the same object."""
+    for key, value in properties.items():
+        setattr(model, key, value)
+    return model
+
+
+@pytest.mark.parametrize(
+    "multi_catalog_before, multi_catalog_after, rewrites",
+    [
+        (True, False, False),
+        (False, True, False),
+        (True, True, False),
+        (False, False, True),
+    ],
+)
+def test_update_catalog_rewrite_uses_multi_catalog_setting_before_update(
+    mocker: MockerFixture,
+    multi_catalog_before: bool,
+    multi_catalog_after: bool,
+    rewrites: bool,
+) -> None:
+    """
+    Turning multi-catalog off and changing the default catalog in one save must
+    not move assets that live in other catalogs. The DAO updates the model in
+    place, so the setting before the update has to be read before it.
+    """
+    database = Database(
+        id=1,
+        database_name="Company",
+        extra=json.dumps({"allow_multi_catalog": multi_catalog_before}),
+    )
+    database.set_sqlalchemy_uri("postgresql://user:secret@localhost/shop")
+    mocker.patch.object(database, "get_default_catalog", side_effect=["shop", "shop2"])
+    mocker.patch(
+        "superset.commands.database.update.DatabaseDAO.find_by_id",
+        return_value=database,
+    )
+
+    mocker.patch(
+        "superset.commands.database.update.DatabaseDAO.update",
+        side_effect=_update_in_place,
+    )
+    mocker.patch("superset.commands.database.update.SyncPermissionsCommand")
+    update_catalog_attribute = mocker.patch.object(
+        UpdateDatabaseCommand, "_update_catalog_attribute"
+    )
+
+    UpdateDatabaseCommand(
+        1,
+        {
+            "sqlalchemy_uri": "postgresql://user:secret@localhost/shop2",
+            "extra": json.dumps({"allow_multi_catalog": multi_catalog_after}),
+        },
+    ).run()
+
+    if rewrites:
+        update_catalog_attribute.assert_called_once_with(1, "shop2")
+    else:
+        update_catalog_attribute.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "extra_before, rewrites",
+    [
+        ('{"allow_multi_catalog": true}', False),
+        ('{"allow_multi_catalog": false}', True),
+        ("{not json", True),
+    ],
+)
+def test_update_catalog_rewrite_when_the_old_password_is_gone(
+    mocker: MockerFixture, extra_before: str, rewrites: bool
+) -> None:
+    """
+    Repairing a connection whose password can't be read anymore, and turning
+    multi-catalog off in the same save, must not move assets either.
+    """
+
+    def password_store(url: URL) -> str:
+        if url.database == "shop":
+            raise KeyError("password is gone")
+        return "secret"
+
+    mocker.patch.dict(
+        current_app.config, {"SQLALCHEMY_CUSTOM_PASSWORD_STORE": password_store}
+    )
+    database = Database(id=1, database_name="Company", extra=extra_before)
+    database.set_sqlalchemy_uri("postgresql://user@localhost/shop")
+    mocker.patch(
+        "superset.commands.database.update.DatabaseDAO.find_by_id",
+        return_value=database,
+    )
+    mocker.patch(
+        "superset.commands.database.update.DatabaseDAO.update",
+        side_effect=_update_in_place,
+    )
+    mocker.patch("superset.commands.database.update.SyncPermissionsCommand")
+    update_catalog_attribute = mocker.patch.object(
+        UpdateDatabaseCommand, "_update_catalog_attribute"
+    )
+
+    UpdateDatabaseCommand(
+        1,
+        {
+            "sqlalchemy_uri": "postgresql://user@localhost/shop2",
+            "extra": '{"allow_multi_catalog": false}',
+        },
+    ).run()
+
+    if rewrites:
+        update_catalog_attribute.assert_called_once_with(1, "shop2")
+    else:
+        update_catalog_attribute.assert_not_called()
+
+
 @pytest.fixture
 def unreachable_database(mocker: MockerFixture) -> Database:
     """Set up a database whose permission-sync ping fails, without persistence."""
@@ -746,10 +890,6 @@ def unreachable_database(mocker: MockerFixture) -> Database:
 
     mocker.patch(
         "superset.commands.database.update.DatabaseDAO.update", side_effect=update
-    )
-    mocker.patch(
-        "superset.commands.database.update.DatabaseDAO.validate_update_uniqueness",
-        return_value=True,
     )
     mocker.patch("superset.commands.database.update.get_username", return_value="admin")
     mocker.patch.object(security_manager, "get_user_by_username")

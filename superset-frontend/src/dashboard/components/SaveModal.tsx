@@ -39,6 +39,7 @@ import {
   SAVE_TYPE_OVERWRITE,
   SAVE_TYPE_NEWDASHBOARD,
 } from 'src/dashboard/util/constants';
+import { TagType, TagTypeEnum } from 'src/components/Tag/TagType';
 
 type SaveType = typeof SAVE_TYPE_OVERWRITE | typeof SAVE_TYPE_NEWDASHBOARD;
 
@@ -116,6 +117,8 @@ function SaveModal({
       certified_by: dashboardInfo.certified_by,
       certification_details: dashboardInfo.certification_details,
       css: customCss,
+      description: dashboardInfo.description,
+      theme_id: dashboardInfo.theme?.id ?? null,
       dashboard_title:
         saveType === SAVE_TYPE_NEWDASHBOARD
           ? trimmedNewDashName
@@ -132,6 +135,16 @@ function SaveModal({
 
     if (isFeatureEnabled(FeatureFlag.EnableViewers)) {
       data.viewers = dashboardInfo.viewers;
+    }
+
+    // Overwriting updates the dashboard in place, so leaving out the slug or
+    // tags clears them. A copy sends neither: slugs are unique, and tags are
+    // not copied.
+    if (saveType === SAVE_TYPE_OVERWRITE) {
+      data.slug = dashboardInfo.slug;
+      data.tags = (dashboardInfo.tags || []).filter(
+        (item: TagType) => item.type === TagTypeEnum.Custom || !item.type,
+      );
     }
 
     if (saveType === SAVE_TYPE_NEWDASHBOARD && !trimmedNewDashName) {

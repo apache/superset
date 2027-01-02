@@ -298,11 +298,11 @@ test.each([
     );
     expect(
       screen
-        .getByRole('combobox', { name: 'Page length' })
+        .getByRole('combobox', { name: /^Page length/ })
         .closest('.ant-select'),
     ).toHaveTextContent('50');
     expect(
-      screen.queryByRole('combobox', { name: 'Server Page Length' }),
+      screen.queryByRole('combobox', { name: /^Server Page Length/ }),
     ).not.toBeInTheDocument();
     expect(
       store.getState().explore.controls.tree_server_page_length.value,
@@ -322,7 +322,7 @@ test.each([
     ).toBe(20);
     expect(
       screen
-        .getByRole('combobox', { name: 'Page length' })
+        .getByRole('combobox', { name: /^Page length/ })
         .closest('.ant-select'),
     ).toHaveTextContent('20');
     act(() => {
@@ -340,7 +340,7 @@ test.each([
     ).toBe(pageLength);
     expect(
       screen
-        .getByRole('combobox', { name: 'Server Page Length' })
+        .getByRole('combobox', { name: /^Server Page Length/ })
         .closest('.ant-select'),
     ).toHaveTextContent(String(pageLength));
   },
@@ -355,7 +355,7 @@ test.each([0, 25, 20])(
     );
     expect(
       screen
-        .getByRole('combobox', { name: 'Page length' })
+        .getByRole('combobox', { name: /^Page length/ })
         .closest('.ant-select'),
     ).toHaveTextContent('50');
     const formData = getFormDataFromControls(store.getState().explore.controls);
@@ -372,7 +372,7 @@ test('a saved Tree page length remains the selected and queried value', () => {
   expect(formData.server_page_length).toBe(25);
   expect(
     screen
-      .getByRole('combobox', { name: 'Page length' })
+      .getByRole('combobox', { name: /^Page length/ })
       .closest('.ant-select'),
   ).toHaveTextContent('20');
   expect(treeBuildQuery(formData).queries[0].row_limit).toBe(20);

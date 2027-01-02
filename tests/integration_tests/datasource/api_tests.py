@@ -22,10 +22,12 @@ from datetime import datetime
 from typing import Any
 from unittest.mock import ANY, MagicMock, patch, PropertyMock
 
+import pyarrow as pa
 import pytest
 from flask_appbuilder.security.sqla.models import PermissionView, Role
 from sqlalchemy.exc import DatabaseError, OperationalError
 from sqlalchemy.sql.elements import TextClause
+from superset_core.semantic_layers.types import Dimension
 
 from superset import db, security_manager
 from superset.connectors.sqla.models import SqlaTable
@@ -37,6 +39,9 @@ from superset.utils import json
 from tests.integration_tests.base_tests import SupersetTestCase
 from tests.integration_tests.conftest import with_feature_flags
 from tests.integration_tests.constants import ADMIN_USERNAME, GAMMA_USERNAME
+from tests.integration_tests.fixtures.public_role import (
+    public_role_like_gamma_scoped,  # noqa: F401
+)
 
 
 @contextmanager
@@ -188,8 +193,12 @@ class TestDatasourceApi(SupersetTestCase):
         datasource.uid = "semantic_view__5"
         datasource.metadata_generation = "generation-1"
         datasource.cache_timeout = 300
+        datasource.advisory_dimension_names.side_effect = lambda names, _grains: names
         datasource.get_compatible_metrics.return_value = ["bookings"]
-        datasource.get_compatible_dimensions.return_value = ["country"]
+        datasource.get_compatible_dimension_metadata.return_value = frozenset(
+            {Dimension(id="country", name="country", type=pa.string())}
+        )
+        datasource.get_compatibility_evidence.return_value = None
         self.login(ADMIN_USERNAME)
 
         cases: list[tuple[list[str], list[str], list[str]]] = [
@@ -235,6 +244,7 @@ class TestDatasourceApi(SupersetTestCase):
                     assert unknown in response.json["message"]
                 cache_get.assert_not_called()
         datasource.get_compatible_metrics.assert_not_called()
+        datasource.get_compatible_dimension_metadata.assert_not_called()
         datasource.get_compatible_dimensions.assert_not_called()
 
         with (
@@ -260,12 +270,20 @@ class TestDatasourceApi(SupersetTestCase):
         assert response.json["result"] == {
             "compatible_metrics": ["bookings"],
             "compatible_dimensions": ["country"],
+            "dimension_support": {
+                "country": {
+                    "grains": [],
+                    "allows_default_grain": True,
+                    "omitted_grain": "native",
+                    "ungrained_filter": "native",
+                }
+            },
         }
         datasource.get_compatible_metrics.assert_called_once_with(
-            ["bookings"], ["country"]
+            ["bookings"], ["country"], {}
         )
-        datasource.get_compatible_dimensions.assert_called_once_with(
-            ["bookings"], ["country"]
+        datasource.get_compatible_dimension_metadata.assert_called_once_with(
+            ["bookings"], ["country"], {}
         )
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")
@@ -304,8 +322,18 @@ class TestDatasourceApi(SupersetTestCase):
                 datasource.uid = "semantic_view__5"
                 datasource.metadata_generation = "generation-1"
                 datasource.cache_timeout = 300
+                datasource.advisory_dimension_names.side_effect = (
+                    lambda names, _grains: names
+                )
                 datasource.get_compatible_metrics.return_value = ["bookings"]
-                datasource.get_compatible_dimensions.return_value = ["country"]
+                datasource.get_compatible_dimension_metadata.return_value = (
+                    frozenset(
+                        {Dimension(id="country", name="country", type=pa.string())}
+                    )
+                    if has_members
+                    else frozenset()
+                )
+                datasource.get_compatibility_evidence.return_value = None
                 selected: list[Any] = (
                     (["bookings"] if field == "selected_metrics" else ["country"])
                     if has_members
@@ -339,10 +367,10 @@ class TestDatasourceApi(SupersetTestCase):
                     else []
                 )
                 datasource.get_compatible_metrics.assert_called_once_with(
-                    expected_metrics, expected_dimensions
+                    expected_metrics, expected_dimensions, {}
                 )
-                datasource.get_compatible_dimensions.assert_called_once_with(
-                    expected_metrics, expected_dimensions
+                datasource.get_compatible_dimension_metadata.assert_called_once_with(
+                    expected_metrics, expected_dimensions, {}
                 )
 
         assert all(status == 200 for _, _, _, status in observed), observed
@@ -382,6 +410,7 @@ class TestDatasourceApi(SupersetTestCase):
         datasource: MagicMock = MagicMock(spec=SemanticView)
         datasource.uid = "semantic_view__5"
         datasource.metadata_generation = "generation-1"
+        datasource.get_compatibility_evidence.return_value = None
         self.login(ADMIN_USERNAME)
 
         with (
@@ -413,6 +442,7 @@ class TestDatasourceApi(SupersetTestCase):
         columns.assert_not_called()
         datasource.get_compatible_metrics.assert_not_called()
         datasource.get_compatible_dimensions.assert_not_called()
+        datasource.get_compatible_dimension_metadata.assert_not_called()
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")
     def test_get_column_values_ints(self):
@@ -591,14 +621,12 @@ class TestDatasourceApi(SupersetTestCase):
         response = json.loads(rv.data.decode("utf-8"))
         assert response["message"] == "Datasource does not exist"
 
-    @pytest.mark.usefixtures("app_context", "virtual_dataset")
+    @pytest.mark.usefixtures(
+        "app_context", "virtual_dataset", "public_role_like_gamma_scoped"
+    )
     def test_get_column_values_no_datasource_access(self):
-        # Allow gamma user to use this endpoint, but does not have datasource access
-        perm = security_manager.find_permission_view_menu(
-            "can_get_column_values", "Datasource"
-        )
-        gamma_role = security_manager.find_role("Gamma")
-        security_manager.add_permission_role(gamma_role, perm)
+        # The stock Gamma role may use this endpoint, but this user has no
+        # access to the datasource itself, so the object-level check refuses.
 
         self.login(GAMMA_USERNAME)
         table = self.get_virtual_dataset()
@@ -609,6 +637,44 @@ class TestDatasourceApi(SupersetTestCase):
             response["message"]
             == "You do not have permission to access this datasource"
         )
+
+    @pytest.mark.usefixtures(
+        "app_context", "virtual_dataset", "public_role_like_gamma_scoped"
+    )
+    def test_gamma_datasource_read_endpoints_with_access(self):
+        """Stock Gamma can use the Explore datasource read endpoints.
+
+        Column-value suggestions, compatible member discovery and SQL
+        expression validation are needed to build a chart on a granted
+        dataset. The fixture re-syncs the stock roles as ``superset init``
+        does on upgrade and restores the shared Public role afterwards, so
+        grant access to this dataset only.
+        """
+        table = self.get_virtual_dataset()
+
+        with _gamma_granted(("datasource_access", table.get_perm())):
+            self.login(GAMMA_USERNAME)
+
+            rv = self.client.get(
+                f"api/v1/datasource/table/{table.id}/column/col1/values/"
+            )
+            assert rv.status_code == 200
+            assert 1 in rv.json["result"]
+
+            rv = self.client.post(
+                f"api/v1/datasource/table/{table.id}/compatible",
+                json={"selected_metrics": [], "selected_dimensions": []},
+            )
+            assert rv.status_code == 200
+            assert "compatible_metrics" in rv.json["result"]
+            assert "compatible_dimensions" in rv.json["result"]
+
+            rv = self.client.post(
+                f"api/v1/datasource/table/{table.id}/validate_expression/",
+                json={"expression": "col1 > 1", "expression_type": "where"},
+            )
+            assert rv.status_code == 200
+            assert rv.json["result"] == []
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")
     @patch("superset.models.helpers.ExploreMixin.values_for_column")
@@ -623,6 +689,7 @@ class TestDatasourceApi(SupersetTestCase):
             denormalize_column=False,
             array_elements=False,
             search=None,
+            time_window=None,
         )
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")
@@ -733,6 +800,7 @@ class TestDatasourceApi(SupersetTestCase):
             denormalize_column=True,
             array_elements=False,
             search=None,
+            time_window=None,
         )
 
     @pytest.mark.usefixtures("app_context", "virtual_dataset")

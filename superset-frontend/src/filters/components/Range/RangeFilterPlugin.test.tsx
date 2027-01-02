@@ -19,7 +19,7 @@
 import { AppSection, type ChartProps } from '@superset-ui/core';
 import { GenericDataType } from '@apache-superset/core/common';
 import userEvent from '@testing-library/user-event';
-import { supersetTheme } from '@apache-superset/core/theme';
+import { supersetTheme, ThemeProvider } from '@apache-superset/core/theme';
 import {
   render,
   screen,
@@ -31,6 +31,11 @@ import RangeFilterPlugin, { calculateStep } from './RangeFilterPlugin';
 import { RangeDisplayMode, type PluginFilterRangeProps } from './types';
 import { SingleValueType } from './SingleValueType';
 import transformProps from './transformProps';
+import { FilterBarOrientation } from 'src/dashboard/types';
+import {
+  injectRisonFiltersIntelligently,
+  parseRisonFilters,
+} from 'src/dashboard/util/risonFilters';
 
 const rangeProps = {
   formData: {
@@ -144,6 +149,40 @@ test("should keep a theme's own colorSplit on the min/max separator", () => {
 
   expect(screen.getByText('-')).toHaveStyle({ color: '#ff0000' });
 });
+
+test.each([
+  { token: 'colorIcon', filterState: { value: [10, 70] } },
+  {
+    token: 'colorError',
+    filterState: { value: [10, 200], validateStatus: 'error' },
+  },
+])(
+  'should update the info icon to the new $token when the theme changes',
+  ({ token, filterState }) => {
+    const pluginProps = transformProps({
+      ...rangeProps,
+      filterState,
+      displaySettings: {
+        filterBarOrientation: FilterBarOrientation.Horizontal,
+      },
+    } as unknown as ChartProps) as PluginFilterRangeProps;
+    const renderWithColor = (color: string) => (
+      <ThemeProvider theme={{ ...supersetTheme, [token]: color }}>
+        <RangeFilterPlugin {...pluginProps} setDataMask={setDataMask} />
+      </ThemeProvider>
+    );
+
+    const { rerender } = render(renderWithColor('#111111'));
+    expect(screen.getByRole('img', { name: 'info-circle' })).toHaveStyle({
+      color: '#111111',
+    });
+
+    rerender(renderWithColor('#eeeeee'));
+    expect(screen.getByRole('img', { name: 'info-circle' })).toHaveStyle({
+      color: '#eeeeee',
+    });
+  },
+);
 
 test('should set the data mask to error when the range is incorrect', async () => {
   getWrapper({ filterState: { value: [null, null] } });
@@ -288,6 +327,65 @@ test('should call setDataMask with correct exact filter', () => {
   expect(inputs[0]).toHaveValue('10');
 });
 
+test('renders the value a ?f= between filter injects', () => {
+  const { updatedDataMask } = injectRisonFiltersIntelligently(
+    parseRisonFilters('(SP_POP_TOTL:(between:!(20,50)))'),
+    {
+      range: {
+        id: 'range',
+        filterType: 'filter_range',
+        targets: [{ column: { name: 'SP_POP_TOTL' }, datasetId: 3 }],
+      },
+    },
+    {},
+  );
+
+  getWrapper({
+    filterState: updatedDataMask.range.filterState,
+    formData: { defaultValue: undefined },
+  });
+
+  const inputs = screen.getAllByRole('spinbutton');
+  expect(inputs[0]).toHaveValue('20');
+  expect(inputs[1]).toHaveValue('50');
+  expect(setDataMask).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({
+      extraFormData: updatedDataMask.range.extraFormData,
+    }),
+  );
+});
+
+test('a range filter cleared by a routed ?f= clause comes up empty, not at its default', () => {
+  const { updatedDataMask } = injectRisonFiltersIntelligently(
+    parseRisonFilters('(SP_POP_TOTL:(gt:20))'),
+    {
+      range: {
+        id: 'range',
+        filterType: 'filter_range',
+        targets: [{ column: { name: 'SP_POP_TOTL' }, datasetId: 3 }],
+      },
+    },
+    {},
+  );
+
+  // The clause goes to URL Filters and the native filter is cleared.
+  expect(updatedDataMask.range.extraFormData).toEqual({});
+
+  getWrapper({
+    filterState: updatedDataMask.range.filterState,
+    formData: { defaultValue: [10, 70] },
+  });
+
+  const inputs = screen.getAllByRole('spinbutton');
+  expect(inputs[0]).toHaveValue('');
+  expect(inputs[1]).toHaveValue('');
+  expect(setDataMask).toHaveBeenCalled();
+  setDataMask.mock.calls.forEach(([mask]) => {
+    expect(mask.extraFormData).toEqual({});
+  });
+});
+
 test('should render only the slider in slider mode', () => {
   getWrapper({
     formData: {
@@ -387,7 +485,6 @@ test('should handle decimal ranges correctly (0.03 to 1.08)', () => {
   expect(inputs[0]).toHaveValue('0.5');
   expect(inputs[1]).toHaveValue('0.8');
 
-  // Verify the slider exists and can handle decimal values
   const sliders = screen.getAllByRole('slider');
   expect(sliders.length).toBeGreaterThan(0);
 });
@@ -1063,3 +1160,65 @@ test.each(
     }
   },
 );
+
+test('preserves saved filterState dataMask on mount for SQL datasets without a default', () => {
+  const localSetDataMask = jest.fn();
+  render(
+    <RangeFilterPlugin
+      {...(transformProps({
+        ...rangeProps,
+        formData: {
+          ...rangeProps.formData,
+          defaultValue: undefined,
+        },
+        filterState: { value: [20, 50] },
+      } as unknown as ChartProps) as PluginFilterRangeProps)}
+      setDataMask={localSetDataMask}
+    />,
+  );
+
+  const inputs = screen.getAllByRole('spinbutton');
+  expect(inputs[0]).toHaveValue('20');
+  expect(inputs[1]).toHaveValue('50');
+  expect(localSetDataMask).toHaveBeenLastCalledWith({
+    extraFormData: {
+      filters: [
+        { col: 'SP_POP_TOTL', op: '>=', val: 20 },
+        { col: 'SP_POP_TOTL', op: '<=', val: 50 },
+      ],
+    },
+    filterState: {
+      value: [20, 50],
+      label: '20 ≤ x ≤ 50',
+      validateStatus: undefined,
+      validateMessage: '',
+    },
+  });
+});
+
+test('drops a restored bound that the single value mode does not use on mount', () => {
+  const localSetDataMask = jest.fn();
+  render(
+    <RangeFilterPlugin
+      {...(transformProps({
+        ...rangeProps,
+        formData: {
+          ...rangeProps.formData,
+          defaultValue: undefined,
+          enableSingleValue: SingleValueType.Minimum,
+        },
+        filterState: { value: [20, 50] },
+      } as unknown as ChartProps) as PluginFilterRangeProps)}
+      setDataMask={localSetDataMask}
+    />,
+  );
+
+  expect(localSetDataMask).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      extraFormData: {
+        filters: [{ col: 'SP_POP_TOTL', op: '>=', val: 20 }],
+      },
+      filterState: expect.objectContaining({ value: [20, null] }),
+    }),
+  );
+});

@@ -18,7 +18,8 @@
 """Unit tests for Superset"""
 
 from datetime import datetime, timedelta
-from typing import Any, Iterator
+from typing import Any
+from collections.abc import Iterator
 from unittest.mock import patch
 
 from kombu.exceptions import OperationalError as KombuOperationalError
@@ -52,6 +53,7 @@ from superset.reports.models import (
     ReportRecipientType,
     ReportState,
 )
+from superset.reports.logs.api import ReportExecutionLogRestApi
 from superset.tasks.types import ExecutorType, FixedExecutor
 from superset.utils.database import get_example_database
 from superset.utils import json
@@ -2783,6 +2785,33 @@ class TestReportSchedulesApi(SupersetTestCase):
         assert rv.status_code == 200
         data = json.loads(rv.data.decode("utf-8"))
         assert data["count"] == 3
+
+    @pytest.mark.usefixtures("create_report_schedules")
+    def test_get_list_report_schedule_logs_caps_page_size_at_500(self):
+        """
+        ReportSchedule log API: Test maximum page size is 500.
+        """
+        report_schedule = (
+            db.session.query(ReportSchedule)
+            .filter(ReportSchedule.name == "name3")
+            .one_or_none()
+        )
+
+        assert ReportExecutionLogRestApi.max_page_size == 500
+
+        self.login(ADMIN_USERNAME)
+        arguments = {
+            "page": 0,
+            "page_size": 501,
+            "order_column": "start_dttm",
+            "order_direction": "desc",
+        }
+        uri = f"api/v1/report/{report_schedule.id}/log/?q={rison.dumps(arguments)}"
+        rv = self.get_assert_metric(uri, "get_list")
+
+        assert rv.status_code == 200
+        data = json.loads(rv.data.decode("utf-8"))
+        assert len(data["result"]) <= 500
 
     @pytest.mark.usefixtures("create_report_schedules")
     def test_get_list_report_schedule_logs_sorting(self):

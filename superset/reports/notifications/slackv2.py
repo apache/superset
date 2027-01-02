@@ -41,6 +41,10 @@ from slack_sdk.errors import (
 
 from superset.reports.models import ReportRecipientType
 from superset.reports.notifications.base import BaseNotification
+from superset.reports.notifications.email import (
+    _get_csv_attachment_extension,
+    _get_xlsx_attachment_extension,
+)
 from superset.reports.notifications.exceptions import (
     NotificationAuthorizationException,
     NotificationMalformedException,
@@ -174,10 +178,14 @@ class SlackV2Notification(SlackMixin, BaseNotification):  # pylint: disable=too-
     def _get_inline_files(
         self,
     ) -> tuple[str | None, list[bytes]]:
+        # A chart with several queries exports a zip of files, which needs a
+        # .zip name like the email attachment.
         if self._content.csv:
-            return ("csv", [self._content.csv])
+            csv = self._content.csv
+            return (_get_csv_attachment_extension(csv), [csv])
         if self._content.xlsx:
-            return ("xlsx", [self._content.xlsx])
+            xlsx = self._content.xlsx
+            return (_get_xlsx_attachment_extension(xlsx), [xlsx])
         if self._content.screenshots:
             return ("png", self._content.screenshots)
         if self._content.pdf:

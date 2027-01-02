@@ -15,8 +15,10 @@
 # specific language governing permissions and limitations
 # under the License.
 import os
+import sqlite3
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Optional
 from unittest.mock import MagicMock, patch
 
@@ -26,9 +28,13 @@ import pytest
 from flask import current_app, g, session
 from pandas.api.types import is_datetime64_dtype
 from pytest_mock import MockerFixture
+from sqlalchemy import create_engine, event, text
 
-from superset.exceptions import SupersetException
+from superset.db_engine_specs import BaseEngineSpec
+from superset.exceptions import QueryObjectValidationError, SupersetException
 from superset.models.sql_lab import Query
+from superset.result_set import SupersetResultSet
+from superset.superset_typing import DbapiDescription
 from superset.utils import json
 from superset.utils.core import (
     build_email_attachment,
@@ -37,10 +43,12 @@ from superset.utils.core import (
     check_is_safe_zip,
     DateColumn,
     extract_dataframe_dtypes,
+    extract_display_labels,
     FilterOperator,
     generic_find_constraint_name,
     generic_find_fk_constraint_name,
     generic_find_uq_constraint_name,
+    GenericDataType,
     get_datasource_full_name,
     get_query_log_comment,
     get_query_log_context,
@@ -49,6 +57,7 @@ from superset.utils.core import (
     get_user_agent,
     is_test,
     markdown,
+    merge_custom_form_data,
     merge_extra_filters,
     merge_extra_form_data,
     merge_request_params,
@@ -56,6 +65,7 @@ from superset.utils.core import (
     override_query_log_context,
     parse_boolean_string,
     parse_js_uri_path_item,
+    pessimistic_connection_handling,
     QueryObjectFilterClause,
     QuerySource,
     remove_extra_adhoc_filters,
@@ -366,6 +376,138 @@ def test_normalize_dttm_col_decimal_epoch(
     ]
 
 
+@pytest.mark.parametrize(
+    "timestamp_format,first,last,expected_first,expected_last",
+    [
+        (
+            "epoch_s",
+            1577836800,
+            1640995200,
+            pd.Timestamp("2020-01-01"),
+            pd.Timestamp("2022-01-01"),
+        ),
+        (
+            "epoch_ms",
+            1577836800500,
+            1640995200000,
+            pd.Timestamp("2020-01-01 00:00:00.5"),
+            pd.Timestamp("2022-01-01"),
+        ),
+        (
+            "epoch_us",
+            1577836800500123,
+            1640995200000000,
+            pd.Timestamp("2020-01-01 00:00:00.500123"),
+            pd.Timestamp("2022-01-01"),
+        ),
+    ],
+)
+def test_normalize_dttm_col_nullable_integer_epoch(
+    timestamp_format: str,
+    first: int,
+    last: int,
+    expected_first: pd.Timestamp,
+    expected_last: pd.Timestamp,
+) -> None:
+    """
+    Nullable integer columns from ``SupersetResultSet`` arrive as Python ``int``
+    objects in an object column and must be converted using the epoch unit.
+    """
+    description: DbapiDescription = [
+        ("epoch_col", "BIGINT", None, None, None, None, True)
+    ]
+    result_set = SupersetResultSet(
+        [(first,), (None,), (last,)],
+        description,
+        BaseEngineSpec,
+    )
+    df = result_set.to_pandas_df()
+    assert df["epoch_col"].dtype == object
+
+    normalize_dttm_col(
+        df,
+        (DateColumn(col_label="epoch_col", timestamp_format=timestamp_format),),
+    )
+
+    assert is_datetime64_dtype(df["epoch_col"])
+    assert df["epoch_col"].tolist() == [expected_first, pd.NaT, expected_last]
+
+
+def test_normalize_dttm_col_object_mixed_numeric_epoch() -> None:
+    """Object-dtype float, int, Decimal, and negative epoch values convert with unit."""
+    df = pd.DataFrame(
+        {
+            "epoch_col": pd.Series(
+                [-86400, 1577836800.5, None, Decimal("1640995200")],
+                dtype=object,
+            )
+        }
+    )
+    normalize_dttm_col(
+        df,
+        (DateColumn(col_label="epoch_col", timestamp_format="epoch_s"),),
+    )
+
+    assert is_datetime64_dtype(df["epoch_col"])
+    assert df["epoch_col"].tolist() == [
+        pd.Timestamp("1969-12-31"),
+        pd.Timestamp("2020-01-01 00:00:00.5"),
+        pd.NaT,
+        pd.Timestamp("2022-01-01"),
+    ]
+
+
+def test_normalize_dttm_col_epoch_all_null_object() -> None:
+    """All-null nullable integer columns normalize cleanly to NaT."""
+    description: DbapiDescription = [
+        ("epoch_col", "BIGINT", None, None, None, None, True)
+    ]
+    result_set = SupersetResultSet(
+        [(None,), (None,)],
+        description,
+        BaseEngineSpec,
+    )
+    df = result_set.to_pandas_df()
+    normalize_dttm_col(
+        df,
+        (DateColumn(col_label="epoch_col", timestamp_format="epoch_s"),),
+    )
+    assert is_datetime64_dtype(df["epoch_col"])
+    assert df["epoch_col"].isna().all()
+
+
+def test_normalize_dttm_col_decimal_and_numeric_string_epoch() -> None:
+    """Mixed Decimal and numeric-string object series preserve epoch conversion."""
+    df = pd.DataFrame(
+        {
+            "epoch_col": pd.Series(
+                [Decimal("1577836800"), "1640995200"],
+                dtype=object,
+            )
+        }
+    )
+    normalize_dttm_col(
+        df,
+        (DateColumn(col_label="epoch_col", timestamp_format="epoch_s"),),
+    )
+
+    assert is_datetime64_dtype(df["epoch_col"])
+    assert df["epoch_col"].tolist() == [
+        pd.Timestamp("2020-01-01"),
+        pd.Timestamp("2022-01-01"),
+    ]
+
+
+def test_normalize_dttm_col_epoch_does_not_coerce_booleans() -> None:
+    """Booleans in an object column must not be treated as numeric epoch values."""
+    df = pd.DataFrame({"epoch_col": pd.Series([True, False, None], dtype=object)})
+    with pytest.raises(TypeError):
+        normalize_dttm_col(
+            df,
+            (DateColumn(col_label="epoch_col", timestamp_format="epoch_s"),),
+        )
+
+
 def test_normalize_dttm_col_formatted_date() -> None:
     """Test conversion of formatted date strings."""
     df = pd.DataFrame({"date_col": ["2020-01-01", "2021-01-01", "2022-01-01"]})
@@ -449,6 +591,196 @@ def test_normalize_dttm_col_with_time_shift() -> None:
     assert df["date_col"][0].strftime("%Y-%m-%d") == "2020-01-02"
     assert df["date_col"][1].strftime("%Y-%m-%d") == "2021-01-02"
     assert df["date_col"][2].strftime("%Y-%m-%d") == "2022-01-02"
+
+
+def test_normalize_dttm_col_with_month_time_shift() -> None:
+    """Month shifts are calendar operations, applied per row with clamping.
+
+    Measuring "1 month" once against the current date and applying the
+    resulting fixed timedelta lands rows on wrong dates (2024-01-31 became
+    2024-03-02 when the query ran in December).
+    """
+    df = pd.DataFrame(
+        {"date_col": ["2024-01-31", "2024-02-01", "2024-02-29", "2024-03-31"]}
+    )
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col", timestamp_format="%Y-%m-%d", time_shift="1 month"
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d") for ts in df["date_col"]] == [
+        "2024-02-29",
+        "2024-03-01",
+        "2024-03-29",
+        "2024-04-30",
+    ]
+
+
+def test_normalize_dttm_col_with_year_time_shift() -> None:
+    """Year shifts clamp leap days instead of drifting by a fixed day count."""
+    df = pd.DataFrame({"date_col": ["2024-02-29", "2024-03-01"]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d",
+            time_shift="1 year ago",
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d") for ts in df["date_col"]] == [
+        "2023-02-28",
+        "2023-03-01",
+    ]
+
+
+def test_normalize_dttm_col_with_unparseable_time_shift() -> None:
+    """An unparseable shift must fail loudly instead of silently not shifting."""
+    df = pd.DataFrame({"date_col": ["2024-01-01"]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d",
+            time_shift="not a shift",
+        ),
+    )
+
+    with pytest.raises(QueryObjectValidationError):
+        normalize_dttm_col(df, dttm_cols)
+
+
+def test_normalize_dttm_col_with_anchor_time_shift() -> None:
+    """Anchor phrases shift every row by one shared delta.
+
+    "yesterday" resolves to a single timestamp (09:00 by default), so
+    applying it per row collapses every row to 09:00 on the previous
+    day. A shared delta preserves each row's time of day.
+    """
+    df = pd.DataFrame({"date_col": ["2024-01-15 08:00:00", "2024-01-15 20:00:00"]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d %H:%M:%S",
+            time_shift="yesterday",
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][1] - df["date_col"][0] == pd.Timedelta(hours=12)
+
+
+def test_normalize_dttm_col_with_day_time_shift_across_dst() -> None:
+    """Day shifts preserve the local clock time across DST boundaries.
+
+    A "1 day" shift is a calendar operation, matching the offset
+    alignment paths, so tz-aware values keep their wall-clock time and
+    span 23 elapsed hours at spring-forward and 25 at fall-back instead
+    of a fixed 24.
+    """
+    df = pd.DataFrame(
+        {
+            "date_col": pd.to_datetime(
+                ["2024-03-09 12:00:00", "2024-11-02 12:00:00"]
+            ).tz_localize("America/New_York")
+        }
+    )
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format=None, time_shift="1 day"),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d %H:%M %z") for ts in df["date_col"]] == [
+        "2024-03-10 12:00 -0400",
+        "2024-11-03 12:00 -0500",
+    ]
+
+
+def test_normalize_dttm_col_with_day_time_shift_into_dst_gap() -> None:
+    """Shifts landing in the DST gap or repeated hour do not fail.
+
+    A "1 day" shift from 2024-03-09 02:30 lands on a wall-clock time
+    that does not exist in America/New_York, and one from
+    2024-11-02 01:30 lands in the repeated fall-back hour; plain
+    ``DateOffset`` arithmetic raises for both, failing the whole
+    query. The gap value moves forward to the first valid time and
+    the repeated-hour value takes the standard-time occurrence,
+    matching the 25-hour fall-back day; other rows are unchanged.
+    """
+    df = pd.DataFrame(
+        {
+            "date_col": pd.to_datetime(
+                ["2024-03-09 02:30:00", "2024-11-02 01:30:00", "2024-03-09 12:00:00"]
+            ).tz_localize("America/New_York")
+        }
+    )
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format=None, time_shift="1 day"),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert [ts.strftime("%Y-%m-%d %H:%M %z") for ts in df["date_col"]] == [
+        "2024-03-10 03:00 -0400",
+        "2024-11-03 01:30 -0500",
+        "2024-03-10 12:00 -0400",
+    ]
+
+    # a month shift can land in the gap too
+    df = pd.DataFrame(
+        {
+            "date_col": pd.to_datetime(["2024-02-10 02:30:00"]).tz_localize(
+                "America/New_York"
+            )
+        }
+    )
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format=None, time_shift="1 month"),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][0].strftime("%Y-%m-%d %H:%M %z") == "2024-03-10 03:00 -0400"
+
+
+def test_normalize_dttm_col_with_constant_phrase_time_shift() -> None:
+    """Constant phrases outside the ago/later form shift per row.
+
+    "1 month from now" misses the ``DateOffset`` path but shifts every
+    source time by the same calendar amount, so it is applied per value
+    with month-end clamping; nulls stay null.
+    """
+    df = pd.DataFrame({"date_col": ["2024-01-31", "2024-03-31", None]})
+    dttm_cols = (
+        DateColumn(
+            col_label="date_col",
+            timestamp_format="%Y-%m-%d",
+            time_shift="1 month from now",
+        ),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][0].strftime("%Y-%m-%d") == "2024-02-29"
+    assert df["date_col"][1].strftime("%Y-%m-%d") == "2024-04-30"
+    assert pd.isna(df["date_col"][2])
+
+
+def test_normalize_dttm_col_with_empty_time_shift() -> None:
+    """An empty time_shift is a no-op, as in get_since_until."""
+    df = pd.DataFrame({"date_col": ["2024-01-15"]})
+    dttm_cols = (
+        DateColumn(col_label="date_col", timestamp_format="%Y-%m-%d", time_shift=""),
+    )
+
+    normalize_dttm_col(df, dttm_cols)
+
+    assert df["date_col"][0].strftime("%Y-%m-%d") == "2024-01-15"
 
 
 def test_normalize_dttm_col_with_offset_and_time_shift() -> None:
@@ -849,7 +1181,7 @@ def test_generic_find_fk_constraint_none_exist():
 
 
 def test_generic_find_uq_constraint_accepts_list():
-    """Regression pin for the ``list == set`` foot-gun (sc-112173).
+    """Regression pin for the ``list == set`` foot-gun.
 
     Migration ``df3d7e2eb9a4`` passed a list and silently never matched,
     because the helper compared it with ``==`` against a set. The helper
@@ -1272,16 +1604,235 @@ def test_merge_extra_filters():
     assert form_data == expected
 
 
+def test_merge_custom_form_data():
+    base = {"existing": 1, "groupby": ["country"], "override": "base"}
+    new = {"groupby": ["region"], "override": "new", "added": True}
+    assert merge_custom_form_data(base, new) == {
+        "existing": 1,
+        "groupby": ["country", "region"],
+        "override": "new",
+        "added": True,
+    }
+    # inputs are not mutated
+    assert base == {"existing": 1, "groupby": ["country"], "override": "base"}
+    assert new == {"groupby": ["region"], "override": "new", "added": True}
+    assert merge_custom_form_data({}, {}) == {}
+
+
+def test_merge_extra_form_data_append_keys():
+    form_data = {
+        "viz_type": "table",
+        "custom_form_data": {"existing": 1, "groupby": ["country"]},
+        "interactive_groupby": ["country"],
+        "extra_form_data": {
+            "custom_form_data": {"groupby": ["region"]},
+            "interactive_groupby": ["region"],
+            "interactive_highlight": ["region"],
+            "interactive_drilldown": ["city"],
+            "time_range": "Last 7 days",
+        },
+    }
+    merge_extra_form_data(form_data)
+    assert form_data["custom_form_data"] == {
+        "existing": 1,
+        "groupby": ["country", "region"],
+    }
+    assert form_data["interactive_groupby"] == ["country", "region"]
+    assert form_data["interactive_highlight"] == ["region"]
+    assert form_data["interactive_drilldown"] == ["city"]
+    assert form_data["time_range"] == "Last 7 days"
+    assert "extra_form_data" not in form_data
+    assert "key" not in form_data
+
+
 def test_merge_extra_filters_ignores_empty_filters():
     form_data = {
         "extra_filters": [
             {"col": "a", "op": "in", "val": ""},
             {"col": "B", "op": "==", "val": []},
+            {"col": "c", "op": "==", "val": None},
+            {"col": "d", "val": None},
         ]
     }
     expected = {"adhoc_filters": [], "applied_time_extras": {}}
     merge_extra_filters(form_data)
     assert form_data == expected
+
+
+@pytest.mark.parametrize("val", [0, False, 0.0])
+def test_merge_extra_filters_keeps_falsy_values(val: Any) -> None:
+    # 0/False are real filter values (e.g. a cross-filter on a zero or
+    # boolean column), not empty selections, so they must reach the query.
+    form_data = {"extra_filters": [{"col": "amount", "op": "==", "val": val}]}
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == 1
+    adhoc_filter = form_data["adhoc_filters"][0]
+    assert adhoc_filter["subject"] == "amount"
+    assert adhoc_filter["operator"] == "=="
+    assert adhoc_filter["comparator"] == val
+    assert type(adhoc_filter["comparator"]) is type(val)
+    assert adhoc_filter["isExtra"] is True
+
+
+@pytest.mark.parametrize("op", ["IS NULL", "IS NOT NULL"])
+@pytest.mark.parametrize("filtr", [{"val": None}, {"val": ""}, {}])
+def test_merge_extra_filters_keeps_no_value_operators(
+    op: str, filtr: dict[str, Any]
+) -> None:
+    # IS NULL / IS NOT NULL carry no value, so a missing or empty ``val``
+    # must not drop them (or raise a KeyError).
+    form_data = {"extra_filters": [{"col": "region", "op": op, **filtr}]}
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == 1
+    adhoc_filter = form_data["adhoc_filters"][0]
+    assert adhoc_filter["subject"] == "region"
+    assert adhoc_filter["operator"] == op
+    assert adhoc_filter["comparator"] == filtr.get("val")
+    assert adhoc_filter["isExtra"] is True
+    assert "extra_filters" not in form_data
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        "IS_NULL",
+        "IS_NOT_NULL",
+        "IS_TRUE",
+        "IS_FALSE",
+        "LATEST PARTITION",
+        "LATEST_PARTITION",
+    ],
+)
+@pytest.mark.parametrize("filtr", [{"val": None}, {"val": ""}, {"val": []}, {}])
+def test_merge_extra_filters_skips_native_no_value_spellings(
+    op: str, filtr: dict[str, Any]
+) -> None:
+    # The native spellings are not ``FilterOperator`` values, so the query
+    # builder cannot run them: with no value they are skipped, not merged.
+    with pytest.raises(ValueError, match="is not a valid FilterOperator"):
+        FilterOperator(op.upper())
+    form_data = {"extra_filters": [{"col": "region", "op": op, **filtr}]}
+    merge_extra_filters(form_data)
+    assert form_data == {"adhoc_filters": [], "applied_time_extras": {}}
+
+
+@pytest.mark.parametrize("op", ["IS TRUE", "IS FALSE", "IS_EMPTY", "IS_NOT_EMPTY"])
+def test_merge_extra_filters_keeps_other_no_value_operators(op: str) -> None:
+    # Every no-value operator ``FilterOperator`` defines is kept.
+    assert FilterOperator(op.upper()) == op
+    form_data = {"extra_filters": [{"col": "region", "op": op}]}
+    merge_extra_filters(form_data)
+    assert [f["operator"] for f in form_data["adhoc_filters"]] == [op]
+
+
+def test_merge_extra_filters_dedupes_native_spelling_by_value() -> None:
+    # A native spelling that does carry a value is compared by value with the
+    # filters already on the chart, like any other operator.
+    existing = {
+        "clause": "WHERE",
+        "comparator": "x",
+        "expressionType": "SIMPLE",
+        "operator": "IS_NULL",
+        "subject": "region",
+    }
+    form_data = {
+        "adhoc_filters": [existing],
+        "extra_filters": [{"col": "region", "op": "IS_NULL", "val": "x"}],
+    }
+    merge_extra_filters(form_data)
+    assert form_data["adhoc_filters"] == [existing]
+
+
+@pytest.mark.parametrize("op", [["IS NULL"], {"a": 1}, None, 1])
+def test_merge_extra_filters_skips_non_string_operator_without_value(
+    op: Any,
+) -> None:
+    # A malformed operator with no value is skipped rather than raising.
+    form_data = {
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "comparator": None,
+                "expressionType": "SIMPLE",
+                "operator": op,
+                "subject": "region",
+            }
+        ],
+        "extra_filters": [{"col": "region", "op": op, "val": None}],
+    }
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == 1
+    assert "extra_filters" not in form_data
+
+
+@pytest.mark.parametrize("filtr", [{"val": "No filter"}, {"val": None}, {}])
+def test_merge_extra_filters_ignores_unset_time_range(
+    filtr: dict[str, Any],
+) -> None:
+    # A time extra with no value, or the "No filter" placeholder, changes nothing.
+    form_data = {
+        "time_range": "Last week",
+        "extra_filters": [{"col": "__time_range", "op": "==", **filtr}],
+    }
+    merge_extra_filters(form_data)
+    assert form_data == {
+        "time_range": "Last week",
+        "adhoc_filters": [],
+        "applied_time_extras": {},
+    }
+
+
+def test_merge_extra_filters_ignores_missing_value() -> None:
+    # Operators that need a value still skip an entry that has none.
+    form_data = {"extra_filters": [{"col": "region", "op": "=="}]}
+    merge_extra_filters(form_data)
+    assert form_data == {"adhoc_filters": [], "applied_time_extras": {}}
+
+
+@pytest.mark.parametrize(
+    "existing_op,expected_count",
+    [("IS NULL", 1), ("IS NOT NULL", 2)],
+)
+def test_merge_extra_filters_dedupes_no_value_operators(
+    existing_op: str, expected_count: int
+) -> None:
+    form_data = {
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "comparator": None,
+                "expressionType": "SIMPLE",
+                "operator": existing_op,
+                "subject": "region",
+            }
+        ],
+        "extra_filters": [{"col": "region", "op": "IS NULL", "val": None}],
+    }
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == expected_count
+
+
+@pytest.mark.parametrize(
+    "existing,extra,expected_count",
+    [(0, 0, 1), (False, False, 1), (1, 0, 2), (True, False, 2)],
+)
+def test_merge_extra_filters_dedupes_falsy_values(
+    existing: Any, extra: Any, expected_count: int
+) -> None:
+    form_data = {
+        "adhoc_filters": [
+            {
+                "clause": "WHERE",
+                "comparator": existing,
+                "expressionType": "SIMPLE",
+                "operator": "==",
+                "subject": "amount",
+            }
+        ],
+        "extra_filters": [{"col": "amount", "op": "==", "val": extra}],
+    }
+    merge_extra_filters(form_data)
+    assert len(form_data["adhoc_filters"]) == expected_count
 
 
 def test_merge_extra_filters_ignores_nones():
@@ -2295,3 +2846,158 @@ def test_extract_dataframe_dtypes_with_duplicate_columns() -> None:
     df = pd.DataFrame([[1, 2, 3]], columns=["a", "b", "a"])
     result = extract_dataframe_dtypes(df)
     assert len(result) == 3
+
+
+@pytest.mark.parametrize(
+    "data, expected_types, expected_reads",
+    [
+        (
+            {"a": [None], "b": [None], "c": [None]},
+            [
+                GenericDataType.NUMERIC,
+                GenericDataType.STRING,
+                GenericDataType.NUMERIC,
+            ],
+            1,
+        ),
+        (
+            {"a": [], "b": [], "c": []},
+            [
+                GenericDataType.NUMERIC,
+                GenericDataType.STRING,
+                GenericDataType.NUMERIC,
+            ],
+            1,
+        ),
+        (
+            {"a": [1], "b": ["x"], "c": [2]},
+            [
+                GenericDataType.NUMERIC,
+                GenericDataType.STRING,
+                GenericDataType.NUMERIC,
+            ],
+            0,
+        ),
+    ],
+    ids=["all-null-columns", "no-rows", "no-null-columns"],
+)
+def test_extract_dataframe_dtypes_columns_types_reads(
+    data: dict[str, list[Any]],
+    expected_types: list[GenericDataType],
+    expected_reads: int,
+) -> None:
+    """``columns_types`` is read at most once, and only when a column needs it."""
+
+    class Datasource:
+        columns: list[Any] = []
+        metrics: list[Any] = []
+        reads = 0
+
+        @property
+        def columns_types(self) -> dict[str, str]:
+            self.reads += 1
+            return {"a": "INTEGER", "b": "VARCHAR", "c": "INTEGER"}
+
+    datasource = Datasource()
+    result = extract_dataframe_dtypes(
+        pd.DataFrame(data),
+        datasource,  # type: ignore[arg-type]
+    )
+
+    assert result == expected_types
+    assert datasource.reads == expected_reads
+
+
+def _display_labels_datasource(
+    columns: list[Any], metrics: list[Any] | None = None
+) -> MagicMock:
+    datasource = MagicMock()
+    datasource.columns = columns
+    datasource.metrics = metrics or []
+    return datasource
+
+
+def test_extract_display_labels_accepts_dict_column_metadata() -> None:
+    """Dict-shaped column metadata resolves to its verbose name without raising."""
+    datasource = _display_labels_datasource(
+        [
+            {"column_name": "revenue", "verbose_name": "Revenue"},
+            {"column_name": "region", "is_dttm": False},
+            {"is_dttm": False},
+        ]
+    )
+    assert extract_display_labels(
+        {"revenue": ["revenue"], "region": ["region"]},
+        ["revenue", "region"],
+        datasource,
+    ) == ["Revenue", "region"]
+
+
+def test_extract_display_labels_uses_orm_column_verbose_name() -> None:
+    """ORM-style columns resolve to verbose_name, falling back to column_name."""
+    datasource = _display_labels_datasource(
+        [
+            MagicMock(column_name="revenue", verbose_name="Revenue"),
+            MagicMock(column_name="region", verbose_name=None),
+        ]
+    )
+    assert extract_display_labels({}, ["revenue", "region", "other"], datasource) == [
+        "Revenue",
+        "region",
+        "other",
+    ]
+
+
+def test_extract_display_labels_does_not_leak_alias_onto_raw_column() -> None:
+    """An adhoc alias of a column does not relabel the raw column itself."""
+    datasource = _display_labels_datasource(
+        [MagicMock(column_name="revenue", verbose_name="Revenue")]
+    )
+    label_map = {"revenue": ["revenue"], "Revenue copy": ["revenue"]}
+    assert extract_display_labels(
+        label_map, ["revenue", "Revenue copy"], datasource
+    ) == ["Revenue", "Revenue copy"]
+
+
+def test_extract_display_labels_handles_missing_label_map() -> None:
+    """A payload without a label map still yields one label per column."""
+    assert extract_display_labels({}, ["a", "b"]) == ["a", "b"]
+    assert extract_display_labels({}, []) == []
+
+
+def test_extract_display_labels_uses_saved_metric_verbose_name() -> None:
+    """Saved metrics resolve to their verbose name, as dicts or objects."""
+    datasource = _display_labels_datasource(
+        [],
+        [
+            {"metric_name": "sum__num", "verbose_name": "Yearly Total"},
+            MagicMock(metric_name="count", verbose_name="Row Count"),
+        ],
+    )
+    assert extract_display_labels(
+        {"sum__num": ["sum__num"], "count": ["count"]},
+        ["sum__num", "count"],
+        datasource,
+    ) == ["Yearly Total", "Row Count"]
+
+
+def test_pessimistic_connection_handling_replaces_dropped_connection(
+    tmp_path: Path,
+) -> None:
+    """A pooled connection the database has dropped is replaced on checkout."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'metadata.db'}")
+    pessimistic_connection_handling(engine)
+
+    with engine.connect() as connection:
+        dropped = connection.connection.driver_connection
+
+    # like a real dropped connection, it only fails once a statement is sent
+    @event.listens_for(engine, "do_execute")
+    def fail_on_dropped_connection(cursor: sqlite3.Cursor, *args: Any) -> None:
+        if cursor.connection is dropped:
+            raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+
+    with engine.connect() as connection:
+        assert connection.connection.driver_connection is not dropped
+        assert not connection.in_transaction()
+        assert connection.scalar(text("SELECT 1")) == 1
