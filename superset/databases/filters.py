@@ -24,33 +24,46 @@ from sqlalchemy.sql.expression import cast
 from sqlalchemy.sql.sqltypes import JSON
 
 from superset import db, security_manager
+from superset.connectors.sqla.models import SqlaTable
 from superset.models.core import Database
 from superset.views.base import BaseFilter
 
 
-def can_access_databases(view_menu_name: str) -> set[str]:
-    """
-    Return names of databases available in `view_menu_name`.
-    """
+def can_access_databases(
+    view_menu_name: str, *, names: set[str] | None = None
+) -> set[str]:
+    """Return names of databases available in ``view_menu_name``."""
     permissions = security_manager.user_view_menu_names(view_menu_name)
     if not permissions:
         return set()
 
-    # Permission components are not escaped, so brackets inside names cannot be
-    # parsed by balancing them. Match registered names, longest first, to avoid
-    # granting a shorter database name that is a prefix of the intended one.
-    names = sorted(
-        (name for (name,) in db.session.query(Database.database_name).all()),
-        key=len,
-        reverse=True,
-    )
+    if view_menu_name == "datasource_access":
+        # Dataset permissions use str(database), which can be a legacy
+        # verbose_name. The dataset relationship identifies the actual database,
+        # even if another database_name matches that display name.
+        return {
+            name
+            for (name,) in db.session.query(Database.database_name)
+            .join(SqlaTable, SqlaTable.database_id == Database.id)
+            .filter(SqlaTable.perm.in_(permissions))
+            .distinct()
+            .all()
+        }
+
+    if names is None:
+        names = {name for (name,) in db.session.query(Database.database_name).all()}
+    # Permission components are not escaped, so a database name can contain
+    # the separator. Try each place the name could end, longest first, against
+    # the registered names without comparing every grant to every database.
     separator = "].(id:" if view_menu_name == "database_access" else "].["
     database_names: set[str] = set()
     for permission in permissions:
-        for name in names:
-            if permission.startswith(f"[{name}{separator}"):
+        end = permission.rfind(separator) if permission.startswith("[") else -1
+        while end != -1:
+            if (name := permission[1:end]) in names:
                 database_names.add(name)
                 break
+            end = permission.rfind(separator, 0, end)
     return database_names
 
 
@@ -71,8 +84,9 @@ class DatabaseFilter(BaseFilter):
             return query
 
         database_perms = security_manager.user_view_menu_names("database_access")
-        catalog_access_databases = can_access_databases("catalog_access")
-        schema_access_databases = can_access_databases("schema_access")
+        names = {name for (name,) in db.session.query(Database.database_name).all()}
+        catalog_access_databases = can_access_databases("catalog_access", names=names)
+        schema_access_databases = can_access_databases("schema_access", names=names)
         datasource_access_databases = can_access_databases("datasource_access")
         database_names = sorted(
             catalog_access_databases

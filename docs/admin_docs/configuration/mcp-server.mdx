@@ -1694,6 +1694,12 @@ Each tool declares one or more required FAB permissions. The table below maps to
 | `save_sql_query`                                                                                         | `can_write` on `SavedQuery`                                           |
 | `health_check`                                                                                           | None (public)                                                         |
 
+`execute_sql` resolves database visibility from database, catalog, schema, and
+registered dataset grants. Dataset grants identify the dataset's own database,
+including databases with a legacy display name (`verbose_name`). The SQL still
+requires access to every referenced table; database visibility alone is not a
+SQL authorization grant.
+
 To disable RBAC checking globally (for trusted-network deployments or testing), set:
 
 ```python

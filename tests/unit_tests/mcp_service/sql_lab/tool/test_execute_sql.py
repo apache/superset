@@ -2022,15 +2022,14 @@ class TestPostgresRound:
         """Use the real engine spec with a deterministic execution result."""
         from superset.db_engine_specs.postgres import PostgresEngineSpec
 
-        with patch("superset.db") as mock_db, patch("superset.security_manager"):
+        with patch(FIND_DATABASE) as find_database, patch("superset.security_manager"):
             database = _mock_database()
             database.backend = "postgresql"
             database.db_engine_spec = PostgresEngineSpec
             database.execute.return_value = _create_select_result(
                 rows=[{"s": 1.5}], columns=["s"]
             )
-            query_chain = mock_db.session.query.return_value
-            query_chain.filter_by.return_value.first.return_value = database
+            find_database.return_value = database
             yield database
 
     def test_round_retry_schema_explains_rendered_values(self) -> None:

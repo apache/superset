@@ -15,6 +15,8 @@
 # specific language governing permissions and limitations
 # under the License.
 
+from typing import SupportsIndex
+
 import pytest
 from flask_appbuilder.models.sqla.interface import SQLAInterface
 from pytest_mock import MockerFixture
@@ -29,10 +31,14 @@ def test_can_access_databases(mocker: MockerFixture) -> None:
     """
     Test the `can_access_databases` function.
     """
-    mocker.patch(
-        "superset.databases.filters.db.session.query"
-    ).return_value.all.return_value = [
+    lookup = mocker.patch("superset.databases.filters.db.session.query")
+    lookup.return_value.all.return_value = [
         (name,) for name in ["my_db", "my_other_db", "third_db"]
+    ]
+    datasets = lookup.return_value.join.return_value.filter.return_value
+    datasets.distinct.return_value.all.return_value = [
+        ("my_db",),
+        ("my_other_db",),
     ]
     mocker.patch.object(
         security_manager,
@@ -64,7 +70,6 @@ def test_can_access_databases(mocker: MockerFixture) -> None:
         ("database_access", "(id:42)"),
         ("catalog_access", "[catalog]"),
         ("schema_access", "[catalog].[schema]"),
-        ("datasource_access", "[catalog].[schema].[table](id:1)"),
     ],
 )
 @pytest.mark.parametrize(
@@ -128,10 +133,14 @@ def test_database_filter(mocker: MockerFixture) -> None:
         "can_access_all_databases",
         return_value=False,
     )
-    mocker.patch(
-        "superset.databases.filters.db.session.query"
-    ).return_value.all.return_value = [
+    lookup = mocker.patch("superset.databases.filters.db.session.query")
+    lookup.return_value.all.return_value = [
         (name,) for name in ["my_db", "my_other_db", "third_db"]
+    ]
+    datasets = lookup.return_value.join.return_value.filter.return_value
+    datasets.distinct.return_value.all.return_value = [
+        ("my_db",),
+        ("my_other_db",),
     ]
     mocker.patch.object(
         security_manager,
@@ -190,3 +199,68 @@ def test_can_access_databases_without_grants_skips_lookup(
     mocker.patch.object(security_manager, "user_view_menu_names", return_value=set())
     assert can_access_databases("schema_access") == set()
     query.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "permission",
+    ["database_access", "catalog_access", "schema_access", "datasource_access"],
+)
+def test_can_access_databases_scans_each_permission_once(
+    mocker: MockerFixture, permission: str
+) -> None:
+    """Prefix checks scale with grants, not grants times registered databases."""
+    prefixes: list[str | tuple[str, ...]] = []
+
+    class Permission(str):
+        """Count prefix comparisons without depending on wall-clock timing."""
+
+        def startswith(
+            self,
+            prefix: str | tuple[str, ...],
+            start: SupportsIndex | None = 0,
+            end: SupportsIndex | None = None,
+        ) -> bool:
+            """Record every comparison made by the permission matcher."""
+            prefixes.append(prefix)
+            return super().startswith(prefix, start, end)
+
+    names = [f"database_{i:04}" for i in range(1000)]
+    lookup = mocker.patch("superset.databases.filters.db.session.query")
+    lookup.return_value.all.return_value = [(name,) for name in names]
+    datasets = lookup.return_value.join.return_value.filter.return_value
+    datasets.distinct.return_value.all.return_value = [(names[-1],)]
+    suffix = (
+        ".(id:{i})" if permission == "database_access" else ".[catalog].[schema_{i}]"
+    )
+    if permission == "datasource_access":
+        suffix = ".[table_{i}](id:{i})"
+    grants = {Permission(f"[{names[-1]}]{suffix.format(i=i)}") for i in range(50)}
+    mocker.patch.object(security_manager, "user_view_menu_names", return_value=grants)
+
+    assert can_access_databases(permission) == {names[-1]}
+    assert len(prefixes) <= len(grants)
+
+
+def test_database_filter_loads_registered_names_once(mocker: MockerFixture) -> None:
+    """Catalog and schema grants share one registered-name lookup."""
+    from superset.models.core import Database
+
+    mocker.patch("flask.current_app.config", {"EXTRA_DYNAMIC_QUERY_FILTERS": False})
+    mocker.patch.object(
+        security_manager, "can_access_all_databases", return_value=False
+    )
+    lookup = mocker.patch("superset.databases.filters.db.session.query")
+    lookup.return_value.all.return_value = [("warehouse",)]
+    mocker.patch.object(
+        security_manager,
+        "user_view_menu_names",
+        side_effect=lambda permission: {"[warehouse].[schema]"}
+        if permission in {"catalog_access", "schema_access"}
+        else set(),
+    )
+    engine = create_engine("sqlite://")
+    with sessionmaker(bind=engine)() as session:
+        DatabaseFilter("id", SQLAInterface(Database)).apply(
+            session.query(Database), None
+        )
+    lookup.assert_called_once_with(Database.database_name)
