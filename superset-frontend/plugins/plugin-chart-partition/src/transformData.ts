@@ -202,11 +202,11 @@ function applyRolling(
       if (window.length < minPeriods) {
         return null;
       }
-      // like pandas, a sum over a window of only nulls is 0 when
-      // min_periods is 0, while mean and std have no value there
+      // a window of only nulls measured nothing, so every rolling type
+      // is null there -- including sum, which must not invent a 0
+      if (window.length === 0) return null;
       const sum = window.reduce((acc, v) => acc + v, 0);
       if (rollingType === 'sum') return sum;
-      if (window.length === 0) return null;
       const mean = sum / window.length;
       if (rollingType === 'mean') return mean;
       if (window.length < 2) return null;

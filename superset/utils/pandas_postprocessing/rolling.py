@@ -101,12 +101,13 @@ def rolling(  # pylint: disable=too-many-arguments
         )
 
     kwargs["window"] = window
-    if min_periods is not None:
-        kwargs["min_periods"] = min_periods
-    if center is not None:
-        kwargs["center"] = center
-    if win_type is not None:
-        kwargs["win_type"] = win_type
+    for key, value in (
+        ("min_periods", min_periods),
+        ("center", center),
+        ("win_type", win_type),
+    ):
+        if value is not None:
+            kwargs[key] = value
 
     rolling_obj = df_rolling.rolling(**kwargs)
     if rolling_type not in ALLOWLIST_ROLLING_FUNCTIONS or not hasattr(
@@ -127,6 +128,9 @@ def rolling(  # pylint: disable=too-many-arguments
             )
         ) from ex
 
+    if rolling_type == "sum":
+        df_rolling = _blank_empty_sum_windows(df, df_rolling, columns, window, center)
+
     df_rolling = _append_columns(df, df_rolling, columns)
 
     if min_periods:
@@ -138,6 +142,46 @@ def rolling(  # pylint: disable=too-many-arguments
         ).sum()
         df_rolling = _trim_incomplete_windows(df_rolling, counts, min_periods)
     return df_rolling
+
+
+def _blank_empty_sum_windows(
+    df: DataFrame,
+    df_rolling: DataFrame,
+    columns: dict[str, str],
+    window: Optional[int],
+    center: bool,
+) -> DataFrame:
+    """
+    Blank rolling sums whose window holds no observations.
+
+    pandas collapses such a window to the identity element, 0.0, when
+    min_periods allows it (the frontend sends min_periods=0 when Min
+    Periods is left blank). The window measured nothing there, so the
+    sum stays null: SQL SUM over only NULLs is NULL, and aggregate()
+    blanks such groups the same way. Other rolling types already return
+    null for an empty window, and count genuinely measures zero
+    observations there, so only sum needs this.
+
+    Observations are counted on a plain window with the same bounds,
+    since weighted windows have no count().
+
+    :param df: The input frame the rolling sums were computed from.
+    :param df_rolling: The rolling sums, one column per source column.
+    :param columns: Source-to-target column mapping of the operation.
+    :param window: Size of the window.
+    :param center: Whether the window label sits at its centre.
+    :return: ``df_rolling`` with empty-window sums blanked to null.
+    """
+    observed_counts = (
+        df.loc[:, columns.keys()]
+        .notna()
+        .rolling(window=window, min_periods=0, center=bool(center))
+        .sum()
+    )
+    if observed_counts.empty or not (observed_counts == 0).any().any():
+        # A gap-free series is left exactly as pandas returned it.
+        return df_rolling
+    return df_rolling.where(observed_counts > 0)
 
 
 def _trim_incomplete_windows(
