@@ -32,19 +32,17 @@ const mockRows = {
   monthlyFormats: undefined as MonthlyFormats | undefined,
   rows: [{ x: 1 }] as Record<string, unknown>[],
   fields: undefined as PlacementData['fields'],
+  query: 'SELECT 1',
+  language: 'sql',
+  datasource: '13__table',
+  retry: jest.fn(),
   loading: false,
   error: undefined as string | undefined,
 };
 
 jest.mock('../useWidgetRows', () => ({
   ...jest.requireActual('../useWidgetRows'),
-  useWidgetRows: () => ({
-    ...mockRows,
-    query: 'SELECT 1',
-    language: 'sql',
-    datasource: '13__table',
-    retry: jest.fn(),
-  }),
+  useWidgetRows: () => mockRows,
 }));
 
 const mockSetOption = jest.fn();
@@ -461,4 +459,31 @@ test('the drawn monthly category axis uses presentation metadata without changin
   expect(xAxis.axisPointer.label.formatter({ value: '2003-01' })).toBe(
     'Jan 2003',
   );
+});
+
+test('recovers from a drawing error when the chart options are corrected', async () => {
+  mockSetOption.mockImplementationOnce(() => {
+    throw new Error('Invalid chart axis');
+  });
+  const { rerender } = render(<EchartsRenderer {...widget} />, {
+    useRedux: true,
+    useRouter: true,
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    "This chart couldn't be drawn.",
+  );
+  expect(mockSetOption).toHaveBeenCalledTimes(1);
+  rerender(
+    <EchartsRenderer
+      {...widget}
+      props={{ echartsOptions: { series: [{ type: 'pie', data: [12] }] } }}
+    />,
+  );
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(mockSetOption).toHaveBeenCalledWith(
+    expect.objectContaining({
+      series: [expect.objectContaining({ type: 'pie' })],
+    }),
+  );
+  expect(screen.getByTestId('canvas-echarts')).toBeVisible();
 });

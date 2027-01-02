@@ -38,6 +38,7 @@ export const RoutePaths = {
   THEMES: '/theme/list/',
   CANVAS_LIST: '/canvas/list/',
   CANVAS: '/canvas/:idOrSlug/',
+  CANVAS_PRINT: '/canvas/print/:key/',
   ANNOTATION_LAYERS: '/annotationlayer/list/',
   ANNOTATION_LIST: '/annotationlayer/:annotationLayerId/annotation/',
   QUERY_HISTORY: '/sqllab/history/',

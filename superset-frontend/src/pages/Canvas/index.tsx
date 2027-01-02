@@ -69,6 +69,8 @@ import CanvasBody from 'src/features/canvas/CanvasBody';
 import CanvasVersionHistory from 'src/features/canvas/versionHistory/CanvasVersionHistory';
 import VersionPreviewBanner from 'src/features/canvas/versionHistory/VersionPreviewBanner';
 import { useCanvasVersionHistory } from 'src/features/canvas/versionHistory/useCanvasVersionHistory';
+import CanvasPrintPreview from 'src/features/canvas/printing/CanvasPrintPreview';
+import type { CanvasPrintSession } from 'src/features/canvas/printing/types';
 
 registerBuiltinRenderers();
 
@@ -158,10 +160,14 @@ const notFound = (
 // Interaction values have the same lifetime as the body that publishes them.
 // A version preview remounts both, so its first query cannot inherit a hidden
 // selection from the previously displayed version. Drafts keep this key.
-function CanvasBodyWithValues(
-  props: Omit<ComponentProps<typeof CanvasBody>, 'values' | 'onValueChange'>,
-) {
+function CanvasBodyWithValues({
+  printTitle,
+  ...props
+}: Omit<ComponentProps<typeof CanvasBody>, 'values' | 'onValueChange'> & {
+  printTitle: string;
+}) {
   const [values, setValues] = useState<ScopeValues>(emptyScopeValues);
+  const [printSession, setPrintSession] = useState<CanvasPrintSession>();
   const onValueChange = useCallback(
     (kind: ScopeKind, nodeId: string, value: unknown) => {
       setValues(previous => {
@@ -173,8 +179,43 @@ function CanvasBodyWithValues(
     },
     [],
   );
+  const menuItems = [...(props.menuItems ?? [])];
+  if (
+    isFeatureEnabled(FeatureFlag.CanvasPdfExport) &&
+    !props.draftToken &&
+    !props.versionUuid &&
+    !props.isEmpty
+  ) {
+    menuItems.push({
+      key: 'print-pdf',
+      label: t('Print / Export PDF'),
+      onClick: () =>
+        setPrintSession({
+          canvasId: props.canvasId,
+          revision: props.result.revision,
+          widgetTitles: props.result.titles ?? {},
+          widgetTypes: props.result.widgetTypes,
+          values: structuredClone(values),
+          title: printTitle,
+          sourceRowUnitPx: props.result.definition.root.layout.rowUnit,
+        }),
+    });
+  }
   return (
-    <CanvasBody {...props} values={values} onValueChange={onValueChange} />
+    <>
+      <CanvasBody
+        {...props}
+        menuItems={menuItems}
+        values={values}
+        onValueChange={onValueChange}
+      />
+      {printSession && (
+        <CanvasPrintPreview
+          session={printSession}
+          onClose={() => setPrintSession(undefined)}
+        />
+      )}
+    </>
   );
 }
 
@@ -471,6 +512,7 @@ function CanvasContent({ id }: { id: number }) {
         <CanvasBodyWithValues
           key={`${id}:${preview?._version.version_uuid ?? 'current'}`}
           canvasId={id}
+          printTitle={title ?? t('Canvas report')}
           result={shown}
           reload={reload}
           events={events}

@@ -60,7 +60,7 @@ const text = (value: unknown): string =>
   typeof value === 'string' ? value : '';
 
 /** What each metric of a binding is called in its rows. */
-const metricLabels = (binding: unknown): string[] => {
+export const metricLabels = (binding: unknown): string[] => {
   const metrics = (binding as { metrics?: unknown[] } | undefined)?.metrics;
   if (!Array.isArray(metrics)) return [];
   return metrics

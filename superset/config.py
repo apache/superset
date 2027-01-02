@@ -791,6 +791,9 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     # instances (SIPs: apache/superset#44989 and apache/superset#44875)
     # @lifecycle: development
     "CANVAS": False,
+    # Published Canvas PDF preview via Celery.
+    # @lifecycle: development
+    "CANVAS_PDF_EXPORT": False,
     # Enables experimental chart plugins
     # @lifecycle: development
     "CHART_PLUGINS_EXPERIMENTAL": False,
@@ -2225,6 +2228,13 @@ CELERY_BEAT_SCHEDULER_EXPIRES = timedelta(weeks=1)
 # https://docs.celeryq.dev/en/stable/getting-started/backends-and-brokers/index.html
 
 
+# Published Canvas PDF previews are short-lived, owner-scoped Celery jobs.
+CANVAS_PDF_QUEUE_TIMEOUT = 120
+CANVAS_PDF_RENDER_TIMEOUT = 45
+CANVAS_PDF_JOB_TTL = 600
+CANVAS_PDF_MAX_REQUEST_BYTES = 2 * 1024 * 1024
+CANVAS_PDF_MAX_BYTES = 20 * 1024 * 1024
+
 class CeleryConfig:  # pylint: disable=too-few-public-methods
     broker_url = "sqla+sqlite:///celerydb.sqlite"
     imports = (
@@ -2235,6 +2245,7 @@ class CeleryConfig:  # pylint: disable=too-few-public-methods
         "superset.tasks.cache",
         "superset.tasks.slack",
         "superset.tasks.export_dashboard_excel",
+        "superset.tasks.canvas_print",
         "superset.tasks.version_history_retention",
     )
     result_backend = "db+sqlite:///celery_results.sqlite"

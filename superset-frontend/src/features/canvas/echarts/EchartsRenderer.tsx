@@ -124,6 +124,7 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
         const untitled = { ...chromed };
         delete untitled.title;
         const instance = echarts.init(container.current);
+        chart = instance;
         const named = withNullCategoryNames(title ? untitled : chromed);
         const formatted = withNumberFormats(
           themedOption(
@@ -134,7 +135,6 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
           seriesFields,
         );
         instance.setOption(formatted);
-        chart = instance;
         const context = document.createElement('canvas').getContext('2d');
         const unmanagedAxes = unmanagedCategoryAxes(
           structured,
@@ -199,7 +199,8 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
         observer.observe(container.current);
         setError(undefined);
       } catch (e) {
-        if (!disposed) setError(await describe(e));
+        const message = await describe(e);
+        if (!disposed) setError(message);
       }
     })();
     return () => {
@@ -226,12 +227,13 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
       language={data.language}
       datasource={data.datasource}
     >
-      {error ? (
+      {error && (
         <WidgetError
           title={t("This chart couldn't be drawn.")}
           message={error}
         />
-      ) : bound && data.rows.length === 0 ? (
+      )}
+      {bound && data.rows.length === 0 ? (
         <WidgetNoData filtered={dataFilters(widget).length > 0} />
       ) : (
         /*
@@ -242,7 +244,12 @@ export default function EchartsRenderer(widget: CanvasRendererProps) {
          * nothing to match. Without this, dragging a zoom handle in a plan
          * also moves the widget and persists it on release.
          */
-        <Chart ref={container} data-test="canvas-echarts" data-canvas-no-drag />
+        <Chart
+          ref={container}
+          hidden={Boolean(error)}
+          data-test="canvas-echarts"
+          data-canvas-no-drag
+        />
       )}
     </WithQuery>
   );
