@@ -144,8 +144,18 @@ def _resolve_references(
     return unresolved
 
 
-def _has_reference_key(props: Any, keys: Any) -> bool:
-    return any(key in mapping for mapping in reference_mappings(props) for key in keys)
+def _has_reference_key(props: Any, keys: Any, *, count_null: bool = True) -> bool:
+    # A null UUID key is the placeholder marker for a reference export
+    # could not rewrite, so it counts; a null numeric id names no
+    # asset at all (a serializer writes the unset source that way),
+    # so the numeric-id check passes ``count_null=False`` -- counting
+    # it would mark a sourceless binding as a placeholder and excuse
+    # the props check that refuses it.
+    return any(
+        key in mapping and (count_null or mapping.get(key) is not None)
+        for mapping in reference_mappings(props)
+        for key in keys
+    )
 
 
 # Props keys naming a chart/dataset/semantic view, by local id or by UUID,
@@ -515,6 +525,19 @@ def import_widget(
         raise CanvasImportError(
             "Widget import requires can_write permission on Widget."
         )
+    if existing and existing.widget_type != config["widget_type"]:
+        # A saved widget's type never changes through the widget API,
+        # and overwrite import must not change it either: every canvas
+        # placing the widget by id would then hold the new type (an
+        # echarts node inside a filter bar, say) with no check on
+        # those canvases. The view-only case above already kept the
+        # stored widget; an editor importing a different type under
+        # the same UUID is refused instead of silently retyping it.
+        raise CanvasImportError(
+            f"Cannot import widget '{config['name']}': it already exists "
+            f"with type {existing.widget_type!r}, and import cannot "
+            f"change a saved widget's type to {config['widget_type']!r}"
+        )
 
     properties: dict[str, Any] = {
         "widget_type": config["widget_type"],
@@ -540,16 +563,9 @@ def import_widget(
     # that reference -- every other props error still refuses the
     # import, and the placeholder's props are not normalised away.
     checked = {**properties, "props": copy.deepcopy(properties["props"])}
-    # The bundle replaces the widget wholesale, type included, so props
-    # are checked against the imported type; the stored widget only
-    # supplies the previous props when the type is unchanged.
-    validate_props(
-        checked,
-        exceptions,
-        existing
-        if existing is not None and existing.widget_type == properties["widget_type"]
-        else None,
-    )
+    # The stored widget supplies the previous props; its type is the
+    # imported type, as a type change is refused above.
+    validate_props(checked, exceptions, existing)
     if unresolved:
         exceptions = _non_reference_exceptions(
             exceptions, _unresolved_kinds(properties["props"]), properties["props"]
@@ -646,7 +662,7 @@ def import_canvas(
         node_id
         for node_id, node in (definition.get("nodes") or {}).items()
         if isinstance(node, dict)
-        and _has_reference_key(node.get("props"), REFERENCE_KEYS)
+        and _has_reference_key(node.get("props"), REFERENCE_KEYS, count_null=False)
     }
     _resolve_references(
         definition, f"canvas '{config['title']}'", warnings, definition=True

@@ -914,7 +914,15 @@ def _assets_configs(bundle: dict[str, Any], *, with_canvas: bool) -> dict[str, A
     }
     if with_canvas:
         widget_file = next(n for n in configs if n.startswith("widgets/"))
-        configs[widget_file].update(widget_type="chart", props={"chartId": 999999})
+        canvas_file = next(n for n in configs if n.startswith("canvases/"))
+        # A chart widget travelling in the bundle, under its own UUID:
+        # reusing the stored markdown widget's UUID would be a type
+        # change on overwrite, which import refuses.
+        widget_uuid = str(uuid.uuid4())
+        configs[widget_file].update(
+            uuid=widget_uuid, widget_type="chart", props={"chartId": 999999}
+        )
+        configs[canvas_file]["definition"]["nodes"]["intro"]["widgetId"] = widget_uuid
     configs["dashboards/themed.yaml"] = {
         "dashboard_title": "Themed",
         "description": None,
@@ -974,7 +982,8 @@ def test_assets_import_with_deleted_chart_canvas_still_imports_dashboard(
     assert session.query(Canvas).one()
     from superset.widgets.models import Widget
 
-    assert "chartId" not in session.query(Widget).one().props
+    chart_widget = session.query(Widget).filter_by(widget_type="chart").one()
+    assert "chartId" not in chart_widget.props
     assert any("999999" in warning for warning in warnings)
 
 
@@ -1414,7 +1423,8 @@ def test_assets_import_with_missing_dataset_canvas_still_imports_dashboard(
     dashboard = session.query(Dashboard).one()
     assert dashboard.theme_id == bundle["theme"].id
     assert session.query(Canvas).one()
-    assert dataset_uuid in json.dumps(session.query(Widget).one().props)
+    echarts_widget = session.query(Widget).filter_by(widget_type="echarts").one()
+    assert dataset_uuid in json.dumps(echarts_widget.props)
     assert any(dataset_uuid in warning for warning in warnings)
 
 
@@ -1567,3 +1577,109 @@ def test_import_refuses_when_subjects_cannot_be_populated(
             },
             warnings=[],
         )
+
+
+def test_import_canvas_inline_null_source_ids_refused(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """Null source ids name no source, so they are not a placeholder.
+
+    A binding stored with both ids null is the same invalid binding
+    as one with no ids at all: the null keys must not mark the node
+    as an unresolved-reference placeholder and excuse the props
+    check, or it imports with no warning where the keyless form is
+    refused.
+    """
+    from superset.canvas.definition.registry import get_widget_types
+    from superset.canvas.definition.schemas import empty_definition
+    from superset.commands.canvas.importers.v1.utils import import_canvas
+
+    definition = empty_definition()
+    definition["nodes"] = {
+        "filter": {
+            "widgetType": "markdown",
+            "schemaVersion": get_widget_types()["markdown"].schema_version,
+            "props": {
+                "content": "hi",
+                "dataBinding": {
+                    "datasetId": None,
+                    "semanticViewId": None,
+                    "metrics": ["count"],
+                },
+            },
+        }
+    }
+    definition["root"]["children"] = ["filter"]
+    with pytest.raises(CanvasImportError, match="exactly one"):
+        import_canvas(_canvas_config(definition), warnings=[])
+
+
+def test_overwrite_import_refuses_widget_type_change(
+    bundle: dict[str, Any], session: Session, importer: MagicMock
+) -> None:
+    """Overwrite import must not change a saved widget's type.
+
+    The widget API never changes a saved widget's type; an overwrite
+    that did would leave every canvas placing it by id holding the
+    new type (an echarts node inside a filter bar, say) with no
+    check on those canvases. Refuse, leaving the stored widget as
+    it was.
+    """
+    from superset.commands.canvas.importers.v1.utils import import_widget
+
+    with pytest.raises(CanvasImportError, match="type"):
+        import_widget(
+            {
+                "uuid": str(bundle["widget"].uuid),
+                "widget_type": "chart",
+                "schema_version": 1,
+                "name": "Intro",
+                "description": None,
+                "props": {"chartId": 1},
+                "version": "1.0.0",
+            },
+            overwrite=True,
+            warnings=[],
+        )
+    session.refresh(bundle["widget"])
+    assert bundle["widget"].widget_type == "markdown"
+    assert bundle["widget"].props == {"content": "Hello"}
+
+
+def test_import_endpoint_reads_ssh_private_key_passwords_field(
+    bundle: dict[str, Any],
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    importer: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """The import endpoint reads the modal's SSH password field name.
+
+    The import modal and every other import endpoint send
+    ``ssh_tunnel_private_key_passwords``; reading any other name
+    silently drops the passphrase of a bundle database whose SSH
+    key needs one.
+    """
+    import io
+    import zipfile
+
+    command = mocker.patch("superset.canvas.api.ImportCanvasesCommand")
+    command.return_value.warnings = []
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        for name, content in bundle["contents"].items():
+            archive.writestr(f"canvas_export/{name}", content)
+    buf.seek(0)
+    response = client.post(
+        "/api/v1/canvas/import/",
+        data={
+            "formData": (buf, "canvas_export.zip"),
+            "ssh_tunnel_private_key_passwords": '{"databases/db.yaml": "secret"}',
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 200
+    assert command.call_args.kwargs["ssh_tunnel_priv_key_passwords"] == {
+        "databases/db.yaml": "secret"
+    }
