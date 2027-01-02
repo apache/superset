@@ -9862,3 +9862,141 @@ def test_get_sqla_query_reads_column_names_at_most_once(
     assert result.rejected_filter_columns == [
         col for col in filter_columns if col == "missing"
     ]
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "custom_udf('x')",
+        "(custom_udf('x')).category_1",
+        "U&\"\\0071uery_to_xml\"('select 1', true, false, '')",
+        "my_schema.my_function(a)",
+    ],
+)
+def test_validate_adhoc_subquery_refuses_unrecognized_functions(
+    expression: str,
+) -> None:
+    """
+    Request-supplied expressions calling a function the SQL parser does not
+    model are refused, including one spelled with a Unicode-escaped identifier.
+    """
+    from superset.exceptions import SupersetSecurityException
+    from superset.models.helpers import validate_adhoc_subquery
+
+    with pytest.raises(SupersetSecurityException, match="does not recognize"):
+        validate_adhoc_subquery(
+            expression,
+            MagicMock(),
+            None,
+            "public",
+            "postgresql",
+            allow_unmodelled_functions=False,
+        )
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "SUM(x)",
+        "COALESCE(a, b)",
+        "CASE WHEN a > 0 THEN a ELSE 0 END",
+        "DATE_TRUNC('month', ds)",
+        "AGE(ds)",
+    ],
+)
+def test_validate_adhoc_subquery_keeps_recognized_functions(
+    expression: str,
+) -> None:
+    """
+    Ordinary functions, and unmodelled builtins listed in ALLOWED_UNMODELLED_FUNCTIONS,
+    are still accepted unchanged.
+    """
+    from superset.models.helpers import validate_adhoc_subquery
+
+    assert (
+        validate_adhoc_subquery(
+            expression,
+            MagicMock(),
+            None,
+            "public",
+            "postgresql",
+            allow_unmodelled_functions=False,
+        )
+        == expression
+    )
+
+
+def test_validate_adhoc_subquery_allows_unrecognized_functions_by_default() -> None:
+    """
+    Stored dataset expressions keep accepting functions the parser does not
+    model, since only request-supplied expressions opt in to the refusal.
+    """
+    from superset.models.helpers import validate_adhoc_subquery
+
+    assert (
+        validate_adhoc_subquery(
+            "custom_udf('x')",
+            MagicMock(),
+            None,
+            "public",
+            "postgresql",
+        )
+        == "custom_udf('x')"
+    )
+
+
+def test_validate_adhoc_subquery_unrecognized_functions_other_engines() -> None:
+    """
+    Engines not in UNMODELLED_FUNCTION_ENGINES keep accepting functions the SQL
+    parser does not model.
+    """
+    from superset.models.helpers import validate_adhoc_subquery
+
+    assert (
+        validate_adhoc_subquery(
+            "toString(x)",
+            MagicMock(),
+            None,
+            "default",
+            "clickhouse",
+            allow_unmodelled_functions=False,
+        )
+        == "toString(x)"
+    )
+
+
+@pytest.mark.parametrize(
+    "method",
+    ["_process_select_expression", "_process_metric_select_expression"],
+)
+def test_adhoc_expression_refuses_unrecognized_functions(
+    database: Database,
+    method: str,
+) -> None:
+    """
+    Adhoc columns and metrics on the chart-data path refuse a function the SQL
+    parser does not model, while an ordinary aggregate still goes through.
+    """
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.exceptions import SupersetSecurityException
+
+    table = SqlaTable(database=database, schema=None, table_name="t")
+    process = getattr(table, method)
+
+    with pytest.raises(SupersetSecurityException, match="does not recognize"):
+        process(
+            expression="custom_udf('x')",
+            engine="postgresql",
+            schema="",
+            template_processor=None,
+        )
+
+    assert (
+        process(
+            expression="SUM(a)",
+            engine="postgresql",
+            schema="",
+            template_processor=None,
+        )
+        == "SUM(a)"
+    )

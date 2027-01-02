@@ -5469,6 +5469,10 @@ msgstr ""
 msgid "Custom SQL fields cannot be safely rewritten with RLS filters."
 msgstr ""
 
+#, python-format
+msgid "Custom SQL fields cannot call functions the SQL parser does not recognize: %(functions)s."
+msgstr ""
+
 msgid "Custom SQL fields cannot contain set operations."
 msgstr ""
 
