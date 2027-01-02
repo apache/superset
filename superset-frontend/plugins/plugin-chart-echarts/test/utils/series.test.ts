@@ -54,6 +54,7 @@ import {
   getTimeCompareStackId,
   DERIVED_SERIES_DASH_PATTERNS,
   getDerivedSeriesDashPattern,
+  getSeriesLineTypes,
   getDerivedSeriesPatternIndex,
 } from '../../src/utils/series';
 import {
@@ -2835,3 +2836,71 @@ test('getDerivedSeriesDashPattern cycles through the visible patterns', () => {
     DERIVED_SERIES_DASH_PATTERNS[2],
   );
 });
+
+test.each([
+  [['dashed'] as const],
+  [['dotted'] as const],
+  [['dashed', 'dotted'] as const],
+])(
+  'getDerivedSeriesDashPattern never returns a line style the author uses: %s',
+  takenLineTypes => {
+    const patterns = DERIVED_SERIES_DASH_PATTERNS.map((_, index) =>
+      getDerivedSeriesDashPattern(index, takenLineTypes),
+    );
+
+    takenLineTypes.forEach(lineType =>
+      expect(patterns).not.toContain(lineType),
+    );
+    // every pattern that is left is still handed out
+    expect(new Set(patterns).size).toBe(
+      DERIVED_SERIES_DASH_PATTERNS.length - takenLineTypes.length,
+    );
+  },
+);
+
+test('getDerivedSeriesDashPattern uses the patterns unlike the style of the author first', () => {
+  // the first two time comparisons of a chart have the indexes 1 and 2
+  expect([
+    getDerivedSeriesDashPattern(1, ['dashed']),
+    getDerivedSeriesDashPattern(2, ['dashed']),
+  ]).toEqual(['dotted', [2, 10]]);
+  expect([
+    getDerivedSeriesDashPattern(1, ['dotted']),
+    getDerivedSeriesDashPattern(2, ['dotted']),
+  ]).toEqual([
+    [6, 15],
+    [20, 3],
+  ]);
+});
+
+test('getDerivedSeriesDashPattern keeps its order when the author picked no style', () => {
+  const count = DERIVED_SERIES_DASH_PATTERNS.length;
+  Array.from({ length: count * 2 }, (_, index) => index).forEach(index =>
+    expect(getDerivedSeriesDashPattern(index, [])).toBe(
+      DERIVED_SERIES_DASH_PATTERNS[index % count],
+    ),
+  );
+});
+
+test('getSeriesLineTypes looks a series up by name and lists the styles in use', () => {
+  const { getLineType, takenLineTypes } = getSeriesLineTypes(
+    ['Budget', 'Both'],
+    ['Forecast', 'Both', 7],
+  );
+
+  expect(getLineType('Budget')).toBe('dashed');
+  expect(getLineType('Forecast')).toBe('dotted');
+  expect(getLineType('Both')).toBe('dashed');
+  expect(getLineType('Actual')).toBeUndefined();
+  expect(takenLineTypes).toEqual(['dashed', 'dotted']);
+});
+
+test.each([[undefined], [null], ['Budget'], [[]]])(
+  'getSeriesLineTypes treats %p as no series',
+  value => {
+    const { getLineType, takenLineTypes } = getSeriesLineTypes(value, value);
+
+    expect(getLineType('Budget')).toBeUndefined();
+    expect(takenLineTypes).toEqual([]);
+  },
+);

@@ -2256,6 +2256,101 @@ test('should apply dashed line style to time comparison series with metric__offs
   expect(comparisonSeries?.lineStyle?.type).toBe('dotted');
 });
 
+type StyledSeries = SeriesOption & {
+  lineStyle?: { type?: number[] | string };
+};
+
+const lineTypesByName = (formData: Record<string, unknown>, rows: object[]) => {
+  const chartProps = createTestChartProps({
+    formData: { ...timeCompareFormData, ...formData },
+    queriesData: [createTestQueryData(rows)],
+  });
+  const series = (transformProps(chartProps).echartOptions.series ||
+    []) as StyledSeries[];
+  return Object.fromEntries(
+    series.map(entry => [entry.name, entry.lineStyle?.type]),
+  );
+};
+
+test('should draw the series the author picked with a dashed or dotted line', () => {
+  const lineTypes = lineTypesByName(
+    { dashedSeries: ['budget'], dottedSeries: ['forecast'] },
+    [
+      { actual: 100, budget: 90, forecast: 95, __timestamp: 599616000000 },
+      { actual: 150, budget: 140, forecast: 145, __timestamp: 599916000000 },
+    ],
+  );
+
+  expect(lineTypes).toEqual({
+    actual: undefined,
+    budget: 'dashed',
+    forecast: 'dotted',
+  });
+});
+
+test.each([
+  ['dashed', { dashedSeries: ['sum__num'] }],
+  ['dotted', { dottedSeries: ['sum__num'] }],
+])(
+  'should keep a time comparison apart from a series the author made %s',
+  (lineType, formData) => {
+    const lineTypes = lineTypesByName(
+      {
+        ...formData,
+        time_compare: ['1 week ago', '1 year ago'],
+        timeShiftColor: true,
+        comparison_type: ComparisonType.Values,
+      },
+      [
+        {
+          sum__num: 100,
+          'sum__num__1 week ago': 80,
+          'sum__num__1 year ago': 60,
+          __timestamp: 599616000000,
+        },
+        {
+          sum__num: 150,
+          'sum__num__1 week ago': 120,
+          'sum__num__1 year ago': 90,
+          __timestamp: 599916000000,
+        },
+      ],
+    );
+    const comparisons = [
+      lineTypes['sum__num__1 week ago'],
+      lineTypes['sum__num__1 year ago'],
+    ];
+
+    expect(lineTypes.sum__num).toBe(lineType);
+    comparisons.forEach(comparison => {
+      expect(comparison).toBeDefined();
+      expect(comparison).not.toBe(lineType);
+    });
+    // the two comparisons still differ from each other
+    expect(comparisons[0]).not.toEqual(comparisons[1]);
+  },
+);
+
+test('should let the author pick the line style of a time comparison itself', () => {
+  const lineTypes = lineTypesByName(
+    {
+      dashedSeries: ['sum__num__1 week ago'],
+      time_compare: ['1 week ago'],
+      timeShiftColor: true,
+      comparison_type: ComparisonType.Values,
+    },
+    [
+      { sum__num: 100, 'sum__num__1 week ago': 80, __timestamp: 599616000000 },
+      { sum__num: 150, 'sum__num__1 week ago': 120, __timestamp: 599916000000 },
+    ],
+  );
+
+  expect(lineTypes).toEqual({
+    sum__num: undefined,
+    'sum__num__1 week ago': 'dashed',
+  });
+});
+
 test.each([
   { formData: {}, expected: false },
   { formData: { connectNulls: false }, expected: false },

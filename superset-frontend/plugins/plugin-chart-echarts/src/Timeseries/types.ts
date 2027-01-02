@@ -33,6 +33,7 @@ import {
   ContextMenuTransformedProps,
   CrossFilterTransformedProps,
   HighlightFormData,
+  LineStyleFormData,
   LabelPositionEnum,
   LegendFormData,
   LegendOrientation,
@@ -138,6 +139,7 @@ export type EchartsTimeseriesFormData = QueryFormData & {
   orientation?: OrientationType;
 } & LegendFormData &
   HighlightFormData &
+  LineStyleFormData &
   TitleFormData;
 
 export interface EchartsTimeseriesChartProps extends BaseChartProps<EchartsTimeseriesFormData> {

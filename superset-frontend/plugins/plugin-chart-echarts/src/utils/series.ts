@@ -1811,13 +1811,76 @@ export function getDerivedSeriesPatternIndex(
   return offsetIndexes[offset];
 }
 
+/** Whether a pattern reads as dashes or as dots: its dash is longer than 2px. */
+const getPatternFamily = (
+  pattern: (typeof DERIVED_SERIES_DASH_PATTERNS)[number],
+): SeriesLineType => {
+  if (typeof pattern === 'string') return pattern;
+  return pattern[0] > 2 ? 'dashed' : 'dotted';
+};
+
 /**
  * The dash pattern for a derived series with the given pattern index.
+ * `takenLineTypes` are the line styles the chart's author gave to series of
+ * their own choice. A time comparison never gets one of them, and gets the
+ * patterns that look like one of them last, so it is told apart from those
+ * series. Without them, the patterns are handed out in their listed order.
  */
 export function getDerivedSeriesDashPattern(
   patternIndex: number,
+  takenLineTypes: readonly SeriesLineType[] = [],
 ): (typeof DERIVED_SERIES_DASH_PATTERNS)[number] {
-  return DERIVED_SERIES_DASH_PATTERNS[
-    patternIndex % DERIVED_SERIES_DASH_PATTERNS.length
+  if (takenLineTypes.length === 0) {
+    return DERIVED_SERIES_DASH_PATTERNS[
+      patternIndex % DERIVED_SERIES_DASH_PATTERNS.length
+    ];
+  }
+  // Pattern indexes start at 1, so this is the order the patterns are used in.
+  const [first, ...rest] = DERIVED_SERIES_DASH_PATTERNS;
+  const free = [...rest, first].filter(
+    pattern => typeof pattern !== 'string' || !takenLineTypes.includes(pattern),
+  );
+  const isAlike = (pattern: (typeof free)[number]) =>
+    takenLineTypes.includes(getPatternFamily(pattern));
+  const patterns = [
+    ...free.filter(pattern => !isAlike(pattern)),
+    ...free.filter(isAlike),
   ];
+  const position = (patternIndex - 1) % patterns.length;
+  return patterns[position < 0 ? position + patterns.length : position];
+}
+
+/** The line styles an author can give to a series. */
+export type SeriesLineType = 'dashed' | 'dotted';
+
+/**
+ * Returns a lookup from a series' legend name to the line style its author
+ * chose, and the styles that are in use. A series in both lists is dashed.
+ */
+export function getSeriesLineTypes(
+  dashedSeries: unknown,
+  dottedSeries: unknown,
+): {
+  getLineType: (name: string) => SeriesLineType | undefined;
+  takenLineTypes: SeriesLineType[];
+} {
+  const names = (value: unknown) =>
+    new Set(
+      (Array.isArray(value) ? value : []).filter(
+        (name): name is string => typeof name === 'string',
+      ),
+    );
+  const dashed = names(dashedSeries);
+  const dotted = names(dottedSeries);
+  const takenLineTypes: SeriesLineType[] = [];
+  if (dashed.size > 0) takenLineTypes.push('dashed');
+  if (dotted.size > 0) takenLineTypes.push('dotted');
+  return {
+    getLineType: name => {
+      if (dashed.has(name)) return 'dashed';
+      if (dotted.has(name)) return 'dotted';
+      return undefined;
+    },
+    takenLineTypes,
+  };
 }

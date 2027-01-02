@@ -38,6 +38,7 @@ import {
   connectNullsControl,
   legendSection,
   highlightSection,
+  lineStyleSection,
   minorTicks,
   axisTicks,
   gridlines,
@@ -169,6 +170,7 @@ const config: ControlPanelConfig = {
         [valueAxisLabels],
         ...legendSection,
         ...highlightSection,
+        ...lineStyleSection,
         [<ControlSubSectionHeader>{t('X Axis')}</ControlSubSectionHeader>],
         [
           {
