@@ -443,6 +443,116 @@ def test_unexpected_errors_are_logged_not_returned(
     logger.exception.assert_called_once()
 
 
+def test_put_merges_extra_json_into_the_saved_keys(session: Session, mocker) -> None:
+    """
+    ``extra_json`` from a PUT is merged into what the tab already has, so a
+    reorder that only sends ``position`` keeps the editor's ``updatedAt`` and
+    ``version``, and a later autosave without ``position`` keeps the order.
+    """
+    owner_id = 2
+    tab_state, _query = _create_tab_state_and_query(
+        session, owner_id=owner_id, latest_query_client_id="owner-query-1"
+    )
+    tab_state.extra_json = json.dumps({"updatedAt": 1, "version": 1})
+    session.commit()
+
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=owner_id)
+
+    view = TabStateView()
+    with current_app.test_request_context(
+        method="PUT",
+        data={"extra_json": json.dumps(json.dumps({"position": 3}))},
+    ):
+        TabStateView.put.__wrapped__(view, tab_state.id)
+
+    with current_app.test_request_context(
+        method="PUT",
+        data={"extra_json": json.dumps(json.dumps({"updatedAt": 2, "version": 1}))},
+    ):
+        TabStateView.put.__wrapped__(view, tab_state.id)
+
+    session.expire_all()
+    refreshed = session.query(TabState).filter_by(id=tab_state.id).one()
+    assert refreshed.extra == {"updatedAt": 2, "version": 1, "position": 3}
+
+
+@pytest.mark.parametrize(
+    "saved, sent, expected",
+    [
+        pytest.param(None, '{"position": 3}', '{"position": 3}', id="nothing_saved"),
+        pytest.param("{oops", '{"position": 3}', '{"position": 3}', id="saved_invalid"),
+        pytest.param("[1]", '{"position": 3}', '{"position": 3}', id="saved_a_list"),
+        pytest.param('{"position": 3}', "{oops", "{oops", id="sent_invalid"),
+        pytest.param('{"position": 3}', "[1]", "[1]", id="sent_a_list"),
+        pytest.param('{"position": 3}', None, None, id="sent_null"),
+    ],
+)
+def test_put_extra_json_that_is_not_an_object(
+    session: Session,
+    mocker: MockerFixture,
+    saved: str | None,
+    sent: str | None,
+    expected: str | None,
+) -> None:
+    """
+    Only JSON objects are merged: anything else the tab has saved is replaced,
+    and anything else a PUT sends is written as it is.
+    """
+    owner_id = 2
+    tab_state, _query = _create_tab_state_and_query(
+        session, owner_id=owner_id, latest_query_client_id="owner-query-1"
+    )
+    tab_state.extra_json = saved
+    session.commit()
+
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=owner_id)
+
+    with current_app.test_request_context(
+        method="PUT", data={"extra_json": json.dumps(sent)}
+    ):
+        response = TabStateView.put.__wrapped__(TabStateView(), tab_state.id)
+
+    assert response.status_code == 200
+    session.expire_all()
+    refreshed = session.query(TabState).filter_by(id=tab_state.id).one()
+    assert refreshed.extra_json == expected
+
+
+def test_put_returns_404_for_a_tab_that_is_gone(session: Session) -> None:
+    """A PUT to a tab that doesn't exist gets a 404 instead of a silent success."""
+    response = TabStateView.put.__wrapped__(TabStateView(), 12345)
+
+    assert response.status_code == 404
+
+
+def test_put_stores_a_latest_query_id_the_caller_owns(
+    session: Session, mocker: MockerFixture
+) -> None:
+    """The caller's own query is kept as the tab's ``latest_query_id``."""
+    owner_id = 2
+    tab_state, _query = _create_tab_state_and_query(
+        session, owner_id=owner_id, latest_query_client_id="owner-query-1"
+    )
+    _add_query(
+        session,
+        client_id="owner-query-2",
+        user_id=owner_id,
+        sql_editor_id=str(tab_state.id),
+    )
+    session.commit()
+
+    mocker.patch("superset.views.sql_lab.views.get_user_id", return_value=owner_id)
+
+    with current_app.test_request_context(
+        method="PUT", data={"latest_query_id": '"owner-query-2"'}
+    ):
+        TabStateView.put.__wrapped__(TabStateView(), tab_state.id)
+
+    session.expire_all()
+    refreshed = session.query(TabState).filter_by(id=tab_state.id).one()
+    assert refreshed.latest_query_id == "owner-query-2"
+
+
 def _post_tab_state(query_editor: dict[str, object]) -> Response:
     view = TabStateView()
     with current_app.test_request_context(

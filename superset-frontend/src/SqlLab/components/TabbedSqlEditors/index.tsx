@@ -16,7 +16,32 @@
  * specific language governing permissions and limitations
  * under the License.
  */
-import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
+import {
+  cloneElement,
+  type ComponentProps,
+  type HTMLAttributes,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  type DragEndEvent,
+  closestCenter,
+  DndContext,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
+import {
+  horizontalListSortingStrategy,
+  SortableContext,
+  useSortable,
+} from '@dnd-kit/sortable';
+import { restrictToHorizontalAxis } from '@dnd-kit/modifiers';
 import { EditableTabs } from '@superset-ui/core/components/Tabs';
 import { connect } from 'react-redux';
 import type { QueryEditor, SqlLabRootState } from 'src/SqlLab/types';
@@ -95,6 +120,43 @@ const TabTitle = styled.span`
   margin-right: ${({ theme }) => theme.sizeUnit * 2}px;
   text-transform: none;
 `;
+
+interface DraggableTabNodeProps extends HTMLAttributes<HTMLElement> {
+  'data-node-key': string;
+}
+
+// Wraps one antd tab so it can be dragged sideways to a new place. The drag
+// only starts from the tab itself: pointer events bubbling up through React
+// portals opened from the tab (the rename modal, the actions menu) are
+// ignored. The tab keeps antd's own role, focus and keyboard handling.
+function DraggableTabNode({
+  'data-node-key': nodeKey,
+  children,
+}: DraggableTabNodeProps) {
+  const { listeners, setNodeRef, transform, transition, isDragging } =
+    useSortable({ id: nodeKey });
+
+  const child = children as ReactElement<HTMLAttributes<HTMLElement>>;
+  return cloneElement(child, {
+    ref: setNodeRef,
+    'data-test': 'sqllab-draggable-tab',
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      if (
+        event.target instanceof Node &&
+        event.currentTarget.contains(event.target)
+      ) {
+        listeners?.onPointerDown?.(event);
+      }
+    },
+    style: {
+      ...child.props.style,
+      position: 'relative',
+      transform: transform ? `translate3d(${transform.x}px, 0, 0)` : undefined,
+      transition: isDragging ? 'none' : transition,
+      zIndex: isDragging ? 1 : undefined,
+    },
+  } as HTMLAttributes<HTMLElement> & { 'data-test': string });
+}
 
 // Get the user's OS
 const userOS = detectOS();
@@ -384,6 +446,56 @@ function TabbedSqlEditors({
     [queryEditors, removeQueryEditor, newQueryEditor],
   );
 
+  const sensors = useSensors(
+    // a small threshold keeps plain clicks and double-click rename working
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+  );
+
+  const tabIds = useMemo(
+    () => queryEditors.map(({ id }) => id),
+    [queryEditors],
+  );
+
+  const onDragEnd = useCallback(
+    ({ active, over }: DragEndEvent) => {
+      if (over && active.id !== over.id) {
+        actions.reorderQueryEditors(String(active.id), String(over.id));
+      }
+    },
+    [actions],
+  );
+
+  const renderTabBar = useCallback<
+    NonNullable<ComponentProps<typeof EditableTabs>['renderTabBar']>
+  >(
+    (tabBarProps, DefaultTabBar) => (
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        modifiers={[restrictToHorizontalAxis]}
+        onDragEnd={onDragEnd}
+      >
+        <SortableContext
+          items={tabIds}
+          strategy={horizontalListSortingStrategy}
+        >
+          <DefaultTabBar {...tabBarProps}>
+            {(node: ReactElement) => (
+              <DraggableTabNode
+                {...(node as ReactElement<DraggableTabNodeProps>).props}
+                key={node.key}
+                data-node-key={node.key as string}
+              >
+                {node}
+              </DraggableTabNode>
+            )}
+          </DefaultTabBar>
+        </SortableContext>
+      </DndContext>
+    ),
+    [sensors, onDragEnd, tabIds],
+  );
+
   const onTabClicked = useCallback(() => {
     const noQueryEditors = queryEditors?.length === 0;
     if (noQueryEditors) {
@@ -461,6 +573,7 @@ function TabbedSqlEditors({
       type={queryEditors?.length === 0 ? 'card' : 'editable-card'}
       addIcon={<NewTabButton onAddSqlEditor={newQueryEditor} />}
       items={tabItems}
+      renderTabBar={queryEditors?.length > 0 ? renderTabBar : undefined}
     />
   );
 }

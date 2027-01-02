@@ -339,3 +339,52 @@ test('skip unsaved changes for legacy cache data', () => {
     }),
   );
 });
+
+test('keeps the tab order the backend sends instead of sorting by id', () => {
+  const state = getInitialState({
+    ...apiDataWithTabState,
+    tab_state_ids: [
+      { id: 3, label: 'third' },
+      { id: 1, label: 'test' },
+      { id: 2, label: 'second' },
+    ],
+  });
+  expect(state.sqlLab?.queryEditors?.map(({ id }) => id)).toEqual([
+    '3',
+    '1',
+    '2',
+  ]);
+});
+
+test('keeps the backend order for a tab whose unsaved edits bring back its local id', () => {
+  // A tab created in this session keeps its own id after it is saved; the
+  // backend's id is in tabViewId.
+  localStorage.setItem(
+    'redux',
+    JSON.stringify({
+      sqlLab: {
+        queryEditors: [
+          {
+            id: 'localId',
+            tabViewId: '3',
+            name: 'edited',
+            updatedAt: Date.now(),
+          },
+        ],
+      },
+    }),
+  );
+  const state = getInitialState({
+    ...apiDataWithTabState,
+    tab_state_ids: [
+      { id: 3, label: 'third' },
+      { id: 1, label: 'test' },
+      { id: 2, label: 'second' },
+    ],
+  });
+  expect(state.sqlLab?.queryEditors?.map(({ id }) => id)).toEqual([
+    'localId',
+    '1',
+    '2',
+  ]);
+});

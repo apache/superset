@@ -37,6 +37,28 @@ export function dedupeTabHistory(tabHistory: string[]) {
   );
 }
 
+/**
+ * The backend sends tab states in the user's order (by `position` in their
+ * `extra_json`, see `bootstrap_sqllab_data`). `queryEditors` is built as an
+ * object keyed by tab id, which iterates numeric ids in ascending order, so
+ * put the backend's tabs back in its order, in the slots they already hold.
+ * Editors the backend didn't send (only in localStorage) keep their place.
+ * A tab created in this session has its backend id in `tabViewId`.
+ */
+function inBackendOrder(
+  editors: QueryEditor[],
+  tabStateIds: { id: number }[],
+): QueryEditor[] {
+  const order = new Map(tabStateIds.map(({ id }, index) => [`${id}`, index]));
+  const keyOf = ({ id, tabViewId }: QueryEditor) => tabViewId ?? id;
+  const fromBackend = editors
+    .filter(editor => order.has(keyOf(editor)))
+    .sort((a, b) => order.get(keyOf(a))! - order.get(keyOf(b))!);
+  return editors.map(editor =>
+    order.has(keyOf(editor)) ? fromBackend.shift()! : editor,
+  );
+}
+
 export default function getInitialState({
   common,
   active_tab: activeTab,
@@ -270,7 +292,7 @@ export default function getInitialState({
           },
         ]),
       ),
-      queryEditors: Object.values(queryEditors),
+      queryEditors: inBackendOrder(Object.values(queryEditors), tabStateIds),
       tabHistory: dedupeTabHistory(tabHistory),
       tables: Object.values(tables),
       queriesLastUpdate: Date.now(),

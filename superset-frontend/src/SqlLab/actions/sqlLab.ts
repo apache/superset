@@ -153,6 +153,7 @@ export const MIGRATE_QUERY = 'MIGRATE_QUERY';
 
 export const SET_DATABASES = 'SET_DATABASES';
 export const SET_ACTIVE_QUERY_EDITOR = 'SET_ACTIVE_QUERY_EDITOR';
+export const REORDER_QUERY_EDITORS = 'REORDER_QUERY_EDITORS';
 export const LOAD_QUERY_EDITOR = 'LOAD_QUERY_EDITOR';
 export const SET_TABLES = 'SET_TABLES';
 export const SET_ACTIVE_SOUTHPANE_TAB = 'SET_ACTIVE_SOUTHPANE_TAB';
@@ -191,6 +192,7 @@ export interface SqlLabAction {
   oldQueryEditor?: QueryEditor;
   newQueryEditor?: QueryEditor;
   queryEditorId?: string;
+  queryEditorIds?: string[];
   // Query related
   query?: Query | Partial<Query>;
   queries?: Query[];
@@ -700,6 +702,79 @@ function migrateQuery(
     );
 }
 
+async function saveTabPosition(
+  tabViewId: string,
+  position: number,
+): Promise<unknown> {
+  return SupersetClient.put({
+    endpoint: encodeURI(`/tabstateview/${tabViewId}`),
+    postPayload: { extra_json: JSON.stringify({ position }) },
+  }).catch(error => {
+    // A tab closed in another window has no place left to save.
+    if (error.status !== 404) {
+      throw error;
+    }
+  });
+}
+
+const TAB_ORDER_SAVE_ATTEMPTS = 3;
+const TAB_ORDER_RETRY_DELAY = 1000;
+
+// The page has one tab order, so every caller shares one save loop.
+let tabOrderSave: Promise<void> | null = null;
+let tabOrderChanged = false;
+
+/**
+ * Saves the place of every tab that has a backend id. Saves never overlap: a
+ * change made while one is running is picked up by another pass after it, which
+ * reads the order from the store again, so the last order is written last. A
+ * pass that partly fails is repeated whole, since it can leave a mix of two
+ * orders behind.
+ */
+function saveTabOrder(): SqlLabThunkAction<Promise<void>> {
+  return (dispatch: AppDispatch, getState: GetState) => {
+    tabOrderChanged = true;
+    tabOrderSave ??= (async () => {
+      let attemptsLeft = TAB_ORDER_SAVE_ATTEMPTS;
+      while (tabOrderChanged) {
+        tabOrderChanged = false;
+        // eslint-disable-next-line no-await-in-loop
+        const results = await Promise.allSettled(
+          getState().sqlLab.queryEditors.map((qe, position) =>
+            qe.inLocalStorage
+              ? undefined
+              : saveTabPosition(qe.tabViewId ?? qe.id, position),
+          ),
+        );
+        // A newer order replaces this one, whether or not it was saved.
+        if (
+          !tabOrderChanged &&
+          results.some(({ status }) => status === 'rejected')
+        ) {
+          attemptsLeft -= 1;
+          if (attemptsLeft > 0) {
+            // eslint-disable-next-line no-await-in-loop
+            await new Promise(resolve => {
+              setTimeout(resolve, TAB_ORDER_RETRY_DELAY);
+            });
+            tabOrderChanged = true;
+          } else {
+            dispatch(
+              addDangerToast(
+                t(
+                  'An error occurred while saving the tab order. Please contact your administrator.',
+                ),
+              ),
+            );
+          }
+        }
+      }
+      tabOrderSave = null;
+    })();
+    return tabOrderSave;
+  };
+}
+
 /**
  * Persist QueryEditor from local storage to backend tab state.
  * This ensures that when new tabs are created, query editors are
@@ -756,6 +831,11 @@ export function syncQueryEditor(
         loaded: true,
         tabViewId: json.id.toString(),
       };
+      // Read from the store: the tab may have been dropped since this sync
+      // started, and drops skip tabs that have no backend id yet.
+      const wasDropped =
+        getState().sqlLab.queryEditors.find(({ id }) => id === queryEditor.id)
+          ?.position !== undefined;
       dispatch({
         type: MIGRATE_QUERY_EDITOR,
         oldQueryEditor: queryEditor,
@@ -773,6 +853,7 @@ export function syncQueryEditor(
         ...queriesToMigrate.map((query: Query) =>
           migrateQuery(query.id, newQueryEditor.tabViewId!, dispatch),
         ),
+        ...(wasDropped ? [dispatch(saveTabOrder())] : []),
       ]);
     } catch {
       return dispatch(
@@ -882,6 +963,34 @@ export function setLastUpdatedActiveTab(queryEditorId: string): SqlLabAction {
   return {
     type: SET_LAST_UPDATED_ACTIVE_TAB,
     queryEditorId,
+  };
+}
+
+/**
+ * Moves the tab `activeId` to where `overId` is (drag and drop), and with
+ * backend persistence saves each tab's new place as `position` in its
+ * `extra_json`, which the bootstrap query sorts by on the next load.
+ */
+export function reorderQueryEditors(
+  activeId: string,
+  overId: string,
+): SqlLabThunkAction<Promise<unknown>> {
+  return (dispatch: AppDispatch, getState: GetState) => {
+    const { queryEditors } = getState().sqlLab;
+    const ids = queryEditors.map(({ id }) => id);
+    const from = ids.indexOf(activeId);
+    const to = ids.indexOf(overId);
+    if (from === -1 || to === -1 || from === to) {
+      return Promise.resolve();
+    }
+    const queryEditorIds = [...ids];
+    queryEditorIds.splice(to, 0, ...queryEditorIds.splice(from, 1));
+    dispatch({ type: REORDER_QUERY_EDITORS, queryEditorIds });
+
+    if (!isFeatureEnabled(FeatureFlag.SqllabBackendPersistence)) {
+      return Promise.resolve();
+    }
+    return dispatch(saveTabOrder());
   };
 }
 
