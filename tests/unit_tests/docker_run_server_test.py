@@ -81,7 +81,10 @@ def test_run_server_without_shared_memory(tmp_path: Path) -> None:
     """Leave temporary directory selection to Gunicorn when shared memory is absent."""
     script = tmp_path / "run-server.sh"
     script.write_text(
-        RUN_SERVER.read_text().replace("/dev/shm", str(tmp_path / "missing-shm")),
+        RUN_SERVER.read_text().replace(
+            "/dev/shm",  # noqa: S108
+            str(tmp_path / "missing-shm"),
+        ),
         encoding="utf-8",
     )
     for tmpdir in (str(tmp_path), str(tmp_path / "missing-tmp")):
