@@ -108,6 +108,7 @@ from superset.common.utils.time_range_utils import (
     is_valid_date_range,
 )
 from superset.connectors.sqla.partition_mapping import (
+    bind_mixed_numbers,
     build_mirrored_predicates,
     failure_names_mirror_identifier,
     grain_bucket_width,
@@ -115,7 +116,6 @@ from superset.connectors.sqla.partition_mapping import (
     is_unmirrorable,
     LOWER_BOUND_OPERATORS,
     mirror_operator,
-    normalize_mixed_numbers,
     PartitionMapping,
     raw_probe_value,
     resolve_partition_mapping,
@@ -8733,36 +8733,17 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                     elif type(eq) is bool:
                         eq = db_engine_spec.coerce_boolean_for_sql(eq)
 
-                # Hoisted above the mirror collection below, which has to
-                # record the values the real predicate *binds*. SQLAlchemy
-                # infers an `IN` bind's type from the first element, so a mixed
-                # int/float list has to be widened before binding or every
-                # later float is truncated (see #33206). The `IN` branch did
-                # this itself, 100-odd lines down and by rebinding `eq` -- so
-                # the mirror had already copied the unwidened values and probed
-                # the transform at a number the query never compares.
-                #
-                # Scoped to the operators whose branch did it, so that moving
-                # the call changes when it runs and not what it applies to:
-                # `CONTAINS_ANY`/`CONTAINS_ALL` are list targets too and were
-                # never widened. Literal filters skip it as that branch did:
-                # their `IN` binds each member as its own typed literal, and
-                # widening would round an exact integer above 2^53.
                 if (
                     not literal_filter
-                    and target_generic_type == utils.GenericDataType.NUMERIC
+                    and target_generic_type == GenericDataType.NUMERIC
                     and op in {utils.FilterOperator.IN, utils.FilterOperator.NOT_IN}
                     and isinstance(eq, (list, tuple))
                 ):
-                    eq = normalize_mixed_numbers(eq)
+                    # The mirror has to probe the 0/1 that the predicate binds.
+                    eq = [int(v) if isinstance(v, bool) else v for v in eq]
 
-                # Mirror onto the partition column. This single site covers
-                # ad-hoc filters, dashboard native filters and cross-filters,
-                # because they all arrive as entries in `filter`. `eq` rather
-                # than the raw `val`: it is the value the real predicate binds,
-                # which is only true because every rewrite of `eq` -- the
-                # literal boolean coercion and the numeric widening above --
-                # runs before this rather than inside the branches below.
+                # Mirror the coerced values before wrapping individual IN members
+                # as SQL expressions. The probe needs the exact Python scalars.
                 # `TEMPORAL_RANGE` is collected in its own branch below, where
                 # the range has been resolved into a pair of bounds.
                 #
@@ -8897,56 +8878,30 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                             _("Filter value list cannot be empty")
                         )
 
-                    # A non-literal `eq` was already normalized where it was
-                    # produced, so that the partition mirror could record the
-                    # same values this binds -- see the comment there. A literal
-                    # `eq` skips that widening and is bound member by member.
-
+                    members = [value for value in eq if value is not None]
+                    has_null = len(members) < len(eq)
                     if literal_filter:
-                        # Each literal keeps its SQL type; a mixed numeric list must
-                        # not inherit the type of its first bind parameter.
-                        values_without_none = [
+                        members = [
                             value
                             if isinstance(value, ColumnElement)
                             else sa.literal(value)
-                            for value in eq
-                            if value is not None
+                            for value in members
                         ]
-                        literal_condition = sqla_col.in_(values_without_none)
-                        if any(v is None for v in eq):
-                            literal_condition = or_(
-                                sqla_col.is_(None), literal_condition
-                            )
-                        target_clause_list.append(
-                            ~literal_condition
-                            if op == utils.FilterOperator.NOT_IN
-                            else literal_condition
-                        )
-                        continue
-                    if len(eq) > len(
-                        eq_without_none := [x for x in eq if x is not None]
+                    elif (
+                        target_generic_type == GenericDataType.NUMERIC
+                        or col_spec is None
                     ):
-                        is_null_cond = sqla_col.is_(None)
-                        if eq:
-                            cond = or_(is_null_cond, sqla_col.in_(eq_without_none))
-                        else:
-                            cond = is_null_cond
-                        if op == utils.FilterOperator.NOT_IN:
-                            cond = ~cond
-                    else:
-                        cond = sqla_col.in_(eq)
-                        if op == utils.FilterOperator.NOT_IN:
-                            # ``NULL NOT IN (...)`` is not true (three-valued
-                            # logic), so a plain negation would also drop NULL
-                            # rows. Only the listed values are meant to be
-                            # excluded, so keep NULL rows unless NULL itself is
-                            # in the list (handled above).
-                            cond = or_(
-                                db_engine_spec.handle_null_filter(
-                                    sqla_col, utils.FilterOperator.IS_NULL
-                                ),
-                                ~cond,
-                            )
+                        # Without column metadata the values themselves can still
+                        # be a mixed numeric list.
+                        members = bind_mixed_numbers(members)
+
+                    cond = sqla_col.in_(members)
+                    if has_null:
+                        cond = or_(sqla_col.is_(None), cond)
+                    if op == utils.FilterOperator.NOT_IN:
+                        cond = ~cond
+                        if not literal_filter and not has_null:
+                            cond = keep_null_rows(sqla_col, cond, db_engine_spec)
                     target_clause_list.append(cond)
                 elif op in {
                     utils.FilterOperator.IS_NULL,
