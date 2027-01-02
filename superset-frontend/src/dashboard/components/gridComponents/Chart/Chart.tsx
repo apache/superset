@@ -40,7 +40,8 @@ import { t } from '@apache-superset/core/translation';
 import { Loading } from '@superset-ui/core/components';
 import { debounce } from 'lodash-es';
 import { bindActionCreators } from 'redux';
-import { shallowEqual, useDispatch, useSelector } from 'react-redux';
+import { shallowEqual, useDispatch, useSelector, useStore } from 'react-redux';
+import getAppliedFilterSummary from 'src/dashboard/util/getAppliedFilterSummary';
 import { selectChartDatasources } from 'src/dashboard/util/charts/getIgnoredDashboardFilterIds';
 
 import { exportChart } from 'src/explore/exploreUtils';
@@ -212,6 +213,7 @@ const Chart = (props: ChartProps) => {
     [dispatch],
   );
 
+  const store = useStore<RootState>();
   const chart = useSelector((state: RootState) => state.charts[props.id]);
   const sourceDatasources = useAppSelector(
     selectChartDatasources,
@@ -638,6 +640,7 @@ const Chart = (props: ChartProps) => {
       isFullCSV: boolean,
       isPivot: boolean,
       customFilename?: string,
+      includeFilters = true,
     ) => {
       const logAction =
         format === 'csv'
@@ -648,9 +651,17 @@ const Chart = (props: ChartProps) => {
         is_cached: isCached,
       });
 
-      const exportFormData = isFullCSV
-        ? { ...formData, row_limit: maxRows }
-        : formData;
+      const exportFormData = {
+        ...formData,
+        ...(isFullCSV && { row_limit: maxRows }),
+        ...(format === 'xlsx' &&
+          includeFilters && {
+            applied_filter_summary: getAppliedFilterSummary(
+              store.getState(),
+              props.id,
+            ),
+          }),
+      };
       const resultType = isPivot ? 'post_processed' : 'full';
 
       let actualRowCount: number | undefined;
@@ -862,6 +873,7 @@ const Chart = (props: ChartProps) => {
       startExport,
       resetExport,
       streamingThreshold,
+      store,
     ],
   );
 
@@ -887,15 +899,15 @@ const Chart = (props: ChartProps) => {
   );
 
   const exportXLSX = useCallback(
-    (_sliceId?: number, filename?: string) => {
-      exportTable('xlsx', false, false, filename);
+    (_sliceId?: number, filename?: string, includeFilters?: boolean) => {
+      exportTable('xlsx', false, false, filename, includeFilters);
     },
     [exportTable],
   );
 
   const exportFullXLSX = useCallback(
-    (_sliceId?: number, filename?: string) => {
-      exportTable('xlsx', true, false, filename);
+    (_sliceId?: number, filename?: string, includeFilters?: boolean) => {
+      exportTable('xlsx', true, false, filename, includeFilters);
     },
     [exportTable],
   );
