@@ -5991,10 +5991,10 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 force_dataset_match=True,
             )
 
-    def adhoc_metric_to_sqla(
+    def adhoc_metric_to_sqla(  # noqa: C901
         self,
         metric: AdhocMetric,
-        columns_by_name: dict[str, "TableColumn"],  # pylint: disable=unused-argument
+        columns_by_name: dict[str, "TableColumn"],
         template_processor: Optional[BaseTemplateProcessor] = None,
         processed: bool = False,
     ) -> ColumnElement:
@@ -6026,7 +6026,18 @@ class ExploreMixin:  # pylint: disable=too-many-public-methods
                 )
             )
 
-            if isinstance(aggregate, str) and aggregate in self.sqla_aggregations:
+            if aggregate == "AVG":
+                # SQL Lab queries may not carry the column type on the
+                # metric itself, so check the query's own column first,
+                # like the dataset path does.
+                table_column = columns_by_name.get(column_name)
+                native_type = table_column.type if table_column else None
+                if not (native_type and native_type.strip()):
+                    native_type = metric_column.get("type")
+                sqla_metric = self.db_engine_spec.get_avg_expression(
+                    sqla_column, native_type
+                )
+            elif isinstance(aggregate, str) and aggregate in self.sqla_aggregations:
                 sqla_metric = self.sqla_aggregations[aggregate](sqla_column)
             elif isinstance(aggregate, str) and (
                 extended_func := self.db_engine_spec.get_extended_aggregation_func(

@@ -17,6 +17,7 @@
 import logging
 from typing import Optional, Union
 
+from sqlalchemy import types
 from sqlalchemy.engine.reflection import Inspector
 
 from superset.constants import TimeGrain
@@ -31,6 +32,10 @@ class Db2EngineSpec(BaseEngineSpec):
     engine = "db2"
     engine_aliases = {"ibm_db_sa"}
     engine_name = "IBM Db2"
+
+    # AVG() truncates the fraction for integer inputs here; 31 is the
+    # maximum decimal precision, still holding any bigint integer part.
+    avg_integer_cast = types.Numeric(31, 6)
     select_without_from_suffix = " FROM SYSIBM.SYSDUMMY1"
 
     metadata = {

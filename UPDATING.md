@@ -24,6 +24,15 @@ assists people when migrating to a new version.
 
 ## Next
 
+- [48459](https://github.com/apache/superset/pull/48459): On engines whose
+  `AVG` of an integer column truncates to an integer (SQL Server, Azure
+  Synapse, Redshift, Db2 and IBM i), Superset now casts integer inputs before
+  averaging, so chart and SQL Lab averages keep their fractional part instead
+  of returning a whole number. Averages on those engines will visibly change
+  after upgrading, and alerts or thresholds set against the old truncated
+  values may start or stop firing; review any alert conditions that compare
+  against an average of an integer column.
+
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or
