@@ -28,6 +28,7 @@ import {
   Icons,
   DeleteModal,
   ConfirmStatusChange,
+  Modal,
 } from '@superset-ui/core/components';
 import {
   ListView,
@@ -42,11 +43,19 @@ import {
   UserListEditModal,
 } from 'src/features/users/UserListModal';
 import { useToasts } from 'src/components/MessageToasts/withToasts';
-import { deleteUser } from 'src/features/users/utils';
+import {
+  deleteUser,
+  requestAdminPasswordReset,
+} from 'src/features/users/utils';
 import { fetchPaginatedData } from 'src/utils/fetchOptions';
+import getBootstrapData from 'src/utils/getBootstrapData';
 import type { UsersListProps, Group, Role, UserObject } from './types';
 
 const PAGE_SIZE = 25;
+
+// Flask-AppBuilder auth type for database-backed accounts, the only ones
+// with local passwords that password recovery supports.
+const AUTH_DB = 1;
 
 enum ModalType {
   ADD = 'add',
@@ -154,13 +163,17 @@ function UserGroupsCell({
 function UserActionsCell({
   user,
   isAdmin,
+  passwordRecoveryEnabled,
   onEdit,
   onDelete,
+  onResetPassword,
 }: {
   user: UserObject;
   isAdmin: boolean;
+  passwordRecoveryEnabled: boolean;
   onEdit: (user: UserObject) => void;
   onDelete: (user: UserObject) => void;
+  onResetPassword: (user: UserObject) => void;
 }) {
   const actions = isAdmin
     ? [
@@ -171,6 +184,17 @@ function UserActionsCell({
           icon: 'EditOutlined',
           onClick: () => onEdit(user),
         },
+        ...(passwordRecoveryEnabled
+          ? [
+              {
+                label: 'user-list-reset-password-action',
+                tooltip: t('Send password reset email'),
+                placement: 'bottom',
+                icon: 'KeyOutlined',
+                onClick: () => onResetPassword(user),
+              },
+            ]
+          : []),
         {
           label: 'role-list-delete-action',
           tooltip: t('Delete user'),
@@ -215,7 +239,17 @@ function UsersList({ user }: UsersListProps) {
   const [currentUser, setCurrentUser] = useState<UserObject | null>(null);
   const [userCurrentlyDeleting, setUserCurrentlyDeleting] =
     useState<UserObject | null>(null);
+  const [userCurrentlyResetting, setUserCurrentlyResetting] =
+    useState<UserObject | null>(null);
+  // The user whose reset request is in flight, if any. Scoped to that user
+  // so a slow request cannot close another user's dialog or lend it a
+  // spinner when the admin cancels and opens a different one meanwhile.
+  const [resettingUserId, setResettingUserId] = useState<number | null>(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const bootstrapData = getBootstrapData();
+  const passwordRecoveryEnabled =
+    bootstrapData.common.conf.AUTH_TYPE === AUTH_DB &&
+    Boolean(bootstrapData.common.conf.PASSWORD_RECOVERY_ENABLED);
   const [loadingState, setLoadingState] = useState({
     roles: true,
     groups: true,
@@ -285,6 +319,37 @@ function UsersList({ user }: UsersListProps) {
     }
   };
 
+  const handlePasswordReset = async ({ id, email }: UserObject) => {
+    if (resettingUserId !== null) {
+      return;
+    }
+    setResettingUserId(id);
+    try {
+      await requestAdminPasswordReset(id);
+      // Close only the dialog this request was started from; the admin may
+      // have cancelled it and opened another user's meanwhile.
+      setUserCurrentlyResetting(current =>
+        current?.id === id ? null : current,
+      );
+      addSuccessToast(t('Password reset email sent to %s', email));
+    } catch (error) {
+      let errorMessage = t(
+        'There was an issue sending a password reset email to %s',
+        email,
+      );
+      if (error instanceof Response) {
+        const errorData = await getClientErrorObject(error).catch(() => null);
+        const message = errorData?.message;
+        if (typeof message === 'string' && message) {
+          errorMessage = message;
+        }
+      }
+      addDangerToast(errorMessage);
+    } finally {
+      setResettingUserId(current => (current === id ? null : current));
+    }
+  };
+
   const handleBulkUsersDelete = async (usersToDelete: UserObject[]) => {
     const deletedUserNames: string[] = [];
 
@@ -330,11 +395,13 @@ function UsersList({ user }: UsersListProps) {
       <UserActionsCell
         user={original}
         isAdmin={isAdmin}
+        passwordRecoveryEnabled={passwordRecoveryEnabled}
         onEdit={handleEditUser}
         onDelete={setUserCurrentlyDeleting}
+        onResetPassword={setUserCurrentlyResetting}
       />
     ),
-    [isAdmin, handleEditUser],
+    [isAdmin, handleEditUser, passwordRecoveryEnabled],
   );
 
   const columns = useMemo<ListViewColumn<UserObject>[]>(
@@ -633,6 +700,33 @@ function UsersList({ user }: UsersListProps) {
           open
           title={t('Delete User?')}
         />
+      )}
+
+      {userCurrentlyResetting && (
+        <Modal
+          onHide={() => setUserCurrentlyResetting(null)}
+          onHandledPrimaryAction={() => {
+            if (userCurrentlyResetting) {
+              handlePasswordReset(userCurrentlyResetting);
+            }
+          }}
+          primaryButtonName={t('Send email')}
+          primaryButtonStyle="primary"
+          primaryButtonLoading={resettingUserId === userCurrentlyResetting.id}
+          disablePrimaryButton={
+            resettingUserId !== null &&
+            resettingUserId !== userCurrentlyResetting.id
+          }
+          show
+          title={t('Send password reset email?')}
+          destroyOnHidden
+          centered
+        >
+          {t(
+            'A password reset email will be sent to %s. The user can use the link in the email to choose a new password.',
+            userCurrentlyResetting.email,
+          )}
+        </Modal>
       )}
       <ConfirmStatusChange
         title={t('Please confirm')}

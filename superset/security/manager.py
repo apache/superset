@@ -3700,6 +3700,9 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
         # the view-menu name from the class name; without this entry
         # _is_gamma_pvm grants its permissions to stock Gamma and Alpha.
         "UserRegistrationsRestAPI",
+        # Same reason: the admin-only password recovery endpoint's permission
+        # must not reach stock Gamma and Alpha on role sync.
+        "PasswordRecoveryRestApi",
         # Cache invalidation deletes cached query results for arbitrary
         # datasource uids with no per-datasource access check, so it is
         # admin-only like can_warm_up_cache. FAB derives the view-menu name

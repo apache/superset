@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import re
+import smtplib
 import threading
 import time
 from collections.abc import Iterator
@@ -46,6 +47,7 @@ from superset.commands.security.exceptions import (
     PasswordRecoveryInvalidTokenError,
 )
 from superset.commands.security.password_recovery import (
+    AdminRequestPasswordRecoveryCommand,
     RequestPasswordRecoveryCommand,
     ResetPasswordWithTokenCommand,
 )
@@ -60,6 +62,8 @@ from superset.security.password_change import (
     password_change_required,
     set_password_must_change,
 )
+from superset.subjects.models import Subject
+from superset.utils import json
 
 OLD_PASSWORD = "Original-Passw0rd!"  # noqa: S105
 NEW_PASSWORD = "Recovered-Passw0rd!"  # noqa: S105
@@ -96,15 +100,26 @@ def sent_emails() -> Iterator[list[dict[str, str]]]:
         yield outbox
 
 
-def _make_user(username: str, *, password: str | None = OLD_PASSWORD) -> User:
-    role = db.session.query(security_manager.role_model).filter_by(name="Admin").one()
+def _make_user(
+    username: str,
+    *,
+    password: str | None = OLD_PASSWORD,
+    role_name: str | None = "Admin",
+) -> User:
+    roles = []
+    if role_name is not None:
+        roles = [
+            db.session.query(security_manager.role_model)
+            .filter_by(name=role_name)
+            .one()
+        ]
     user = User(
         first_name="Recovery",
         last_name="Test",
         username=username,
         email=f"{username}@example.org",
         active=True,
-        roles=[role],
+        roles=roles,
         password=generate_password_hash(password) if password else None,
     )
     db.session.add(user)
@@ -120,6 +135,10 @@ def users() -> Iterator[dict[str, User]]:
         "db": _make_user("recovery_db_user"),
         "external": _make_user("recovery_oauth_user", password=None),
         "inactive": _make_user("recovery_inactive_user"),
+        "target": _make_user("recovery_target_user"),
+        # No roles at all, so no permissions: the negative control for the
+        # admin-only endpoint. ("Gamma" is not seeded in this test app.)
+        "plain": _make_user("recovery_plain_user", role_name=None),
     }
     created["inactive"].active = False
     db.session.commit()
@@ -133,6 +152,11 @@ def users() -> Iterator[dict[str, User]]:
         KeyValueEntry.resource.in_(RESOURCES)
     ).delete(synchronize_session=False)
     db.session.query(UserAttribute).filter(UserAttribute.user_id.in_(ids)).delete(
+        synchronize_session=False
+    )
+    # A password reset syncs a subject row for the account, stamped with
+    # whoever was signed in; it would otherwise block deleting that user.
+    db.session.query(Subject).filter(Subject.user_id.in_(ids)).delete(
         synchronize_session=False
     )
     for user in db.session.query(User).filter(User.id.in_(ids)).all():
@@ -1071,3 +1095,372 @@ def test_pages_render_when_enabled(recovery_enabled: None, client: Any) -> None:
     ):
         for url in ("/login/forgot_password/", "/login/reset_password/"):
             assert client.get(url).status_code == 200
+
+
+# --- Admin-triggered reset links (issue #36223) ------------------------------
+
+
+ADMIN_URL = "/api/v1/security/password_recovery/admin/"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def admin_recovery_permission(app: Flask) -> None:
+    """Create the admin endpoint's permission, as ``superset init`` does.
+
+    The app is built with ``update_perms=False``, so the permission the
+    admin endpoint needs is never created at startup; without it every
+    admin request answers 403, even for the Admin role.
+    """
+    with app.app_context():
+        pv = security_manager.add_permission_view_menu(
+            "can_admin_request_password_recovery", "PasswordRecoveryRestApi"
+        )
+        admin = security_manager.find_role("Admin")
+        security_manager.add_permission_role(admin, pv)
+
+
+def _login_as(client: Any, user: User) -> None:
+    with client.session_transaction() as session:
+        session["_user_id"] = str(user.id)
+        session["_fresh"] = True
+        session["_login_at"] = time.time() - 5
+
+
+def _admin_request(client: Any, user_id: int) -> Any:
+    response = client.post(ADMIN_URL, json={"user_id": user_id})
+    _close(response)
+    return response
+
+
+def test_admin_request_sends_link_to_the_user(
+    recovery_enabled: None,
+    users: dict[str, User],
+    sent_emails: list[dict[str, str]],
+    client: Any,
+) -> None:
+    admin = users["db"]
+    target = users["target"]
+    _login_as(client, admin)
+
+    response = _admin_request(client, target.id)
+
+    assert response.status_code == 200
+    assert response.json == {
+        "message": "A password reset link has been sent to the user."
+    }
+    (email,) = sent_emails
+    assert email["to"] == target.email
+    assert target.username in email["html"]
+    assert "An administrator requested a password reset" in email["html"]
+    assert (
+        "If you were not expecting this reset, contact your administrator"
+        in email["html"]
+    )
+    assert "If you did not request a password reset" not in email["html"]
+    assert "https://superset.example.org/login/reset_password/#token=" in email["html"]
+
+    entry = (
+        db.session.query(Log)
+        .filter(Log.action == "PasswordRecoveryRequested")
+        .order_by(Log.id.desc())
+        .first()
+    )
+    assert entry is not None
+    assert entry.user_id == admin.id
+    payload = json.loads(entry.json)
+    assert payload["outcome"] == "sent"
+    assert payload["target_user_id"] == target.id
+    assert payload["requested_by_user_id"] == admin.id
+
+
+def test_admin_request_rejects_unknown_user(
+    recovery_enabled: None,
+    users: dict[str, User],
+    sent_emails: list[dict[str, str]],
+    client: Any,
+) -> None:
+    _login_as(client, users["db"])
+
+    response = _admin_request(client, 999999)
+
+    assert response.status_code == 404
+    assert response.json == {"message": "User not found."}
+    assert sent_emails == []
+
+
+def test_admin_request_rejects_accounts_without_a_local_password(
+    recovery_enabled: None,
+    users: dict[str, User],
+    sent_emails: list[dict[str, str]],
+    client: Any,
+) -> None:
+    _login_as(client, users["db"])
+
+    response = _admin_request(client, users["external"].id)
+
+    assert response.status_code == 400
+    assert "local password" in response.json["message"]
+    assert sent_emails == []
+
+
+def test_admin_request_rejects_inactive_user(
+    recovery_enabled: None,
+    users: dict[str, User],
+    sent_emails: list[dict[str, str]],
+    client: Any,
+) -> None:
+    _login_as(client, users["db"])
+
+    response = _admin_request(client, users["inactive"].id)
+
+    assert response.status_code == 400
+    assert "not active" in response.json["message"]
+    assert sent_emails == []
+
+
+def test_admin_request_throttles_repeat_requests(
+    recovery_enabled: None,
+    users: dict[str, User],
+    sent_emails: list[dict[str, str]],
+    client: Any,
+) -> None:
+    _login_as(client, users["db"])
+
+    first = _admin_request(client, users["target"].id)
+    assert first.status_code == 200
+
+    second = _admin_request(client, users["target"].id)
+    assert second.status_code == 429
+    assert len(sent_emails) == 1
+
+
+def test_admin_request_reports_a_failed_send(
+    recovery_enabled: None,
+    users: dict[str, User],
+    sent_emails: list[dict[str, str]],
+    client: Any,
+    mocker: MockerFixture,
+) -> None:
+    admin = users["db"]
+    target = users["target"]
+    _login_as(client, admin)
+    mocker.patch.object(
+        password_recovery,
+        "send_email",
+        side_effect=smtplib.SMTPException("SMTP down"),
+    )
+
+    response = _admin_request(client, target.id)
+
+    assert response.status_code == 500
+    assert "could not be sent" in response.json["message"]
+    assert sent_emails == []
+
+    entry = (
+        db.session.query(Log)
+        .filter(Log.action == "PasswordRecoveryRequested")
+        .order_by(Log.id.desc())
+        .first()
+    )
+    assert entry is not None
+    payload = json.loads(entry.json)
+    assert payload["outcome"] == "failed"
+    assert payload["target_user_id"] == target.id
+    assert payload["requested_by_user_id"] == admin.id
+
+
+def test_admin_request_retry_after_a_failed_send(
+    recovery_enabled: None,
+    users: dict[str, User],
+    sent_emails: list[dict[str, str]],
+    client: Any,
+    mocker: MockerFixture,
+) -> None:
+    """A definitely-undelivered send must not leave the cooldown or the
+    token behind: the retry the error message asks for would otherwise be
+    refused with a 429, and nobody received the first link. An explicit
+    SMTP refusal (here, rejected credentials) proves nondelivery."""
+    admin = users["db"]
+    target = users["target"]
+    _login_as(client, admin)
+    attempts: list[str] = []
+
+    def _fail_once(to: str, subject: str, html: str) -> None:
+        attempts.append(to)
+        if len(attempts) == 1:
+            raise smtplib.SMTPAuthenticationError(535, "bad credentials")
+        sent_emails.append({"to": to, "subject": subject, "html": html})
+
+    mocker.patch.object(password_recovery, "send_email", side_effect=_fail_once)
+
+    first = _admin_request(client, target.id)
+    assert first.status_code == 500
+    assert "could not be sent" in first.json["message"]
+    assert sent_emails == []
+    # Nothing from the failed attempt is left behind: no dangling token
+    # nobody received, and no cooldown blocking the retry.
+    assert _token_entries() == []
+    assert (
+        KeyValueDAO.get_entry(
+            KeyValueResource.PASSWORD_RECOVERY_THROTTLE,
+            password_recovery.throttle_key(target.email),
+        )
+        is None
+    )
+
+    second = _admin_request(client, target.id)
+    assert second.status_code == 200
+    assert second.json == {
+        "message": "A password reset link has been sent to the user."
+    }
+    assert len(sent_emails) == 1
+    assert len(_token_entries()) == 1
+
+    outcomes = [
+        json.loads(entry.json)["outcome"]
+        for entry in (
+            db.session.query(Log)
+            .filter(Log.action == "PasswordRecoveryRequested")
+            .order_by(Log.id.desc())
+            .limit(2)
+            .all()
+        )
+    ]
+    assert outcomes == ["sent", "failed"]
+
+
+def test_admin_request_keeps_the_token_when_delivery_is_ambiguous(
+    recovery_enabled: None,
+    users: dict[str, User],
+    sent_emails: list[dict[str, str]],
+    client: Any,
+    mocker: MockerFixture,
+) -> None:
+    """A lost SMTP acknowledgement does not prove nondelivery: the server
+    may have queued the email, so its token is retained and the link in it
+    keeps working. The cooldown is still cleared for the retry."""
+    admin = users["db"]
+    target = users["target"]
+    _login_as(client, admin)
+    attempts: list[dict[str, str]] = []
+
+    def _queue_then_lose_ack(to: str, subject: str, html: str) -> None:
+        attempts.append({"to": to, "subject": subject, "html": html})
+        if len(attempts) == 1:
+            raise smtplib.SMTPServerDisconnected("connection lost after DATA")
+        sent_emails.append({"to": to, "subject": subject, "html": html})
+
+    mocker.patch.object(
+        password_recovery, "send_email", side_effect=_queue_then_lose_ack
+    )
+
+    first = _admin_request(client, target.id)
+    assert first.status_code == 500
+    assert "could not be sent" in first.json["message"]
+    # The possibly-delivered link's token survives; the cooldown does not.
+    assert len(_token_entries()) == 1
+    assert (
+        KeyValueDAO.get_entry(
+            KeyValueResource.PASSWORD_RECOVERY_THROTTLE,
+            password_recovery.throttle_key(target.email),
+        )
+        is None
+    )
+
+    second = _admin_request(client, target.id)
+    assert second.status_code == 200
+    assert len(sent_emails) == 1
+    assert len(_token_entries()) == 2
+
+    # The first email did arrive after all, and its link still works. The
+    # recipient follows it signed out, as they cannot sign in.
+    first_token = _token_from(attempts[0])
+    anonymous = client.application.test_client()
+    reset = anonymous.post(
+        RESET_URL, json={"token": first_token, "password": NEW_PASSWORD}
+    )
+    assert reset.status_code == 200
+
+
+def test_admin_request_failed_send_keeps_a_newer_sends_cooldown(
+    recovery_enabled: None,
+    users: dict[str, User],
+    sent_emails: list[dict[str, str]],
+    client: Any,
+    mocker: MockerFixture,
+) -> None:
+    """A slow send that fails after a newer send succeeded must not delete
+    the newer send's cooldown: cleanup is scoped to its own issuance
+    generation, even though both rows share the address key."""
+    admin = users["db"]
+    target = users["target"]
+    _login_as(client, admin)
+    attempts: list[str] = []
+
+    def _slow_failure(to: str, subject: str, html: str) -> None:
+        attempts.append(to)
+        if len(attempts) > 1:
+            # The newer send, issued while the first was stuck in SMTP.
+            sent_emails.append({"to": to, "subject": subject, "html": html})
+            return
+        # The first send outlasts its own cooldown, a second admin request
+        # replaces the row and succeeds, and only then does the first fail.
+        entry = KeyValueDAO.get_entry(
+            KeyValueResource.PASSWORD_RECOVERY_THROTTLE,
+            password_recovery.throttle_key(target.email),
+        )
+        assert entry is not None
+        entry.expires_on = datetime.now() - timedelta(seconds=1)
+        db.session.commit()
+        AdminRequestPasswordRecoveryCommand(target.id, admin.id).run()
+        raise smtplib.SMTPAuthenticationError(535, "bad credentials")
+
+    mocker.patch.object(password_recovery, "send_email", side_effect=_slow_failure)
+
+    first = _admin_request(client, target.id)
+    assert first.status_code == 500
+    # Only the newer send's email went out, and only its token remains.
+    assert len(sent_emails) == 1
+    assert len(_token_entries()) == 1
+
+    # The newer send's cooldown survived the first send's cleanup, so a
+    # third request inside it is still throttled.
+    entry = KeyValueDAO.get_entry(
+        KeyValueResource.PASSWORD_RECOVERY_THROTTLE,
+        password_recovery.throttle_key(target.email),
+    )
+    assert entry is not None
+    assert not entry.is_expired()
+    third = _admin_request(client, target.id)
+    assert third.status_code == 429
+    assert len(sent_emails) == 1
+
+
+def test_admin_request_requires_sign_in(
+    recovery_enabled: None,
+    users: dict[str, User],
+    client: Any,
+) -> None:
+    response = client.post(ADMIN_URL, json={"user_id": users["target"].id})
+    assert response.status_code == 401
+
+
+def test_admin_request_requires_the_admin_permission(
+    recovery_enabled: None,
+    users: dict[str, User],
+    client: Any,
+) -> None:
+    _login_as(client, users["plain"])
+
+    response = _admin_request(client, users["target"].id)
+    assert response.status_code == 403
+
+
+def test_admin_request_is_hidden_when_disabled(
+    users: dict[str, User],
+    client: Any,
+) -> None:
+    _login_as(client, users["db"])
+
+    response = client.post(ADMIN_URL, json={"user_id": users["target"].id})
+    assert response.status_code == 404
