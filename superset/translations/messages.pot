@@ -16,16 +16,16 @@
 # under the License.
 
 # Translations template for Superset.
-# Copyright (C) 2026 Superset
+# Copyright (C) 2027 Superset
 # This file is distributed under the same license as the Superset project.
-# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2027.
 #
 #, fuzzy
 msgid ""
 msgstr ""
 "Project-Id-Version: Superset VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-12-30 22:12+0000\n"
+"POT-Creation-Date: 2027-01-02 15:02+0530\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5366,6 +5366,10 @@ msgstr ""
 msgid "Creating a data source and creating a new tab"
 msgstr ""
 
+#, python-format
+msgid "Creating the PDF of %s rows…"
+msgstr ""
+
 msgid "Creating the PDF…"
 msgstr ""
 
@@ -8378,11 +8382,18 @@ msgstr ""
 msgid "Fetching %s rows for the %s file…"
 msgstr ""
 
+#, python-format
+msgid "Fetching %s rows for the PDF…"
+msgstr ""
+
 msgid "Fetching data..."
 msgstr ""
 
 #, python-format
 msgid "Fetching rows for the %s file…"
+msgstr ""
+
+msgid "Fetching rows for the PDF…"
 msgstr ""
 
 #, python-format
@@ -10206,6 +10217,9 @@ msgstr ""
 msgid "Limit"
 msgstr ""
 
+msgid "Limit access to MCP resources and actions. Scopes do not restrict REST API requests or grant new permissions. Leave empty for no additional scope restrictions. If the server requires scopes, MCP rejects keys missing any of them."
+msgstr ""
+
 msgid "Limit how wide a time range any chart on this dashboard can query"
 msgstr ""
 
@@ -10221,6 +10235,14 @@ msgstr ""
 msgid "Limit on this dataset: %(limits)s."
 msgstr ""
 
+#, python-format
+msgid "Limit reached: first %s of %s rows"
+msgstr ""
+
+#, python-format
+msgid "Limit reached: first %s rows, there may be more"
+msgstr ""
+
 msgid "Limit recipients to users"
 msgstr ""
 
@@ -10228,9 +10250,6 @@ msgid "Limit time ranges on all dashboards"
 msgstr ""
 
 msgid "Limit type"
-msgstr ""
-
-msgid "Limit access to MCP resources and actions. Scopes do not restrict REST API requests or grant new permissions. Leave empty for no additional scope restrictions. If the server requires scopes, MCP rejects keys missing any of them."
 msgstr ""
 
 msgid "Limits of a day or longer count whole calendar days, from midnight in the server's time zone."
@@ -12376,6 +12395,14 @@ msgid "PARTITION"
 msgstr ""
 
 msgid "PDF download failed, please refresh and try again."
+msgstr ""
+
+#, python-format
+msgid "PDF limit reached: it has the first %s of %s rows (limit: %s rows, %s pages or %s MB, whichever is reached first). Narrow the filters, or use CSV export for more."
+msgstr ""
+
+#, python-format
+msgid "PDF limit reached: it has the first %s rows, and there may be more (limit: %s rows, %s pages or %s MB, whichever is reached first). Narrow the filters, or use CSV export for more."
 msgstr ""
 
 msgid "PREVIEW"
@@ -15797,6 +15824,9 @@ msgid "Some groups could not be resolved and are shown as IDs."
 msgstr ""
 
 msgid "Some layers could not be loaded"
+msgstr ""
+
+msgid "Some of this text cannot be drawn as PDF text, so this PDF is a picture of the rows on screen."
 msgstr ""
 
 msgid "Some permissions could not be resolved and are shown as IDs."

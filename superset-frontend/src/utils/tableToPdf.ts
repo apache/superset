@@ -16,6 +16,7 @@
  * specific language governing permissions and limitations
  * under the License.
  */
+import { t } from '@apache-superset/core/translation';
 import { jsPDF } from 'jspdf';
 
 export interface PdfTable {
@@ -31,6 +32,12 @@ export interface TablePdf {
   shownRows: number;
   shownColumns: number;
 }
+
+// outside what the built-in PDF fonts can draw
+const UNDRAWABLE = /[^ -~\u00A0-ÿ–—‘’“”•…€]/g;
+
+export const drawable = (text: string) =>
+  text.replace(/\s+/g, ' ').replace(UNDRAWABLE, '?');
 
 /**
  * A table is cut to what fits legibly on this many A4 pages. The PDF is for
@@ -91,12 +98,14 @@ export const canDrawInPdf = ({ headers, rows, footerRows = [] }: PdfTable) =>
  * fit), the header repeats on every page, rows are striped and ruled, and the
  * table stops at PDF_MAX_PAGES pages. The result says how much was shown.
  */
-export default function buildTablePdf({
-  title,
-  headers,
-  rows,
-  footerRows = [],
-}: PdfTable): TablePdf {
+export default function buildTablePdf(
+  { title, headers, rows, footerRows = [] }: PdfTable,
+  maxPages = PDF_MAX_PAGES,
+  // rows the query has: when fewer are drawn, every page says so
+  totalRows = 0,
+  // the query stopped at a row limit, so how many there are is unknown
+  hasMore = false,
+): TablePdf {
   const doc = new jsPDF({
     orientation: headers.length > WIDE_TABLE_COLUMNS ? 'landscape' : 'portrait',
     unit: 'pt',
@@ -251,7 +260,7 @@ export default function buildTablePdf({
   let shownRows = 0;
   for (let index = 0; index < rows.length; index += 1) {
     const layout = layoutRow(rows[index], false);
-    const onLastPage = doc.getNumberOfPages() >= PDF_MAX_PAGES;
+    const onLastPage = doc.getNumberOfPages() >= maxPages;
     if (y + layout.height > bodyBottom - (onLastPage ? footerHeight : 0)) {
       if (onLastPage) break;
       startPage(false);
@@ -265,10 +274,7 @@ export default function buildTablePdf({
   }
 
   if (footerLayouts.length > 0) {
-    if (
-      y + footerHeight > bodyBottom &&
-      doc.getNumberOfPages() < PDF_MAX_PAGES
-    ) {
+    if (y + footerHeight > bodyBottom && doc.getNumberOfPages() < maxPages) {
       startPage(false);
       y = topOfTable;
       drawRow(headerLayout, y, { header: true });
@@ -281,11 +287,31 @@ export default function buildTablePdf({
   }
 
   const pages = doc.getNumberOfPages();
+  let limitNote = '';
+  if (hasMore) {
+    limitNote = drawable(
+      t(
+        'Limit reached: first %s rows, there may be more',
+        shownRows.toLocaleString(),
+      ),
+    );
+  } else if (totalRows > shownRows) {
+    limitNote = drawable(
+      t(
+        'Limit reached: first %s of %s rows',
+        shownRows.toLocaleString(),
+        totalRows.toLocaleString(),
+      ),
+    );
+  }
   for (let page = 1; page <= pages; page += 1) {
     doc.setPage(page);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);
     doc.setTextColor(PDF_PRINT_GRAYS.muted);
+    if (limitNote) {
+      doc.text(limitNote, MARGIN, pageHeight - MARGIN, { baseline: 'bottom' });
+    }
     doc.text(
       `Page ${page} of ${pages}`,
       pageWidth - MARGIN,
@@ -294,4 +320,25 @@ export default function buildTablePdf({
     );
   }
   return { doc, shownRows, shownColumns };
+}
+
+/**
+ * buildTablePdf within the page and size limits, whichever is reached first.
+ * The row limit is applied by the query.
+ */
+export function buildTablePdfWithin(
+  table: Parameters<typeof buildTablePdf>[0],
+  { maxPages, maxBytes }: { maxPages: number; maxBytes: number },
+  totalRows: number,
+  hasMore = false,
+) {
+  let pages = maxPages;
+  for (;;) {
+    const built = buildTablePdf(table, pages, totalRows, hasMore);
+    const { byteLength } = built.doc.output('arraybuffer');
+    const drawn = built.doc.getNumberOfPages();
+    if (byteLength <= maxBytes || drawn <= 1) return built;
+    // pages are about the same size, so this is how many fit in maxBytes
+    pages = Math.max(1, Math.floor((drawn * maxBytes) / byteLength));
+  }
 }

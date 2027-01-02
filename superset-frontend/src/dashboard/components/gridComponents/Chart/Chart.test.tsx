@@ -35,6 +35,9 @@ import { TreeTableOwnState } from '../../../../../plugins/plugin-chart-ag-grid-t
 
 import * as toasts from 'src/components/MessageToasts/actions';
 import * as exploreUtils from 'src/explore/exploreUtils';
+import * as downloadReason from 'src/utils/downloadReason';
+import * as downloadAsPdf from 'src/utils/downloadAsPdf';
+import * as tableToPdf from 'src/utils/tableToPdf';
 import * as chartStateConverter from '../../../util/chartStateConverter';
 import { sliceEntitiesForChart as sliceEntities } from 'spec/fixtures/mockSliceEntities';
 import mockDatasource from 'spec/fixtures/mockDatasource';
@@ -1931,3 +1934,263 @@ test.each([
     removeToast.mockRestore();
   },
 );
+
+test.each([
+  // the dashboard's count may be older than the export, so it is not used
+  [1, 3000, 'the first 1 of 2 rows'],
+  [500, 3000, 'the first 1 of 2 rows'],
+  // the query filled the PDF row limit, so there is no total to quote
+  [500, 2, 'the first 1 rows, and there may be more'],
+])(
+  'builds a paginated table PDF from all the rows of its query and warns when cut (old count %s, row limit %s)',
+  async (oldCount, maxRows, warning) => {
+    // earlier tests in this file leave the action binding mocked
+    jest.spyOn(redux, 'bindActionCreators').mockRestore();
+    const exportChart = jest
+      .spyOn(exploreUtils, 'exportChart')
+      .mockImplementation((async ({ onResponseBlob }: any) => {
+        const body = JSON.stringify({
+          result: [
+            {
+              colnames: ['state', '%sum'],
+              coltypes: [1, 0],
+              data: [
+                { state: 'CA', '%sum': 0.25 },
+                { state: 'off screen', '%sum': 0.75 },
+              ],
+            },
+            { colnames: ['%sum'], coltypes: [0], data: [{ '%sum': 1 }] },
+          ],
+        });
+        // jsdom's Blob has no text()
+        await onResponseBlob({ text: async () => body });
+      }) as any);
+    const save = jest.fn();
+    const build = jest
+      .spyOn(tableToPdf, 'buildTablePdfWithin')
+      .mockReturnValue({ doc: { save }, shownRows: 1, shownColumns: 2 } as any);
+    const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
+    const formData = {
+      ...chartQueries[queryId].form_data,
+      viz_type: VizType.Table,
+      server_pagination: true,
+      show_totals: true,
+      metrics: [],
+      percent_metrics: ['sum'],
+      row_limit: 5000,
+      adhoc_filters: [],
+    };
+    const { findByText, getByRole } = setup(
+      {},
+      {
+        charts: {
+          [queryId]: {
+            ...chartQueries[queryId],
+            form_data: formData,
+            queriesResponse: [{ data: [] }, { data: [{ rowcount: oldCount }] }],
+          },
+        },
+        sliceEntities: {
+          ...sliceEntities,
+          slices: {
+            [queryId]: {
+              ...sliceEntities.slices[queryId],
+              viz_type: VizType.Table,
+              form_data: formData,
+            },
+          },
+        },
+        dataMask: { [queryId]: { ownState: { currentPage: 1, pageSize: 1 } } },
+        dashboardInfo: {
+          ...defaultState.dashboardInfo,
+          superset_can_download: true,
+          common: {
+            ...defaultState.dashboardInfo.common,
+            conf: {
+              ...defaultState.dashboardInfo.common?.conf,
+              // below the chart's row limit, so it is what the query asks for
+              TABLE_PDF_EXPORT_MAX_ROWS: maxRows,
+            },
+          },
+        },
+      },
+    );
+    fireEvent.click(getByRole('button', { name: 'More Options' }));
+    fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+    fireEvent.click(await findByText('Export as PDF', {}, { timeout: 5000 }));
+    await waitFor(() => expect(exportChart).toHaveBeenCalled());
+    await exportChart.mock.results[0].value;
+    expect(save).toHaveBeenCalled();
+
+    const [request] = exportChart.mock.calls[0] as any;
+    expect(request).toMatchObject({
+      resultType: 'results',
+      resultFormat: 'json',
+      formData: { row_limit: maxRows, dashboardId: 111 },
+    });
+    // the page on screen is the second one, the export starts from the first row
+    expect(
+      buildTableQuery(
+        { ...request.formData, result_type: 'results', result_format: 'json' },
+        {
+          ownState: request.ownState,
+          hooks: { setCachedChanges() {}, setDataMask() {} },
+        },
+      ).queries[0],
+    ).toMatchObject({ row_offset: 0, row_limit: maxRows });
+    const [[table, , totalRows]] = build.mock.calls;
+    expect(table.rows.map(row => row[0])).toEqual(['CA', 'off screen']);
+    expect(table.footerRows).toEqual([
+      ['Summary', expect.stringContaining('%')],
+    ]);
+    expect(totalRows).toBe(2);
+    expect(addWarningToast).toHaveBeenCalledWith(
+      expect.stringContaining(warning),
+      expect.anything(),
+    );
+    exportChart.mockRestore();
+    build.mockRestore();
+    addWarningToast.mockRestore();
+  },
+);
+
+test.each([
+  [null, 0],
+  ['audit', 1],
+])(
+  'asks for a download reason before the PDF fetches rows (%s)',
+  async (reason, fetches) => {
+    jest.spyOn(redux, 'bindActionCreators').mockRestore();
+    jest
+      .spyOn(downloadReason, 'isDownloadReasonRequired')
+      .mockReturnValue(true);
+    const ask = jest
+      .spyOn(downloadReason, 'requestDownloadReason')
+      .mockResolvedValue(reason);
+    const exportChart = jest
+      .spyOn(exploreUtils, 'exportChart')
+      .mockResolvedValue(undefined);
+    exportChart.mockClear();
+    const formData = {
+      ...chartQueries[queryId].form_data,
+      viz_type: VizType.Table,
+      server_pagination: true,
+      show_totals: true,
+      metrics: ['sum'],
+      row_limit: 5000,
+      adhoc_filters: [],
+    };
+    const { findByText, getByRole } = setup(
+      {},
+      {
+        charts: {
+          [queryId]: {
+            ...chartQueries[queryId],
+            form_data: formData,
+            queriesResponse: [{ data: [] }, { data: [{ rowcount: 40 }] }],
+          },
+        },
+        sliceEntities: {
+          ...sliceEntities,
+          slices: {
+            [queryId]: {
+              ...sliceEntities.slices[queryId],
+              viz_type: VizType.Table,
+              form_data: formData,
+            },
+          },
+        },
+        dataMask: { [queryId]: { ownState: { currentPage: 1, pageSize: 1 } } },
+        dashboardInfo: {
+          ...defaultState.dashboardInfo,
+          superset_can_download: true,
+          common: {
+            ...defaultState.dashboardInfo.common,
+            conf: {
+              ...defaultState.dashboardInfo.common?.conf,
+              // below the chart's row limit, so it is what the query asks for
+              TABLE_PDF_EXPORT_MAX_ROWS: 3000,
+            },
+          },
+        },
+      },
+    );
+    fireEvent.click(getByRole('button', { name: 'More Options' }));
+    fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+    fireEvent.click(await findByText('Export as PDF', {}, { timeout: 5000 }));
+    await waitFor(() => expect(ask).toHaveBeenCalled());
+    await waitFor(() => expect(exportChart).toHaveBeenCalledTimes(fetches));
+    jest.mocked(downloadReason.isDownloadReasonRequired).mockRestore();
+  },
+);
+
+test('falls back to the on-screen export when the rows cannot be drawn', async () => {
+  jest.spyOn(redux, 'bindActionCreators').mockRestore();
+  const exportChart = jest
+    .spyOn(exploreUtils, 'exportChart')
+    .mockImplementation((async ({ onResponseBlob }: any) => {
+      const body = JSON.stringify({
+        result: [
+          {
+            colnames: ['state'],
+            coltypes: [1],
+            data: [{ state: 'CA' }, { state: '北京' }],
+          },
+        ],
+      });
+      await onResponseBlob({ text: async () => body });
+    }) as any);
+  const build = jest.spyOn(tableToPdf, 'buildTablePdfWithin');
+  const screenExport = jest.fn().mockResolvedValue(undefined);
+  const screenPDF = jest
+    .spyOn(downloadAsPdf, 'default')
+    .mockReturnValue(screenExport);
+  const addWarningToast = jest.spyOn(toasts, 'addWarningToast');
+  const formData = {
+    ...chartQueries[queryId].form_data,
+    viz_type: VizType.Table,
+    server_pagination: true,
+    row_limit: 5000,
+    adhoc_filters: [],
+  };
+  const { findByText, getByRole } = setup(
+    {},
+    {
+      charts: {
+        [queryId]: {
+          ...chartQueries[queryId],
+          form_data: formData,
+          queriesResponse: [{ data: [] }, { data: [{ rowcount: 2 }] }],
+        },
+      },
+      sliceEntities: {
+        ...sliceEntities,
+        slices: {
+          [queryId]: {
+            ...sliceEntities.slices[queryId],
+            viz_type: VizType.Table,
+            form_data: formData,
+          },
+        },
+      },
+      dashboardInfo: {
+        ...defaultState.dashboardInfo,
+        superset_can_download: true,
+      },
+    },
+  );
+  fireEvent.click(getByRole('button', { name: 'More Options' }));
+  fireEvent.mouseOver(getByRole('menuitem', { name: 'Download right' }));
+  fireEvent.click(await findByText('Export as PDF', {}, { timeout: 5000 }));
+  await waitFor(() => expect(exportChart).toHaveBeenCalled());
+  await exportChart.mock.results[0].value;
+  expect(build).not.toHaveBeenCalled();
+  await waitFor(() => expect(screenExport).toHaveBeenCalledTimes(1));
+  expect(addWarningToast).toHaveBeenCalledWith(
+    expect.stringContaining('cannot be drawn as PDF text'),
+  );
+  exportChart.mockRestore();
+  build.mockRestore();
+  screenPDF.mockRestore();
+  addWarningToast.mockRestore();
+});

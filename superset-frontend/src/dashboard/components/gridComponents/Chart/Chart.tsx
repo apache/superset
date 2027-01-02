@@ -17,6 +17,10 @@
  * under the License.
  */
 import cx from 'classnames';
+import {
+  isDownloadReasonRequired,
+  requestDownloadReason,
+} from 'src/utils/downloadReason';
 import { useAppSelector } from 'src/views/store';
 import {
   useCallback,
@@ -34,11 +38,11 @@ import type {
   JsonObject,
   QueryFormData,
 } from '@superset-ui/core';
-import { DatasourceType, VizType } from '@superset-ui/core';
+import { DatasourceType, parseResponse, VizType } from '@superset-ui/core';
 import { styled } from '@apache-superset/core/theme';
 import { t } from '@apache-superset/core/translation';
 import { Loading } from '@superset-ui/core/components';
-import { debounce } from 'lodash-es';
+import { debounce, kebabCase } from 'lodash-es';
 import { bindActionCreators } from 'redux';
 import { shallowEqual, useDispatch, useSelector } from 'react-redux';
 import { selectChartDatasources } from 'src/dashboard/util/charts/getIgnoredDashboardFilterIds';
@@ -53,6 +57,7 @@ import {
 import {
   LOG_ACTIONS_CHANGE_DASHBOARD_FILTER,
   LOG_ACTIONS_EXPLORE_DASHBOARD_CHART,
+  LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF,
   LOG_ACTIONS_EXPORT_CSV_DASHBOARD_CHART,
   LOG_ACTIONS_EXPORT_XLSX_DASHBOARD_CHART,
   LOG_ACTIONS_FORCE_REFRESH_CHART,
@@ -60,6 +65,11 @@ import {
 import { DEFAULT_CSV_STREAMING_ROW_THRESHOLD } from 'src/constants';
 import { enforceSharedLabelsColorsArray } from 'src/utils/colorScheme';
 import exportPivotExcel from 'src/utils/downloadAsPivotExcel';
+import { truncationWarning } from 'src/utils/preparePdfCapture';
+import { buildTablePdfWithin, canDrawInPdf } from 'src/utils/tableToPdf';
+import tablePdfFromData, {
+  type TableQueryResult,
+} from 'src/utils/tablePdfFromData';
 import type { RootState, Datasource, Slice } from 'src/dashboard/types';
 import { withChartDisplayLabels } from 'src/dashboard/util/withChartDisplayLabels';
 import { selectHasCrossFilterTargets } from 'src/dashboard/util/crossFilters';
@@ -267,6 +277,20 @@ const Chart = (props: ChartProps) => {
     (state: RootState) =>
       (state.dashboardInfo.common.conf.CSV_STREAMING_ROW_THRESHOLD as number) ||
       DEFAULT_CSV_STREAMING_ROW_THRESHOLD,
+  );
+  const pdfMaxRows: number = useSelector(
+    (state: RootState) =>
+      (state.dashboardInfo.common.conf.TABLE_PDF_EXPORT_MAX_ROWS as number) ||
+      10000,
+  );
+  const pdfMaxPages: number = useSelector(
+    (state: RootState) =>
+      (state.dashboardInfo.common.conf.TABLE_PDF_EXPORT_MAX_PAGES as number) ||
+      500,
+  );
+  const pdfMaxMb: number = useSelector(
+    (state: RootState) =>
+      (state.dashboardInfo.common.conf.TABLE_PDF_EXPORT_MAX_MB as number) || 25,
   );
   const datasource: Datasource = useSelector(
     (state: RootState) =>
@@ -632,6 +656,131 @@ const Chart = (props: ChartProps) => {
     ownState,
   });
 
+  const pdfProgressId = useRef<string>();
+  // the on-screen export, for text the PDF fonts cannot draw
+  const pdfFallback = useRef<() => void>();
+  // one message at a time, kept up until replaced or cleared
+  const showPDFProgress = useCallback(
+    (message?: string) => {
+      if (pdfProgressId.current) {
+        boundActionCreators.removeToast(pdfProgressId.current);
+      }
+      pdfProgressId.current = message
+        ? boundActionCreators.addInfoToast(message, {
+            duration: 0,
+            loading: true,
+          }).payload.id
+        : undefined;
+    },
+    [boundActionCreators.addInfoToast, boundActionCreators.removeToast],
+  );
+
+  const pdfRowLimit = Math.min(
+    Number((formData as JsonObject).row_limit) || pdfMaxRows,
+    pdfMaxRows,
+  );
+
+  const saveTablePDF = useCallback(
+    async (blob: Blob, filename?: string) => {
+      const title = sliceSliceName || 'table';
+      // json-bigint keeps the digits of integers too large for a JS number
+      const { json } = await parseResponse(
+        Promise.resolve(new Response(await blob.text())),
+        'json-bigint',
+      );
+      const results = (json as JsonObject).result as TableQueryResult[];
+      const [result] = results;
+      showPDFProgress(
+        t('Creating the PDF of %s rows…', result.data.length.toLocaleString()),
+      );
+      // let the message paint before the PDF work takes over the page
+      await new Promise(resolve => setTimeout(resolve, 50));
+      // as in the chart, the summary query comes last when there is one
+      const { show_totals: showTotals, query_mode: queryMode } =
+        formData as JsonObject;
+      const totals =
+        showTotals && queryMode !== 'raw' && results.length > 1
+          ? results[results.length - 1].data[0]
+          : undefined;
+      const table = tablePdfFromData(
+        title,
+        result,
+        formData as JsonObject,
+        chartDatasource,
+        totals,
+      );
+      if (!canDrawInPdf(table)) {
+        boundActionCreators.addWarningToast(
+          t(
+            'Some of this text cannot be drawn as PDF text, so this PDF is a picture of the rows on screen.',
+          ),
+        );
+        pdfFallback.current?.();
+        return;
+      }
+      // Only this export's own rows are counted: the dashboard's count can be
+      // older. A query that filled a limit below the chart's may have more.
+      const totalRows = result.data.length;
+      const hasMore =
+        totalRows >= pdfRowLimit &&
+        Number((formData as JsonObject).row_limit) !== pdfRowLimit;
+      const { doc, shownRows, shownColumns } = buildTablePdfWithin(
+        table,
+        {
+          maxPages: pdfMaxPages,
+          maxBytes: pdfMaxMb * 1024 * 1024,
+        },
+        totalRows,
+        hasMore,
+      );
+      doc.save(
+        filename || `${kebabCase(title)}-${new Date().toISOString()}.pdf`,
+      );
+      const columnWarning = truncationWarning(
+        null,
+        shownColumns < table.headers.length
+          ? [shownColumns, table.headers.length]
+          : null,
+      );
+      if (columnWarning) {
+        boundActionCreators.addDangerToast(columnWarning);
+      }
+      if (hasMore || totalRows > shownRows) {
+        const limits = [
+          pdfRowLimit.toLocaleString(),
+          pdfMaxPages.toLocaleString(),
+          pdfMaxMb.toLocaleString(),
+        ];
+        boundActionCreators.addWarningToast(
+          hasMore
+            ? t(
+                'PDF limit reached: it has the first %s rows, and there may be more (limit: %s rows, %s pages or %s MB, whichever is reached first). Narrow the filters, or use CSV export for more.',
+                shownRows.toLocaleString(),
+                ...limits,
+              )
+            : t(
+                'PDF limit reached: it has the first %s of %s rows (limit: %s rows, %s pages or %s MB, whichever is reached first). Narrow the filters, or use CSV export for more.',
+                shownRows.toLocaleString(),
+                totalRows.toLocaleString(),
+                ...limits,
+              ),
+          { duration: 15000 },
+        );
+      }
+    },
+    [
+      sliceSliceName,
+      formData,
+      chartDatasource,
+      boundActionCreators.addDangerToast,
+      showPDFProgress,
+      pdfRowLimit,
+      pdfMaxPages,
+      pdfMaxMb,
+      boundActionCreators.addWarningToast,
+    ],
+  );
+
   const exportTable = useCallback(
     async (
       format: string,
@@ -639,18 +788,32 @@ const Chart = (props: ChartProps) => {
       isPivot: boolean,
       customFilename?: string,
     ) => {
-      const logAction =
-        format === 'csv'
-          ? LOG_ACTIONS_EXPORT_CSV_DASHBOARD_CHART
-          : LOG_ACTIONS_EXPORT_XLSX_DASHBOARD_CHART;
-      boundActionCreators.logEvent(logAction, {
-        slice_id: sliceSliceId,
-        is_cached: isCached,
-      });
+      // the download menu already logs a PDF export
+      if (format !== 'pdf') {
+        const logAction =
+          format === 'csv'
+            ? LOG_ACTIONS_EXPORT_CSV_DASHBOARD_CHART
+            : LOG_ACTIONS_EXPORT_XLSX_DASHBOARD_CHART;
+        boundActionCreators.logEvent(logAction, {
+          slice_id: sliceSliceId,
+          is_cached: isCached,
+        });
+      }
 
-      const exportFormData = isFullCSV
+      let exportFormData = isFullCSV
         ? { ...formData, row_limit: maxRows }
         : formData;
+      if (format === 'pdf') {
+        const chartRowLimit = Number((formData as JsonObject).row_limit) || 0;
+        exportFormData = {
+          ...formData,
+          row_limit: pdfRowLimit,
+          // "Row limit" percentages stay shares of the chart's rows
+          ...(chartRowLimit !== pdfRowLimit && {
+            percent_window_row_limit: chartRowLimit,
+          }),
+        };
+      }
       const resultType = isPivot ? 'post_processed' : 'full';
 
       let actualRowCount: number | undefined;
@@ -791,13 +954,18 @@ const Chart = (props: ChartProps) => {
       }
 
       try {
+        const isTablePDF = format === 'pdf';
         await exportChart({
           formData:
             exportFormData as unknown as import('@superset-ui/core').QueryFormData,
-          resultType,
-          resultFormat: format,
+          // 'results' + json makes the table query all rows, not one page
+          resultType: isTablePDF ? 'results' : resultType,
+          resultFormat: isTablePDF ? 'json' : format,
           ownState: exportOwnState,
           filename,
+          onResponseBlob: isTablePDF
+            ? (blob: Blob) => saveTablePDF(blob, filename)
+            : undefined,
           onDownloadStart: fileKind
             ? () => {
                 exportStarted = true;
@@ -862,6 +1030,8 @@ const Chart = (props: ChartProps) => {
       startExport,
       resetExport,
       streamingThreshold,
+      saveTablePDF,
+      pdfRowLimit,
     ],
   );
 
@@ -884,6 +1054,45 @@ const Chart = (props: ChartProps) => {
       exportTable('csv', false, true, filename);
     },
     [exportTable],
+  );
+
+  const exportTablePDF = useCallback(
+    async (_sliceId?: number, filename?: string, onUndrawable?: () => void) => {
+      if (pdfProgressId.current) return; // already exporting
+      pdfFallback.current = onUndrawable;
+      // the rows leave as JSON, which the server does not gate, so ask here
+      if (isDownloadReasonRequired()) {
+        const reason = await requestDownloadReason();
+        if (reason === null) return;
+        boundActionCreators.logEvent(LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF, {
+          chartId: sliceSliceId,
+          download_reason: reason,
+        });
+      }
+      // a paginated table's second query is the count of all its rows
+      const total = (queriesResponse?.[1] as JsonObject)?.data?.[0]?.rowcount;
+      showPDFProgress(
+        total
+          ? t(
+              'Fetching %s rows for the PDF…',
+              Math.min(total, pdfRowLimit).toLocaleString(),
+            )
+          : t('Fetching rows for the PDF…'),
+      );
+      try {
+        await exportTable('pdf', false, false, filename);
+      } finally {
+        showPDFProgress();
+      }
+    },
+    [
+      exportTable,
+      showPDFProgress,
+      queriesResponse,
+      pdfRowLimit,
+      sliceSliceId,
+      boundActionCreators.logEvent,
+    ],
   );
 
   const exportXLSX = useCallback(
@@ -980,6 +1189,7 @@ const Chart = (props: ChartProps) => {
         exportCSV={exportCSV}
         exportPivotCSV={exportPivotCSV}
         exportXLSX={exportXLSX}
+        exportTablePDF={exportTablePDF}
         exportFullCSV={exportFullCSV}
         exportFullXLSX={exportFullXLSX}
         updateSliceName={(name: string) =>

@@ -71,6 +71,7 @@ import {
   LOG_ACTIONS_CHART_DOWNLOAD_AS_PNG,
   LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF,
 } from 'src/logger/LogUtils';
+import { isDownloadReasonRequired } from 'src/utils/downloadReason';
 import { MenuKeys, RootState } from 'src/dashboard/types';
 import DrillDetailModal from 'src/components/Chart/DrillDetail/DrillDetailModal';
 import { openInNewTab } from 'src/utils/navigationUtils';
@@ -196,6 +197,11 @@ export interface SliceHeaderControlsProps {
   exportFullCSV?: (sliceId: number, filename?: string) => void;
   exportXLSX?: (sliceId: number, filename?: string) => void;
   exportFullXLSX?: (sliceId: number, filename?: string) => void;
+  exportTablePDF?: (
+    sliceId: number,
+    filename?: string,
+    onUndrawable?: () => void,
+  ) => void;
   handleToggleFullSize: () => void;
   exportPivotExcel?: (tableSelector: string, sliceName: string) => void;
 
@@ -462,27 +468,55 @@ const SliceHeaderControls = (
         break;
       }
       case MenuKeys.DownloadAsPdf: {
-        const menu = document.querySelector(
-          '.ant-dropdown:not(.ant-dropdown-hidden)',
-        ) as HTMLElement | null;
-        if (menu) {
-          menu.style.visibility = 'hidden';
-        }
-
-        withProgress(t('Creating the PDF…'), () =>
-          downloadAsPdf(
-            getScreenshotNodeSelector(props.slice.slice_id),
-            props.slice.slice_name,
-            true,
-            props.addWarningToast,
-            undefined,
-            getDownloadFilename(),
-          )(domEvent),
-        ).finally(() => {
+        // read once: reopening the menu can change it while rows are fetched
+        const fileName = getDownloadFilename();
+        // a picture of the table as it is on screen
+        const downloadScreenPDF = () => {
+          const menu = document.querySelector(
+            '.ant-dropdown:not(.ant-dropdown-hidden)',
+          ) as HTMLElement | null;
           if (menu) {
-            menu.style.visibility = 'visible';
+            menu.style.visibility = 'hidden';
           }
-        });
+
+          withProgress(t('Creating the PDF…'), () =>
+            downloadAsPdf(
+              getScreenshotNodeSelector(props.slice.slice_id),
+              props.slice.slice_name,
+              true,
+              props.addWarningToast,
+              undefined,
+              fileName,
+            )(domEvent),
+          ).finally(() => {
+            if (menu) {
+              menu.style.visibility = 'visible';
+            }
+          });
+        };
+
+        // A server-paginated table has only one page on screen, so its PDF is
+        // built from all the rows of the query instead.
+        if (
+          props.exportTablePDF &&
+          canExportData &&
+          props.formData.viz_type === 'table' &&
+          props.formData.server_pagination
+        ) {
+          props.exportTablePDF(
+            props.slice.slice_id,
+            fileName,
+            downloadScreenPDF,
+          );
+          // with a download reason, the export logs it once one is given
+          if (!isDownloadReasonRequired()) {
+            props.logEvent?.(LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF, {
+              chartId: props.slice.slice_id,
+            });
+          }
+          break;
+        }
+        downloadScreenPDF();
 
         // eslint-disable-next-line no-unused-expressions
         props.logEvent?.(LOG_ACTIONS_CHART_DOWNLOAD_AS_PDF, {

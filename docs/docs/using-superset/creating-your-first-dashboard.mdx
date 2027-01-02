@@ -939,6 +939,8 @@ Alongside the raw-data export options (CSV, JSON, Excel), a chart's three-dot me
 - **Export screenshot (png)** — opens a submenu with **Transparent background** and **Solid background** options. The solid option uses the current theme's background color. PNG produces a higher-quality image than the JPEG export.
 - **Export as PDF** — downloads the chart as a PDF file.
 
+  On a dashboard, a Table chart with server pagination is exported differently: the PDF is built from all the rows of the query, up to the chart's row limit and the [PDF export limits](/admin-docs/configuration/configuring-superset#pdf-export-of-server-paginated-tables), not from the page on screen. It keeps the chart's column labels, formats and summary row. This needs permission to export data. Without it, or when the rows have text the PDF fonts can't draw, the PDF is of the page on screen. Columns that don't fit the page width are left out, with a warning. Use CSV or Excel export for the full data.
+
 The dropdown menu is briefly hidden while the screenshot or PDF is being captured so it doesn't appear in the exported file. In Explore, these image and PDF options are available from the **Export All Data** submenu, and also from the **Export current view** submenu when the chart type supports current-view export.
 
 These menu items respect your permissions: the dashboard export menu only appears if you can download, and the image/PDF options are disabled if you lack image-export permission.

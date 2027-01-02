@@ -355,6 +355,18 @@ dashboard's **Export Images to Excel** download; other downloads from the browse
 
 Enable the `ALLOW_FULL_CSV_EXPORT` feature flag to show **Export to full .CSV** to users with download permission on dashboard table charts. The full export requests up to `SQL_MAX_ROW` rows in place of the chart’s row limit. Superset 6.1 introduced streaming for large CSV exports. Eligible SQL-backed exports can stream when the requested row limit reaches `CSV_STREAMING_ROW_THRESHOLD` (default `100000`). To download the rows behind a data point, use **Download** in [Drill to detail](/user-docs/using-superset/exploring-data#downloading-drill-to-detail-and-drill-by-results) and choose CSV or Excel.
 
+## PDF export of server-paginated tables
+
+On a dashboard, **Export as PDF** of a Table chart with server pagination queries the rows and draws them, instead of printing the page on screen. Three settings limit the PDF:
+
+| Setting | Default |
+| --- | --- |
+| `TABLE_PDF_EXPORT_MAX_ROWS` | `10000` |
+| `TABLE_PDF_EXPORT_MAX_PAGES` | `500` |
+| `TABLE_PDF_EXPORT_MAX_MB` | `25` |
+
+Each is a maximum, and the PDF stops at whichever is reached first. The query asks for the smaller of the chart's row limit and `TABLE_PDF_EXPORT_MAX_ROWS`; the page and size limits can cut the result further. The size limit is checked on the finished file, and a single page is always kept. A PDF that was cut says so, both on screen and on its pages.
+
 ## Enabling the language picker
 
 `LANGUAGES` is empty by default, which hides the language picker and keeps the UI in

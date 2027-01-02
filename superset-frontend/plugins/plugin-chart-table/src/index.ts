@@ -32,6 +32,13 @@ import cachedBuildQueryInstance from './buildQuery';
 import { TableChartFormData, TableChartProps } from './types';
 
 export * from './types';
+export { default as getColumnFormatter } from './utils/getColumnFormatter';
+export { formatColumnValue } from './utils/formatValue';
+export {
+  processComparisonColumns,
+  processComparisonDataRecords,
+  processComparisonTotals,
+} from './transformProps';
 
 const metadata = new ChartMetadata({
   behaviors: [
