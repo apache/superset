@@ -29,6 +29,7 @@ from superset.utils.number_format import (
     format_numeric,
     get_currency_locale,
     is_valid_d3_format,
+    LEGACY_FORMAT_SHIMS,
     NAMED_NUMBER_FORMATS,
     resolve_auto_currency,
     resolve_symbol_position,
@@ -44,6 +45,11 @@ from superset.utils.number_format import (
         ("SMART_NUMBER", 4725, "4.73k"),
         ("SMART_NUMBER", 80679663, "80.7M"),
         ("SMART_NUMBER", 1234567890, "1.23B"),
+        ("SMART_NUMBER", 999.994, "999.99"),
+        ("SMART_NUMBER", -999.994, "-999.99"),
+        ("SMART_NUMBER", 999.999, "1k"),
+        ("SMART_NUMBER", -999.999, "-1k"),
+        ("SMART_NUMBER", 1000, "1k"),
         ("SMART_NUMBER", 0, "0"),
         (".2~f", 1200.0, "1200"),
         (None, 42, "42"),
@@ -110,6 +116,17 @@ def test_resolve_auto_currency_prefers_cell_context_and_detects_mixed() -> None:
         )
         is currency
     )
+    # Blank or malformed entries alongside one valid code still resolve to
+    # that code, wherever they sit in the (unordered) context.
+    for context, expected in (
+        (["", "USD"], "USD"),
+        (["USD", ""], "USD"),
+        ([None, "eur"], "EUR"),
+        (["n/a", "EUR"], "EUR"),
+    ):
+        assert resolve_auto_currency(
+            currency, "GBP", currency_context=context
+        ) == {"symbol": expected, "symbolPosition": "prefix"}
     assert resolve_auto_currency(currency, "GBP", currency_context=frozenset()) == {
         "symbol": "GBP",
         "symbolPosition": "prefix",
@@ -185,6 +202,16 @@ def test_currency_position_uses_request_locale() -> None:
         )
 
 
+def test_currency_position_follows_right_to_left_locale() -> None:
+    with patch("superset.utils.number_format.get_locale", return_value="ar"):
+        assert (
+            format_number_with_config(
+                ",.2f", {"symbol": "USD", "symbolPosition": None}, 1234.5
+            )
+            == "1,234.50 $"
+        )
+
+
 def test_currency_position_uses_configured_locale_without_request() -> None:
     with (
         patch("superset.utils.number_format.get_locale", return_value=None),
@@ -203,6 +230,9 @@ def test_currency_position_uses_configured_locale_without_request() -> None:
     [
         ("USD", "en_US", "prefix"),
         ("EUR", "fr_FR", "suffix"),
+        ("USD", "ar", "suffix"),
+        ("EUR", "he", "suffix"),
+        ("USD", "fa", "prefix"),
         ("ZZZ", "not_a_locale", "prefix"),
     ],
 )
@@ -253,11 +283,14 @@ def test_decimal_values_are_formatted() -> None:
 #
 # EXPECTED is the authoritative output of the frontend's ``d3-format`` (the same
 # library the Table/Pivot charts render with) for every number preset in
-# ``D3_FORMAT_OPTIONS``. Regenerate from ``superset-frontend`` with::
+# ``D3_FORMAT_OPTIONS``. ``+,`` is a legacy shim the frontend registers as
+# ``+,d``, so its row is d3's ``+,d`` output. Regenerate from
+# ``superset-frontend/packages/superset-ui-core``, whose ``d3-format`` the charts
+# use, with::
 #
 #     node -e 'const {format}=require("d3-format");
 #     const p=["~g",",d",".1s",".3s",",.1%",".2%",".3%",".4r",
-#              ",.1f",",.2f",",.3f","+,","$,.2f"];
+#              ",.1f",",.2f",",.3f","+,d","$,.2f"];
 #     const v=[12345.432,0,4725.0,80679663,1234567890,-1234.5,
 #              0.0123,999.9,1000.0];
 #     const o={}; for(const f of p){o[f]={};
@@ -349,7 +382,7 @@ EXPECTED: dict[str, list[str]] = {
     ],  # noqa: E501
     ".4r": [
         "12350",
-        "0.000",
+        "0",
         "4725",
         "80680000",
         "1235000000",
@@ -392,14 +425,14 @@ EXPECTED: dict[str, list[str]] = {
         "1,000.000",
     ],  # noqa: E501
     "+,": [
-        "+12,345.432",
+        "+12,345",
         "+0",
         "+4,725",
         "+80,679,663",
         "+1,234,567,890",
-        "−1,234.5",
-        "+0.0123",
-        "+999.9",
+        "−1,235",
+        "+0",
+        "+1,000",
         "+1,000",
     ],  # noqa: E501
     "$,.2f": [
@@ -467,15 +500,67 @@ def test_matches_frontend_d3_format(d3_format: str) -> None:
         (",", 4725.5, "4,725.5"),
         (",", 0.00005, "0.00005"),
         (",", -1234.5, "-1,234.5"),
-        ("+,", 4725.0, "+4,725"),
-        ("+,", 1000.0, "+1,000"),
-        ("+,", -1234.5, "-1,234.5"),
+        ("+", 4725.0, "+4725"),
+        ("+", 1000.0, "+1000"),
+        ("+", -1234.5, "-1234.5"),
     ],
 )
 def test_default_format_matches_d3_for_floats(
     d3_format: str, value: float, expected: str
 ) -> None:
     assert format_number_with_config(d3_format, None, value) == expected
+
+
+# Output of the frontend's ``getNumberFormatter(shim)(1234.5678)`` for every
+# shim registered in ``superset-frontend/src/setup/setupFormatters.ts``.
+LEGACY_SHIM_EXPECTED: dict[str, str] = {
+    ",0": "1,234.5678",
+    "null": "1,234.5678",
+    "%": "123457%",
+    ".": "1234.5678",
+    ",f": "1,235",
+    ",r": "1,234.5678",
+    "0f": "1,235",
+    ",#": "1,234.5678",
+    "$,f": "$1,235",
+    "0%": "123457%",
+    "f": "1,235",
+    ",.": "1,234.5678",
+    ".1%f": "123456.8%",
+    "1%": "123457%",
+    "3%": "123457%",
+    ",%": "123,457%",
+    ".r": "1234.5678",
+    "$,.0": "$1,235",
+    "$,.1": "$1,234.6",
+    ",0s": "1,234.5678",
+    "%%%": "123457%",
+    ",0f": "1,235",
+    "+,%": "+123,457%",
+    "$f": "$1,235",
+    "+,": "+1,235",
+    ",2f": "1,234.5678",
+    ",g": "1,234.5678",
+    "int": "1,235",
+    ".0%f": "123456.8%",
+    "$,0": "$1,234.5678",
+    "$,0f": "$1,234.5678",
+    "$,.f": "$1,234.5678",
+}
+
+
+def test_legacy_shim_expectations_cover_every_shim() -> None:
+    assert set(LEGACY_SHIM_EXPECTED) == set(LEGACY_FORMAT_SHIMS)
+
+
+@pytest.mark.parametrize("d3_format,expected", list(LEGACY_SHIM_EXPECTED.items()))
+def test_legacy_shims_render_like_the_frontend(d3_format: str, expected: str) -> None:
+    assert format_number_with_config(d3_format, None, 1234.5678) == expected
+
+
+def test_legacy_shim_with_currency_renders_like_the_frontend() -> None:
+    currency = {"symbol": "USD", "symbolPosition": "prefix"}
+    assert format_number_with_config("+,", currency, 1234.5) == "$ +1,235"
 
 
 @pytest.mark.parametrize(
@@ -501,6 +586,44 @@ def test_rounding_matches_d3_binary_half_up(
 @pytest.mark.parametrize(
     "d3_format,value,expected",
     [
+        (".3p", 0.12345, "12.3%"),
+        (",.2p", 12.5, "1,300%"),
+        (".3p", -0.5, "-50.0%"),
+        (".3~p", 0.5, "50%"),
+        ("p", 0.5, "50.0000%"),
+        (".3p", 0, "0%"),
+        ("$.3r", 0, "$0"),
+        ("+.3r", 0, "+0"),
+        ("$.3p", 0.5, "$50.0"),
+        ("$.1%", 0.5, "$50.0"),
+        (".3s", 0, "0.00"),
+    ],
+)
+def test_significant_digit_types_match_d3(
+    d3_format: str, value: float, expected: str
+) -> None:
+    assert format_number_with_config(d3_format, None, value) == expected
+
+
+@pytest.mark.parametrize(
+    "d3_format,value,expected",
+    [
+        (".3R", 1234.5678, "1.23e+3"),
+        (".3P", 0.123456, "0.123"),
+        (".1E", -1234.5678, "-1e+3"),
+        ("S", 1234.5678, "1234.5678"),
+        (".3a", 1234.5678, "1.23e+3"),
+    ],
+)
+def test_unknown_types_format_like_no_type(
+    d3_format: str, value: float, expected: str
+) -> None:
+    assert format_number_with_config(d3_format, None, value) == expected
+
+
+@pytest.mark.parametrize(
+    "d3_format,value,expected",
+    [
         ("~g", 0.00005, "0.00005"),
         ("~g", 0.000005, "0.000005"),
         (".0s", 4725, "5k"),
@@ -508,6 +631,15 @@ def test_rounding_matches_d3_binary_half_up(
         (".2~e", 1000, "1e+3"),
         (",.2f", 1e21, "1e+21"),
         (",.1%", 1e20, "1e+22%"),
+        (".30f", 1.25, "1.25000000000000000000"),
+        (".30%", 0.125, "12.50000000000000000000%"),
+        (".30e", 1.25, "1.25000000000000000000e+0"),
+        (".30g", 1.25, "1.25000000000000000000"),
+        (".30s", 1250, "1.25000000000000000000k"),
+        (".30r", 1.25, "1.25000000000000000000"),
+        (".30p", 0.125, "12.5000000000000000000%"),
+        (".30n", 1.25, "1.25000000000000000000"),
+        (",.10f", 1e19, "10,000,000,000,000,000,000.0000000000"),
     ],
 )
 def test_additional_d3_parity_cases(
@@ -560,6 +692,35 @@ def test_number_format_branch_coverage(
     assert format_number_with_config(d3_format, None, value) == expected
 
 
+@pytest.mark.parametrize(
+    "d3_format,value,expected",
+    [
+        ("SMART_NUMBER", 0.0009994, "999µ"),
+        ("SMART_NUMBER", 0.00099949999, "999µ"),
+        ("SMART_NUMBER", 0.0009995, "0.001"),
+        ("SMART_NUMBER", 0.0009999, "0.001"),
+        ("SMART_NUMBER", -0.000999, "-999µ"),
+        ("SMART_NUMBER", -0.0009995, "-0.001"),
+        ("SMART_NUMBER", -0.0009999, "-0.001"),
+        ("SMART_NUMBER_SIGNED", 0.0009999, "+0.001"),
+        ("SMART_NUMBER_SIGNED", -0.0009996, "-0.001"),
+    ],
+)
+def test_smart_number_just_under_one_thousandth_does_not_roll_over_to_kilo_micro(
+    d3_format: str, value: float, expected: str
+) -> None:
+    assert format_number_with_config(d3_format, None, value) == expected
+
+
+def test_currency_smart_number_just_under_one_thousandth() -> None:
+    assert (
+        format_number_with_config(
+            None, {"symbol": "USD", "symbolPosition": "prefix"}, 0.0009996
+        )
+        == "$ 0.001"
+    )
+
+
 def test_default_helper_and_whole_float_fallback() -> None:
     assert format_default(1000, ",") == "1,000"
     assert format_number_with_config(None, None, 42.0) == "42"
@@ -600,6 +761,11 @@ def test_is_valid_d3_format_accepts_valid_specifiers(value: str | None) -> None:
 
 @pytest.mark.parametrize("value", sorted(NAMED_NUMBER_FORMATS))
 def test_is_valid_d3_format_accepts_named_formats(value: str) -> None:
+    assert is_valid_d3_format(value) is True
+
+
+@pytest.mark.parametrize("value", sorted(LEGACY_FORMAT_SHIMS))
+def test_is_valid_d3_format_accepts_legacy_shims(value: str) -> None:
     assert is_valid_d3_format(value) is True
 
 
