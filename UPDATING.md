@@ -97,6 +97,27 @@ assists people when migrating to a new version.
   numbers, which clients using `JSON.parse` rounded and which SQL Lab failed to
   display. API clients that read these nested values as numbers should accept
   strings for out-of-range integers.
+
+- The built-in default theme's `colorPrimary` and `colorLink` are now `#227e9a`
+  (was `#2893B3`) and its `colorError` is `#d72338` (was `#e04355`), so white button
+  labels, links and error text reach the 4.5:1 text contrast WCAG 2.2 requires. The
+  built-in dark theme keeps its previous values. A `THEME_DEFAULT` or stored theme
+  that sets some tokens but not `colorLink` or `colorError` receives the new
+  values; a `THEME_DARK` that omits them receives the dark theme's previous
+  values. To keep other colors, set `colorPrimary`, `colorLink` and `colorError` in
+  your theme. Related changes: the
+  secondary button label is chosen per state to reach 4.5:1 unless
+  `buttonSecondaryColor`, `buttonSecondaryHoverColor` or `buttonSecondaryActiveColor`
+  is set; the keyboard focus ring of buttons, selects, inputs, number inputs, date
+  and time pickers and switches uses the primary color instead of a pale tint (a
+  theme that sets `colorPrimaryBorder`, `controlOutline` or the component's own
+  `activeOutlineColor` or `activeShadow` keeps its ring); and links in tooltips and
+  toasts, which are drawn on a dark surface, are underlined and use the surface's
+  light text color when the theme's link color does not reach 4.5:1 on it (a theme
+  that sets `colorBgSpotlight` or `colorTextLightSolid` under `components.Tooltip`,
+  or is nested under one that does, keeps its link color on tooltips; a dashboard
+  theme is nested under the application theme).
+
 - `INTERVAL` columns on engines that rely on the default column type mappings
   (for example DuckDB and Oracle) are no longer classified as numeric `Integer`
   columns. They use the SQLAlchemy `Interval` type and, like `TIME`, are not
