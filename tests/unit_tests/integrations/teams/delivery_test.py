@@ -31,7 +31,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
-import httpx
+import httpx2
 import pytest
 import requests
 from billiard.exceptions import SoftTimeLimitExceeded
@@ -285,7 +285,7 @@ def test_microsoft_retry_delays_are_respected(
     expected: float,
 ) -> None:
     transport = FakeTransport(
-        [adapter.TeamsTransportError(429, httpx.Headers(headers)), None]
+        [adapter.TeamsTransportError(429, httpx2.Headers(headers)), None]
     )
     adapter.deliver_teams_alert(
         configured,
@@ -302,7 +302,7 @@ def test_microsoft_retry_delays_are_respected(
 def test_retry_after_http_date() -> None:
     retry_at = datetime.now(timezone.utc) + timedelta(seconds=5)
     error = adapter.TeamsTransportError(
-        429, httpx.Headers({"Retry-After": format_datetime(retry_at, usegmt=True)})
+        429, httpx2.Headers({"Retry-After": format_datetime(retry_at, usegmt=True)})
     )
     assert 3.0 <= adapter._retry_delay(error, 0) <= 5.0
 
@@ -311,7 +311,7 @@ def test_excessive_server_delay_is_not_shortened(
     configured: TeamsConfig, retry_clock: list[float]
 ) -> None:
     transport = FakeTransport(
-        [adapter.TeamsTransportError(429, httpx.Headers({"Retry-After": "120"}))]
+        [adapter.TeamsTransportError(429, httpx2.Headers({"Retry-After": "120"}))]
     )
     with pytest.raises(adapter.TeamsDeliveryError) as exc:
         adapter.deliver_teams_alert(
@@ -405,15 +405,15 @@ def test_transport_errors_map_to_existing_notification_exceptions(
     )
 
 
-def _sdk_post_response(status: int) -> httpx.Response:
+def _sdk_post_response(status: int) -> httpx2.Response:
     """Script a successful root, malformed success, or failing connector response."""
     if status == 201:
-        return httpx.Response(
+        return httpx2.Response(
             status, json={"id": "new-thread", "activityId": "root-message"}
         )
     if status == 299:
-        return httpx.Response(201, json={"malformed": "success response"})
-    return httpx.Response(
+        return httpx2.Response(201, json={"malformed": "success response"})
+    return httpx2.Response(
         status, headers={"Retry-After": "2"}, json={"error": "secret SQL diagnostic"}
     )
 
@@ -507,7 +507,7 @@ def sdk_network(
             super().close()
             self.closed = True
 
-    def receive(request: httpx.Request) -> httpx.Response:
+    def receive(request: httpx2.Request) -> httpx2.Response:
         """Inspect the actual SDK wire request and supply scripted statuses."""
         assert request.method == "POST"
         assert str(request.url) == SERVICE_URL.rstrip("/") + "/v3/conversations"
@@ -517,17 +517,17 @@ def sdk_network(
             raise status
         return _sdk_post_response(status)
 
-    class SDKHttpClient(httpx.AsyncClient):
-        """Use httpx's real serialization, response handling, and client lifecycle."""
+    class SDKHttpClient(httpx2.AsyncClient):
+        """Use httpx2's real serialization, response handling, and client lifecycle."""
 
         def __init__(self, **kwargs: Any) -> None:
             """Replace only external I/O with a deterministic mock transport."""
-            kwargs["transport"] = httpx.MockTransport(receive)
+            kwargs["transport"] = httpx2.MockTransport(receive)
             super().__init__(**kwargs)
             state.clients.append(self)
 
     monkeypatch.setattr(adapter.requests, "Session", AuthSession)
-    monkeypatch.setattr(adapter.httpx, "AsyncClient", SDKHttpClient)
+    monkeypatch.setattr(adapter.httpx2, "AsyncClient", SDKHttpClient)
     return state
 
 
@@ -641,21 +641,21 @@ def test_real_sdk_failures_close_resources_and_sanitize_errors(
 @pytest.mark.parametrize(
     "error,retryable",
     [
-        (httpx.ConnectError, True),
-        (httpx.ConnectTimeout, True),
-        (httpx.PoolTimeout, True),
-        (httpx.ReadTimeout, False),
-        (httpx.ReadError, False),
-        (httpx.WriteTimeout, False),
-        (httpx.WriteError, False),
-        (httpx.RemoteProtocolError, False),
+        (httpx2.ConnectError, True),
+        (httpx2.ConnectTimeout, True),
+        (httpx2.PoolTimeout, True),
+        (httpx2.ReadTimeout, False),
+        (httpx2.ReadError, False),
+        (httpx2.WriteTimeout, False),
+        (httpx2.WriteError, False),
+        (httpx2.RemoteProtocolError, False),
     ],
 )
 def test_sdk_retries_only_safe_connection_failures(
     sdk_network: SimpleNamespace,
     configured: TeamsConfig,
     retry_clock: list[float],
-    error: type[httpx.RequestError],
+    error: type[httpx2.RequestError],
     retryable: bool,
 ) -> None:
     sdk_network.statuses = [error("secret diagnostic"), 201]
@@ -883,8 +883,8 @@ def test_retry_after_uses_remaining_execution_budget(
     transport = FakeTransport(
         [
             adapter.TeamsTransportError(401),
-            adapter.TeamsTransportError(429, httpx.Headers({"Retry-After": "2"})),
-            adapter.TeamsTransportError(503, httpx.Headers({"Retry-After": "2"})),
+            adapter.TeamsTransportError(429, httpx2.Headers({"Retry-After": "2"})),
+            adapter.TeamsTransportError(503, httpx2.Headers({"Retry-After": "2"})),
         ]
     )
     with pytest.raises(adapter.TeamsDeliveryError):
