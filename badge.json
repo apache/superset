@@ -1,0 +1,14 @@
+{
+  "aspen_version": "1.6.0",
+  "co2eq_g": 3409.485,
+  "color": "c0c0c0",
+  "energy_wh": 8880.357,
+  "label": "CI CO2eq (1d)",
+  "message": "3.41 kgCO2e",
+  "minutes": 43640.0,
+  "period": "1d",
+  "schemaVersion": 1,
+  "source": "jobs",
+  "water_cooling_l": 3.019,
+  "water_electricity_l": 31.773
+}
