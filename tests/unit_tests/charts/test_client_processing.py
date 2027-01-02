@@ -30,6 +30,7 @@ from pytest_mock import MockerFixture
 from sqlalchemy.orm.session import Session
 
 from superset.charts.client_processing import (
+    _apply_rollup_totals,
     _collapsed_metric,
     _reduce,
     apply_client_processing,
@@ -8466,3 +8467,33 @@ def test_pivot_table_v2_fraction_of_total_without_show_values_as(
     assert result.loc[("US",), ("SUM(num)", "boy")] == (
         "0.125" if aggregate_function.startswith("Sum") else "0.3333"
     )
+
+
+def test_apply_rollup_totals_nullable_int64_null_metric():
+    """
+    A NULL database-computed rollup must remain NULL for nullable Int64
+    metric columns without raising a TypeError.
+    """
+    df = pd.DataFrame(
+        {"metric": pd.array([15, 0], dtype="Int64")},
+        index=pd.Index(["US", "Total"], name="region"),
+    )
+
+    rollup_levels = {
+        frozenset(): pd.DataFrame({"metric": pd.array([pd.NA], dtype="Int64")})
+    }
+
+    result = _apply_rollup_totals(
+        df=df,
+        rows=["region"],
+        columns=[],
+        metrics=["metric"],
+        rollup_levels=rollup_levels,
+        metric_level=0,
+        row_prefix_depth={"Total": 0},
+        column_prefix_depth={},
+    )
+
+    assert result.loc["US", "metric"] == 15
+    assert pd.isna(result.loc["Total", "metric"])
+    assert str(result["metric"].dtype) == "Int64"

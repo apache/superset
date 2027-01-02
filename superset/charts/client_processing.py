@@ -260,9 +260,8 @@ def _rollup_index(
     """
     Index each rollup level by its grouped dimension values, on first use.
 
-    Reshaping a level costs a `fillna` and a `to_dict` over the whole frame, so
-    it is done once per level rather than once per cell -- the difference
-    between linear and quadratic on a large pivot.
+    Only dimension values are replaced with the sentinel. Metric values,
+    including NULLs, retain their original types and dtypes.
     """
     cache: dict[tuple[str, ...], dict[tuple[str, ...], dict[str, Any]]] = {}
 
@@ -270,14 +269,21 @@ def _rollup_index(
         cache_key = tuple(dimensions)
         if cache_key not in cache:
             level = rollup_levels.get(frozenset(dimensions))
+
             cache[cache_key] = (
                 {}
                 if level is None
                 else {
-                    tuple(str(record[dimension]) for dimension in dimensions): record
-                    for record in level.fillna("SUPERSET_PANDAS_NAN").to_dict("records")
+                    tuple(
+                        "SUPERSET_PANDAS_NAN"
+                        if pd.isna(record[dimension])
+                        else str(record[dimension])
+                        for dimension in dimensions
+                    ): record
+                    for record in level.to_dict("records")
                 }
             )
+
         return cache[cache_key]
 
     return keyed
