@@ -23,6 +23,7 @@ import {
   ControlPanelsContainerProps,
   ControlPanelConfig,
   ControlPanelSectionConfig,
+  ControlPanelState,
   ControlSetRow,
   ControlSubSectionHeader,
   CustomControlItem,
@@ -368,6 +369,10 @@ function createAdvancedAnalyticsSection(
   aaWithSuffix.controlSetRows.forEach(row =>
     row.forEach(control => {
       const item = control as CustomControlItem;
+      if (item?.name === 'show_linear_trend') {
+        item.config.mapStateToProps = (state: ControlPanelState) =>
+          sections.getLinearTrendProps(state, 'stackB');
+      }
       if (item?.name) {
         item.name = `${item.name}${controlSuffix}`;
       }

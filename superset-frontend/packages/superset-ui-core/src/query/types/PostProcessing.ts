@@ -142,6 +142,16 @@ export type PostProcessingProphet =
   | _PostProcessingProphet
   | DefaultPostProcessing;
 
+interface _PostProcessingLinearTrend {
+  operation: 'linear_trend';
+  options: {
+    index?: string;
+  };
+}
+export type PostProcessingLinearTrend =
+  | _PostProcessingLinearTrend
+  | DefaultPostProcessing;
+
 interface _PostProcessingDiff {
   operation: 'diff';
   options: {
@@ -298,6 +308,7 @@ export type PostProcessingRule =
   | PostProcessingContribution
   | PostProcessingPivot
   | PostProcessingProphet
+  | PostProcessingLinearTrend
   | PostProcessingDiff
   | PostProcessingRolling
   | PostProcessingCum
@@ -339,6 +350,12 @@ export function isPostProcessingProphet(
   rule?: PostProcessingRule,
 ): rule is PostProcessingProphet {
   return rule?.operation === 'prophet';
+}
+
+export function isPostProcessingLinearTrend(
+  rule?: PostProcessingRule,
+): rule is PostProcessingLinearTrend {
+  return rule?.operation === 'linear_trend';
 }
 
 export function isPostProcessingDiff(

@@ -25,6 +25,7 @@ import {
   isPostProcessingCum,
   isPostProcessingDiff,
   isPostProcessingPivot,
+  isPostProcessingLinearTrend,
   isPostProcessingProphet,
   isPostProcessingRolling,
   isPostProcessingResample,
@@ -37,6 +38,7 @@ import {
   PostProcessingCum,
   PostProcessingDiff,
   PostProcessingPivot,
+  PostProcessingLinearTrend,
   PostProcessingProphet,
   PostProcessingResample,
   PostProcessingRolling,
@@ -121,6 +123,11 @@ const PIVOT_RULE: PostProcessingPivot = {
     columns: ['bar'],
     aggregates: AGGREGATES_OPTION,
   },
+};
+
+const LINEAR_TREND_RULE: PostProcessingLinearTrend = {
+  operation: 'linear_trend',
+  options: { index: 'ds' },
 };
 
 const PROPHET_RULE: PostProcessingProphet = {
@@ -233,6 +240,12 @@ test('PostProcessingPivot type guard', () => {
   expect(isPostProcessingPivot(PIVOT_RULE)).toEqual(true);
   expect(isPostProcessingPivot(AGGREGATE_RULE)).toEqual(false);
   expect(isPostProcessingPivot(undefined)).toEqual(false);
+});
+
+test('PostProcessingLinearTrend type guard', () => {
+  expect(isPostProcessingLinearTrend(LINEAR_TREND_RULE)).toEqual(true);
+  expect(isPostProcessingLinearTrend(AGGREGATE_RULE)).toEqual(false);
+  expect(isPostProcessingLinearTrend(undefined)).toEqual(false);
 });
 
 test('PostProcessingProphet type guard', () => {

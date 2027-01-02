@@ -57,6 +57,7 @@ _ROW_PRESERVING_OPERATIONS = frozenset(
         "geohash_decode",
         "geohash_encode",
         "histogram",
+        "linear_trend",
         "pivot",
         "rank",
         "rename",

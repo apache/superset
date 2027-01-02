@@ -536,6 +536,7 @@ _ROW_PRESERVING_OPERATIONS = {
     "geodetic_parse",
     "geohash_decode",
     "geohash_encode",
+    "linear_trend",
     "rank",
     "rename",
     "select",

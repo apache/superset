@@ -2682,3 +2682,64 @@ test.each([SMART_DATE_ID, '%d/%m/%Y'])(
     );
   },
 );
+
+test('trend lines follow the axis and stacking of their own query', () => {
+  const trendRows = [
+    { boy: 1, boy__linear_trend: 1.5, ds: 599616000000 },
+    { boy: 3, boy__linear_trend: 2.5, ds: 599916000000 },
+  ];
+  const labelMap = {
+    boy: ['boy'],
+    boy__linear_trend: ['boy__linear_trend'],
+  };
+  const transform = (overrides: Partial<EchartsMixedTimeseriesFormData>) => {
+    const { echartOptions, ...rest } = transformProps(
+      createEchartsTimeseriesTestChartProps<
+        EchartsMixedTimeseriesFormData,
+        EchartsMixedTimeseriesProps
+      >({
+        ...MIXED_TIMESERIES_CHART_PROPS_DEFAULTS,
+        formData: {
+          ...formData,
+          groupby: [],
+          groupbyB: [],
+          metricsB: ['count'],
+          showQueryIdentifiers: true,
+          showLegend: true,
+          yAxisIndexB: 1,
+          stack: false,
+          stackB: false,
+          ...overrides,
+        },
+        queriesData: [
+          createTestQueryData(trendRows, { label_map: labelMap }),
+          createTestQueryData(trendRows, { label_map: labelMap }),
+        ],
+      }),
+    );
+    return { ...rest, options: echartOptions };
+  };
+  const drawn = ({ options }: ReturnType<typeof transform>) =>
+    (options.series as (SeriesOption & { yAxisIndex: number })[]).map(
+      ({ id, yAxisIndex }) => [id, yAxisIndex],
+    );
+
+  const both = transform({});
+  expect(drawn(both)).toEqual([
+    ['boy (Query A)', 0],
+    ['boy (Query B)', 1],
+    ['boy (Query A)__linear_trend', 0],
+    ['boy (Query B)__linear_trend', 1],
+  ]);
+  expect((both.options.legend as { data: string[] }).data).toEqual([
+    'boy (Query A)',
+    'boy (Query B)',
+  ]);
+  expect(Object.keys(both.labelMapB)).toEqual(['boy (Query B)']);
+
+  expect(drawn(transform({ stackB: true })).map(([id]) => id)).toEqual([
+    'boy (Query A)',
+    'boy (Query B)',
+    'boy (Query A)__linear_trend',
+  ]);
+});

@@ -224,6 +224,8 @@ const publicControlsFormData = {
   resample_rule: '1D',
   resample_method: 'zerofill',
   resample_fill_time_range: true,
+  // advanced analytics - trend line
+  show_linear_trend: true,
   // dashboard context
   dashboardId: 123,
 };

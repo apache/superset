@@ -87,6 +87,8 @@ export const publicControls = [
   'resample_rule', // via sections.advancedAnalytics
   'resample_method', // via sections.advancedAnalytics
   'resample_fill_time_range', // via sections.advancedAnalytics
+  // advanced analytics - trend line
+  'show_linear_trend', // via sections.advancedAnalytics
   // dashboard context
   'dashboardId', // preserve dashboard context when changing viz type
 ];

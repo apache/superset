@@ -932,6 +932,21 @@ class ChartDataProphetOptionsSchema(ChartDataPostProcessingOperationOptionsSchem
     )
 
 
+class ChartDataLinearTrendOptionsSchema(ChartDataPostProcessingOperationOptionsSchema):
+    """
+    Linear trend operation config.
+    """
+
+    index = fields.String(
+        metadata={
+            "description": "Name of the column containing the x-axis data. Every "
+            "other numeric column gets a straight trend line, added as a new column "
+            "with the suffix `__linear_trend`.",
+            "example": "__timestamp",
+        },
+    )
+
+
 class ChartDataBoxplotOptionsSchema(ChartDataPostProcessingOperationOptionsSchema):
     """
     Boxplot operation config.
@@ -2301,6 +2316,7 @@ CHART_SCHEMAS = (
     ChartDataAggregateOptionsSchema,
     ChartDataContributionOptionsSchema,
     ChartDataProphetOptionsSchema,
+    ChartDataLinearTrendOptionsSchema,
     ChartDataBoxplotOptionsSchema,
     ChartDataPivotOptionsSchema,
     ChartDataRollingOptionsSchema,
