@@ -42,6 +42,7 @@ from superset.databases.utils import (
 )
 from superset.db_engine_specs.base import BaseEngineSpec, DatabaseCategory
 from superset.errors import ErrorLevel, SupersetError, SupersetErrorType
+from superset.security.analytics_db_safety import is_safe_mode_required
 from superset.utils.core import GenericDataType, get_user_agent, QuerySource
 
 if TYPE_CHECKING:
@@ -498,7 +499,8 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         database: Database, source: QuerySource | None = None
     ) -> dict[str, Any]:
         """
-        Add a user agent to be used in the requests.
+        Add a user agent to be used in the requests, and open the file read-only
+        when safe mode is required.
         """
         extra: dict[str, Any] = BaseEngineSpec.get_extra_params(database)
         engine_params: dict[str, Any] = extra.setdefault("engine_params", {})
@@ -512,7 +514,41 @@ class DuckDBEngineSpec(DuckDBParametersMixin, BaseEngineSpec):
         user_agent = f"{user_agent}/{version_string}{delim}{custom_user_agent}"
         config.setdefault("custom_user_agent", user_agent)
 
+        database_name = database.url_object.database or ""
+        if is_safe_mode_required(
+            database.url_object.get_backend_name(),
+            database.url_object.get_driver_name(),
+        ) and not DuckDBParametersMixin._is_motherduck(database_name):
+            # Opens the file read-only. This is a connection option because
+            # DuckDB cannot change access_mode on an open database.
+            config["access_mode"] = "read_only"
+
         return extra
+
+    @classmethod
+    def get_prequeries(
+        cls,
+        database: Database,
+        catalog: str | None = None,
+        schema: str | None = None,
+    ) -> list[str]:
+        """
+        Lock the session down so it can't reach the server filesystem.
+
+        `access_mode` cannot be changed on an open database, so it is not part of
+        this list. `lock_configuration` must stay last: it rejects every later
+        `SET`, so the settings before it are applied first and cannot be undone.
+        """
+        if not is_safe_mode_required(
+            database.url_object.get_backend_name(),
+            database.url_object.get_driver_name(),
+        ):
+            return []
+        return [
+            "SET allow_community_extensions = false",
+            "SET enable_external_access = false",
+            "SET lock_configuration = true",
+        ]
 
     @classmethod
     def impersonate_user(

@@ -46,16 +46,53 @@ BLOCKLIST = {
 ALLOWLISTABLE_DIALECTS = frozenset({"sqlite", "shillelagh", "duckdb"})
 
 
+# Blocklisted dialects accepted by check_sqlalchemy_uri because their engine spec
+# restricts the session itself (see DuckDBEngineSpec.get_prequeries). Each entry is
+# (backend,) to cover every driver, or (backend, driver) for one driver.
+SAFE_MODE_DIALECTS: frozenset[tuple[str, ...]] = frozenset({("duckdb",)})
+
+
+def _allowed_unsafe_backends() -> set[str]:
+    """Base backends the operator re-enabled through ALLOWED_UNSAFE_DB_DIALECTS."""
+    return {
+        dialect.split("+", 1)[0].strip().lower()
+        for dialect in (current_app.config.get("ALLOWED_UNSAFE_DB_DIALECTS") or set())
+    } & ALLOWLISTABLE_DIALECTS
+
+
+def is_safe_mode_dialect(backend: str, driver: str | None = None) -> bool:
+    """Whether the engine spec restricts the session for this backend and driver."""
+    backend = backend.lower()
+    driver = driver.lower() if driver else None
+    return any(
+        entry[0] == backend and (len(entry) == 1 or entry[1] == driver)
+        for entry in SAFE_MODE_DIALECTS
+    )
+
+
+def is_safe_mode_required(backend: str, driver: str | None = None) -> bool:
+    """
+    Whether a connection must run in safe mode.
+
+    True for a SAFE_MODE_DIALECTS match when PREVENT_UNSAFE_DB_CONNECTIONS is on and
+    the operator has not re-enabled the backend through ALLOWED_UNSAFE_DB_DIALECTS.
+    """
+    if not is_safe_mode_dialect(backend, driver):
+        return False
+    if not current_app.config.get("PREVENT_UNSAFE_DB_CONNECTIONS", True):
+        return False
+    return backend.lower() not in _allowed_unsafe_backends()
+
+
 def check_sqlalchemy_uri(uri: URL) -> None:
     if not feature_flag_manager.is_feature_enabled("ENABLE_SUPERSET_META_DB"):
         BLOCKLIST.add(re.compile(r"superset$"))
 
     # Match on the lowercased base dialect, ignoring any "+driver" suffix.
-    allowed_dialects = {
-        dialect.split("+", 1)[0].strip().lower()
-        for dialect in (current_app.config.get("ALLOWED_UNSAFE_DB_DIALECTS") or set())
-    } & ALLOWLISTABLE_DIALECTS
-    if uri.get_backend_name().lower() in allowed_dialects:
+    if uri.get_backend_name().lower() in _allowed_unsafe_backends():
+        return
+
+    if is_safe_mode_dialect(uri.get_backend_name(), uri.get_driver_name()):
         return
 
     for blocklist_regex in BLOCKLIST:
