@@ -8599,3 +8599,33 @@ def test_smaller_output_slice_keeps_query_total() -> None:
     assert response.row_limit == 3
     assert response.truncated is True
     assert any("row limit (3)" in item for item in response.insights)
+
+
+@pytest.mark.parametrize("output_rows", [1, 2, 3])
+def test_collapsed_query_insight_reports_input_limit_not_output_slice(
+    output_rows: int,
+) -> None:
+    """A smaller unused output cap cannot explain an input query limit hit."""
+    from superset.mcp_service.chart.schemas import ChartData
+    from superset.mcp_service.chart.tool.get_chart_data import (
+        _with_query_post_processing,
+    )
+
+    response = ChartData.model_construct(data=[{}] * output_rows, insights=[])
+    context = SimpleNamespace(
+        queries=[
+            SimpleNamespace(row_limit=100, post_processing=[{"operation": "aggregate"}])
+        ]
+    )
+    _with_query_post_processing(
+        response,
+        context,
+        [{"data": [{}] * output_rows, "sql_rowcount": 100}],
+        slice_limit=3,
+    )
+    assert response.row_limit == 3
+    assert response.limit_reached is True
+    assert response.truncated is None
+    assert response.total_rows is None
+    assert any("row limit (100)" in item for item in response.insights)
+    assert not any("row limit (3)" in item for item in response.insights)

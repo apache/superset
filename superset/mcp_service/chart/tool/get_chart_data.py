@@ -662,6 +662,7 @@ def _with_query_post_processing(
     operations = response._query_post_processing
     verdicts: list[bool | None] = []
     reached: list[bool] = []
+    insight_limits: list[int | None] = []
     effective_limits = [
         min(lim, slice_limit) if lim and slice_limit else lim or slice_limit
         for lim in limits
@@ -683,6 +684,14 @@ def _with_query_post_processing(
                 truncated,
             )
         )
+        # An output cap is evidence only when it actually cuts output rows.
+        insight_limits.append(
+            slice_limit
+            if slice_limit and len(query_result.get("data") or []) > slice_limit
+            else limits[index]
+            if index < len(limits)
+            else None
+        )
         for layer in response.query_results or []:
             if layer.query_index == index:
                 layer.truncated = truncated
@@ -696,7 +705,7 @@ def _with_query_post_processing(
     response.truncated = combine_truncation(verdicts)
     response.limit_reached = any(reached)
     response.insights.extend(
-        _coverage_insights(response.truncated, reached, effective_limits)
+        _coverage_insights(response.truncated, reached, insight_limits)
     )
     return response
 
