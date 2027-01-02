@@ -97,6 +97,7 @@ export default function getInitialState({
         queryLimit: activeTab.query_limit,
         hideLeftBar: activeTab.hide_left_bar,
         updatedAt: activeTab.extra_json?.updatedAt,
+        northPaneViewId: activeTab.extra_json?.northPaneViewId,
       };
     } else {
       // dummy state, actual state will be loaded on tab switch

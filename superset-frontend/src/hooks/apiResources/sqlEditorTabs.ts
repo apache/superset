@@ -44,6 +44,7 @@ const sqlEditorApi = api.injectEndpoints({
           autorun,
           updatedAt,
           tabViewId,
+          northPaneViewId,
         },
         extra,
       }) => ({
@@ -61,7 +62,12 @@ const sqlEditorApi = api.injectEndpoints({
             template_params: templateParams,
             hide_left_bar: hideLeftBar,
             autorun,
-            extra_json: JSON.stringify({ updatedAt, version, ...extra }),
+            extra_json: JSON.stringify({
+              updatedAt,
+              version,
+              northPaneViewId,
+              ...extra,
+            }),
           },
           value => value !== undefined,
         ),

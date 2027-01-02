@@ -68,6 +68,18 @@ test('should return undefined instead of null for templateParams', () => {
   ).toBeUndefined();
 });
 
+test('restores the northPane view saved with the active tab', () => {
+  const [queryEditor] = getInitialState({
+    ...apiDataWithTabState,
+    active_tab: {
+      ...apiDataWithTabState.active_tab,
+      extra_json: { northPaneViewId: 'acme.notebook' },
+    },
+  }).sqlLab.queryEditors;
+
+  expect(queryEditor.northPaneViewId).toBe('acme.notebook');
+});
+
 test('should dedupe the tab history', () => {
   [
     { value: [], expected: [] },

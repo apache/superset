@@ -74,9 +74,10 @@ export interface QueryEditor {
   isDataset?: boolean;
   tabViewId?: string;
   /**
-   * ID of the extension-registered `sqllab.northPane` view this tab opens
-   * with, when it was created through the extension API with one. Held in
-   * client state only; SqlEditor persists it per tab so it survives reloads.
+   * ID of the extension-registered `sqllab.northPane` view this tab shows,
+   * if any. Set when a tab is created through the extension API with one,
+   * and saved in the tab state's `extra_json` so it survives reloads and
+   * follows the tab to other browsers.
    */
   northPaneViewId?: string;
 }

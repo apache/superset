@@ -428,6 +428,49 @@ test('should toggle hideLeftBar in queryEditors array for non-active editor', ()
   expect(updated?.hideLeftBar).toBe(true);
 });
 
+test('should set the northPane view on the active editor and mark it unsaved', () => {
+  setupQueryEditors();
+  newState = sqlLabReducer(
+    newState,
+    actions.queryEditorSetNorthPaneView(qe!, 'acme.notebook'),
+  );
+  expect(newState.unsavedQueryEditor).toMatchObject({
+    id: qe!.id,
+    northPaneViewId: 'acme.notebook',
+    updatedAt: expect.any(Number),
+  });
+});
+
+test('should set the northPane view on a non-active editor and mark it unsaved', () => {
+  // A non-active editor has no unsaved slot, so the change has to carry its
+  // own `updatedAt` for the backend sync to pick it up.
+  setupQueryEditors();
+  newState = sqlLabReducer(
+    newState,
+    actions.queryEditorSetNorthPaneView(defaultQueryEditor, 'acme.notebook'),
+  );
+  const updated = newState.queryEditors.find(
+    e => e.id === defaultQueryEditor.id,
+  );
+  expect(updated).toMatchObject({
+    northPaneViewId: 'acme.notebook',
+    updatedAt: expect.any(Number),
+  });
+});
+
+test('should clear the northPane view', () => {
+  setupQueryEditors();
+  newState = sqlLabReducer(
+    newState,
+    actions.queryEditorSetNorthPaneView(qe!, 'acme.notebook'),
+  );
+  newState = sqlLabReducer(
+    newState,
+    actions.queryEditorSetNorthPaneView(qe!, null),
+  );
+  expect(newState.unsavedQueryEditor.northPaneViewId).toBeUndefined();
+});
+
 test('should clear the destroyed query editors', () => {
   setupQueryEditors();
   const expectedQEId = '1233289';
