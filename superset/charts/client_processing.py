@@ -30,6 +30,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from csv import QUOTE_NONE
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from functools import partial
 from io import BytesIO, StringIO
@@ -133,6 +134,17 @@ def get_column_key(label: tuple[str, ...], metrics: list[str]) -> tuple[Any, ...
 # this layer, so it falls back to summing the cells.
 _ROLLUP_REDUCERS: dict[str, str] = {"MIN": "min", "MAX": "max"}
 DEFAULT_ROLLUP_REDUCER = "sum"
+
+# The ``pivot_v2_aggfunc_map`` entry that applies each of those reducers.
+_REDUCER_AGGREGATIONS: dict[str, str] = {
+    "sum": "Sum",
+    "min": "Minimum",
+    "max": "Maximum",
+}
+
+# A date as a CSV export spells it. ISO text sorts in the order of the dates it
+# names, so a text column that only looks like this still gets the right MIN/MAX.
+_ISO_DATE = r"\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}.*)?"
 
 
 def split_grouping_sets_levels(
@@ -538,6 +550,63 @@ def _holds_text_or_objects(dtype: Any) -> bool:
     return pd.api.types.is_object_dtype(dtype) or isinstance(dtype, pd.StringDtype)
 
 
+def _holds_dates(series: pd.Series) -> bool:
+    """Whether every value of a metric column is a date, NULLs aside."""
+    if not _holds_text_or_objects(series.dtype):
+        return pd.api.types.is_datetime64_any_dtype(series.dtype)
+    values = series.dropna()
+    kind = pd.api.types.infer_dtype(values)
+    if kind == "string":
+        # A CSV has no types, so its dates are read back as text
+        return bool(values.str.fullmatch(_ISO_DATE).all())
+    return kind in ("date", "datetime", "datetime64")
+
+
+def _summarize_dates(aggfunc: str, data: pd.DataFrame, axis: int) -> pd.Series:
+    """
+    Pick the earliest or latest date along ``axis``, in the form its cell has.
+
+    The result stays blank for any other aggregation: a sum of dates is not a
+    value. A database rollup still fills that total where there is one.
+    """
+    labels = data.columns if axis == 0 else data.index
+    if aggfunc not in ("Minimum", "Maximum"):
+        return pd.Series(None, index=labels, dtype=object)
+
+    earliest = aggfunc == "Minimum"
+    missing = np.iinfo(np.int64).max if earliest else np.iinfo(np.int64).min
+    order = np.full(data.shape, missing, dtype=np.int64)
+    for position in range(data.shape[1]):
+        dates = pd.to_datetime(
+            data.iloc[:, position], format="ISO8601", errors="coerce", utc=True
+        ).dt.as_unit("us")
+        present = dates.notna().to_numpy()
+        order[present, position] = dates[present].astype("int64")
+
+    picked = order.argmin(axis=axis) if earliest else order.argmax(axis=axis)
+    cells = np.take_along_axis(
+        data.to_numpy(dtype=object), np.expand_dims(picked, axis), axis
+    ).squeeze(axis)
+    cells[(order == missing).all(axis=axis)] = None
+    return pd.Series(cells, index=labels, dtype=object)
+
+
+def _date_cell(series: pd.Series, aggfunc: str) -> Any:
+    """Reduce the dates of one cell, which is a single one unless labels collide."""
+    if len(series) == 1:
+        return series.iloc[0]
+    return _summarize_dates(aggfunc, series.to_frame(), axis=0).iloc[0]
+
+
+def _date_text(value: Any) -> Any:
+    """Spell a date the way the chart's UTC timestamps read, and leave the rest."""
+    if value is pd.NaT:
+        return ""
+    if isinstance(value, datetime) and value.tzinfo:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return str(value) if isinstance(value, date) else value
+
+
 def _numeric_guarded(
     reducer: Callable[[pd.Series], Any],
 ) -> Callable[[pd.Series], Any]:
@@ -593,7 +662,14 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     show_values_as: Optional[str] = None,
     metric_rollup_reducers: Optional[dict[str, str]] = None,
     rollup_levels: Optional[dict[frozenset[str], pd.DataFrame]] = None,
+    use_metric_reducers: bool = False,
 ) -> pd.DataFrame:
+    """
+    Pivot a frame and insert its totals.
+
+    ``use_metric_reducers`` totals each metric with its own reducer, as the chart
+    does until a result aggregation is chosen, instead of with ``aggfunc``.
+    """
     percent_mode = (
         show_values_as if show_values_as in SHOW_VALUES_AS_PERCENT_MODES else None
     )
@@ -605,7 +681,22 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
         # cannot disagree -- otherwise a total stops dividing by itself and the
         # Total row/column reads something other than 100%.
         aggfunc = "Sum"
-    metric_name = __("Total (%(aggfunc)s)", aggfunc=metric_name_aggfunc or aggfunc)
+    if (
+        use_metric_reducers
+        and not percent_mode
+        and any(reducers.get(metric) in ("min", "max") for metric in metrics)
+    ):
+        # No single aggregation describes these totals, so name them as the chart does
+        metric_name = __("Total")
+    else:
+        metric_name = __("Total (%(aggfunc)s)", aggfunc=metric_name_aggfunc or aggfunc)
+
+    def aggregation_of(metric: Any) -> str:
+        """The aggregation that reduces the values of a metric."""
+        if not use_metric_reducers or aggfunc == CURRENCY_CONTEXT_AGGREGATION:
+            return aggfunc
+        return _REDUCER_AGGREGATIONS[reducers.get(metric, DEFAULT_ROLLUP_REDUCER)]
+
     # Labels of the total/subtotal rows and columns inserted below, so the
     # `showValuesAs` denominators can be summed over leaf cells only.
     inserted_rows: list[Any] = []
@@ -633,29 +724,41 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
     else:
         axis = {"columns": 1, "rows": 0}
 
+    # These all reduce numbers. Counting and listing work on dates as they are.
+    reduces_numbers = (
+        aggfunc not in _SERIES_ONLY_SUMMARY_REDUCERS
+        and aggfunc != CURRENCY_CONTEXT_AGGREGATION
+    )
+    date_metrics = (
+        {
+            metric
+            for metric in metrics
+            if metric in df.columns and _holds_dates(df[metric])
+        }
+        if reduces_numbers and " as Fraction of " not in aggfunc
+        else set()
+    )
+
     # pivoting with null values will create an empty df
     df = df.fillna("SUPERSET_PANDAS_NAN")
 
     # pivot data; we'll compute totals and subtotals later
     if rows or columns:
         pivot_aggfunc: Any = pivot_v2_aggfunc_map[aggfunc]
-        if (
-            aggfunc not in _SERIES_ONLY_SUMMARY_REDUCERS
-            and aggfunc != CURRENCY_CONTEXT_AGGREGATION
-        ):
+        if reduces_numbers:
             # Count/List Unique Values/First/Last and the currency-context
             # pass all want the raw values, not a numeric reduction; guard
             # only the aggfuncs that actually combine cells arithmetically,
             # and only the metric columns that could hold a stray
             # non-numeric literal in the first place.
-            pivot_aggfunc = {
-                metric: (
-                    _numeric_guarded(pivot_aggfunc)
-                    if _holds_text_or_objects(df[metric].dtype)
-                    else pivot_aggfunc
-                )
-                for metric in metrics
-            }
+            pivot_aggfunc = {}
+            for metric in metrics:
+                reduce_cell = pivot_v2_aggfunc_map[aggregation_of(metric)]
+                if metric in date_metrics:
+                    reduce_cell = partial(_date_cell, aggfunc=aggregation_of(metric))
+                elif _holds_text_or_objects(df[metric].dtype):
+                    reduce_cell = _numeric_guarded(reduce_cell)
+                pivot_aggfunc[metric] = reduce_cell
         df = df.pivot_table(
             index=rows,
             columns=columns,
@@ -755,6 +858,40 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
         keep = [column == metric for column in present]
         return block.loc[:, keep], reducers.get(str(metric), DEFAULT_ROLLUP_REDUCER)
 
+    def shown_metric(column: Any) -> Any:
+        """The metric a column shows, which a total of a lone metric does too."""
+        metric = _metric_of_column(column, totals_metric_level)
+        return metric if metric in metric_names else _collapsed_metric(metric_names)
+
+    def group_columns(labels: pd.Index) -> dict[tuple[str, bool], list[int]]:
+        """Group column positions by aggregation and by whether they hold dates."""
+        grouped: dict[tuple[str, bool], list[int]] = {}
+        for position, column in enumerate(labels):
+            metric = shown_metric(column)
+            key = (aggregation_of(metric), metric in date_metrics)
+            grouped.setdefault(key, []).append(position)
+        return grouped
+
+    def summarize(
+        block: pd.DataFrame, grouped: dict[tuple[str, bool], list[int]], axis: int
+    ) -> pd.Series:
+        """Total a block along ``axis``, each column as its metric needs."""
+        totals = []
+        for (aggregation, holds_dates), group in grouped.items():
+            values = block if len(grouped) == 1 else block.iloc[:, group]
+            if holds_dates:
+                totals.append(_summarize_dates(aggregation, values, axis))
+                continue
+            if aggfunc != CURRENCY_CONTEXT_AGGREGATION:
+                # A metric column can hold non-numeric values (a literal "NULL",
+                # say), which a reduction cannot add to a number.
+                values = values.apply(pd.to_numeric, errors="coerce")
+            totals.append(summarize_frame(aggregation, values, axis=axis))
+        if len(totals) == 1:
+            return totals[0]
+        # Only a total row spans several groups: put its cells back in order
+        return pd.concat(totals).iloc[np.argsort(sum(grouped.values(), []))]
+
     mixed_metric_totals: list[Any] = []
     if show_rows_total:
         # add subtotal for each group and overall total; we start from the
@@ -766,7 +903,12 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
                 # or np.nan, depending on the column type so that they can sum correctly
                 # Assigning the result back is required: under copy-on-write,
                 # an inplace replace on df[col] only updates a copy.
-                missing = np.nan if pd.api.types.is_numeric_dtype(df[col]) else "nan"
+                missing = (
+                    np.nan
+                    if pd.api.types.is_numeric_dtype(df[col])
+                    or shown_metric(col) in date_metrics
+                    else "nan"
+                )
                 df[col] = df[col].replace("SUPERSET_PANDAS_NAN", missing)
         else:
             # when we applied metrics on rows, we switched the columns and rows
@@ -786,11 +928,7 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
         for subgroup, (start, stop) in group_spans.items():
             level = len(subgroup)
             block = df.iloc[:, start:stop]
-            if aggfunc != CURRENCY_CONTEXT_AGGREGATION:
-                # A metric column can hold non-numeric values (a literal
-                # "NULL", say), which a reduction across columns cannot add
-                # to a number. The row totals below already coerce; do the
-                # same here so a total means the same thing on both axes.
+            if percent_mode:
                 block = block.apply(pd.to_numeric, errors="coerce")
             source, reducer = collapse(block)
             mixed_metrics = source is None and aggfunc != CURRENCY_CONTEXT_AGGREGATION
@@ -799,7 +937,7 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
             elif percent_mode:
                 subtotal = _reduce(source, reducer, axis=1)
             else:
-                subtotal = summarize_frame(aggfunc, block, axis=1)
+                subtotal = summarize(block, group_columns(block.columns), axis=1)
             depth = groups.nlevels - level - 1
             total = metric_name if level == 0 else __("Subtotal")
             subtotal_name = tuple([*subgroup, total, *([""] * depth)])  # noqa: C409
@@ -844,29 +982,32 @@ def pivot_df(  # pylint: disable=too-many-locals, too-many-arguments, too-many-s
         groups = df.index
         leaf_values = df.drop(columns=mixed_metric_totals)
         group_spans = _group_spans(groups)
+        column_groups = group_columns(leaf_values.columns)
 
         pending: list[tuple[int, int, pd.DataFrame]] = []
         for subgroup, (start, stop) in group_spans.items():
             level = len(subgroup)
             subtotal_values = leaf_values.iloc[start:stop, :]
-            if aggfunc != CURRENCY_CONTEXT_AGGREGATION:
-                subtotal_values = subtotal_values.apply(pd.to_numeric, errors="coerce")
             if percent_mode:
-                subtotal = subtotal_values.apply(
+                subtotal = subtotal_values.apply(pd.to_numeric, errors="coerce").apply(
                     lambda series: _reduce(series, collapse(series.to_frame())[1])
                 )
             else:
-                subtotal = summarize_frame(aggfunc, subtotal_values, axis=0)
+                subtotal = summarize(subtotal_values, column_groups, axis=0)
             depth = groups.nlevels - level - 1
             total = metric_name if level == 0 else __("Subtotal")
             subtotal.name = tuple([*subgroup, total, *([""] * depth)])  # noqa: C409
+            subtotal_row = subtotal.to_frame().T
+            if date_metrics:
+                # A row of dates and numbers is generic: give each column its type back
+                subtotal_row = subtotal_row.infer_objects()
             # A deeper subtotal sits before the shallower one closing at the
             # same row, so sort ties by descending level.
             pending.append(
                 (
                     stop,
                     -level,
-                    subtotal.to_frame().T.reindex(columns=df.columns),
+                    subtotal_row.reindex(columns=df.columns),
                 )
             )
             inserted_rows.append(subtotal.name)
@@ -1555,6 +1696,9 @@ def pivot_table_v2(
         "show_columns_total": bool(form_data.get("colTotals")),
         "apply_metrics_on_rows": form_data.get("metricsLayout") == "ROWS",
         "show_values_as": percent_mode,
+        # Without a result aggregation the chart totals each metric by its own
+        # definition: the total of a MAX metric is the highest cell, not their sum.
+        "use_metric_reducers": aggregate_function_raw not in pivot_v2_aggfunc_map,
         "metric_rollup_reducers": {
             frame_label(name): reducer
             for name, reducer in get_metric_rollup_reducers(requested_metrics).items()
@@ -1670,6 +1814,10 @@ def apply_pivot_number_formats(
             # (``getNumberFormatter``'s default key), so unconfigured metric
             # cells must not be left raw.
             column_number_format = SMART_NUMBER
+        if not pd.api.types.is_numeric_dtype(df[column]):
+            # The types of the payload are per column, and dates share theirs with
+            # blank totals or, when metrics are on the rows, with numbers.
+            df[column] = df[column].map(_date_text)
         format_column(
             df,
             column,
