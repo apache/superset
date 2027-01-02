@@ -104,6 +104,22 @@ class FirebirdEngineSpec(BaseEngineSpec):
         return "DATEADD(second, {col}, CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
 
     @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # The inherited ``(({col})/1000)`` is integer division on an integer
+        # column: it drops the milliseconds and truncates toward zero, which moves
+        # pre-1970 values into the next second.
+        return "DATEADD(millisecond, {col}, CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        # DATEADD has no microsecond unit, but takes fractions of a millisecond. One
+        # decimal place is enough: a TIMESTAMP holds tenths of a millisecond.
+        return (
+            "DATEADD(millisecond, ({col})/1000.0, "
+            "CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
+        )
+
+    @classmethod
     def convert_dttm(
         cls, target_type: str, dttm: datetime, db_extra: Optional[dict[str, Any]] = None
     ) -> Optional[str]:

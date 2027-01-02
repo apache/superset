@@ -94,8 +94,23 @@ def test_epoch_to_dttm() -> None:
     assert FirebirdEngineSpec.epoch_to_dttm().format(col="epoch_column") == (
         "DATEADD(second, epoch_column, CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
     )
+
+
+def test_epoch_ms_to_dttm() -> None:
+    from superset.db_engine_specs.firebird import FirebirdEngineSpec
+
+    # no division: BIGINT / 1000 would drop the milliseconds
     assert FirebirdEngineSpec.epoch_ms_to_dttm().format(col="epoch_column") == (
-        "DATEADD(second, ((epoch_column)/1000), "
+        "DATEADD(millisecond, epoch_column, CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
+    )
+
+
+def test_epoch_us_to_dttm() -> None:
+    from superset.db_engine_specs.firebird import FirebirdEngineSpec
+
+    # the decimal literal keeps the division from being an integer one
+    assert FirebirdEngineSpec.epoch_us_to_dttm().format(col="epoch_column") == (
+        "DATEADD(millisecond, (epoch_column)/1000.0, "
         "CAST('1970-01-01 00:00:00' AS TIMESTAMP))"
     )
 
