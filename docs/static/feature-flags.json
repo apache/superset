@@ -43,7 +43,7 @@
         "name": "DASHBOARD_CHART_FILTERS",
         "default": false,
         "lifecycle": "development",
-        "description": "Let viewers override the dashboard time filter for a single chart"
+        "description": "Let viewers override dashboard select, range and time filters for one chart"
       },
       {
         "name": "DATASET_FOLDERS",

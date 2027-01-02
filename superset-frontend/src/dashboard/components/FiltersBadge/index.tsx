@@ -34,6 +34,9 @@ import {
 import { styled } from '@apache-superset/core/theme';
 import { Icons } from '@superset-ui/core/components/Icons';
 import { setDirectPathToChild } from 'src/dashboard/actions/dashboardState';
+import applyChartFilterOverrides, {
+  ChartFilterOverrides,
+} from 'src/dashboard/util/applyChartFilterOverrides';
 import { useChartLayoutItems } from 'src/dashboard/util/useChartLayoutItems';
 import { Badge } from '@superset-ui/core/components';
 import DetailsPanelPopover from './DetailsPanel';
@@ -125,8 +128,17 @@ export const FiltersBadge = ({ chartId }: FiltersBadgeProps) => {
   );
   const chart = useSelector<RootState, Chart>(state => state.charts[chartId]);
   const chartLayoutItems = useChartLayoutItems();
-  const dataMask = useSelector<RootState, DataMaskStateWithId>(
+  const globalDataMask = useSelector<RootState, DataMaskStateWithId>(
     state => state.dataMask,
+  );
+  const filterOverrides = useSelector<
+    RootState,
+    ChartFilterOverrides | undefined
+  >(state => state.dashboardState?.chartFilterOverrides?.[chartId]);
+  // the badge lists what this chart is queried with
+  const dataMask = useMemo(
+    () => applyChartFilterOverrides(globalDataMask, filterOverrides),
+    [globalDataMask, filterOverrides],
   );
 
   const [nativeIndicators, setNativeIndicators] = useState<Indicator[]>(

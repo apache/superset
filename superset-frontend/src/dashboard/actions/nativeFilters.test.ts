@@ -107,3 +107,37 @@ test('logs a new filter created with auto-select on', async () => {
     },
   ]);
 });
+
+test('drops a chart value for a filter that was edited or deleted', async () => {
+  const modified = [buildFilter('edited', {})];
+  (makeApi as jest.Mock).mockReturnValue(
+    jest.fn().mockResolvedValue({ result: modified }),
+  );
+  const dispatch = jest.fn();
+  const getState = () =>
+    ({
+      dashboardInfo: { id: 1 },
+      nativeFilters: { filters: {} },
+      dashboardState: {
+        chartFilterOverrides: {
+          7: { edited: {}, removed: {}, kept: {} },
+          8: { kept: {} },
+        },
+      },
+    }) as unknown as RootState;
+
+  await setFilterConfiguration({
+    modified,
+    deleted: ['removed'],
+    reordered: [],
+  })(dispatch, getState);
+
+  const resets = dispatch.mock.calls
+    .map(([action]) => action)
+    .filter(action => action?.type === 'SET_CHART_FILTER_OVERRIDE')
+    .map(({ chartId, filterId }) => [chartId, filterId]);
+  expect(resets).toEqual([
+    [7, 'edited'],
+    [7, 'removed'],
+  ]);
+});

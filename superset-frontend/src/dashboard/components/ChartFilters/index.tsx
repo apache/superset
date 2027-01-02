@@ -36,6 +36,8 @@ import {
   Typography,
 } from '@superset-ui/core/components';
 import { RootState } from 'src/dashboard/types';
+import { getUrlParam } from 'src/utils/urlUtils';
+import { URL_PARAMS } from 'src/constants';
 import { setChartFilterOverride } from 'src/dashboard/actions/dashboardState';
 import { triggerQuery } from 'src/components/Chart/chartAction';
 import applyChartFilterOverrides, {
@@ -209,7 +211,14 @@ export default function ChartFilters({ chartId }: { chartId: number }) {
       SUPPORTED_TYPES.includes(filter.filterType ?? '') &&
       !!filter.chartsInScope?.includes(chartId),
   );
-  if (!hasOtherCharts || !filters.length) return null;
+  if (
+    // a host that hid the filter bar hid the filters: do not offer them here
+    getUrlParam(URL_PARAMS.showFilters) === false ||
+    !hasOtherCharts ||
+    !filters.length
+  ) {
+    return null;
+  }
 
   return (
     <Popover

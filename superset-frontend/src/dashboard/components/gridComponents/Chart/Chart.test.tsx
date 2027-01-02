@@ -1931,3 +1931,37 @@ test.each([
     removeToast.mockRestore();
   },
 );
+
+test.each([
+  ['this chart', queryId, ['FR']],
+  ['another chart', queryId + 1, ['US']],
+])('queries with a filter value picked for %s', (_, chartId, value) => {
+  const clinic = (val: string) => ({
+    extraFormData: {
+      filters: [{ col: 'clinic', op: 'IN' as const, val: [val] }],
+    },
+    filterState: { value: [val] },
+  });
+  setup(
+    {},
+    {
+      nativeFilters: {
+        filters: {
+          clinic: {
+            id: 'clinic',
+            filterType: 'filter_select',
+            chartsInScope: [queryId],
+          },
+        },
+      },
+      dataMask: { clinic: { id: 'clinic', ...clinic('US') } },
+      dashboardState: {
+        ...defaultState.dashboardState,
+        chartFilterOverrides: { [chartId]: { clinic: clinic('FR') } },
+      },
+    },
+  );
+  expect(capturedChartContainerProps.formData).toMatchObject({
+    extra_form_data: { filters: [{ col: 'clinic', op: 'IN', val: value }] },
+  });
+});

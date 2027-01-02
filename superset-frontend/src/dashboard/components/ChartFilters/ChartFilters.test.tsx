@@ -121,3 +121,13 @@ test('resets a chart that differs from the dashboard', async () => {
   );
   expect(setChartFilterOverride).toHaveBeenCalledWith(1, 'clinic');
 });
+
+test('offers nothing when the host hid the filter bar', () => {
+  window.history.pushState({}, '', '?show_filters=0');
+  render(<ChartFilters chartId={1} />, {
+    useRedux: true,
+    initialState: state(),
+  });
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  window.history.pushState({}, '', '/');
+});
