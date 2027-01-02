@@ -44,6 +44,7 @@ def cache_chart_thumbnail(
     force: bool,
     window_size: Optional[WindowSize] = None,
     thumb_size: Optional[WindowSize] = None,
+    guest_token: Optional[GuestToken] = None,
 ) -> None:
     # pylint: disable=import-outside-toplevel
     from superset.models.slice import Slice
@@ -57,12 +58,19 @@ def cache_chart_thumbnail(
         return None
     url = get_url_path("Superset.slice", slice_id=chart.id)
     logger.info("Caching chart: %s", url)
-    _, username = get_executor(
-        executors=current_app.config["THUMBNAIL_EXECUTORS"],
-        model=chart,
-        current_user=current_user,
-    )
-    user = security_manager.find_user(username)
+    # Embedded requests carry a guest token: render under the rebuilt guest
+    # identity so its scoped entitlements apply, mirroring
+    # cache_dashboard_screenshot. The guest token's username is a host-supplied
+    # string, not a Superset account, so it must never be resolved to one.
+    if guest_token:
+        user = security_manager.get_guest_user_from_token(guest_token)
+    else:
+        _, username = get_executor(
+            executors=current_app.config["THUMBNAIL_EXECUTORS"],
+            model=chart,
+            current_user=current_user,
+        )
+        user = security_manager.find_user(username)
     with override_user(user):
         screenshot = ChartScreenshot(url, chart.digest)
         screenshot.cache_scope = f"chart:{chart.id}"
@@ -83,6 +91,7 @@ def cache_dashboard_thumbnail(
     thumb_size: Optional[WindowSize] = None,
     window_size: Optional[WindowSize] = None,
     cache_key: str | None = None,
+    guest_token: Optional[GuestToken] = None,
 ) -> None:
     # pylint: disable=import-outside-toplevel
     from superset.models.dashboard import Dashboard
@@ -95,12 +104,19 @@ def cache_dashboard_thumbnail(
     url = get_url_path("Superset.dashboard", dashboard_id_or_slug=dashboard.id)
 
     logger.info("Caching dashboard: %s", url)
-    _, username = get_executor(
-        executors=current_app.config["THUMBNAIL_EXECUTORS"],
-        model=dashboard,
-        current_user=current_user,
-    )
-    user = security_manager.find_user(username)
+    # Embedded requests carry a guest token: render under the rebuilt guest
+    # identity so its scoped entitlements apply, mirroring
+    # cache_dashboard_screenshot. The guest token's username is a host-supplied
+    # string, not a Superset account, so it must never be resolved to one.
+    if guest_token:
+        user = security_manager.get_guest_user_from_token(guest_token)
+    else:
+        _, username = get_executor(
+            executors=current_app.config["THUMBNAIL_EXECUTORS"],
+            model=dashboard,
+            current_user=current_user,
+        )
+        user = security_manager.find_user(username)
     with override_user(user):
         screenshot = DashboardScreenshot(url, dashboard.digest)
         screenshot.cache_scope = f"dashboard:{dashboard.id}"

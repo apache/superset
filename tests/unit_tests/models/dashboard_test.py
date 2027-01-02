@@ -967,7 +967,9 @@ def test_update_thumbnail_queues_active_dashboard(app_context: None) -> None:
     ):
         dash.update_thumbnail()
 
-    task.delay.assert_called_once_with(current_user="admin", dashboard_id=1, force=True)
+    task.delay.assert_called_once_with(
+        current_user="admin", dashboard_id=1, force=True, guest_token=None
+    )
 
 
 def test_export_dashboards_round_trips_through_legacy_decoder(

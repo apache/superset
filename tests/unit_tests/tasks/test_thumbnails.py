@@ -218,3 +218,119 @@ def test_cache_dashboard_screenshot_marks_setup_failure_error(
         "test_cache_key",
         "dashboard:1",
     )
+
+
+# ---------------------------------------------------------------------------
+# Embedded guest identity: an async thumbnail triggered by an embedded viewer
+# must render under the viewer's own rebuilt identity, never under a real
+# account that merely happens to share the host-supplied token username.
+# ---------------------------------------------------------------------------
+
+
+@_apply_patches
+def test_cache_dashboard_thumbnail_guest_token_renders_under_guest_identity(
+    mock_screenshot_cls: MagicMock,
+    mock_get_url_path: MagicMock,
+    mock_override_user: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_get_executor: MagicMock,
+    mock_dashboard: MagicMock,
+    mock_thumbnail_cache: None,
+) -> None:
+    """A guest token resolves to the rebuilt guest user, not a same-named account."""
+    from superset.tasks.thumbnails import cache_dashboard_thumbnail
+
+    mock_screenshot = _make_screenshot_mock()
+    mock_screenshot_cls.return_value = mock_screenshot
+    guest_user = MagicMock(name="guest_user")
+    mock_security_manager.get_guest_user_from_token.return_value = guest_user
+
+    # A guest token whose username collides with a real account.
+    guest_token = {"user": {"username": "admin"}, "resources": [], "rls_rules": []}
+
+    with patch("superset.models.dashboard.Dashboard.get", return_value=mock_dashboard):
+        cache_dashboard_thumbnail(
+            current_user="admin",
+            dashboard_id=1,
+            force=False,
+            cache_key="test_cache_key",
+            guest_token=guest_token,
+        )
+
+    mock_security_manager.get_guest_user_from_token.assert_called_once_with(guest_token)
+    # The host-supplied username must never be resolved to a real account.
+    mock_security_manager.find_user.assert_not_called()
+    mock_get_executor.assert_not_called()
+    mock_screenshot.compute_and_cache.assert_called_once()
+
+
+@_apply_patches
+def test_cache_dashboard_thumbnail_without_guest_token_uses_executor(
+    mock_screenshot_cls: MagicMock,
+    mock_get_url_path: MagicMock,
+    mock_override_user: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_get_executor: MagicMock,
+    mock_dashboard: MagicMock,
+    mock_thumbnail_cache: None,
+) -> None:
+    """The non-embedded path is unchanged: resolve the executor account."""
+    from superset.tasks.thumbnails import cache_dashboard_thumbnail
+
+    mock_screenshot = _make_screenshot_mock()
+    mock_screenshot_cls.return_value = mock_screenshot
+    mock_get_executor.return_value = (None, "admin")
+    mock_security_manager.find_user.return_value = MagicMock()
+
+    with patch("superset.models.dashboard.Dashboard.get", return_value=mock_dashboard):
+        cache_dashboard_thumbnail(
+            current_user="admin",
+            dashboard_id=1,
+            force=False,
+            cache_key="test_cache_key",
+        )
+
+    mock_get_executor.assert_called_once()
+    mock_security_manager.find_user.assert_called_once_with("admin")
+    mock_security_manager.get_guest_user_from_token.assert_not_called()
+
+
+@patch("superset.tasks.thumbnails.ChartScreenshot")
+@patch("superset.tasks.thumbnails.get_url_path")
+@patch("superset.tasks.thumbnails.override_user")
+@patch("superset.tasks.thumbnails.security_manager")
+@patch("superset.tasks.thumbnails.get_executor")
+def test_cache_chart_thumbnail_guest_token_renders_under_guest_identity(
+    mock_get_executor: MagicMock,
+    mock_security_manager: MagicMock,
+    mock_override_user: MagicMock,
+    mock_get_url_path: MagicMock,
+    mock_screenshot_cls: MagicMock,
+    mock_thumbnail_cache: None,
+) -> None:
+    """A guest token resolves to the rebuilt guest user, not a same-named account."""
+    from superset.tasks.thumbnails import cache_chart_thumbnail
+
+    mock_screenshot = _make_screenshot_mock()
+    mock_screenshot_cls.return_value = mock_screenshot
+    guest_user = MagicMock(name="guest_user")
+    mock_security_manager.get_guest_user_from_token.return_value = guest_user
+
+    chart = MagicMock()
+    chart.id = 1
+    chart.digest = "chart_digest"
+
+    guest_token = {"user": {"username": "admin"}, "resources": [], "rls_rules": []}
+
+    with patch("superset.models.slice.Slice.get", return_value=chart):
+        cache_chart_thumbnail(
+            current_user="admin",
+            chart_id="1",
+            force=False,
+            guest_token=guest_token,
+        )
+
+    mock_security_manager.get_guest_user_from_token.assert_called_once_with(guest_token)
+    mock_security_manager.find_user.assert_not_called()
+    mock_get_executor.assert_not_called()
+    mock_screenshot.compute_and_cache.assert_called_once()
