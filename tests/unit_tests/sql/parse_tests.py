@@ -13479,12 +13479,38 @@ def test_has_dynamic_table_source(sql: str, engine: str, expected: bool) -> None
         ("snowflake", "SELECT * FROM IDENTIFIER(?)", True),
         ("snowflake", "SELECT * FROM IDENTIFIER('orders')", False),
         ("snowflake", "SELECT * FROM TABLE(GENERATOR(ROWCOUNT => 2))", False),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(FLATTEN(input => (SELECT tags FROM orders)))",
+            False,
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(custom_udtf((SELECT tags FROM orders)))",
+            True,
+        ),
+        (
+            "snowflake",
+            "SELECT * FROM TABLE(FLATTEN(input => (SELECT tags FROM orders))) "
+            "UNION ALL SELECT * FROM TABLE(FLATTEN(input => (SELECT tags FROM items)))",
+            False,
+        ),
         ("postgresql", "SELECT * FROM generate_series(1, 3)", False),
     ],
 )
 def test_has_unresolved_table_source(engine: str, sql: str, expected: bool) -> None:
     """Only Snowflake applies the table function rules to the full script."""
     assert SQLScript(sql, engine).has_unresolved_table_source() is expected
+
+
+def test_builtin_requires_listed_argument_tables(mocker: MockerFixture) -> None:
+    """A sub-query table missing from the grant check keeps the source unresolved."""
+    script: SQLScript = SQLScript(
+        "SELECT * FROM TABLE(FLATTEN(input => (SELECT tags FROM orders)))",
+        "snowflake",
+    )
+    mocker.patch.object(SQLStatement, "get_unlisted_tables", return_value={Table("t")})
+    assert script.has_unresolved_table_source()
 
 
 @pytest.mark.parametrize(

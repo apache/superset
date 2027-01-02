@@ -78,11 +78,17 @@ assists people when migrating to a new version.
   dictionary is an object defined on the ClickHouse server, not a table
   registered as a dataset, so there is no dataset to match it to. It is read
   with the grants of the database connection.
-- For Snowflake queries checked against individual tables, use a table name
-  such as `marts.orders` or a plain `IDENTIFIER('orders')` in place of
-  `TABLE('orders')` or a runtime table name. Table functions follow the
-  same rules as Snowflake custom SQL above. Users with access to the whole
-  database are unaffected by this SQL Lab change.
+- [48354](https://github.com/apache/superset/pull/48354): **Breaking:** On
+  Snowflake, Superset now needs to resolve each table source from the query
+  text in SQL Lab and other SQL checked against table, schema or catalog
+  grants. Write the table name, such as `marts.orders`, or use
+  `IDENTIFIER('orders')` with one plain name. Superset refuses queries that
+  use `TABLE('orders')`, a bind or session variable as the table name, a
+  stage, `SEMANTIC_VIEW` or a table function other than the unquoted,
+  unqualified built-ins `FLATTEN`, `GENERATOR`, `SPLIT_TO_TABLE` and
+  `STRTOK_SPLIT_TO_TABLE`. SQL Lab checks the tables read by sub-queries in
+  these built-ins' arguments. Users with access to the whole database are
+  unaffected by this change.
 - [49056](https://github.com/apache/superset/pull/49056): **Breaking:** Theme
   exports, and theme files bundled with dashboard exports, now include the theme
   ID in their filenames (`themes/<name>_<id>.yaml`) so themes with identical or

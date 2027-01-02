@@ -479,6 +479,7 @@ def test_quoted_catalog_grant_is_isolated(
         "SELECT * FROM TABLE(?)",
         "SELECT * FROM IDENTIFIER(?)",
         "SELECT * FROM IDENTIFIER('orders')",
+        "SELECT * FROM TABLE(FLATTEN(input => (SELECT tags FROM finance.orders)))",
     ],
 )
 def test_sql_table_sources_require_a_grant(
@@ -513,7 +514,7 @@ def test_sql_table_sources_in_rendered_script(
         sql="SELECT 1",
         executed_sql=script if stored else None,
     )
-    with pytest.raises(SupersetSecurityException):
+    with pytest.raises(SupersetSecurityException, match="Use a table name"):
         security_manager.raise_for_access(
             query=query,
             rendered_sql=None if stored else script,
@@ -539,17 +540,31 @@ def test_sql_resolved_table_sources(
     )
 
 
-def test_sql_identifier_matches_registered_dataset(
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM IDENTIFIER('orders')",
+        "SELECT * FROM TABLE(FLATTEN(input => (SELECT ARRAY_AGG(tags) "
+        "FROM marts.orders)))",
+        "SELECT * FROM TABLE(GENERATOR(ROWCOUNT => (SELECT COUNT(*) "
+        "FROM marts.orders)))",
+        "SELECT * FROM TABLE(SPLIT_TO_TABLE((SELECT tags FROM marts.orders), ','))",
+        "SELECT * FROM TABLE(STRTOK_SPLIT_TO_TABLE("
+        "(SELECT tags FROM marts.orders), ','))",
+    ],
+)
+def test_sql_source_matches_registered_dataset(
     snowflake_database: Database,
+    sql: str,
 ) -> None:
-    """A literal identifier can match the dataset required by SQL Lab."""
+    """Literal identifiers and built-in arguments use the registered dataset."""
     dataset: SqlaTable = _dataset(snowflake_database, "marts", DEFAULT_CATALOG)
     assert dataset.perm is not None
     with override_user(_user_with(("datasource_access", dataset.perm))):
         security_manager.raise_for_access(
             database=snowflake_database,
             schema="marts",
-            sql="SELECT * FROM IDENTIFIER('orders')",
+            sql=sql,
             force_dataset_match=True,
         )
 

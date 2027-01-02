@@ -596,7 +596,7 @@ does not block a later independent assistive-technology activation.
 
 ### SQL Lab Tips
 
-**Snowflake table names** — If your grants cover individual tables or schemas, write the table name directly, as in `FROM marts.orders`. You can also use `FROM IDENTIFIER('orders')` for a single unqualified name. SQL Lab needs to resolve each source before running the query.
+**Snowflake table names** — If your grants cover tables, schemas or catalogs, write the table name directly, as in `FROM marts.orders`. You can also use `FROM IDENTIFIER('orders')` for a single unqualified name. SQL Lab needs to resolve each source before running the query.
 
 **Query status tooltips**: Query History and the SQL Lab query table distinguish **Timed Out**, **Stopped**, and **Failed**. Hover the status icon to see the label and the query error message, when available. **Timed Out** uses the same translated label as the task list.
 

@@ -4306,7 +4306,9 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
                     return True
         return False
 
-    def get_function_table_sources(self) -> list[str]:
+    def get_function_table_sources(
+        self, *, allow_listed_subqueries: bool = False
+    ) -> list[str]:
         """
         Return the FROM, JOIN, ``LATERAL`` and ``APPLY`` sources produced by a
         function call rather than named as a table, such as Snowflake
@@ -4317,8 +4319,10 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         table access cannot see it. Sources that read only the values passed to
         them are not listed: ``UNNEST``, ``VALUES``, a Hive-style ``LATERAL VIEW
         EXPLODE`` and, for the engine, the unqualified built-in functions in
-        ``ARGUMENT_ONLY_TABLE_FUNCTIONS``. A function is listed whatever its name
-        when an argument holds a sub-query or a table.
+        ``ARGUMENT_ONLY_TABLE_FUNCTIONS``. By default, even these built-ins are
+        listed when an argument holds a sub-query or a table. Callers checking
+        every entry in ``tables`` can allow those arguments when all their reads
+        are listed.
 
         A table whose name is computed when the query runs, such as Snowflake
         ``IDENTIFIER('a' || 'b')`` or ``IDENTIFIER($var)``, is listed too: the
@@ -4328,6 +4332,7 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
         ``IDENTIFIER('hr').t``: ``tables`` leaves that part out.
         """
         sources = []
+        arguments_listed: bool | None = None
         for source in self._parsed.find_all(exp.Table, exp.TableFromRows, exp.Lateral):
             function = source.this
             if isinstance(source, exp.Table) and _has_computed_qualifier(source):
@@ -4345,21 +4350,31 @@ class SQLStatement(BaseSQLStatement[exp.Expression]):
             ):
                 continue
             if self._is_argument_only_function(source, function):
-                continue
+                if not function.find(exp.Query, exp.Table):
+                    continue
+                if arguments_listed is None:
+                    # Scope traversal can miss reads that the argument fallback
+                    # already added to tables. Check once per statement.
+                    arguments_listed = (
+                        allow_listed_subqueries
+                        and self.get_unlisted_tables() <= self.tables
+                    )
+                if arguments_listed:
+                    continue
             sources.append(source.sql(dialect=self._dialect))
         return sources
 
     def _is_argument_only_function(self, source: exp.Expression, function: Any) -> bool:
         """
         Whether ``function`` is a built-in table function that reads only its
-        arguments, and those hold no sub-query or table.
+        arguments.
 
         On an engine in ``ARGUMENT_ONLY_TABLE_FUNCTIONS`` that is one of its
         unqualified functions, written unquoted with the name listed there. On
         Hive, Spark and Databricks it is an ``EXPLODE`` in ``LATERAL VIEW``.
         Elsewhere there is none: an ``explode`` there is a user function.
         """
-        if not isinstance(function, exp.Func) or function.find(exp.Query, exp.Table):
+        if not isinstance(function, exp.Func):
             return False
         allowed = ARGUMENT_ONLY_TABLE_FUNCTIONS.get(self.engine)
         if allowed is None:
@@ -5573,13 +5588,12 @@ class SQLScript:
     def has_unresolved_table_source(self) -> bool:
         """Check for Snowflake sources whose reads cannot be listed in ``tables``.
 
-        Snowflake uses TABLE() for both table names and table functions. Use
-        the same distinction as custom SQL so a plain IDENTIFIER name and
-        functions that only read their arguments remain usable.
+        Unlike chart custom SQL, the script grant check can accept a built-in
+        with a sub-query argument when it checks all the argument's tables.
         """
         return self.engine == "snowflake" and any(
             isinstance(statement, SQLStatement)
-            and statement.get_function_table_sources()
+            and statement.get_function_table_sources(allow_listed_subqueries=True)
             for statement in self.statements
         )
 

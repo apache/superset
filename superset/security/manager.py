@@ -8055,7 +8055,17 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                         parse_template_params,
                         rendered_sql=rendered_sql,
                     )
-                # Both schema and dataset grants require a known table source.
+                if parse_result.script.has_unresolved_table_source():
+                    raise SupersetSecurityException(
+                        SupersetError(
+                            error_type=SupersetErrorType.QUERY_SECURITY_ACCESS_ERROR,
+                            message=_(
+                                "SQL Lab cannot resolve a Snowflake table source. "
+                                "Use a table name such as marts.orders."
+                            ),
+                            level=ErrorLevel.ERROR,
+                        )
+                    )
                 # Under strict scoping, also refuse any statement the parser
                 # could not fully model: sqlglot ``exp.Command`` nodes
                 # (e.g. dynamic SQL inside a stored-procedure call) and
@@ -8063,7 +8073,7 @@ class SupersetSecurityManager(  # pylint: disable=too-many-public-methods
                 # classes do not produce a sqlglot AST. The per-table
                 # dataset-match check below would be blind to those
                 # references, so fail closed.
-                if parse_result.script.has_unresolved_table_source() or (
+                if (
                     force_dataset_match
                     and parse_result.script.has_unparseable_statement
                 ):
