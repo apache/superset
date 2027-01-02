@@ -35,7 +35,10 @@ from superset.commands.css.export_css import ExportCssTemplatesCommand
 from superset.commands.css.importers.dispatcher import ImportCssTemplatesCommand
 from superset.commands.importers.exceptions import IncorrectFormatError
 from superset.constants import MODEL_API_RW_METHOD_PERMISSION_MAP, RouteMethod
-from superset.css_templates.filters import CssTemplateAllTextFilter
+from superset.css_templates.filters import (
+    CssTemplateAccessFilter,
+    CssTemplateAllTextFilter,
+)
 from superset.css_templates.schemas import (
     get_delete_ids_schema,
     get_export_ids_schema,
@@ -75,6 +78,8 @@ class CssTemplateRestApi(BaseSupersetModelRestApi):
 
     resource_name = "css_template"
     allow_browser_login = True
+
+    base_filters = [["id", CssTemplateAccessFilter, lambda: []]]
 
     show_columns = [
         "changed_on_delta_humanized",
