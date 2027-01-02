@@ -136,7 +136,19 @@ class DatabendBaseEngineSpec(BaseEngineSpec):
 
     @classmethod
     def epoch_to_dttm(cls) -> str:
-        return "{col}"
+        # to_timestamp() doesn't take floats, hence the cast, which would round up.
+        return "to_timestamp(CAST(FLOOR({col}) AS BIGINT))"
+
+    @classmethod
+    def epoch_ms_to_dttm(cls) -> str:
+        # to_timestamp() tells seconds, milliseconds and microseconds apart by the
+        # size of the number. It can take the unit as a second argument, but not in
+        # older versions. The inherited template fails: ``/`` returns a DOUBLE.
+        return "to_timestamp(CAST({col} AS BIGINT))"
+
+    @classmethod
+    def epoch_us_to_dttm(cls) -> str:
+        return "to_timestamp(CAST({col} AS BIGINT))"
 
     @classmethod
     def convert_dttm(
