@@ -17,10 +17,10 @@
 """Tests for the Docker Gunicorn entrypoint."""
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from unittest import SkipTest
 
 
@@ -33,9 +33,11 @@ def test_worker_tmp_dir(tmp_path: Path) -> None:
     gunicorn.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n', encoding="utf-8")
     gunicorn.chmod(0o755)
     script = Path(__file__).resolve().parents[3] / "docker/entrypoints/run-server.sh"
+    # Gunicorn recommends a shared-memory filesystem for heartbeat files.
+    shared_memory_dir = "/dev/shm"  # noqa: S108
     for override, expected in [
-        (None, "/dev/shm"),
-        ("", "/dev/shm"),
+        (None, shared_memory_dir),
+        ("", shared_memory_dir),
         ("/custom worker/tmp", "/custom worker/tmp"),
     ]:
         env = os.environ.copy()
