@@ -299,3 +299,23 @@ test.each([
     expect(adaptive.id).not.toBe(explicit.id);
   },
 );
+
+// Jest runs in New York time, five hours behind UTC on these dates.
+test.each([
+  [TimeGranularity.HOUR, '2024-02-29 19:00:00 — 2024-02-29 19:59:59'],
+  [TimeGranularity.DAY, '2024-02-29 19:00:00 — 2024-03-01 18:59:59'],
+  [TimeGranularity.WEEK, '2024-02-29 19:00:00 — 2024-03-07 18:59:59'],
+  // The clocks changed on March 10.
+  [TimeGranularity.MONTH, '2024-02-29 19:00:00 — 2024-03-31 19:59:59'],
+  [TimeGranularity.YEAR, '2024-02-29 19:00:00 — 2024-12-31 18:59:59'],
+] as const)(
+  'shows the whole UTC bucket in local time with %s',
+  (grain, expected) => {
+    expect(
+      getTimeFormatter(
+        'local!%Y-%m-%d %H:%M:%S',
+        grain,
+      )(new Date('2024-03-01T00:00:00Z')),
+    ).toBe(expected);
+  },
+);

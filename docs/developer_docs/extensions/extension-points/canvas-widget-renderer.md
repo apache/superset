@@ -40,7 +40,8 @@ the type URL-encoded: an extension's widget goes to
 `<url>/render/extensions.<publisher>.<extension>.<type>`. A query string in the
 URL is kept, after the path. A `chart` widget, which places a saved chart, is
 not sent: its rows come from the chart's own query, which the preview doesn't
-run, so the preview answers `rendered: false` with a warning instead. The
+run, so the preview answers `rendered: false` with a `not_rendered_reason`
+pointing at the chart instead. The
 body is a JSON object, sent as `application/json`, with these fields:
 
 | Field             | What it holds                                                                                                  |
@@ -64,7 +65,7 @@ milliseconds, which `coltypes` tells apart from numbers, and `NaN` as `null`.
 The renderer answers a widget it draws with status 200 and a JSON object.
 Every field is optional, but an answer needs at least one of `png` (when
 `layers` has `image`), `outline` (when it has `outline`), `checks` or
-`option`, or the preview counts the widget as not checked.
+`option`, or the preview answers `rendered: false`.
 
 | Field             | What it holds                                                                                                                                    |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -90,7 +91,8 @@ A renderer that drives its page with Playwright gets the outline from
 ## Types a renderer doesn't draw
 
 A renderer that doesn't draw a type answers 404 or 501. The preview then keeps
-its rows and carries a warning saying the widget wasn't checked visually.
+its rows and answers `rendered: false`, with a `not_rendered_reason` naming the
+type.
 Superset also logs each of these answers at `WARNING`, with the renderer's base
 URL (without credentials or query string), the widget type and the status. A
 wrong base URL answers 404 for every type too: when every type gets a 404,
@@ -98,8 +100,8 @@ check `CANVAS_WIDGET_RENDERER_URL`.
 
 ## When a renderer fails
 
-The preview keeps its rows and carries a warning saying the renderer could not
-check the widget when the renderer:
+The preview keeps its rows and answers `rendered: false`, with a
+`not_rendered_reason`, when the renderer:
 
 - answers with a status outside 200–299, other than 404 and 501;
 - can't be reached, takes more than 15 seconds to accept the connection, or

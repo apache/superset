@@ -316,6 +316,7 @@ Canvases and widgets (requires CANVAS feature flag):
 - create_canvas: Create an empty canvas; initial ops go into a draft of it
 - update_canvas: Change a canvas' title, slug or description
 - convert_dashboard_to_canvas: Copy a dashboard into a new canvas, with a report of what was left out
+- duplicate_canvas: Duplicate a canvas into a new canvas you own
 - create_canvas_draft: Start a private draft of a canvas and get its token and link
 - get_canvas_draft: Read a draft
 - apply_canvas_draft_ops: Change a draft through operations
@@ -1016,6 +1017,7 @@ from superset.mcp_service.canvas.tool import (  # noqa: F401, E402
     create_canvas,
     create_canvas_draft,
     delete_canvas_draft,
+    duplicate_canvas,
     get_canvas,
     get_canvas_data,
     get_canvas_draft,
@@ -1244,12 +1246,13 @@ def _remove_disabled_tools(disabled_tools: dict[str, str]) -> None:
                 )
 
 
-# Restoring a version publishes that definition directly, so it is gated
-# with the other canvas publishing tools.
+# Restoring a version publishes that definition directly, and duplicating
+# publishes the copy, so both are gated with the other canvas publishing tools.
 CANVAS_PUBLISH_TOOLS = (
     "commit_canvas_draft",
     "convert_dashboard_to_canvas",
     "restore_canvas_version",
+    "duplicate_canvas",
 )
 
 # Removed while the CANVAS feature flag is off.
@@ -1284,9 +1287,9 @@ def get_disabled_tool_reasons(flask_app: Any) -> dict[str, str]:
       IS_FEATURE_ENABLED_FUNC, etc.) are respected.
     - Canvas and widget tools: removed while the CANVAS feature flag is off,
       as the canvas and widget APIs answer 404 then.
-    - ``commit_canvas_draft`` and ``convert_dashboard_to_canvas``: removed
-      while ``MCP_CANVAS_AGENT_PUBLISH`` is off, so agents leave publishing to
-      people in the UI; a conversion publishes the canvas it creates.
+    - The canvas publish tools: removed while ``MCP_CANVAS_AGENT_PUBLISH``
+      is off, so agents leave publishing to people in the UI; a conversion
+      and a duplicate publish the canvas they create.
     """
     from superset.extensions import feature_flag_manager  # noqa: PLC0415
 

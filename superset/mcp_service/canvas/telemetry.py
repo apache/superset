@@ -42,6 +42,7 @@ CANVAS_TOOL_NAMES: frozenset[str] = frozenset(
         "create_canvas",
         "create_canvas_draft",
         "delete_canvas_draft",
+        "duplicate_canvas",
         "get_canvas",
         "get_canvas_data",
         "get_canvas_draft",

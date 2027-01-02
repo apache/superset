@@ -17,13 +17,15 @@
 """``MCP_REQUIRED_SCOPES`` at the HTTP transport, for every credential type.
 
 The default auth factory wraps the JWT verifier in ``CompositeTokenVerifier``,
-which inherits the JWT verifier's ``required_scopes``. FastMCP's
+which inherits the JWT verifier's ``required_scopes``; without a JWT verifier
+(``MCP_AUTH_ENABLED`` off) the composite takes them from config. FastMCP's
 ``RequireAuthMiddleware`` then checks those scopes on *every* accepted token,
 whichever verifier admitted it. These tests send real requests through the
 streamable-HTTP ASGI app built from the default auth factory and pin what the
-docs promise: with JWT auth on and required scopes set, a JWT that lacks them
-is not accepted (401), an API key that lacks them is refused with 403, and so
-is every embedded guest token, since a guest token carries no scopes.
+docs promise: with required scopes set, a JWT that lacks them is not accepted
+(401), an API key that lacks them is refused with 403, and so is every
+embedded guest token, since a guest token carries no scopes. The API-key and
+guest-token outcomes are the same with JWT auth on and off.
 """
 
 import contextlib
@@ -44,8 +46,10 @@ from starlette.applications import Starlette
 from superset.app import SupersetApp
 from superset.mcp_service.composite_token_verifier import CompositeTokenVerifier
 from superset.mcp_service.mcp_config import (
-    _warn_required_scopes,
+    _build_composite_verifier,
+    _get_required_scopes,
     create_default_mcp_auth_factory,
+    MCPAuthConfigError,
 )
 from superset.utils import json
 
@@ -242,17 +246,140 @@ async def test_guest_token_is_refused_when_scopes_are_required(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("jwt_enabled", [True, False])
-async def test_without_enforced_scopes_unscoped_credentials_are_accepted(
+async def test_without_required_scopes_unscoped_credentials_are_accepted(
     app: SupersetApp, jwt_enabled: bool
 ) -> None:
-    """An empty requirement or disabled JWT auth leaves both credentials usable."""
-    _configure(app, [] if jwt_enabled else REQUIRED)
+    """An empty requirement leaves both credentials usable in either mode."""
+    _configure(app, [])
     app.config["MCP_AUTH_ENABLED"] = jwt_enabled
     async with _client(app, api_key_scopes=[]) as client:
         api_key = await _initialize(client, "sst_unscoped_key")
         guest = await _initialize(client, _mint_guest_token())
     assert api_key.status_code == 200
     assert guest.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_unscoped_api_key_is_refused_without_jwt_auth(
+    app: SupersetApp,
+) -> None:
+    """With MCP_AUTH_ENABLED off the composite verifier takes the required
+    scopes from config, so an unscoped key is refused as it is with JWT auth."""
+    _configure(app, REQUIRED)
+    app.config["MCP_AUTH_ENABLED"] = False
+    async with _client(app, api_key_scopes=[]) as client:
+        _assert_insufficient_scope(await _initialize(client, "sst_unscoped_key"))
+
+
+@pytest.mark.asyncio
+async def test_api_key_missing_a_required_scope_is_refused_without_jwt_auth(
+    app: SupersetApp,
+) -> None:
+    _configure(app, ["superset:read", "superset:dashboard:read"])
+    app.config["MCP_AUTH_ENABLED"] = False
+    async with _client(app, api_key_scopes=["superset:dashboard:read"]) as client:
+        _assert_insufficient_scope(await _initialize(client, "sst_narrow_key"))
+
+
+@pytest.mark.asyncio
+async def test_api_key_with_required_scopes_is_accepted_without_jwt_auth(
+    app: SupersetApp,
+) -> None:
+    _configure(app, REQUIRED)
+    app.config["MCP_AUTH_ENABLED"] = False
+    async with _client(
+        app, api_key_scopes=[*REQUIRED, "superset:chart:read"]
+    ) as client:
+        response = await _initialize(client, "sst_scoped_key")
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_guest_token_is_refused_without_jwt_auth_when_scopes_are_required(
+    app: SupersetApp,
+) -> None:
+    """Guest tokens carry no scopes, so they are refused in this mode too."""
+    _configure(app, REQUIRED)
+    app.config["MCP_AUTH_ENABLED"] = False
+    async with _client(app, api_key_scopes=[]) as client:
+        _assert_insufficient_scope(await _initialize(client, _mint_guest_token()))
+
+
+@pytest.mark.asyncio
+async def test_jwt_is_not_accepted_without_jwt_auth(app: SupersetApp) -> None:
+    """Required scopes from config don't add a JWT path: with no JWT verifier
+    a JWT carrying the required scopes is still not accepted."""
+    _configure(app, REQUIRED)
+    app.config["MCP_AUTH_ENABLED"] = False
+    async with _client(app, api_key_scopes=[]) as client:
+        response = await _initialize(client, _mint_jwt(REQUIRED))
+    assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_string_required_scopes_mean_the_same_without_jwt_auth(
+    app: SupersetApp,
+) -> None:
+    """A comma-separated string is split the way the JWT verifier splits it."""
+    _configure(app, [])
+    app.config.update(
+        MCP_AUTH_ENABLED=False,
+        MCP_REQUIRED_SCOPES="superset:read, superset:dashboard:read",
+    )
+    async with _client(
+        app, api_key_scopes=["superset:read", "superset:dashboard:read"]
+    ) as client:
+        accepted = await _initialize(client, "sst_both_scopes")
+    async with _client(app, api_key_scopes=["superset:read"]) as client:
+        refused = await _initialize(client, "sst_one_scope")
+    assert accepted.status_code == 200
+    _assert_insufficient_scope(refused)
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected"),
+    [
+        (None, []),
+        ([], []),
+        ("", []),
+        (["superset:read"], ["superset:read"]),
+        ([" superset:read ", ""], ["superset:read"]),
+        (
+            ("superset:read", "superset:chart:read"),
+            ["superset:read", "superset:chart:read"],
+        ),
+        ({"b", "a"}, ["a", "b"]),
+        (frozenset({"a"}), ["a"]),
+        ((" superset:read ", ""), ["superset:read"]),
+        ("superset:read superset:chart:read", ["superset:read", "superset:chart:read"]),
+        ('["superset:read"]', ["superset:read"]),
+    ],
+)
+def test_get_required_scopes_parses_the_setting(
+    app: SupersetApp, configured: Any, expected: list[str]
+) -> None:
+    app.config["MCP_REQUIRED_SCOPES"] = configured
+    assert _get_required_scopes(app) == expected
+
+
+def test_get_required_scopes_defaults_to_none_required(app: SupersetApp) -> None:
+    app.config.pop("MCP_REQUIRED_SCOPES", None)
+    assert _get_required_scopes(app) == []
+
+
+@pytest.mark.parametrize("configured", [5, True, {"superset:read": True}, object()])
+def test_malformed_required_scopes_refuse_startup_without_jwt_auth(
+    app: SupersetApp, configured: Any
+) -> None:
+    """A value that is not a string or a collection of scopes must not start
+    a server that checks no scopes."""
+    _configure(app, [])
+    app.config.update(MCP_AUTH_ENABLED=False, MCP_REQUIRED_SCOPES=configured)
+    with (
+        patch("superset.is_feature_enabled", return_value=True),
+        pytest.raises(MCPAuthConfigError, match="MCP_REQUIRED_SCOPES"),
+    ):
+        create_default_mcp_auth_factory(app)
 
 
 def _startup_warnings(app: SupersetApp, caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -286,11 +413,11 @@ def test_startup_warning_says_guest_tokens_are_refused(
 ) -> None:
     _configure(app, REQUIRED)
     app.config["MCP_API_KEY_ENABLED"] = False
-    warnings = _startup_warnings(app, caplog)
-    assert any(
-        "MCP_REQUIRED_SCOPES" in w and "guest" in w.lower() and "403" in w
-        for w in warnings
-    )
+    warnings = [w for w in _startup_warnings(app, caplog) if "MCP_REQUIRED_SCOPES" in w]
+    assert len(warnings) == 1
+    assert "guest" in warnings[0].lower()
+    assert "403" in warnings[0]
+    assert "API key" not in warnings[0]
 
 
 def test_both_scope_warnings_with_inherited_api_key_auth(
@@ -314,17 +441,28 @@ def test_no_required_scopes_warning_without_required_scopes(
     assert not any("MCP_REQUIRED_SCOPES" in w for w in warnings)
 
 
-def test_required_scopes_without_jwt_auth_warns_they_are_not_enforced(
+def test_required_scopes_without_jwt_auth_warn_they_are_enforced(
     app: SupersetApp, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Without JWT auth the composite verifier has no required scopes, so
-    MCP_REQUIRED_SCOPES is not enforced on API keys or guest tokens."""
+    """Without JWT auth the startup log says the same as with it: API keys
+    need the scopes and guest tokens are refused."""
     _configure(app, REQUIRED)
     app.config["MCP_AUTH_ENABLED"] = False
+    warnings = [w for w in _startup_warnings(app, caplog) if "MCP_REQUIRED_SCOPES" in w]
+    assert len(warnings) == 2
+    assert all("403" in w and REQUIRED[0] in w for w in warnings)
+    assert not any("not enforced" in w for w in warnings)
+    assert any("API key" in w for w in warnings)
+    assert any("guest" in w for w in warnings)
+
+
+def test_no_required_scopes_warning_without_jwt_auth_or_required_scopes(
+    app: SupersetApp, caplog: pytest.LogCaptureFixture
+) -> None:
+    _configure(app, [])
+    app.config["MCP_AUTH_ENABLED"] = False
     warnings = _startup_warnings(app, caplog)
-    scope_warnings = [w for w in warnings if "MCP_REQUIRED_SCOPES" in w]
-    assert scope_warnings
-    assert all("not enforced" in w for w in scope_warnings)
+    assert not any("MCP_REQUIRED_SCOPES" in w for w in warnings)
 
 
 def test_no_required_scopes_warning_when_only_jwt_auth_is_enabled(
@@ -337,14 +475,16 @@ def test_no_required_scopes_warning_when_only_jwt_auth_is_enabled(
     assert not any("MCP_REQUIRED_SCOPES" in w for w in warnings)
 
 
-def test_warn_required_scopes_ignores_a_verifier_without_required_scopes(
+def test_a_jwt_verifier_without_required_scopes_keeps_the_composite_unscoped(
     app: SupersetApp, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A verifier exposing no ``required_scopes`` is treated as not enforcing."""
+    """With a JWT verifier the composite follows that verifier, not config, so
+    API keys are never held to scopes the JWT path does not check."""
     app.config["MCP_REQUIRED_SCOPES"] = list(REQUIRED)
     with caplog.at_level(logging.WARNING, logger="superset.mcp_service.mcp_config"):
-        _warn_required_scopes(app, object(), api_key_enabled=True, guest_enabled=False)
-    assert any("not enforced" in r.getMessage() for r in caplog.records)
+        verifier = _build_composite_verifier(app, object())
+    assert verifier.required_scopes == []
+    assert not any("MCP_REQUIRED_SCOPES" in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.asyncio

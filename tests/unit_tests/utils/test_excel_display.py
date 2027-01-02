@@ -112,6 +112,30 @@ def test_d3_time_to_excel_unsupported_directives() -> None:
     assert d3_time_to_excel("week %W") is None
 
 
+@pytest.mark.parametrize(
+    "d3_format",
+    [
+        "local!%Y-%m-%d %H:%M:%S",
+        "local!%d-%m-%Y %H:%M:%S",
+        "local!%H:%M:%S",
+        # The chart trims the format, so this one is in the viewer's time too
+        " local!%H:%M",
+    ],
+)
+def test_d3_time_to_excel_skips_viewer_local_formats(d3_format: str) -> None:
+    """The viewer's time zone is unknown, so the cell keeps its default format."""
+    assert d3_time_to_excel(d3_format) is None
+    assert styles_from_table_form_data(
+        ["when", "day"],
+        {
+            "column_config": {
+                "when": {"d3TimeFormat": d3_format, "horizontalAlign": "right"},
+                "day": {"d3TimeFormat": d3_format},
+            }
+        },
+    ) == {"when": ExcelColumnDisplay(number_format=None, alignment="right")}
+
+
 def test_styles_from_table_form_data_generated_config() -> None:
     """Table column_config yields formats and alignment only for listed headers."""
     styles = styles_from_table_form_data(

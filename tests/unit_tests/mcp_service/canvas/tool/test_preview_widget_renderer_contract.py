@@ -42,8 +42,9 @@ from superset.canvas.data import PlacementData
 from superset.canvas.field_metadata import FieldMetadata
 from superset.mcp_service.canvas.tool.preview_widget import (
     _preview_widget_impl,
-    RENDERER_FAILURE_MESSAGE,
-    UNSUPPORTED_MESSAGE,
+    RENDERER_ANSWERED_NOTHING_REASON,
+    RENDERER_FAILED_REASON,
+    UNSUPPORTED_REASON,
 )
 from superset.models.canvas import Canvas
 from superset.utils import json
@@ -343,7 +344,9 @@ def test_a_widget_type_is_sent_url_encoded(renderer: StubRenderer) -> None:
 
     assert renderer.received[0].path == "/render/extensions.acme.kpi.kpi%20v2%2Fbeta"
     # The stub decodes it, knows no such type and answers 404.
-    assert result["warnings"] == [UNSUPPORTED_MESSAGE.format(widget_type=widget_type)]
+    assert result["not_rendered_reason"] == UNSUPPORTED_REASON.format(
+        widget_type=widget_type
+    )
 
 
 def test_an_echarts_widget_also_gets_its_option_and_repair_hints(
@@ -363,7 +366,7 @@ def test_an_echarts_widget_also_gets_its_option_and_repair_hints(
     ("widget_type", "status"),
     [("metric-tile", 501), ("extensions.acme.kpi.kpi", 404)],
 )
-def test_a_type_the_renderer_does_not_draw_is_a_warning_and_a_log(
+def test_a_type_the_renderer_does_not_draw_is_a_reason_and_a_log(
     renderer: StubRenderer,
     caplog: pytest.LogCaptureFixture,
     widget_type: str,
@@ -377,8 +380,11 @@ def test_a_type_the_renderer_does_not_draw_is_a_warning_and_a_log(
     assert [request.path for request in renderer.received] == [f"/render/{widget_type}"]
     assert image is None
     assert result["rendered"] is False
+    assert result["not_rendered_reason"] == UNSUPPORTED_REASON.format(
+        widget_type=widget_type
+    )
     assert result["row_count"] == 1
-    assert result["warnings"] == [UNSUPPORTED_MESSAGE.format(widget_type=widget_type)]
+    assert result["warnings"] == []
     assert "error" not in result
     [message] = logged(caplog)
     assert f"{renderer.url} answered {status} for widget type {widget_type!r}" in (
@@ -400,9 +406,9 @@ def test_a_wrong_base_path_is_logged_with_the_url_to_check(
         "/renderer/render/echarts",
     ]
     # Every type gets a 404, and each reads as a type the renderer doesn't draw.
-    assert [result["warnings"][-1] for result in results] == [
-        UNSUPPORTED_MESSAGE.format(widget_type="table"),
-        UNSUPPORTED_MESSAGE.format(widget_type="echarts"),
+    assert [result["not_rendered_reason"] for result in results] == [
+        UNSUPPORTED_REASON.format(widget_type="table"),
+        UNSUPPORTED_REASON.format(widget_type="echarts"),
     ]
     messages = logged(caplog)
     assert len(messages) == 2
@@ -426,8 +432,9 @@ def test_a_renderer_that_does_not_answer_in_time_is_given_up_on(
     assert len(renderer.received) == 1
     assert image is None
     assert result["rendered"] is False
+    assert result["not_rendered_reason"] == RENDERER_FAILED_REASON
     assert result["row_count"] == 1
-    assert result["warnings"] == [RENDERER_FAILURE_MESSAGE]
+    assert result["warnings"] == []
     assert logged(caplog) == ["Canvas widget renderer failed (ReadTimeout)"]
 
 
@@ -454,8 +461,9 @@ def test_a_failed_or_malformed_answer_is_not_a_type_it_does_not_draw(
 
     assert image is None
     assert result["rendered"] is False
+    assert result["not_rendered_reason"] == RENDERER_FAILED_REASON
     assert result["row_count"] == 1
-    assert result["warnings"] == [RENDERER_FAILURE_MESSAGE]
+    assert result["warnings"] == []
     assert "outline" not in result
     assert "checks" not in result
     # The failure's kind only: no URL, no answer.
@@ -475,7 +483,8 @@ def test_an_answer_with_nothing_of_the_right_type_is_not_a_check(
     for name in ("image", "outline", "checks", "option"):
         assert name not in result
     assert result["rendered"] is False
-    assert result["warnings"] == [RENDERER_FAILURE_MESSAGE]
+    assert result["not_rendered_reason"] == RENDERER_ANSWERED_NOTHING_REASON
+    assert result["warnings"] == []
     assert logged(caplog) == ["Canvas widget renderer answered with no layer asked for"]
 
 
