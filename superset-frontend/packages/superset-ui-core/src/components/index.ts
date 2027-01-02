@@ -140,7 +140,7 @@ export {
 export { Grid, Row, Col, type RowProps, type ColProps } from './Grid';
 export { IconButton, type IconButtonProps } from './IconButton';
 export * from './Tooltip';
-export { Tooltip as RawAntdTooltip } from 'antd';
+export { Tooltip as RawAntdTooltip, QRCode } from 'antd';
 export { IconTooltip, type IconTooltipProps } from './IconTooltip';
 export { InfoTooltip, type InfoTooltipProps } from './InfoTooltip';
 export {

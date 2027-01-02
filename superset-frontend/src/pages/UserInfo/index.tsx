@@ -36,6 +36,7 @@ import {
 import { Icons, Collapse, Descriptions } from '@superset-ui/core/components';
 import getBootstrapData from 'src/utils/getBootstrapData';
 import { ApiKeyList } from 'src/features/apiKeys/ApiKeyList';
+import { TotpSection } from 'src/features/userInfo/TotpSection';
 
 // Flask-AppBuilder's AUTH_DB, the only auth type with a local password
 const AUTH_DB = 1;
@@ -92,6 +93,9 @@ enum ModalType {
 
 export function UserInfo({ user }: { user: UserWithPermissionsAndRoles }) {
   const theme = useTheme();
+  const totpEnabled = Boolean(
+    getBootstrapData().common.conf.AUTH_SECOND_FACTOR_TOTP,
+  );
   const canResetPassword = getBootstrapData().common.conf.AUTH_TYPE === AUTH_DB;
   const [modalState, setModalState] = useState({
     resetPassword: false,
@@ -181,6 +185,7 @@ export function UserInfo({ user }: { user: UserWithPermissionsAndRoles }) {
             ...(isFeatureEnabled(FeatureFlag.FabApiKeyEnabled)
               ? ['apiKeys']
               : []),
+            ...(totpEnabled ? ['totp'] : []),
           ]}
           ghost
         >
@@ -238,6 +243,16 @@ export function UserInfo({ user }: { user: UserWithPermissionsAndRoles }) {
               key="apiKeys"
             >
               <ApiKeyList />
+            </Collapse.Panel>
+          )}
+          {totpEnabled && (
+            <Collapse.Panel
+              header={
+                <DescriptionTitle>{t('Authenticator app')}</DescriptionTitle>
+              }
+              key="totp"
+            >
+              <TotpSection />
             </Collapse.Panel>
           )}
         </Collapse>
