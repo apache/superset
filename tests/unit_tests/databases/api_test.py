@@ -5133,3 +5133,46 @@ def test_legacy_table_metadata_errors_sanitized_for_guest(
     response = client.get(url)
     assert response.status_code == 422
     assert "[SQL: SELECT 1]" in response.json["message"]
+
+
+@pytest.mark.parametrize(
+    ("masked_encrypted_extra", "expected_error"),
+    [
+        (json.dumps({"access_token": "tok"}), "Invalid service credentials"),
+        (json.dumps({"credentials_info": None}), "Invalid service credentials"),
+        (json.dumps({"credentials_info": "{bad"}), "Invalid service credentials"),
+        (json.dumps(["not", "a", "dict"]), "Missing service credentials"),
+    ],
+)
+def test_bigquery_dynamic_form_invalid_credentials_returns_4xx(
+    mocker: MockerFixture,
+    session: Session,
+    client: Any,
+    full_api_access: None,
+    masked_encrypted_extra: str,
+    expected_error: str,
+) -> None:
+    """Bad BigQuery encrypted_extra returns 422/400 instead of 500 on create/test."""
+    from superset.models.core import ConfigurationMethod, Database
+
+    Database.metadata.create_all(session.get_bind())  # pylint: disable=no-member
+    mock_create = mocker.patch("superset.databases.api.CreateDatabaseCommand")
+    mock_test = mocker.patch("superset.databases.api.TestConnectionDatabaseCommand")
+
+    payload = {
+        "database_name": "test_bigquery_bad_creds",
+        "engine": "bigquery",
+        "configuration_method": ConfigurationMethod.DYNAMIC_FORM,
+        "parameters": {},
+        "masked_encrypted_extra": masked_encrypted_extra,
+    }
+
+    create_response = client.post("/api/v1/database/", json=payload)
+    assert create_response.status_code == 422
+    assert expected_error in str(create_response.json["message"])
+    mock_create.assert_not_called()
+
+    test_response = client.post("/api/v1/database/test_connection/", json=payload)
+    assert test_response.status_code == 400
+    assert expected_error in str(test_response.json["message"])
+    mock_test.assert_not_called()

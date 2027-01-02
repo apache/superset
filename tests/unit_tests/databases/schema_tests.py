@@ -2346,3 +2346,104 @@ def test_update_schema_accepts_masked_key_that_is_not_a_jsonpath(
     loaded = DatabasePutSchema(database_id=1).load(payload)
 
     assert loaded["masked_encrypted_extra"] == payload["masked_encrypted_extra"]
+
+
+@pytest.mark.parametrize(
+    ("encrypted_extra", "expected_message"),
+    [
+        (None, "Missing service credentials"),
+        ({}, "Missing service credentials"),
+        ({"access_token": "tok"}, "Invalid service credentials"),
+        ({"credentials_info": None}, "Invalid service credentials"),
+        ({"credentials_info": "{not-json"}, "Invalid service credentials"),
+        ({"credentials_info": "[]"}, "Invalid service credentials"),
+        ({"credentials_info": "null"}, "Invalid service credentials"),
+        ({"credentials_info": ["not", "a", "dict"]}, "Invalid service credentials"),
+        (["not", "a", "dict"], "Invalid service credentials"),
+    ],
+)
+def test_datastore_build_sqlalchemy_uri_invalid_credentials(
+    encrypted_extra: Any,
+    expected_message: str,
+) -> None:
+    """Datastore URI construction rejects malformed credentials with ValidationError."""
+    from superset.db_engine_specs.datastore import (
+        DatastoreEngineSpec,
+        DatastoreParametersType,
+    )
+
+    parameters: DatastoreParametersType = {"credentials_info": {}, "query": {}}
+    with pytest.raises(ValidationError, match=expected_message):
+        DatastoreEngineSpec.build_sqlalchemy_uri(parameters, encrypted_extra)
+
+
+@pytest.mark.parametrize("engine", ["bigquery", "datastore"])
+@pytest.mark.parametrize(
+    ("masked_encrypted_extra", "expected_message"),
+    [
+        (json.dumps({"access_token": "tok"}), "Invalid service credentials"),
+        (json.dumps({"credentials_info": None}), "Invalid service credentials"),
+        (json.dumps({"credentials_info": "{bad"}), "Invalid service credentials"),
+        (json.dumps({"credentials_info": "[]"}), "Invalid service credentials"),
+        (json.dumps(["not", "a", "dict"]), "Missing service credentials"),
+        ({"credentials_info": {"project_id": "p"}}, "Missing service credentials"),
+        (123, "Missing service credentials"),
+    ],
+)
+def test_database_post_schema_rejects_malformed_gcp_encrypted_extra(
+    engine: str,
+    masked_encrypted_extra: Any,
+    expected_message: str,
+) -> None:
+    """Dynamic-form BigQuery/Datastore payloads raise ValidationError on bad creds."""
+    from superset.databases.schemas import DatabasePostSchema
+    from superset.models.core import ConfigurationMethod
+
+    payload = {
+        "database_name": "test_gcp_db",
+        "engine": engine,
+        "configuration_method": ConfigurationMethod.DYNAMIC_FORM,
+        "parameters": {},
+        "masked_encrypted_extra": masked_encrypted_extra,
+    }
+    with pytest.raises(ValidationError, match=expected_message):
+        DatabasePostSchema().load(payload)
+
+
+@pytest.mark.parametrize(
+    ("masked_encrypted_extra", "expected_message"),
+    [
+        (
+            json.dumps(["not", "a", "dict"]),
+            "Encrypted extra field must be a mapping from string keys to values.",
+        ),
+        (123, "Not a valid string."),
+    ],
+)
+def test_dynamic_form_non_object_encrypted_extra_reaches_field_validator(
+    dummy_engine: None,
+    masked_encrypted_extra: Any,
+    expected_message: str,
+) -> None:
+    """Non-object or non-string encrypted_extra triggers field validation cleanly."""
+    from superset.databases.schemas import DatabasePostSchema
+    from superset.models.core import ConfigurationMethod
+
+    payload = {
+        "database_name": "test_dummy_db",
+        "engine": "dummy",
+        "configuration_method": ConfigurationMethod.DYNAMIC_FORM,
+        "parameters": {
+            "username": "u",
+            "password": "p",
+            "host": "localhost",
+            "port": 5432,
+            "database": "db",
+        },
+        "masked_encrypted_extra": masked_encrypted_extra,
+    }
+    with pytest.raises(ValidationError) as exc_info:
+        DatabasePostSchema().load(payload)
+    assert expected_message in str(
+        exc_info.value.messages_dict["masked_encrypted_extra"]
+    )

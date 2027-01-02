@@ -20,7 +20,6 @@ from __future__ import annotations
 import logging
 import re
 import sys
-import urllib
 from collections.abc import Callable
 from datetime import datetime
 from re import Pattern
@@ -43,7 +42,10 @@ from sqlalchemy.sql.expression import table as sql_table
 
 from superset.constants import TimeGrain
 from superset.databases.schemas import encrypted_field_properties, EncryptedString
-from superset.databases.utils import make_url_safe
+from superset.databases.utils import (
+    build_service_account_sqlalchemy_uri,
+    make_url_safe,
+)
 from superset.db_engine_specs.base import (
     BaseEngineSpec,
     BasicPropertiesType,
@@ -58,7 +60,7 @@ from superset.errors import SupersetError, SupersetErrorType
 from superset.exceptions import SupersetException
 from superset.sql.parse import LimitMethod, SQLScript, Table
 from superset.superset_typing import FetchedRows, ResultSetColumnType
-from superset.utils import core as utils, json
+from superset.utils import core as utils
 from superset.utils.fetch_memory_cap import is_fetch_memory_cap_disabled
 from superset.utils.hashing import hash_from_str
 
@@ -1184,21 +1186,11 @@ class BigQueryEngineSpec(BaseEngineSpec):  # pylint: disable=too-many-public-met
         parameters: BigQueryParametersType,
         encrypted_extra: dict[str, Any] | None = None,
     ) -> str:
-        query = parameters.get("query", {})
-        query_params = urllib.parse.urlencode(query)
-
-        if encrypted_extra:
-            credentials_info = encrypted_extra.get("credentials_info")
-            if isinstance(credentials_info, str):
-                credentials_info = json.loads(credentials_info)
-            project_id = credentials_info.get("project_id")
-        if not encrypted_extra:
-            raise ValidationError("Missing service credentials")
-
-        if project_id:
-            return f"{cls.default_driver}://{project_id}/?{query_params}"
-
-        raise ValidationError("Invalid service credentials")
+        return build_service_account_sqlalchemy_uri(
+            cls.default_driver,
+            parameters,
+            encrypted_extra,
+        )
 
     @classmethod
     def get_parameters_from_uri(
