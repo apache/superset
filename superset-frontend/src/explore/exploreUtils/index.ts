@@ -539,9 +539,19 @@ export const getSimpleSQLExpression = (
     const firstValue =
       isMulti && Array.isArray(comparator) ? comparator[0] : comparator;
     const comparatorArray = ensureIsArray(comparator);
+    // Pattern operators compare text, so numeric-looking patterns such as
+    // '0012' stay quoted.
+    const isPatternOperator = [
+      'LIKE',
+      'ILIKE',
+      'NOT LIKE',
+      'NOT ILIKE',
+    ].includes(operator);
     const isString =
       firstValue !== undefined &&
-      (typeof firstValue === 'boolean' || Number.isNaN(Number(firstValue)));
+      (isPatternOperator ||
+        typeof firstValue === 'boolean' ||
+        Number.isNaN(Number(firstValue)));
     const quote = isString ? "'" : '';
     const [prefix, suffix] = isMulti ? ['(', ')'] : ['', ''];
     if (comparatorArray.length > 0 && showComparator) {
@@ -551,7 +561,11 @@ export const getSimpleSQLExpression = (
             // Chart label maps and pivot keys stringify numeric dimensions
             // (Python str(): '2024', '20.0', '1.50', '1e-05', big integers).
             // Keep plain decimal literals bare for strict numeric comparisons.
-            if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(val)) {
+            // Pattern operators compare text, so they never take this shortcut.
+            if (
+              !isPatternOperator &&
+              /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(val)
+            ) {
               return val;
             }
             return `'${val.replace(/'/g, "''")}'`;
