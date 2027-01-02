@@ -18,6 +18,7 @@ import io
 import sys
 from decimal import Decimal, DivisionByZero, InvalidOperation, localcontext
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -592,3 +593,160 @@ def test_compare_unsigned_percentage_zero_baseline(
 
     value = result["percentage__current__previous"].iloc[0]
     assert value == expected or (pd.isna(value) and pd.isna(expected))
+
+
+def test_compare_unsigned_ratio() -> None:
+    """Ratio on unsigned columns divides without wrapping or rounding away."""
+    df = pd.DataFrame(
+        {
+            "current": pd.array([50, 2**63], dtype="uint64"),
+            "previous": pd.array([100, 2**62], dtype="uint64"),
+        }
+    )
+
+    result = pp.compare(
+        df,
+        source_columns=["current"],
+        compare_columns=["previous"],
+        compare_type=PPC.RAT,
+    )
+
+    assert result["ratio__current__previous"].tolist() == [0.5, 2.0]
+
+
+def test_compare_unsigned_above_int64_max() -> None:
+    """
+    Values above the signed 64-bit maximum keep their exact difference.
+
+    One past ``np.iinfo(np.int64).max`` minus one lands back on the maximum,
+    and the maximum-plus-one itself is returned exactly rather than wrapping
+    negative; only a difference too large for any 64-bit integer falls back
+    to float64.
+    """
+    int64_max = np.iinfo(np.int64).max
+    # Build via numpy: a plain list mixing small and huge Python integers is
+    # inferred through int64 by pd.array and the huge value wraps.
+    df = pd.DataFrame(
+        {
+            "current": np.array([int64_max + 1, int64_max + 1, 0], dtype=np.uint64),
+            "previous": np.array([1, 0, 2**64 - 1], dtype=np.uint64),
+        }
+    )
+
+    result = pp.compare(
+        df,
+        source_columns=["current"],
+        compare_columns=["previous"],
+        compare_type=PPC.DIFF,
+    )
+
+    column = result["difference__current__previous"]
+    assert column.iloc[0] == int64_max
+    assert column.iloc[1] == int64_max + 1
+    assert column.iloc[2] == float(-(2**64 - 1))
+    assert column.dtype != object
+
+
+@pytest.mark.parametrize(
+    "compare_type, expected, expected_dtype",
+    [
+        (PPC.DIFF, [2**62, pd.NA], "Int64"),
+        (PPC.PCT, [1.0, float("nan")], "float64"),
+    ],
+)
+def test_compare_nullable_unsigned_large_value_with_missing(
+    compare_type: PPC, expected: list[object], expected_dtype: str
+) -> None:
+    """
+    A large nullable-unsigned value and a missing one in the same column.
+
+    The difference falls back to ``Int64`` (the inputs are too large for a
+    plain signed cast, which would wrap) and keeps ``pd.NA``; the percentage
+    is a float, so the missing row is NaN there.
+    """
+    df = pd.DataFrame(
+        {
+            "current": pd.array([2**63, pd.NA], dtype="UInt64"),
+            "previous": pd.array([2**62, 3], dtype="UInt64"),
+        }
+    )
+
+    result = pp.compare(
+        df,
+        source_columns=["current"],
+        compare_columns=["previous"],
+        compare_type=compare_type,
+    )
+
+    column = result[f"{compare_type}__current__previous"]
+    assert str(column.dtype) == expected_dtype
+    assert column.iloc[0] == expected[0]
+    if expected_dtype == "Int64":
+        assert column.iloc[1] is pd.NA
+    else:
+        assert pd.isna(column.iloc[1])
+
+
+@pytest.mark.parametrize(
+    "compare_type, unsigned_expected, decimal_expected",
+    [
+        (PPC.DIFF, [-1, 0], [Decimal("6"), Decimal("-2")]),
+        (PPC.PCT, [-0.5, 0.0], [1.5, -0.4]),
+    ],
+)
+def test_compare_decimal_and_unsigned_columns_in_same_frame(
+    compare_type: PPC,
+    unsigned_expected: list[float],
+    decimal_expected: list[object],
+) -> None:
+    """Decimal columns keep exact arithmetic alongside unsigned columns."""
+    df = pd.DataFrame(
+        {
+            "current": pd.array([1, 5], dtype="uint64"),
+            "previous": pd.array([2, 5], dtype="uint64"),
+            "decimal_current": [Decimal("10"), Decimal("3")],
+            "decimal_previous": [Decimal("4"), Decimal("5")],
+        }
+    )
+
+    result = pp.compare(
+        df,
+        source_columns=["current", "decimal_current"],
+        compare_columns=["previous", "decimal_previous"],
+        compare_type=compare_type,
+    )
+
+    unsigned_column = result[f"{compare_type}__current__previous"]
+    decimal_column = result[f"{compare_type}__decimal_current__decimal_previous"]
+    assert unsigned_column.tolist() == unsigned_expected
+    assert unsigned_column.dtype != object
+    assert decimal_column.tolist() == decimal_expected
+
+
+@pytest.mark.parametrize("compare_type", [PPC.DIFF, PPC.PCT, PPC.RAT])
+@pytest.mark.parametrize("drop_original_columns", [False, True])
+def test_compare_unsigned_preserves_multi_index_names(
+    compare_type: PPC, drop_original_columns: bool
+) -> None:
+    """Named two-level index and column levels survive an unsigned compare."""
+    df = pd.DataFrame(
+        {
+            ("current", "UK"): pd.array([1, 5], dtype="uint64"),
+            ("previous", "UK"): pd.array([2, 5], dtype="uint64"),
+        },
+        index=pd.MultiIndex.from_tuples(
+            [("UK", 1), ("UK", 2)], names=["region", "day"]
+        ),
+    )
+    df.columns.names = ["metric", "country"]
+
+    result = pp.compare(
+        df,
+        source_columns=["current"],
+        compare_columns=["previous"],
+        compare_type=compare_type,
+        drop_original_columns=drop_original_columns,
+    )
+
+    assert result.index.names == ["region", "day"]
+    assert result.columns.names == ["metric", "country"]

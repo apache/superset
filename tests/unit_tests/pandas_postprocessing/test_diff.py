@@ -145,3 +145,20 @@ def test_diff():
     post_df = diff(df=timeseries_df2, columns={"y": "y", "z": "z"}, axis=1)
     assert post_df.columns.tolist() == ["label", "y", "z"]
     assert series_to_list(post_df["z"]) == [0.0, 2.0, 8.0, 6.0]
+
+
+def test_diff_unsigned_preserves_multi_index_names() -> None:
+    """Named two-level index and column levels survive an unsigned diff."""
+    df = pd.DataFrame(
+        {("v", "UK"): pd.array([3, 1], dtype="uint64")},
+        index=pd.MultiIndex.from_tuples(
+            [("UK", 1), ("UK", 2)], names=["region", "day"]
+        ),
+    )
+    df.columns.names = ["metric", "country"]
+
+    result = diff(df, columns={"v": "delta"})
+
+    assert result.index.names == ["region", "day"]
+    assert result.columns.names == ["metric", "country"]
+    assert result[("delta", "UK")].iloc[1] == -2.0

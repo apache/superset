@@ -16,11 +16,13 @@
 # under the License.
 
 from pandas import concat, DataFrame, to_numeric
-from pandas.api.types import is_unsigned_integer_dtype
 
 from superset.constants import PandasAxis
 from superset.utils.pandas_postprocessing.utils import (
     _append_columns,
+    _with_axis_names,
+    is_unsigned_dtype,
+    signed_numeric_series,
     validate_column_args,
 )
 
@@ -35,9 +37,10 @@ def diff(
     """
     Calculate row-by-row or column-by-column difference for select columns.
 
-    Unsigned values are subtracted as Python integers to prevent wrapping, then
-    converted back to numeric columns for subsequent post-processing. Large
-    differences can round to float64, as on the signed path.
+    Unsigned values go through the shared signed conversion (see
+    ``signed_numeric_series``) to prevent wrapping, then are converted back
+    to numeric columns for subsequent post-processing. Large differences can
+    round to float64, as on the signed path.
 
     :param df: DataFrame on which the diff will be based.
     :param columns: columns on which to perform diff, mapping source column to
@@ -51,31 +54,36 @@ def diff(
     :raises InvalidPostProcessingError: If the request in incorrect
     """
     df_diff = df[columns.keys()]
-    # Object integers subtract exactly without unsigned wrap or uint64 rounding.
-    unsigned_mask = [is_unsigned_integer_dtype(dtype) for dtype in df_diff.dtypes]
+    unsigned_mask = [is_unsigned_dtype(dtype) for dtype in df_diff.dtypes]
     if any(unsigned_mask):
-        df_diff = concat(
-            [
-                df_diff.iloc[:, idx].astype(object)
-                if is_unsigned
-                else df_diff.iloc[:, idx]
-                for idx, is_unsigned in enumerate(unsigned_mask)
-            ],
-            axis=1,
+        df_diff = _with_axis_names(
+            concat(
+                [
+                    signed_numeric_series(df_diff.iloc[:, idx])
+                    if is_unsigned
+                    else df_diff.iloc[:, idx]
+                    for idx, is_unsigned in enumerate(unsigned_mask)
+                ],
+                axis=1,
+            ),
+            df_diff,
         )
     df_diff = df_diff.diff(periods=periods, axis=axis)
     if any(unsigned_mask):
-        # Later steps such as contribution and resample skip object columns.
-        df_diff = df_diff.infer_objects()
+        # Later steps such as contribution and resample skip object columns,
+        # and expect float64 here, so unsigned-origin object/Int64 results
+        # are coerced back exactly as before the shared conversion existed.
+        # No infer_objects(): it can infer uint64 for a column mixing huge
+        # positive and negative Python integers and wrap the negatives.
         changed = False
         coerced_cols = []
         for idx, is_unsigned in enumerate(unsigned_mask):
             series = df_diff.iloc[:, idx]
-            if is_unsigned and series.dtype == object:
+            if is_unsigned and (series.dtype == object or str(series.dtype) == "Int64"):
                 coerced_cols.append(to_numeric(series).astype("float64"))
                 changed = True
             else:
                 coerced_cols.append(series)
         if changed:
-            df_diff = concat(coerced_cols, axis=1)
-    return _append_columns(df, df_diff, columns)
+            df_diff = _with_axis_names(concat(coerced_cols, axis=1), df_diff)
+    return _with_axis_names(_append_columns(df, df_diff, columns), df)

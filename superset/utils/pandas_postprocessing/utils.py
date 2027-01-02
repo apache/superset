@@ -22,7 +22,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from flask_babel import gettext as _
-from pandas import DataFrame, NamedAgg
+from pandas import DataFrame, NamedAgg, Series
+from pandas.api.types import is_numeric_dtype, is_unsigned_integer_dtype
 
 from superset.constants import TimeGrain
 from superset.exceptions import InvalidPostProcessingError
@@ -140,6 +141,46 @@ FLAT_COLUMN_SEPARATOR = ", "
 
 def _is_multi_index_on_columns(df: DataFrame) -> bool:
     return isinstance(df.columns, pd.MultiIndex)
+
+
+def is_unsigned_dtype(dtype: Any) -> bool:
+    """Whether a dtype (or array-like) holds unsigned integers."""
+    return is_unsigned_integer_dtype(dtype)
+
+
+def signed_numeric_series(series: Series) -> Series:
+    """
+    Return an unsigned series in a dtype that can hold negative results.
+
+    Subtracting in an unsigned dtype wraps a decline around the top of the
+    range instead of going negative, so ``compare`` and ``diff`` both convert
+    through here and cannot drift apart. Values that fit in a signed 64-bit
+    integer become ``int64`` (``Int64`` for nullable dtypes, keeping
+    ``pd.NA``); larger values become Python integers, which stay exact above
+    ``np.iinfo(np.int64).max`` where a plain ``astype("Int64")`` would wrap.
+    Non-unsigned series are returned unchanged.
+    """
+    if not is_numeric_dtype(series.dtype) or not is_unsigned_dtype(series.dtype):
+        return series
+    present = series.dropna()
+    if present.empty or present.max() <= np.iinfo(np.int64).max:
+        return series.astype("int64" if isinstance(series.dtype, np.dtype) else "Int64")
+    return series.astype(object)
+
+
+def _with_axis_names(result: DataFrame, source: DataFrame) -> DataFrame:
+    """
+    Restore the index/column level names of ``source`` onto ``result``.
+
+    Rebuilding a frame column by column (``pd.concat`` of series) keeps the
+    labels but drops MultiIndex level names, turning e.g. ``["region",
+    "day"]`` into ``[None, None]``.
+    """
+    if result.index.nlevels == source.index.nlevels:
+        result.index.names = source.index.names
+    if result.columns.nlevels == source.columns.nlevels:
+        result.columns.names = source.columns.names
+    return result
 
 
 def scalar_to_sequence(val: Any) -> Sequence[str]:
