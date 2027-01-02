@@ -818,7 +818,7 @@ export default function useChildren({
       const update = (change: (old: ChildrenEntry) => ChildrenEntry) =>
         setEntries(previous => {
           const old = previous.get(key);
-          if (!old || old.status !== 'loaded' || old.rows !== entry.rows)
+          if (old?.status !== 'loaded' || old.rows !== entry.rows)
             return previous;
           return new Map(previous).set(key, change(old));
         });

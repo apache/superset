@@ -48,7 +48,7 @@ function restoreUnambiguousNumbers(sheet: WorkSheet): void {
       return;
     }
     const cell = sheet[cellRef];
-    if (!cell || cell.t !== 's' || typeof cell.v !== 'string') {
+    if (cell?.t !== 's' || typeof cell.v !== 'string') {
       return;
     }
     if (thousands === '.' && cell.v.includes('.')) {

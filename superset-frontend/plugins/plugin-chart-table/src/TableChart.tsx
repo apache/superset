@@ -251,7 +251,7 @@ function cellBackground({
   theme: SupersetTheme;
 }) {
   if (!colorPositiveNegative) {
-    return `${theme.colorFill}`;
+    return theme.colorFill;
   }
 
   // colord accepts any CSS color token, where a hex alpha suffix needs a
@@ -660,7 +660,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
 
   const isActiveFilterValue = useCallback(
     function isActiveFilterValue(key: string, val: DataRecordValue) {
-      if (!filters || !filters[key]) return false;
+      if (!filters?.[key]) return false;
       return filters[key].some(filterVal => {
         if (filterVal === val) return true;
         // DateWithFormatter extends Date — compare by time value
@@ -701,7 +701,7 @@ export default function TableChart<D extends DataRecord = DataRecord>(
           const valueLabels = filterValues.map(value =>
             isTimestamp ? timestampFormatter(value) : value,
           );
-          labelElements.push(`${valueLabels.join(', ')}`);
+          labelElements.push(valueLabels.join(', '));
         }
       });
 

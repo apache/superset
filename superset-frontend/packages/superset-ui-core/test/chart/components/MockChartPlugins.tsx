@@ -18,7 +18,7 @@
  */
 
 /* eslint-disable max-classes-per-file */
-import { QueryFormData, ChartMetadata, ChartPlugin } from '@superset-ui/core';
+import { ChartMetadata, ChartPlugin } from '@superset-ui/core';
 import { useTheme } from '@apache-superset/core/theme';
 
 const DIMENSION_STYLE = {
@@ -77,7 +77,7 @@ export const ChartKeys = {
   BUGGY: 'buggy-chart',
 };
 
-export class DiligentChartPlugin extends ChartPlugin<QueryFormData> {
+export class DiligentChartPlugin extends ChartPlugin {
   constructor() {
     super({
       metadata: new ChartMetadata({
@@ -94,7 +94,7 @@ function identity<T>(x: T) {
   return x;
 }
 
-export class LazyChartPlugin extends ChartPlugin<QueryFormData> {
+export class LazyChartPlugin extends ChartPlugin {
   constructor() {
     super({
       metadata: new ChartMetadata({
@@ -109,7 +109,7 @@ export class LazyChartPlugin extends ChartPlugin<QueryFormData> {
   }
 }
 
-export class SlowChartPlugin extends ChartPlugin<QueryFormData> {
+export class SlowChartPlugin extends ChartPlugin {
   constructor() {
     super({
       metadata: new ChartMetadata({
@@ -127,7 +127,7 @@ export class SlowChartPlugin extends ChartPlugin<QueryFormData> {
   }
 }
 
-export class BuggyChartPlugin extends ChartPlugin<QueryFormData> {
+export class BuggyChartPlugin extends ChartPlugin {
   constructor() {
     super({
       metadata: new ChartMetadata({

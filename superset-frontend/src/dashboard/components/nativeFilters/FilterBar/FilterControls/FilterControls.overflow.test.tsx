@@ -204,10 +204,9 @@ const buildHorizontalState = (
   },
   charts: {},
   nativeFilters: {
-    filters: filters.reduce(
-      (acc, f) => ({ ...acc, [f.id]: f }),
-      {} as Record<string, ReturnType<typeof createSelectNativeFilter>>,
-    ),
+    filters: filters.reduce<
+      Record<string, ReturnType<typeof createSelectNativeFilter>>
+    >((acc, f) => ({ ...acc, [f.id]: f }), {}),
     filtersState: {},
   },
   dataMask: {},
@@ -219,7 +218,7 @@ const buildDataMaskSelected = (
   filters: ReturnType<typeof createSelectNativeFilter>[],
   withValueIds: string[] = [],
 ): DataMaskStateWithId =>
-  filters.reduce(
+  filters.reduce<DataMaskStateWithId>(
     (acc, f) => ({
       ...acc,
       [f.id]: {
@@ -230,7 +229,7 @@ const buildDataMaskSelected = (
         extraFormData: {},
       },
     }),
-    {} as DataMaskStateWithId,
+    {},
   );
 
 const renderHorizontal = (
@@ -825,10 +824,9 @@ test('keeps native controls reachable in row or More popover with real DropdownC
       },
     },
     nativeFilters: {
-      filters: filters.reduce(
-        (acc, f) => ({ ...acc, [f.id]: f }),
-        {} as Record<string, ReturnType<typeof createSelectNativeFilter>>,
-      ),
+      filters: filters.reduce<
+        Record<string, ReturnType<typeof createSelectNativeFilter>>
+      >((acc, f) => ({ ...acc, [f.id]: f }), {}),
       filtersState: {},
     },
     dataMask: {},

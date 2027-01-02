@@ -677,8 +677,7 @@ export const stepsAside = (
 ): boolean =>
   !chromeAbove &&
   depth > 0 &&
-  placement !== undefined &&
-  placement.row === 1 &&
+  placement?.row === 1 &&
   placement.col + placement.colSpan - 1 === columns;
 
 /**

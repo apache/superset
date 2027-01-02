@@ -186,8 +186,7 @@ const addInvisibleParents = (layout: Layout, item: string) => [
   ...Object.values(layout)
     .filter(
       val =>
-        val.parents &&
-        val.parents[val.parents.length - 1] === item &&
+        val.parents?.[val.parents.length - 1] === item &&
         !isShowTypeInTree(layout[val.parents[val.parents.length - 1]]),
     )
     .map(({ id }) => id),

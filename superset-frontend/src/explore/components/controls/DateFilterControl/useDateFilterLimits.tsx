@@ -196,7 +196,7 @@ export function useDateFilterLimitsState({
   /** On open: the draft starts from the applied check, and presets are checked. */
   function checkOnOpen(value: string) {
     setDraftCheck(
-      appliedCheck && appliedCheck.timeRange === value
+      appliedCheck?.timeRange === value
         ? { ...appliedCheck, seeded: true }
         : null,
     );

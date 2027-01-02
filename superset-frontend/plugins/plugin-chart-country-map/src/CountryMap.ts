@@ -258,7 +258,7 @@ function CountryMap(element: HTMLElement, props: CountryMapProps) {
   const getNameOfRegion = function getNameOfRegion(
     feature: GeoFeature,
   ): string {
-    if (feature && feature.properties) {
+    if (feature?.properties) {
       if (feature.properties.ID_2) {
         return feature.properties.NAME_2 || '';
       }

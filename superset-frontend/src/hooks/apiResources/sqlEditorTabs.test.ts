@@ -76,18 +76,14 @@ test('puts api request with formData', async () => {
     .options?.body as FormData;
   expect(formData.get('database_id')).toBe(`${expectedQueryEditor.dbId}`);
   expect(formData.get('schema')).toBe(
-    JSON.stringify(`${expectedQueryEditor.schema}`),
+    JSON.stringify(expectedQueryEditor.schema),
   );
-  expect(formData.get('sql')).toBe(
-    JSON.stringify(`${expectedQueryEditor.sql}`),
-  );
-  expect(formData.get('label')).toBe(
-    JSON.stringify(`${expectedQueryEditor.name}`),
-  );
+  expect(formData.get('sql')).toBe(JSON.stringify(expectedQueryEditor.sql));
+  expect(formData.get('label')).toBe(JSON.stringify(expectedQueryEditor.name));
   expect(formData.get('query_limit')).toBe(`${expectedQueryEditor.queryLimit}`);
   expect(formData.has('latest_query_id')).toBe(false);
   expect(formData.get('template_params')).toBe(
-    JSON.stringify(`${expectedQueryEditor.templateParams}`),
+    JSON.stringify(expectedQueryEditor.templateParams),
   );
   expect(formData.get('hide_left_bar')).toBe(
     `${expectedQueryEditor.hideLeftBar}`,

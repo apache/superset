@@ -25,10 +25,8 @@ export default function getChartIdsFromLayout(
   return Object.values(layout).reduce(
     (chartIds: number[], currentComponent) => {
       if (
-        currentComponent &&
-        currentComponent.type === CHART_TYPE &&
-        currentComponent.meta &&
-        currentComponent.meta.chartId
+        currentComponent?.type === CHART_TYPE &&
+        currentComponent.meta?.chartId
       ) {
         chartIds.push(currentComponent.meta.chartId);
       }

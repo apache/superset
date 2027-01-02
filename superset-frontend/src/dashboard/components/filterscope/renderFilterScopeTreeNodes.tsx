@@ -53,7 +53,7 @@ function traverse({
   selectedChartId,
 }: TraverseParams): FilterScopeTreeNode {
   const { label, value, type, children } = currentNode;
-  if (children && children.length) {
+  if (children?.length) {
     const updatedChildren = children.map(child =>
       traverse({ currentNode: child, selectedChartId }),
     );

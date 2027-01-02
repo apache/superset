@@ -53,7 +53,7 @@ export const useFilters = () => {
 
   return useMemo(
     () =>
-      filterConfiguration.reduce((acc, filter: Filter) => {
+      filterConfiguration.reduce<Filters>((acc, filter: Filter) => {
         const localizedName = localizedNativeFilterNames?.[filter.id];
         return {
           ...acc,
@@ -63,7 +63,7 @@ export const useFilters = () => {
             ...(localizedName ? { localizedName } : {}),
           },
         };
-      }, {} as Filters),
+      }, {}),
     [filterConfiguration, preselectedNativeFilters, localizedNativeFilterNames],
   );
 };

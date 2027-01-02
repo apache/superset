@@ -138,7 +138,7 @@ export default function makeApi<
         result = await response.json();
         // if response json has an "error" field
         if (result && typeof result === 'object' && 'error' in result) {
-          return handleError(result as SupersetApiErrorPayload);
+          return await handleError(result as SupersetApiErrorPayload);
         }
       }
       const typedResult = result as ParsedResponseType<T>;

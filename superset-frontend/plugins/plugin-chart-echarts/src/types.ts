@@ -103,7 +103,7 @@ export type LegendFormData = {
   legendType: LegendType;
   showLegend: boolean;
   legendSort: 'asc' | 'desc' | null;
-  showSelectorLegend: boolean;
+  showSelectorLegend: boolean | null;
 };
 
 export type HighlightFormData = {

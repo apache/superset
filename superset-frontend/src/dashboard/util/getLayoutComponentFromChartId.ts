@@ -26,9 +26,7 @@ export default function getLayoutComponentFromChartId(
 ): LayoutItem | undefined {
   return Object.values(layout).find(
     currentComponent =>
-      currentComponent &&
-      currentComponent.type === CHART_TYPE &&
-      currentComponent.meta &&
-      currentComponent.meta.chartId === chartId,
+      currentComponent?.type === CHART_TYPE &&
+      currentComponent?.meta.chartId === chartId,
   );
 }

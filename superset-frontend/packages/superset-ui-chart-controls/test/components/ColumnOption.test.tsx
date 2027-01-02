@@ -53,7 +53,7 @@ test('shows a label with verbose_name', () => {
   const { container } = setup();
   const lbl = container.getElementsByClassName('option-label');
   expect(lbl).toHaveLength(1);
-  expect(`${lbl[0].textContent}`).toEqual(defaultProps.column.verbose_name);
+  expect(lbl[0].textContent).toEqual(defaultProps.column.verbose_name);
 });
 test('shows SQL Popover trigger', () => {
   const { getByTestId } = setup();

@@ -637,7 +637,7 @@ export function Menu({
           // localized label coincides with a parent key (e.g. the "SQL Editor"
           // child labeled "SQL Lab" under the "SQL Lab" category) doesn't
           // collide with that parent. Fall back to the label when no name.
-          key: child.name ?? `${child.label}`,
+          key: child.name ?? child.label,
           icon: asIcon(child.icon),
           // A folded command item has a handler and no address. Without this
           // branch it would render as a link to `undefined` -- the overflow

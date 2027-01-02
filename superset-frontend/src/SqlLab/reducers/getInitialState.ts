@@ -76,7 +76,7 @@ export default function getInitialState({
    */
   tabStateIds.forEach(({ id, label }) => {
     let queryEditor: QueryEditor;
-    if (activeTab && activeTab.id === id) {
+    if (activeTab?.id === id) {
       queryEditor = {
         version: activeTab.extra_json?.version ?? QueryEditorVersion.V1,
         id: id.toString(),

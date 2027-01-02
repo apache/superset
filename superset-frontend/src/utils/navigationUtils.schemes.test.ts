@@ -45,19 +45,19 @@ jest.setTimeout(20000);
 //   - build(): returns the raw URL string; piecewise to dodge linters
 const DANGEROUS_SCHEMES: ReadonlyArray<{ label: string; build: () => string }> =
   [
-    { label: 'data:', build: () => `${'data:'}text/html,<script>1</script>` },
-    { label: 'vbscript:', build: () => `${'vbscript:'}msgbox(1)` },
-    { label: 'file:', build: () => `${'file:'}///etc/passwd` },
-    { label: 'blob:', build: () => `${'blob:'}https://evil.example.com/abc` },
-    { label: 'chrome:', build: () => `${'chrome:'}//settings` },
-    { label: 'about:', build: () => `${'about:'}blank` },
+    { label: 'data:', build: () => `data:text/html,<script>1</script>` },
+    { label: 'vbscript:', build: () => `vbscript:msgbox(1)` },
+    { label: 'file:', build: () => `file:///etc/passwd` },
+    { label: 'blob:', build: () => `blob:https://evil.example.com/abc` },
+    { label: 'chrome:', build: () => `chrome://settings` },
+    { label: 'about:', build: () => `about:blank` },
     // Uppercase scheme — case-insensitivity is a known bypass class for
     // origin/scheme allow-lists. Pin that the prefix path is taken
     // regardless of case (the SAFE_NAVIGATION_URL_RE is case-insensitive
     // for the http/ftp branches; data: / vbscript: must fall through to
     // the leading-slash branch via ensureAppRoot).
-    { label: 'DATA:', build: () => `${'DATA:'}text/html,<script>1</script>` },
-    { label: 'VBScript:', build: () => `${'VBScript:'}msgbox(1)` },
+    { label: 'DATA:', build: () => `DATA:text/html,<script>1</script>` },
+    { label: 'VBScript:', build: () => `VBScript:msgbox(1)` },
   ];
 
 let openSpy: jest.SpyInstance;

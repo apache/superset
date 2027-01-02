@@ -236,7 +236,7 @@ export default function transformProps(
     return tooltipHtml(rows, title, focusedSeries);
   };
 
-  const onFocusedSeries = (index?: number | undefined) => {
+  const onFocusedSeries = (index?: number) => {
     focusedSeries = index;
   };
 

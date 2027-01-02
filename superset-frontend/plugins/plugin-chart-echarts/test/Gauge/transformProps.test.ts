@@ -1013,9 +1013,7 @@ test('preserves the exact legacy radius when showAxisLabel is true, omitted, or 
   const legacySeries = getGaugeSeries();
   const explicitTrueSeries = getGaugeSeries({ showAxisLabel: true });
   const undefinedSeries = getGaugeSeries({ showAxisLabel: undefined });
-  const nullSeries = getGaugeSeries({
-    showAxisLabel: null as unknown as boolean,
-  });
+  const nullSeries = getGaugeSeries({ showAxisLabel: null });
 
   // For width=800, height=600, fontSize=14, min=0, max=100, splitNumber=10:
   // axisLabelLength=2, axisLineWidth=14, axisTickLength=3.5

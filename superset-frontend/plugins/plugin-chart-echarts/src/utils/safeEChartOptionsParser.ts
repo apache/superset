@@ -421,11 +421,7 @@ export function parseEChartOptions(input: string | undefined): ParseResult {
     throw new EChartOptionsParseError(err.message, 'parse_error', [], err.loc);
   }
 
-  if (
-    !ast.body ||
-    ast.body.length !== 1 ||
-    ast.body[0].type !== 'ExpressionStatement'
-  ) {
+  if (ast.body?.length !== 1 || ast.body[0].type !== 'ExpressionStatement') {
     throw new EChartOptionsParseError(
       'Input must be a single object literal expression (e.g., { key: value })',
       'parse_error',

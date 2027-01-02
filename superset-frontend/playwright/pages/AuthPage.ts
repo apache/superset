@@ -127,7 +127,7 @@ export class AuthPage {
       }
 
       const sessionCookie = await this.getSessionCookie();
-      if (sessionCookie && sessionCookie.value) {
+      if (sessionCookie?.value) {
         // Success - session cookie has landed
         return;
       }

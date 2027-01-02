@@ -125,8 +125,7 @@ export default function MatrixifyDimensionControl(
     setLoadingValues(false);
     if (
       !value?.dimension ||
-      !datasource ||
-      !datasource.id ||
+      !datasource?.id ||
       (selectionMode !== 'members' && selectionMode !== 'all') ||
       isAllWithMetric
     ) {

@@ -531,6 +531,22 @@ test("a non-fraction result aggregation keeps the metric's own custom formatter"
   expect(currencyFormatter).toHaveBeenCalledWith(20);
 });
 
+test('a leaf cell uses its metric formatter when an earlier field has no formatter', () => {
+  const pivotData = new PivotData({
+    data: [
+      { store: 'A', Metric: 'SUM(sales)', value: 10, __metricKey: 'Metric' },
+    ],
+    rows: ['store'],
+    cols: ['Metric'],
+    vals: ['value'],
+    aggregateFunction: 'Median',
+    customFormatters: { Metric: { 'SUM(sales)': currencyFmt } },
+  });
+
+  const agg = pivotData.getAggregator(['A'], ['SUM(sales)']);
+  expect(agg.format(agg.value(), agg)).toBe('$10.00');
+});
+
 test('"... as Fraction of ..." keeps its own percentage even when a custom formatter is configured', () => {
   // The fraction result aggregations render their own ratio, the same as
   // the legacy `showValuesAs` percent modes -- a per-metric custom

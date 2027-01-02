@@ -475,7 +475,7 @@ export default function PivotTableChart(props: PivotTableProps) {
 
   const isActiveFilterValue = useCallback(
     (key: string, val: DataRecordValue) => {
-      if (!selectedFilters || !selectedFilters[key]) return false;
+      if (!selectedFilters?.[key]) return false;
       return selectedFilters[key].some((filterVal: DataRecordValue) => {
         if (filterVal === val) return true;
         if (filterVal instanceof Date && val instanceof Date) {

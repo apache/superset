@@ -66,12 +66,12 @@ const removeAdhocFilterDuplicates = (filters: AdhocFilter[]) => {
               isEqual(existingFilter.comparator, adhocFilter.comparator)))),
     );
 
-  return filters.reduce((acc, filter) => {
+  return filters.reduce<AdhocFilter[]>((acc, filter) => {
     if (!isDuplicate(filter, acc)) {
       acc.push(filter);
     }
     return acc;
-  }, [] as AdhocFilter[]);
+  }, []);
 };
 
 const mergeFilterBoxToFormData = (

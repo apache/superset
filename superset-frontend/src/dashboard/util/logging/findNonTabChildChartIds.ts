@@ -33,16 +33,11 @@ function findNonTabChildChartIds({
 }: FindNonTabChildChartIdsParams): number[] {
   const chartIds: number[] = [];
   function recurseFromNode(node: LayoutItem | undefined): void {
-    if (node && node.type === CHART_TYPE) {
-      if (node.meta && node.meta.chartId) {
+    if (node?.type === CHART_TYPE) {
+      if (node?.meta.chartId) {
         chartIds.push(node.meta.chartId);
       }
-    } else if (
-      node &&
-      node.type !== TABS_TYPE &&
-      node.children &&
-      node.children.length
-    ) {
+    } else if (node?.type !== TABS_TYPE && node?.children?.length) {
       node.children.forEach(childId => {
         const child = layout[childId];
         if (child) {

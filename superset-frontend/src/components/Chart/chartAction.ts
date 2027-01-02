@@ -1148,7 +1148,7 @@ export function refreshChart(
     dispatch: ChartThunkDispatch,
     getState: () => RootState,
   ): Promise<void> => {
-    const chart = (getState().charts || {})[chartKey];
+    const chart = getState()?.charts?.[chartKey];
     if (!chart) {
       return Promise.resolve();
     }

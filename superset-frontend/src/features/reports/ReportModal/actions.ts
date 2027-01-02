@@ -104,7 +104,7 @@ export function fetchUISpecificReport({
       },
     ],
   });
-  return function fetchUISpecificReportThunk(dispatch: Dispatch<AnyAction>) {
+  return function fetchUISpecificReportThunk(dispatch: Dispatch) {
     return SupersetClient.get({
       endpoint: `/api/v1/report/?q=${queryParams}`,
     })
@@ -160,7 +160,7 @@ export interface AddReportAction {
 }
 
 export const addReport =
-  (report: Partial<ReportObject>) => (dispatch: Dispatch<AnyAction>) =>
+  (report: Partial<ReportObject>) => (dispatch: Dispatch) =>
     SupersetClient.post({
       endpoint: `/api/v1/report/`,
       jsonPayload: report,
@@ -182,7 +182,7 @@ export interface SubscribeReportAction {
 }
 
 export const subscribeReport =
-  (report: Partial<ReportObject>) => (dispatch: Dispatch<AnyAction>) =>
+  (report: Partial<ReportObject>) => (dispatch: Dispatch) =>
     SupersetClient.post({
       endpoint: `/api/v1/report/subscribe`,
       jsonPayload: report,
@@ -208,8 +208,7 @@ export interface EditReportAction {
 }
 
 export const editReport =
-  (id: number, report: Partial<ReportObject>) =>
-  (dispatch: Dispatch<AnyAction>) =>
+  (id: number, report: Partial<ReportObject>) => (dispatch: Dispatch) =>
     SupersetClient.put({
       endpoint: `/api/v1/report/${id}`,
       jsonPayload: report,
@@ -266,7 +265,7 @@ export interface DeleteReportAction {
 }
 
 export function deleteActiveReport(report: DeletableReport) {
-  return function deleteActiveReportThunk(dispatch: Dispatch<AnyAction>) {
+  return function deleteActiveReportThunk(dispatch: Dispatch) {
     return SupersetClient.delete({
       endpoint: encodeURI(`/api/v1/report/${report.id}`),
     })

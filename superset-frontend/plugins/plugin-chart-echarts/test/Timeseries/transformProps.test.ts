@@ -750,7 +750,7 @@ const seriesQueriesData: ChartDataResponseResult[] = [
   ),
 ];
 
-const totalStackedValues = seriesQueriesData[0].data.reduce(
+const totalStackedValues = seriesQueriesData[0].data.reduce<number[]>(
   (totals, currentStack) => {
     const total = Object.keys(currentStack).reduce((stackSum, key) => {
       if (key === '__timestamp') return stackSum;
@@ -760,7 +760,7 @@ const totalStackedValues = seriesQueriesData[0].data.reduce(
     totals.push(total);
     return totals;
   },
-  [] as number[],
+  [],
 );
 
 test('Does transformProps transform series correctly should show labels when showValue is true', () => {
@@ -1481,6 +1481,22 @@ test('moves a visible horizontal Plain legend into a custom HTML legend and rest
   expect(customLegend?.items.every(item => item.selected)).toBe(true);
   expect(customLegend?.items.every(item => Boolean(item.color))).toBe(true);
   expect('contentHeight' in transformed).toBe(false);
+});
+
+test('keeps the plain legend selectors when the saved setting is null', () => {
+  const transformed = transformProps(
+    createTestChartProps({
+      formData: {
+        ...formData,
+        legendOrientation: LegendOrientation.Top,
+        legendType: LegendType.Plain,
+        showLegend: true,
+        showSelectorLegend: null,
+      },
+    }),
+  );
+
+  expect(getCustomLegend(transformed)?.showSelectors).toBe(true);
 });
 
 test('hides legend selector buttons when showSelectorLegend is false', () => {

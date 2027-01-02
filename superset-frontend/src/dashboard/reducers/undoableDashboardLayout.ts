@@ -90,7 +90,7 @@ const TRACKED_ACTIONS: string[] = [
  */
 
 // Wrapper reducer that filters actions before they reach the dashboardLayout reducer
-const layoutOnlyReducer: Reducer<DashboardLayout, AnyAction> = (
+const layoutOnlyReducer: Reducer<DashboardLayout> = (
   state: DashboardLayout | undefined,
   action: AnyAction,
 ): DashboardLayout => {
@@ -101,15 +101,13 @@ const layoutOnlyReducer: Reducer<DashboardLayout, AnyAction> = (
   return dashboardLayout(state || {}, action);
 };
 
-const baseUndoableReducer: Reducer<
-  StateWithHistory<DashboardLayout>,
-  AnyAction
-> = undoable(layoutOnlyReducer, {
-  // +1 because length of history seems max out at limit - 1
-  // +1 again so we can detect if we've exceeded the limit
-  limit: UNDO_LIMIT + 2,
-  ignoreInitialState: true,
-});
+const baseUndoableReducer: Reducer<StateWithHistory<DashboardLayout>> =
+  undoable(layoutOnlyReducer, {
+    // +1 because length of history seems max out at limit - 1
+    // +1 again so we can detect if we've exceeded the limit
+    limit: UNDO_LIMIT + 2,
+    ignoreInitialState: true,
+  });
 
 /*
  * A valid dashboard layout always contains the root component. Undo/redo must
@@ -121,7 +119,7 @@ const baseUndoableReducer: Reducer<
  * before the dashboard has hydrated.
  */
 const isValidLayout = (layout?: DashboardLayout): boolean =>
-  Boolean(layout && layout[DASHBOARD_ROOT_ID]);
+  Boolean(layout?.[DASHBOARD_ROOT_ID]);
 
 /*
  * Wraps the redux-undo reducer to keep the dashboard layout undo history sound:
@@ -139,7 +137,7 @@ const isValidLayout = (layout?: DashboardLayout): boolean =>
  *    it (e.g. undoLayoutAction) don't misread an emptied stack as a clean,
  *    fully-reverted dashboard and silently drop the unsaved-changes guard.
  */
-const undoableReducer: Reducer<StateWithHistory<DashboardLayout>, AnyAction> = (
+const undoableReducer: Reducer<StateWithHistory<DashboardLayout>> = (
   state,
   action,
 ) => {

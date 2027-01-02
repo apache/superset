@@ -668,7 +668,7 @@ const transformProps = (
               percentDifferenceNum,
               comparisonColorScheme,
             );
-            item[`${origCol.key}`] = {
+            item[origCol.key] = {
               mainArrow: arrow,
               arrowColor,
               backgroundColor,

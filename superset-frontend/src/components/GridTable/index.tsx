@@ -63,8 +63,7 @@ export function GridTable<RecordType extends object>({
       const keyEvent = event as KeyboardEvent | undefined;
       if (
         !document.getSelection?.()?.toString?.() &&
-        keyEvent &&
-        keyEvent.key === 'c' &&
+        keyEvent?.key === 'c' &&
         (keyEvent.ctrlKey || keyEvent.metaKey)
       ) {
         const columns =

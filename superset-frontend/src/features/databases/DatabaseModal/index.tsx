@@ -1662,7 +1662,7 @@ const DatabaseModal: FunctionComponent<DatabaseModalProps> = props => {
             onClick={() => setDatabaseModel(database.name)}
             buttonText={database.name}
             icon={dbImages?.[database.engine] || ''}
-            key={`${database.name}`}
+            key={database.name}
           />
         ))}
     </div>

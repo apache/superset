@@ -45,7 +45,7 @@ export interface PluginFilterSelectCustomizeProps {
   defaultValue?: SelectValue;
   enableEmptyFilter: boolean;
   inverseSelection: boolean;
-  creatable: boolean;
+  creatable: boolean | null;
   multiSelect: boolean;
   defaultToFirstItem: boolean;
   autoSelectSingleValue?: boolean;

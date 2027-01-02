@@ -167,7 +167,7 @@ function ButtonInner(props: ButtonProps, ref: Ref<HTMLElement>) {
 
   let renderedChildren = [];
 
-  if (element && element.type === Fragment) {
+  if (element?.type === Fragment) {
     renderedChildren = Children.toArray(element.props.children);
   } else {
     renderedChildren = Children.toArray(children);

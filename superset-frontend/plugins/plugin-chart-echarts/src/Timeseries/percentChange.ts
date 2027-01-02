@@ -77,14 +77,14 @@ export function rebaseSeriesData(
   // See docs/decisions/echarts-category-axis-ordering.md.
   const baselineIndex = data.findIndex(([x]) => x === baselineX);
   let baselineValue: number | null = null;
-  data.forEach(([x, y], index) => {
-    if (y == null) return;
+  for (const [index, [x, y]] of data.entries()) {
+    if (y == null) continue;
     const atOrBefore =
       baselineIndex >= 0 ? index <= baselineIndex : x <= baselineX;
     if (atOrBefore || baselineValue === null) {
       baselineValue = y;
     }
-  });
+  }
   if (baselineValue === null || baselineValue === -1) {
     return data.map(([x]) => [x, null]);
   }

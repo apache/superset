@@ -322,6 +322,25 @@ test.each([
   },
 );
 
+test('shows scroll legend selectors when saved form data omits the selector setting', () => {
+  const savedFormData: Partial<EchartsTimeseriesFormData> = {
+    ...defaultFormData,
+    legendType: LegendType.Scroll,
+    showLegend: true,
+  };
+  delete savedFormData.showSelectorLegend;
+  render(
+    <EchartsTimeseries
+      {...defaultProps}
+      echartOptions={{ legend: { data: ['Alpha', 'Beta'] } }}
+      formData={savedFormData as EchartsTimeseriesFormData}
+    />,
+  );
+
+  expect(screen.getByRole('button', { name: 'All' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Inverse' })).toBeInTheDocument();
+});
+
 test('keeps the top axis title clear of the right legend controls', () => {
   const props = {
     ...defaultProps,

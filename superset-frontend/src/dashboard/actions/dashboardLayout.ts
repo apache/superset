@@ -280,7 +280,7 @@ export function handleComponentDrop(dropResult: DropResult) {
     }
 
     const { source, destination } = dropResult;
-    const droppedOnRoot = destination && destination.id === DASHBOARD_ROOT_ID;
+    const droppedOnRoot = destination?.id === DASHBOARD_ROOT_ID;
     const isNewComponent = source.id === NEW_COMPONENTS_SOURCE_ID;
     const dashboardRoot = getState().dashboardLayout.present[DASHBOARD_ROOT_ID];
     const rootChildId = dashboardRoot?.children
@@ -299,8 +299,7 @@ export function handleComponentDrop(dropResult: DropResult) {
       // Dashboard does not allow top-level tab become nested tab, to avoid
       // nested tab inside nested tab.
       source.type === TABS_TYPE &&
-      destination &&
-      destination.type === TABS_TYPE &&
+      destination?.type === TABS_TYPE &&
       source.id === rootChildId &&
       destination.id !== rootChildId
     ) {
@@ -331,8 +330,7 @@ export function handleComponentDrop(dropResult: DropResult) {
       if (
         (sourceComponent.type === TABS_TYPE ||
           sourceComponent.type === ROW_TYPE) &&
-        sourceComponent.children &&
-        sourceComponent.children.length === 0
+        sourceComponent.children?.length === 0
       ) {
         const parentId = findParentId({
           childId: source.id,

@@ -144,7 +144,7 @@ export const useHeaderReportMenuItems = ({
   };
 
   // If no report exists, show "Set up email report" option
-  if (!report || !report.id) {
+  if (!report?.id) {
     return {
       key: 'email-report-setup',
       type: 'submenu' as const,

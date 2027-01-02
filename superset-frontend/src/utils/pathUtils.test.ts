@@ -233,10 +233,9 @@ test('ensureAppRoot should block javascript: and data: schemes (XSS prevention)'
   const { ensureAppRoot } = await loadPathUtils('/superset/');
 
   // Dangerous schemes must NOT pass through — they get prefixed to neutralise them.
-  // Build the literals via concatenation so the linter's no-script-url rule
-  // does not flag this intentional test input.
-  const jsUrl = `${'javascript'}:alert(1)`;
-  const dataUrl = `${'data'}:text/html,<h1>xss</h1>`;
+  // oxlint-disable-next-line no-script-url -- intentional test input
+  const jsUrl = `javascript:alert(1)`;
+  const dataUrl = `data:text/html,<h1>xss</h1>`;
   expect(ensureAppRoot(jsUrl)).toBe(`/superset/${jsUrl}`);
   expect(ensureAppRoot(dataUrl)).toBe(`/superset/${dataUrl}`);
 });

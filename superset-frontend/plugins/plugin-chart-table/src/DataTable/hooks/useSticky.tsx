@@ -134,7 +134,7 @@ function StickyWrap({
 }) {
   const theme = useTheme();
 
-  if (!table || table.type !== 'table') {
+  if (table?.type !== 'table') {
     throw new Error('<StickyWrap> must have only one <table> element as child');
   }
   let thead: Thead | undefined;

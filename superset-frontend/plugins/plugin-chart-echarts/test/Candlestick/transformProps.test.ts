@@ -244,19 +244,24 @@ test('falls back to the temporal column when x_axis is unset but granularity_sql
   ]);
 });
 
-test('applies increase and decrease colors', () => {
-  const series = extractSeries(buildProps());
-  expect(series[0]).toEqual(
-    expect.objectContaining({
-      itemStyle: {
-        color: '#5ac189',
-        color0: '#e04355',
-        borderColor: '#5ac189',
-        borderColor0: '#e04355',
-      },
-    }),
-  );
-});
+test.each([undefined, null])(
+  'applies increase and decrease colors when color by direction is %s',
+  colorByDirection => {
+    const series = extractSeries(
+      buildProps({ color_by_direction: colorByDirection }),
+    );
+    expect(series[0]).toEqual(
+      expect.objectContaining({
+        itemStyle: {
+          color: '#5ac189',
+          color0: '#e04355',
+          borderColor: '#5ac189',
+          borderColor0: '#e04355',
+        },
+      }),
+    );
+  },
+);
 
 test('resolves a hex increase/decrease color carried over from another chart type', () => {
   // `normalizeRgbaColor` tolerates a hex string left over from switching

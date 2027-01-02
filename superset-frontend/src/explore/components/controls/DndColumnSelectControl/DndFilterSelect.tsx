@@ -188,7 +188,7 @@ const DndFilterSelect = (props: DndFilterSelectProps) => {
   );
 
   useEffect(() => {
-    if (datasource && datasource.type === 'table') {
+    if (datasource?.type === 'table') {
       const dbId = datasource.database?.id;
       const {
         datasource_name: name,

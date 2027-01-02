@@ -83,7 +83,7 @@
     "@types/react": "^19.1.8",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.95.0",
-    "oxlint-tsgolint": "^7.0.2009",
+    "tsrs": "^7.1.0",
     "typescript": "7.1.2",
     "webpack": "^5.113.0"
   },

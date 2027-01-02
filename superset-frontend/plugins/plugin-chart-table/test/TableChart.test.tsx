@@ -79,7 +79,7 @@ const barWidth = (bar: Element): number => {
     );
   const width = rules
     .map(rule => (rule as CSSStyleRule).style.width)
-    .find(value => value && value.endsWith('%'));
+    .find(value => value?.endsWith('%'));
   // The rule under test only ever emits percentages, so a missing one means
   // the width declaration never reached the element.
   expect(width).toMatch(/%$/);

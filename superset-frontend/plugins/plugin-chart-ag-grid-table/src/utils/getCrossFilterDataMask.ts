@@ -164,7 +164,7 @@ export const getCrossFilterDataMask = ({
       const valueLabels = filterValues.map(value =>
         isTimestamp ? timestampFormatter(value) : value,
       );
-      labelElements.push(`${valueLabels.join(', ')}`);
+      labelElements.push(valueLabels.join(', '));
     }
   });
 

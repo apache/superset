@@ -254,7 +254,7 @@ const useTreeData = ({
   const fetchAndStoreTableSchema = useCallback(
     (id: string, preferCacheValue: boolean) => {
       const parsedNode = parseTreeNodeId(id);
-      if (!parsedNode || parsedNode.type !== 'table') {
+      if (parsedNode?.type !== 'table') {
         return;
       }
       const { dbId: parsedDbId, schema, tableName: table } = parsedNode;

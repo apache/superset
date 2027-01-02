@@ -235,8 +235,7 @@ export default function transformProps(chartProps: ChartProps) {
     };
   }
   const clusterer = new Supercluster<PointProperties, ClusterProperties>(opts);
-  // Disable strict typecheck on load since Supercluster typings have namespace issues with esModuleInterop
-  clusterer.load(geoJSON.features as any);
+  clusterer.load(geoJSON.features);
   const selectedMap = getMapProviderMapStyle({
     mapProvider,
     maplibreStyle,

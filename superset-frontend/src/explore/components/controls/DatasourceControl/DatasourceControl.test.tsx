@@ -365,14 +365,12 @@ test('Click on View in SQL Lab', async () => {
   });
 
   expect(getByTestId('mock-sqllab-route')).toBeInTheDocument();
-  expect(JSON.parse(`${getByTestId('mock-sqllab-route').textContent}`)).toEqual(
-    {
-      requestedQuery: {
-        datasourceKey: `${mockDatasource.id}__${mockDatasource.type}`,
-        sql: mockDatasource.sql,
-      },
+  expect(JSON.parse(getByTestId('mock-sqllab-route').textContent)).toEqual({
+    requestedQuery: {
+      datasourceKey: `${mockDatasource.id}__${mockDatasource.type}`,
+      sql: mockDatasource.sql,
     },
-  );
+  });
 });
 
 test('Should open a different menu when datasource=query', async () => {

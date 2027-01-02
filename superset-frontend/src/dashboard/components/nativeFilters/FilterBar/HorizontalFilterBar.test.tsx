@@ -139,18 +139,17 @@ const buildStateWithFilters = (
   },
   charts: {},
   nativeFilters: {
-    filters: filters.reduce(
-      (acc, f) => ({ ...acc, [f.id]: f }),
-      {} as Record<string, ReturnType<typeof createSelectNativeFilter>>,
-    ),
+    filters: filters.reduce<
+      Record<string, ReturnType<typeof createSelectNativeFilter>>
+    >((acc, f) => ({ ...acc, [f.id]: f }), {}),
     filtersState: {},
   },
-  dataMask: filters.reduce(
+  dataMask: filters.reduce<Record<string, unknown>>(
     (acc, f) => ({
       ...acc,
       [f.id]: { id: f.id, filterState: { value: null }, extraFormData: {} },
     }),
-    {} as Record<string, unknown>,
+    {},
   ),
   sliceEntities: { slices: {} },
   datasources: {},

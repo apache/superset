@@ -140,11 +140,7 @@ const createFetchResourceMethod =
           value: string | number;
           extra?: Record<string, unknown>;
         }) => {
-          if (
-            loggedUser &&
-            value === loggedUser.value &&
-            text === loggedUser.label
-          ) {
+          if (value === loggedUser?.value && text === loggedUser?.label) {
             fetchedLoggedUser = true;
             loggedUserExtra = extra;
           } else {

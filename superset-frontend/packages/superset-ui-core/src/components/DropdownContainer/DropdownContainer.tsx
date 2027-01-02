@@ -113,7 +113,7 @@ export const DropdownContainer = forwardRef(
     }, [current?.children, items.length]);
 
     const reduceItems = (items: DropdownItem[]): [DropdownItem[], string[]] =>
-      items.reduce(
+      items.reduce<[DropdownItem[], string[]]>(
         ([items, ids], item) => {
           items.push({
             id: item.id,
@@ -122,7 +122,7 @@ export const DropdownContainer = forwardRef(
           ids.push(item.id);
           return [items, ids];
         },
-        [[], []] as [DropdownItem[], string[]],
+        [[], []],
       );
 
     const [notOverflowedItems, notOverflowedIds] = useMemo(

@@ -26,8 +26,7 @@ export default function findFirstParentContainerId(
   // DASHBOARD_GRID_TYPE or TABS_TYPE?
   let parent = layout[DASHBOARD_ROOT_ID];
   if (
-    parent &&
-    parent.children.length &&
+    parent?.children.length &&
     layout[parent.children[0]].type === TABS_TYPE
   ) {
     const tabs = layout[parent.children[0]];

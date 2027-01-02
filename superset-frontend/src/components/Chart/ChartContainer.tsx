@@ -17,7 +17,7 @@
  * under the License.
  */
 import { connect } from 'react-redux';
-import { bindActionCreators, Dispatch, AnyAction } from 'redux';
+import { bindActionCreators, Dispatch } from 'redux';
 
 import { selectAsyncModeOverride } from 'src/utils/asyncMode';
 import type { StateWithAsyncModeOverride } from 'src/utils/asyncMode';
@@ -35,7 +35,7 @@ function mapStateToProps(state: StateWithAsyncModeOverride) {
   return { asyncModeOverride: selectAsyncModeOverride(state) };
 }
 
-function mapDispatchToProps(dispatch: Dispatch<AnyAction>) {
+function mapDispatchToProps(dispatch: Dispatch) {
   return {
     actions: bindActionCreators(
       {

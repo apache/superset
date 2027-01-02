@@ -86,7 +86,7 @@ export default function AdhocFilterOption({
         onRemove={() =>
           onRemoveFilter({
             stopPropagation: () => {},
-          } as React.MouseEvent<Element, MouseEvent>)
+          } as React.MouseEvent)
         }
         onMoveLabel={onMoveLabel}
         onDropLabel={onDropLabel}

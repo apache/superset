@@ -196,13 +196,14 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
   } = props;
   const {
     enableEmptyFilter,
-    creatable,
+    creatable: configuredCreatable,
     multiSelect,
     showSearch,
     inverseSelection,
     defaultToFirstItem,
     searchAllOptions,
   } = formData;
+  const creatable = configuredCreatable ?? true;
   const operatorType = formData.operatorType ?? SelectFilterOperatorType.Exact;
   const isAutoSelectEnabled =
     appSection !== AppSection.FilterConfigModal &&
@@ -478,9 +479,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     return [
       t('Only the first %s values are listed.', data.length),
       searchAllOptions ? t('Type to search all of them.') : undefined,
-      creatable !== false
-        ? t('You can enter a value that is not listed.')
-        : undefined,
+      creatable ? t('You can enter a value that is not listed.') : undefined,
     ]
       .filter(Boolean)
       .join(' ');
@@ -542,7 +541,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
       value,
       isNewOption: false,
     }));
-    if (creatable !== false && filterState.value) {
+    if (creatable && filterState.value) {
       ensureIsArray(filterState.value)
         .filter(v => v != null && !hasOption(v, baseOptions, true))
         .forEach(v => {
@@ -556,7 +555,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
     const unquotedSearch = stripSurroundingQuotes(deferredSearchInput);
     if (
       unquotedSearch &&
-      creatable !== false &&
+      creatable &&
       !hasOption(unquotedSearch, uniqueOptions, true)
     ) {
       return [
@@ -1117,7 +1116,7 @@ export default function PluginFilterSelect(props: PluginFilterSelectProps) {
           key={resetToken}
           allowClear
           autoClearSearchValue
-          allowNewOptions={creatable !== false}
+          allowNewOptions={creatable}
           allowNewOptionsOnPaste={multiSelect && searchAllOptions}
           allowSelectAll={!searchAllOptions}
           stableSelectAll={!searchAllOptions}

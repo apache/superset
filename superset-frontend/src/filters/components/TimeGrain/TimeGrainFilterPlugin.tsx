@@ -53,12 +53,12 @@ export default function PluginFilterTimegrain(
   const [value, setValue] = useState<string[]>(defaultValue ?? []);
   const durationMap = useMemo(
     () =>
-      data.reduce(
+      data.reduce<{ [key in string]: string }>(
         (agg, { duration, name }: { duration: string; name: string }) => ({
           ...agg,
           [duration]: name,
         }),
-        {} as { [key in string]: string },
+        {},
       ),
     [JSON.stringify(data)],
   );

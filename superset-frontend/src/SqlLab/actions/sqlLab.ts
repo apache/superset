@@ -418,7 +418,7 @@ export function querySuccess(query: Query, results: SqlExecuteResponse) {
 export function logFailedQuery(
   query: Query,
   errors?: SupersetError[],
-): SqlLabThunkAction<void> {
+): SqlLabThunkAction {
   return function (dispatch) {
     const eventData = {
       has_err: true,
@@ -455,7 +455,7 @@ export function queryFailed(
   msg: string,
   link?: string,
   errors?: SupersetError[],
-): SqlLabThunkAction<void> {
+): SqlLabThunkAction {
   return function (dispatch) {
     dispatch(logFailedQuery(query, errors));
     dispatch(createQueryFailedAction(query, msg, link, errors));
@@ -764,7 +764,7 @@ export function syncQueryEditor(
       if (databaseWasRemoved && localStorageTables.length > 0) {
         dispatch({ type: REMOVE_TABLES, tables: localStorageTables });
       }
-      return Promise.all([
+      return await Promise.all([
         ...(databaseWasRemoved
           ? []
           : localStorageTables.map((table: Table) =>

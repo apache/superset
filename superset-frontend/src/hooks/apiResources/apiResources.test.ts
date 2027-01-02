@@ -36,7 +36,7 @@ const nameToAllCaps = (thing: any) => ({
 });
 
 jest.mock('@superset-ui/core', () => ({
-  ...jest.requireActual<any>('@superset-ui/core'),
+  ...jest.requireActual('@superset-ui/core'),
   makeApi: jest
     .fn()
     .mockReturnValue(jest.fn().mockResolvedValue(fakeApiResult)),

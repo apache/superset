@@ -33,7 +33,7 @@ const config = controlPanel;
 
 const getControl = (controlName: string) => {
   for (const section of config.controlPanelSections) {
-    if (section && section.controlSetRows) {
+    if (section?.controlSetRows) {
       for (const row of section.controlSetRows) {
         for (const control of row) {
           if (

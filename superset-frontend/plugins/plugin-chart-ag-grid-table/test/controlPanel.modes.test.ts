@@ -18,7 +18,6 @@
  */
 import {
   BaseControlConfig,
-  ControlType,
   ControlPanelsContainerProps,
   ControlPanelState,
   ControlSetItem,
@@ -29,9 +28,7 @@ import {
 import { QueryMode, FeatureFlag, DatasourceType } from '@superset-ui/core';
 import config from '../src/controlPanel';
 
-function resolveControl(
-  item: ControlSetItem,
-): BaseControlConfig<ControlType> | undefined {
+function resolveControl(item: ControlSetItem): BaseControlConfig | undefined {
   if (typeof item === 'string') return sharedControls[item];
   if (!item || !('name' in item)) return undefined;
   return {
@@ -57,7 +54,7 @@ function state(mode: QueryMode | 'tree', serverPagination: boolean) {
   } as unknown as ControlPanelsContainerProps & ControlPanelState;
 }
 
-function findControl(name: string): BaseControlConfig<ControlType> {
+function findControl(name: string): BaseControlConfig {
   for (const section of config.controlPanelSections) {
     if (!section) continue;
     for (const item of section.controlSetRows.flat()) {

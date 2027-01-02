@@ -409,7 +409,7 @@ function AnnotationLayer({
         .filter(
           (chart: { id: number; slice_name: string; viz_type: string }) => {
             const metadata = registry.get(chart.viz_type);
-            return metadata && metadata.canBeAnnotationType(annotationType);
+            return metadata?.canBeAnnotationType(annotationType);
           },
         )
         .map((chart: { id: number; slice_name: string; viz_type: string }) => ({

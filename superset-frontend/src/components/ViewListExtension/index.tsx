@@ -45,7 +45,7 @@ const ViewListExtension = ({ viewId, viewProps }: ViewListExtensionProps) => {
   return (
     <>
       {viewItems
-        .filter(view => view && typeof view.id !== 'undefined')
+        .filter(view => typeof view?.id !== 'undefined')
         .map(view => (
           <React.Fragment key={view.id}>
             {resolveView(view.id, viewProps)}

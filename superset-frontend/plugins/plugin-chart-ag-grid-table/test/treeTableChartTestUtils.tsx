@@ -403,7 +403,7 @@ export function routeSteps(total = 3) {
             item_desc: `Step ${index}`,
             result: 'ok',
           }));
-          if (query.orderby[1]?.[1] === false) all.reverse();
+          if (!(query.orderby[1]?.[1] ?? true)) all.reverse();
           return {
             data: ids.includes('S1')
               ? all.slice(offset, offset + (n ?? total))

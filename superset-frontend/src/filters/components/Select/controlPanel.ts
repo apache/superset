@@ -62,7 +62,7 @@ export const isStringOperatorColumn = (
     return true;
   }
   const column = columns.find(col => col.column_name === columnName);
-  if (!column || column.type_generic == null) {
+  if (column?.type_generic == null) {
     return true;
   }
   return column.type_generic === GenericDataType.String;

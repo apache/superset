@@ -214,7 +214,7 @@ function TimeSeriesColumnControl({
     setState(prev => ({ ...prev, yAxisBounds }));
   }, []);
 
-  const textSummary = useCallback(() => `${propLabel ?? ''}`, [propLabel]);
+  const textSummary = useCallback(() => propLabel ?? '', [propLabel]);
 
   const formRow = useCallback(
     (

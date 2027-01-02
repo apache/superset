@@ -681,7 +681,7 @@ function TableCollection<T extends object>({
 
   const handleTableChange = useCallback(
     (_pagination: any, _filters: any, sorter: SorterResult) => {
-      if (sorter && sorter.field) {
+      if (sorter?.field) {
         // Convert array field back to dot notation for nested fields
         const fieldId = Array.isArray(sorter.field)
           ? sorter.field.join('.')

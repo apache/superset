@@ -70,7 +70,7 @@ const openSelect = async () => {
 const typeIntoSelect = async (text: string) => {
   const select = getSelect();
   await userEvent.clear(select);
-  return await userEvent.type(select, text, { delay: 10 });
+  return userEvent.type(select, text, { delay: 10 });
 };
 
 const findOption = (text: string) =>

@@ -231,7 +231,7 @@ export default function transformProps(
     legendMargin,
     orientation: legendOrientation,
     show: showLegend,
-    showSelectors: showSelectorLegend !== false,
+    showSelectors: showSelectorLegend ?? true,
     theme,
     type: legendType,
   });
@@ -270,7 +270,7 @@ export default function transformProps(
           selected: legendState?.[name] !== false,
         })),
         orientation: legendOrientation,
-        showSelectors: showSelectorLegend !== false,
+        showSelectors: showSelectorLegend ?? true,
       }
     : undefined;
 
@@ -322,7 +322,7 @@ export default function transformProps(
         legendOrientation,
         nativeLegendVisible,
         theme,
-        showSelectorLegend !== false,
+        showSelectorLegend ?? true,
         false,
         legendState,
       ),

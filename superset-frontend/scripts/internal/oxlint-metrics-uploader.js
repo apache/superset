@@ -91,10 +91,7 @@ function parseOxlintResult(results, ruleIdPrefixes) {
       const ruleData = metricsByRule[ruleId] || { count: 0 };
       ruleData.count += 1;
 
-      if (
-        !ruleIdPrefixes ||
-        (ruleIdPrefixes && ruleIdPrefixes.includes(pluginId))
-      ) {
+      if (!ruleIdPrefixes || ruleIdPrefixes?.includes(pluginId)) {
         metricsByRule[ruleId] = ruleData;
         occurrencesData.push({
           rule: ruleId,

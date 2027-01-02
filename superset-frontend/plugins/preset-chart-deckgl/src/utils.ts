@@ -238,7 +238,7 @@ export function getColorBreakpointsBuckets(
 
   const buckets: Record<string, { color: Color; enabled: boolean }> = {};
 
-  if (!breakpoints || !breakpoints.length) {
+  if (!breakpoints.length) {
     return buckets;
   }
 

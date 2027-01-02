@@ -77,7 +77,7 @@ export default function CardCollection<T extends object = any>({
   showThumbnails,
 }: CardCollectionProps<T>) {
   function handleClick(
-    event: ReactMouseEvent<HTMLDivElement, MouseEvent>,
+    event: ReactMouseEvent<HTMLDivElement>,
     toggleRowSelected: (value?: boolean) => void,
   ) {
     if (bulkSelectEnabled) {

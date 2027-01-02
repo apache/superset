@@ -627,8 +627,8 @@ export default function transformProps(
     const transformedSeries = transformSeries(
       {
         ...entry,
-        id: `${displayName || ''}`,
-        name: `${displayName || ''}`,
+        id: displayName || '',
+        name: displayName || '',
       },
       colorScale,
       colorScaleKey,
@@ -733,8 +733,8 @@ export default function transformProps(
     const transformedSeries = transformSeries(
       {
         ...entry,
-        id: `${displayName || ''}`,
-        name: `${displayName || ''}`,
+        id: displayName || '',
+        name: displayName || '',
       },
 
       colorScale,
@@ -889,7 +889,7 @@ export default function transformProps(
     legendMargin,
     orientation: legendOrientation,
     show: showLegend,
-    showSelectors: showSelectorLegend !== false,
+    showSelectors: showSelectorLegend ?? true,
     theme,
     type: legendType,
   });

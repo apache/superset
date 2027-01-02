@@ -67,7 +67,7 @@ function runCallbackScript({
   }
 
   try {
-    // eslint-disable-next-line no-new-func
+    // oxlint-disable-next-line no-new-func no-implied-eval
     new Function(script)();
   } finally {
     window.close = originalClose;

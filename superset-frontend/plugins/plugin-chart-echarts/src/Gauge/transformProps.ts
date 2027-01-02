@@ -200,7 +200,7 @@ export default function transformProps(
     showProgress,
     overlap,
     roundCap,
-    showAxisLabel = true,
+    showAxisLabel,
     showAxisTick,
     showSplitLine,
     splitNumber,
@@ -379,7 +379,7 @@ export default function transformProps(
       color: gaugeSeriesOptions.axisLine?.lineStyle?.color,
     },
   };
-  const isAxisLabelVisible = showAxisLabel !== false;
+  const isAxisLabelVisible = showAxisLabel ?? true;
   const axisLabel = {
     show: isAxisLabelVisible,
     distance: -axisLabelDistance,

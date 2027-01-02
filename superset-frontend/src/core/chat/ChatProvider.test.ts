@@ -17,6 +17,7 @@
  * under the License.
  */
 import { createElement } from 'react';
+import { LocalStorageKeys } from 'src/utils/localStorageHelpers';
 import ChatProvider from './ChatProvider';
 
 const trigger = () => createElement('button', null, 'Bubble');
@@ -28,6 +29,24 @@ beforeEach(() => {
 
 test('returns the singleton instance', () => {
   expect(ChatProvider.getInstance()).toBe(ChatProvider.getInstance());
+});
+
+test.each([
+  [{ mode: 'panel' }, false],
+  [{ mode: 'panel', open: null }, false],
+  [{ mode: 'panel', open: 'false' }, false],
+  [{ mode: 'panel', open: true }, true],
+])('restores chat state from %j', (savedState, isOpen) => {
+  localStorage.setItem(LocalStorageKeys.ChatState, JSON.stringify(savedState));
+
+  jest.isolateModules(() => {
+    const { default: FreshChatProvider } =
+      jest.requireActual<typeof import('./ChatProvider')>('./ChatProvider');
+    const provider = FreshChatProvider.getInstance();
+
+    expect(provider.isOpen()).toBe(isOpen);
+    expect(provider.getDisplayMode()).toBe('panel');
+  });
 });
 
 test('getChat returns undefined when no chat is registered', () => {

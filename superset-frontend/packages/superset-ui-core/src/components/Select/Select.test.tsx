@@ -163,7 +163,7 @@ const findAllSelectValues = () =>
   ]);
 
 const clearAll = async () =>
-  await userEvent.click(screen.getByLabelText('close-circle'));
+  userEvent.click(screen.getByLabelText('close-circle'));
 
 const matchOrder = async (expectedLabels: string[]) => {
   const actualLabels: string[] = [];
@@ -182,7 +182,7 @@ const type = async (text: string, delay?: number, clear = true) => {
   if (clear) {
     await userEvent.clear(select);
   }
-  return await userEvent.type(select, text, { delay: delay ?? 10 });
+  return userEvent.type(select, text, { delay: delay ?? 10 });
 };
 
 const clearTypedText = async () => {
@@ -190,7 +190,7 @@ const clearTypedText = async () => {
   await userEvent.clear(select);
 };
 
-const open = () => waitFor(async () => await userEvent.click(getSelect()));
+const open = () => waitFor(async () => userEvent.click(getSelect()));
 
 // userEvent.type()'s `{Escape}` key sequence isn't reliably picked up by
 // rc-select's keydown handler under jsdom; dispatch the key event directly.

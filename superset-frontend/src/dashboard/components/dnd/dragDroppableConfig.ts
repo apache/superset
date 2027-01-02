@@ -160,7 +160,7 @@ export const dropConfig: [
       monitor: DropTargetMonitor,
       component: DragDroppableComponent,
     ): void {
-      if (component && component.mounted) {
+      if (component?.mounted) {
         handleHover(props, monitor, component);
       }
     },
@@ -173,7 +173,7 @@ export const dropConfig: [
       component: DragDroppableComponent,
     ): DropResult | undefined {
       const dropResult = monitor.getDropResult() as DropResult | null;
-      if ((!dropResult || !dropResult.destination) && component.mounted) {
+      if (!dropResult?.destination && component.mounted) {
         return handleDrop(props, monitor, component);
       }
       return undefined;

@@ -145,7 +145,7 @@ export function initEnhancer(
 ) {
   const { paths, config } = persistConfig;
   const composeEnhancers =
-    process.env.WEBPACK_MODE === 'development' && disableDebugger !== true
+    process.env.WEBPACK_MODE === 'development' && !disableDebugger
       ? /* eslint-disable-next-line no-underscore-dangle, dot-notation */
         window['__REDUX_DEVTOOLS_EXTENSION_COMPOSE__' as keyof typeof window]
         ? /* eslint-disable-next-line no-underscore-dangle, dot-notation */

@@ -35,7 +35,7 @@ const defaultResponse = {
 };
 
 jest.mock('@superset-ui/core', () => ({
-  ...jest.requireActual<any>('@superset-ui/core'),
+  ...jest.requireActual('@superset-ui/core'),
   makeApi: jest.fn(),
 }));
 

@@ -29,7 +29,7 @@ const isNameControl = (
 test('control panel has rotation and color_scheme controls', () => {
   const optionsSection = controlPanel.controlPanelSections.find(
     (section): section is NonNullable<typeof section> =>
-      Boolean(section && section.label === 'Options'),
+      Boolean(section?.label === 'Options'),
   );
   expect(optionsSection).toBeDefined();
   if (!optionsSection) {
@@ -50,7 +50,7 @@ test('control panel has rotation and color_scheme controls', () => {
 test('sort_by_series defaults to true to preserve legacy ordering', () => {
   const querySection = controlPanel.controlPanelSections.find(
     (section): section is NonNullable<typeof section> =>
-      Boolean(section && section.label === 'Query'),
+      Boolean(section?.label === 'Query'),
   );
   expect(querySection).toBeDefined();
   if (!querySection) {

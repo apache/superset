@@ -101,8 +101,7 @@ export const InteractiveSubjectPicker = {
           ? MOCK_SUBJECTS.filter(
               s =>
                 s.text.toLowerCase().includes(query) ||
-                (s.secondary_label &&
-                  s.secondary_label.toLowerCase().includes(query)),
+                s.secondary_label?.toLowerCase().includes(query),
             )
           : MOCK_SUBJECTS;
 

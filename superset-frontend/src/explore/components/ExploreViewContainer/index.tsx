@@ -447,7 +447,7 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   const dynamicPlugin = props.vizType
     ? dynamicPluginContext.dynamicPlugins[props.vizType]
     : undefined;
-  const isDynamicPluginLoading = dynamicPlugin && dynamicPlugin.mounting;
+  const isDynamicPluginLoading = dynamicPlugin?.mounting;
   const wasDynamicPluginLoading = usePrevious(isDynamicPluginLoading);
 
   /** the state of controls in the previous render */
@@ -505,9 +505,8 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   const reportLegendNames = useCallback(
     (names: string[] | undefined) => {
       setRenderedLegend(previous =>
-        previous &&
-        previous.response === queriesResponse &&
-        previous.vizType === vizType &&
+        previous?.response === queriesResponse &&
+        previous?.vizType === vizType &&
         isEqual(previous.names, names)
           ? previous
           : { response: queriesResponse, vizType, names },
@@ -524,8 +523,7 @@ function ExploreViewContainer(props: ExploreViewContainerProps) {
   // A new response can reach Explore before its preview has rendered.
   const legendNames =
     canUseLegendNames &&
-    renderedLegend &&
-    renderedLegend.response === queriesResponse &&
+    renderedLegend?.response === queriesResponse &&
     renderedLegend.vizType === vizType
       ? renderedLegend.names
       : undefined;

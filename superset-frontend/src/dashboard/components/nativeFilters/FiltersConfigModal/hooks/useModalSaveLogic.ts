@@ -114,31 +114,30 @@ export function useModalSaveLogic({
   const cleanDeletedParents = useCallback(
     (values: NativeFiltersForm | null) => {
       const modifiedParentFilters = new Set<string>();
-      const updatedFilterConfigMap = Object.keys(filterConfigMap).reduce(
-        (acc, key) => {
-          const filter = filterConfigMap[key];
-          const cascadeParentIds = filter.cascadeParentIds?.filter(id =>
-            canBeUsedAsDependency(id),
-          );
+      const updatedFilterConfigMap = Object.keys(filterConfigMap).reduce<
+        Record<string, Filter | Divider>
+      >((acc, key) => {
+        const filter = filterConfigMap[key];
+        const cascadeParentIds = filter.cascadeParentIds?.filter(id =>
+          canBeUsedAsDependency(id),
+        );
 
-          if (
-            cascadeParentIds &&
-            !isEqual(cascadeParentIds, filter.cascadeParentIds)
-          ) {
-            dispatch(updateCascadeParentIds(key, cascadeParentIds));
-            modifiedParentFilters.add(key);
-          }
+        if (
+          cascadeParentIds &&
+          !isEqual(cascadeParentIds, filter.cascadeParentIds)
+        ) {
+          dispatch(updateCascadeParentIds(key, cascadeParentIds));
+          modifiedParentFilters.add(key);
+        }
 
-          return {
-            ...acc,
-            [key]: {
-              ...filter,
-              cascadeParentIds,
-            },
-          };
-        },
-        {} as Record<string, Filter | Divider>,
-      );
+        return {
+          ...acc,
+          [key]: {
+            ...filter,
+            ...(cascadeParentIds && { cascadeParentIds }),
+          },
+        };
+      }, {});
 
       const filters = values?.filters;
       if (filters) {

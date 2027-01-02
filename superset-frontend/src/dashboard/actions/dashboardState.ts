@@ -804,7 +804,7 @@ export function saveDashboardRequest(
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(updatedDashboard),
           });
-          return await onUpdateSuccess(response);
+          return onUpdateSuccess(response);
         } catch (error) {
           return onError(error as Response);
         }

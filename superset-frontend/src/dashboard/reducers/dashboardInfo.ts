@@ -232,8 +232,7 @@ export default function dashboardInfoReducer(
         overrides[sourceKey] = dataset ?? null;
       }
       const previous =
-        state.semanticDatasets &&
-        state.semanticDatasets.dashboardId === dashboardId
+        state.semanticDatasets?.dashboardId === dashboardId
           ? state.semanticDatasets.datasets
           : [];
       return {

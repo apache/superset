@@ -469,11 +469,14 @@ test('Should not allow for new values when creatable is false', async () => {
   expect(screen.queryByTitle('new value')).not.toBeInTheDocument();
 });
 
-test('Should allow for new values when creatable is true', async () => {
-  getWrapper({ creatable: true });
-  await userEvent.type(screen.getByRole('combobox'), 'new value');
-  expect(await screen.findByTitle('new value')).toBeInTheDocument();
-});
+test.each([true, null])(
+  'Should allow for new values when creatable is %s',
+  async creatable => {
+    getWrapper({ creatable });
+    await userEvent.type(screen.getByRole('combobox'), 'new value');
+    expect(await screen.findByTitle('new value')).toBeInTheDocument();
+  },
+);
 
 test('preserves backend order when sortMetric is specified', async () => {
   const testData = [
