@@ -170,7 +170,7 @@ gunicorn==27.0.1
     # via apache-superset (pyproject.toml)
 hashids==1.3.1
     # via apache-superset (pyproject.toml)
-holidays==0.109
+holidays==0.111
     # via apache-superset (pyproject.toml)
 humanize==4.12.3
     # via apache-superset (pyproject.toml)
@@ -243,7 +243,7 @@ msgpack==1.2.4
     #   apache-superset (pyproject.toml)
 msgspec==0.19.0
     # via flask-session
-nh3==0.3.7
+nh3==0.3.8
     # via apache-superset (pyproject.toml)
 numexpr==2.10.2
     # via -r requirements/base.in
@@ -284,7 +284,7 @@ prison==0.2.1
     # via flask-appbuilder
 prompt-toolkit==3.0.51
     # via click-repl
-pyarrow==26.0.1
+pyarrow==27.0.0
     # via
     #   -r requirements/base.in
     #   apache-superset (pyproject.toml)

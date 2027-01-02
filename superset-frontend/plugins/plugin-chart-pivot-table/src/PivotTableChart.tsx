@@ -44,6 +44,10 @@ import {
 import { styled, useTheme } from '@apache-superset/core/theme';
 import { PivotTable, sortAs } from './react-pivottable';
 import {
+  getDateTotalFormatter,
+  getResultAggregation,
+} from './plugin/resultAggregation';
+import {
   DateFormatter,
   FilterType,
   MetricsLayoutEnum,
@@ -281,16 +285,39 @@ export default function PivotTableChart(props: PivotTableProps) {
     [valueFormat, currencyFormat],
   );
 
+  const metricNames = useMemo(
+    () =>
+      metrics.map((metric: string | AdhocMetric) =>
+        typeof metric === 'string' ? metric : (metric.label as string),
+      ),
+    [metrics],
+  );
+  const resultAggregation = getResultAggregation(aggregateFunction);
+
+  // Totals that collapse the metric axis use this formatter, whatever metric
+  // they belong to. With a single metric that is a date, they are dates too.
+  const loneDateFormatter =
+    metricNames.length === 1 ? dateFormatters[metricNames[0]] : undefined;
+
   // Currency-aware formatter for AUTO mode support
   const defaultFormatter = useMemo(
     () =>
+      (loneDateFormatter &&
+        getDateTotalFormatter(resultAggregation, loneDateFormatter)) ||
       createCurrencyAwareFormatter(
         baseFormatter,
         currencyFormat,
         valueFormat,
         detectedCurrency ?? undefined,
       ),
-    [baseFormatter, currencyFormat, valueFormat, detectedCurrency],
+    [
+      baseFormatter,
+      currencyFormat,
+      valueFormat,
+      detectedCurrency,
+      loneDateFormatter,
+      resultAggregation,
+    ],
   );
   const customFormatsArray = useMemo(
     () =>
@@ -306,13 +333,18 @@ export default function PivotTableChart(props: PivotTableProps) {
       ]),
     [columnFormats, currencyFormat, currencyFormats, valueFormat],
   );
-  const hasCustomMetricFormatters = customFormatsArray.length > 0;
+  const dateMetricNames = useMemo(
+    () => metricNames.filter(name => dateFormatters[name]),
+    [metricNames, dateFormatters],
+  );
+  const hasCustomMetricFormatters =
+    customFormatsArray.length > 0 || dateMetricNames.length > 0;
   const metricFormatters = useMemo(
     () =>
       hasCustomMetricFormatters
         ? {
-            [METRIC_KEY]: Object.fromEntries(
-              customFormatsArray.map(([metric, d3Format, currency]) => {
+            [METRIC_KEY]: Object.fromEntries([
+              ...customFormatsArray.map(([metric, d3Format, currency]) => {
                 // Create base formatter
                 const metricBaseFormatter =
                   currency && (currency as Currency).symbol !== 'AUTO'
@@ -333,18 +365,36 @@ export default function PivotTableChart(props: PivotTableProps) {
                   ),
                 ];
               }),
+              // A date has no number format or currency
+              ...dateMetricNames.map(name => [name, dateFormatters[name]]),
+            ]),
+          }
+        : undefined,
+    [
+      customFormatsArray,
+      hasCustomMetricFormatters,
+      detectedCurrency,
+      dateMetricNames,
+      dateFormatters,
+    ],
+  );
+  // A result aggregation can turn dates into something else, such as a count
+  const metricTotalFormatters = useMemo(
+    () =>
+      resultAggregation && dateMetricNames.length > 0
+        ? {
+            [METRIC_KEY]: Object.fromEntries(
+              dateMetricNames.map(name => [
+                name,
+                getDateTotalFormatter(
+                  resultAggregation,
+                  dateFormatters[name],
+                ) ?? defaultFormatter,
+              ]),
             ),
           }
         : undefined,
-    [customFormatsArray, hasCustomMetricFormatters, detectedCurrency],
-  );
-
-  const metricNames = useMemo(
-    () =>
-      metrics.map((metric: string | AdhocMetric) =>
-        typeof metric === 'string' ? metric : (metric.label as string),
-      ),
-    [metrics],
+    [resultAggregation, dateMetricNames, dateFormatters, defaultFormatter],
   );
 
   const unpivotedData = useMemo(
@@ -377,6 +427,15 @@ export default function PivotTableChart(props: PivotTableProps) {
             ...record,
             [METRIC_KEY]: name,
             value: record[name],
+            // A list joins its values into one text, so it needs each date as
+            // text. The value itself stays as it is, for sorting and colors.
+            ...(resultAggregation === 'List Unique Values' &&
+              dateFormatters[name] &&
+              record[name] !== null && {
+                __listItem: (
+                  dateFormatters[name] as (value: DataRecordValue) => string
+                )(record[name]),
+              }),
             // Mark currency column for per-cell currency detection in aggregators
             __currencyColumn: currencyCodeColumn,
             // The level this record belongs to (used by PivotData placement).
@@ -390,7 +449,15 @@ export default function PivotTableChart(props: PivotTableProps) {
           })),
         );
       }),
-    [data, metricNames, currencyCodeColumn, metricAxis, combineMetric],
+    [
+      data,
+      metricNames,
+      currencyCodeColumn,
+      metricAxis,
+      combineMetric,
+      resultAggregation,
+      dateFormatters,
+    ],
   );
   const groupbyRows = useMemo(
     () => groupbyRowsRaw.map(getColumnLabel),
@@ -752,6 +819,7 @@ export default function PivotTableChart(props: PivotTableProps) {
           cols={cols}
           defaultFormatter={defaultFormatter}
           customFormatters={metricFormatters}
+          customTotalFormatters={metricTotalFormatters}
           vals={vals}
           colOrder={colOrder}
           rowOrder={rowOrder}

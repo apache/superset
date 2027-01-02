@@ -107,6 +107,10 @@ function mergeCreateFilterValues(list: Filter[], updateObj: QueryFilterState) {
   });
 }
 
+/** False for the open end of a range that has only a start or only an end. */
+export const hasBound = (value: unknown): boolean =>
+  value !== null && value !== undefined && value !== '';
+
 // convert filters from UI objects to data objects
 export function convertFilters(fts: InternalFilter[]): FilterValue[] {
   return fts
@@ -118,20 +122,24 @@ export function convertFilters(fts: InternalFilter[]): FilterValue[] {
         ),
     )
     .flatMap(({ value, operator, id }) => {
-      // handle between filter using 2 api filters
+      // handle between filter using up to 2 api filters, omitting open bounds
       if (operator === 'between' && Array.isArray(value)) {
-        return [
-          {
+        const rangeFilters: FilterValue[] = [];
+        if (hasBound(value[0])) {
+          rangeFilters.push({
             value: value[0],
             operator: 'gt',
             id,
-          },
-          {
+          });
+        }
+        if (hasBound(value[1])) {
+          rangeFilters.push({
             value: value[1],
             operator: 'lt',
             id,
-          },
-        ];
+          });
+        }
+        return rangeFilters;
       }
       return {
         value,

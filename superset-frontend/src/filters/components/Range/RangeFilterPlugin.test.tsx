@@ -1160,3 +1160,65 @@ test.each(
     }
   },
 );
+
+test('preserves saved filterState dataMask on mount for SQL datasets without a default', () => {
+  const localSetDataMask = jest.fn();
+  render(
+    <RangeFilterPlugin
+      {...(transformProps({
+        ...rangeProps,
+        formData: {
+          ...rangeProps.formData,
+          defaultValue: undefined,
+        },
+        filterState: { value: [20, 50] },
+      } as unknown as ChartProps) as PluginFilterRangeProps)}
+      setDataMask={localSetDataMask}
+    />,
+  );
+
+  const inputs = screen.getAllByRole('spinbutton');
+  expect(inputs[0]).toHaveValue('20');
+  expect(inputs[1]).toHaveValue('50');
+  expect(localSetDataMask).toHaveBeenLastCalledWith({
+    extraFormData: {
+      filters: [
+        { col: 'SP_POP_TOTL', op: '>=', val: 20 },
+        { col: 'SP_POP_TOTL', op: '<=', val: 50 },
+      ],
+    },
+    filterState: {
+      value: [20, 50],
+      label: '20 ≤ x ≤ 50',
+      validateStatus: undefined,
+      validateMessage: '',
+    },
+  });
+});
+
+test('drops a restored bound that the single value mode does not use on mount', () => {
+  const localSetDataMask = jest.fn();
+  render(
+    <RangeFilterPlugin
+      {...(transformProps({
+        ...rangeProps,
+        formData: {
+          ...rangeProps.formData,
+          defaultValue: undefined,
+          enableSingleValue: SingleValueType.Minimum,
+        },
+        filterState: { value: [20, 50] },
+      } as unknown as ChartProps) as PluginFilterRangeProps)}
+      setDataMask={localSetDataMask}
+    />,
+  );
+
+  expect(localSetDataMask).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      extraFormData: {
+        filters: [{ col: 'SP_POP_TOTL', op: '>=', val: 20 }],
+      },
+      filterState: expect.objectContaining({ value: [20, null] }),
+    }),
+  );
+});
